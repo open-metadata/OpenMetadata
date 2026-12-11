@@ -25,6 +25,21 @@ public final class BackgroundJobRows {
   /** Inserts a RUNNING job, which no worker claims, with its last heartbeat at updatedAt. */
   public static long insertRunning(
       String jobType, String jobArgs, String createdBy, long updatedAt) {
+    return insert(jobType, jobArgs, createdBy, "RUNNING", updatedAt, null);
+  }
+
+  /** Inserts a PENDING job that no worker claims before runAt. */
+  public static long insertPending(String jobType, String jobArgs, String createdBy, long runAt) {
+    return insert(jobType, jobArgs, createdBy, "PENDING", System.currentTimeMillis(), runAt);
+  }
+
+  private static long insert(
+      String jobType,
+      String jobArgs,
+      String createdBy,
+      String status,
+      long updatedAt,
+      Long runAt) {
     String jsonArgs =
         TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
             ? "CAST(:jobArgs AS jsonb)"
@@ -35,14 +50,16 @@ public final class BackgroundJobRows {
                 handle
                     .createUpdate(
                         "INSERT INTO background_jobs "
-                            + "(jobType, methodName, jobArgs, status, createdBy, createdAt, updatedAt) "
+                            + "(jobType, methodName, jobArgs, status, createdBy, createdAt, updatedAt, runAt) "
                             + "VALUES (:jobType, 'BackgroundJobRows', "
                             + jsonArgs
-                            + ", 'RUNNING', :createdBy, :updatedAt, :updatedAt)")
+                            + ", :status, :createdBy, :updatedAt, :updatedAt, :runAt)")
                     .bind("jobType", jobType)
                     .bind("jobArgs", jobArgs)
+                    .bind("status", status)
                     .bind("createdBy", createdBy)
                     .bind("updatedAt", updatedAt)
+                    .bind("runAt", runAt)
                     .executeAndReturnGeneratedKeys("id")
                     .mapTo(Long.class)
                     .one());

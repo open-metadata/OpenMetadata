@@ -85,7 +85,9 @@ public final class OntologyBulkJobManager implements OntologyBulkExecutionServic
 
   public OntologyBulkJob requestCancel(final long id) {
     requireBackgroundJob(id);
-    jobDao.requestCancel(id, CANCEL_REQUESTED_MESSAGE, now());
+    if (jobDao.cancelPendingJob(id, CANCELLED_MESSAGE, now()) == 0) {
+      jobDao.requestCancel(id, CANCEL_REQUESTED_MESSAGE, now());
+    }
     return get(id);
   }
 

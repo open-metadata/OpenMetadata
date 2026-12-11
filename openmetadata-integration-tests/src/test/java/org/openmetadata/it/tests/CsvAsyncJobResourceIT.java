@@ -217,6 +217,32 @@ public class CsvAsyncJobResourceIT {
   }
 
   @Test
+  void test_cancellingAQueuedJobFreesItsSlotAndDropsItsUploadedCsv(TestNamespace ns) {
+    String user = ns.prefix("csv-cancel");
+    JobDAO dao = Entity.getJobDAO();
+    List<String> types = List.of(BackgroundJobTypes.CSV_IMPORT);
+    long now = System.currentTimeMillis();
+    long queued =
+        BackgroundJobRows.insertPending(
+            BackgroundJobTypes.CSV_IMPORT, importArgs("name\nrow"), user, now + 3_600_000);
+    long running =
+        BackgroundJobRows.insertRunning(
+            BackgroundJobTypes.CSV_IMPORT, importArgs("name\nrow"), user, now);
+    try {
+      assertEquals(1, dao.cancelPendingJob(queued, "cancelled", now));
+      assertEquals(0, dao.cancelPendingJob(running, "cancelled", now));
+
+      assertEquals("CANCELLED", BackgroundJobRows.storedStatus(queued));
+      assertFalse(BackgroundJobRows.storedJobArgs(queued).has("csv"));
+      assertEquals("RUNNING", BackgroundJobRows.storedStatus(running));
+      assertEquals(1, dao.countActiveCsvJobsByUser(user, types));
+    } finally {
+      BackgroundJobRows.delete(queued);
+      BackgroundJobRows.delete(running);
+    }
+  }
+
+  @Test
   void test_staleImportMarkedFailedDropsItsUploadedCsv(TestNamespace ns) {
     // A heartbeat older than any live job, so the sweep below fails only this row.
     long heartbeat = 1_000L;

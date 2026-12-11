@@ -684,6 +684,25 @@ public interface JobDAO {
   int requestCancel(
       @Bind("id") long id, @Bind("message") String message, @Bind("updatedAt") long updatedAt);
 
+  // A job no worker has claimed yet is cancelled outright, so it stops counting against the job
+  // limits at once. A worker claims only PENDING rows, so this cannot race a claim.
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE background_jobs SET status = 'CANCELLED', cancelRequested = true, message = :message, "
+              + "updatedAt = :updatedAt, completedAt = :updatedAt, jobArgs = "
+              + MYSQL_JOB_ARGS_WITHOUT_CSV
+              + " WHERE id = :id AND status = 'PENDING'",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlUpdate(
+      value =
+          "UPDATE background_jobs SET status = 'CANCELLED', cancelRequested = true, message = :message, "
+              + "updatedAt = :updatedAt, completedAt = :updatedAt, jobArgs = "
+              + POSTGRES_JOB_ARGS_WITHOUT_CSV
+              + " WHERE id = :id AND status = 'PENDING'",
+      connectionType = POSTGRES)
+  int cancelPendingJob(
+      @Bind("id") long id, @Bind("message") String message, @Bind("updatedAt") long updatedAt);
+
   @SqlQuery("SELECT cancelRequested FROM background_jobs WHERE id = :id")
   Boolean isCancelRequested(@Bind("id") long id);
 

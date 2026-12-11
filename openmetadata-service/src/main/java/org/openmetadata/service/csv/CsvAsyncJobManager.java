@@ -333,8 +333,10 @@ public final class CsvAsyncJobManager {
 
   public CsvAsyncJob requestCancel(String jobId) {
     long id = parseJobId(jobId);
-    int updated = dao.requestCancel(id, "Cancellation requested.", now());
-    if (updated > 0) {
+    String message = "CSV job " + jobId + " was cancelled.";
+    if (dao.cancelPendingJob(id, message, now()) > 0) {
+      addLog(id, CsvAsyncJobLog.Level.WARN, message);
+    } else if (dao.requestCancel(id, "Cancellation requested.", now()) > 0) {
       addLog(id, CsvAsyncJobLog.Level.WARN, "Cancellation requested.");
     }
     return getJob(jobId);

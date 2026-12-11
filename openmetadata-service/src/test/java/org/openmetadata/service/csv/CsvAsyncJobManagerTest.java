@@ -18,12 +18,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.WebApplicationException;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.service.jobs.JobDAO;
@@ -55,6 +57,20 @@ class CsvAsyncJobManagerTest {
     assertEquals(429, refused.getResponse().getStatus());
     assertEquals(CsvAsyncJobManager.refusalMessage(refusal), refused.getMessage());
     verify(jobDao, never()).insertLog(any(), anyLong(), anyLong(), any(), any());
+  }
+
+  @Test
+  void cancelStopsAQueuedJobOutrightAndOnlyFlagsARunningOne() {
+    JobDAO jobDao = mock(JobDAO.class);
+    when(jobDao.cancelPendingJob(eq(7L), any(), anyLong())).thenReturn(1);
+    when(jobDao.cancelPendingJob(eq(8L), any(), anyLong())).thenReturn(0);
+    CsvAsyncJobManager.initialize(jobDao);
+
+    CsvAsyncJobManager.getInstance().requestCancel("7");
+    CsvAsyncJobManager.getInstance().requestCancel("8");
+
+    verify(jobDao, never()).requestCancel(eq(7L), any(), anyLong());
+    verify(jobDao).requestCancel(eq(8L), any(), anyLong());
   }
 
   @ParameterizedTest
