@@ -76,10 +76,19 @@ import org.openmetadata.service.security.Authorizer;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "mcpServers")
 public class McpServerResource extends EntityResource<McpServer, McpServerRepository> {
+  public static final ReferenceListField<McpServer> CONSUMERS =
+      new ReferenceListField<>(
+          "usedByApplications", McpServer::getUsedByApplications, McpServer::setUsedByApplications);
+
+  @Override
+  protected List<ReferenceListField<McpServer>> viewFilteredReferenceFields() {
+    return List.of(CONSUMERS);
+  }
+
   public static final String COLLECTION_PATH = "/v1/mcpServers/";
   private final McpServerMapper mapper = new McpServerMapper();
   static final String FIELDS =
-      "owners,followers,tags,extension,domains,reviewers,tools,resources,prompts,service";
+      "owners,followers,tags,extension,domains,reviewers,tools,resources,prompts,service,usedByApplications";
 
   @Override
   public McpServer addHref(UriInfo uriInfo, McpServer mcpServer) {
@@ -90,7 +99,8 @@ public class McpServerResource extends EntityResource<McpServer, McpServerReposi
 
   @Override
   protected Optional<UnaryOperator<McpServer>> snapshotRedaction(SecurityContext securityContext) {
-    return Optional.of(McpServerMasker::mask);
+    return Optional.of(
+        server -> McpServerMasker.mask(repository.clearLegacyConsumerChanges(server)));
   }
 
   public McpServerResource(Authorizer authorizer, Limits limits) {
@@ -99,6 +109,7 @@ public class McpServerResource extends EntityResource<McpServer, McpServerReposi
 
   @Override
   protected List<MetadataOperation> getEntitySpecificOperations() {
+    addViewOperation(CONSUMERS.name(), MetadataOperation.VIEW_BASIC);
     return listOf(MetadataOperation.VIEW_USAGE, MetadataOperation.EDIT_USAGE);
   }
 

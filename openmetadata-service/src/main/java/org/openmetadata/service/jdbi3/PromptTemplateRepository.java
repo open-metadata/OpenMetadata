@@ -21,12 +21,10 @@ import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.ai.PromptTemplateResource;
-import org.openmetadata.service.util.EntityUtil.Fields;
-import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
 @Slf4j
 @Repository
-public class PromptTemplateRepository extends EntityRepository<PromptTemplate> {
+public class PromptTemplateRepository extends AIApplicationConsumerRepository<PromptTemplate> {
   private static final String TEMPLATE_UPDATE_FIELDS = "variables,examples";
   private static final String TEMPLATE_PATCH_FIELDS = "variables,examples";
 
@@ -37,20 +35,10 @@ public class PromptTemplateRepository extends EntityRepository<PromptTemplate> {
         PromptTemplate.class,
         Entity.getCollectionDAO().promptTemplateDAO(),
         TEMPLATE_PATCH_FIELDS,
-        TEMPLATE_UPDATE_FIELDS);
+        TEMPLATE_UPDATE_FIELDS,
+        PromptTemplateResource.CONSUMERS);
     supportsSearch = true;
     defaultEntityStatus = EntityStatus.DRAFT;
-  }
-
-  @Override
-  public void setFields(
-      PromptTemplate promptTemplate, Fields fields, RelationIncludes relationIncludes) {
-    // No additional fields to set beyond base entity fields
-  }
-
-  @Override
-  public void clearFields(PromptTemplate promptTemplate, Fields fields) {
-    // No additional fields to clear
   }
 
   @Override

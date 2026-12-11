@@ -21,11 +21,13 @@ import java.util.Map;
 import java.util.UUID;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
 import org.jdbi.v3.sqlobject.config.KeyColumn;
+import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
 import org.jdbi.v3.sqlobject.config.ValueColumn;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
+import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
@@ -205,6 +207,27 @@ public interface AiGovernanceDAOs {
   }
 
   interface AIApplicationDAO extends EntityDAO<org.openmetadata.schema.entity.ai.AIApplication> {
+    record ApplicationUse(UUID assetId, UUID applicationId) {}
+
+    @SqlQuery(
+        """
+        SELECT toId AS assetId, fromId AS applicationId FROM entity_relationship
+        WHERE toId IN (<ids>) AND toEntity = :assetType AND fromEntity = 'aiApplication'
+          AND relation = :uses AND relationType = '' AND deleted = FALSE
+        """)
+    @RegisterConstructorMapper(ApplicationUse.class)
+    List<ApplicationUse> findApplicationUses(
+        @BindList("ids") List<String> ids,
+        @Bind("assetType") String assetType,
+        @Bind("uses") int uses);
+
+    @SqlUpdate(
+        """
+        DELETE FROM entity_relationship WHERE fromId IN (<ids>) AND fromEntity = 'aiApplication'
+          AND toEntity IN ('llmModel', 'mcpServer', 'promptTemplate') AND relation = :uses AND relationType = ''
+        """)
+    void clearApplicationUses(@BindList("ids") List<String> ids, @Bind("uses") int uses);
+
     @Override
     default String getTableName() {
       return "ai_application_entity";

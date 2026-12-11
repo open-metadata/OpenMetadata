@@ -24,6 +24,7 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateAIApplication;
 import org.openmetadata.schema.api.ai.CreateAISkill;
+import org.openmetadata.schema.api.ai.CreatePromptTemplate;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -33,6 +34,7 @@ import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.ai.AISkillFile;
 import org.openmetadata.schema.entity.ai.ApplicationType;
+import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
@@ -293,6 +295,100 @@ class AISkillPermissionIT extends McpTestBase {
     assertThat(read(version, editor).toString())
         .contains(skill.getName())
         .doesNotContain(agentId, assetId);
+  }
+
+  @Test
+  void applicationConsumersRespectTheReadersAppPermissions(final TestNamespace ns)
+      throws Exception {
+    final String reader =
+        bot(
+            ns,
+            List.of(
+                grant("readPrompts", Entity.PROMPT_TEMPLATE, MetadataOperation.VIEW_ALL),
+                grant("hiddenApps", Entity.AI_APPLICATION, MetadataOperation.VIEW_BASIC)
+                    .withOperations(
+                        List.of(MetadataOperation.VIEW_ALL, MetadataOperation.VIEW_BASIC))
+                    .withEffect(Rule.Effect.DENY)));
+    final PromptTemplate prompt =
+        ns.trackRoot(
+            Entity.PROMPT_TEMPLATE,
+            post(
+                "promptTemplates",
+                new CreatePromptTemplate()
+                    .withName(ns.shortPrefix("prompt"))
+                    .withTemplateContent("Summarize"),
+                PromptTemplate.class));
+    final AIApplication app =
+        ns.trackRoot(
+            Entity.AI_APPLICATION,
+            post(
+                "aiApplications",
+                new CreateAIApplication()
+                    .withName(ns.shortPrefix("app"))
+                    .withApplicationType(ApplicationType.Agent)
+                    .withPromptTemplates(List.of(prompt.getEntityReference())),
+                AIApplication.class));
+    final String path = "promptTemplates/" + prompt.getId();
+    final String id = app.getId().toString();
+    assertThat(read(path + "?fields=usedByAgents", authToken).toString()).contains(id);
+    assertThat(getResponse("aiApplications/" + id, reader).statusCode()).isEqualTo(403);
+    for (final String target :
+        List.of(
+            path + "?fields=usedByAgents",
+            "promptTemplates?fields=usedByAgents&limit=100",
+            path + "/versions")) {
+      assertThat(read(target, reader).toString()).as(target).doesNotContain(id, app.getName());
+    }
+    final var details =
+        McpTestUtils.createGetEntityToolCall(Entity.PROMPT_TEMPLATE, prompt.getName());
+    assertThat(executeMcpRequest(details, authToken).at("/result/structuredContent").toString())
+        .contains(id);
+    assertThat(executeMcpRequest(details, reader).at("/result/structuredContent").toString())
+        .contains(prompt.getName())
+        .doesNotContain(id, app.getName());
+  }
+
+  @Test
+  void declaringANewUseRequiresViewOfTheTarget(final TestNamespace ns) throws Exception {
+    final String editor =
+        bot(
+            ns,
+            List.of(
+                grant("createApps", Entity.AI_APPLICATION, MetadataOperation.CREATE),
+                grant("hiddenPrompts", Entity.PROMPT_TEMPLATE, MetadataOperation.VIEW_BASIC)
+                    .withOperations(
+                        List.of(MetadataOperation.VIEW_ALL, MetadataOperation.VIEW_BASIC))
+                    .withEffect(Rule.Effect.DENY)));
+    final var prompt =
+        ns.trackRoot(
+            Entity.PROMPT_TEMPLATE,
+            post(
+                "promptTemplates",
+                new CreatePromptTemplate()
+                    .withName(ns.shortPrefix("hiddenPrompt"))
+                    .withTemplateContent("Summarize"),
+                PromptTemplate.class));
+    final var app =
+        new CreateAIApplication()
+            .withName(ns.shortPrefix("use"))
+            .withApplicationType(ApplicationType.Agent);
+    final var permitted = postResponse("aiApplications", app, editor);
+    assertThat(permitted.statusCode()).isEqualTo(201);
+    ns.trackRoot(
+        Entity.AI_APPLICATION, OBJECT_MAPPER.readValue(permitted.body(), AIApplication.class));
+    app.setName(ns.shortPrefix("hiddenUse"));
+    assertThat(
+            postResponse(
+                    "aiApplications",
+                    app.withPromptTemplates(List.of(prompt.getEntityReference())),
+                    editor)
+                .statusCode())
+        .isEqualTo(403);
+    assertThat(
+            read("promptTemplates/" + prompt.getId() + "?fields=usedByAgents", authToken)
+                .path("usedByAgents")
+                .isEmpty())
+        .isTrue();
   }
 
   private static CreateAISkill definition(TestNamespace ns) {

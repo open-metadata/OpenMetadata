@@ -32,7 +32,9 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import org.openmetadata.schema.api.ai.CreateLLMModel;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.LLMModel;
@@ -59,9 +61,23 @@ import org.openmetadata.service.security.Authorizer;
 @Consumes(MediaType.APPLICATION_JSON)
 @Collection(name = "llmModels")
 public class LLMModelResource extends EntityResource<LLMModel, LLMModelRepository> {
+  public static final ReferenceListField<LLMModel> CONSUMERS =
+      new ReferenceListField<>(
+          "usedByAgents", LLMModel::getUsedByAgents, LLMModel::setUsedByAgents);
+
+  @Override
+  protected List<ReferenceListField<LLMModel>> viewFilteredReferenceFields() {
+    return List.of(CONSUMERS);
+  }
+
   public static final String COLLECTION_PATH = "/v1/llmModels/";
   private final LLMModelMapper mapper = new LLMModelMapper();
-  static final String FIELDS = "owners,followers,tags,extension,domains,reviewers";
+  static final String FIELDS = "owners,followers,tags,extension,domains,reviewers,usedByAgents";
+
+  @Override
+  protected Optional<UnaryOperator<LLMModel>> snapshotRedaction(SecurityContext caller) {
+    return Optional.of(repository::clearLegacyConsumerChanges);
+  }
 
   @Override
   public LLMModel addHref(UriInfo uriInfo, LLMModel llmModel) {
@@ -76,6 +92,7 @@ public class LLMModelResource extends EntityResource<LLMModel, LLMModelRepositor
 
   @Override
   protected List<MetadataOperation> getEntitySpecificOperations() {
+    addViewOperation(CONSUMERS.name(), MetadataOperation.VIEW_BASIC);
     return listOf(MetadataOperation.VIEW_USAGE, MetadataOperation.EDIT_USAGE);
   }
 

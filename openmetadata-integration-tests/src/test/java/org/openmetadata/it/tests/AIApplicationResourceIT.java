@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -16,7 +18,9 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateAIApplication;
+import org.openmetadata.schema.api.ai.CreateAISkill;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
+import org.openmetadata.schema.api.ai.CreatePromptTemplate;
 import org.openmetadata.schema.api.services.CreateMcpService;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.AgentExecution;
@@ -27,8 +31,12 @@ import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.ai.McpServerType;
 import org.openmetadata.schema.entity.ai.ModelConfiguration;
 import org.openmetadata.schema.entity.ai.ModelPurpose;
+import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.entity.services.McpService;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.AIApplications;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -108,6 +116,159 @@ public class AIApplicationResourceIT {
     assertEquals(model.getId(), fetched.getModelConfigurations().getFirst().getModel().getId());
     assertEquals(model.getId(), fetched.getPrimaryModel().getId());
     assertEquals(mcpServer.getId(), fetched.getMcpServers().getFirst().getId());
+  }
+
+  @Test
+  void consumersFollowApplicationDeclarations(final TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final LLMModel model = LLMModelTestFactory.createGPT(ns);
+    final String service = ns.prefix("useService");
+    createMcpService(service);
+    final McpServer server = createMcpServer(ns, service);
+    final PromptTemplate prompt =
+        client
+            .promptTemplates()
+            .create(
+                new CreatePromptTemplate()
+                    .withName(ns.prefix("usePrompt"))
+                    .withTemplateContent("Summarize {{input}}"));
+    final var request =
+        referencedApplication(ns, model, server)
+            .withPromptTemplates(List.of(prompt.getEntityReference()));
+    final AIApplication app = client.aiApplications().create(request);
+    final var skill =
+        client
+            .aiSkills()
+            .create(
+                new CreateAISkill()
+                    .withName(ns.prefix("declaredLoader"))
+                    .withInstructions("Read the prompt")
+                    .withUsedByAgents(List.of(app.getEntityReference())));
+    final String modelId = model.getId().toString();
+    final String promptId = prompt.getId().toString();
+    final String serverId = server.getId().toString();
+    final var consumers = List.of(app.getId());
+
+    assertEquals(consumers, ids(client.llmModels().get(modelId, "usedByAgents").getUsedByAgents()));
+    assertEquals(
+        consumers, ids(client.promptTemplates().get(promptId, "usedByAgents").getUsedByAgents()));
+    assertEquals(
+        consumers,
+        ids(client.mcpServers().get(serverId, "usedByApplications").getUsedByApplications()));
+    assertEquals(model.getVersion(), client.llmModels().get(modelId).getVersion());
+    assertTrue(
+        ids(client.llmModels().getVersion(modelId, model.getVersion()).getUsedByAgents())
+            .isEmpty());
+
+    client.promptTemplates().delete(prompt.getId());
+    client.promptTemplates().restore(prompt.getId());
+    assertEquals(
+        consumers, ids(client.promptTemplates().get(promptId, "usedByAgents").getUsedByAgents()));
+
+    client
+        .aiApplications()
+        .patch(
+            app.getId(),
+            JsonUtils.readTree(
+                """
+        [{"op":"remove","path":"/primaryModel"},{"op":"remove","path":"/promptTemplates"}]
+        """));
+    assertEquals(consumers, ids(client.llmModels().get(modelId, "usedByAgents").getUsedByAgents()));
+    assertTrue(
+        ids(client.promptTemplates().get(promptId, "usedByAgents").getUsedByAgents()).isEmpty());
+
+    assertEquals(
+        List.of(prompt.getId()),
+        ids(
+            client
+                .aiApplications()
+                .getVersion(app.getId(), app.getVersion())
+                .getPromptTemplates()));
+    assertEquals(
+        consumers,
+        ids(client.aiSkills().get(skill.getId().toString(), "usedByAgents").getUsedByAgents()));
+    client.aiApplications().delete(app.getId());
+    assertTrue(
+        ids(client.mcpServers().get(serverId, "usedByApplications").getUsedByApplications())
+            .isEmpty());
+    client.aiApplications().restore(app.getId());
+    assertEquals(
+        consumers,
+        ids(client.mcpServers().get(serverId, "usedByApplications").getUsedByApplications()));
+
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/aiApplications",
+            request
+                .withModelConfigurations(List.of())
+                .withPrimaryModel(null)
+                .withPromptTemplates(List.of()),
+            AIApplication.class);
+    assertTrue(ids(client.llmModels().get(modelId, "usedByAgents").getUsedByAgents()).isEmpty());
+    client.aiApplications().delete(app.getId().toString(), Map.of("hardDelete", "true"));
+    assertTrue(
+        ids(client.mcpServers().get(serverId, "usedByApplications").getUsedByApplications())
+            .isEmpty());
+  }
+
+  @Test
+  void rejectsUndefinedConsumerReferences(final TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final var prompt =
+        client
+            .promptTemplates()
+            .create(
+                new CreatePromptTemplate()
+                    .withName(ns.prefix("rejectConsumer"))
+                    .withTemplateContent("Test"));
+    final var forged = new EntityReference().withId(UUID.randomUUID()).withType("aiApplication");
+    final var patch =
+        JsonUtils.valueToTree(
+            List.of(Map.of("op", "add", "path", "/usedByAgents", "value", List.of(forged))));
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> client.promptTemplates().patch(prompt.getId(), patch))
+            .getStatusCode());
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    client
+                        .getHttpClient()
+                        .execute(
+                            HttpMethod.POST,
+                            "/v1/promptTemplates",
+                            Map.of(
+                                "name", ns.prefix("forgedConsumer"),
+                                "templateContent", "Test",
+                                "usedByAgents", List.of(forged)),
+                            PromptTemplate.class))
+            .getStatusCode());
+    final var invalid =
+        new CreateAIApplication()
+            .withName(ns.prefix("invalidPrompt"))
+            .withApplicationType(ApplicationType.Agent)
+            .withPromptTemplates(List.of(forged.withType("promptTemplate")));
+    assertEquals(
+        400,
+        assertThrows(OpenMetadataException.class, () -> client.aiApplications().create(invalid))
+            .getStatusCode());
+    invalid.setPromptTemplates(List.of(prompt.getEntityReference().withType("mcpServer")));
+    assertEquals(
+        400,
+        assertThrows(OpenMetadataException.class, () -> client.aiApplications().create(invalid))
+            .getStatusCode());
+  }
+
+  private static List<UUID> ids(final List<EntityReference> references) {
+    return references == null
+        ? List.of()
+        : references.stream().map(EntityReference::getId).toList();
   }
 
   private static void createMcpService(final String serviceName) {
