@@ -11,11 +11,7 @@
  *  limitations under the License.
  */
 import { expect, type Locator, type Page } from '@playwright/test';
-import {
-  redirectToHomePage,
-  toastNotification,
-  visitOwnProfilePage,
-} from './common';
+import { redirectToHomePage, visitOwnProfilePage } from './common';
 import { waitForAllLoadersToDisappear } from './entity';
 
 export const CURATED_ASSETS_WIDGET_KEY = 'KnowledgePanel.CuratedAssets';
@@ -387,72 +383,6 @@ export const openAddCustomizeWidgetModal = async (page: Page) => {
   await fetchResponse;
 };
 
-export const addAndVerifyWidget = async (
-  page: Page,
-  widgetKey: string,
-  personaName: string
-) => {
-  await navigateToCustomizeLandingPage(page, {
-    personaName,
-  });
-
-  // "Add" has to mean "ensure present". The picker refuses to re-add a widget
-  // the layout already holds (`handleSelectWidget` returns early), so the click
-  // is a no-op, `apply-btn` stays `disabled={!hasChanges}`, and clicking it
-  // waits out the action timeout -- which several widgets now hit, because they
-  // are in the default layout.
-  //
-  // Bounded wait rather than a single read: the editor grid paints after the
-  // header `navigateToCustomizeLandingPage` waited for, so an immediate probe
-  // can report a widget missing that is merely not mounted yet, landing on that
-  // same dead end.
-  const isAlreadyOnLayout = await getLandingPageWidget(page, widgetKey)
-    .waitFor({ state: 'attached', timeout: 10_000 })
-    .then(() => true)
-    .catch(() => false);
-
-  if (!isAlreadyOnLayout) {
-    await openAddCustomizeWidgetModal(page);
-    await waitForAllLoadersToDisappear(page);
-
-    await page
-      .getByRole('dialog', { name: 'Customize Home' })
-      .getByTestId(widgetKey)
-      .click();
-
-    await page.locator('[data-testid="apply-btn"]').click();
-  }
-
-  await waitForLandingPageWidget(page, widgetKey);
-
-  // Save is gated on the layout actually differing from the saved document, so
-  // a second "ensure present" pass over an unchanged layout has nothing to
-  // write and leaves the button disabled. Clicking it then waits out the
-  // action timeout instead of failing on the thing under test.
-  const saveButton = page.locator('[data-testid="save-button"]');
-
-  if (await saveButton.isEnabled()) {
-    const saveLayout = page.waitForResponse((response) =>
-      response.url().includes('/api/v1/docStore')
-    );
-    await saveButton.click();
-    await saveLayout;
-    await toastNotification(
-      page,
-      /Page layout (created|updated) successfully\./
-    );
-  }
-
-  await redirectToHomePage(page, false);
-
-  await waitForAllLoadersToDisappear(page).catch(() => undefined);
-
-  // The save response is awaited and its toast asserted above, and `redirectToHomePage`
-  // disables ETag conditional reads, so the first read-back is authoritative — the widget
-  // helper's own web-first assertions do the waiting from here.
-  await waitForLandingPageWidget(page, widgetKey);
-};
-
 /**
  * Adds a Curated Assets card from the picker to a customize page that is
  * already open — whichever route opened it — and returns the new card.
@@ -620,40 +550,6 @@ const pollLandingWidgetCount = async (
       { timeout: 60_000, intervals: [1_000, 2_000, 5_000] }
     )
     .toBe(expected);
-};
-
-export const verifyDomainCountInDomainWidget = async (
-  page: Page,
-  domainId: string,
-  expectedCount: number
-) => {
-  const widgetCardSelector = `[data-testid="domain-card-${domainId}"] [data-testid="domain-asset-count"]`;
-
-  await redirectToHomePage(page, false);
-
-  await pollLandingWidgetCount(
-    page,
-    'KnowledgePanel.Domains',
-    widgetCardSelector,
-    expectedCount
-  );
-};
-
-export const verifyDataProductCountInDataProductWidget = async (
-  page: Page,
-  dataProductId: string,
-  expectedCount: number
-) => {
-  const widgetCardSelector = `[data-testid="data-product-card-${dataProductId}"] [data-testid="data-product-asset-count"]`;
-
-  await redirectToHomePage(page, false);
-
-  await pollLandingWidgetCount(
-    page,
-    'KnowledgePanel.DataProducts',
-    widgetCardSelector,
-    expectedCount
-  );
 };
 
 export const verifyWidgetCountOnCurrentPage = async (

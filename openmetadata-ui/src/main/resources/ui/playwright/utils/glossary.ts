@@ -13,7 +13,6 @@
 import { APIRequestContext, expect, Locator, Page } from '@playwright/test';
 import { get, isUndefined, omit } from 'lodash';
 import { SidebarItem } from '../constant/sidebar';
-import { GLOSSARY_TERM_PATCH_PAYLOAD } from '../constant/version';
 import { DashboardClass } from '../support/entity/DashboardClass';
 import { EntityTypeEndpoint } from '../support/entity/Entity.interface';
 import { PipelineClass } from '../support/entity/PipelineClass';
@@ -34,7 +33,6 @@ import {
   getApiContext,
   INVALID_NAMES,
   redirectToHomePage,
-  selectOptionWithRetry,
   toastNotification,
 } from './common';
 import {
@@ -53,7 +51,6 @@ import {
   saveGlossaryTermForm,
   validateGlossaryFormRequiredFields,
 } from './glossaryForm';
-import { pickGlossaryTermInField } from './glossaryPicker';
 import { sidebarClick } from './sidebar';
 import {
   TaskDetails,
@@ -246,69 +243,6 @@ export const goToAssetsTab = async (
   await expect(
     page.getByTestId('assets').getByTestId('filter-count')
   ).toContainText(`${count}`);
-};
-
-export const removeReviewer = async (
-  page: Page,
-  endpoint: EntityTypeEndpoint
-) => {
-  const patchResponse = page.waitForResponse(`/api/v1/${endpoint}/*`);
-
-  await page.click('[data-testid="edit-reviewer-button"]');
-
-  await page.click('[data-testid="clear-all-button"]');
-
-  await page.click('[data-testid="selectable-list-update-btn"]');
-
-  await patchResponse;
-
-  await expect(
-    page.locator('[data-testid="glossary-reviewer"] [data-testid="Add"]')
-  ).toBeVisible();
-};
-
-// Create a glossary and two glossary terms, then link them with a related term relationship
-export const setupGlossaryAndTerms = async (page: Page) => {
-  const glossary = new Glossary();
-  const term1 = new GlossaryTerm(glossary);
-  const term2 = new GlossaryTerm(glossary);
-
-  // Get API context for performing operations
-  const { apiContext, afterAction } = await getApiContext(page);
-
-  // Create glossary and terms
-  await glossary.create(apiContext);
-  await term1.create(apiContext);
-  await term2.create(apiContext);
-
-  // Prepare the payload for linking term2 as a related term to term1
-  const relatedTermLink = {
-    op: 'add',
-    path: '/relatedTerms/0',
-    value: {
-      relationType: 'relatedTo',
-      term: {
-        id: term1.responseData.id,
-        type: 'glossaryTerm',
-        displayName: term1.responseData.displayName,
-        name: term1.responseData.name,
-        fullyQualifiedName: term1.responseData.fullyQualifiedName,
-      },
-    },
-  };
-
-  // Update term2 to include term1 as a related term
-  await term2.patch(apiContext, [
-    ...GLOSSARY_TERM_PATCH_PAYLOAD,
-    relatedTermLink,
-  ]);
-
-  const cleanup = async () => {
-    await glossary.delete(apiContext);
-    await afterAction();
-  };
-
-  return { glossary, term1, term2, cleanup };
 };
 
 const escapeFqnForRowKey = (fqn: string) =>
@@ -884,187 +818,6 @@ export const confirmationDragAndDropGlossary = async (
   expect(patchResponse.status()).toBe(200);
 };
 
-export const changeTermHierarchyFromModal = async (
-  page: Page,
-  entityDisplayName: string,
-  entityFqn: string,
-  isGlossaryTerm = true
-) => {
-  await page.getByTestId('manage-button').click();
-  await page.getByTestId('change-parent-button').click();
-
-  // Scope to the dialog: the bare `Select Parent` label can also match other
-  // pickers on the page.
-  const hierarchyModal = page.getByTestId('change-parent-hierarchy-modal');
-  await expect(hierarchyModal).toBeVisible();
-
-  // A glossary sits at the picker's root; only a term has to be searched for.
-  await pickGlossaryTermInField(
-    page,
-    hierarchyModal.getByTestId('change-parent-select'),
-    {
-      name: entityDisplayName,
-      displayName: isGlossaryTerm ? entityDisplayName : undefined,
-      fullyQualifiedName: entityFqn,
-    }
-  );
-
-  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*/moveAsync');
-  await hierarchyModal.getByRole('button', { name: 'Save' }).click();
-  await saveRes;
-
-  await expect(hierarchyModal).toBeHidden();
-};
-
-export const addSynonyms = async (page: Page, synonyms: string[]) => {
-  await page.getByTestId('synonym-add-button').click();
-  const synonymsInput = page
-    .getByTestId('synonyms-select')
-    .getByRole('combobox');
-
-  for (const synonym of synonyms) {
-    await synonymsInput.fill(synonym);
-    await synonymsInput.press('Enter');
-  }
-
-  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-  await page.getByTestId('save-synonym-btn').click();
-  await saveRes;
-
-  for (const synonym of synonyms) {
-    await expect(page.getByTestId(synonym)).toBeVisible();
-  }
-};
-
-export const addReferences = async (
-  page: Page,
-  references: { name: string; url: string }[]
-) => {
-  await page.getByTestId('term-references-add-button').click();
-
-  await expect(
-    page.getByTestId('glossary-term-references-modal').getByText('References')
-  ).toBeVisible();
-
-  for (const [index, value] of references.entries()) {
-    await page.locator(`#references_${index}_name`).fill(value.name);
-    await page.locator(`#references_${index}_endpoint`).fill(value.url);
-    if (index < references.length - 1) {
-      await page.getByTestId('add-references-button').click();
-    }
-  }
-  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-  await page.getByTestId('save-btn').click();
-  await saveRes;
-
-  for (const reference of references) {
-    await expect(
-      page.getByTestId(`reference-link-${reference.name}`)
-    ).toBeVisible();
-  }
-};
-
-export const addRelatedTerms = async (
-  page: Page,
-  relatedTerms: GlossaryTerm[]
-) => {
-  await page.getByTestId('related-term-add-button').click();
-
-  const trigger = page.locator('[data-testid^="term-picker-"]').first();
-
-  for (const term of relatedTerms) {
-    await pickGlossaryTermInField(page, trigger, {
-      name: get(term, 'responseData.name'),
-      displayName: get(term, 'responseData.displayName'),
-      fullyQualifiedName: get(term, 'responseData.fullyQualifiedName'),
-    });
-  }
-
-  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-  await page.getByTestId('save-related-terms').click();
-  await saveRes;
-
-  for (const term of relatedTerms) {
-    const entityName = get(term, 'responseData.displayName');
-    await expect(page.getByTestId(entityName)).toBeVisible();
-  }
-};
-
-export const getRelationRows = (page: Page) =>
-  page.locator('[data-testid^="relation-row-"]');
-
-export const getOnlyRelationRow = async (page: Page) => {
-  const rows = getRelationRows(page);
-  await expect(rows).toHaveCount(1);
-
-  return rows;
-};
-
-// Row ids are Date.now() values, so the added row is the one with a new id.
-export const addRelationRow = async (page: Page) => {
-  const rows = getRelationRows(page);
-  const readIds = () =>
-    rows.evaluateAll((nodes) =>
-      nodes.map((node) => node.getAttribute('data-testid') ?? '')
-    );
-  const before = await readIds();
-
-  await page.getByTestId('add-row-button').click();
-  await expect(rows).toHaveCount(before.length + 1);
-
-  const added = (await readIds()).find((id) => !before.includes(id)) ?? '';
-
-  return page.getByTestId(added);
-};
-
-// Re-pick until the trigger shows the label: the non-modal popover closes on scroll or misclicks a neighbour.
-export const selectRelationType = async (
-  page: Page,
-  row: Locator,
-  relationTypeLabel: string
-) => {
-  const relationTypeTrigger = row.locator('button[aria-haspopup="listbox"]');
-
-  await expect(async () => {
-    await selectOptionWithRetry(
-      relationTypeTrigger,
-      page.getByRole('option', { exact: true, name: relationTypeLabel })
-    );
-    await expect(relationTypeTrigger).toHaveText(relationTypeLabel, {
-      timeout: 2000,
-    });
-  }).toPass({ timeout: 30000 });
-};
-
-export const addRelatedTermsByRelationType = async (
-  page: Page,
-  rows: Array<{ relationTypeLabel: string; terms: GlossaryTerm[] }>
-) => {
-  await page.getByTestId('related-term-add-button').click();
-
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const rowLocator =
-      i === 0 ? await getOnlyRelationRow(page) : await addRelationRow(page);
-
-    await selectRelationType(page, rowLocator, row.relationTypeLabel);
-
-    const trigger = rowLocator.locator('[data-testid^="term-picker-"]');
-
-    for (const term of row.terms) {
-      await pickGlossaryTermInField(page, trigger, {
-        name: get(term, 'responseData.name'),
-        displayName: get(term, 'responseData.displayName'),
-        fullyQualifiedName: get(term, 'responseData.fullyQualifiedName'),
-      });
-    }
-  }
-
-  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-  await page.getByTestId('save-related-terms').click();
-  await saveRes;
-};
-
 export const createDescriptionTaskForGlossary = async (
   page: Page,
   value: TaskDetails,
@@ -1513,59 +1266,6 @@ export const expandTreeNodeByName = async (
     await expandButton.click();
     await waitForAllLoadersToDisappear(page);
   }
-};
-
-export const expandToGlossaryTermChildren = async (
-  page: Page,
-  glossaryDisplayName: string,
-  parentTermDisplayName?: string
-) => {
-  const glossaryField = page.getByTestId('glossary-terms');
-  await expect(glossaryField).toBeVisible();
-
-  // The first click can be swallowed while the drawer is still settling, which
-  // leaves the tree popover closed. Re-open until the treegrid actually renders
-  // (`display: contents` has no box, so wait on the tree inside it). Only click
-  // when the popover is closed, so we never toggle an already-open dropdown.
-  const treeContent = getTreeDropdownContent(page);
-  await expect(async () => {
-    if (!(await treeContent.isVisible())) {
-      await glossaryField.click();
-    }
-    await expect(treeContent).toBeVisible({ timeout: 3000 });
-  }).toPass({ timeout: 30000 });
-
-  await expandTreeNodeByName(page, glossaryDisplayName);
-  if (parentTermDisplayName) {
-    await expandTreeNodeByName(page, parentTermDisplayName, { search: false });
-  }
-};
-
-export const expectRadio = async (page: Page, nodeId: string) => {
-  const control = getSelectionControl(page, nodeId);
-  await expect(control).toBeVisible();
-  await expect(control).toHaveAttribute('data-testid', `radio-${nodeId}`);
-};
-
-export const expectCheckbox = async (page: Page, nodeId: string) => {
-  const control = getSelectionControl(page, nodeId);
-  await expect(control).toBeVisible();
-  await expect(control).toHaveAttribute('data-testid', `checkbox-${nodeId}`);
-};
-
-export const expectChecked = async (page: Page, nodeId: string) => {
-  const control = getSelectionControl(page, nodeId);
-  await expect(control).toHaveAttribute('data-selected', 'true');
-};
-
-export const expectNotChecked = async (page: Page, nodeId: string) => {
-  const control = getSelectionControl(page, nodeId);
-  await expect(control).not.toHaveAttribute('data-selected', 'true');
-};
-
-export const clickTreeNode = async (page: Page, nodeId: string) => {
-  const node = getTreeNode(page, nodeId);
-  await node.click();
 };
 
 // GlossaryTermApprovalWorkflow owns every glossary term's lifecycle stage, so a direct stage change
