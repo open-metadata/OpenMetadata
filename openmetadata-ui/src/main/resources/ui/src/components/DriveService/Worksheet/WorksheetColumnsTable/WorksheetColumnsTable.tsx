@@ -37,8 +37,13 @@ import {
   Worksheet,
 } from '../../../../generated/entity/data/worksheet';
 import { TagLabel } from '../../../../generated/type/tagLabel';
+import { useColumnSearch } from '../../../../hooks/useColumnSearch';
 import { useTreeTagFilter } from '../../../../hooks/useTreeTagFilter';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  highlightSearchArrayElement,
+  highlightSearchText,
+} from '../../../../utils/EntitySearchUtils';
 import { columnFilterIcon } from '../../../../utils/TableColumn.util';
 import {
   pruneEmptyChildren,
@@ -52,6 +57,7 @@ import {
 } from '../../../../utils/TableUtils';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import CopyLinkButton from '../../../common/CopyLinkButton/CopyLinkButton';
+import NoSearchResultsPlaceholder from '../../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import ErrorPlaceHolder from '../../../common/ErrorWithPlaceholder/ErrorPlaceHolder';
 import Table from '../../../common/Table/Table';
@@ -81,6 +87,8 @@ function WorksheetColumnsTable() {
   const [editWorksheetColumnDescription, setEditWorksheetColumnDescription] =
     useState<Column>();
 
+  const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
+
   const {
     editDescriptionPermission,
     editGlossaryTermsPermission,
@@ -104,11 +112,6 @@ function WorksheetColumnsTable() {
     () => pruneEmptyChildren(worksheetDetails?.columns ?? []),
     [worksheetDetails?.columns]
   );
-
-  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
-  useEffect(() => {
-    setDisplayedColumns(schema);
-  }, [schema, setDisplayedColumns]);
 
   const handleFieldClick = (field: Column) => {
     openColumnDetailPanel(field);
@@ -160,6 +163,15 @@ function WorksheetColumnsTable() {
 
   const { tagFilterState, filteredData, handleTableChange } =
     useTreeTagFilter(schema);
+  const { searchText, searchedData, searchProps } = useColumnSearch(
+    filteredData,
+    setExpandedRowKeys
+  );
+
+  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
+  useEffect(() => {
+    setDisplayedColumns(searchedData);
+  }, [searchedData, setDisplayedColumns]);
 
   const columns: ColumnsType<Column> = useMemo(
     () => [
@@ -199,7 +211,7 @@ function WorksheetColumnsTable() {
                     'm-b-0 d-block break-word text-link-color'
                   )}
                   data-testid="column-name">
-                  {name}
+                  {highlightSearchArrayElement(name, searchText)}
                 </Typography.Text>
                 {record.fullyQualifiedName && (
                   <CopyLinkButton
@@ -212,7 +224,10 @@ function WorksheetColumnsTable() {
                 <Typography.Text
                   className="m-b-0 d-block break-word"
                   data-testid="column-display-name">
-                  {getEntityName(record)}
+                  {highlightSearchArrayElement(
+                    getEntityName(record),
+                    searchText
+                  )}
                 </Typography.Text>
               )}
             </div>
@@ -239,7 +254,10 @@ function WorksheetColumnsTable() {
               }}
               title={toLower(dataTypeDisplay)}>
               <Typography.Text ellipsis className="cursor-pointer">
-                {dataTypeDisplay ?? record.dataType}
+                {highlightSearchArrayElement(
+                  dataTypeDisplay ?? record.dataType,
+                  searchText
+                )}
               </Typography.Text>
             </Tooltip>
           );
@@ -254,7 +272,7 @@ function WorksheetColumnsTable() {
           <TableDescription
             columnData={{
               fqn: record.fullyQualifiedName ?? '',
-              field: record.description,
+              field: highlightSearchText(record.description, searchText),
             }}
             entityFqn={worksheetDetails.fullyQualifiedName ?? ''}
             entityType={EntityType.WORKSHEET}
@@ -321,6 +339,7 @@ function WorksheetColumnsTable() {
       editWorksheetColumnDescription,
       getEntityName,
       handleWorksheetColumnTagChange,
+      searchText,
       tagFilterState,
     ]
   );
@@ -335,15 +354,25 @@ function WorksheetColumnsTable() {
         className="align-table-filter-left"
         columns={columns}
         data-testid="worksheet-data-model-table"
-        dataSource={filteredData}
+        dataSource={searchedData}
         defaultVisibleColumns={DEFAULT_WORKSHEET_DATA_MODEL_VISIBLE_COLUMNS}
         expandable={{
           ...getTableExpandableConfig<Column>(false, 'text-link-color'),
           rowExpandable: (record) => !isEmpty(record.children),
+          expandedRowKeys,
+          onExpandedRowsChange: (keys) => setExpandedRowKeys(keys as string[]),
+        }}
+        locale={{
+          emptyText: (
+            <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+              <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+            </div>
+          ),
         }}
         pagination={false}
         rowKey="fullyQualifiedName"
         scroll={TABLE_SCROLL_VALUE}
+        searchProps={searchProps}
         size="small"
         staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
         onChange={handleTableChange}

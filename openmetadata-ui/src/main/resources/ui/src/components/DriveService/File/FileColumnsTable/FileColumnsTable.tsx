@@ -34,8 +34,13 @@ import { EntityType } from '../../../../enums/entity.enum';
 import { File } from '../../../../generated/entity/data/file';
 import { Column, TagSource } from '../../../../generated/entity/data/table';
 import { TagLabel } from '../../../../generated/type/tagLabel';
+import { useColumnSearch } from '../../../../hooks/useColumnSearch';
 import { useTreeTagFilter } from '../../../../hooks/useTreeTagFilter';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  highlightSearchArrayElement,
+  highlightSearchText,
+} from '../../../../utils/EntitySearchUtils';
 import { columnFilterIcon } from '../../../../utils/TableColumn.util';
 import {
   pruneEmptyChildren,
@@ -48,6 +53,7 @@ import {
   prepareConstraintIcon,
 } from '../../../../utils/TableUtils';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
+import NoSearchResultsPlaceholder from '../../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import ErrorPlaceHolder from '../../../common/ErrorWithPlaceholder/ErrorPlaceHolder';
 import Table from '../../../common/Table/Table';
@@ -74,6 +80,8 @@ function FileColumnsTable() {
 
   const [editFileColumnDescription, setEditFileColumnDescription] =
     useState<Column>();
+
+  const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
 
   const {
     editDescriptionPermission,
@@ -146,6 +154,10 @@ function FileColumnsTable() {
 
   const { tagFilterState, filteredData, handleTableChange } =
     useTreeTagFilter(prunedChildrenSchema);
+  const { searchText, searchedData, searchProps } = useColumnSearch(
+    filteredData,
+    setExpandedRowKeys
+  );
 
   const columns: ColumnsType<Column> = useMemo(
     () => [
@@ -170,14 +182,17 @@ function FileColumnsTable() {
                 <Typography.Text
                   className={classNames('m-b-0 d-block break-word')}
                   data-testid="column-name">
-                  {name}
+                  {highlightSearchArrayElement(name, searchText)}
                 </Typography.Text>
               </div>
               {isEmpty(displayName) ? null : (
                 <Typography.Text
                   className="m-b-0 d-block break-word"
                   data-testid="column-display-name">
-                  {getEntityName(record)}
+                  {highlightSearchArrayElement(
+                    getEntityName(record),
+                    searchText
+                  )}
                 </Typography.Text>
               )}
             </div>
@@ -204,7 +219,10 @@ function FileColumnsTable() {
               }}
               title={toLower(dataTypeDisplay)}>
               <Typography.Text ellipsis className="cursor-pointer">
-                {dataTypeDisplay ?? record.dataType}
+                {highlightSearchArrayElement(
+                  dataTypeDisplay ?? record.dataType,
+                  searchText
+                )}
               </Typography.Text>
             </Tooltip>
           );
@@ -219,7 +237,7 @@ function FileColumnsTable() {
           <TableDescription
             columnData={{
               fqn: record.fullyQualifiedName ?? '',
-              field: record.description,
+              field: highlightSearchText(record.description, searchText),
             }}
             entityFqn={fileDetails?.fullyQualifiedName ?? ''}
             entityType={EntityType.FILE}
@@ -286,6 +304,7 @@ function FileColumnsTable() {
       editFileColumnDescription,
       getEntityName,
       handleFileColumnTagChange,
+      searchText,
       tagFilterState,
     ]
   );
@@ -300,15 +319,25 @@ function FileColumnsTable() {
         className="align-table-filter-left"
         columns={columns}
         data-testid="file-columns-table"
-        dataSource={filteredData}
+        dataSource={searchedData}
         defaultVisibleColumns={DEFAULT_WORKSHEET_DATA_MODEL_VISIBLE_COLUMNS}
         expandable={{
           ...getTableExpandableConfig<Column>(),
           rowExpandable: (record) => !isEmpty(record.children),
+          expandedRowKeys,
+          onExpandedRowsChange: (keys) => setExpandedRowKeys(keys as string[]),
+        }}
+        locale={{
+          emptyText: (
+            <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+              <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+            </div>
+          ),
         }}
         pagination={false}
         rowKey="fullyQualifiedName"
         scroll={TABLE_SCROLL_VALUE}
+        searchProps={searchProps}
         size="small"
         staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
         onChange={handleTableChange}
