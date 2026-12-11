@@ -16,10 +16,10 @@
  */
 export interface UserPreferences {
     /**
-     * List of typed per-user UI preferences (e.g. appMode). Each entry is a discriminated union
-     * keyed by `type`.
+     * List of typed per-user UI preferences (e.g. appMode, aiModeIntroVideo). Each entry is a
+     * discriminated union keyed by `type`.
      */
-    preferences: AppModePreference[];
+    preferences: Preference[];
     /**
      * Last update time corresponding to the new version of the preferences in Unix epoch time
      * milliseconds.
@@ -33,14 +33,22 @@ export interface UserPreferences {
 
 /**
  * User preference for app-mode boot behavior (AI vs Classic).
+ *
+ * Whether the user has dismissed the "Classic to AI mode" intro video that opens on their
+ * first AI-mode visit. Stored on the server so the video does not reopen on another browser
+ * or device.
  */
-export interface AppModePreference {
+export interface Preference {
     config: Config;
     type:   Type;
 }
 
 export interface Config {
-    value: Value | null;
+    value?: Value | null;
+    /**
+     * True once the user has closed the intro video.
+     */
+    seen?: boolean;
 }
 
 export enum Value {
@@ -49,5 +57,6 @@ export enum Value {
 }
 
 export enum Type {
+    AIModeIntroVideo = "aiModeIntroVideo",
     AppMode = "appMode",
 }

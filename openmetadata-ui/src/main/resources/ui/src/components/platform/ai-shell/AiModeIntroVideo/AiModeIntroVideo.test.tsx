@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-
 import {
   act,
   cleanup,
@@ -19,31 +18,43 @@ import {
   screen,
 } from '@testing-library/react';
 import { User } from '../../../../generated/entity/teams/user';
-import { usePersistentStorage } from '../../../../hooks/currentUserStore/useCurrentUserStore';
+import {
+  resetBackendSyncState,
+  usePersistentStorage,
+} from '../../../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import { putUserPreference } from '../../../../rest/userAPI';
 import AiModeIntroVideo from './AiModeIntroVideo';
 import {
   AI_MODE_INTRO_VIDEO_DELAY_MS,
-  AI_MODE_INTRO_VIDEO_URL,
+  AI_MODE_INTRO_VIDEO_EMBED_URL,
 } from './AiModeIntroVideo.constants';
 
-const USER_NAME = 'intro-user';
+jest.mock('../../../../rest/userAPI', () => ({
+  putUserPreference: jest.fn().mockResolvedValue({ preferences: [] }),
+  deleteUserPreference: jest.fn(),
+}));
 
-// The modal is a lazy chunk, so a "not shown" check is only meaningful once
-// that chunk has had the chance to load.
-const flushLazyModal = () =>
-  act(async () => {
-    await import('./AiModeIntroVideoModal');
-  });
+const USER_ID = 'intro-user-id';
+const USER_NAME = 'intro-user';
+// Longer than the preference store's write debounce, so a queued PUT is sent.
+const SYNC_FLUSH_MS = 1000;
 
 const advanceBy = (ms: number) =>
   act(() => {
     jest.advanceTimersByTime(ms);
   });
 
+const introDialog = () =>
+  screen.queryByRole('dialog', { name: 'message.ai-mode-intro-video-title' });
+
+const seenFlag = () =>
+  usePersistentStorage.getState().getUserPreference(USER_NAME)
+    .hasSeenAiModeIntroVideo;
+
 const renderForUser = (hasSeenAiModeIntroVideo?: boolean) => {
   useApplicationStore.setState({
-    currentUser: { id: 'intro-user-id', name: USER_NAME } as User,
+    currentUser: { id: USER_ID, name: USER_NAME } as User,
   });
   if (hasSeenAiModeIntroVideo !== undefined) {
     usePersistentStorage
@@ -62,19 +73,18 @@ describe('AiModeIntroVideo', () => {
   afterEach(() => {
     cleanup();
     jest.useRealTimers();
+    jest.clearAllMocks();
+    resetBackendSyncState();
     usePersistentStorage.getState().clearUserPreference(USER_NAME);
     useApplicationStore.setState({ currentUser: undefined });
   });
 
-  it('plays the Classic-to-AI-mode video on the first visit to AI mode', async () => {
+  it('plays the Classic-to-AI-mode video on the first visit to AI mode', () => {
     renderForUser();
     advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
 
-    const dialog = await screen.findByRole('dialog', {
-      name: 'message.ai-mode-intro-video-title',
-    });
+    const dialog = introDialog();
 
-    expect(dialog).toHaveTextContent('message.ai-mode-intro-video-title');
     expect(dialog).toHaveTextContent('message.ai-mode-intro-video-description');
 
     [
@@ -85,109 +95,91 @@ describe('AiModeIntroVideo', () => {
       'label.navigation',
     ].forEach((label) => expect(screen.getByText(label)).toBeInTheDocument());
 
-    const videoId = new URL(AI_MODE_INTRO_VIDEO_URL).searchParams.get('v');
-
     expect(
       screen.getByTitle('message.ai-mode-intro-video-title')
-    ).toHaveAttribute(
-      'src',
-      expect.stringContaining(`https://www.youtube.com/embed/${videoId}`)
-    );
+    ).toHaveAttribute('src', AI_MODE_INTRO_VIDEO_EMBED_URL);
   });
 
-  it('lets the user see AI mode for a few seconds before opening', async () => {
+  it('lets the user see AI mode for a few seconds before opening', () => {
     renderForUser();
     advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS - 1);
-    await flushLazyModal();
 
-    expect(
-      screen.queryByTestId('ai-mode-intro-video-dialog')
-    ).not.toBeInTheDocument();
+    expect(introDialog()).not.toBeInTheDocument();
 
     advanceBy(1);
 
-    expect(
-      await screen.findByTestId('ai-mode-intro-video-dialog')
-    ).toBeInTheDocument();
+    expect(introDialog()).toBeInTheDocument();
   });
 
-  it('waits for the next visit when the user leaves AI mode before it opens', async () => {
+  it('waits for the next visit when the user leaves AI mode before it opens', () => {
     const { unmount } = renderForUser();
     advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS - 1);
     unmount();
-    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
+    advanceBy(SYNC_FLUSH_MS);
 
-    expect(
-      usePersistentStorage.getState().getUserPreference(USER_NAME)
-        .hasSeenAiModeIntroVideo
-    ).toBeUndefined();
+    expect(seenFlag()).toBeUndefined();
+    expect(putUserPreference).not.toHaveBeenCalled();
 
     render(<AiModeIntroVideo />);
     advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
 
-    expect(
-      await screen.findByTestId('ai-mode-intro-video-dialog')
-    ).toBeInTheDocument();
+    expect(introDialog()).toBeInTheDocument();
   });
 
-  it('remembers the dismissal so the video does not open again', async () => {
+  it('saves the dismissal to the server so the video does not open again', async () => {
     const { unmount } = renderForUser();
     advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
 
-    fireEvent.click(await screen.findByTestId('close-resource-player'));
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    advanceBy(SYNC_FLUSH_MS);
+    await act(async () => {
+      await Promise.resolve();
+    });
 
-    expect(
-      screen.queryByTestId('ai-mode-intro-video-dialog')
-    ).not.toBeInTheDocument();
-    expect(
-      usePersistentStorage.getState().getUserPreference(USER_NAME)
-        .hasSeenAiModeIntroVideo
-    ).toBe(true);
+    expect(introDialog()).not.toBeInTheDocument();
+    expect(seenFlag()).toBe(true);
+    expect(putUserPreference).toHaveBeenCalledWith(
+      USER_ID,
+      'aiModeIntroVideo',
+      { seen: true }
+    );
 
     unmount();
     render(<AiModeIntroVideo />);
     advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
-    await flushLazyModal();
 
-    expect(
-      screen.queryByTestId('ai-mode-intro-video-dialog')
-    ).not.toBeInTheDocument();
+    expect(introDialog()).not.toBeInTheDocument();
   });
 
-  it('remembers a dismissal by Escape too', async () => {
+  it('saves a dismissal by Escape too', () => {
     renderForUser();
     advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
 
-    fireEvent.keyDown(await screen.findByTestId('ai-mode-intro-video-dialog'), {
+    fireEvent.keyDown(screen.getByTestId('ai-mode-intro-video-dialog'), {
       key: 'Escape',
     });
+    advanceBy(SYNC_FLUSH_MS);
 
-    expect(
-      screen.queryByTestId('ai-mode-intro-video-dialog')
-    ).not.toBeInTheDocument();
-    expect(
-      usePersistentStorage.getState().getUserPreference(USER_NAME)
-        .hasSeenAiModeIntroVideo
-    ).toBe(true);
+    expect(introDialog()).not.toBeInTheDocument();
+    expect(seenFlag()).toBe(true);
+    expect(putUserPreference).toHaveBeenCalledWith(
+      USER_ID,
+      'aiModeIntroVideo',
+      { seen: true }
+    );
   });
 
-  it('stays closed for a user who already dismissed it', async () => {
+  it('stays closed for a user who already dismissed it', () => {
     renderForUser(true);
     advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
-    await flushLazyModal();
 
-    expect(
-      screen.queryByTestId('ai-mode-intro-video-dialog')
-    ).not.toBeInTheDocument();
+    expect(introDialog()).not.toBeInTheDocument();
   });
 
-  it('waits for the signed-in user before opening', async () => {
+  it('waits for the signed-in user before opening', () => {
     render(<AiModeIntroVideo />);
     advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
-    await flushLazyModal();
 
-    expect(
-      screen.queryByTestId('ai-mode-intro-video-dialog')
-    ).not.toBeInTheDocument();
+    expect(introDialog()).not.toBeInTheDocument();
   });
 });

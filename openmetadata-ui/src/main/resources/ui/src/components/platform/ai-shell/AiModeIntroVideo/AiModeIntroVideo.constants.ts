@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 
-export const AI_MODE_INTRO_VIDEO_URL =
-  'https://www.youtube.com/watch?v=RO4h2Urp06k';
+// "Classic to AI Mode: Where Everything Moved" (youtube.com/watch?v=RO4h2Urp06k).
+export const AI_MODE_INTRO_VIDEO_EMBED_URL =
+  'https://www.youtube.com/embed/RO4h2Urp06k';
 
 // Opening on arrival hides the new layout the video is about; a short wait
 // lets the user see AI mode first.

@@ -11,21 +11,17 @@
  *  limitations under the License.
  */
 
-import { lazy, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useCurrentUserPreferences } from '../../../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
-import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import { AI_MODE_INTRO_VIDEO_DELAY_MS } from './AiModeIntroVideo.constants';
-
-const AiModeIntroVideoModal = withSuspenseFallback(
-  lazy(() => import('./AiModeIntroVideoModal'))
-);
+import AiModeIntroVideoModal from './AiModeIntroVideoModal';
 
 /**
  * Shows where Classic pages live in AI mode: opens a few seconds into the
  * user's first visit to AI mode and never again once dismissed. Leaving AI
- * mode before then cancels it until the next visit. The player is loaded only
- * for that one visit.
+ * mode before then cancels it until the next visit. `AppShell` loads this
+ * chunk lazily.
  *
  * ADR:2026-12-11-the-ai-mode-intro-video-opens-five-seconds-into-a-first-visit
  */

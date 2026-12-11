@@ -22,7 +22,6 @@ import {
   ResourcePlayerModal,
 } from './ResourcePlayerModal.component';
 import { StorylaneTour } from './StorylaneTour.component';
-import { VideoPlayer } from './VideoPlayer.component';
 
 // The modal tests pass the list row, so a failed refetch falls back to it.
 jest.mock('../../../rest/learningResourceAPI', () => ({
@@ -82,17 +81,6 @@ describe('ResourcePlayerModal', () => {
     );
 
     expect(screen.getByText('Test Resource')).toBeInTheDocument();
-  });
-
-  it('should name the dialog after the resource for screen readers', () => {
-    const resource = createMockResource('Video');
-    render(
-      <ResourcePlayerModal open resource={resource} onClose={mockOnClose} />
-    );
-
-    expect(
-      screen.getByRole('dialog', { name: 'Test Resource' })
-    ).toBeInTheDocument();
   });
 
   it('should not render modal content when open is false', () => {
@@ -205,22 +193,14 @@ describe('ResourcePlayerModal', () => {
   });
 
   it('should use resource name as fallback when displayName is not provided', () => {
-    (VideoPlayer as jest.Mock).mockImplementationOnce(
-      jest.requireActual('./VideoPlayer.component').VideoPlayer
-    );
     const resource = createMockResource('Video', {
       displayName: undefined,
-      source: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
     });
     render(
       <ResourcePlayerModal open resource={resource} onClose={mockOnClose} />
     );
 
     expect(screen.getByText('test-resource')).toBeInTheDocument();
-    expect(screen.getByTitle('test-resource')).toHaveAttribute(
-      'src',
-      expect.stringContaining('https://www.youtube.com/embed/dQw4w9WgXcQ')
-    );
   });
 
   it('should display all category tags when more than 3 categories', () => {

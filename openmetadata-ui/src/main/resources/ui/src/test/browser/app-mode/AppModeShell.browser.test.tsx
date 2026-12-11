@@ -305,7 +305,22 @@ describe(
 );
 
 describe('AI app mode › intro video', suiteTimeout(120_000), () => {
-  test('a first AI-mode visit shows the shell first, then opens the intro video, and Escape dismisses it for good', async () => {
+  test('a first AI-mode visit shows the shell first, then opens the intro video, and Escape saves the dismissal to the server', async () => {
+    const savedPreferences: unknown[] = [];
+    worker.use(
+      http.put(
+        `/api/v1/users/${ADMIN_USER.id}/preferences/aiModeIntroVideo`,
+        async ({ request }) => {
+          const body = await request.json();
+          savedPreferences.push(body);
+
+          return HttpResponse.json({
+            userId: ADMIN_USER.id,
+            preferences: [body],
+          });
+        }
+      )
+    );
     await mountApp('/explore', DefaultAppMode.AI, { isFirstAiModeVisit: true });
 
     const dialog = page.getByRole('dialog', {
@@ -329,5 +344,8 @@ describe('AI app mode › intro video', suiteTimeout(120_000), () => {
       usePersistentStorage.getState().getUserPreference(ADMIN_USER.name)
         .hasSeenAiModeIntroVideo
     ).toBe(true);
+    await expect
+      .poll(() => savedPreferences)
+      .toEqual([{ type: 'aiModeIntroVideo', config: { seen: true } }]);
   });
 });

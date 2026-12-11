@@ -13,9 +13,6 @@
 
 // The players sit in a padded 16:9 box capped at 1200px wide and at the
 // height of a 16:9 box 947px wide (532.6875px).
-// A player in a modal scrolls inside the dialog rather than past the viewport.
-export const PLAYER_DIALOG_BODY_CLASS = 'tw:max-h-[90vh] tw:overflow-auto';
-
 export const PLAYER_PADDING_CLASS = 'tw:px-12 tw:py-6';
 
 export const PLAYER_MAX_HEIGHT_CLASS = 'tw:max-h-[532.6875px]';

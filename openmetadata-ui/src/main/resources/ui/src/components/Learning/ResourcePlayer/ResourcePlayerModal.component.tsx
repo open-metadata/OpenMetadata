@@ -30,7 +30,7 @@ import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { TFunction } from 'i18next';
 import { DateTime } from 'luxon';
-import React, { FC, useEffect, useRef, useState } from 'react';
+import React, { FC, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PAGE_IDS, ResourceType } from '../../../constants/Learning.constants';
 import type { LearningResource } from '../../../rest/learningResourceAPI';
@@ -45,15 +45,11 @@ import {
 } from '../Learning.interface';
 import { ArticleViewer } from './ArticleViewer.component';
 import { PdfViewer } from './PdfViewer';
-import { PLAYER_DIALOG_BODY_CLASS } from './ResourcePlayer.constants';
-import {
-  ResourcePlayerDialogProps,
-  ResourcePlayerFrameProps,
-  ResourcePlayerHeaderContent,
-  ResourcePlayerModalProps,
-} from './ResourcePlayerModal.interface';
+import { ResourcePlayerModalProps } from './ResourcePlayerModal.interface';
 import { StorylaneTour } from './StorylaneTour.component';
 import { VideoPlayer } from './VideoPlayer.component';
+
+const FULLSCREEN_CONTAINER_ID = 'resource-player-fullscreen';
 
 const FULLSCREEN_PLAYER_CLASS = [
   'tw:flex-1 tw:min-h-0',
@@ -86,7 +82,7 @@ const getCategoryColor = (category: string) =>
   CATEGORY_BADGE_COLORS[category as ResourceCategory] ?? 'gray';
 
 interface ResourceHeaderProps {
-  content: ResourcePlayerHeaderContent;
+  resource: LearningResource;
   isFullScreen: boolean;
   onFullScreenToggle: () => void;
   onClose?: () => void;
@@ -130,26 +126,14 @@ const ResourceDateDuration: FC<{ resource: LearningResource }> = ({
   );
 };
 
-const getResourceHeaderContent = (
-  resource: LearningResource
-): ResourcePlayerHeaderContent => ({
-  title: resource.displayName || resource.name,
-  description: resource.description,
-  badges: (resource.categories ?? []).map((category) => ({
-    label: getCategoryLabel(category),
-    color: getCategoryColor(category),
-  })),
-  chips: (resource.contexts ?? []).map((ctx) => getContextLabel(ctx.pageId)),
-  meta: <ResourceDateDuration resource={resource} />,
-});
-
 const ResourceHeaderTitleRow: FC<ResourceHeaderProps> = ({
-  content,
+  resource,
   isFullScreen,
   onFullScreenToggle,
   onClose,
 }) => {
   const { t } = useTranslation();
+  const categoryTags = resource.categories ?? [];
 
   return (
     <Box align="start" className="tw:justify-between" gap={2}>
@@ -159,27 +143,31 @@ const ResourceHeaderTitleRow: FC<ResourceHeaderProps> = ({
             className="tw:text-primary tw:break-words"
             size="text-md"
             weight="semibold">
-            {content.title}
+            {resource.displayName || resource.name}
           </Typography>
-          {content.badges.map((badge) => (
-            <Badge color={badge.color} key={badge.label} size="sm" type="color">
-              {badge.label}
+          {categoryTags.map((category) => (
+            <Badge
+              color={getCategoryColor(category)}
+              key={category}
+              size="sm"
+              type="color">
+              {getCategoryLabel(category)}
             </Badge>
           ))}
         </Box>
 
-        {content.description && (
+        {resource.description && (
           <Typography
-            aria-label={content.description}
+            aria-label={resource.description}
             className="tw:pt-1 tw:text-[13px] tw:text-tertiary"
             size="text-sm">
-            {content.description}
+            {resource.description}
           </Typography>
         )}
       </Box>
 
       <Box align="center" className="tw:shrink-0" gap={1}>
-        {content.meta}
+        <ResourceDateDuration resource={resource} />
         <ButtonUtility
           aria-label={
             isFullScreen ? t('label.exit-full-screen') : t('label.fullscreen')
@@ -206,16 +194,20 @@ const ResourceHeaderTitleRow: FC<ResourceHeaderProps> = ({
   );
 };
 
-const ResourceHeaderMetaRow: FC<{ chips: string[] }> = ({ chips }) => {
-  if (chips.length === 0) {
+const ResourceHeaderMetaRow: FC<{ resource: LearningResource }> = ({
+  resource,
+}) => {
+  const contextItems = resource.contexts ?? [];
+
+  if (contextItems.length === 0) {
     return null;
   }
 
   return (
     <Box className="tw:flex-wrap tw:gap-2 tw:pt-3">
-      {chips.map((chip) => (
-        <Badge color="gray" key={chip} size="sm" type="color">
-          {chip}
+      {contextItems.map((ctx) => (
+        <Badge color="gray" key={ctx.pageId} size="sm" type="color">
+          {getContextLabel(ctx.pageId)}
         </Badge>
       ))}
     </Box>
@@ -223,7 +215,7 @@ const ResourceHeaderMetaRow: FC<{ chips: string[] }> = ({ chips }) => {
 };
 
 const ResourceHeader: FC<ResourceHeaderProps> = ({
-  content,
+  resource,
   isFullScreen,
   onFullScreenToggle,
   onClose,
@@ -235,89 +227,14 @@ const ResourceHeader: FC<ResourceHeaderProps> = ({
     )}
     direction="col">
     <ResourceHeaderTitleRow
-      content={content}
       isFullScreen={isFullScreen}
+      resource={resource}
       onClose={onClose}
       onFullScreenToggle={onFullScreenToggle}
     />
-    <ResourceHeaderMetaRow chips={content.chips} />
+    <ResourceHeaderMetaRow resource={resource} />
   </Box>
 );
-
-/**
- * The player chrome — header (title, badges, chips, meta) with fullscreen and
- * close controls above the player itself. Also used for videos that are not
- * learning resources, such as the AI-mode intro.
- */
-export const ResourcePlayerFrame: FC<ResourcePlayerFrameProps> = ({
-  header,
-  onClose,
-  className,
-  children,
-}) => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [isFullScreen, setIsFullScreen] = useState(false);
-
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      setIsFullScreen(Boolean(document.fullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      if (document.fullscreenElement) {
-        void document.exitFullscreen();
-      }
-    };
-  }, []);
-
-  const handleFullScreenToggle = async () => {
-    const element = containerRef.current;
-    if (!element) {
-      return;
-    }
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-        setIsFullScreen(false);
-      } else {
-        await element.requestFullscreen();
-        setIsFullScreen(true);
-      }
-    } catch {
-      setIsFullScreen((prev) => !prev);
-    }
-  };
-
-  return (
-    <Box
-      className={classNames(
-        'tw:flex tw:flex-col tw:min-h-0',
-        isFullScreen
-          ? 'tw:h-screen tw:w-screen tw:overflow-hidden tw:bg-tertiary'
-          : className
-      )}
-      direction="col"
-      ref={containerRef}>
-      <ResourceHeader
-        content={header}
-        isFullScreen={isFullScreen}
-        onClose={onClose}
-        onFullScreenToggle={handleFullScreenToggle}
-      />
-
-      <Box
-        className={classNames(
-          'tw:w-full tw:bg-tertiary',
-          isFullScreen && FULLSCREEN_PLAYER_CLASS
-        )}
-        direction="col">
-        {children}
-      </Box>
-    </Box>
-  );
-};
 
 interface ResourcePlayerProps {
   /** Shown while the full resource loads; the player fetches it by id. */
@@ -336,6 +253,7 @@ export const ResourcePlayer: FC<ResourcePlayerProps> = ({
   className,
 }) => {
   const { t } = useTranslation();
+  const [isFullScreen, setIsFullScreen] = useState(false);
   const [fetchedResource, setFetchedResource] =
     useState<LearningResource | null>(null);
 
@@ -368,6 +286,20 @@ export const ResourcePlayer: FC<ResourcePlayerProps> = ({
     };
   }, [resourceId, hasFallback]);
 
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullScreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      if (document.fullscreenElement) {
+        void document.exitFullscreen();
+      }
+    };
+  }, []);
+
   const displayResource = fetchedResource ?? resource;
 
   if (!displayResource) {
@@ -385,15 +317,28 @@ export const ResourcePlayer: FC<ResourcePlayerProps> = ({
     );
   }
 
+  const handleFullScreenToggle = async () => {
+    const element = document.getElementById(FULLSCREEN_CONTAINER_ID);
+    if (!element) {
+      return;
+    }
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        setIsFullScreen(false);
+      } else {
+        await element.requestFullscreen();
+        setIsFullScreen(true);
+      }
+    } catch {
+      setIsFullScreen((prev) => !prev);
+    }
+  };
+
   const renderPlayer = () => {
     switch (displayResource.resourceType) {
       case ResourceType.Video:
-        return (
-          <VideoPlayer
-            title={displayResource.displayName || displayResource.name}
-            url={displayResource.source.url}
-          />
-        );
+        return <VideoPlayer resource={displayResource} />;
       case ResourceType.Storylane:
         return (
           <StorylaneTour
@@ -415,54 +360,56 @@ export const ResourcePlayer: FC<ResourcePlayerProps> = ({
   };
 
   return (
-    <ResourcePlayerFrame
-      className={className}
-      header={getResourceHeaderContent(displayResource)}
-      onClose={onClose}>
-      {renderPlayer()}
-    </ResourcePlayerFrame>
+    <Box
+      className={classNames(
+        'tw:flex tw:flex-col tw:min-h-0',
+        isFullScreen
+          ? 'tw:h-screen tw:w-screen tw:overflow-hidden tw:bg-tertiary'
+          : className
+      )}
+      direction="col"
+      id={FULLSCREEN_CONTAINER_ID}>
+      <ResourceHeader
+        isFullScreen={isFullScreen}
+        resource={displayResource}
+        onClose={onClose}
+        onFullScreenToggle={handleFullScreenToggle}
+      />
+
+      <Box
+        className={classNames(
+          'tw:w-full tw:bg-tertiary',
+          isFullScreen && FULLSCREEN_PLAYER_CLASS
+        )}
+        direction="col">
+        {renderPlayer()}
+      </Box>
+    </Box>
   );
 };
-
-/** The modal a resource player opens in; also used by the AI-mode intro video. */
-export const ResourcePlayerDialog: FC<ResourcePlayerDialogProps> = ({
-  'aria-label': ariaLabel,
-  isOpen,
-  onClose,
-  'data-testid': testId,
-  children,
-}) => (
-  <ModalOverlay
-    isDismissable
-    isOpen={isOpen}
-    onOpenChange={(isOpenState) => {
-      if (!isOpenState) {
-        onClose();
-      }
-    }}>
-    <Modal>
-      <Dialog aria-label={ariaLabel} data-testid={testId} width={1143}>
-        {children}
-      </Dialog>
-    </Modal>
-  </ModalOverlay>
-);
 
 export const ResourcePlayerModal: React.FC<ResourcePlayerModalProps> = ({
   open,
   resource,
   onClose,
 }) => (
-  <ResourcePlayerDialog
-    aria-label={resource.displayName || resource.name}
-    data-testid="resource-player-dialog"
+  <ModalOverlay
+    isDismissable
     isOpen={open}
-    onClose={onClose}>
-    <ResourcePlayer
-      className={PLAYER_DIALOG_BODY_CLASS}
-      resource={resource}
-      resourceId={resource.id}
-      onClose={onClose}
-    />
-  </ResourcePlayerDialog>
+    onOpenChange={(isOpenState) => {
+      if (!isOpenState) {
+        onClose();
+      }
+    }}>
+    <Modal>
+      <Dialog data-testid="resource-player-dialog" width={1143}>
+        <ResourcePlayer
+          className="tw:max-h-[90vh] tw:overflow-auto"
+          resource={resource}
+          resourceId={resource.id}
+          onClose={onClose}
+        />
+      </Dialog>
+    </Modal>
+  </ModalOverlay>
 );

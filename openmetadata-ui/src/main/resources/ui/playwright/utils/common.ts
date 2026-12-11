@@ -296,9 +296,10 @@ const USER_PREFERENCES_STORE_KEY = 'user-preferences-store';
  *
  * The AI shell opens that video in a modal on a user's first AI-mode visit
  * (AiModeIntroVideo.tsx), and the modal makes the rest of the page inert, so
- * every AI-mode click would time out behind it. The flag lives in the
- * persisted `user-preferences-store` slice keyed by `currentUser.name`; it is
- * seeded before the first navigation, the same way as `suppressWelcomeScreen`.
+ * every AI-mode click would time out behind it. The flag is seeded into the
+ * persisted `user-preferences-store` slice keyed by `currentUser.name` before
+ * the first navigation, the same way as `suppressWelcomeScreen`; at sign-in
+ * the app uploads it as the user's `aiModeIntroVideo` server preference.
  */
 export const suppressAiModeIntroVideo = async (
   page: Page,

@@ -14,6 +14,7 @@
 import { Box, Typography } from '@openmetadata/ui-core-components';
 import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { LearningResource } from '../../../rest/learningResourceAPI';
 import { getSafeEmbedUrl } from '../../../utils/StringUtils';
 import Loader from '../../common/Loader/Loader';
 import {
@@ -24,8 +25,7 @@ import {
 } from './ResourcePlayer.constants';
 
 interface VideoPlayerProps {
-  url: string;
-  title: string;
+  resource: LearningResource;
 }
 
 const YOUTUBE_HOSTNAMES = [
@@ -92,16 +92,16 @@ const getEmbedUrl = (url: string): string => {
   return url;
 };
 
-export const VideoPlayer: React.FC<VideoPlayerProps> = ({ url, title }) => {
+export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(true);
 
   // allow-scripts with allow-same-origin: refuse non-web and same-origin URLs.
   const embedUrl = useMemo(() => {
-    const safeUrl = getSafeEmbedUrl(url);
+    const safeUrl = getSafeEmbedUrl(resource.source.url);
 
     return safeUrl && getEmbedUrl(safeUrl);
-  }, [url]);
+  }, [resource.source.url]);
 
   const handleLoad = useCallback(() => {
     setIsLoading(false);
@@ -136,7 +136,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ url, title }) => {
           frameBorder="0"
           sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
           src={embedUrl}
-          title={title}
+          title={resource.displayName || resource.name}
           onLoad={handleLoad}
         />
       </div>

@@ -20,7 +20,6 @@ import { useSettingsHash } from '../../../hooks/useSettingsHash';
 import { useSettingsModalHost } from '../../../hooks/useSettingsModalHost';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import { isFullscreenPersonaHash } from '../../discovery/personal-space/Profile/tabs/personas/Personas.utils';
-import AiModeIntroVideo from './AiModeIntroVideo/AiModeIntroVideo';
 import { useAppModeBanners, useAppModeOverlays } from './appModeExtensions';
 import './AssistantLayout/assistant-layout.less';
 import GlobalSearchModal from './GlobalSearch/GlobalSearchModal';
@@ -44,6 +43,10 @@ const PersonaFullscreenPortal = withSuspenseFallback(
         '../../discovery/personal-space/PersonaFullscreenPortal/PersonaFullscreenPortal'
       )
   )
+);
+
+const AiModeIntroVideo = withSuspenseFallback(
+  React.lazy(() => import('./AiModeIntroVideo/AiModeIntroVideo'))
 );
 
 /**
