@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-11 (initial); v2 2026-12-11 (a list of target services replaces the server-to-service map)
 - **Deciders:** Ingestion maintainers
-- **Guard:** the Purview connector's matcher tests in Collate (`test_asset_mapper.py`); `ConnectionObjectFieldTemplate.test.tsx` for the Advanced Config divider
+- **Guard:** the Purview connector's matcher tests (`ingestion/tests/unit/topology/metadata/purview/test_asset_mapper.py`); `ConnectionObjectFieldTemplate.test.tsx` for the Advanced Config divider
 - **Related:** open-metadata/openmetadata-collate#9338, #40361, ADR:2026-12-10-purview-migration-content-is-gated-per-type-defaulting-on
 
 ## Context
@@ -35,7 +35,7 @@ data source list needs a further Purview role, so the server is the identifier b
 - `assetMappings` stays, titled Advanced Asset Mappings and shown in Advanced Config. A rule for a
   Purview type replaces the built-in matching for that type, so existing configurations keep their
   behavior. `targetFqnTemplate` defaults to `{service}.{database}.{schema}.{table}`.
-- The connector, in Collate, reads the types it knows from their qualified names, using the
+- The connector reads the types it knows from their qualified names, using the
   patterns Purview publishes in its own type definitions. None or several candidates are
   reported, never guessed.
 

@@ -1,0 +1,47 @@
+source:
+  type: Purview
+  serviceName: purview_migration
+  serviceConnection:
+    config:
+      type: Purview
+      accountName: my-purview-account
+      tenantId: ${PURVIEW_TENANT_ID}
+      clientId: ${PURVIEW_CLIENT_ID}
+      authType:
+        clientSecret: ${PURVIEW_CLIENT_SECRET}
+      enableClassicCatalog: true
+      enableUnifiedCatalog: true
+      dryRun: true
+      overwriteMetadata: false
+      includeLegacyDescriptions: false
+      includeDescriptions: true
+      includeOwners: true
+      includeTags: true
+      includeGlossaries: true
+      includeLineage: true
+      includeCustomProperties: true
+      # Optional: the services Purview's assets belong to. Each asset is matched to the listed
+      # service whose connection names its source; leave empty to consider every service.
+      # Set purviewServer only when Purview names the source differently, e.g. a private endpoint.
+      targetServices:
+        - service: production_sql
+        - service: analytics_snowflake
+      # Optional: regex rules for other Purview types, or to replace how a known type matches.
+      assetMappings:
+        - purviewType: azure_sql_table
+          targetEntity: Table
+          serviceName: production_sql
+          qualifiedNamePattern: "mssql://[^/]+/(?P<database>[^/]+)/(?P<schema>[^/]+)/(?P<table>[^/#]+)"
+          targetFqnTemplate: "{service}.{database}.{schema}.{table}"
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: http://localhost:8585/api
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}

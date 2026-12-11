@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-10 (initial) · v2 2026-12-11 (where experts land)
 - **Deciders:** Ingestion maintainers
-- **Guard:** the Purview connector's unit tests for the switches in Collate (`test_source.py`, the `switched_off` cases)
+- **Guard:** the Purview connector's unit tests for the switches (`ingestion/tests/unit/topology/metadata/purview/test_source.py`, the `switched_off` cases)
 - **Related:** open-metadata/openmetadata-collate#9337, open-metadata/openmetadata-collate#9338, #40361
 
 ## Context
@@ -11,8 +11,8 @@
 The Purview connection migrates curated metadata from Microsoft Purview onto assets that already
 exist in OpenMetadata. Users asked to leave one kind of metadata behind, for example keeping the
 descriptions already curated in OpenMetadata while still taking Purview owners and lineage. The
-connection is defined here and read by the Collate connector, so both sides need the same meaning
-for each switch.
+connection and the connector that reads it both live here, and the UI, the schema and the
+connector need the same meaning for each switch.
 
 ## Decision
 
