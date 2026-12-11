@@ -9,9 +9,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -19,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.Assumptions;
@@ -214,9 +219,10 @@ class DataInsightCopySearchAccessIT {
 
   /**
    * A snapshot index written before 1.13 maps {@code owners} as a plain object. A filtered read
-   * whose policy reads owners leaves such an index out: a search of it lists none of its rows, and
-   * reads that need exact rows (aggregations and charts) are refused. A policy without owner
-   * conditions and an admin read it as before.
+   * whose policy reads owners leaves such an index out: a search of it lists none of its rows, a
+   * search or export that also reaches indexes with nested owners lists only their rows, and reads
+   * that need exact rows (aggregations and charts) are refused. A policy without owner conditions
+   * and an admin read it as before.
    */
   @Test
   void anIndexWhoseOwnersAreNotNestedIsLeftOutOfAFilteredRead(TestNamespace ns) throws Exception {
@@ -237,13 +243,31 @@ class DataInsightCopySearchAccessIT {
       final Set<String> ids = fixture.allIds();
       final OpenMetadataClient restricted = caller;
 
+      final String both = COPY_INDEX + "," + flatCopy;
+      final Set<String> visible = seen(restricted, LIVE_INDEX, ids).queryIds();
+      final Map<String, String> fqnById = fqnById(admin, COPY_INDEX, ids);
+      final List<Hit> asRestricted = hits(restricted, both, ids);
+      final List<Hit> fromFlatIndex = inIndex(asRestricted, flatIndex);
+
       assertEquals(ids, seen(admin, flatCopy, ids).queryIds(), "an admin reads every row");
+      assertEquals(ids, idsOf(inIndex(hits(admin, both, ids), flatIndex)), "an admin, both");
       assertAll(
           () ->
               assertEquals(
                   Set.of(),
                   queryIds(restricted, flatCopy, ids),
                   "a search lists no row of the index"),
+          () ->
+              assertEquals(
+                  List.of(), fromFlatIndex, "a search of both lists no row of the object index"),
+          () ->
+              assertEquals(
+                  visible, idsOf(asRestricted), "a search of both lists the caller's other rows"),
+          () ->
+              assertEquals(
+                  sorted(fqnsOf(asRestricted, fqnById)),
+                  sorted(exportedFqns(restricted, both, ids, fqnById)),
+                  "an export of both lists the same rows as the search"),
           () -> assertEquals(403, aggregateStatus(restricted, flatCopy), "an aggregation"),
           () ->
               assertEquals(
@@ -352,6 +376,86 @@ class DataInsightCopySearchAccessIT {
     } catch (ConditionTimeoutException e) {
       System.out.printf("DI-COPY|charts still refused after cleanup: %s%n", e.getMessage());
     }
+  }
+
+  /** One search hit: the concrete index it came from and the entity id it holds. */
+  private record Hit(String index, String id) {}
+
+  private List<Hit> hits(OpenMetadataClient client, String index, Set<String> ids)
+      throws Exception {
+    final List<Hit> hits = new ArrayList<>();
+    for (JsonNode hit : searchHits(client, index, ids)) {
+      hits.add(new Hit(hit.path("_index").asText(), hit.path("_source").path("id").asText()));
+    }
+    return hits;
+  }
+
+  private Map<String, String> fqnById(OpenMetadataClient client, String index, Set<String> ids)
+      throws Exception {
+    final Map<String, String> fqns = new HashMap<>();
+    for (JsonNode hit : searchHits(client, index, ids)) {
+      final JsonNode source = hit.path("_source");
+      fqns.put(source.path("id").asText(), source.path("fullyQualifiedName").asText());
+    }
+    return fqns;
+  }
+
+  private JsonNode searchHits(OpenMetadataClient client, String index, Set<String> ids)
+      throws Exception {
+    return MAPPER
+        .readTree(
+            client
+                .search()
+                .query("*")
+                .index(index)
+                .queryFilter(idsFilter(ids))
+                .size(100)
+                .includeAggregations(false)
+                .execute())
+        .path("hits")
+        .path("hits");
+  }
+
+  private static List<Hit> inIndex(List<Hit> hits, String index) {
+    return hits.stream().filter(hit -> hit.index().equals(index)).toList();
+  }
+
+  private static Set<String> idsOf(List<Hit> hits) {
+    return hits.stream().map(Hit::id).collect(Collectors.toCollection(TreeSet::new));
+  }
+
+  private static List<String> fqnsOf(List<Hit> hits, Map<String, String> fqnById) {
+    return hits.stream().map(hit -> fqnById.get(hit.id())).toList();
+  }
+
+  private static List<String> sorted(List<String> values) {
+    return values.stream().sorted().toList();
+  }
+
+  /** The FQN column of a CSV export, one entry per exported row that is one of the seeded tables. */
+  private static List<String> exportedFqns(
+      OpenMetadataClient client, String index, Set<String> ids, Map<String, String> fqnById)
+      throws Exception {
+    final String csv =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/search/export?q=*&index="
+                    + URLEncoder.encode(index, StandardCharsets.UTF_8)
+                    + "&query_filter="
+                    + URLEncoder.encode(idsFilter(ids), StandardCharsets.UTF_8),
+                null);
+    final List<String> fqns = new ArrayList<>();
+    for (String line : csv.split("\\R")) {
+      fqnById.values().stream().filter(fqn -> line.contains("," + fqn + ",")).forEach(fqns::add);
+    }
+    return fqns;
+  }
+
+  private static String idsFilter(Set<String> ids) throws Exception {
+    return MAPPER.writeValueAsString(
+        Map.of("query", Map.of("terms", Map.of("id.keyword", List.copyOf(ids)))));
   }
 
   private Set<String> queryIds(OpenMetadataClient client, String index, Set<String> ids)

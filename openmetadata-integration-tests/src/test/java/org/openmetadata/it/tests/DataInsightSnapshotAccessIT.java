@@ -399,6 +399,11 @@ class DataInsightSnapshotAccessIT {
         () -> assertEquals(403, status(typeDenied, mostViewed), "filtered caller"),
         () -> assertNotEquals(403, status(admin, mostViewed), "admin"),
         () ->
+            assertNotEquals(
+                403,
+                status(typeDenied, reportPath("PageViewsByEntities", ENTITY_VIEW_REPORT)),
+                "filtered caller: a chart that counts"),
+        () ->
             assertEquals(
                 400, status(admin, reportPath("PageViewsByEntities", LIVE_TABLES)), "bad index"));
   }
