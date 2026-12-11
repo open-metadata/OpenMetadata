@@ -200,6 +200,7 @@ export const BETA_SERVICES = [
   DatabaseServiceType.Clickzetta,
   DatabaseServiceType.Databend,
   DatabaseServiceType.Neo4J,
+  DatabaseServiceType.Neptune,
   DatabaseServiceType.DuckDB,
 ];
 
