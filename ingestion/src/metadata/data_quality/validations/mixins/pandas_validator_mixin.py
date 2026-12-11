@@ -45,7 +45,7 @@ from metadata.utils.sqa_like_column import SQALikeColumn
 
 
 class PandasValidatorMixin:
-    """Validator mixin for Pandas based test cases"""
+    """Pandas tests support flat columns; nested row-level and tableDiff tests are unsupported."""
 
     runner: "PandasRunner"
 
@@ -89,7 +89,10 @@ class PandasValidatorMixin:
             SQALikeColumn: The corresponding SQALikeColumn object
         """
         first_df = next(dfs())
-        column = first_df[get_decoded_column(entity_link)]
+        name = get_decoded_column(entity_link)
+        if name not in first_df.columns and "." in name:
+            raise ValueError("Nested column tests not supported for pandas (including row-level and tableDiff tests)")
+        column = first_df[name]
         _type = GenericDataFrameColumnParser.fetch_col_types(first_df, get_decoded_column(entity_link))
         sqa_like_column = SQALikeColumn(
             name=column.name,

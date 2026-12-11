@@ -52,6 +52,7 @@ from metadata.profiler.metrics.core import add_props
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.utils.entity_link import get_decoded_column
+from metadata.utils.fqn import split_raw_name, unquote_name
 from metadata.utils.logger import test_suite_logger
 
 logger = test_suite_logger()
@@ -117,6 +118,17 @@ class SQAValidatorMixin:
             (col for col in columns if col.name == column),
             None,
         )
+        if column_obj is None:
+            path = tuple(unquote_name(part) for part in split_raw_name(column))
+            column_obj = next(
+                (
+                    col
+                    for col in columns
+                    if (nested := getattr(col, "info", {}).get("om_nested_path"))
+                    and tuple(unquote_name(part) for part in split_raw_name(nested)) == path
+                ),
+                None,
+            )
         if column_obj is None:
             raise ValueError(f"Cannot find column {column}")
         return column_obj

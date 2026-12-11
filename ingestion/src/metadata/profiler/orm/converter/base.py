@@ -26,9 +26,11 @@ from metadata.generated.schema.entity.data.database import Database, databaseSer
 from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.constants import BINARY_DATA_TYPES, PROFILER_DATA_TYPE_KEY
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.utils.entity_reference import require_entity_reference_id
+from metadata.utils.fqn import quote_name, split_raw_name, unquote_name
 from metadata.utils.logger import profiler_logger
 
 logger = profiler_logger()
@@ -106,6 +108,60 @@ def check_if_should_quote_column_name(table_service_type) -> bool | None:
 def build_column_info(data_type: DataType | None) -> dict[str, DataType]:
     """Retain catalog identity for binary types sharing a SQL representation."""
     return {PROFILER_DATA_TYPE_KEY: data_type} if data_type is not None and data_type in BINARY_DATA_TYPES else {}
+
+
+def _find_column(columns: list[Column], name: str) -> Column | None:
+    """Exact-case name match first, then case-insensitive, mirroring the server's resolution."""
+    fallback = None
+    folded_name = name.casefold()
+    for column in columns or []:
+        column_name = column.name.root
+        if column_name == name:
+            return column
+        if fallback is None and column_name.casefold() == folded_name:
+            fallback = column
+    return fallback
+
+
+def resolve_column_path(table: Table, column_path: str) -> tuple[Column | None, int]:
+    """Resolve the column path of a test case entityLink against the table's columns.
+
+    Returns the column and how many child hops the resolution used (0 for a top-level column).
+    Mirrors the server's ColumnUtil.resolveColumnByPath: a quoted-aware segment walk over the
+    nested children, exact-case matches winning, with a whole-name fallback for legacy links
+    that carry a dotted column name unquoted.
+    """
+    if not column_path:
+        return None, 0
+    segments = [unquote_name(segment) for segment in split_raw_name(column_path)]
+    columns = table.columns or []
+    walked = _find_column(columns, segments[0])
+    for segment in segments[1:]:
+        next_column = _find_column(walked.children or [], segment) if walked else None
+        if next_column is None:
+            walked = None
+            break
+        walked = next_column
+    if walked is not None:
+        return walked, len(segments) - 1
+    return _find_column(columns, unquote_name(column_path)), 0
+
+
+def find_om_column(table: Table, dotted_path: str) -> Column | None:
+    """Resolve a leaf without losing literal dots or case-sensitive names."""
+    return resolve_column_path(table, dotted_path)[0]
+
+
+def flatten_om_columns(children: list[Column] | None, parent_path: str) -> list[Column]:
+    """Copy STRUCT leaves with full paths; arrays require row expansion and are not traversed."""
+    result = []
+    for child in children or []:
+        name = f"{parent_path}.{quote_name(model_str(child.name))}"
+        if child.dataType == DataType.STRUCT:
+            result.extend(flatten_om_columns(child.children, name))
+        else:
+            result.append(child.model_copy(update={"name": type(child.name)(root=name)}, deep=True))
+    return result
 
 
 def build_orm_col(

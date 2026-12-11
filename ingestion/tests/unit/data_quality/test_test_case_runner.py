@@ -15,8 +15,11 @@ Unit tests for TestCaseRunner.filter_incompatible_test_cases
 import uuid
 from unittest.mock import MagicMock
 
+import pytest
+
 from metadata.data_quality.processor.test_case_runner import TestCaseRunner
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.tests.testDefinition import (
     EntityType,
     TestDefinition,
@@ -185,3 +188,37 @@ def test_filter_does_not_mistarget_space_column_when_plus_column_exists():
 
     assert kept == [test_case]
     status.failed.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        DatabaseServiceType.BigQuery,
+        DatabaseServiceType.Databricks,
+        DatabaseServiceType.UnityCatalog,
+        DatabaseServiceType.Athena,
+    ],
+)
+def test_filter_allows_supported_nested_leaf_type(service):
+    table = _make_nested_table()
+    table.serviceType = service
+    kept, test_case, status = _filter(_make_test_definition([DataType.VARCHAR]), table=table, column="address.city")
+    assert kept == [test_case]
+    status.failed.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        DatabaseServiceType.BigQuery,
+        DatabaseServiceType.Databricks,
+        DatabaseServiceType.UnityCatalog,
+        DatabaseServiceType.Athena,
+    ],
+)
+def test_filter_checks_nested_leaf_not_struct_type(service):
+    table = _make_nested_table()
+    table.serviceType = service
+    kept, _, status = _filter(_make_test_definition([DataType.INT]), table=table, column="address.city")
+    assert kept == []
+    assert "VARCHAR" in status.failed.call_args[0][0].error

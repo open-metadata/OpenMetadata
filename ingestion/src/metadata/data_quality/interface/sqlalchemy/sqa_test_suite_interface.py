@@ -14,6 +14,7 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
+from sqlalchemy import inspect, select
 from sqlalchemy.orm.util import AliasedClass
 
 from metadata.data_quality.builders.validator_builder import (
@@ -22,15 +23,18 @@ from metadata.data_quality.builders.validator_builder import (
 )
 from metadata.data_quality.interface.test_suite_interface import TestSuiteInterface
 from metadata.data_quality.processor.test_case_runner import TestDefinition
-from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.data.table import DataType, Table
 from metadata.generated.schema.entity.services.databaseService import DatabaseConnection
 from metadata.generated.schema.tests.testCase import TestCase
 from metadata.ingestion.connections.session import create_and_bind_session
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.mixins.sqalchemy.sqa_mixin import SQAInterfaceMixin
+from metadata.profiler.orm.converter.base import flatten_om_columns
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.sampler.sampler_interface import SamplerInterface
 from metadata.utils.constants import TEN_MIN
+from metadata.utils.fqn import quote_name
 from metadata.utils.logger import test_suite_logger
 from metadata.utils.ssl_manager import get_ssl_connection
 from metadata.utils.timeout import cls_timeout
@@ -65,6 +69,40 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
 
         self._runner = self._create_runner()
 
+    supports_nested_columns = False
+
+    def _nested_column(self, column):
+        raise NotImplementedError
+
+    def _with_nested_columns(self, dataset):
+        """Project leaves after sampling so paths still refer to STRUCTs, not dotted aliases."""
+        leaves = [
+            leaf
+            for column in self.table_entity.columns
+            if column.dataType == DataType.STRUCT
+            for leaf in flatten_om_columns(column.children, quote_name(model_str(column.name)))
+        ]
+        if not leaves:
+            return dataset
+        selectable = inspect(dataset).selectable
+        columns = []
+        paths = {}
+        names = set(selectable.c.keys())
+        for index, leaf in enumerate(leaves):
+            column = self._nested_column(leaf)
+            column.table = selectable
+            # BigQuery rewrites dotted aliases; keep the catalog path separately from the SQL identifier.
+            alias = f"_om_nested_{index}"
+            while alias in names:
+                alias += "_"
+            names.add(alias)
+            paths[alias] = {**column.info, "om_nested_path": model_str(leaf.name)}
+            columns.append(column.label(alias))
+        projected = select(*selectable.c, *columns).select_from(selectable).subquery()
+        for alias, info in paths.items():
+            projected.c[alias].info = info
+        return projected
+
     def create_session(self):
         self.session = create_and_bind_session(get_ssl_connection(self.service_connection_config))
 
@@ -78,7 +116,8 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
         if not self.sampler:
             raise RuntimeError("You must create a sampler first `<instance>.create_sampler(...)`.")
 
-        return self.sampler.get_dataset()
+        dataset = self.sampler.get_dataset()
+        return self._with_nested_columns(dataset) if self.supports_nested_columns else dataset
 
     @property
     def runner(self) -> QueryRunner:
