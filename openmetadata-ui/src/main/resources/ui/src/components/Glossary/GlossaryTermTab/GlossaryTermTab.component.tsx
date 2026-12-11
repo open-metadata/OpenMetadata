@@ -195,12 +195,11 @@ interface PendingGlossaryTermRejection {
   taskId: string | number;
 }
 
-const getTransferTargetName = (
-  movedGlossaryTerm: GlossaryTermMoveConfirmationModalProps['movedGlossaryTerm'],
-  activeGlossary: GlossaryTermMoveConfirmationModalProps['activeGlossary']
-) =>
-  movedGlossaryTerm?.to?.name ??
-  (activeGlossary && getEntityName(activeGlossary));
+// A drop outside any row sends no parent, which places the term at the root of its own glossary,
+// whatever glossary or term page the table is shown on.
+const getMoveDestination = (
+  movedGlossaryTerm: GlossaryTermMoveConfirmationModalProps['movedGlossaryTerm']
+) => movedGlossaryTerm?.to ?? movedGlossaryTerm?.from.glossary;
 
 const GlossaryTermMoveConfirmationModal = ({
   isModalOpen,
@@ -209,12 +208,11 @@ const GlossaryTermMoveConfirmationModal = ({
   confirmCheckboxChecked,
   onConfirmCheckboxChange,
   movedGlossaryTerm,
-  activeGlossary,
   onDragConfirmationModalClose,
   onChangeGlossaryTerm,
   t,
 }: GlossaryTermMoveConfirmationModalProps) => {
-  const destination = movedGlossaryTerm?.to ?? activeGlossary;
+  const destination = getMoveDestination(movedGlossaryTerm);
   const moveCheck = useGlossaryTermMoveCheck(
     isModalOpen ? movedGlossaryTerm?.from.id : undefined,
     destination && {
@@ -257,7 +255,9 @@ const GlossaryTermMoveConfirmationModal = ({
                 renderElement={<strong />}
                 values={{
                   from: movedGlossaryTerm?.from.name,
-                  to: getTransferTargetName(movedGlossaryTerm, activeGlossary),
+                  to: movedGlossaryTerm?.to
+                    ? movedGlossaryTerm.to.name
+                    : destination && getEntityName(destination),
                   entity: isUndefined(movedGlossaryTerm?.to)
                     ? ''
                     : t('label.term-lowercase'),
@@ -2297,7 +2297,6 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           </Modal>
         </ModalOverlay>
         <GlossaryTermMoveConfirmationModal
-          activeGlossary={activeGlossary}
           confirmCheckboxChecked={confirmCheckboxChecked}
           hasReviewers={hasReviewers}
           isModalOpen={isModalOpen}
