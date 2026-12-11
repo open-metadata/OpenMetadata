@@ -85,7 +85,8 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // Deleting the migrated Search, Explore, Permissions and SSO tests removes
     // 6 more.
     // Deleting the Glossary, Domain and Data Product tests migrated to browser tests and Java ITs (Waves 1, 1b, 2a, 2b) removes 39 more.
-    'om-playwright/no-positional-locator': 378,
+    // Deleting the Persona and Workflow tests migrated to browser tests and Java ITs (Wave 2e) removes 18 more.
+    'om-playwright/no-positional-locator': 360,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
     'playwright/no-wait-for-selector': 13,
