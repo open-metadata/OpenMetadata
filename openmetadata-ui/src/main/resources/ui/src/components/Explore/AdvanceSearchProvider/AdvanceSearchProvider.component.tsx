@@ -89,6 +89,7 @@ export const AdvanceSearchProvider = ({
   isExplorePage = true,
   modalProps,
   updateURL = true,
+  loadingFallback = <Loader />,
   fieldOverrides = [],
   searchOutputType = SearchOutputType.ElasticSearch,
   entityType,
@@ -421,7 +422,7 @@ export const AdvanceSearchProvider = ({
 
   return (
     <AdvancedSearchContext.Provider value={contextValues}>
-      {loading ? <Loader /> : children}
+      {loading ? loadingFallback : children}
       {showModal && (
         <Suspense fallback={null}>
           <AdvancedSearchModal

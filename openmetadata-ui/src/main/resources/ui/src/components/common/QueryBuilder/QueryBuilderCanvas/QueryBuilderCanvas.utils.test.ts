@@ -13,6 +13,7 @@
 import { QUERY_BUILDER_SURFACE } from '../../../../utils/queryBuilder/types';
 import {
   countRules,
+  getFieldCellLabelKey,
   getRuleRowModel,
   getStructLevel,
   getSurfaceForDepth,
@@ -336,5 +337,45 @@ describe('struct levels', () => {
   it('should leave every other choice alone', () => {
     expect(resolveSelectedField(config, 'tags')).toBe('tags');
     expect(resolveSelectedField(config, 'name')).toBe('name');
+  });
+});
+
+describe('getFieldCellLabelKey', () => {
+  const property = { type: 'text', label: 'strCP' };
+  const tableProperty = {
+    type: '!group',
+    mode: 'some',
+    subfields: { metric: property },
+  };
+
+  it('is Criteria outside custom properties', () => {
+    expect(getFieldCellLabelKey('')).toBe('label.criteria');
+    expect(getFieldCellLabelKey('owners', { name: property })).toBe(
+      'label.criteria'
+    );
+  });
+
+  it('is Asset Type for the level that lists the entity types', () => {
+    expect(
+      getFieldCellLabelKey('extension', {
+        table: { type: '!group', subfields: { strCP: property } },
+      })
+    ).toBe('label.asset-type');
+  });
+
+  it('is Property for the level that lists properties', () => {
+    expect(getFieldCellLabelKey('extension.table', { strCP: property })).toBe(
+      'label.custom-property'
+    );
+    // A builder scoped to one entity type lists its properties straight under Custom Properties.
+    expect(
+      getFieldCellLabelKey('extension', {
+        strCP: property,
+        tableCP: tableProperty,
+      })
+    ).toBe('label.custom-property');
+    expect(getFieldCellLabelKey('extension', { tableCP: tableProperty })).toBe(
+      'label.custom-property'
+    );
   });
 });
