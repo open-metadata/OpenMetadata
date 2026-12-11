@@ -19,7 +19,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import type { Config, JsonTree } from '@react-awesome-query-builder/ui';
 import { isEmpty } from 'lodash';
-import { useMemo, useState } from 'react';
+import { ComponentProps, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityReferenceFields } from '../../../../enums/AdvancedSearch.enum';
 import { EntityType } from '../../../../enums/entity.enum';
@@ -38,6 +38,8 @@ export interface CustomPropertyQuickFilterProps {
   /** Pass both to open the popover from elsewhere, e.g. the applied filter's edit button. */
   isOpen?: boolean;
   onOpenChange?: (isOpen: boolean) => void;
+  /** A trigger at the right edge of its container opens `bottom end`, so the popover grows inward. */
+  placement?: ComponentProps<typeof Popover>['placement'];
 }
 
 const CustomPropertyQuickFilter = ({
@@ -45,6 +47,7 @@ const CustomPropertyQuickFilter = ({
   onApply,
   isOpen: controlledIsOpen,
   onOpenChange,
+  placement = 'bottom start',
 }: CustomPropertyQuickFilterProps) => {
   const { t } = useTranslation();
   const { config } = useAdvanceSearch();
@@ -111,7 +114,7 @@ const CustomPropertyQuickFilter = ({
       <Popover
         aria-label={label}
         className="tw:w-180 tw:max-w-[calc(100vw-2rem)]"
-        placement="bottom start">
+        placement={placement}>
         <Box
           className="tw:max-h-[60vh] tw:overflow-y-auto"
           data-testid="custom-property-quick-filter"

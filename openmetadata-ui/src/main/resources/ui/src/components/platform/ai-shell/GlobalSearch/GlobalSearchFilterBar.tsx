@@ -70,8 +70,12 @@ const GlobalSearchFilterBar = ({
           singleLine
           additionalActions={
             // The modal sits outside Explore's provider; this one only supplies the custom property fields.
-            <AdvanceSearchProvider isExplorePage={false} updateURL={false}>
+            <AdvanceSearchProvider
+              isExplorePage={false}
+              loadingFallback={null}
+              updateURL={false}>
               <CustomPropertyQuickFilter
+                placement="bottom end"
                 value={customPropertyFilter}
                 onApply={onCustomPropertyFilterChange}
               />
