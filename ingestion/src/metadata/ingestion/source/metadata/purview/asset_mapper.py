@@ -14,7 +14,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from string import Formatter
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from metadata.generated.schema.entity.data.apiEndpoint import APIEndpoint
@@ -197,7 +197,7 @@ class AssetMatcher:
         after = None
         while True:
             params = {"fields": "connection", "limit": SERVICE_PAGE_SIZE, **({"after": after} if after else {})}
-            page = self.metadata.client.get(f"/services/{category}", data=params) or {}
+            page = cast("dict[str, Any]", self.metadata.client.get(f"/services/{category}", data=params) or {})
             services.extend(page.get("data", []))
             after = (page.get("paging") or {}).get("after")
             if not after:

@@ -373,18 +373,22 @@ class DataQualityMigration(GovernanceWriter):
         if rule.status and rule.status.casefold() != "active":
             notes.append(f"The rule was {rule.status} in Purview when it was migrated.")
         description = "\n\n".join(item for item in [rich_text_to_markdown(rule.description), *notes] if item)
-        request = CreateTestCaseRequest(
-            name=f"purview_{rule.id}",
-            displayName=rule.name or rule.type,
-            description=description or None,
-            testDefinition=plan.definition,
-            entityLink=get_entity_link(
-                Table, fqn=match.fqn, column_name=model_str(column.name) if column is not None else None
-            ),
-            parameterValues=[TestCaseParameterValue(name=key, value=value) for key, value in plan.parameters.items()]
-            or None,
-            dataQualityDimension=plan.dimension,
-            tags=tags or None,
+        request = CreateTestCaseRequest.model_validate(
+            {
+                "name": f"purview_{rule.id}",
+                "displayName": rule.name or rule.type,
+                "description": description or None,
+                "testDefinition": plan.definition,
+                "entityLink": get_entity_link(
+                    Table, fqn=match.fqn, column_name=model_str(column.name) if column is not None else None
+                ),
+                "parameterValues": [
+                    TestCaseParameterValue(name=key, value=value) for key, value in plan.parameters.items()
+                ]
+                or None,
+                "dataQualityDimension": plan.dimension,
+                "tags": tags or None,
+            }
         )
         yield from self._create(request)
 

@@ -82,7 +82,7 @@ class AssetCuration(GovernanceWriter):
         for name in dict.fromkeys(labels):
             yield from self._ensure_tag(name, "Classification or label migrated from Microsoft Purview")
         for meaning in entity.term_assignments if self._includes("includeGlossaries") else []:
-            term_fqn = self.classic_term_fqns.get(meaning.guid)
+            term_fqn = self.classic_term_fqns.get(meaning.guid or "")
             if term_fqn:
                 tags.append(self._glossary_label(term_fqn))
             else:
@@ -93,7 +93,7 @@ class AssetCuration(GovernanceWriter):
         yield from self._asset_patch(
             match=match,
             description=(
-                curated_classic_description(entity, self.service_connection.includeLegacyDescriptions)
+                curated_classic_description(entity, self.service_connection.includeLegacyDescriptions is True)
                 if self._includes("includeDescriptions")
                 else None
             ),

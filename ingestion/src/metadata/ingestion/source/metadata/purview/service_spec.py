@@ -14,4 +14,4 @@ from metadata.ingestion.source.metadata.purview.connection import PurviewConnect
 from metadata.ingestion.source.metadata.purview.metadata import PurviewSource
 from metadata.utils.service_spec import BaseSpec
 
-ServiceSpec = BaseSpec(metadata_source_class=PurviewSource, connection_class=PurviewConnection)
+ServiceSpec = BaseSpec(metadata_source_class=PurviewSource, connection_class=PurviewConnection)  # pyright: ignore[reportArgumentType]

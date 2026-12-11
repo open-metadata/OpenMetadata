@@ -47,11 +47,13 @@ class GlossaryMigration(GovernanceWriter):
                 self.status.warning(domain_id, "Unified term references an unknown business domain")
                 continue
             glossary_name = f"Purview Unified - {self.domain_fqns[domain_id]}"
-            glossary_request = CreateGlossaryRequest(
-                name=glossary_name,
-                displayName=glossary_name,
-                description="Terms migrated from the Microsoft Purview Unified Catalog",
-                domains=[self.domain_fqns[domain_id]],
+            glossary_request = CreateGlossaryRequest.model_validate(
+                {
+                    "name": glossary_name,
+                    "displayName": glossary_name,
+                    "description": "Terms migrated from the Microsoft Purview Unified Catalog",
+                    "domains": [self.domain_fqns[domain_id]],
+                }
             )
             yield from self._write_governance(glossary_request, Glossary, fqn.quote_name(glossary_name))
         requests: dict[str, CreateGlossaryTermRequest] = {}
@@ -80,7 +82,7 @@ class GlossaryMigration(GovernanceWriter):
         requests: dict[str, CreateGlossaryTermRequest],
     ) -> Iterator[Either]:
         glossary_name = f"Purview Unified - {self.domain_fqns[term.domain]}"
-        parent_fqn = self.unified_term_fqns.get(term.parent_id)
+        parent_fqn = self.unified_term_fqns.get(term.parent_id or "")
         if term.parent_id and parent_fqn is None:
             self._skip_orphan(f"unified-term:{term.id}", "Parent term was not migrated; term skipped")
             return
@@ -96,18 +98,23 @@ class GlossaryMigration(GovernanceWriter):
         for definition in [*definitions, *expert_definitions]:
             yield from self._create(definition)
         extension = {**extension, **expert_extension}
-        request = CreateGlossaryTermRequest(
-            glossary=fqn.quote_name(glossary_name),
-            parent=parent_fqn,
-            name=term.name,
-            displayName=term.name,
-            description=rich_text_to_markdown(term.description) or "",
-            synonyms=term.acronyms or None,
-            references=[TermReference(name=resource.name, endpoint=resource.url) for resource in term.resources]
-            or None,
-            owners=EntityReferenceList(root=owners) if owners else None,
-            domains=[self.domain_fqns[term.domain]],
-            extension=extension or None,
+        request = CreateGlossaryTermRequest.model_validate(
+            {
+                "glossary": fqn.quote_name(glossary_name),
+                "parent": parent_fqn,
+                "name": term.name,
+                "displayName": term.name,
+                "description": rich_text_to_markdown(term.description) or "",
+                "synonyms": term.acronyms or None,
+                "references": [
+                    TermReference.model_validate({"name": resource.name, "endpoint": resource.url})
+                    for resource in term.resources
+                ]
+                or None,
+                "owners": EntityReferenceList(root=owners) if owners else None,
+                "domains": [self.domain_fqns[term.domain]],
+                "extension": extension or None,
+            }
         )
         requests[term.id] = request
         yield from self._write_governance(request, GlossaryTerm, term_fqn)
@@ -175,12 +182,14 @@ class GlossaryMigration(GovernanceWriter):
         for definition in [*definitions, *expert_definitions]:
             yield from self._create(definition)
         extension = {**extension, **expert_extension}
-        glossary_request = CreateGlossaryRequest(
-            name=glossary_name,
-            displayName=glossary.name,
-            description=rich_text_to_markdown(description) or "",
-            owners=EntityReferenceList(root=owners) if owners else None,
-            extension=extension or None,
+        glossary_request = CreateGlossaryRequest.model_validate(
+            {
+                "name": glossary_name,
+                "displayName": glossary.name,
+                "description": rich_text_to_markdown(description) or "",
+                "owners": EntityReferenceList(root=owners) if owners else None,
+                "extension": extension or None,
+            }
         )
         yield from self._write_governance(glossary_request, Glossary, fqn.quote_name(glossary_name))
         category_fqns: dict[str, str] = {}
@@ -237,7 +246,7 @@ class GlossaryMigration(GovernanceWriter):
         self, glossary_name: str, category: ClassicCategory, category_fqns: dict[str, str]
     ) -> Iterator[Either]:
         name = f"Category: {category.display_name or category.name or category.guid}"
-        parent = category_fqns.get((category.parent_category or {}).get("categoryGuid"))
+        parent = category_fqns.get((category.parent_category or {}).get("categoryGuid") or "")
         category_fqn = f"{parent or fqn.quote_name(glossary_name)}.{fqn.quote_name(name)}"
         if not self._claim_fqn(f"classic-category:{category.guid}", category_fqn):
             return
@@ -246,14 +255,16 @@ class GlossaryMigration(GovernanceWriter):
         expert_definitions, extension = self._experts_property(GlossaryTerm, experts)
         for definition in expert_definitions:
             yield from self._create(definition)
-        category_request = CreateGlossaryTermRequest(
-            glossary=fqn.quote_name(glossary_name),
-            parent=parent,
-            name=name,
-            displayName=category.display_name or category.name,
-            description=rich_text_to_markdown(category.long_description or category.short_description) or "",
-            owners=EntityReferenceList(root=owners) if owners else None,
-            extension=extension or None,
+        category_request = CreateGlossaryTermRequest.model_validate(
+            {
+                "glossary": fqn.quote_name(glossary_name),
+                "parent": parent,
+                "name": name,
+                "displayName": category.display_name or category.name,
+                "description": rich_text_to_markdown(category.long_description or category.short_description) or "",
+                "owners": EntityReferenceList(root=owners) if owners else None,
+                "extension": extension or None,
+            }
         )
         yield from self._write_governance(category_request, GlossaryTerm, category_fqn)
 
@@ -284,16 +295,21 @@ class GlossaryMigration(GovernanceWriter):
             yield from self._create(definition)
         extension = {**extension, **expert_extension}
         aliases = [alias for alias in (term.abbreviation, term.nick_name) if alias and alias != term.name]
-        request = CreateGlossaryTermRequest(
-            glossary=fqn.quote_name(glossary_name),
-            parent=parent,
-            name=term.name,
-            description=rich_text_to_markdown(term.long_description or term.short_description) or "",
-            synonyms=list(dict.fromkeys(aliases)) or None,
-            references=[TermReference(name=resource.name, endpoint=resource.url) for resource in term.resources]
-            or None,
-            owners=EntityReferenceList(root=owners) if owners else None,
-            extension=extension or None,
+        request = CreateGlossaryTermRequest.model_validate(
+            {
+                "glossary": fqn.quote_name(glossary_name),
+                "parent": parent,
+                "name": term.name,
+                "description": rich_text_to_markdown(term.long_description or term.short_description) or "",
+                "synonyms": list(dict.fromkeys(aliases)) or None,
+                "references": [
+                    TermReference.model_validate({"name": resource.name, "endpoint": resource.url})
+                    for resource in term.resources
+                ]
+                or None,
+                "owners": EntityReferenceList(root=owners) if owners else None,
+                "extension": extension or None,
+            }
         )
         self.classic_term_fqns[guid] = term_fqn
         requests[guid] = request

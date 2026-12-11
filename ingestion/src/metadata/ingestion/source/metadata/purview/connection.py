@@ -14,6 +14,9 @@ from metadata.generated.schema.entity.automations.workflow import Workflow as Au
 from metadata.generated.schema.entity.services.connections.metadata.purviewConnection import (
     PurviewConnection as PurviewConnectionConfig,
 )
+from metadata.generated.schema.entity.services.connections.metadata.purviewConnection import (
+    PurviewType,
+)
 from metadata.generated.schema.entity.services.connections.testConnectionResult import TestConnectionResult
 from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.connections.test_connections import test_connection_steps
@@ -35,7 +38,7 @@ class PurviewConnection(BaseConnection[PurviewConnectionConfig, PurviewClient]):
         return test_connection_steps(
             metadata=metadata,
             test_fn={"ReadCuratedMetadata": self.client.test_connection},
-            service_type=self.service_connection.type.value,
+            service_type=(self.service_connection.type or PurviewType.Purview).value,
             automation_workflow=automation_workflow,
             timeout_seconds=timeout_seconds,
         )

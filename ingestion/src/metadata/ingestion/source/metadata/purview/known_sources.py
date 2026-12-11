@@ -25,7 +25,7 @@ their type, unless a target service pins them with its Purview server.
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from metadata.generated.schema.entity.data.container import Container
 from metadata.generated.schema.entity.data.dashboard import Dashboard
@@ -249,6 +249,10 @@ def service_database(config: dict[str, Any]) -> str:
 
 def target_fqn(known: KnownSource, service: str, names: dict[str, str | None], database: str) -> str:
     """The fully qualified name of the OpenMetadata asset a known Purview name points to."""
+    return cast("str", _build_fqn(known, service, names, database))
+
+
+def _build_fqn(known: KnownSource, service: str, names: dict[str, Any], database: str) -> str | None:
     if known.entity is Dashboard:
         return fqn.build(None, Dashboard, service_name=service, dashboard_name=names["dashboard"])
     if known.entity is DashboardDataModel:

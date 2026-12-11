@@ -15,7 +15,7 @@ import time
 import traceback
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from metadata.generated.schema.api.classification.createClassification import CreateClassificationRequest
 from metadata.generated.schema.api.classification.createTag import CreateTagRequest
@@ -24,11 +24,13 @@ from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
 from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.connections.metadata.purviewConnection import PurviewConnection
 from metadata.generated.schema.type.assetCertification import AssetCertification
+from metadata.generated.schema.type.basic import Timestamp
 from metadata.generated.schema.type.customProperties.enumConfig import EnumConfig
 from metadata.generated.schema.type.customProperty import CustomPropertyConfig, EntityTypes, Format
 from metadata.generated.schema.type.entityReference import EntityReference
-from metadata.generated.schema.type.tagLabel import TagLabel
+from metadata.generated.schema.type.tagLabel import LabelType, State, TagFQN, TagLabel, TagSource
 from metadata.ingestion.api.models import Either, StackTraceError
+from metadata.ingestion.api.status import Status
 from metadata.ingestion.models.custom_properties import CustomPropertyDataTypes, OMetaCustomProperties
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.patch_request import (
@@ -113,6 +115,39 @@ class PurviewWriter:
     unified_term_fqns: dict[str, str]
     classic_term_fqns: dict[str, str]
     classic_matches: dict[str, AssetMatch]
+    status: Status
+    _defined_properties: dict[tuple[str, str], str]
+    _defined_tags: set[str]
+    _claimed_fqns: dict[str, str]
+    _unavailable: set[str]
+    _unmapped_roles: set[str]
+    _attribute_types: dict[str, AttributeType]
+    _process_types: tuple[set[str], set[str]] | None
+    _product_assets: list[tuple[str, str, str, AssetMatch]]
+    _columns: dict[str, Any]
+
+    if TYPE_CHECKING:
+        # Defined by sibling steps (assets.py, glossaries.py) that PurviewSource mixes in alongside this one.
+        def _match_unified_asset(self, asset: Any) -> AssetMatch: ...
+
+        def _asset_patch(
+            self,
+            match: AssetMatch,
+            description: str | None,
+            owners: list[EntityReference],
+            experts: list[EntityReference],
+            tags: list[TagLabel],
+            attributes: dict[str, Any],
+        ) -> Iterator[Either]: ...
+
+        def _write_term_curation(
+            self,
+            requests: dict[str, Any],
+            key: str,
+            term_fqn: str,
+            relations: list[tuple[str, str]],
+            synonyms: list[str],
+        ) -> Iterator[Either]: ...
 
     @property
     def _dry_run(self) -> bool:
@@ -306,14 +341,16 @@ class PurviewWriter:
                 definitions.append(
                     OMetaCustomProperties(
                         entity_type=entity_type,
-                        createCustomPropertyRequest=CreateCustomPropertyRequest(
-                            name=EXPERTS_PROPERTY,
-                            displayName="Experts",
-                            description="People Microsoft Purview lists as experts: who to ask about this data.",
-                            propertyType=self.metadata.get_property_type_ref(
-                                CustomPropertyDataTypes.ENTITY_REFERENCE_LIST
-                            ),
-                            customPropertyConfig=CustomPropertyConfig(config=EntityTypes(root=["user", "team"])),
+                        createCustomPropertyRequest=CreateCustomPropertyRequest.model_validate(
+                            {
+                                "name": EXPERTS_PROPERTY,
+                                "displayName": "Experts",
+                                "description": "People Microsoft Purview lists as experts: who to ask about this data.",
+                                "propertyType": self.metadata.get_property_type_ref(
+                                    CustomPropertyDataTypes.ENTITY_REFERENCE_LIST
+                                ),
+                                "customPropertyConfig": CustomPropertyConfig(config=EntityTypes(root=["user", "team"])),
+                            }
                         ),
                     )
                 )
@@ -324,12 +361,14 @@ class PurviewWriter:
     ) -> OMetaCustomProperties:
         return OMetaCustomProperties(
             entity_type=entity_type,
-            createCustomPropertyRequest=CreateCustomPropertyRequest(
-                name=name,
-                displayName=source_name,
-                description=f"Imported from Microsoft Purview attribute {source_name}",
-                propertyType=self.metadata.get_property_type_ref(CustomPropertyDataTypes(data_type)),
-                customPropertyConfig=config,
+            createCustomPropertyRequest=CreateCustomPropertyRequest.model_validate(
+                {
+                    "name": name,
+                    "displayName": source_name,
+                    "description": f"Imported from Microsoft Purview attribute {source_name}",
+                    "propertyType": self.metadata.get_property_type_ref(CustomPropertyDataTypes(data_type)),
+                    "customPropertyConfig": config,
+                }
             ),
         )
 
@@ -374,15 +413,15 @@ class PurviewWriter:
     def _tag_definition(self, name: str, description: str) -> OMetaTagAndClassification:
         classification = self.service_connection.classificationName or "Purview"
         return OMetaTagAndClassification(
-            classification_request=CreateClassificationRequest(
-                name=classification,
-                description="Curated classifications and labels migrated from Microsoft Purview",
-                mutuallyExclusive=False,
+            classification_request=CreateClassificationRequest.model_validate(
+                {
+                    "name": classification,
+                    "description": "Curated classifications and labels migrated from Microsoft Purview",
+                    "mutuallyExclusive": False,
+                }
             ),
-            tag_request=CreateTagRequest(
-                name=name,
-                classification=classification,
-                description=description,
+            tag_request=CreateTagRequest.model_validate(
+                {"name": name, "classification": classification, "description": description}
             ),
         )
 
@@ -432,10 +471,13 @@ class PurviewWriter:
         now = int(time.time() * 1000)
         destination.certification = AssetCertification(
             tagLabel=TagLabel(
-                tagFQN=ENDORSED_CERTIFICATION, source="Classification", labelType="Manual", state="Confirmed"
+                tagFQN=TagFQN(ENDORSED_CERTIFICATION),
+                source=TagSource.Classification,
+                labelType=LabelType.Manual,
+                state=State.Confirmed,
             ),
-            appliedDate=now,
-            expiryDate=now,
+            appliedDate=Timestamp(now),
+            expiryDate=Timestamp(now),
         )
         yield from self._patch(entity, destination, f"{target_fqn} certification")
 
@@ -475,7 +517,9 @@ class PurviewWriter:
 
     @staticmethod
     def _glossary_label(term_fqn: str) -> TagLabel:
-        return TagLabel(tagFQN=term_fqn, source="Glossary", labelType="Manual", state="Confirmed")
+        return TagLabel(
+            tagFQN=TagFQN(term_fqn), source=TagSource.Glossary, labelType=LabelType.Manual, state=State.Confirmed
+        )
 
     @staticmethod
     def _classic_contacts(entity: Any) -> dict[str, list[Contact]]:
@@ -493,5 +537,6 @@ class PurviewWriter:
                 name=name,
                 error=f"Purview migration item failed: {exc}",
                 stackTrace=traceback.format_exc(),
-            )
+            ),
+            right=None,
         )

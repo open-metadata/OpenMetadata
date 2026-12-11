@@ -49,11 +49,13 @@ class CriticalDataElementMigration(GovernanceWriter):
                 self.status.warning(domain_id, "Critical data element references an unknown business domain")
                 continue
             glossary_name = self._cde_glossary(domain_id)
-            request = CreateGlossaryRequest(
-                name=glossary_name,
-                displayName=glossary_name,
-                description="Critical data elements migrated from the Microsoft Purview Unified Catalog",
-                domains=[self.domain_fqns[domain_id]],
+            request = CreateGlossaryRequest.model_validate(
+                {
+                    "name": glossary_name,
+                    "displayName": glossary_name,
+                    "description": "Critical data elements migrated from the Microsoft Purview Unified Catalog",
+                    "domains": [self.domain_fqns[domain_id]],
+                }
             )
             yield from self._write_governance(request, Glossary, fqn.quote_name(glossary_name))
         for element in elements:
@@ -81,14 +83,16 @@ class CriticalDataElementMigration(GovernanceWriter):
         for definition in [*definitions, *expert_definitions]:
             yield from self._create(definition)
         extension = {**extension, **expert_extension}
-        request = CreateGlossaryTermRequest(
-            glossary=fqn.quote_name(glossary_name),
-            name=element.name,
-            displayName=element.name,
-            description=rich_text_to_markdown(element.description) or "",
-            owners=EntityReferenceList(root=owners) if owners else None,
-            domains=[self.domain_fqns[element.domain]],
-            extension=extension or None,
+        request = CreateGlossaryTermRequest.model_validate(
+            {
+                "glossary": fqn.quote_name(glossary_name),
+                "name": element.name,
+                "displayName": element.name,
+                "description": rich_text_to_markdown(element.description) or "",
+                "owners": EntityReferenceList(root=owners) if owners else None,
+                "domains": [self.domain_fqns[element.domain]],
+                "extension": extension or None,
+            }
         )
         failed = False
         for record in self._write_governance(request, GlossaryTerm, term_fqn):

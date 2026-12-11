@@ -482,7 +482,7 @@ class PurviewClient:
             if next_link:
                 request_path = self.catalog.continuation_path(next_link, base)
                 request_params = {}
-            elif response.get(token) if token else False:
+            elif token and response.get(token):
                 request_params = {"api-version": api_version, token: response[token]}
                 next_link = response[token]
             elif token is None and "skip" in request_params and len(items) == size:

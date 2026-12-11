@@ -21,7 +21,7 @@ from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
 from metadata.generated.schema.type.basic import EntityExtension
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
-from metadata.generated.schema.type.termRelation import TermRelation
+from metadata.generated.schema.type.termRelation import RelationType, TermRelation
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.metadata.purview.identity import merge_references
@@ -182,6 +182,6 @@ class GovernanceWriter(PurviewWriter):
                     raise ValueError(f"Related glossary term was not found after migration: {term_fqn}")
                 relations.setdefault(
                     (model_str(term.id), relation_type),
-                    TermRelation(term=self._entity_reference(term), relationType=relation_type),
+                    TermRelation(term=self._entity_reference(term), relationType=RelationType(relation_type)),
                 )
             destination.relatedTerms = list(relations.values())

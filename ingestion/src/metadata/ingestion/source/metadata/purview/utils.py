@@ -18,10 +18,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from bs4 import BeautifulSoup, Comment, NavigableString, Tag
+from bs4 import BeautifulSoup, Comment, Tag
+from bs4.element import NavigableString
 
 from metadata.generated.schema.type.entityReference import EntityReference
-from metadata.generated.schema.type.tagLabel import TagLabel
+from metadata.generated.schema.type.tagLabel import LabelType, State, TagFQN, TagLabel, TagSource
 from metadata.ingestion.source.metadata.purview.models import ClassicEntity, ClassicTerm, ManagedAttribute
 from metadata.utils import fqn
 
@@ -156,7 +157,7 @@ def _wrap_inline(raw: str, content: str, marker: str) -> str:
 def _render_list_item(node: Tag, depth: int, index: int) -> str:
     if not isinstance(node, Tag):
         return ""
-    marker = "-" if node.parent.name == "ul" else f"{index}."
+    marker = "-" if node.parent is not None and node.parent.name == "ul" else f"{index}."
     content = "".join(_render_node(child, depth + 1) for child in node.children).strip()
     return f"{'  ' * depth}{marker} {content}\n"
 
@@ -398,11 +399,11 @@ def column_mapping_pairs(mapping: Any) -> list[tuple[str, str]]:
 
 def tag_label(classification: str, name: str) -> TagLabel:
     return TagLabel(
-        tagFQN=f"{classification}.{fqn.quote_name(name)}",
+        tagFQN=TagFQN(f"{classification}.{fqn.quote_name(name)}"),
         name=name,
-        source="Classification",
-        labelType="Manual",
-        state="Confirmed",
+        source=TagSource.Classification,
+        labelType=LabelType.Manual,
+        state=State.Confirmed,
     )
 
 

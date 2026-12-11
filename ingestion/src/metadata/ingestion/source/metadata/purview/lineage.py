@@ -68,7 +68,7 @@ class LineageMigration(GovernanceWriter):
         processes, custom = self._process_types or (set(), set())
         outgoing: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for relation in lineage.get("relations", []):
-            outgoing[relation.get("fromEntityId")].append(relation)
+            outgoing[relation.get("fromEntityId") or ""].append(relation)
         edges: dict[str, tuple[list[str], list[tuple[str, str]]]] = {}
 
         def add(target: str | None, pairs: list[tuple[str, str]], description: str) -> None:
@@ -87,7 +87,7 @@ class LineageMigration(GovernanceWriter):
             else:
                 process = header.get("displayText") or header.get("attributes", {}).get("name") or target
                 pairs = column_mapping_pairs(header.get("attributes", {}).get("columnMapping"))
-                for output in outgoing[target]:
+                for output in outgoing[target or ""]:
                     add(output.get("toEntityId"), pairs, f"Through the Microsoft Purview process {process}")
         for target, (descriptions, pairs) in edges.items():
             description = "; ".join(dict.fromkeys(descriptions))
@@ -157,6 +157,8 @@ class LineageMigration(GovernanceWriter):
                 )
                 continue
             lineage.append(
-                ColumnLineage(fromColumns=[from_column.fullyQualifiedName], toColumn=to_column.fullyQualifiedName)
+                ColumnLineage.model_validate(
+                    {"fromColumns": [from_column.fullyQualifiedName], "toColumn": to_column.fullyQualifiedName}
+                )
             )
         return lineage

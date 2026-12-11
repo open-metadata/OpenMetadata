@@ -82,18 +82,17 @@ class DomainMigration(GovernanceWriter):
         definitions, extension = self._custom_properties(Domain, attributes)
         for definition in definitions:
             yield from self._create(definition)
-        request = CreateDomainRequest(
-            name=domain.name,
-            displayName=domain.name,
-            description=rich_text_to_markdown(domain.description) or "",
-            # Required on create, and Purview's organisational types (FunctionalUnit, Regulatory, ...)
-            # say nothing about data-mesh alignment. A new domain gets the default; an existing domain
-            # keeps whatever type its owners chose. The Purview type is kept as a custom property.
-            domainType="Source-aligned",
-            parent=self.domain_fqns.get(domain.parent_id),
-            owners=EntityReferenceList(root=owners) if owners else None,
-            experts=[model_str(reference.name) for reference in experts] or None,
-            extension=extension or None,
+        request = CreateDomainRequest.model_validate(
+            {
+                "name": domain.name,
+                "displayName": domain.name,
+                "description": rich_text_to_markdown(domain.description) or "",
+                "domainType": "Source-aligned",
+                "parent": self.domain_fqns.get(domain.parent_id or ""),
+                "owners": EntityReferenceList(root=owners) if owners else None,
+                "experts": [model_str(reference.name) for reference in experts] or None,
+                "extension": extension or None,
+            }
         )
         yield from self._write_governance(request, Domain, target_fqn, expert_references=experts)
 
@@ -147,17 +146,19 @@ class DomainMigration(GovernanceWriter):
         definitions, extension = self._custom_properties(DataProduct, attributes)
         for definition in definitions:
             yield from self._create(definition)
-        request = CreateDataProductRequest(
-            name=product.name,
-            displayName=product.name,
-            description=product_description(
-                product.description, product.business_use, product.documentation, product.terms_of_use
-            ),
-            domains=[domain_fqn],
-            owners=EntityReferenceList(root=owners) if owners else None,
-            experts=[model_str(reference.name) for reference in experts] or None,
-            dataProductType=map_data_product_type(product.type),
-            extension=extension or None,
+        request = CreateDataProductRequest.model_validate(
+            {
+                "name": product.name,
+                "displayName": product.name,
+                "description": product_description(
+                    product.description, product.business_use, product.documentation, product.terms_of_use
+                ),
+                "domains": [domain_fqn],
+                "owners": EntityReferenceList(root=owners) if owners else None,
+                "experts": [model_str(reference.name) for reference in experts] or None,
+                "dataProductType": map_data_product_type(product.type),
+                "extension": extension or None,
+            }
         )
         yield from self._write_governance(request, DataProduct, product_fqn, expert_references=experts)
         # Each follow-up step fails alone, so a contract or certification problem never keeps the
@@ -218,7 +219,8 @@ class DomainMigration(GovernanceWriter):
                     name=f"{product_fqn}:{product.id}",
                     error=f"Data-product membership failed with status {failure.status}: {failure.message or 'Unknown error'}",
                     stackTrace=None,
-                )
+                ),
+                right=None,
             )
         passed = (
             result.numberOfRowsPassed.root
@@ -261,14 +263,16 @@ class DomainMigration(GovernanceWriter):
         sections = ["## Terms of use\n\n" + "\n".join(terms)] if terms else []
         if access:
             sections.append("## Access policy\n\n" + access)
-        request = CreateDataContractRequest(
-            name=name,
-            displayName=f"{product.name} (Microsoft Purview)",
-            description="Terms of use and access policy migrated from Microsoft Purview.",
-            entity=self._entity_reference(entity),
-            termsOfUse=Markdown("\n\n".join(sections)),
-            security=ContractSecurity(policies=[Policy(accessPolicy=access, identities=approvers or None)])
-            if access
-            else None,
+        request = CreateDataContractRequest.model_validate(
+            {
+                "name": name,
+                "displayName": f"{product.name} (Microsoft Purview)",
+                "description": "Terms of use and access policy migrated from Microsoft Purview.",
+                "entity": self._entity_reference(entity),
+                "termsOfUse": Markdown("\n\n".join(sections)),
+                "security": ContractSecurity(policies=[Policy(accessPolicy=access, identities=approvers or None)])
+                if access
+                else None,
+            }
         )
         yield from self._create(request)

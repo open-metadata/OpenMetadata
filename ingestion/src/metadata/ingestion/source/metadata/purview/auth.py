@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from time import sleep
+from typing import Any, cast
 
 import msal
 from cryptography import x509
@@ -127,11 +128,11 @@ class PurviewAuthenticator:
             raise ValueError(f"Failed to acquire token: {response.get('error_description', 'Unknown error')}")
         return access_token, response.get("expires_in", 3600)
 
-    def _new_token(self, scopes: list[str]) -> dict:
+    def _new_token(self, scopes: list[str]) -> dict[str, Any]:
         attempts_left = self.max_attempts
         while True:
             try:
-                return self.msal_client.acquire_token_for_client(scopes=scopes)
+                return cast("dict[str, Any]", self.msal_client.acquire_token_for_client(scopes=scopes))
             except Exception as exc:
                 logger.debug(traceback.format_exc())
                 attempts_left -= 1
@@ -140,9 +141,9 @@ class PurviewAuthenticator:
                 logger.warning("Error acquiring a token, retrying in %s seconds: %s", self.retry_wait, exc)
                 sleep(self.retry_wait)
 
-    def _token_from_cache(self, scopes: list[str]) -> dict | None:
+    def _token_from_cache(self, scopes: list[str]) -> dict[str, Any] | None:
         try:
-            return self.msal_client.acquire_token_silent(scopes=scopes, account=None)
+            return cast("dict[str, Any] | None", self.msal_client.acquire_token_silent(scopes=scopes, account=None))
         except Exception as exc:
             logger.debug(traceback.format_exc())
             logger.warning("Error reading the token cache, acquiring a new token: %s", exc)

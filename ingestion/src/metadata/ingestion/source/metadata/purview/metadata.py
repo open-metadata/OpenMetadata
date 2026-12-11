@@ -63,7 +63,7 @@ class PurviewSource(
         super().__init__()
         self.config = config
         self.metadata = metadata
-        self.service_connection: PurviewConnection = config.serviceConnection.root.config
+        self.service_connection = cast("PurviewConnection", cast("Any", config.serviceConnection).root.config)
         self._connection = create_connection(self.service_connection)
         self.purview_client = cast("Any", self._connection).client
         self.connection_obj = self.purview_client
@@ -103,15 +103,16 @@ class PurviewSource(
         cls, config_dict: dict[str, Any], metadata: OpenMetadata, pipeline_name: str | None = None
     ) -> "PurviewSource":
         config = WorkflowSource.model_validate(config_dict)
-        if not isinstance(config.serviceConnection.root.config, PurviewConnection):
-            raise InvalidSourceException(f"Expected PurviewConnection, got {config.serviceConnection.root.config}")
+        connection = config.serviceConnection.root.config if config.serviceConnection else None
+        if not isinstance(connection, PurviewConnection):
+            raise InvalidSourceException(f"Expected PurviewConnection, got {connection}")
         return cls(config, metadata)
 
     def prepare(self) -> None:
         pass
 
     def test_connection(self) -> None:
-        run_test_connection(self.metadata, self._connection)
+        run_test_connection(self.metadata, cast("Any", self._connection))
 
     def close(self) -> None:
         if self._connection is not None:
