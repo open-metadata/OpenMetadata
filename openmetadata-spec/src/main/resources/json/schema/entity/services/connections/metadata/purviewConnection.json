@@ -34,7 +34,8 @@
         },
         "targetFqnTemplate": {
           "type": "string",
-          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation.",
+          "default": "{service}.{database}.{schema}.{table}"
         },
         "columnNameGroup": {
           "type": "string",
@@ -152,8 +153,18 @@
       "type": "string",
       "default": "Purview"
     },
+    "sourceMappings": {
+      "title": "Source Mappings",
+      "description": "Optional. Pins a Purview source server to the OpenMetadata database service that holds its assets. Copy the server from the start of any of its assets' fully qualified names in Purview, for example myserver.database.windows.net, and give the service name. A server left out is matched to the one database service whose host is that server; when none or several are, its assets are reported and skipped.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
+    },
     "assetMappings": {
-      "title": "Asset Mappings",
+      "title": "Advanced Asset Mappings",
+      "description": "Optional. Regular-expression rules for Purview asset types the connector does not match on its own, or to override how it matches one. A rule for a Purview type replaces the built-in matching for that type.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/assetMapping"

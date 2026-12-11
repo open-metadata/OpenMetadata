@@ -246,6 +246,7 @@ export const ADVANCED_PROPERTIES = [
   'maxClockSkew',
   'tokenValidity',
   'maxAge',
+  'assetMappings',
 ];
 
 export const CONNECTION_AUTH_TYPE_PROPERTY = 'authType';

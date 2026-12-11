@@ -35,7 +35,7 @@ const CoreObjectArrayFieldTemplate: FunctionComponent<
 
   return (
     <div
-      className="tw:flex tw:w-full tw:min-w-0 tw:flex-col tw:gap-3 tw:border-t tw:border-secondary tw:pt-4"
+      className="tw:flex tw:w-full tw:min-w-0 tw:flex-col tw:gap-3 tw:border-t tw:border-secondary tw:pt-4 tw:in-[.connection-advanced-full-row]:border-t-0 tw:in-[.connection-advanced-full-row]:pt-0"
       data-testid={`array-field-${idSchema.$id}`}>
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-4">
         <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">

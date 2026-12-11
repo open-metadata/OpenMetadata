@@ -15,7 +15,12 @@
  * curated fields on existing OpenMetadata assets are processed.
  */
 export interface PurviewConnection {
-    accountName:         string;
+    accountName: string;
+    /**
+     * Optional. Regular-expression rules for Purview asset types the connector does not match
+     * on its own, or to override how it matches one. A rule for a Purview type replaces the
+     * built-in matching for that type.
+     */
     assetMappings?:      AssetMapping[];
     authorityUri?:       string;
     authType:            EntraServicePrincipalCredential;
@@ -74,9 +79,17 @@ export interface PurviewConnection {
      * Replace existing curated descriptions when true. Existing owners and labels are retained
      * and merged.
      */
-    overwriteMetadata?:          boolean;
-    pageSize?:                   number;
-    requestTimeoutSeconds?:      number;
+    overwriteMetadata?:     boolean;
+    pageSize?:              number;
+    requestTimeoutSeconds?: number;
+    /**
+     * Optional. Pins a Purview source server to the OpenMetadata database service that holds
+     * its assets. Copy the server from the start of any of its assets' fully qualified names in
+     * Purview, for example myserver.database.windows.net, and give the service name. A server
+     * left out is matched to the one database service whose host is that server; when none or
+     * several are, its assets are reported and skipped.
+     */
+    sourceMappings?:             { [key: string]: string };
     supportsMetadataExtraction?: boolean;
     tenantId:                    string;
     type?:                       PurviewType;
