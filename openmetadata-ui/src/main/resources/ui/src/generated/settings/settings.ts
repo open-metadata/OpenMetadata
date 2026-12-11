@@ -48,6 +48,7 @@ export enum SettingType {
     OpenLineageSettings = "openLineageSettings",
     OpenMetadataBaseURLConfiguration = "openMetadataBaseUrlConfiguration",
     ProfilerConfiguration = "profilerConfiguration",
+    RbacPreferences = "rbacPreferences",
     SandboxModeEnabled = "sandboxModeEnabled",
     ScimConfiguration = "scimConfiguration",
     SearchSettings = "searchSettings",
@@ -123,6 +124,9 @@ export enum SettingType {
  * the stored setting lacks.
  *
  * Fingerprints of bundled resources successfully applied during server startup.
+ *
+ * Where roles and policies are enforced when metadata is returned, so users and bots
+ * receive only the assets they can view.
  */
 export interface PipelineServiceClientConfiguration {
     /**
@@ -600,6 +604,10 @@ export interface PipelineServiceClientConfiguration {
      */
     validityPeriod?: string;
     /**
+     * Architecture layers in order, from the layer data enters to the last one.
+     */
+    architectureLayers?: ArchitectureLayer[];
+    /**
      * DownStream Depth for Lineage.
      */
     downstreamDepth?: number;
@@ -816,6 +824,10 @@ export interface PipelineServiceClientConfiguration {
      * Server version that produced these fingerprints.
      */
     serverVersion?: string;
+    /**
+     * One toggle per surface that returns metadata. A surface left out is not enforced.
+     */
+    policyEnforcement?: PolicyEnforcement;
 }
 
 export interface AllowedFieldValueBoostFields {
@@ -862,6 +874,34 @@ export interface AllowedFieldField {
      * Field name that can be used in searchFields
      */
     name: string;
+}
+
+/**
+ * An architecture layer, such as bronze, silver or gold. An asset belongs to the first
+ * layer, in layer order, that matches it: one of the layer's patterns matches its fully
+ * qualified name, or one of its tags is among the layer's tags. A layer sets patterns, tags
+ * or both. See
+ * ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag.
+ */
+export interface ArchitectureLayer {
+    /**
+     * Colour of the layer on the lineage canvas, as #rrggbb.
+     */
+    color?: string;
+    /**
+     * Glob patterns matched against an asset's whole fully qualified name, ignoring case. `*`
+     * matches any run of characters, dots included; `?` matches one character.
+     */
+    fqnPatterns?: string[];
+    /**
+     * Name of the layer, unique among the layers.
+     */
+    name: string;
+    /**
+     * Fully qualified names of tags, such as `dbtTags.layer_raw`. An asset with any of them
+     * belongs to the layer.
+     */
+    tags?: string[];
 }
 
 /**
@@ -2174,7 +2214,9 @@ export interface GlobalSettings {
      */
     aggregations?: Aggregation[];
     /**
-     * Flag to enable or disable RBAC Search Configuration globally.
+     * Deprecated and ignored. Search enforcement moved to
+     * rbacPreferences.policyEnforcement.search (/api/v1/rbac/preferences). Kept only so search
+     * settings stored before the move still deserialize.
      */
     enableAccessControl?: boolean;
     /**
@@ -2298,6 +2340,7 @@ export interface HistoryCleanUpConfiguration {
  * Lineage Layers
  */
 export enum LineageLayer {
+    ArchitectureLayer = "ArchitectureLayer",
     ColumnLevelLineage = "ColumnLevelLineage",
     DataObservability = "DataObservability",
     EntityLineage = "EntityLineage",
@@ -2892,6 +2935,46 @@ export interface PolicyAgentConfiguration {
      * (pushed) when the run finishes, with a safety timer as the fallback.
      */
     pollingIntervalSeconds?: number;
+}
+
+/**
+ * One toggle per surface that returns metadata. A surface left out is not enforced.
+ */
+export interface PolicyEnforcement {
+    /**
+     * Hide knowledge graph nodes and relationships the caller is not allowed to view, by
+     * pushing the caller's policies down to Fuseki.
+     */
+    knowledgeGraph?: PolicyEnforcementToggle;
+    /**
+     * Filter list endpoints (GET /api/v1/tables, /dashboards, ...) in SQL compiled from the
+     * caller's policies. When off, each listed row is checked one at a time after the query.
+     */
+    listApis?: PolicyEnforcementToggle;
+    /**
+     * Filter search results, autocomplete and Explore by the caller's roles and policies
+     * (/api/v1/search/query, /api/v1/search/suggest).
+     */
+    search?: PolicyEnforcementToggle;
+}
+
+/**
+ * Hide knowledge graph nodes and relationships the caller is not allowed to view, by
+ * pushing the caller's policies down to Fuseki.
+ *
+ * Whether roles and policies are enforced on one surface.
+ *
+ * Filter list endpoints (GET /api/v1/tables, /dashboards, ...) in SQL compiled from the
+ * caller's policies. When off, each listed row is checked one at a time after the query.
+ *
+ * Filter search results, autocomplete and Explore by the caller's roles and policies
+ * (/api/v1/search/query, /api/v1/search/suggest).
+ */
+export interface PolicyEnforcementToggle {
+    /**
+     * Enforce the caller's roles and policies on this surface.
+     */
+    enabled: boolean;
 }
 
 /**

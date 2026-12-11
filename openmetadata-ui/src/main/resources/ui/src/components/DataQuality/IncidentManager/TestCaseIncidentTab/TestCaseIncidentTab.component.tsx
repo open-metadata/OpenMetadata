@@ -47,9 +47,16 @@ import { isTaskTerminalStatus } from '../../../../utils/TaskNavigationUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import TaskListV1 from '../../../ActivityFeed/ActivityFeedList/TaskListV1.component';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
+import {
+  useFeedTasks,
+  useLoadMoreWhenInView,
+} from '../../../ActivityFeed/ActivityFeedProvider/useFeedLists';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import Loader from '../../../common/Loader/Loader';
-import './test-case-incident-tab.style.less';
+
+// Viewport minus the navbar, the 60px tab bar and an 8px gap.
+const PANE_CLASS =
+  'tw:h-[calc(100vh-var(--navbar-height)-68px)] tw:w-1/2 tw:shrink-0 tw:overflow-y-scroll';
 
 type TaskFilter = 'open' | 'close';
 
@@ -133,14 +140,7 @@ const TestCaseIncidentTab = () => {
 
   const owners = useMemo(() => testCase?.owners, [testCase]);
 
-  const {
-    getTaskData,
-    loading,
-    entityPaging,
-    tasks,
-    selectedTask,
-    setActiveTask,
-  } = useActivityFeedProvider();
+  const { selectedTask, setActiveTask } = useActivityFeedProvider();
   const [elementRef, isInView] = useElementInView({
     ...observerOptions,
     root: document.querySelector('#center-container'),
@@ -156,6 +156,16 @@ const TestCaseIncidentTab = () => {
       setActiveTask,
       setTaskFilter
     );
+  const statusGroup =
+    taskFilter === 'open' ? TaskStatusGroup.Open : TaskStatusGroup.Closed;
+  const taskList = useFeedTasks({
+    entityType: EntityType.TEST_CASE,
+    fqn: decodedFqn,
+    taskStatusGroup: statusGroup,
+    enabled: !isLoadingLinkedTask,
+  });
+  const { items: tasks } = taskList;
+  const loading = taskList.isBusy;
   const displayedTasks = useMemo(() => {
     if (
       !isLinkedTaskSelected ||
@@ -170,9 +180,6 @@ const TestCaseIncidentTab = () => {
   const showTaskDetails =
     !isLoadingLinkedTask && (!loading || isLinkedTaskSelected);
 
-  const statusGroup =
-    taskFilter === 'open' ? TaskStatusGroup.Open : TaskStatusGroup.Closed;
-
   const fetchCounts = useCallback(async () => {
     if (!decodedFqn) {
       return;
@@ -186,55 +193,13 @@ const TestCaseIncidentTab = () => {
     }
   }, [decodedFqn]);
 
-  const handleFeedFetchFromFeedList = useCallback(
-    (after?: string) => {
-      getTaskData(
-        undefined,
-        after,
-        EntityType.TEST_CASE,
-        decodedFqn,
-        statusGroup
-      );
-    },
-    [decodedFqn, getTaskData, statusGroup]
-  );
-
   useEffect(() => {
     if (decodedFqn && !isLoadingLinkedTask) {
-      handleFeedFetchFromFeedList();
       fetchCounts();
     }
-  }, [
-    decodedFqn,
-    handleFeedFetchFromFeedList,
-    fetchCounts,
-    isLoadingLinkedTask,
-  ]);
+  }, [decodedFqn, fetchCounts, isLoadingLinkedTask]);
 
-  useEffect(() => {
-    if (!decodedFqn || isLoadingLinkedTask) {
-      return;
-    }
-    if (isInView && entityPaging.after && !loading) {
-      handleFeedFetchFromFeedList(entityPaging.after);
-    }
-  }, [
-    entityPaging,
-    loading,
-    isInView,
-    decodedFqn,
-    handleFeedFetchFromFeedList,
-    isLoadingLinkedTask,
-  ]);
-
-  const handleTaskClick = useCallback(
-    (task: Task) => {
-      if (selectedTask?.id !== task?.id) {
-        setActiveTask(task);
-      }
-    },
-    [setActiveTask, selectedTask]
-  );
+  useLoadMoreWhenInView(taskList, isInView);
 
   const loader = useMemo(() => (loading ? <Loader /> : null), [loading]);
 
@@ -244,7 +209,7 @@ const TestCaseIncidentTab = () => {
 
   const handleAfterTaskClose = () => {
     fetchCounts();
-    handleFeedFetchFromFeedList();
+    taskList.refetch();
     handleUpdateTaskFilter('close');
   };
 
@@ -258,10 +223,10 @@ const TestCaseIncidentTab = () => {
 
   return (
     <div
-      className="h-full incident-page-issue-tab"
+      className="h-full incident-page-issue-tab tw:flex"
       data-testid="issue-tab-container">
       <div
-        className="left-container"
+        className={classNames('left-container', PANE_CLASS)}
         data-testid="left-container"
         id="left-container">
         <div className="d-flex gap-4 p-sm p-x-lg">
@@ -298,7 +263,7 @@ const TestCaseIncidentTab = () => {
           }
           selectedTask={selectedTask}
           taskList={displayedTasks}
-          onTaskClick={isLoadingLinkedTask ? undefined : handleTaskClick}
+          onTaskClick={isLoadingLinkedTask ? undefined : setActiveTask}
         />
         {!isEmpty(tasks) && loader}
         <div
@@ -309,7 +274,12 @@ const TestCaseIncidentTab = () => {
           style={{ height: '2px' }}
         />
       </div>
-      <div className="right-container" data-testid="right-container">
+      <div
+        className={classNames(
+          'right-container tw:overflow-x-hidden tw:border-l tw:border-secondary',
+          PANE_CLASS
+        )}
+        data-testid="right-container">
         {loader}
         {showTaskDetails && selectedTask && (
           <div id="task-panel">

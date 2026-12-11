@@ -722,7 +722,7 @@
       <dependency>
         <groupId>io.github.classgraph</groupId>
         <artifactId>classgraph</artifactId>
-        <version>4.8.177</version>
+        <version>4.8.201</version>
       </dependency>
       <dependency>
         <groupId>org.reflections</groupId>

@@ -197,4 +197,31 @@ describe('ExploreQueryFilterChips', () => {
 
     expect(onClearAll).toHaveBeenCalledTimes(1);
   });
+
+  it('renders clauses no chip represents as one read-only chip that Clear All covers', () => {
+    const onClearAll = jest.fn();
+
+    render(
+      <ExploreQueryFilterChips
+        hasNonChipFilter
+        emptyText="Browsing your whole data estate"
+        fields={[emptyField]}
+        onClearAll={onClearAll}
+        onRemoveValue={jest.fn()}
+      />
+    );
+
+    const chip = screen.getByTestId('query-chip-non-chip-filter');
+
+    expect(chip).toHaveTextContent('label.other');
+    expect(chip).toHaveTextContent('label.filter-plural');
+    expect(chip.querySelector('button')).toBeNull();
+    expect(
+      screen.queryByTestId('query-bar-empty-text')
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('clear-all-chips'));
+
+    expect(onClearAll).toHaveBeenCalledTimes(1);
+  });
 });

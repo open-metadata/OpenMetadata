@@ -21,8 +21,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -58,10 +61,14 @@ import org.apache.jena.rdf.model.Resource;
 import org.apache.jena.rdf.model.Statement;
 import org.apache.jena.rdf.model.StmtIterator;
 import org.apache.jena.vocabulary.RDF;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
+import org.openmetadata.schema.api.rdf.SparqlQuery;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Table;
@@ -79,18 +86,25 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.agent.AgentSparqlException;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
+import org.openmetadata.service.rdf.storage.RdfStorageFactory;
+import org.openmetadata.service.rdf.storage.RdfStorageInterface;
+import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
 import org.openmetadata.service.rdf.translator.JsonLdTranslator;
 import org.openmetadata.service.rdf.translator.ReferenceScope;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.CatalogPrincipal;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.NoopAuthorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.ListAccess;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -103,6 +117,18 @@ import org.openmetadata.service.util.EntityUtil.Fields;
  * filtered by the received {@code X-OpenMetadata-Policy-Ast} header.
  */
 class RdfResourcePolicyPushdownTest {
+  private AutoCloseable policyEnforcement;
+
+  @BeforeEach
+  void enforceKnowledgeGraphPolicies() {
+    policyEnforcement = PolicyEnforcementStubs.storing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
+  }
+
+  @AfterEach
+  void restorePolicyEnforcement() throws Exception {
+    policyEnforcement.close();
+  }
+
   private static final String BASE_URI = "https://open-metadata.org/";
   private static final String OM_NS = "https://open-metadata.org/ontology/";
   private static final String WRITE_TIMEOUT_HEADER = "X-OpenMetadata-Write-Timeout-Ms";
@@ -308,8 +334,98 @@ class RdfResourcePolicyPushdownTest {
     }
   }
 
+  private static final String NOOP_QUERY = "SELECT ?value WHERE { VALUES ?value { 1 } }";
+  private static final String SELECT_JSON = "application/sparql-results+json";
+  private static final String NOOP_SQL = "SELECT name, description FROM tables";
+
+  @Test
+  void noopAdminRoutesUseTheSameStoragePolicyAsAgentSparqlWithEitherSwitchSetting()
+      throws Exception {
+    assertNoopAdminRoutes(true);
+    assertNoopAdminRoutes(false);
+  }
+
+  private static void assertNoopAdminRoutes(boolean enforce) throws Exception {
+    var config = new RdfConfiguration().withEnabled(true);
+    var store = mock(RdfStorageInterface.class, CALLS_REAL_METHODS);
+    when(store.executeSparqlQuery(anyString(), anyString()))
+        .thenAnswer(
+            read ->
+                "turtle".equals(read.getArgument(1))
+                    ? ""
+                    : "{\"head\":{\"vars\":[\"value\"]},\"results\":{\"bindings\":[]}}");
+    RdfRepository repository = repositoryBackedBy(config, store);
+    when(repository.getBaseUri()).thenReturn(BASE_URI);
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenAnswer(
+            read ->
+                store.executeSparqlQuery(
+                    read.getArgument(0), read.getArgument(1), read.getArgument(2)));
+    var authorizer = new NoopAuthorizer();
+    var caller =
+        new CatalogSecurityContext(
+            new CatalogPrincipal("anonymous", "anonymous@openmetadata.org"),
+            "https",
+            "BASIC",
+            Set.of());
+    var anonymous = new User().withName("anonymous").withIsAdmin(false);
+    var scope = AccessScope.forUser(new SubjectContext(anonymous, null));
+    var rdf =
+        new RdfResource(authorizer, () -> repository, null, null, () -> RdfProjectionState.READY);
+    var sql = new RdfSqlResource(authorizer);
+    var surfaces =
+        enforce
+            ? new PolicyEnforcement.Surface[] {PolicyEnforcement.Surface.KNOWLEDGE_GRAPH}
+            : new PolicyEnforcement.Surface[0];
+    try (var settings = PolicyEnforcementStubs.storing(surfaces);
+        var factory = mockStatic(RdfStorageFactory.class);
+        var entities = mockStatic(Entity.class, CALLS_REAL_METHODS);
+        var users = mockStatic(SubjectCache.class)) {
+      factory.when(() -> RdfStorageFactory.createStorage(config)).thenReturn(store);
+      entities.when(() -> Entity.hasEntityRepository(Entity.TABLE)).thenReturn(true);
+      users.when(() -> SubjectCache.getUserContext("anonymous")).thenReturn(anonymous);
+      var serverConfig = new OpenMetadataApplicationConfig();
+      serverConfig.setRdfConfiguration(config);
+      sql.initialize(serverConfig);
+      assertNoopRouteOutcomes(rdf, sql, caller, enforce);
+    }
+    var scopes = ArgumentCaptor.forClass(AccessScope.class);
+    verify(store, times(6)).executeSparqlQuery(anyString(), anyString(), scopes.capture());
+    assertEquals(java.util.Collections.nCopies(6, scope), scopes.getAllValues());
+    verify(store, times(enforce ? 0 : 6)).executeSparqlQuery(anyString(), anyString());
+  }
+
+  private static void assertNoopRouteOutcomes(
+      RdfResource rdf, RdfSqlResource sql, CatalogSecurityContext caller, boolean enforce) {
+    var postQuery = new SparqlQuery().withQuery(NOOP_QUERY);
+    var agentBody = JsonUtils.pojoToJson(Map.of("query", NOOP_QUERY));
+    if (enforce) {
+      assertThrows(AgentSparqlException.class, () -> rdf.queryAgentSparql(caller, agentBody));
+      assertThrows(
+          RdfStorageUnsupportedException.class,
+          () -> rdf.querySparqlGet(caller, NOOP_QUERY, "json", "none"));
+      assertThrows(
+          RdfStorageUnsupportedException.class, () -> rdf.querySparqlPost(caller, postQuery));
+      assertThrows(
+          RdfStorageUnsupportedException.class,
+          () -> rdf.validateGraph(caller, BASE_URI, "turtle"));
+      assertThrows(
+          RdfStorageUnsupportedException.class,
+          () -> rdf.getFullLineage(caller, ALLOWED_TABLE_ID, Entity.TABLE, "both"));
+      assertEquals(400, sql.executeQuery(caller, NOOP_SQL, SELECT_JSON).getStatus());
+    } else {
+      assertEquals(200, rdf.queryAgentSparql(caller, agentBody).getStatus());
+      assertEquals(200, rdf.querySparqlGet(caller, NOOP_QUERY, "json", "none").getStatus());
+      assertEquals(200, rdf.querySparqlPost(caller, postQuery).getStatus());
+      assertEquals(200, rdf.validateGraph(caller, BASE_URI, "turtle").getStatus());
+      assertEquals(
+          200, rdf.getFullLineage(caller, ALLOWED_TABLE_ID, Entity.TABLE, "both").getStatus());
+      assertEquals(200, sql.executeQuery(caller, NOOP_SQL, SELECT_JSON).getStatus());
+    }
+  }
+
   private static RdfRepository repositoryBackedBy(
-      RdfConfiguration config, JenaFusekiStorage storage) {
+      RdfConfiguration config, RdfStorageInterface storage) {
     RdfRepository repository = mock(RdfRepository.class);
     when(repository.isEnabled()).thenReturn(true);
     when(repository.getConfig()).thenReturn(config);

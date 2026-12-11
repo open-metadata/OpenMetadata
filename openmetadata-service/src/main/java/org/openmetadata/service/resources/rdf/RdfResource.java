@@ -432,7 +432,8 @@ public class RdfResource {
           String format) {
     authorizer.authorizeAdmin(securityContext);
     RdfValidationService.ValidationResult result =
-        new RdfValidationService(requireRdfRepository()).validate(entityUri, format);
+        new RdfValidationService(requireRdfRepository())
+            .validate(entityUri, format, AccessScope.forSecurityContext(securityContext));
     return Response.ok(result.report())
         .type(result.mediaType())
         .header("OM-SHACL-Conforms", String.valueOf(result.conforms()))
@@ -1019,6 +1020,11 @@ public class RdfResource {
       @Parameter(description = "Entity id", required = true) @PathParam("id") UUID id,
       @Parameter(description = "RDF format") @QueryParam("format") @DefaultValue("jsonld")
           String format) {
+    if (Entity.ONTOLOGY_CHANGE_SET.equals(entityType)) {
+      // A change set is a draft read with the draft read right, and its evidence is masked per
+      // reader.
+      throw new AuthorizationException("A change set has no RDF view");
+    }
     authorizer.authorize(
         securityContext,
         new OperationContext(entityType, MetadataOperation.VIEW_ALL),
@@ -1313,8 +1319,7 @@ public class RdfResource {
           @DefaultValue("none")
           String inference) {
     authorizer.authorizeAdmin(securityContext);
-    return executeSparqlQuery(
-        requireAuthenticatedUserName(securityContext), query, format, inference);
+    return executeSparqlQuery(securityContext, query, format, inference);
   }
 
   @POST
@@ -1348,8 +1353,7 @@ public class RdfResource {
     String inference =
         sparqlQuery.getInference() != null ? sparqlQuery.getInference().toString() : "none";
     String format = sparqlQuery.getFormat() != null ? sparqlQuery.getFormat().toString() : "json";
-    return executeSparqlQuery(
-        requireAuthenticatedUserName(securityContext), sparqlQuery.getQuery(), format, inference);
+    return executeSparqlQuery(securityContext, sparqlQuery.getQuery(), format, inference);
   }
 
   @POST
@@ -1494,11 +1498,15 @@ public class RdfResource {
   }
 
   private Response executeSparqlQuery(
-      String principal, String query, String format, String inference) {
+      SecurityContext securityContext, String query, String format, String inference) {
+    String principal = requireAuthenticatedUserName(securityContext);
+    AccessScope scope = AccessScope.forSecurityContext(securityContext);
     try {
       RdfSparqlService.QueryResult result =
           SPARQL_EXECUTION_GUARD.execute(
-              principal, () -> sparqlService().query(query, format, inference));
+              principal,
+              ImpersonationContext.propagateResult(
+                  () -> sparqlService().query(query, format, inference, scope)));
       Response.ResponseBuilder response = Response.ok(result.body()).type(result.mediaType());
       Optional.ofNullable(result.warning())
           .ifPresent(warning -> response.header(INFERENCE_WARNING_HEADER, warning));
@@ -1570,7 +1578,8 @@ public class RdfResource {
             () -> {
               RdfGraphService.LineageRequest request =
                   RdfGraphService.LineageRequest.from(entityId, entityType, direction);
-              return graphService().fullLineage(request);
+              AccessScope scope = AccessScope.forSecurityContext(securityContext);
+              return graphService().fullLineage(request, scope);
             });
     return Response.ok(lineage, SPARQL_JSON).build();
   }

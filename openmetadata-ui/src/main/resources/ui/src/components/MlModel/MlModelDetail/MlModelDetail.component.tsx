@@ -23,7 +23,6 @@ import { isEmpty } from 'lodash';
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType, FqnPart } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { ServiceCategory } from '../../../enums/service.enum';
@@ -34,9 +33,9 @@ import { PageType } from '../../../generated/system/ui/page';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../../hooks/useFqn';
-import { FeedCounts } from '../../../interface/feed.interface';
 import { restoreMlmodel } from '../../../rest/mlModelAPI';
 import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBase';
 import {
@@ -46,11 +45,6 @@ import {
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getPartialNameFromTableFQN } from '../../../utils/FqnUtils';
 import mlModelDetailsClassBase from '../../../utils/MlModel/MlModelClassBase';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
@@ -108,9 +102,6 @@ const MlModelDetail: FC<MlModelDetailProp> = ({
   const [isTabExpanded, setIsTabExpanded] = useState(false);
 
   const { entityFqn: decodedMlModelFqn } = useFqn({ type: EntityType.MLMODEL });
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
 
   const mlModelName = useMemo(
     () => getEntityName(mlModelDetail),
@@ -160,35 +151,13 @@ const MlModelDetail: FC<MlModelDetailProp> = ({
     };
   }, [mlModelDetail, mlModelName]);
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const fetchEntityFeedCount = () =>
-    getFeedCounts(EntityType.MLMODEL, decodedMlModelFqn, handleFeedCount);
-
-  const fetchTaskCounts = useCallback(() => {
-    if (decodedMlModelFqn) {
-      fetchEntityTaskCountsInto(decodedMlModelFqn, setFeedCount);
-    }
-  }, [decodedMlModelFqn]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (decodedMlModelFqn) {
-      fetchEntityActivityCountInto(
-        EntityType.MLMODEL,
-        decodedMlModelFqn,
-        setFeedCount
-      );
-    }
-  }, [decodedMlModelFqn]);
-
-  useEffect(() => {
-    if (hasViewAccess) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [hasViewAccess, decodedMlModelFqn]);
+  const {
+    feedCount,
+    getEntityFeedCount: fetchEntityFeedCount,
+    handleFeedCount,
+  } = useEntityFeedCounts(EntityType.MLMODEL, decodedMlModelFqn, {
+    enabled: hasViewAccess,
+  });
 
   const handleTabChange = (activeKey: string) => {
     if (activeKey !== activeTab) {

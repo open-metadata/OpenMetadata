@@ -65,7 +65,7 @@ type ValuesLabel =
   | 'DataProduct';
 
 /** An API collection's page; it lists its endpoints, none here. */
-const API_COLLECTION_PAGE: PageConfig = {
+export const API_COLLECTION_PAGE: PageConfig = {
   url: `/apiCollection/${API_COLLECTION.fullyQualifiedName}`,
   endpoint: 'apiCollections',
   make: () => ({ ...UNTOUCHED, ...API_COLLECTION } as APICollection),

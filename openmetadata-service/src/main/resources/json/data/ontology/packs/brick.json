@@ -24,6 +24,14 @@
     }
   ],
   "name": "Brick Schema",
+  "namespaces": [
+    "http://data.ashrae.org/bacnet/2020#",
+    "http://www.w3.org/2004/02/skos/core#",
+    "http://www.w3.org/2006/vcard/ns#",
+    "http://www.w3.org/ns/sosa/",
+    "https://brickschema.org/schema/",
+    "https://w3id.org/rec#"
+  ],
   "publisher": "Brick Consortium",
   "sourceUrl": "https://brickschema.org/",
   "standard": "Brick Schema 1.4",

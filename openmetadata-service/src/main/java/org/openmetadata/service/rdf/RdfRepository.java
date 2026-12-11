@@ -61,6 +61,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.ServerIdentityResolver;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.exception.EntityRelationshipNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
@@ -596,9 +597,11 @@ public class RdfRepository {
     final EntityInterface<?> entity;
     try {
       entity = projectionLoaders.entityLoader().apply(entityType, entityId);
-    } catch (EntityNotFoundException exception) {
-      // A queued update can outlive a hard delete. Reconcile that tombstone instead of restoring
-      // an obsolete snapshot or leaving an unrecoverable retry at the head of the queue.
+    } catch (EntityNotFoundException | EntityRelationshipNotFoundException exception) {
+      // A queued update can outlive a hard delete, or run while its cascade has removed the
+      // entity's required parent link but not yet its row. Reconcile that tombstone instead of
+      // restoring an obsolete snapshot or leaving a failed retry at the head of the queue, which
+      // reads as a degraded projection and refuses every non-admin graph read until it clears.
       delete(new EntityReference().withType(entityType).withId(entityId));
       return;
     }
@@ -1999,15 +2002,6 @@ public class RdfRepository {
    * named graphs are part of the store's union graph, so the query runs unchanged. OpenMetadata
    * never builds an inference model in its own heap; other levels report they are unavailable.
    */
-  public InferenceQueryResult executeSparqlQueryWithInferenceResult(
-      final String query, final String format, final String inferenceLevel) {
-    return executeSparqlQueryWithInferenceResult(
-        query,
-        format,
-        inferenceLevel,
-        AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
-  }
-
   public InferenceQueryResult executeSparqlQueryWithInferenceResult(
       final String query,
       final String format,

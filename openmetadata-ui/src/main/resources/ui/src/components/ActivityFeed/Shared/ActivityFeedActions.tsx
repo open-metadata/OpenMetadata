@@ -21,8 +21,13 @@ import {
   ConversationReply,
 } from '../../../generated/entity/feed/conversation';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
-import { canManageFeedPost } from '../../../utils/FeedUtilsPure';
-import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import {
+  canDeleteFeedPost,
+  canManageFeedPost,
+} from '../../../utils/FeedUtilsPure';
+import { useFeedDeleteAccess } from '../../discovery/personal-space/InboxPage/useFeedDeleteAccess';
+import { useActivityFeedActions } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../ActivityFeedProvider/useFeedActions';
 
 const ConfirmationModal = withSuspenseFallback(
   lazy(
@@ -56,8 +61,8 @@ interface ActivityFeedActionsProps {
 }
 
 /**
- * Fall back to the feed's own author-or-admin rule for whichever action the
- * caller did not state a permission for.
+ * Fall back to the feed's own rules for whichever action the caller did not
+ * state a permission for: author-or-admin to edit, canDeleteFeedPost to delete.
  *
  * This default is the *conversation* rule, not the task-comment one. A
  * conversation reply is authorized through RBAC
@@ -71,11 +76,12 @@ interface ActivityFeedActionsProps {
  */
 const resolveActionVisibility = (
   canManage: boolean,
+  canDeleteByPolicy: boolean,
   canEdit?: boolean,
   canDelete?: boolean
 ) => ({
   showEdit: canEdit ?? canManage,
-  showDelete: canDelete ?? canManage,
+  showDelete: canDelete ?? canDeleteByPolicy,
 });
 
 const ActivityFeedActions = ({
@@ -93,7 +99,10 @@ const ActivityFeedActions = ({
   const { currentUser } = useApplicationStore();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const { deleteFeed, hideDrawer } = useActivityFeedProvider();
+  const { hideDrawer } = useActivityFeedActions();
+  const { deleteFeed } = useFeedActions();
+  const deleteAccess = useFeedDeleteAccess(canDelete === undefined);
+  const author = isReply ? reply?.author : conversation?.createdBy;
 
   const handleDelete = async () => {
     if (onDelete) {
@@ -137,10 +146,8 @@ const ActivityFeedActions = ({
   };
 
   const { showEdit, showDelete } = resolveActionVisibility(
-    canManageFeedPost(
-      currentUser,
-      isReply ? reply?.author : conversation?.createdBy
-    ),
+    canManageFeedPost(currentUser, author),
+    canDeleteFeedPost(currentUser, deleteAccess, author),
     canEdit,
     canDelete
   );
