@@ -17,7 +17,6 @@ import {
   isEmpty,
   isUndefined,
   toLower,
-  uniq,
   uniqBy,
 } from 'lodash';
 import { EntityTags, TagFilterOptions } from 'Models';
@@ -39,6 +38,7 @@ import {
   TagLabel,
 } from '../../../generated/entity/data/container';
 import { TagSource } from '../../../generated/type/tagLabel';
+import { useColumnSearch } from '../../../hooks/useColumnSearch';
 import { useFqn } from '../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
 import { useScrollToElement } from '../../../hooks/useScrollToElement';
@@ -52,12 +52,10 @@ import {
   highlightSearchArrayElement,
   highlightSearchText,
   renderHighlightedText,
-  searchInColumns,
 } from '../../../utils/EntitySearchUtils';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { columnFilterIcon } from '../../../utils/TableColumn.util';
 import {
-  getAllRowKeysByKeyName,
   getHighlightedRowClassName,
   pruneEmptyChildren,
 } from '../../../utils/TablePureUtils';
@@ -99,7 +97,6 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
   const [editContainerColumnDescription, setEditContainerColumnDescription] =
     useState<Column>();
   const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
-  const [searchText, setSearchText] = useState('');
 
   const schema = useMemo(
     () => pruneEmptyChildren(dataModel?.columns ?? []),
@@ -185,37 +182,15 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
   const { tagFilterState, filteredData, handleTableChange } =
     useTreeTagFilter(schema);
 
-  const searchedData = useMemo(
-    () =>
-      searchText ? searchInColumns(filteredData, searchText) : filteredData,
-    [filteredData, searchText]
+  const { searchText, searchedData, searchProps } = useColumnSearch(
+    filteredData,
+    setExpandedRowKeys
   );
 
   // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
   useEffect(() => {
     setDisplayedColumns(searchedData);
   }, [searchedData, setDisplayedColumns]);
-
-  // Merge rather than replace so rows the user (or a deep link) expanded stay open.
-  useEffect(() => {
-    if (searchText) {
-      setExpandedRowKeys((prev) =>
-        uniq([
-          ...prev,
-          ...getAllRowKeysByKeyName(searchedData, 'fullyQualifiedName'),
-        ])
-      );
-    }
-  }, [searchText, searchedData]);
-
-  const searchProps = useMemo(
-    () => ({
-      placeholder: t('message.find-in-table'),
-      searchValue: searchText,
-      onSearch: setSearchText,
-    }),
-    [searchText, t]
-  );
 
   const columns: ColumnsType<Column> = useMemo(
     () => [
