@@ -10,7 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ButtonUtility, Typography } from '@openmetadata/ui-core-components';
+import {
+  Box,
+  ButtonUtility,
+  Typography,
+} from '@openmetadata/ui-core-components';
 import { Edit01 } from '@openmetadata/ui-core-components/icons';
 import { lazy, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -99,7 +103,7 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
   );
 
   const metadataBlock = shouldShowMetadata ? (
-    <div className="description-metadata">
+    <div className="description-metadata tw:mt-2.5">
       <DescriptionSourceBadge
         changeSummaryEntry={changeSummaryEntry}
         showBadge={false}
@@ -108,13 +112,17 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
   ) : null;
 
   const descriptionHeader = (
-    <div className="description-header">
-      <div className="description-title-row">
+    <Box align="center" className="description-header tw:mb-3" gap={2}>
+      <Box
+        align="center"
+        className="description-title-row tw:min-w-0"
+        gap={2}
+        wrap="wrap">
         <Typography size="text-xs" weight="semibold">
           {t('label.description')}
         </Typography>
         {headerBadge}
-      </div>
+      </Box>
       {canShowEditButton && (
         <ButtonUtility
           data-testid="edit-description"
@@ -125,7 +133,7 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
           onClick={handleEditDescription}
         />
       )}
-    </div>
+    </Box>
   );
 
   const editorModal = (
@@ -146,7 +154,7 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
   if (!description?.trim()) {
     return (
       <EntityAttachmentProvider entityFqn={entityFqn} entityType={entityType}>
-        <div className="description-section">
+        <div className="description-section tw:mt-3 tw:border-b-[0.6px] tw:border-subtle tw:px-3.5 tw:pb-4">
           {descriptionHeader}
           <div className="description-content">
             <Typography className={NO_DATA_PLACEHOLDER_CLASS_NAME}>
@@ -164,7 +172,7 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
 
   return (
     <EntityAttachmentProvider entityFqn={entityFqn} entityType={entityType}>
-      <div className="description-section">
+      <div className="description-section tw:mt-3 tw:border-b-[0.6px] tw:border-subtle tw:px-3.5 tw:pb-4">
         {descriptionHeader}
         <div className="description-content">
           <DescriptionDisplay
