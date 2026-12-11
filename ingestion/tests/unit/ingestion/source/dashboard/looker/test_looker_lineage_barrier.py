@@ -280,7 +280,7 @@ class TestLookerLineageBarrier:
             for r in _rights(records, AddLineageRequest)
             if r.edge.fromEntity.id.root == parent.id.root and r.edge.toEntity.id.root == child.id.root
         ]
-        assert extends_edges, "standalone view -> extends parent lineage should be produced"
+        assert len(extends_edges) == 1, "standalone view -> extends parent lineage should be produced"
 
     def test_deferred_lineage_does_not_pin_the_explore_sdk_object(self, looker, bulk_stage):
         """Deferring lineage must not retain LookmlModelExplore for the whole stage.

@@ -24,6 +24,7 @@ from uuid import uuid4
 
 import networkx as nx
 
+from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.type.basic import Uuid
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityLineage import TempLineageTable
@@ -309,8 +310,8 @@ class TestTimeoutBehavior:
 
     def test_timeout_on_large_graph(self):
         """
-        Test that processing times out gracefully for very large graphs.
-        Note: This test may not trigger actual timeout in fast environments.
+        Test that a highly connected 5x5 grid graph completes and yields
+        exactly the 70 root-to-leaf paths it contains.
         """
         # Create a highly connected graph that could cause slow processing
         graph = nx.DiGraph()
@@ -328,8 +329,10 @@ class TestTimeoutBehavior:
         # Should complete without hanging
         paths = _get_paths_from_subtree(graph)
 
-        # Verify we got some paths (exact count depends on cutoff)
         assert isinstance(paths, list)
+        # Every monotone route through the 5x5 grid: C(8, 4) paths from the one root to the one leaf
+        assert len(paths) == 70
+        assert {(path[0], path[-1]) for path in paths} == {("node_0_0", "node_4_4")}
 
     @patch("metadata.ingestion.lineage.sql_lineage.NODE_PROCESSING_TIMEOUT", 1)
     def test_timeout_logs_warning(self):
@@ -362,14 +365,28 @@ class TestIntegrationScenarios:
             ]
         )
 
+        tables = {
+            fqn: [Table(id=uuid4(), name=fqn.rsplit(".", 1)[1], fullyQualifiedName=fqn, columns=[])]
+            for fqn in ("service.db.schema.source_table", "service.db.schema.target_table")
+        }
         mock_metadata = MagicMock()
-        mock_metadata.es_search_from_fqn.return_value = []
+        mock_metadata.es_search_from_fqn.side_effect = lambda entity_type, fqn_search_string: tables.get(
+            fqn_search_string
+        )
 
         # Process the graph
         results = list(get_lineage_by_graph(graph, mock_metadata))
 
-        # Verify structure (no actual lineage since ES returns nothing)
         assert isinstance(results, list)
+        # The temp tables collapse into one edge between the two catalogued tables
+        assert [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in results] == [
+            ("service.db.schema.source_table", "service.db.schema.target_table")
+        ]
+        assert results[0].right.lineage_details.tempLineageTables == [
+            TempLineageTable(fromEntity="service.db.schema.source_table", toEntity="temp1"),
+            TempLineageTable(fromEntity="temp1", toEntity="temp2"),
+            TempLineageTable(fromEntity="temp2", toEntity="service.db.schema.target_table"),
+        ]
 
     def test_multiple_temp_tables_converging(self):
         """
@@ -439,6 +456,8 @@ class TestEdgeCases:
         # Should not hang
         paths = _get_paths_from_subtree(graph)
         assert isinstance(paths, list)
+        # The self-loop gives A an incoming edge, so the component has no root to walk from
+        assert paths == []
 
     def test_unicode_table_names(self):
         """Test handling of unicode characters in table names"""

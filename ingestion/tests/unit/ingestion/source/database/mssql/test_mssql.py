@@ -461,6 +461,8 @@ class TestUpdateMssqlIschemaNames:
         update_mssql_ischema_names(target)
         for type_key in self.EXPECTED_MSSQL_TYPES:
             assert target[type_key] is not None, f"'{type_key}' was mapped to None"
+            expected_name = "UUID" if type_key == "uniqueidentifier" else type_key.upper()
+            assert repr(target[type_key]()) == f"{expected_name}()"
 
     def test_does_not_overwrite_existing_entries(self):
         sentinel = object()

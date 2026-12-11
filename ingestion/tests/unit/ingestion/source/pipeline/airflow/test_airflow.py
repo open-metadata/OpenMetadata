@@ -718,15 +718,8 @@ class TestAirflow(TestCase):
         query.all.side_effect = all_side_effect
         return session_instance
 
-    @patch("metadata.ingestion.source.pipeline.airflow.metadata.SerializedDagModel")
-    @patch("metadata.ingestion.source.pipeline.airflow.metadata.DagModel")
     @patch("metadata.ingestion.source.pipeline.airflow.metadata.create_and_bind_session")
-    def test_get_pipelines_list_records_page_fetch_failure(
-        self,
-        mock_session,
-        mock_dag_model,  # pylint: disable=unused-argument
-        mock_serialized_dag_model,  # pylint: disable=unused-argument
-    ):
+    def test_get_pipelines_list_records_page_fetch_failure(self, mock_session):
         """
         A DB error while fetching a DAG page is recorded in the run summary
         and stops production without crashing (P1-3).
@@ -745,15 +738,8 @@ class TestAirflow(TestCase):
         self.assertFalse(self.airflow._dag_listing_complete)
         self.assertEqual(list(self.airflow.mark_pipelines_as_deleted()), [])
 
-    @patch("metadata.ingestion.source.pipeline.airflow.metadata.SerializedDagModel")
-    @patch("metadata.ingestion.source.pipeline.airflow.metadata.DagModel")
     @patch("metadata.ingestion.source.pipeline.airflow.metadata.create_and_bind_session")
-    def test_get_pipelines_list_records_malformed_dag(
-        self,
-        mock_session,
-        mock_dag_model,  # pylint: disable=unused-argument
-        mock_serialized_dag_model,  # pylint: disable=unused-argument
-    ):
+    def test_get_pipelines_list_records_malformed_dag(self, mock_session):
         """
         A malformed DAG is recorded as a failure while valid DAGs are still
         yielded (P1-1).
@@ -771,74 +757,35 @@ class TestAirflow(TestCase):
         self.assertEqual(len(self.airflow.status.failures), 1)
         self.assertEqual(self.airflow.status.failures[0].name, "bad_dag")
 
-    @patch("metadata.ingestion.source.pipeline.airflow.metadata.SerializedDagModel")
-    @patch("metadata.ingestion.source.pipeline.airflow.metadata.DagModel")
     @patch("metadata.ingestion.source.pipeline.airflow.metadata.create_and_bind_session")
-    def test_get_pipelines_list_with_multiple_dag_versions_airflow_3(
-        self,
-        mock_session,
-        mock_dag_model,  # pylint: disable=unused-argument
-        mock_serialized_dag_model,  # pylint: disable=unused-argument
-    ):
+    def test_get_pipelines_list_with_multiple_dag_versions_airflow_3(self, mock_session):
         """
         Test handling of multiple DAG versions in Airflow 3.x where fileloc
         comes from DagModel instead of SerializedDagModel
         """
-        # Create mock session
-        mock_session_instance = mock_session.return_value
-
-        # Mock subquery
-        mock_subquery_result = mock_session_instance.query.return_value.group_by.return_value
-        mock_subquery = mock_subquery_result.subquery.return_value
-        mock_subquery.c.dag_id = "dag_id"
-        mock_subquery.c.max_timestamp = "max_timestamp"
-
-        # Mock the final query with join to both subquery and DagModel
         new_dag_data = {
             "dag": {
                 "_dag_id": "test_dag",
+                "fileloc": "/path/to/dag.py",
                 "tasks": [
                     {"task_id": "task1"},
                     {"task_id": "task2_new"},  # Renamed from task2
                 ],
             }
         }
-
-        mock_query_result = [("test_dag", new_dag_data, "/path/to/dag.py")]
-
-        # Mock the chained query calls for Airflow 3.x path
-        mock_join_latest = mock_session_instance.query.return_value.join.return_value
-        mock_join_dag_model = mock_join_latest.join.return_value
-        mock_filter = mock_join_dag_model.filter.return_value
-        mock_order = mock_filter.order_by.return_value
-        mock_limit = mock_order.limit.return_value
-        mock_limit.offset.return_value.all.return_value = mock_query_result
-
-        # Verify multiple joins are performed (subquery + DagModel)
-        # Actually execute the mock queries to verify the setup
-        # This simulates what get_pipelines_list() does for Airflow 3.x:
-        # 1. Create subquery with max timestamp
-        subquery_result = (
-            mock_session_instance.query(mock_serialized_dag_model.dag_id, "max_timestamp")
-            .group_by(mock_serialized_dag_model.dag_id)
-            .subquery()
+        self.airflow._session = None
+        self.airflow.source_config.includeUnDeployedPipelines = True
+        session = self._configure_paginated_session(
+            mock_session, [[("test_dag", new_dag_data, "/path/to/dag.py", None, False)], []]
         )
 
-        # 2. Query with TWO joins: one to latest subquery, one to DagModel for fileloc
-        result = (
-            mock_session_instance.query()
-            .join(subquery_result)  # First join to latest version subquery
-            .join(mock_dag_model)  # Second join to DagModel for fileloc
-            .filter()
-            .order_by()
-            .limit(100)
-            .offset(0)
-            .all()
-        )
+        result = list(self.airflow.get_pipelines_list())
 
-        # Verify the query structure was used
-        mock_session_instance.query.assert_called()
-        self.assertEqual(result, mock_query_result)
+        self.assertEqual([dag.dag_id for dag in result], ["test_dag"])
+        self.assertEqual(result[0].fileloc, "/path/to/dag.py")
+        self.assertEqual([task.task_id for task in result[0].tasks], ["task1", "task2_new"])
+        selected_columns = [str(column) for column in session.query.call_args_list[1].args]
+        self.assertEqual(selected_columns[2], "DagModel.fileloc")
 
     def test_serialized_dag_with_renamed_tasks(self):
         """
@@ -902,26 +849,21 @@ class TestAirflow(TestCase):
         task_ids = [task.task_id for task in dag.tasks]
         self.assertEqual(task_ids, ["task1", "task2", "new_task_name"])
 
-    @patch("metadata.ingestion.source.pipeline.airflow.metadata.func")
-    @patch("metadata.ingestion.source.pipeline.airflow.metadata.SerializedDagModel")
     @patch("metadata.ingestion.source.pipeline.airflow.metadata.create_and_bind_session")
-    def test_latest_dag_subquery_uses_max_timestamp(
-        self,
-        mock_session,
-        mock_serialized_dag_model,  # pylint: disable=unused-argument
-        mock_func,  # pylint: disable=unused-argument
-    ):
+    def test_latest_dag_subquery_uses_max_timestamp(self, mock_session):
         """
         Test that the subquery correctly uses func.max()
         to find the latest timestamp
         """
-        # Mock session and query
-        mock_session_instance = mock_session.return_value
+        self.airflow._session = None
+        session = self._configure_paginated_session(mock_session, [[]])
 
-        # Verify that the session query method is available
-        # The actual func.max usage is tested implicitly
-        # through the get_pipelines_list method
-        self.assertIsNotNone(mock_session_instance.query)
+        list(self.airflow.get_pipelines_list())
+
+        subquery_columns = session.query.call_args_list[0].args
+        self.assertEqual(str(subquery_columns[0]), "SerializedDagModel.dag_id")
+        self.assertEqual(subquery_columns[1].name, "max_timestamp")
+        self.assertEqual(str(subquery_columns[1]), "max(serialized_dag.last_updated)")
 
     def test_task_status_filtering_with_renamed_tasks(self):
         """

@@ -26,7 +26,12 @@ from metadata.generated.schema.security.secrets.secretsManagerClientLoader impor
 from metadata.generated.schema.security.secrets.secretsManagerProvider import (
     SecretsManagerProvider,
 )
+from metadata.utils.secrets.aws_secrets_manager import AWSSecretsManager
+from metadata.utils.secrets.aws_ssm_secrets_manager import AWSSSMSecretsManager
+from metadata.utils.secrets.azure_kv_secrets_manager import AzureKVSecretsManager
 from metadata.utils.secrets.db_secrets_manager import DBSecretsManager
+from metadata.utils.secrets.gcp_secrets_manager import GCPSecretsManager
+from metadata.utils.secrets.kubernetes_secrets_manager import KubernetesSecretsManager
 from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
 from metadata.utils.singleton import Singleton
 
@@ -59,6 +64,7 @@ class TestSecretsManagerFactory(TestCase):
         )
         assert secrets_manager_factory.get_secrets_manager() is not None
         assert isinstance(secrets_manager_factory.get_secrets_manager(), DBSecretsManager)
+        assert type(secrets_manager_factory.get_secrets_manager()) is DBSecretsManager
 
     @patch.dict(os.environ, {"AZURE_KEY_VAULT_NAME": "test"})
     @patch("metadata.utils.secrets.kubernetes_secrets_manager.config")
@@ -68,6 +74,17 @@ class TestSecretsManagerFactory(TestCase):
         mocked_boto3.s3_client.return_value = {}
         # Mock Kubernetes client
         mocked_k8s_client.CoreV1Api.return_value = None
+        expected_manager = {
+            SecretsManagerProvider.db: DBSecretsManager,
+            SecretsManagerProvider.aws: AWSSecretsManager,
+            SecretsManagerProvider.managed_aws: AWSSecretsManager,
+            SecretsManagerProvider.aws_ssm: AWSSSMSecretsManager,
+            SecretsManagerProvider.managed_aws_ssm: AWSSSMSecretsManager,
+            SecretsManagerProvider.azure_kv: AzureKVSecretsManager,
+            SecretsManagerProvider.managed_azure_kv: AzureKVSecretsManager,
+            SecretsManagerProvider.gcp: GCPSecretsManager,
+            SecretsManagerProvider.kubernetes: KubernetesSecretsManager,
+        }
         secret_manager_providers = [
             secret_manager_provider
             for secret_manager_provider in SecretsManagerProvider
@@ -84,6 +101,7 @@ class TestSecretsManagerFactory(TestCase):
                 open_metadata_connection.secretsManagerLoader,
             )
             assert secrets_manager_factory.get_secrets_manager() is not None
+            assert type(secrets_manager_factory.get_secrets_manager()) is expected_manager[secret_manager_provider]
             # Clear the instances to continue testing all the Secret Managers
             SecretsManagerFactory.clear_all()
 

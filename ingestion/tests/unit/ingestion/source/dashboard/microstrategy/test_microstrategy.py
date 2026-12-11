@@ -643,12 +643,11 @@ class TestSource:
         source.dashboard_source_state = set()
         list(source.get_dashboards_list())
 
-        with patch(
-            "metadata.ingestion.source.dashboard.dashboard_service.delete_entity_from_source", return_value=iter([])
-        ) as delete:
-            list(source.mark_dashboards_as_deleted())
+        deleted = list(source.mark_dashboards_as_deleted())
 
-        delete.assert_called_once()
+        # The sink is flushed, then the server is asked to soft-delete what this run did not see
+        assert [either.right.reason for either in deleted] == ["flush_before_delete_stale:Dashboard"]
+        source.metadata.delete_stale_entities.assert_called_once()
 
     def test_charts_of_different_dossiers_do_not_collide(self, client):
         source = _source(client)

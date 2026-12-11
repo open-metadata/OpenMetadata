@@ -285,12 +285,15 @@ class TestRdsIamAuthTokenManager:
         assert 890 <= seconds_until_expiry <= 910
 
     def test_malformed_token_falls_back_to_default_ttl(self, mock_rds):
+        now = datetime.datetime.now(datetime.timezone.utc)
         mock_rds.generate_db_auth_token.return_value = "not-a-presigned-url"
 
         manager = self._manager()
         manager.get_token()
 
         assert manager._expires_at is not None
+        seconds_until_expiry = (manager._expires_at - now).total_seconds()
+        assert 15 * 60 <= seconds_until_expiry <= 15 * 60 + 10
 
     def test_concurrent_get_token_refreshes_only_once(self, mock_rds):
         """Many threads hitting a cold manager must trigger a single refresh.

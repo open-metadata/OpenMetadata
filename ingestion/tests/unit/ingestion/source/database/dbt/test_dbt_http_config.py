@@ -71,8 +71,9 @@ class TestDbtHttpConfigNoAuth:
             "metadata.ingestion.source.database.dbt.dbt_config.requests.get",
             return_value=manifest_resp,
         ) as mock_get:
-            list(get_dbt_details(config))
+            dbt_files = list(get_dbt_details(config))
 
+        assert [files.dbt_manifest for files in dbt_files] == [MANIFEST_JSON]
         mock_get.assert_called_once_with(MANIFEST_URL, headers={}, verify=True, timeout=30)
 
 

@@ -559,10 +559,11 @@ class PGSpiderLineageUnitTests(TestCase):
                 connection=self.postgres.service_connection,
                 service_name=self.postgres.config.serviceName,
             ):
-                if isinstance(record, AddLineageRequest):
-                    requests.append(record)  # noqa: PERF401
+                if isinstance(record.right, AddLineageRequest):
+                    requests.append(record.right)  # noqa: PERF401
 
             """Validate each AddLineageRequest"""
+            self.assertEqual(len(EXPECTED_PGSPIDER_DETAILS_1), len(requests))
             for _, (expected, original) in enumerate(zip(EXPECTED_PGSPIDER_DETAILS_1, requests)):  # noqa: B905
                 self.assertEqual(expected, original)
 
@@ -594,10 +595,11 @@ class PGSpiderLineageUnitTests(TestCase):
                 connection=self.postgres.service_connection,
                 service_name=self.postgres.config.serviceName,
             ):
-                if isinstance(record, AddLineageRequest):
-                    requests.append(record)  # noqa: PERF401
+                if isinstance(record.right, AddLineageRequest):
+                    requests.append(record.right)  # noqa: PERF401
 
             """Validate each AddLineageRequest"""
+            self.assertEqual(len(EXPECTED_PGSPIDER_DETAILS_2), len(requests))
             for _, (expected, original) in enumerate(zip(EXPECTED_PGSPIDER_DETAILS_2, requests)):  # noqa: B905
                 self.assertEqual(expected, original)
 
@@ -629,10 +631,11 @@ class PGSpiderLineageUnitTests(TestCase):
                 connection=self.postgres.service_connection,
                 service_name=self.postgres.config.serviceName,
             ):
-                if isinstance(record, AddLineageRequest):
-                    requests.append(record)  # noqa: PERF401
+                if isinstance(record.right, AddLineageRequest):
+                    requests.append(record.right)  # noqa: PERF401
 
             """Validate each AddLineageRequest"""
+            self.assertEqual(len(EXPECTED_PGSPIDER_DETAILS_3), len(requests))
             for _, (expected, original) in enumerate(zip(EXPECTED_PGSPIDER_DETAILS_3, requests)):  # noqa: B905
                 self.assertEqual(expected, original)
 
@@ -663,8 +666,8 @@ class PGSpiderLineageUnitTests(TestCase):
                 connection=self.postgres.service_connection,
                 service_name=self.postgres.config.serviceName,
             ):
-                if isinstance(record, AddLineageRequest):
-                    requests.append(record)  # noqa: PERF401
+                if isinstance(record.right, AddLineageRequest):
+                    requests.append(record.right)  # noqa: PERF401
 
             """Validate number of AddLineageRequest"""
             self.assertEqual(0, len(requests))
@@ -696,8 +699,8 @@ class PGSpiderLineageUnitTests(TestCase):
                 connection=self.postgres.service_connection,
                 service_name=self.postgres.config.serviceName,
             ):
-                if isinstance(record, AddLineageRequest):
-                    requests.append(record)  # noqa: PERF401
+                if isinstance(record.right, AddLineageRequest):
+                    requests.append(record.right)  # noqa: PERF401
 
             """Validate number of AddLineageRequest"""
             self.assertEqual(0, len(requests))
@@ -730,8 +733,8 @@ class PGSpiderLineageUnitTests(TestCase):
                 connection=self.postgres.service_connection,
                 service_name=self.postgres.config.serviceName,
             ):
-                if isinstance(record, AddLineageRequest):
-                    requests.append(record)  # noqa: PERF401
+                if isinstance(record.right, AddLineageRequest):
+                    requests.append(record.right)  # noqa: PERF401
 
             """Validate number of AddLineageRequest"""
             self.assertEqual(0, len(requests))

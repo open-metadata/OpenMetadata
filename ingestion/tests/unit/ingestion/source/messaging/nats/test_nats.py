@@ -697,9 +697,11 @@ class TestNatsYieldTopic:
         assert results[0].right.topicConfig is None
 
     def test_register_record_called(self, nats_source):
+        nats_source.topic_source_state = set()
+        nats_source.register_record = MessagingServiceSource.register_record.__get__(nats_source)
         details = _make_details("s1")
         list(nats_source.yield_topic(details))
-        nats_source.register_record.assert_called_once()
+        assert nats_source.topic_source_state == {"test_service.s1"}
 
     def test_exception_yields_left(self, nats_source):
         nats_source.context.get.side_effect = Exception("context error")

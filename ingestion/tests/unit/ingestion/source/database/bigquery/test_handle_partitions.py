@@ -240,5 +240,5 @@ class BigqueryUnitTest(TestCase):
             inspector=self.bigquery_source.inspector,
         )
 
-        assert not bool_resp
-        assert not partition
+        assert bool_resp is False
+        assert partition is None

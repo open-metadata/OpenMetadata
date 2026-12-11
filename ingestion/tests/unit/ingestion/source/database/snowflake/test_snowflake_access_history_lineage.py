@@ -31,6 +31,7 @@ from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.type.basic import EntityName, FullyQualifiedEntityName, Uuid
 from metadata.generated.schema.type.entityLineage import Source as LineageEdgeSource
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.ingestion.api.models import Either
 from metadata.ingestion.ometa.mixins.es_mixin import ESMixin
 from metadata.ingestion.source.database.lineage_source import LineageSource
 from metadata.ingestion.source.database.snowflake.lineage import (
@@ -1103,19 +1104,39 @@ def test_access_history_path_does_not_call_legacy_parser():
     the legacy parser chain (get_lineage_by_query / query_lineage_processor).
     Patch those to raise; the test passes iff they are never called.
     """
+    upstream_entity = _make_table_entity("11111111-1111-1111-1111-111111111111", "DB", "SCHEMA", "ORDERS")
+    downstream_entity = _make_table_entity("22222222-2222-2222-2222-222222222222", "DB", "SCHEMA", "REVENUE")
+    entities = {"test_service.DB.SCHEMA.ORDERS": upstream_entity, "test_service.DB.SCHEMA.REVENUE": downstream_entity}
     metadata = MagicMock()
-    metadata.get_by_name = MagicMock(return_value=None)
+    metadata.get_by_name = MagicMock(side_effect=lambda entity, fqn: entities.get(fqn))
     metadata.es_search_container_by_path = MagicMock(return_value=[])
 
-    src = _make_lineage_source(metadata=metadata, rows_by_sql={})
+    src = _make_lineage_source(
+        metadata=metadata,
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(
+                    upstream_table="DB.SCHEMA.ORDERS",
+                    upstream_domain="Table",
+                    downstream_table="DB.SCHEMA.REVENUE",
+                    downstream_domain="Table",
+                    query_id="abc",
+                    column_pairs=None,
+                ),
+            ],
+        },
+    )
     src._use_access_history = True
 
     with patch(
         "metadata.ingestion.lineage.sql_lineage.get_lineage_by_query",
         side_effect=AssertionError("legacy parser must not be called on the ACCESS_HISTORY path"),
     ):
-        # Consume the generator; we don't care about output, only that no exception fires.
-        list(src.yield_query_lineage())
+        edges = list(src.yield_query_lineage())
+
+    assert [(str(e.right.edge.fromEntity.id.root), str(e.right.edge.toEntity.id.root)) for e in edges] == [
+        ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")
+    ]
 
 
 def test_access_history_flag_off_falls_through_to_super():
@@ -1123,6 +1144,7 @@ def test_access_history_flag_off_falls_through_to_super():
     src = _make_lineage_source(rows_by_sql={})
     src._use_access_history = False
 
-    with patch.object(LineageSource, "yield_query_lineage", return_value=iter([])) as mocked:
-        list(src.yield_query_lineage())
+    legacy_lineage = Either(right=MagicMock(name="legacy_lineage_request"))
+    with patch.object(LineageSource, "yield_query_lineage", return_value=iter([legacy_lineage])) as mocked:
+        assert list(src.yield_query_lineage()) == [legacy_lineage]
         mocked.assert_called_once()

@@ -208,9 +208,10 @@ def test_rest_task_detail_access_passes_when_no_dags_to_probe():
     client = _rest_client()
     client.list_dags.return_value = {"dags": []}
 
-    _rest_checks(client).task_detail_access()
+    evidence = _rest_checks(client).task_detail_access()
 
     client.get_dag_tasks.assert_not_called()
+    assert evidence.summary == "authenticated"
 
 
 def test_rest_task_detail_access_passes_on_any_reachable_response():

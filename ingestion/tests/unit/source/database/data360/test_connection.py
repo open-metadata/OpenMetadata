@@ -116,6 +116,7 @@ class TestConnectionOwner:
             owner = create_connection(config)
         assert isinstance(owner, owner_class)
         assert isinstance(owner, BaseConnection)
+        assert owner.service_connection == config
 
 
 @pytest.mark.parametrize(

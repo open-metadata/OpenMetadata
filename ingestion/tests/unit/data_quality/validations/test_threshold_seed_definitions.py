@@ -53,6 +53,7 @@ def test_enum_matches_the_seeded_option_values(param_name, enum):
     declared = declared_option_values(param_name)
 
     assert declared, f"No seeded test definition declares {param_name} under {SEED_DIR}"
+    assert "columnValuesToBeNotNull" in declared
     expected = [member.value for member in enum]
     mismatched = {name: values for name, values in declared.items() if values != expected}
     assert not mismatched, f"{param_name} optionValues differ from {enum.__name__} {expected}: {mismatched}"

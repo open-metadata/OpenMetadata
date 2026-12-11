@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 SCHEMA_DIR = Path(__file__).resolve().parents[3] / "openmetadata-spec/src/main/resources/json/schema/dataInsight/custom"
 
@@ -73,4 +74,8 @@ def test_module_imports_cold(entry_point):
         if parent is not None and hasattr(parent, leaf):
             delattr(parent, leaf)
 
-    assert importlib.import_module(entry_point) is not None
+    module = importlib.import_module(entry_point)
+    assert module is not None
+    # Models are defer_build; a half-initialised module from the cycle would leave refs unresolvable
+    models = [obj for obj in vars(module).values() if isinstance(obj, type) and issubclass(obj, BaseModel)]
+    assert {model.model_rebuild(force=True) for model in models if model.__module__ == entry_point} == {True}

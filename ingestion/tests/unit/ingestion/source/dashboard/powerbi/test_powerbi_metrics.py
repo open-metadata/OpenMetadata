@@ -292,11 +292,12 @@ def test_metrics_disabled_by_default_through_the_lineage_stage(make_source):
     source.context.get().__dict__["workspace"] = workspace
     with (
         patch.object(source, "yield_dashboard_lineage_details", return_value=[]),
-        patch.object(source, "yield_datamodel_metrics") as metric_stage,
+        patch.object(source, "yield_datamodel_metrics", return_value=["a metric"]) as metric_stage,
     ):
-        list(source.yield_dashboard_lineage(workspace))
+        outputs = list(source.yield_dashboard_lineage(workspace))
 
     metric_stage.assert_not_called()
+    assert [either.right.reason for either in outputs] == ["powerbi_ws:ws-1", "dashboard_lineage_flush"]
 
 
 def test_missing_data_model_and_non_dataset_models_emit_nothing(make_source):

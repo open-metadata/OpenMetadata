@@ -277,8 +277,12 @@ class TopologyRunnerTest(TestCase):
             "metadata.ingestion.models.topology.TopologyContextManager.pop",
             return_value=None,
         ):
-            list(local_source._iter())
+            processed = list(local_source._iter())
 
+        self.assertEqual(
+            [either.right.name if hasattr(either, "right") else either for either in processed],
+            ["schema1", "table1", "table2", "schema2", "table1", "table2", "hello"],
+        )
         local_source.metadata.get_by_name.assert_not_called()
         local_source.metadata.list_all_entities.assert_not_called()
 

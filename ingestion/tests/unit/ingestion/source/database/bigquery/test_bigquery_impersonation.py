@@ -19,6 +19,7 @@ https://github.com/open-metadata/OpenMetadata/issues/28204
 https://github.com/open-metadata/OpenMetadata/issues/30964
 """
 
+import logging
 import threading
 import time
 from copy import deepcopy
@@ -204,8 +205,9 @@ def test_billing_project_id_scopes_impersonated_client(mock_common, mock_get_cli
     }
     connection = BigQueryConnection.model_validate(config)
 
-    get_connection_args(connection)
+    connect_args = get_connection_args(connection)
 
+    assert connect_args == {"client": mock_get_client.return_value}
     mock_get_client.assert_called_once_with(
         project_id="billing-proj",
         impersonate_service_account=TARGET_SA,
@@ -237,8 +239,9 @@ def test_credentials_path_scopes_impersonated_client(mock_common, mock_get_clien
     }
     connection = BigQueryConnection.model_validate(config)
 
-    get_connection_args(connection)
+    connect_args = get_connection_args(connection)
 
+    assert connect_args == {"client": mock_get_client.return_value}
     mock_get_client.assert_called_once_with(
         project_id="proj-path",
         impersonate_service_account=TARGET_SA,
@@ -247,16 +250,13 @@ def test_credentials_path_scopes_impersonated_client(mock_common, mock_get_clien
     )
 
 
-@patch("metadata.ingestion.source.database.bigquery.connection.logger")
 @patch("metadata.ingestion.source.database.bigquery.connection.get_bigquery_client")
-@patch("metadata.ingestion.source.database.bigquery.connection.get_connection_args_common")
-def test_unresolved_project_id_logs_warning(mock_common, mock_get_client, mock_logger):
+def test_unresolved_project_id_logs_warning(mock_get_client, caplog):
     """
     When neither billingProjectId nor a credentials projectId is available, the
     impersonated client is still built (project resolved from the environment)
     but a warning is logged to aid diagnosis.
     """
-    mock_common.return_value = {}
     mock_get_client.return_value = MagicMock()
 
     config = {
@@ -268,9 +268,12 @@ def test_unresolved_project_id_logs_warning(mock_common, mock_get_client, mock_l
     }
     connection = BigQueryConnection.model_validate(config)
 
-    get_connection_args(connection)
+    with caplog.at_level(logging.WARNING):
+        connect_args = get_connection_args(connection)
 
-    mock_logger.warning.assert_called_once()
+    assert connect_args == {"client": mock_get_client.return_value}
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert "Could not resolve a project id for the impersonated BigQuery client" in caplog.text
     mock_get_client.assert_called_once_with(
         project_id=None,
         impersonate_service_account=TARGET_SA,
@@ -369,8 +372,9 @@ def test_policy_tag_client_uses_impersonated_credentials(mock_impersonate, mock_
 @patch(f"{_HELPER_MODULE}.get_gcp_impersonate_credentials")
 def test_policy_tag_client_unchanged_without_impersonation(mock_impersonate, mock_client, base_config):
     """Regression guard: no impersonation means the credential-less client as before."""
-    get_policy_tag_client(BigQueryConnection.model_validate(base_config))
+    client = get_policy_tag_client(BigQueryConnection.model_validate(base_config))
 
+    assert client is mock_client.return_value
     mock_impersonate.assert_not_called()
     mock_client.assert_called_once_with(client_options=None)
 
@@ -388,8 +392,9 @@ def test_policy_tag_client_targets_custom_universe_domain(mock_client):
     config = deepcopy(JSON_KEY_CONFIG)
     config["credentials"]["gcpConfig"]["universeDomain"] = "s3nsapis.fr"
 
-    get_policy_tag_client(BigQueryConnection.model_validate(config))
+    client = get_policy_tag_client(BigQueryConnection.model_validate(config))
 
+    assert client is mock_client.return_value
     mock_client.assert_called_once_with(
         client_options={
             "api_endpoint": "datacatalog.s3nsapis.fr",
@@ -403,8 +408,9 @@ def test_policy_tag_client_default_universe_domain_has_no_client_options(mock_cl
     config = deepcopy(JSON_KEY_CONFIG)
     config["credentials"]["gcpConfig"]["universeDomain"] = "googleapis.com"
 
-    get_policy_tag_client(BigQueryConnection.model_validate(config))
+    client = get_policy_tag_client(BigQueryConnection.model_validate(config))
 
+    assert client is mock_client.return_value
     mock_client.assert_called_once_with(client_options=None)
 
 
@@ -591,6 +597,7 @@ def test_prefetch_policy_tags_does_not_retry_a_denied_project_per_schema():
     source._prefetch_policy_tags()
     source._prefetch_policy_tags()
 
+    assert source._taxonomy_cache == {}
     source._policy_tag_client.list_taxonomies.assert_called_once()
 
 

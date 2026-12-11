@@ -102,8 +102,12 @@ def test_clickzetta_data_diff_describe_schema_normalizes_clickzetta_types():
 def test_clickzetta_data_diff_dialect_parses_describe_type_names():
     dialect = ClickzettaDialect()
 
-    assert isinstance(dialect.parse_type((), RawColumnInfo(column_name="event_date", data_type="date")), Date)
-    assert isinstance(dialect.parse_type((), RawColumnInfo(column_name="label", data_type="varchar(32)")), Text)
+    assert dialect.parse_type((), RawColumnInfo(column_name="event_date", data_type="date")) == Date(
+        precision=0, rounds=True
+    )
+    assert dialect.parse_type((), RawColumnInfo(column_name="label", data_type="varchar(32)")) == Text(
+        collation=None, padded=False
+    )
 
 
 def test_clickzetta_data_diff_registration_is_explicit():

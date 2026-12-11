@@ -117,8 +117,11 @@ def test_failed_build_releases_what_get_client_registered():
 
 def test_create_connection_returns_owner():
     with patch.object(connections_module, "_get_connection_class_from_spec", return_value=FakeConnection):
-        conn = connections_module.create_connection(_service_connection())
-    assert isinstance(conn, FakeConnection)
+        service_connection = _service_connection()
+        conn = connections_module.create_connection(service_connection)
+    assert type(conn) is FakeConnection
+    assert conn.service_connection is service_connection
+    assert conn.build_count == 0
 
 
 def test_create_connection_none_for_non_migrated():

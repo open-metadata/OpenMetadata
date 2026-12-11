@@ -53,4 +53,7 @@ def test_pii_heuristic_classifier(pii_test_logger):
     """Test the PII heuristic classifier"""
     heuristic_classifier = HeuristicPIIClassifier()
     results = run_test_on_pii_classifier(heuristic_classifier)
+    dataset_count = len(list(get_sample_data()))
+    assert dataset_count > 0
+    assert results == f"PII Classifier HeuristicPIIClassifier tested with {dataset_count} datasets."
     pii_test_logger.info(results)

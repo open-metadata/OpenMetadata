@@ -379,6 +379,8 @@ class BuildPatchEntityReferenceListTest(TestCase):
 
         result = build_patch(source=source, destination=dest, skip_on_failure=False)
         self.assertIsNotNone(result)
+        self.assertEqual([op["path"] for op in result.patch], ["/dataProducts"])
+        self.assertEqual(result.patch[0]["value"][0]["name"], "dp1")
 
 
 def test_build_patch_extends_immutable_operations_with_column_replacements():

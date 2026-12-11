@@ -25,6 +25,7 @@ from metadata.ingestion.source.pipeline.gluepipeline.metadata import (
 )
 from metadata.ingestion.source.pipeline.gluepipeline.models import SnowflakeNode
 from metadata.ingestion.source.pipeline.gluepipeline.script_parser import (
+    ScriptLineageResult,
     SnowflakeRef,
     parse_glue_script,
 )
@@ -200,6 +201,7 @@ df = spark.read.format("snowflake").options(**sf_options).option("query", "selec
         result = parse_glue_script(script)
 
         assert not result.has_lineage
+        assert result == ScriptLineageResult()
 
     def test_other_connection_types_unchanged(self):
         script = """

@@ -411,8 +411,10 @@ class SampleTest(TestCase):
             )
 
         with patch.object(sampler, "get_sample_query", wraps=sampler.get_sample_query) as mock_gsq:
-            sampler.fetch_sample_data()
+            sample_data = sampler.fetch_sample_data()
             assert mock_gsq.called
+        assert [col.root for col in sample_data.columns] == ["id", "name", "fullname", "nickname", "comments", "age"]
+        assert len(sample_data.rows) == 5
 
     def test_full_percentage_not_randomized_skips_sample_query(self, sampler_mock):
         """100% PERCENTAGE + randomizedSample=False should short-circuit
@@ -438,8 +440,9 @@ class SampleTest(TestCase):
             )
 
         with patch.object(sampler, "get_sample_query", wraps=sampler.get_sample_query) as mock_gsq:
-            sampler.fetch_sample_data()
+            sample_data = sampler.fetch_sample_data()
             assert not mock_gsq.called
+        assert sorted(row[0] for row in sample_data.rows) == [1, 2, 3, 4, 5]
 
     def test_full_percentage_none_randomized_skips_sample_query(self, sampler_mock):
         """100% PERCENTAGE + randomizedSample=None should short-circuit
@@ -465,8 +468,9 @@ class SampleTest(TestCase):
             )
 
         with patch.object(sampler, "get_sample_query", wraps=sampler.get_sample_query) as mock_gsq:
-            sampler.fetch_sample_data()
+            sample_data = sampler.fetch_sample_data()
             assert not mock_gsq.called
+        assert sorted(row[0] for row in sample_data.rows) == [1, 2, 3, 4, 5]
 
     def test_randomized_true_produces_non_deterministic_rows(self, sampler_mock):
         """With randomizedSample=True at 100% PERCENTAGE, multiple

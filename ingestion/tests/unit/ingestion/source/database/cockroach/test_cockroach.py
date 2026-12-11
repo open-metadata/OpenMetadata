@@ -350,7 +350,11 @@ class cockroachUnitTest(TestCase):  # noqa: N801
     @patch("metadata.ingestion.source.database.common_db_source.CommonDbSourceService.connection")
     def test_close_connection(self, engine, connection):
         connection.return_value = True
+        self.assertIsNotNone(self.cockroach_source.engine)
         self.cockroach_source.close()
+        self.assertIsNone(self.cockroach_source.engine)
+        self.assertIsNone(self.cockroach_source.connection_obj)
+        self.assertEqual(self.cockroach_source._connection_map, {})
 
     def test_is_hidden_shard_column(self):
         """

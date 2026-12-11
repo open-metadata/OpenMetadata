@@ -14,6 +14,7 @@ Tests for GCP CloudSQL MySQL connection handling
 """
 
 import inspect
+import os
 import sys
 from types import ModuleType
 from unittest.mock import MagicMock, patch
@@ -25,6 +26,10 @@ from metadata.generated.schema.entity.services.connections.database.common.gcpCl
 )
 from metadata.generated.schema.entity.services.connections.database.mysqlConnection import (
     MysqlConnection,
+)
+from metadata.generated.schema.security.credentials.gcpCredentials import GCPCredentials
+from metadata.generated.schema.security.credentials.gcpCredentialsPath import (
+    GcpCredentialsPath,
 )
 from metadata.ingestion.source.database.mysql.connection import _CloudSqlStrategy
 
@@ -142,12 +147,12 @@ class TestMySQLCloudSQLConnection:
         url_fn = mock_create_conn.call_args.kwargs["get_connection_url_fn"]
         assert url_fn(connection) == "mysql+pymysql://"
 
-    @patch("metadata.ingestion.source.database.mysql.connection.set_google_credentials")
+    @patch.dict(os.environ)
     @patch("metadata.ingestion.source.database.mysql.connection.create_generic_db_connection")
-    def test_cloudsql_sets_gcp_credentials_when_provided(self, mock_create_conn, mock_set_creds, mock_connector):
+    def test_cloudsql_sets_gcp_credentials_when_provided(self, mock_create_conn, mock_connector):
         mock_create_conn.return_value = MagicMock()
 
-        gcp_config = MagicMock()
+        gcp_config = GCPCredentials(gcpConfig=GcpCredentialsPath(path="/secrets/sa.json"))
         connection = MysqlConnection(
             hostPort="my-project:us-central1:my-instance",
             username="dbuser",
@@ -157,12 +162,13 @@ class TestMySQLCloudSQLConnection:
 
         _CloudSqlStrategy(connection).build()
 
-        mock_set_creds.assert_called_once_with(gcp_config)
+        assert os.environ["GOOGLE_APPLICATION_CREDENTIALS"] == "/secrets/sa.json"
 
-    @patch("metadata.ingestion.source.database.mysql.connection.set_google_credentials")
+    @patch.dict(os.environ)
     @patch("metadata.ingestion.source.database.mysql.connection.create_generic_db_connection")
-    def test_cloudsql_skips_gcp_credentials_when_not_provided(self, mock_create_conn, mock_set_creds, mock_connector):
+    def test_cloudsql_skips_gcp_credentials_when_not_provided(self, mock_create_conn, mock_connector):
         mock_create_conn.return_value = MagicMock()
+        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
 
         connection = MysqlConnection(
             hostPort="my-project:us-central1:my-instance",
@@ -172,7 +178,7 @@ class TestMySQLCloudSQLConnection:
 
         _CloudSqlStrategy(connection).build()
 
-        mock_set_creds.assert_not_called()
+        assert "GOOGLE_APPLICATION_CREDENTIALS" not in os.environ
 
     @patch("metadata.ingestion.source.database.mysql.connection.create_generic_db_connection")
     def test_cloudsql_passes_database_schema(self, mock_create_conn, mock_connector):

@@ -170,6 +170,7 @@ class TestJSONReader(unittest.TestCase):
 
         is_jsonl = JSONDataFrameReader._is_json_lines(jsonl_file)
         self.assertTrue(is_jsonl)
+        self.assertEqual(JSONDataFrameReader._is_json_lines(io.BytesIO(b'[{"id": 1}, {"id": 2}]')), False)
 
     def test_stream_json_lines(self):
         import io
@@ -191,9 +192,8 @@ class TestJSONReader(unittest.TestCase):
         mock_gcsfs.return_value = mock_gcs
 
         json_data = b'{"id": 1, "name": "Test"}'
-        mock_file = io.BytesIO(json_data)
-        mock_gcs.open.return_value.__enter__ = Mock(return_value=mock_file)
-        mock_gcs.open.return_value.__exit__ = Mock(return_value=False)
+        # Every open() is a fresh stream: the reader opens once to sniff the format, then again to read.
+        mock_gcs.open.side_effect = lambda *_, **__: io.BytesIO(json_data)
         mock_gcs.info.return_value = {"size": len(json_data)}
 
         config = GCSConfig()
@@ -204,6 +204,7 @@ class TestJSONReader(unittest.TestCase):
         self.assertIsNotNone(result.dataframes)
         dataframes = result.dataframes()
         self.assertIsNotNone(dataframes)
+        self.assertEqual([df.to_dict("records") for df in dataframes], [[{"id": 1, "name": "Test"}]])
 
     @patch("adlfs.AzureBlobFileSystem")
     @patch("metadata.readers.dataframe.json.return_azure_storage_options")
@@ -215,9 +216,8 @@ class TestJSONReader(unittest.TestCase):
         mock_adlfs.return_value = mock_fs
 
         json_data = b'{"id": 1, "name": "Test"}'
-        mock_file = io.BytesIO(json_data)
-        mock_fs.open.return_value.__enter__ = Mock(return_value=mock_file)
-        mock_fs.open.return_value.__exit__ = Mock(return_value=False)
+        # Every open() is a fresh stream: the reader opens once to sniff the format, then again to read.
+        mock_fs.open.side_effect = lambda *_, **__: io.BytesIO(json_data)
         mock_fs.info.return_value = {"size": len(json_data)}
 
         config = AzureConfig(securityConfig=AzureCredentials(accountName="test", clientId="test", tenantId="test"))
@@ -228,6 +228,7 @@ class TestJSONReader(unittest.TestCase):
         self.assertIsNotNone(result.dataframes)
         dataframes = result.dataframes()
         self.assertIsNotNone(dataframes)
+        self.assertEqual([df.to_dict("records") for df in dataframes], [[{"id": 1, "name": "Test"}]])
 
     def test_s3_json_reading(self):
         import io
@@ -235,8 +236,7 @@ class TestJSONReader(unittest.TestCase):
         json_data = b'{"id": 1, "name": "Test"}'
 
         mock_client = Mock()
-        mock_body = io.BytesIO(json_data)
-        mock_client.get_object.return_value = {"Body": mock_body}
+        mock_client.get_object.side_effect = lambda **_: {"Body": io.BytesIO(json_data)}
         mock_client.head_object.return_value = {"ContentLength": len(json_data)}
 
         config = S3Config(
@@ -249,6 +249,7 @@ class TestJSONReader(unittest.TestCase):
         self.assertIsNotNone(result.dataframes)
         dataframes = result.dataframes()
         self.assertIsNotNone(dataframes)
+        self.assertEqual([df.to_dict("records") for df in dataframes], [[{"id": 1, "name": "Test"}]])
 
     def test_empty_json_lines(self):
         import io

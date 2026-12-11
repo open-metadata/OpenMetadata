@@ -51,6 +51,7 @@ class FakeLineageServer:
         self.edge_exists = edge_exists
         self.graph_lists_edge = graph_lists_edge
         self.edge_reads = 0
+        self.puts = []
 
     def get(self, path):
         if "getLineageEdge" in path:
@@ -65,6 +66,7 @@ class FakeLineageServer:
         )
 
     def put(self, path, data=None):
+        self.puts.append(path)
         self.edge_exists = True
 
     def patch(self, path, data=None):
@@ -94,6 +96,7 @@ class TestLineageEdgeCacheLifetime:
         override_run.add_lineage(REQUEST, check_patch=True, return_lineage=False)
 
         assert server.edge_exists
+        assert server.puts == ["/lineage"]
 
     def test_an_edge_deleted_by_name_by_a_later_override_run_is_written_back(self):
         server = FakeLineageServer()
@@ -118,6 +121,7 @@ class TestLineageEdgeCacheLifetime:
         write(override_run)
 
         assert server.edge_exists
+        assert server.puts == [f"/lineage/dashboard/name/{DASHBOARD_FQN}/chart/name/{CHART_FQN}"]
 
     @pytest.mark.parametrize(
         "read",

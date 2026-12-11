@@ -112,7 +112,7 @@ class TestCellSqlParsing:
         assert [(t.catalog, t.db, t.name) for t in get_table_references(expression)] == [("prod", "sales", "orders")]
 
     def test_unknown_connection_type_falls_back_to_the_default_dialect(self):
-        assert parse_cell_sql("select 1", "not_a_dialect") is not None
+        assert parse_cell_sql("select 1", "not_a_dialect").sql() == "SELECT 1"
 
     def test_input_parameters_parse_as_values(self):
         assert outputs(

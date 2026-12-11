@@ -321,6 +321,7 @@ class TestBurstIQSamplerCastDataframe:
         result = sampler._cast_dataframe(df)
 
         assert result.empty
+        assert result is df
 
     def test_missing_column_in_df_silently_skipped(self, sampler):
         df = pd.DataFrame({"age": [10, 20, 30]})
@@ -362,3 +363,5 @@ class TestBurstIQSamplerFallbacks:
             result = sampler._fetch_sample_data_from_user_query()
 
         assert isinstance(result, TableData)
+        assert [col.root for col in result.columns] == ["score"]
+        assert result.rows == [[1.0], [2.0]]
