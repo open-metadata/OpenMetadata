@@ -483,6 +483,9 @@ public class RdfResource {
         @ApiResponse(responseCode = "204", description = "Rule deleted"),
         @ApiResponse(responseCode = "400", description = "System rules cannot be deleted"),
         @ApiResponse(responseCode = "403", description = "Forbidden"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "The inference lock is in use, retry the deletion"),
         @ApiResponse(responseCode = "503", description = "Materialized inference is disabled")
       })
   public Response deleteInferenceRule(

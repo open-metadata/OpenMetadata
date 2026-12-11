@@ -108,15 +108,14 @@ public final class InferenceMaterializer {
     return outcome.toResult(startedAt, clock.millis());
   }
 
-  /**
-   * Deletes a rule and marks the others dirty, since they may have read its conclusions. Its graph
-   * is emptied now, unless a run in progress may still be writing it; the next run empties it then.
-   */
+  /** Clears a rule's graph before deleting it so a failed clear leaves the rule available to retry. */
   public void deleteRule(final InferenceRuleStatus status) {
     requireAvailable();
-    rules.delete(status.getRule().getName());
-    rules.markAllDirty();
-    clearUnlessRunning(graphUri(status));
+    try (Lease lease = acquireLease()) {
+      clearRuleGraph(graphUri(status), lease);
+      rules.markAllDirty();
+      rules.delete(status.getRule().getName());
+    }
   }
 
   private RunOutcome run(final boolean force, final Lease lease) {
@@ -139,9 +138,7 @@ public final class InferenceMaterializer {
       // whatever it has written.
       throw new InferenceRunInProgressException(exception.getMessage());
     } catch (RuntimeException exception) {
-      if (RdfWriteOutcomeUnknownException.isPresent(exception)) {
-        lease.keepUntilExpiry();
-      }
+      lease.keepOnUnknownOutcome(exception);
       outcome = failedRun(snapshots, exception);
     }
     return outcome;
@@ -232,14 +229,15 @@ public final class InferenceMaterializer {
         .toList();
   }
 
-  private void clearUnlessRunning(final String graphUri) {
-    final String runId = UUID.randomUUID().toString();
-    if (runLock.tryAcquire(runId)) {
-      try {
-        store.update(InferenceMaterializationQueryBuilder.clear(List.of(graphUri)));
-      } finally {
-        runLock.release(runId);
-      }
+  private void clearRuleGraph(final String graphUri, final Lease lease) {
+    try {
+      store.update(InferenceMaterializationQueryBuilder.clear(List.of(graphUri)));
+      lease.renew();
+    } catch (LeaseLostException exception) {
+      throw new InferenceRunInProgressException(exception.getMessage());
+    } catch (RuntimeException exception) {
+      lease.keepOnUnknownOutcome(exception);
+      throw exception;
     }
   }
 
@@ -285,8 +283,10 @@ public final class InferenceMaterializer {
      * OM stops waiting for an update at its request timeout, but Fuseki keeps applying it until its
      * own update timeout, which is shorter than the lease.
      */
-    private void keepUntilExpiry() {
-      keepUntilExpiry = true;
+    private void keepOnUnknownOutcome(final RuntimeException exception) {
+      if (RdfWriteOutcomeUnknownException.isPresent(exception)) {
+        keepUntilExpiry = true;
+      }
     }
 
     private void renew() {

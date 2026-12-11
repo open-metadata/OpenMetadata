@@ -16,10 +16,10 @@ package org.openmetadata.service.rdf.inference;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.core.Response;
 
-/** Another materialization run, on this server or another, holds the run lock. */
+/** Another operation holds the inference lock. */
 public final class InferenceRunInProgressException extends ClientErrorException {
   public InferenceRunInProgressException() {
-    this("Another inference materialization run is in progress. Try again once it finishes.");
+    this("Another operation holds the RDF inference lock. Try again once it finishes.");
   }
 
   public InferenceRunInProgressException(final String message) {

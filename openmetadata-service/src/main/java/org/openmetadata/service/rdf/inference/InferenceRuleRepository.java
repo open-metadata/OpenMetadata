@@ -106,10 +106,7 @@ public final class InferenceRuleRepository implements InferenceDirtyMarker {
         .toList();
   }
 
-  /**
-   * The graph of every rule ever stored. A rule deleted while a run was writing its graph keeps
-   * those conclusions until a later run empties this whole set.
-   */
+  /** Includes previously deleted rules so a recomputation clears any leftover conclusions. */
   public List<String> graphUrisOfAllRules() {
     return ruleDAO.listNames().stream().map(this::graphUri).toList();
   }

@@ -56,7 +56,10 @@ import org.openmetadata.schema.api.rdf.SparqlQuery;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.type.RdfObjectKind;
 import org.openmetadata.schema.type.RdfStatement;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.services.ontology.InferenceRuleService;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.rdf.inference.InferenceRunLock;
 
 @Tag("rdf")
 @Execution(ExecutionMode.CONCURRENT)
@@ -402,10 +405,28 @@ public class RdfInferenceMaterializationIT {
     assertSuccessfulMaterialization(service, fixture);
     insertInvalidatingTriple(fixture);
     assertTrue(service.get(fixture.ruleName()).getDirty());
-    service.delete(fixture.ruleName());
-    // A concurrent run in progress during the delete leaves the graph for the next run to empty.
-    RdfInferenceRuns.materializeWhenIdle(false, null);
+    assertDeleteConflictsWhileLocked(service, fixture);
+    deleteRuleWhenIdle(service, fixture.ruleName());
     assertFalse(hasInferredTriple(fixture));
+  }
+
+  private static void assertDeleteConflictsWhileLocked(
+      final InferenceRuleService service, final MaterializationFixture fixture) throws Exception {
+    final InferenceRunLock lock =
+        InferenceRunLock.forCluster(Entity.getCollectionDAO().rdfReindexLockDAO());
+    final String ruleName = fixture.ruleName();
+    Awaitility.await("inference lock")
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> lock.tryAcquire(ruleName));
+    try {
+      final HttpResponse<String> response =
+          adminRequest("DELETE", RULES_PATH + "/" + ruleName, null);
+      assertEquals(409, response.statusCode(), response.body());
+      assertEquals(ruleName, service.get(ruleName).getRule().getName());
+      assertTrue(hasInferredTriple(fixture));
+    } finally {
+      lock.release(ruleName);
+    }
   }
 
   private static void assertSuccessfulMaterialization(
@@ -500,8 +521,19 @@ public class RdfInferenceMaterializationIT {
         service.list().getRules().stream()
             .anyMatch(status -> ruleName.equals(status.getRule().getName()));
     if (exists) {
-      service.delete(ruleName);
+      deleteRuleWhenIdle(service, ruleName);
     }
+  }
+
+  private static void deleteRuleWhenIdle(
+      final InferenceRuleService service, final String ruleName) {
+    Awaitility.await("inference rule deletion")
+        .atMost(Duration.ofSeconds(30))
+        .ignoreExceptionsMatching(
+            failure ->
+                failure instanceof OpenMetadataException exception
+                    && exception.getStatusCode() == 409)
+        .untilAsserted(() -> service.delete(ruleName));
   }
 
   private static void update(final String update) throws Exception {

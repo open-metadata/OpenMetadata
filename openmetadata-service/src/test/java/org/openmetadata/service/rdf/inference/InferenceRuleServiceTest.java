@@ -70,15 +70,35 @@ class InferenceRuleServiceTest {
   }
 
   @Test
-  void aRuleDeletedDuringARunHasItsGraphEmptiedByTheNextRun() {
-    store.afterNextUpdate(() -> service.delete(COPY_A_TO_B));
-    service.materialize(true, null);
-    assertTrue(store.tripleCount(graph(COPY_A_TO_B)) > 0);
+  void deletingARuleCanBeRetriedWhenTheLockIsHeld() {
+    final String otherOperation = "other-operation";
+    assertTrue(runLock.tryAcquire(otherOperation));
+    try {
+      assertThrows(InferenceRunInProgressException.class, () -> service.delete(COPY_A_TO_B));
+      assertEquals(COPY_A_TO_B, service.get(COPY_A_TO_B).getRule().getName());
+      assertEquals(1, store.tripleCount(graph(COPY_A_TO_B)));
+    } finally {
+      runLock.release(otherOperation);
+    }
 
-    service.materialize(false, null);
-
+    service.delete(COPY_A_TO_B);
+    assertThrows(NotFoundException.class, () -> service.get(COPY_A_TO_B));
     assertEquals(0, store.tripleCount(graph(COPY_A_TO_B)));
-    assertEquals(0, store.tripleCount(graph(COPY_B_TO_C)));
+  }
+
+  @Test
+  void aFailedGraphClearLeavesTheRuleAvailableForRetry() {
+    store.failUpdatesContaining("CLEAR SILENT GRAPH");
+
+    assertThrows(IllegalStateException.class, () -> service.delete(COPY_A_TO_B));
+    assertEquals(COPY_A_TO_B, service.get(COPY_A_TO_B).getRule().getName());
+    assertEquals(1, store.tripleCount(graph(COPY_A_TO_B)));
+    assertFalse(runLock.isHeld());
+
+    store.failUpdatesContaining(null);
+    service.delete(COPY_A_TO_B);
+    assertThrows(NotFoundException.class, () -> service.get(COPY_A_TO_B));
+    assertEquals(0, store.tripleCount(graph(COPY_A_TO_B)));
   }
 
   @Test
