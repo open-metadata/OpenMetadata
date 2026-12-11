@@ -15,13 +15,15 @@
 #   docker build -f docker/storybook/Dockerfile \
 #     --build-arg NODE_VERSION="$(sed 's/^v//' openmetadata-ui/src/main/resources/ui/.nvmrc)" .
 # CI passes the exact .nvmrc version; the bare-major default only keeps a plain local build working.
-ARG NODE_VERSION=22
+ARG NODE_VERSION=26
 FROM node:${NODE_VERSION}-alpine AS builder
 
 WORKDIR /app
 
 # Copy the Yarn config, lockfile and manifest first so the layer is cached when only source
-# changes. The image's Yarn 1 hands off to the Yarn 4 release that .yarnrc.yml names.
+# changes. node:26 images ship neither Yarn nor corepack, so install Yarn 1; it hands off to the
+# Yarn 4 release that .yarnrc.yml names.
+RUN npm install -g yarn@1.22.22
 COPY .yarnrc.yml ./
 COPY .yarn/releases ./.yarn/releases
 COPY .yarn/plugins ./.yarn/plugins

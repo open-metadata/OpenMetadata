@@ -107,7 +107,7 @@
             </goals>
             <configuration>
               <!-- Must match openmetadata-ui/src/main/resources/ui/.nvmrc (ADR:2026-10-22-ui-nvmrc-is-the-one-node-pin). -->
-              <nodeVersion>v22.23.5</nodeVersion>
+              <nodeVersion>v26.15.0</nodeVersion>
               <!-- Yarn 1 only bootstraps: it hands every command to the Yarn 4 release
                    named by yarnPath in the repo-root .yarnrc.yml. -->
               <yarnVersion>v1.22.18</yarnVersion>

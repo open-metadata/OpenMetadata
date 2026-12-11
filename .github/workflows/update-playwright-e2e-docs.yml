@@ -39,8 +39,8 @@ jobs:
           cache: "yarn"
           cache-dependency-path: openmetadata-ui/src/main/resources/ui/yarn.lock
 
-      - name: Install Yarn
-        run: corepack enable
+      - name: Install yarn
+        run: npm install -g yarn@1.22.22
 
       - name: Install Dependencies
         working-directory: openmetadata-ui/src/main/resources/ui
