@@ -60,8 +60,9 @@ def test_sample_priority_patches_the_new_incidents_latest_record(sample_sink, se
 def test_sample_results_without_explicit_priority_keep_inferred_priority(sample_sink):
     sink, metadata, record = sample_sink
 
-    sink.write_test_case_results_sample(record)
+    result = sink.write_test_case_results_sample(record)
 
+    assert result.right == record.test_case_results
     metadata.client.get.assert_not_called()
     metadata.client.patch.assert_not_called()
 

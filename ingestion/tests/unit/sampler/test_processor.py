@@ -23,6 +23,7 @@ from sqlalchemy.orm import declarative_base
 from sqlalchemy.pool import Pool, QueuePool
 
 from metadata.generated.schema.entity.data.container import Container, ContainerDataModel
+from metadata.generated.schema.entity.data.database import Database
 from metadata.generated.schema.entity.data.table import Column, ColumnName, DataType, Table, TableData
 from metadata.generated.schema.entity.services.connections.database.databricksConnection import (
     DatabricksConnection,
@@ -50,6 +51,7 @@ from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.profiler.api.models import ProfilerProcessorConfig
 from metadata.profiler.source.model import ProfilerSourceAndEntity
 from metadata.profiler.source.profiler_source_interface import ProfilerSourceInterface
+from metadata.sampler.models import SampleConfig
 from metadata.sampler.processor import SamplerProcessor
 from metadata.sampler.sampler_config import DatabaseSamplerConfig
 from metadata.sampler.sqlalchemy.databricks.sampler import DatabricksSamplerInterface
@@ -319,35 +321,30 @@ def test_sampler_processor_handles_table(mock_import_sampler, table_entity, work
     metadata_mock.get_profiler_config_settings.return_value = None
 
     with patch("metadata.utils.profiler_utils.get_context_entities") as mock_get_context:
-        mock_database_entity = MagicMock()
-        mock_get_context.return_value = (None, mock_database_entity, None)
+        database_entity = Database(
+            id=uuid.uuid4(),
+            name="db",
+            service=EntityReference(id=uuid.uuid4(), type="databaseService"),
+        )
+        mock_get_context.return_value = (None, database_entity, None)
 
-        with patch("metadata.sampler.entity_adapters.build_database_service_conn_config") as mock_build_conn:
-            mock_build_conn.return_value = {}
+        processor = SamplerProcessor(
+            config=workflow_config,
+            metadata=metadata_mock,
+        )
 
-            with patch("metadata.sampler.entity_adapters.get_profile_sample_config") as mock_sample_cfg:
-                from metadata.sampler.models import SampleConfig
+        profiler_source = MagicMock()
+        record = ProfilerSourceAndEntity.model_construct(profiler_source=profiler_source, entity=table_entity)
 
-                mock_sample_cfg.return_value = SampleConfig()
+        result = processor._run(record)
 
-                with patch("metadata.sampler.entity_adapters.get_sample_data_count_config") as mock_count:
-                    mock_count.return_value = 50
-
-                    processor = SamplerProcessor(
-                        config=workflow_config,
-                        metadata=metadata_mock,
-                    )
-
-                    profiler_source = MagicMock()
-                    record = ProfilerSourceAndEntity.model_construct(
-                        profiler_source=profiler_source, entity=table_entity
-                    )
-
-                    result = processor._run(record)
-
-                    assert result.right is not None
-                    assert result.left is None
-                    assert result.right.entity == table_entity
+        assert result.right is not None
+        assert result.left is None
+        assert result.right.entity == table_entity
+        assert result.right.sample_data.data == mock_sampler_instance.generate_sample_data.return_value
+        sampler_config = mock_sampler_class.create.call_args.kwargs["config"]
+        assert sampler_config.sample_config == SampleConfig()
+        assert sampler_config.sample_data_count == 50
 
 
 def test_sampler_processor_container_no_context_entities_needed(container_entity, workflow_config):

@@ -19,7 +19,7 @@ import pytest
 from jinja2 import Environment
 from pytest import mark
 
-from metadata.great_expectations.utils.ometa_config_handler import render_template
+from metadata.great_expectations.utils.ometa_config_handler import env, render_template
 
 _GX_1_XX = "1."
 
@@ -54,6 +54,8 @@ def build_action(mocked_ometa=None, **kwargs):
 def test_create_jinja_environment(fixture_jinja_environment):
     """Test create jinja environment"""
     assert isinstance(fixture_jinja_environment, Environment)
+    assert fixture_jinja_environment.list_templates() == ["config.yml"]
+    assert fixture_jinja_environment.globals["env"] is env
 
 
 @mock.patch.dict(os.environ, {"API_VERSION": "v1"})

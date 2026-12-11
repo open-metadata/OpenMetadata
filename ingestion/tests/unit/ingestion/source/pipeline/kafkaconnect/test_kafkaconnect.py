@@ -129,7 +129,7 @@ def test_parse_and_resolve_topics(mock_source, config, topic_name, table_name, e
     )
 
     # 3. Assert
-    assert result.topic_entity_map[topic_name] is not None
+    assert result.topic_entity_map[topic_name] == dummy_topic
 
 
 def test_sanitization_only_on_custom_pattern(mock_source):
@@ -235,7 +235,7 @@ def test_match_topic_to_dataset_sink(mock_source, conn_type, config, dataset_tab
         pipeline_details=pipeline_details,
     )
 
-    assert matched_topic is not None
+    assert matched_topic is mock_topic_entity
 
 
 # Test CDC Source Mapping

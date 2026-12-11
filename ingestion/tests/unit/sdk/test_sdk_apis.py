@@ -68,11 +68,15 @@ class TestSDKAPIs(unittest.TestCase):
         mock_results = {"hits": {"hits": []}}
         self.mock_ometa.es_search_from_es.return_value = mock_results
 
-        results = (  # noqa: F841
-            Search.builder().query("customer").index("table_index").size(50).sort_field("name").execute()
-        )
+        results = Search.builder().query("customer").index("table_index").size(50).sort_field("name").execute()
 
+        self.assertEqual(results, mock_results)
         self.mock_ometa.es_search_from_es.assert_called_once()
+        call_kwargs = self.mock_ometa.es_search_from_es.call_args[1]
+        self.assertEqual(call_kwargs["query_string"], "customer")
+        self.assertEqual(call_kwargs["index"], "table_index")
+        self.assertEqual(call_kwargs["size"], 50)
+        self.assertEqual(call_kwargs["sort_field"], "name")
 
     def test_lineage_get(self):
         """Test getting lineage"""

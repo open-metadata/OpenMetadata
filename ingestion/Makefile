@@ -73,6 +73,21 @@ check_import_layers: python_tools  ## Fail if a module imports a higher layer (i
 unit_ingestion: python_tools  ## Run Python unit tests
 	$(NOX) --no-venv -s unit-tests -- $(ARGS)
 
+.PHONY: python_affected
+python_affected:  ## List the ingestion unit and integration tests this branch can break (ARGS="--base <ref>" or "--changed <paths>")
+	$(PYTHON) $(INGESTION_DIR)/scripts/select_python_tests.py $(ARGS)
+
+.PHONY: python_affected_run
+python_affected_run:  ## Run the ingestion unit tests this branch can break
+	@paths="$$($(PYTHON) $(INGESTION_DIR)/scripts/select_python_tests.py --suite unit $(ARGS))" || exit 1; \
+	if [ "$$paths" = "ALL" ]; then $(MAKE) unit_ingestion; \
+	elif [ -n "$$paths" ]; then $(MAKE) unit_ingestion ARGS="$$(echo $$paths)"; \
+	else echo "No unit tests selected"; fi
+
+.PHONY: check_assertion_smells
+check_assertion_smells:  ## Fail when a test file gains weak assertions over ingestion/tests/assertion-smells-baseline.json
+	$(PYTHON) $(INGESTION_DIR)/scripts/python_test_inventory.py --check $(INGESTION_DIR)/tests/assertion-smells-baseline.json
+
 .PHONY: unit_ingestion_dev_env
 unit_ingestion_dev_env: unit_ingestion  ## Compatibility alias for unit_ingestion
 

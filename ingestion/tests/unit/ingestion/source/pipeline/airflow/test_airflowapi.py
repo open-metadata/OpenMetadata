@@ -23,6 +23,8 @@ from metadata.generated.schema.entity.data.pipeline import PipelineState, Status
 from metadata.generated.schema.entity.utils.common.accessTokenConfig import AccessToken
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
+from metadata.ingestion.progress.modes import TotalsDeclarer
+from metadata.ingestion.progress.registry import ProgressRegistry
 from metadata.ingestion.source.pipeline.airflow.api.client import AirflowApiClient
 from metadata.ingestion.source.pipeline.airflow.api.exceptions import AirflowApiResponseError
 from metadata.ingestion.source.pipeline.airflow.api.models import (
@@ -317,41 +319,41 @@ class TestDeclareProgressTotals:
         source = MagicMock()
         source.has_pipeline_filter.return_value = False
         source.connection.get_dags_count.return_value = 7
-        totals = MagicMock()
+        registry = ProgressRegistry()
 
-        AirflowApiSource.declare_progress_totals(source, totals)
+        AirflowApiSource.declare_progress_totals(source, TotalsDeclarer(registry))
 
-        totals.set_total.assert_called_once_with("Pipeline", 7)
+        assert registry.global_counters() == [("Pipeline", 0, 7)]
 
     def test_does_not_declare_when_count_none(self):
         source = MagicMock()
         source.has_pipeline_filter.return_value = False
         source.connection.get_dags_count.return_value = None
-        totals = MagicMock()
+        registry = ProgressRegistry()
 
-        AirflowApiSource.declare_progress_totals(source, totals)
+        AirflowApiSource.declare_progress_totals(source, TotalsDeclarer(registry))
 
-        totals.set_total.assert_not_called()
+        assert registry.global_counters() == []
 
     def test_does_not_declare_when_count_zero(self):
         source = MagicMock()
         source.has_pipeline_filter.return_value = False
         source.connection.get_dags_count.return_value = 0
-        totals = MagicMock()
+        registry = ProgressRegistry()
 
-        AirflowApiSource.declare_progress_totals(source, totals)
+        AirflowApiSource.declare_progress_totals(source, TotalsDeclarer(registry))
 
-        totals.set_total.assert_not_called()
+        assert registry.global_counters() == []
 
     def test_does_not_declare_when_pipeline_filter_configured(self):
         source = MagicMock()
         source.has_pipeline_filter.return_value = True
         source.connection.get_dags_count.return_value = 7
-        totals = MagicMock()
+        registry = ProgressRegistry()
 
-        AirflowApiSource.declare_progress_totals(source, totals)
+        AirflowApiSource.declare_progress_totals(source, TotalsDeclarer(registry))
 
-        totals.set_total.assert_not_called()
+        assert registry.global_counters() == []
         source.connection.get_dags_count.assert_not_called()
 
 

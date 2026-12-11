@@ -68,14 +68,15 @@ class TestDatalakeAzureBlobClient(unittest.TestCase):
         THEN: It should consume the iterator (list() is called on results)
         """
         # Arrange
-        mock_iterator = MagicMock()
-        self.mock_blob_service_client.list_containers.return_value = mock_iterator
+        containers = iter([{"name": "container1"}, {"name": "container2"}])
+        self.mock_blob_service_client.list_containers.return_value = containers
 
         # Act
         test_fn = self.client.get_test_list_buckets_fn(bucket_name=None)
         test_fn()
 
-        # Assert - verify list_containers was called
+        # Assert - the lazy Azure pager was drained, so the listing really ran
+        self.assertEqual(list(containers), [])
         self.mock_blob_service_client.list_containers.assert_called_once()
 
     # =========================================================================
@@ -214,8 +215,9 @@ class TestDatalakeAzureBlobClientDatabaseMethods(unittest.TestCase):
         # Act - should not raise
         self.client.update_client_database(config=MagicMock(), database_name="test_db")
 
-        # Assert - method is a no-op, just verify it doesn't modify the client
-        # No assertions needed - if it completes without error, test passes
+        # Assert - method is a no-op: same client, never touched
+        self.assertIs(self.client._client, self.mock_blob_service_client)
+        self.assertEqual(self.mock_blob_service_client.mock_calls, [])
 
     def test_get_database_names_with_custom_name(self):
         """

@@ -258,10 +258,11 @@ def test_get_results_returns_list(mock_processor):
 
 def test_run_calls_wrapped_processor_run(mock_processor, mock_record):
     """Verify run() delegates to wrapped processor"""
-    mock_processor._run.return_value = Either(right=None)
+    delegated = Table.model_construct(id=uuid4(), name=EntityName("delegated_table"))
+    mock_processor._run.return_value = Either(right=delegated)
 
     capturer = ResultCapturingProcessor(mock_processor)
-    capturer.run(mock_record)
+    assert capturer.run(mock_record) == delegated
 
     mock_processor._run.assert_called_once_with(mock_record)
 

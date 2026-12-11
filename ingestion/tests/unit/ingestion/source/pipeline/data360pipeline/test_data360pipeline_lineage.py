@@ -100,8 +100,8 @@ class TestLineageConfiguration:
 
     def test_bulk_lineage_runs_when_the_connection_enables_it(self):
         source = _build_source(includeBulkLineage=True)
-        with patch.object(source, "_yield_dlo_to_dmo_lineage", return_value=iter([])) as mock_bulk:
-            list(source.yield_pipeline_bulk_lineage_details())
+        with patch.object(source, "_yield_dlo_to_dmo_lineage", return_value=iter(["edge"])) as mock_bulk:
+            assert list(source.yield_pipeline_bulk_lineage_details()) == ["edge"]
         mock_bulk.assert_called_once()
 
     def test_the_sql_parser_needs_no_source_config_knobs(self):
@@ -109,7 +109,7 @@ class TestLineageConfiguration:
         # PipelineServiceMetadataPipeline; the parser's own defaults are used.
         source = _build_source()
         parser = source._get_lineage_parser(query="SELECT a FROM account_dlm", name="revenue_cio")
-        assert parser.source_tables
+        assert [str(table) for table in parser.source_tables] == ["<default>.account_dlm"]
 
 
 class TestLineageSourceDoesNotDelete:

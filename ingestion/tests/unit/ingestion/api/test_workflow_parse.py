@@ -194,7 +194,12 @@ class TestWorkflowParse(TestCase):
             },
         }
 
-        self.assertIsNotNone(parse_workflow_config_gracefully(config_dict))
+        parsed = parse_workflow_config_gracefully(config_dict)
+        self.assertEqual(parsed.source.serviceName, "test_mssql")
+        connection = parsed.source.serviceConnection.root.config
+        self.assertEqual(connection.hostPort, "random:1433")
+        self.assertEqual(connection.password.get_secret_value(), "MY%password")
+        self.assertEqual(parsed.workflowConfig.loggerLevel.value, "WARN")
 
     def test_parsing_ko_mssql(self):
         """
@@ -827,7 +832,11 @@ class TestWorkflowParse(TestCase):
             },
         }
 
-        self.assertIsNotNone(parse_workflow_config_gracefully(config_dict))
+        parsed = parse_workflow_config_gracefully(config_dict)
+        dbt_config = parsed.source.sourceConfig.config
+        self.assertEqual(dbt_config.dbtConfigSource.dbtManifestFilePath, "/path/to/manifest.json")
+        self.assertEqual(dbt_config.dbtClassificationName, "dbtTags")
+        self.assertEqual(dbt_config.schemaFilterPattern.excludes, [".*schema.*"])
 
     def test_parsing_dbt_workflow_ko(self):
         """
