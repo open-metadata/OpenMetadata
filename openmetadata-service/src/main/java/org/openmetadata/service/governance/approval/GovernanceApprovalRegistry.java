@@ -32,6 +32,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowTriggeringBots;
+import org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
@@ -56,7 +57,6 @@ public final class GovernanceApprovalRegistry {
   private static final String APPROVAL_MODE = "approvalMode";
   private static final String ENFORCE_MODE = "Enforce";
   private static final String TRIGGERING_BOTS = "triggeringBots";
-  private static final String START_ON_INHERITED_CHANGES = "startOnInheritedChanges";
 
   // Each server re-reads the stored workflow definitions at most this often, so an ordinary write
   // does not query them. A workflow change made on this server applies once it commits
@@ -177,8 +177,7 @@ public final class GovernanceApprovalRegistry {
 
   /**
    * Entity types some active workflow starts on when a field they inherit changes on a parent. When
-   * the workflows cannot be read, none: an inherited change then starts nothing, as before the
-   * option existed.
+   * the workflows cannot be read, none: an inherited change then starts nothing.
    */
   public static Set<String> inheritedChangeEntityTypes() {
     Set<String> entityTypes = Set.of();
@@ -194,15 +193,23 @@ public final class GovernanceApprovalRegistry {
   }
 
   /**
-   * Whether the workflow also starts for an entity when a field it inherits changes on a parent:
-   * a workflow that starts from change events, with {@code startOnInheritedChanges} on.
+   * Whether the workflow also starts for an entity when a field it inherits changes on a parent: an
+   * active workflow that starts from change events and listens to updates, judged as its deployed
+   * trigger judges it.
    */
   public static boolean startsOnInheritedChanges(WorkflowDefinition definition) {
     return startsFromChangeEvents(definition)
-        && JsonUtils.valueToTree(definition.getTrigger())
-            .path("config")
-            .path(START_ON_INHERITED_CHANGES)
-            .asBoolean(false);
+        && EventBasedEntityTrigger.startsOnInheritedChanges(
+            eventsOf(definition), holdsChanges(definition));
+  }
+
+  private static List<String> eventsOf(WorkflowDefinition definition) {
+    final List<String> events = new ArrayList<>();
+    JsonUtils.valueToTree(definition.getTrigger())
+        .path("config")
+        .path("events")
+        .forEach(event -> events.add(event.asText()));
+    return events;
   }
 
   // A restore runs the workflow hooks inside its transaction, so the cache is cleared only once

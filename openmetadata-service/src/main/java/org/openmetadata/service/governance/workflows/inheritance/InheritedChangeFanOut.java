@@ -34,8 +34,9 @@ import org.openmetadata.service.jobs.JobHandler;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
- * Starts the workflows of the entities under a changed parent that inherit the changed fields,
- * for workflows with {@code startOnInheritedChanges} on. Runs as durable background jobs, one page
+ * Starts the workflows of the entities under a changed parent that inherit the changed fields:
+ * every workflow that starts from change events and listens to updates. Runs as durable background
+ * jobs, one page
  * of entities each: a job queues the page's runs, then the job for the next page, so a parent with a
  * hundred thousand children never holds a thread and the change-event consumer is never held up.
  * A page a lost or stopped server left behind is requeued by the stale-job cleanup, and a page that

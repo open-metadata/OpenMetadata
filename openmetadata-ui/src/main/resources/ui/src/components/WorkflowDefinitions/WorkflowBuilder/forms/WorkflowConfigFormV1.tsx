@@ -25,7 +25,6 @@ import { EventTriggerFilterSection } from './EventTriggerFilterSection';
 import { MetadataFormSection } from './MetadataFormSection';
 import { TriggerConfigSection } from './TriggerConfigSection';
 import { TriggeringBotsSection } from './TriggeringBotsSection';
-import { getInheritedChangesToggleState } from './WorkflowConfigFormV1.utils';
 
 interface WorkflowConfigFormV1Props {
   config: NodeConfig;
@@ -79,18 +78,13 @@ export const WorkflowConfigFormV1: React.FC<WorkflowConfigFormV1Props> = ({
   showAutoAssignOwners = false,
 }) => {
   const { t } = useTranslation();
-  const { canSave, isFormDisabled, isNoOp, showEditButton, enterEditMode } =
+  const { canSave, isNoOp, showEditButton, enterEditMode } =
     useWorkflowModeContext();
   const canStartIncidentSettingsEdit = isNoOp && showEditButton;
   const lockCoreStartFields = !allowFullStartNodeConfiguration;
   const canEditFiltersAndPeriodicSchedule =
     allowFullStartNodeConfiguration || allowStartNodeFilterScheduleAndBatchEdit;
   const lockFilterSections = !canEditFiltersAndPeriodicSchedule;
-  const inheritedChanges = getInheritedChangesToggleState(
-    config,
-    isFormDisabled,
-    lockFilterSections
-  );
 
   const ownerAssignmentToggle = showAutoAssignOwners ? (
     <Toggle
@@ -208,18 +202,6 @@ export const WorkflowConfigFormV1: React.FC<WorkflowConfigFormV1Props> = ({
               updateConfig('triggeringBots', triggeringBots)
             }
           />
-          <div className="tw:mt-6" data-testid="inherited-changes-section">
-            <Toggle
-              data-testid="start-on-inherited-changes-toggle"
-              hint={t(inheritedChanges.hintKey)}
-              isDisabled={inheritedChanges.isDisabled}
-              isSelected={inheritedChanges.isSelected}
-              label={t('label.start-on-inherited-changes')}
-              onChange={(isSelected: boolean) =>
-                updateConfig('startOnInheritedChanges', isSelected)
-              }
-            />
-          </div>
         </>
       )}
 

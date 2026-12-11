@@ -46,7 +46,6 @@ import org.openmetadata.schema.api.data.MoveGlossaryTermRequest;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.tasks.CreateTask;
-import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -101,35 +100,43 @@ public class DerivedTaskAssigneesIT {
     Glossary glossary = createGlossary(ns, first);
     GlossaryTerm term = createTerm(glossary, null, "term", List.of(), List.of());
     GlossaryTerm subTerm = createTerm(glossary, term, "sub_term", List.of(), List.of());
-    Task termTask = awaitOpenTask(term.getFullyQualifiedName(), Set.of(first.getId()));
-    Task subTermTask = awaitOpenTask(subTerm.getFullyQualifiedName(), Set.of(first.getId()));
+    HeldEdit termEdit = holdTermEdit(ns, term, Set.of(first.getId()));
+    HeldEdit subTermEdit = holdTermEdit(ns, subTerm, Set.of(first.getId()));
 
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(second));
 
+    assertEquals(termEdit.task().getId(), awaitHeld(termEdit, Set.of(second.getId())).getId());
     assertEquals(
-        termTask.getId(),
-        awaitOpenTask(term.getFullyQualifiedName(), Set.of(second.getId())).getId());
-    assertEquals(
-        subTermTask.getId(),
-        awaitOpenTask(subTerm.getFullyQualifiedName(), Set.of(second.getId())).getId());
-    assertEquals(EntityStatus.IN_REVIEW, termStatus(term.getId()));
+        subTermEdit.task().getId(), awaitHeld(subTermEdit, Set.of(second.getId())).getId());
 
     // A second change only follows when the first one moved the step too, not just the task row.
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER3));
     assertEquals(
-        termTask.getId(),
-        awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER3.getId())).getId());
-    SdkClients.user3Client()
-        .tasks()
-        .resolve(
-            termTask.getId().toString(),
-            new ResolveTask()
-                .withTransitionId("approve")
-                .withResolutionType(TaskResolutionType.Approved));
-    Awaitility.await("the newest reviewer's approval closes the step")
+        termEdit.task().getId(), awaitHeld(termEdit, Set.of(shared().USER3.getId())).getId());
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user3Client(), termEdit.task(), "approve", TaskResolutionType.Approved, null);
+    awaitDescription(term, termEdit.description());
+  }
+
+  @Test
+  void glossaryReviewerChange_restartsTheApprovalOfAWorkflowListeningToUpdates(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "restarted", List.of(), List.of());
+    Task first = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+
+    replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER2));
+
+    // The seeded approval listens to updates, so it starts again for the term and its new run
+    // asks the new reviewer; the old task closes with the assignees it had.
+    Task restarted = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER2.getId()));
+    assertNotEquals(first.getId(), restarted.getId());
+    Awaitility.await("the replaced approval is closed")
         .atMost(TIMEOUT)
         .pollInterval(POLL)
-        .until(() -> termStatus(term.getId()), EntityStatus.APPROVED::equals);
+        .until(() -> readTask(first.getId()).getStatus() != TaskEntityStatus.Open);
+    assertEquals(Set.of(shared().USER1.getId()), ids(readTask(first.getId()).getAssignees()));
+    assertEquals(EntityStatus.IN_REVIEW, termStatus(term.getId()));
   }
 
   @Test
@@ -140,9 +147,8 @@ public class DerivedTaskAssigneesIT {
     GlossaryTerm second = createTerm(glossary, null, "second", List.of(shared().USER2), List.of());
     GlossaryTerm moved = createTerm(glossary, first, "moved", List.of(), List.of());
     GlossaryTerm child = createTerm(glossary, moved, "child", List.of(), List.of());
-    Task childTask =
-        awaitOpenTask(
-            child.getFullyQualifiedName(), Set.of(shared().USER1.getId(), shared().USER3.getId()));
+    HeldEdit childEdit =
+        holdTermEdit(ns, child, Set.of(shared().USER1.getId(), shared().USER3.getId()));
 
     SdkClients.adminClient()
         .getHttpClient()
@@ -158,8 +164,12 @@ public class DerivedTaskAssigneesIT {
         FullyQualifiedName.add(
             FullyQualifiedName.add(second.getFullyQualifiedName(), "moved"), "child");
     assertEquals(
-        childTask.getId(),
-        awaitOpenTask(movedChild, Set.of(shared().USER2.getId(), shared().USER3.getId())).getId());
+        childEdit.task().getId(),
+        awaitReviewTask(
+                movedChild,
+                childEdit.workflow().getId(),
+                Set.of(shared().USER2.getId(), shared().USER3.getId()))
+            .getId());
   }
 
   @Test
@@ -168,10 +178,8 @@ public class DerivedTaskAssigneesIT {
     Glossary glossary = createGlossary(ns, shared().USER1);
     GlossaryTerm reassigned = createTerm(glossary, null, "reassigned", List.of(), List.of());
     GlossaryTerm untouched = createTerm(glossary, null, "untouched", List.of(), List.of());
-    Task handled =
-        awaitOpenTask(reassigned.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
-    Task followed =
-        awaitOpenTask(untouched.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    Task handled = holdTermEdit(ns, reassigned, Set.of(shared().USER1.getId())).task();
+    Task followed = holdTermEdit(ns, untouched, Set.of(shared().USER1.getId())).task();
     SdkClients.adminClient()
         .tasks()
         .patch(
@@ -350,13 +358,11 @@ public class DerivedTaskAssigneesIT {
   void glossaryReviewersCleared_movesTheApprovalToTheTermsOwner(TestNamespace ns) throws Exception {
     Glossary glossary = createGlossary(ns, shared().USER1);
     GlossaryTerm term = createTerm(glossary, null, "owned", List.of(), List.of(shared().USER3));
-    Task task = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    HeldEdit edit = holdTermEdit(ns, term, Set.of(shared().USER1.getId()));
 
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of());
 
-    assertEquals(
-        task.getId(),
-        awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER3.getId())).getId());
+    assertEquals(edit.task().getId(), awaitHeld(edit, Set.of(shared().USER3.getId())).getId());
   }
 
   @Test
@@ -364,21 +370,17 @@ public class DerivedTaskAssigneesIT {
       throws Exception {
     Glossary glossary = createGlossary(ns, shared().USER1);
     GlossaryTerm term = createTerm(glossary, null, "unowned", List.of(), List.of());
-    Task task = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    HeldEdit edit = holdTermEdit(ns, term, Set.of(shared().USER1.getId()));
 
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of());
 
-    Awaitility.await("term approved once nobody is left to review it")
-        .atMost(TIMEOUT)
-        .pollInterval(POLL)
-        .ignoreExceptions()
-        .until(() -> termStatus(term.getId()), EntityStatus.APPROVED::equals);
-    // The term's own status change may close the task before its resolution is recorded, so the
-    // task is checked only to be closed; its final status is not what this refresh decides.
+    // Nobody is left to review the held edit, so the step approves itself and the edit is
+    // published.
+    awaitDescription(term, edit.description());
     Awaitility.await("the approval task is closed")
         .atMost(TIMEOUT)
         .pollInterval(POLL)
-        .until(() -> readTask(task.getId()).getStatus() != TaskEntityStatus.Open);
+        .until(() -> readTask(edit.task().getId()).getStatus() != TaskEntityStatus.Open);
     Awaitility.await("the run records the step as approved with nobody to ask")
         .atMost(TIMEOUT)
         .pollInterval(POLL)
@@ -462,19 +464,18 @@ public class DerivedTaskAssigneesIT {
   }
 
   @Test
-  void glossaryDomainAdded_startsTheTermWorkflowThatStartsOnInheritedChanges(TestNamespace ns)
+  void glossaryDomainAdded_startsTheTermWorkflowListeningToUpdates(TestNamespace ns)
       throws Exception {
     Glossary glossary = createGlossary(ns, shared().USER1);
     GlossaryTerm term = createTerm(glossary, null, "joins_domain", List.of(), List.of());
     WorkflowDefinition workflow =
         deployReview(
             ns,
-            ReviewSpec.onInheritedChanges(
+            ReviewSpec.onUpdates(
                 Entity.GLOSSARY_TERM,
                 term.getFullyQualifiedName(),
                 REVIEWERS_RULE,
-                List.of(Entity.FIELD_DOMAINS),
-                true));
+                List.of(Entity.FIELD_DOMAINS)));
 
     addDomain(Entity.GLOSSARY, glossary.getId(), createDomain(ns, "finance"));
 
@@ -497,25 +498,24 @@ public class DerivedTaskAssigneesIT {
   }
 
   @Test
-  void glossaryDomainAdded_startsNothingWhenTheWorkflowLeavesTheOptionOff(TestNamespace ns)
+  void glossaryDomainAdded_startsNothingForAWorkflowListeningOnlyToCreates(TestNamespace ns)
       throws Exception {
     Glossary glossary = createGlossary(ns, shared().USER1);
-    GlossaryTerm term = createTerm(glossary, null, "option_off", List.of(), List.of());
+    String termFqn = FullyQualifiedName.add(glossary.getFullyQualifiedName(), "creates_only");
     WorkflowDefinition workflow =
         deployReview(
             ns,
-            ReviewSpec.onInheritedChanges(
-                Entity.GLOSSARY_TERM,
-                term.getFullyQualifiedName(),
-                REVIEWERS_RULE,
-                List.of(Entity.FIELD_DOMAINS),
-                false));
-    FollowingTerm control = deployFollowingTerm(ns, glossary, "off_control");
+            ReviewSpec.onCreatesOnly(
+                Entity.GLOSSARY_TERM, termFqn, REVIEWERS_RULE, List.of(Entity.FIELD_DOMAINS)));
+    createTerm(glossary, null, "creates_only", List.of(), List.of());
+    // The term's creation starts the workflow, so it is deployed and listening.
+    Task created = awaitReviewTask(termFqn, workflow.getId(), Set.of(shared().USER1.getId()));
+    FollowingTerm control = deployFollowingTerm(ns, glossary, "creates_control");
 
-    addDomain(Entity.GLOSSARY, glossary.getId(), createDomain(ns, "off"));
+    addDomain(Entity.GLOSSARY, glossary.getId(), createDomain(ns, "creates"));
 
     awaitFollowed(control);
-    holdNoReviewTask(term.getFullyQualifiedName(), workflow.getId());
+    holdOnlyReviewTask(termFqn, workflow.getId(), created.getId());
   }
 
   @Test
@@ -525,12 +525,11 @@ public class DerivedTaskAssigneesIT {
     WorkflowDefinition workflow =
         deployReview(
             ns,
-            ReviewSpec.onInheritedChanges(
+            ReviewSpec.onUpdates(
                 Entity.GLOSSARY_TERM,
                 term.getFullyQualifiedName(),
                 REVIEWERS_RULE,
-                List.of(Entity.FIELD_DOMAINS),
-                true));
+                List.of(Entity.FIELD_DOMAINS)));
     // The term's own domain is its own change: the workflow starts on it.
     addDomain(Entity.GLOSSARY_TERM, term.getId(), createDomain(ns, "own"));
     Task own =
@@ -582,12 +581,11 @@ public class DerivedTaskAssigneesIT {
     WorkflowDefinition review =
         deployReview(
             ns,
-            ReviewSpec.onInheritedChanges(
+            ReviewSpec.onUpdates(
                 Entity.TABLE,
                 hierarchy.table().getFullyQualifiedName(),
                 OWNERS_RULE,
-                List.of("description", Entity.FIELD_OWNERS),
-                true));
+                List.of("description", Entity.FIELD_OWNERS)));
     patch(
         SdkClients.adminClient(),
         Entity.TABLE,
@@ -668,12 +666,11 @@ public class DerivedTaskAssigneesIT {
       throws Exception {
     return deployReview(
         ns,
-        ReviewSpec.onInheritedChanges(
+        ReviewSpec.onUpdates(
             Entity.TABLE,
             table.getFullyQualifiedName(),
             OWNERS_RULE,
-            List.of(Entity.FIELD_OWNERS),
-            true));
+            List.of(Entity.FIELD_OWNERS)));
   }
 
   private Domain createDomain(TestNamespace ns, String name) {
@@ -716,7 +713,6 @@ public class DerivedTaskAssigneesIT {
               "events": ["Updated"],
               "exclude": [],
               "include": ["domains"],
-              "startOnInheritedChanges": true,
               "filter": %s
             },
             "output": ["relatedEntity", "updatedBy"]
@@ -778,12 +774,11 @@ public class DerivedTaskAssigneesIT {
     WorkflowDefinition workflow =
         deployReview(
             ns,
-            ReviewSpec.onInheritedChanges(
+            ReviewSpec.onUpdates(
                 Entity.GLOSSARY_TERM,
                 term.getFullyQualifiedName(),
                 REVIEWERS_RULE,
-                List.of(Entity.FIELD_DOMAINS),
-                true));
+                List.of(Entity.FIELD_DOMAINS)));
     return new FollowingTerm(term, workflow, shared().USER1);
   }
 
@@ -954,17 +949,30 @@ public class DerivedTaskAssigneesIT {
       int threshold,
       String approvalMode,
       List<String> include,
-      boolean startOnInheritedChanges) {
+      List<String> events) {
 
     static ReviewSpec heldDescription(
         String entityType, String fqn, String assigneeRule, int threshold) {
       return new ReviewSpec(
-          entityType, fqn, assigneeRule, threshold, "Enforce", List.of("description"), false);
+          entityType,
+          fqn,
+          assigneeRule,
+          threshold,
+          "Enforce",
+          List.of("description"),
+          List.of("Updated"));
     }
 
-    static ReviewSpec onInheritedChanges(
-        String entityType, String fqn, String assigneeRule, List<String> include, boolean on) {
-      return new ReviewSpec(entityType, fqn, assigneeRule, 1, "Default", include, on);
+    static ReviewSpec onUpdates(
+        String entityType, String fqn, String assigneeRule, List<String> include) {
+      return new ReviewSpec(
+          entityType, fqn, assigneeRule, 1, "Default", include, List.of("Updated"));
+    }
+
+    static ReviewSpec onCreatesOnly(
+        String entityType, String fqn, String assigneeRule, List<String> include) {
+      return new ReviewSpec(
+          entityType, fqn, assigneeRule, 1, "Default", include, List.of("Created"));
     }
   }
 
@@ -972,6 +980,40 @@ public class DerivedTaskAssigneesIT {
       TestNamespace ns, String entityType, String fqn, String assigneeRule, int threshold)
       throws Exception {
     return deployReview(ns, ReviewSpec.heldDescription(entityType, fqn, assigneeRule, threshold));
+  }
+
+  /** A description edit held by an Enforce review of one term, and the review's open task. */
+  private record HeldEdit(WorkflowDefinition workflow, Task task, String fqn, String description) {}
+
+  private Task awaitHeld(HeldEdit edit, Set<UUID> expected) {
+    return awaitReviewTask(edit.fqn(), edit.workflow().getId(), expected);
+  }
+
+  private HeldEdit holdTermEdit(TestNamespace ns, GlossaryTerm term, Set<UUID> expected)
+      throws Exception {
+    String fqn = term.getFullyQualifiedName();
+    WorkflowDefinition review = deployReview(ns, Entity.GLOSSARY_TERM, fqn, REVIEWERS_RULE, 1);
+    String description = "held edit of " + term.getName();
+    patch(
+        SdkClients.adminClient(),
+        Entity.GLOSSARY_TERM,
+        term.getId(),
+        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"%s\"}]".formatted(description));
+    return new HeldEdit(review, awaitReviewTask(fqn, review.getId(), expected), fqn, description);
+  }
+
+  private void awaitDescription(GlossaryTerm term, String description) {
+    Awaitility.await("the held edit of %s is published".formatted(term.getName()))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(
+            () ->
+                SdkClients.adminClient()
+                    .glossaryTerms()
+                    .get(term.getId().toString())
+                    .getDescription(),
+            description::equals);
   }
 
   private WorkflowDefinition deployReview(TestNamespace ns, ReviewSpec spec) throws Exception {
@@ -988,10 +1030,9 @@ public class DerivedTaskAssigneesIT {
             "config": {
               "approvalMode": "%s",
               "entityTypes": ["%s"],
-              "events": ["Updated"],
+              "events": %s,
               "exclude": [],
               "include": %s,
-              "startOnInheritedChanges": %s,
               "filter": %s
             },
             "output": ["relatedEntity", "updatedBy"]
@@ -1025,8 +1066,8 @@ public class DerivedTaskAssigneesIT {
                 name,
                 spec.approvalMode(),
                 spec.entityType(),
+                JsonUtils.pojoToJson(spec.events()),
                 JsonUtils.pojoToJson(spec.include()),
-                spec.startOnInheritedChanges(),
                 ChangeRequestITSupport.filterScopedTo(spec.entityType(), spec.fqn()),
                 spec.assigneeRule(),
                 spec.threshold(),

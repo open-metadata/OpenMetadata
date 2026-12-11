@@ -1,7 +1,7 @@
 # Children see a parent's change: derived task assignees follow it, and workflows can start on it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes)
+- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes) · v3 2026-12-11 (no option: every workflow that listens to updates starts on inherited changes)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `DerivedTaskAssigneesIT`, `DerivedAssigneesTest`,
   `ParentChangeTest`, `InheritedFieldsTest`, `InheritedChangeFanOutTest`
@@ -67,13 +67,17 @@ have left.
 6. The parent's change is not part of a child task's approval preview: the preview and its
    rejection undo only the child's own versions.
 
-7. **Workflows can start on inherited changes (opt-in).** An `eventBasedEntity` trigger in Default
-   approval mode may set `startOnInheritedChanges`. Off, which is the default, the workflow is
-   deployed and runs exactly as before. On, a change to a field an entity inherits from a parent
-   starts the workflow for that entity, judged as if the entity had changed the field: include,
-   exclude, the filter and every node read the entity with its inherited values.
-   - **One read of the event.** `ParentChange` reads the change event once and hands it to the
-     assignee refresh and to the fan-out; each is isolated from the other and from the event.
+7. **Workflows start on inherited changes.** An inherited change is an update the parent made, so
+   every `eventBasedEntity` workflow in Default approval mode that listens to `Updated` also starts
+   for an entity when a field it inherits changes on a parent, judged as if the entity had changed
+   the field: include, exclude, the filter and every node read the entity with its inherited values.
+   There is no option to turn this off: an asset that inherits a value is governed by it, the same
+   as by a value of its own. A workflow that listens only to `Created` does not start, and an Enforce
+   workflow never starts from a change. The deployed trigger and the fan-out decide with one rule
+   (`EventBasedEntityTrigger.startsOnInheritedChanges`), so the fan-out never signals a trigger that
+   does not listen. Existing workflows gain the inherited start event on the first server start after
+   the upgrade, with no migration step (ADR:2026-11-23-a-changed-workflow-is-deployed-when-the-server-starts).
+   v2 made this an opt-in start-node option; v3 removes the option.
    - **Which fields, which children.** Repositories apply inheritance in code, so
      `InheritedFields` declares it once (child type → parent type → fields), guarded by an
      integration test against real reads. A change reaches the types that inherit a changed field
@@ -112,3 +116,11 @@ change, plus a re-derivation per open entity-workflow task under it. Team member
 not reached, because the team is not an FQN prefix of the asset. A moved term's own approval is
 left to its workflow, which starts again on the move. Revisit if team membership needs to follow
 too, or if task volume under a single parent makes the page walk too slow for the consumer.
+
+Because every Default workflow listening to updates now starts on inherited changes, a parent's
+change reaches every child workflow on upgrade. The seeded glossary-term approval workflow starts
+for every term of a glossary whose owners, reviewers or domains change: a term with reviewers goes
+to In Review with a new approval, so approved terms are reviewed again, and an open approval is
+replaced by the new run's task, so votes already cast are lost and its assignees are notified
+again. A service's domain or tag change restarts the approval of the AI assets under it, and a
+Lifecycle playbook runs again for each child that inherits the changed field.

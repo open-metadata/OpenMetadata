@@ -199,22 +199,6 @@ const resolveTriggeringBots = (
   return existingTriggerConfig?.triggeringBots;
 };
 
-// Only a Default-mode workflow starts from change events, so only it can start on inherited ones.
-const resolveStartOnInheritedChanges = (
-  startNodeConfig: NodeConfigWithMetadata,
-  existingTriggerConfig: Record<string, unknown> | undefined,
-  hasUserChanges: boolean,
-  approvalMode: unknown
-) => {
-  const selected =
-    hasUserChanges &&
-    typeof startNodeConfig.startOnInheritedChanges === 'boolean'
-      ? startNodeConfig.startOnInheritedChanges
-      : existingTriggerConfig?.startOnInheritedChanges === true;
-
-  return selected && approvalMode !== ApprovalMode.Enforce;
-};
-
 const buildEventBasedTriggerConfig = (
   startNodeConfig: NodeConfigWithMetadata,
   existingTriggerConfig: Record<string, unknown> | undefined,
@@ -287,17 +271,6 @@ const buildEventBasedTriggerConfig = (
   );
   if (triggeringBots) {
     finalTriggerConfig.triggeringBots = triggeringBots;
-  }
-
-  if (
-    resolveStartOnInheritedChanges(
-      startNodeConfig,
-      existingTriggerConfig,
-      hasUserChanges,
-      approvalMode
-    )
-  ) {
-    finalTriggerConfig.startOnInheritedChanges = true;
   }
 
   return finalTriggerConfig;

@@ -226,7 +226,6 @@ const getNodeConfigFromSavedData = (node: Node): NodeConfig => ({
   triggerFilter: orDefault(node.data.triggerFilter, ''),
   approvalMode: node.data.approvalMode,
   triggeringBots: asArray(node.data.triggeringBots),
-  startOnInheritedChanges: node.data.startOnInheritedChanges === true,
 });
 
 const getTriggerConfig = (trigger: WorkflowDefinition['trigger']) =>
@@ -334,7 +333,6 @@ const getNodeConfigFromStartNode = (
     triggerFilter: getStartNodeTriggerFilter(trigger, config, entityTypes),
     approvalMode: config.approvalMode,
     triggeringBots: asArray(config.triggeringBots),
-    startOnInheritedChanges: config.startOnInheritedChanges === true,
   };
 };
 

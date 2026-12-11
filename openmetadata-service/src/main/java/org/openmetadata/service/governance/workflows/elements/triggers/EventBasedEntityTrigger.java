@@ -17,6 +17,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.getFlowable
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import lombok.Getter;
@@ -36,6 +37,7 @@ import org.flowable.bpmn.model.Signal;
 import org.flowable.bpmn.model.SignalEventDefinition;
 import org.flowable.bpmn.model.StartEvent;
 import org.openmetadata.schema.governance.workflows.elements.triggers.Config;
+import org.openmetadata.schema.governance.workflows.elements.triggers.Event;
 import org.openmetadata.schema.governance.workflows.elements.triggers.EventBasedEntityTriggerDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.approval.ChangeRequestKeys;
@@ -185,13 +187,24 @@ public class EventBasedEntityTrigger implements TriggerInterface {
     }
   }
 
-  // Only a workflow that starts from change events can start on an inherited one; one holding
-  // edits for approval starts from change requests alone.
+  /**
+   * Whether a workflow also starts for an entity when a field it inherits changes on a parent. An
+   * inherited change is an update the parent made, so every workflow that starts from change events
+   * and listens to updates starts on it; one holding edits for approval starts from change requests
+   * alone. The deployed trigger and the fan-out that signals it both decide with this.
+   */
+  public static boolean startsOnInheritedChanges(
+      final Collection<String> events, final boolean holdsChanges) {
+    return !holdsChanges && events != null && events.contains(Event.UPDATED.toString());
+  }
+
   private static boolean startsOnInheritedChanges(
       EventBasedEntityTriggerDefinition triggerDefinition, boolean changeRequestHook) {
-    return !changeRequestHook
-        && triggerDefinition.getConfig() != null
-        && Boolean.TRUE.equals(triggerDefinition.getConfig().getStartOnInheritedChanges());
+    final Config config = triggerDefinition.getConfig();
+    return config != null
+        && config.getEvents() != null
+        && startsOnInheritedChanges(
+            config.getEvents().stream().map(Event::toString).toList(), changeRequestHook);
   }
 
   // A hook workflow reviews change requests only; it never starts from persisted change events,
@@ -363,7 +376,7 @@ public class EventBasedEntityTrigger implements TriggerInterface {
 
   /**
    * Id of the signal that starts the trigger for an entity of {@code entityType} when a field it
-   * inherits changed on a parent; only a trigger with {@code startOnInheritedChanges} listens.
+   * inherits changed on a parent; every trigger that starts on inherited changes listens.
    */
   public static String getInheritedChangeSignalId(String entityType) {
     return getEntitySignalId(entityType, "InheritedUpdated");

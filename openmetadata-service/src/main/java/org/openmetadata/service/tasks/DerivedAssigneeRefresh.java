@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskResolutionType;
@@ -103,8 +104,20 @@ public final class DerivedAssigneeRefresh {
         task.getWorkflowDefinitionId())) {
       ApprovalStepRuntime.read(task.getId())
           .filter(step -> !WorkflowRerun.rerunsFor(task, change))
+          .filter(DerivedAssigneeRefresh::stillUnderReview)
           .ifPresent(step -> refreshApprovalStep(repository, task, step));
     }
+  }
+
+  /**
+   * A change request already decided is publishing, or has published, its edit: when that edit is
+   * the owner or reviewer change that started this refresh, the step is completing with the vote
+   * that decided it, so moving it would race that completion and fail the vote.
+   */
+  private static boolean stillUnderReview(final ApprovalStep step) {
+    return !step.reviewsChangeRequest()
+        || ChangeRequestService.get(step.changeRequest().changeRequestId()).getStatus()
+            == ChangeRequestStatus.PENDING;
   }
 
   private static void refreshApprovalStep(

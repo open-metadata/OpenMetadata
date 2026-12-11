@@ -67,8 +67,8 @@ class EventBasedEntityTriggerTest {
   }
 
   @Test
-  void startingOnInheritedChangesAddsAQueuedStartEventAndPassesTheChange() {
-    BpmnModel model = deploy(definition(true), false);
+  void aWorkflowListeningToUpdatesAlsoStartsOnInheritedChanges() {
+    BpmnModel model = deploy(definition(Set.of(Event.UPDATED)), false);
 
     List<StartEvent> inherited = startEventsOn(model, inheritedSignal());
     assertEquals(1, inherited.size());
@@ -78,8 +78,8 @@ class EventBasedEntityTriggerTest {
   }
 
   @Test
-  void withoutTheOptionTheTriggerIsDeployedAsBefore() {
-    BpmnModel model = deploy(definition(false), false);
+  void aWorkflowListeningOnlyToCreatesNeverStartsOnInheritedChanges() {
+    BpmnModel model = deploy(definition(Set.of(Event.CREATED)), false);
 
     assertTrue(startEventsOn(model, inheritedSignal()).isEmpty());
     assertFalse(passes(model, INHERITED_CHANGE_VARIABLE));
@@ -87,19 +87,28 @@ class EventBasedEntityTriggerTest {
 
   @Test
   void aWorkflowHoldingEditsNeverStartsOnInheritedChanges() {
-    BpmnModel model = deploy(definition(true), true);
+    BpmnModel model = deploy(definition(Set.of(Event.UPDATED)), true);
 
     assertTrue(startEventsOn(model, inheritedSignal()).isEmpty());
     assertFalse(passes(model, INHERITED_CHANGE_VARIABLE));
   }
 
-  private static EventBasedEntityTriggerDefinition definition(boolean startOnInheritedChanges) {
+  @Test
+  void theFanOutAndTheDeployedTriggerAgreeOnWhichWorkflowsStart() {
+    assertTrue(
+        EventBasedEntityTrigger.startsOnInheritedChanges(List.of("Created", "Updated"), false));
+    assertFalse(EventBasedEntityTrigger.startsOnInheritedChanges(List.of("Created"), false));
+    assertFalse(EventBasedEntityTrigger.startsOnInheritedChanges(List.of("Updated"), true));
+    assertFalse(EventBasedEntityTrigger.startsOnInheritedChanges(null, false));
+    assertEquals(
+        !startEventsOn(deploy(definition(Set.of(Event.UPDATED)), false), inheritedSignal())
+            .isEmpty(),
+        EventBasedEntityTrigger.startsOnInheritedChanges(List.of("Updated"), false));
+  }
+
+  private static EventBasedEntityTriggerDefinition definition(Set<Event> events) {
     return new EventBasedEntityTriggerDefinition()
-        .withConfig(
-            new Config()
-                .withEntityTypes(Set.of("table"))
-                .withEvents(Set.of(Event.UPDATED))
-                .withStartOnInheritedChanges(startOnInheritedChanges))
+        .withConfig(new Config().withEntityTypes(Set.of("table")).withEvents(events))
         .withOutput(Set.of("relatedEntity", "updatedBy"));
   }
 

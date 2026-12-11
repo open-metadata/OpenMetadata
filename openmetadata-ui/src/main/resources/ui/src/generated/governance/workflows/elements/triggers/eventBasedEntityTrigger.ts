@@ -58,15 +58,6 @@ export interface TriggerConfiguration {
      */
     include?: string[];
     /**
-     * Applies only to entities that inherit from a parent, such as a table from its schema, a
-     * glossary term from its glossary or a subdomain from its domain. When the parent changes a
-     * field the entity inherits, this workflow also starts for the entity, judged as if it had
-     * changed that field: include, exclude and the filter apply, reading the inherited values.
-     * An entity that sets the field itself, or has no parent, is not started. Runs only in
-     * Default approval mode.
-     */
-    startOnInheritedChanges?: boolean;
-    /**
      * Names of the bots whose changes start this workflow. A change made by any other bot never
      * starts it. Only bots an admin created can be listed: system bots and application bots
      * cannot.
