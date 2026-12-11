@@ -737,11 +737,25 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
   @Override
   public void storeEntity(Pipeline pipeline, boolean update) {
     store(pipeline, update);
+    if (!update) {
+      deleteRunsLeftUnderTheirNames(List.of(pipeline));
+    }
   }
 
   @Override
   public void storeEntities(List<Pipeline> pipelines) {
     storeMany(pipelines);
+    deleteRunsLeftUnderTheirNames(pipelines);
+  }
+
+  private void deleteRunsLeftUnderTheirNames(List<Pipeline> createdPipelines) {
+    daoCollection
+        .entityExtensionTimeSeriesDao()
+        .deleteByFqnHashes(
+            createdPipelines.stream()
+                .map(pipeline -> FullyQualifiedName.buildHash(pipeline.getFullyQualifiedName()))
+                .toList(),
+            PIPELINE_STATUS_EXTENSION);
   }
 
   @Override
