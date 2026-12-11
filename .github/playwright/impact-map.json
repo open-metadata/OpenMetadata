@@ -170,6 +170,7 @@
         "playwright/e2e/Pages/Table*.spec.ts",
         "playwright/e2e/Features/Container.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts",
+        "playwright/e2e/Features/HoverCardLinks.spec.ts",
         "playwright/e2e/Features/Table*.spec.ts",
         "playwright/e2e/Features/Column*.spec.ts",
         "playwright/e2e/Features/NestedColumnsExpandCollapse.spec.ts",
@@ -1287,6 +1288,17 @@
         "playwright/e2e/Pages/DataMarketplace.spec.ts",
         "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts"
       ]
+    },
+    {
+      "_comment": "The entity hover card's links and keyboard path live in the core hover card and context card, outside any area's sources, so a change there selects the journey that clicks a link in the card.",
+      "sources": [
+        "openmetadata-ui-core-components/src/main/resources/ui/src/components/application/hover-card/**",
+        "openmetadata-ui-core-components/src/main/resources/ui/src/components/application/context-card/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/common/PopOverCard/**",
+        "openmetadata-ui/src/main/resources/ui/src/utils/entity/hover-card/**"
+      ],
+      "projects": ["chromium"],
+      "specs": ["playwright/e2e/Features/HoverCardLinks.spec.ts"]
     },
     {
       "_comment": "FilterSelect replaced SearchDropdown as the quick-filter renderer, so the generated map (which only walks openmetadata-ui spec imports) no longer routes filter dropdown changes to the former SearchDropdown consumer specs. Mirror that consumer set for the core component and its Dropdown base so a FilterSelect change selects the Explore/lineage/Test Definition/bulk-operation coverage on the PR instead of the merge queue.",
