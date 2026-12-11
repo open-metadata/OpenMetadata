@@ -58,6 +58,13 @@ class PipelineSummaryLastRunTimeTest {
   }
 
   @Test
+  void usesRunStartTimeOfQueuedRunOverLogicalTimestamp() {
+    PipelineStatus status = status(List.of()).withStartTime(RUN_START);
+
+    assertEquals(RUN_START, PipelineRepository.lastRunTime(status));
+  }
+
+  @Test
   void fallsBackToTimestampWhenAllWallClockTimesUnset() {
     PipelineStatus status = status(List.of(task(-1L, -1L))).withEndTime(-1L);
 

@@ -1841,9 +1841,15 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     return summary;
   }
 
+  /**
+   * When the run last did something: its end, else its tasks' times, else when it started, such as
+   * the time an Airflow run was queued. Its key only when it has none of them.
+   */
   static Long lastRunTime(PipelineStatus status) {
     final OptionalLong executionTime = PipelineStatusUtils.effectiveExecutionTime(status);
-    return executionTime.isPresent() ? executionTime.getAsLong() : status.getTimestamp();
+    return executionTime.isPresent()
+        ? executionTime.getAsLong()
+        : PipelineStatusUtils.runStartTime(status);
   }
 
   private PipelineSummary buildFallbackSummary(Pipeline pipeline) {

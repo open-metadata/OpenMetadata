@@ -7,6 +7,7 @@
   delete, on MySQL and PostgreSQL), `PipelineStatusUtilsTest`,
   `PipelineResourceIT.put_pipelineStatus_latestRunIsTheOneThatStartedLast_200_OK`,
   `#put_pipelineStatus_runThatStartedEarlierKeepsTheLatest_200_OK`,
+  `PipelineSummaryLastRunTimeTest`,
   `test_airflow.py` `test_yield_pipeline_status_sends_when_each_run_started_and_ended`,
   `test_airflowapi.py` `TestPipelineStatusTimestampFallback`,
   `PipelineResourceIT#test_hardDeletedPipelineLeavesNoRunsForItsNamesake`,
@@ -43,6 +44,8 @@ today was never the latest run, and a monthly DAG run this morning fell outside 
 - The pipeline's search document takes a written run only when it is the latest run. Every
   written run still returns `ENTITY_UPDATED`, so its change event and alerts are unchanged.
 - `timestamp` stays the key: upserts, deletes, RDF and search document ids, and the tie-break.
+  The summary's `lastRunTime` keeps its rule from #39307 (the run's end, else its tasks' times) and
+  falls back to `startTime` before the key, so a queued run shows when it was queued.
   `startTs` and `endTs` on the status list bound the start; `minTimestamp` and `maxTimestamp`
   bound the key, for a client that finds a run by its key (OpenLineage).
 - The OpenLineage connector sends its run's earliest step start, since steps are read in any order.
