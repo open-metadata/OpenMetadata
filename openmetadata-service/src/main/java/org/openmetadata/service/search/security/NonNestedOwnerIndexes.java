@@ -1,0 +1,67 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.openmetadata.service.search.security;
+
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * The indexes of a read whose {@code owners} field is mapped, but not as {@code nested}. Snapshot
+ * indexes written before 1.13 map it as a plain object. A caller's owner conditions render as
+ * nested queries, which such an index answers differently on each engine, so a filtered read of
+ * the snapshot copy leaves those indexes out
+ * (ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy).
+ *
+ * <p>The engines report this through field capabilities; they list an object field's own type only
+ * when the request names it with a pattern, hence {@link #FIELD_PATTERN}.
+ */
+public final class NonNestedOwnerIndexes {
+  public static final String OWNERS_FIELD = "owners";
+  public static final String FIELD_PATTERN = OWNERS_FIELD + "*";
+
+  /** Types under which every owner condition is answered the same way on both engines. */
+  private static final Set<String> CONSISTENT_TYPES = Set.of("nested", "unmapped");
+
+  private static final String INDEX_SEPARATOR = ",";
+
+  private NonNestedOwnerIndexes() {}
+
+  /**
+   * The indexes to leave out. {@code indexesByType} holds, for each type the engine reports for
+   * {@code owners}, the indexes with that type; an empty list stands for all of {@code
+   * allIndexes}, which is how the engines answer when every index has the same type.
+   */
+  public static Set<String> of(List<String> allIndexes, Map<String, List<String>> indexesByType) {
+    Set<String> nonNested = new TreeSet<>();
+    indexesByType.forEach(
+        (type, indexes) -> {
+          if (!CONSISTENT_TYPES.contains(type)) {
+            nonNested.addAll(nullOrEmpty(indexes) ? allIndexes : indexes);
+          }
+        });
+    return Set.copyOf(nonNested);
+  }
+
+  /** The names and patterns of a comma-separated index expression, as an engine request takes them. */
+  public static List<String> expressionParts(String indexExpression) {
+    return Arrays.stream(indexExpression.split(INDEX_SEPARATOR))
+        .map(String::trim)
+        .filter(part -> !part.isEmpty())
+        .toList();
+  }
+}

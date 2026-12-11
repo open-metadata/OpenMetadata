@@ -17,6 +17,7 @@ import es.co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import es.co.elastic.clients.elasticsearch.cluster.ClusterStatsResponse;
 import es.co.elastic.clients.elasticsearch.cluster.GetClusterSettingsResponse;
 import es.co.elastic.clients.elasticsearch.core.BulkResponse;
+import es.co.elastic.clients.elasticsearch.core.FieldCapsResponse;
 import es.co.elastic.clients.elasticsearch.core.SearchResponse;
 import es.co.elastic.clients.elasticsearch.core.bulk.BulkOperation;
 import es.co.elastic.clients.elasticsearch.core.search.Hit;
@@ -83,6 +84,7 @@ import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryDsl;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -188,6 +190,25 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public RBACConditionEvaluator getRbacConditionEvaluator() {
     return rbacConditionEvaluator;
+  }
+
+  @Override
+  public Set<String> nonNestedOwnerIndexes(String indexExpression) throws IOException {
+    FieldCapsResponse response =
+        newClient.fieldCaps(
+            request ->
+                request
+                    .index(NonNestedOwnerIndexes.expressionParts(indexExpression))
+                    .fields(NonNestedOwnerIndexes.FIELD_PATTERN)
+                    .includeUnmapped(true)
+                    .ignoreUnavailable(true)
+                    .allowNoIndices(true));
+    Map<String, List<String>> indexesByType = new HashMap<>();
+    response
+        .fields()
+        .getOrDefault(NonNestedOwnerIndexes.OWNERS_FIELD, Map.of())
+        .forEach((type, capability) -> indexesByType.put(type, capability.indices()));
+    return NonNestedOwnerIndexes.of(response.indices(), indexesByType);
   }
 
   private ElasticsearchClient createElasticSearchNewClient(Rest5Client lowLevelClient) {

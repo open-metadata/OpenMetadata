@@ -65,6 +65,7 @@ import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryDsl;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -82,6 +83,7 @@ import os.org.opensearch.client.opensearch._types.query_dsl.Query;
 import os.org.opensearch.client.opensearch.cluster.ClusterStatsResponse;
 import os.org.opensearch.client.opensearch.cluster.GetClusterSettingsResponse;
 import os.org.opensearch.client.opensearch.core.BulkResponse;
+import os.org.opensearch.client.opensearch.core.FieldCapsResponse;
 import os.org.opensearch.client.opensearch.core.SearchResponse;
 import os.org.opensearch.client.opensearch.core.bulk.BulkOperation;
 import os.org.opensearch.client.opensearch.core.search.Hit;
@@ -179,6 +181,25 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public RBACConditionEvaluator getRbacConditionEvaluator() {
     return rbacConditionEvaluator;
+  }
+
+  @Override
+  public Set<String> nonNestedOwnerIndexes(String indexExpression) throws IOException {
+    FieldCapsResponse response =
+        newClient.fieldCaps(
+            request ->
+                request
+                    .index(NonNestedOwnerIndexes.expressionParts(indexExpression))
+                    .fields(NonNestedOwnerIndexes.FIELD_PATTERN)
+                    .includeUnmapped(true)
+                    .ignoreUnavailable(true)
+                    .allowNoIndices(true));
+    Map<String, List<String>> indexesByType = new HashMap<>();
+    response
+        .fields()
+        .getOrDefault(NonNestedOwnerIndexes.OWNERS_FIELD, Map.of())
+        .forEach((type, capability) -> indexesByType.put(type, capability.indices()));
+    return NonNestedOwnerIndexes.of(response.indices(), indexesByType);
   }
 
   private os.org.opensearch.client.opensearch.OpenSearchClient createOpenSearchNewClient(

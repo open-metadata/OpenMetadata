@@ -108,6 +108,7 @@ public class ElasticSearchDataInsightAggregatorManager implements DataInsightAgg
             formulas,
             metricFormulaHolder,
             chartQuery.live());
+    chartQuery.requireRequestIndex(searchRequest.index());
     SearchRequest restricted = applyChartPolicy(searchRequest, policy);
     Timer.Sample searchTimerSample = RequestLatencyContext.startSearchOperation();
     SearchResponse<JsonData> searchResponse;
@@ -120,7 +121,7 @@ public class ElasticSearchDataInsightAggregatorManager implements DataInsightAgg
     }
     if (restricted != searchRequest) {
       SearchPolicyRenderer.refuseIncompleteRestrictedRead(
-          failedShards(searchResponse), chartQuery.index());
+          failedShards(searchResponse), searchResponse.timedOut(), chartQuery.index());
     }
     return aggregator.processSearchResponse(
         chartQuery.chart(), searchResponse, formulas, metricFormulaHolder);

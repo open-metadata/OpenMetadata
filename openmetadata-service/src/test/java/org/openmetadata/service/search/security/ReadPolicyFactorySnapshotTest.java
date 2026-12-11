@@ -47,6 +47,7 @@ import org.openmetadata.service.dataInsight.DataInsightChartQuery;
 import org.openmetadata.service.search.ReadOperation;
 import org.openmetadata.service.search.ReadPolicy;
 import org.openmetadata.service.search.ReadPolicyFactory;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -199,6 +200,95 @@ class ReadPolicyFactorySnapshotTest {
 
   private static ReadOperation.Search search(String index) {
     return new ReadOperation.Search(new SearchRequest().withIndex(index).withQuery("*"));
+  }
+
+  private static ReadOperation.Search search(String index, SearchAccessDecision decision) {
+    return new ReadOperation.Search(new SearchRequest().withIndex(index).withQuery("*"), decision);
+  }
+
+  /**
+   * A search keeps the decision captured when its request started, so a switch turned off
+   * mid-request does not lift the filter.
+   */
+  @Test
+  void aSearchCapturedAsEnforcedIsFilteredAndRefusedWithTheSwitchNowOff() {
+    AccessScope scope = AccessScope.forUser(subject(allowAll(), denyUnowned(Entity.TABLE)));
+    ReadPolicyFactory switchOff = factory(false);
+
+    ReadPolicy copy =
+        switchOff.forRead(scope, search("di-data-assets-*", SearchAccessDecision.ENFORCED));
+    SearchException refused =
+        assertThrows(
+            SearchException.class,
+            () -> switchOff.forRead(scope, search("*", SearchAccessDecision.ENFORCED)));
+
+    assertTrue(copy.readsSnapshot());
+    assertFalse(copy.snapshot().unrestricted());
+    assertEquals(403, refused.getResponse().getStatus());
+  }
+
+  /**
+   * A search captured while the switch was off stays unfiltered, so a switch turned on
+   * mid-request does not refuse it.
+   */
+  @Test
+  void aSearchCapturedAsNotEnforcedIsNeitherFilteredNorRefusedWithTheSwitchNowOn() {
+    AccessScope scope = AccessScope.forUser(subject(allowAll(), denyUnowned(Entity.TABLE)));
+    ReadPolicyFactory switchOn = factory(true);
+
+    ReadPolicy copy =
+        switchOn.forRead(scope, search("di-data-assets-*", SearchAccessDecision.NOT_ENFORCED));
+    ReadPolicy everything = switchOn.forRead(scope, search("*", SearchAccessDecision.NOT_ENFORCED));
+
+    assertTrue(copy.snapshot().unrestricted());
+    assertTrue(copy.exact());
+    assertNull(everything.snapshot());
+  }
+
+  @Test
+  void anOwnerPolicyLeavesOutIndexesWhoseOwnersAreNotNestedAndIsNotExact() {
+    AccessScope scope = AccessScope.forUser(subject(allowAll(), denyUnowned(Entity.TABLE)));
+    List<String> asked = new ArrayList<>();
+    ReadPolicyFactory factory =
+        new ReadPolicyFactory(
+            evaluator,
+            FieldVisibility.defaults(),
+            () -> true,
+            index -> {
+              asked.add(index);
+              return Set.of(".ds-di-data-assets-table-old");
+            });
+
+    ReadPolicy chart = factory.forRead(scope, snapshotChart());
+
+    assertEquals(Set.of(".ds-di-data-assets-table-old"), chart.snapshot().excludedIndexes());
+    assertFalse(chart.exact(), "rows of the excluded index are missing from a count");
+    assertEquals(List.of(snapshotChart().index()), asked);
+  }
+
+  @Test
+  void aPolicyWithoutOwnerConditionsReadsEveryIndexWithoutLookingAtTheMapping() {
+    AccessScope typeDenied = AccessScope.forUser(subject(allowAll(), deny(null, Entity.TABLE)));
+    SubjectContext adminSubject = subject(allowAll(), denyUnowned(Entity.TABLE));
+    when(adminSubject.isAdmin()).thenReturn(true);
+    List<String> asked = new ArrayList<>();
+    ReadPolicyFactory factory =
+        new ReadPolicyFactory(
+            evaluator,
+            FieldVisibility.defaults(),
+            () -> true,
+            index -> {
+              asked.add(index);
+              return Set.of(".ds-di-data-assets-table-old");
+            });
+
+    ReadPolicy restricted = factory.forRead(typeDenied, snapshotChart());
+    ReadPolicy admin = factory.forRead(AccessScope.forUser(adminSubject), snapshotChart());
+
+    assertTrue(restricted.snapshot().excludedIndexes().isEmpty());
+    assertTrue(restricted.exact());
+    assertTrue(admin.snapshot().unrestricted());
+    assertTrue(asked.isEmpty(), "only an owner condition depends on the owners mapping");
   }
 
   @Test

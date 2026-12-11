@@ -76,18 +76,40 @@ public final class DataInsightSnapshotPolicy {
   /**
    * The rewritten policy. {@code unrestricted} means no filter at all; otherwise a row is kept when
    * one partition keeps it, and an empty list keeps nothing. {@code exact} is false when some
-   * reachable row could not be judged on the copy.
+   * reachable row could not be judged on the copy. No row of {@code excludedIndexes} is kept.
    */
-  public record Rewrite(boolean unrestricted, List<Partition> partitions, boolean exact) {
+  public record Rewrite(
+      boolean unrestricted,
+      List<Partition> partitions,
+      boolean exact,
+      Set<String> excludedIndexes) {
     public static final Rewrite UNRESTRICTED = new Rewrite(true, List.of(), true);
     public static final Rewrite NO_ROWS = new Rewrite(false, List.of(), true);
 
     public Rewrite {
       partitions = List.copyOf(partitions);
+      excludedIndexes = Set.copyOf(excludedIndexes);
+    }
+
+    public Rewrite(boolean unrestricted, List<Partition> partitions, boolean exact) {
+      this(unrestricted, partitions, exact, Set.of());
     }
 
     public Rewrite withExact(boolean isExact) {
-      return new Rewrite(unrestricted, partitions, isExact);
+      return new Rewrite(unrestricted, partitions, isExact, excludedIndexes);
+    }
+
+    /**
+     * This rewrite with the rows of {@code indexes} left out. Rows the caller may view can be among
+     * them, so the result is not exact.
+     */
+    public Rewrite excluding(Set<String> indexes) {
+      return new Rewrite(unrestricted, partitions, false, indexes);
+    }
+
+    /** Whether some partition decides a row by its owners. */
+    public boolean readsOwners() {
+      return partitions.stream().anyMatch(partition -> mentionsOwners(partition.rows()));
     }
   }
 
@@ -220,5 +242,16 @@ public final class DataInsightSnapshotPolicy {
 
   private static boolean exact(RowPredicate predicate) {
     return RowPredicate.exact(predicate);
+  }
+
+  private static boolean mentionsOwners(RowPredicate predicate) {
+    return switch (predicate) {
+      case And and -> and.all().stream().anyMatch(DataInsightSnapshotPolicy::mentionsOwners);
+      case Or or -> or.any().stream().anyMatch(DataInsightSnapshotPolicy::mentionsOwners);
+      case Not not -> mentionsOwners(not.negated());
+      case Approx approx -> mentionsOwners(approx.lower()) || mentionsOwners(approx.upper());
+      case Const ignored -> false;
+      case Cond leaf -> leaf instanceof OwnerMatch || leaf instanceof NoOwner;
+    };
   }
 }

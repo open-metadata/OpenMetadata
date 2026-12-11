@@ -16,6 +16,8 @@ import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.search.queries.OMQueryBuilder;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
@@ -32,6 +34,8 @@ import org.openmetadata.service.security.listaccess.RowPredicate;
  * filter clause once for both Elasticsearch and OpenSearch adapters.
  */
 public final class SearchPolicyRenderer {
+  private static final String INDEX_FIELD = "_index";
+
   private SearchPolicyRenderer() {}
 
   /**
@@ -67,8 +71,8 @@ public final class SearchPolicyRenderer {
   }
 
   /**
-   * A row of the snapshot copy is kept when one partition keeps it; each partition renders on its
-   * own target, guarded by the entity types it covers.
+   * A row of the snapshot copy is kept when one partition keeps it and it is not in an excluded
+   * index; each partition renders on its own target, guarded by the entity types it covers.
    */
   private static OMQueryBuilder renderSnapshot(
       Rewrite snapshot, QueryBuilderFactory queryBuilderFactory) {
@@ -80,9 +84,24 @@ public final class SearchPolicyRenderer {
             renderRows(partition.rows(), partition.target(), queryBuilderFactory);
         kept.add(rendered == null ? queryBuilderFactory.matchAllQuery() : rendered);
       }
-      filter = anyOf(kept, queryBuilderFactory);
+      filter =
+          outside(
+              snapshot.excludedIndexes(), anyOf(kept, queryBuilderFactory), queryBuilderFactory);
     }
     return filter;
+  }
+
+  private static OMQueryBuilder outside(
+      Set<String> indexes, OMQueryBuilder filter, QueryBuilderFactory queryBuilderFactory) {
+    return indexes.isEmpty() || filter.isMatchNone()
+        ? filter
+        : queryBuilderFactory
+            .boolQuery()
+            .filter(List.of(filter))
+            .mustNot(
+                List.of(
+                    queryBuilderFactory.termsQuery(
+                        INDEX_FIELD, List.copyOf(new TreeSet<>(indexes)))));
   }
 
   private static OMQueryBuilder anyOf(
@@ -100,19 +119,19 @@ public final class SearchPolicyRenderer {
   }
 
   /**
-   * Refuses a read filtered by a caller's policy when shards failed: the engine would still answer
-   * with the documents of the shards that ran, and a filter clause that a shard rejects (an older
-   * snapshot index whose {@code owners} is not nested) would silently drop its documents.
+   * Refuses a read filtered by a caller's policy when the engine answered from part of the data:
+   * when shards failed, or the search timed out, it still returns what it collected, and a count
+   * from that is short.
    */
-  public static void refuseIncompleteRestrictedRead(int failedShards, String index) {
-    if (failedShards > 0) {
+  public static void refuseIncompleteRestrictedRead(
+      int failedShards, boolean timedOut, String index) {
+    if (failedShards > 0 || timedOut) {
       throw SearchException.withStatus(
           Response.Status.FORBIDDEN,
           "Cannot compute exact results on index '"
               + index
               + "' under the caller's access policy because "
-              + failedShards
-              + " shard(s) failed");
+              + (timedOut ? "the search timed out" : failedShards + " shard(s) failed"));
     }
   }
 

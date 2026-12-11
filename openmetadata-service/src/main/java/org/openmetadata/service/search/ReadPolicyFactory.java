@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.sdk.exception.SearchException;
 import org.openmetadata.service.Entity;
@@ -48,6 +49,7 @@ public final class ReadPolicyFactory {
   private final RBACConditionEvaluator rbacConditionEvaluator;
   private final FieldVisibility fieldVisibility;
   private final BooleanSupplier accessControlEnabled;
+  private final Function<String, Set<String>> nonNestedOwnerIndexes;
 
   public ReadPolicyFactory(
       RBACConditionEvaluator rbacConditionEvaluator, FieldVisibility fieldVisibility) {
@@ -58,10 +60,33 @@ public final class ReadPolicyFactory {
       RBACConditionEvaluator rbacConditionEvaluator,
       FieldVisibility fieldVisibility,
       BooleanSupplier accessControlEnabled) {
+    this(
+        rbacConditionEvaluator,
+        fieldVisibility,
+        accessControlEnabled,
+        ReadPolicyFactory::lookUpNonNestedOwnerIndexes);
+  }
+
+  /**
+   * {@code nonNestedOwnerIndexes} answers, for an index expression, which indexes it reaches map
+   * {@code owners} but not as nested.
+   */
+  public ReadPolicyFactory(
+      RBACConditionEvaluator rbacConditionEvaluator,
+      FieldVisibility fieldVisibility,
+      BooleanSupplier accessControlEnabled,
+      Function<String, Set<String>> nonNestedOwnerIndexes) {
     this.rbacConditionEvaluator = rbacConditionEvaluator;
     this.fieldVisibility = Objects.requireNonNull(fieldVisibility, "fieldVisibility");
     this.accessControlEnabled =
         Objects.requireNonNull(accessControlEnabled, "accessControlEnabled");
+    this.nonNestedOwnerIndexes =
+        Objects.requireNonNull(nonNestedOwnerIndexes, "nonNestedOwnerIndexes");
+  }
+
+  private static Set<String> lookUpNonNestedOwnerIndexes(String index) {
+    SearchRepository searchRepository = Entity.getSearchRepository();
+    return searchRepository == null ? Set.of() : searchRepository.getNonNestedOwnerIndexes(index);
   }
 
   /** A factory over the default {@link FieldVisibility} rules, for managers outside the gateway. */
@@ -88,7 +113,7 @@ public final class ReadPolicyFactory {
     boolean filtered = isFiltered(scope, decision);
     return switch (classify(operation.index())) {
       case NONE -> policy;
-      case COPY_ONLY -> forSnapshot(scope, policy, filtered);
+      case COPY_ONLY -> forSnapshot(scope, policy, filtered, operation.index());
       case MIXED -> requireUnfiltered(filtered, policy, MIXED_INDEXES_REFUSED);
       case UNRECOGNISED -> requireUnfiltered(filtered, policy, UNRECOGNISED_INDEX_REFUSED);
     };
@@ -106,12 +131,25 @@ public final class ReadPolicyFactory {
    * The caller's policy rewritten for the snapshot copy. The audit-report and context-memory leaves
    * are left out: the copy holds neither kind of document.
    */
-  private ReadPolicy forSnapshot(AccessScope scope, ReadPolicy livePolicy, boolean filtered) {
+  private ReadPolicy forSnapshot(
+      AccessScope scope, ReadPolicy livePolicy, boolean filtered, String index) {
     DataInsightSnapshotPolicy.Rewrite rewrite =
         filtered
-            ? snapshotRewrite(((AccessScope.User) scope).subject())
+            ? withoutNonNestedOwners(snapshotRewrite(((AccessScope.User) scope).subject()), index)
             : DataInsightSnapshotPolicy.Rewrite.UNRESTRICTED;
     return new ReadPolicy(livePolicy.rows(), livePolicy.hiddenFields(), rewrite.exact(), rewrite);
+  }
+
+  /**
+   * Owner conditions are nested queries, which an index whose {@code owners} is a plain object
+   * answers wrongly on one engine and with a failed shard on the other. Rather than depend on
+   * either, a rewrite that reads owners leaves such indexes out and is no longer exact, so reads
+   * that need exact rows are refused.
+   */
+  private DataInsightSnapshotPolicy.Rewrite withoutNonNestedOwners(
+      DataInsightSnapshotPolicy.Rewrite rewrite, String index) {
+    Set<String> excluded = rewrite.readsOwners() ? nonNestedOwnerIndexes.apply(index) : Set.of();
+    return excluded.isEmpty() ? rewrite : rewrite.excluding(excluded);
   }
 
   private static ReadPolicy requireUnfiltered(boolean filtered, ReadPolicy policy, String refusal) {
@@ -119,6 +157,11 @@ public final class ReadPolicyFactory {
       throw SearchException.withStatus(Response.Status.FORBIDDEN, refusal);
     }
     return policy;
+  }
+
+  /** Whether a read in {@code scope} is filtered by the caller's search policy. */
+  public boolean filtersRows(AccessScope scope) {
+    return isFiltered(scope, null);
   }
 
   private boolean isFiltered(AccessScope scope, SearchAccessDecision decision) {

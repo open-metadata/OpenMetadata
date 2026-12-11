@@ -134,6 +134,25 @@ class SearchPolicyPushdownSnapshotTest {
   }
 
   @Test
+  void aSnapshotPolicyKeepsNoRowOfAnExcludedIndex() throws Exception {
+    DataInsightSnapshotPolicy.Rewrite rewrite =
+        DataInsightSnapshotPolicy.rewrite(DENY_UNOWNED_TABLES)
+            .excluding(Set.of(".ds-di-data-assets-table-old", "di-data-assets-older"));
+    ReadPolicy policy = new ReadPolicy(RowPredicate.TRUE, Set.of(), rewrite.exact(), rewrite);
+    for (QueryBuilderFactory factory : factories()) {
+      JsonNode filter =
+          MAPPER.readTree(stripPrefix(json(SearchPolicyRenderer.renderFilter(policy, factory))));
+      JsonNode excluded = filter.path("bool").path("must_not").path(0).path("terms");
+      assertEquals(
+          MAPPER.readTree("[\".ds-di-data-assets-table-old\",\"di-data-assets-older\"]"),
+          excluded.path("_index"),
+          filter.toString());
+      assertEquals(
+          3, filter.path("bool").path("filter").path(0).path("bool").path("should").size());
+    }
+  }
+
+  @Test
   void anUnrestrictedSnapshotPolicyAddsNoFilter() {
     ReadPolicy policy =
         new ReadPolicy(

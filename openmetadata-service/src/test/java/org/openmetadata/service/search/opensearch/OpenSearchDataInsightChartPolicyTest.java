@@ -117,6 +117,39 @@ class OpenSearchDataInsightChartPolicyTest {
   }
 
   @Test
+  void aFilteredChartThatTimedOutIsRefused() throws IOException {
+    OpenSearchClient client = mock(OpenSearchClient.class);
+    SearchResponse<JsonData> response = responseWithFailedShards(0);
+    when(response.timedOut()).thenReturn(true);
+    when(client.search(any(SearchRequest.class), eq(JsonData.class))).thenReturn(response);
+    OpenSearchDataInsightAggregatorManager manager =
+        new OpenSearchDataInsightAggregatorManager(client);
+
+    SearchException error =
+        assertThrows(
+            SearchException.class,
+            () -> manager.executeBuildDIChart(snapshotChart(), restrictedPolicy()));
+
+    assertEquals(403, error.getResponse().getStatus());
+  }
+
+  @Test
+  void aSnapshotChartLeavesOutTheIndexesItsPolicyExcludes() {
+    DataInsightSnapshotPolicy.Rewrite rewrite =
+        DataInsightSnapshotPolicy.rewrite(DENY_UNOWNED_TABLES)
+            .excluding(Set.of(".ds-di-data-assets-table-old"));
+    ReadPolicy policy = new ReadPolicy(DENY_UNOWNED_TABLES, Set.of(), rewrite.exact(), rewrite);
+
+    String query =
+        OpenSearchDataInsightAggregatorManager.applyChartPolicy(request(), policy)
+            .query()
+            .toJsonString();
+
+    assertTrue(query.contains("must_not"), query);
+    assertTrue(query.contains(".ds-di-data-assets-table-old"), query);
+  }
+
+  @Test
   void anUnfilteredChartIsServedDespiteFailedShards() throws IOException {
     OpenSearchClient client = mock(OpenSearchClient.class);
     SearchResponse<JsonData> response = responseWithFailedShards(1);
