@@ -12,23 +12,9 @@
  */
 @import (reference) '../../styles/variables.less';
 
-.learning-resource-form-drawer {
-  .drawer-title-container {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    width: 100%;
-
-    .drawer-title {
-      font-size: var(--om-font-size-md);
-      font-weight: @font-semibold;
-      color: @grey-900;
-    }
-  }
-
-  .drawer-footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: @size-sm;
-  }
+// Kept as LESS: core Typography has no prop for this size and colour pair.
+.learning-resource-form-drawer .drawer-title-container .drawer-title {
+  font-size: var(--om-font-size-md);
+  font-weight: @font-semibold;
+  color: @grey-900;
 }
