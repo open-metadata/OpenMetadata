@@ -23,6 +23,9 @@ else:
     DynamoDBServiceResource = None  # pylint: disable=invalid-name
 
 
+MAX_EXPRESSION_BYTES = 4 * 1024
+
+
 class DynamoDB(NoSQLAdaptor):
     """A DynamoDB client that serves as an adaptor for profiling data assets on DynamoDB"""
 
@@ -38,7 +41,15 @@ class DynamoDB(NoSQLAdaptor):
         scan_kwargs: dict[str, Any] = {"Limit": limit}
         if columns:
             attribute_names = {f"#c{i}": column.name.root for i, column in enumerate(columns)}
-            scan_kwargs["ProjectionExpression"] = ", ".join(attribute_names)
+            projection = ", ".join(attribute_names)
+            if len(projection.encode("utf-8")) > MAX_EXPRESSION_BYTES:
+                requested_names = set(attribute_names.values())
+                return [
+                    {name: value for name, value in item.items() if name in requested_names}
+                    for item in table.scan(Limit=limit)["Items"]
+                ]
+
+            scan_kwargs["ProjectionExpression"] = projection
             scan_kwargs["ExpressionAttributeNames"] = attribute_names
         response = table.scan(**scan_kwargs)
         return response["Items"]
