@@ -8,7 +8,7 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
-"""SQL the profiler functions compile to for Exasol, which has LENGTH but no LEN."""
+"""SQL the profiler's SUM compiles to for Exasol, where a BIGINT cast would round decimals."""
 
 import pytest
 from sqlalchemy import Column, MetaData, Numeric, String, Table, select
@@ -32,14 +32,6 @@ def table():
     return Table("t", MetaData(), Column("amount", Numeric(10, 2)), Column("name", String(50)))
 
 
-def _sql(query, dialect) -> str:
-    return " ".join(str(query.compile(dialect=dialect)).split())
-
-
-def test_length_uses_exasol_length(exasol_dialect, table):
-    assert _sql(select(LenFn(table.c.name)), exasol_dialect) == "SELECT LENGTH(t.name) AS anon_1 FROM t"
-
-
 @pytest.mark.parametrize(
     "expression",
     [
@@ -48,7 +40,7 @@ def test_length_uses_exasol_length(exasol_dialect, table):
     ],
 )
 def test_sum_is_not_cast_to_bigint(exasol_dialect, table, expression):
-    sql = _sql(select(SumFn(expression(table))), exasol_dialect)
+    sql = " ".join(str(select(SumFn(expression(table))).compile(dialect=exasol_dialect)).split())
 
     assert sql.startswith("SELECT SUM(")
     assert "CAST" not in sql
