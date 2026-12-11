@@ -4270,14 +4270,26 @@ public class SearchRepository {
    */
   private SearchLineageResult pruneByDomain(
       SearchLineageResult result, SearchLineageRequest request, SubjectContext subjectContext) {
+    SearchLineageResult own = ownCopy(result, subjectContext);
     return AbstractLineageGraphBuilder.isFilteredPage(request)
         ? LineageDomainFilter.pruneFilteredPage(
-            result,
+            own,
             subjectContext,
             request.getFqn(),
             Boolean.TRUE.equals(request.getGraphPage()),
             () -> walkedNodes(request, subjectContext))
-        : LineageDomainFilter.prune(result, subjectContext, request.getFqn());
+        : LineageDomainFilter.prune(own, subjectContext, request.getFqn());
+  }
+
+  /**
+   * The domain filter removes nodes from the result it is given, and the lineage cache returns the
+   * same object to every caller, so a caller the filter applies to prunes its own copy, never the
+   * cached graph.
+   */
+  private static SearchLineageResult ownCopy(
+      SearchLineageResult result, SubjectContext subjectContext) {
+    boolean prunes = result != null && LineageDomainFilter.shouldApply(subjectContext);
+    return prunes ? JsonUtils.deepCopy(result, SearchLineageResult.class) : result;
   }
 
   private Set<String> walkedNodes(SearchLineageRequest page, SubjectContext subjectContext) {
