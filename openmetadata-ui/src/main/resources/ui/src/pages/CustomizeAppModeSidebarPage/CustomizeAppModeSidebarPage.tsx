@@ -302,8 +302,9 @@ const CustomizeAppModeSidebarPage = () => {
     setTreeData((prev) => moveSidebarNodeToRoot(prev, String(sourceKey)));
   }, []);
 
-  // Sub-nav rows only toggle visibility: they keep their module's order, so
-  // they get no drag handle and no rows of their own.
+  // Sub-nav rows only toggle visibility and keep their module's order, so they
+  // get no drag handle. React Aria still lets a mouse drag any row of a
+  // drag-enabled Tree; `moveSidebarNode` ignores a sub-nav row's drop.
   const renderTreeItem = (node: SidebarTreeNode, isSubNavRow = false) => {
     const Icon = node.navIcon;
     const subRows = isSubNavRow ? [] : subNavRows.get(node.key) ?? [];
