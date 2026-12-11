@@ -25,12 +25,14 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.AIRegistryAssetTestFactory;
+import org.openmetadata.it.util.GovernanceWorkflowActions;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossary;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.tasks.ResolveTask;
@@ -49,6 +51,7 @@ import org.openmetadata.schema.governance.workflows.elements.triggers.Config;
 import org.openmetadata.schema.governance.workflows.elements.triggers.Event;
 import org.openmetadata.schema.governance.workflows.elements.triggers.EventBasedEntityTriggerDefinition;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -198,6 +201,36 @@ class AIRegistryApprovalIT {
         reviewComments(registration).getFirst().getId(),
         reviewComments(updated).getFirst().getId());
     assertTrue(reviewComments(discovery).isEmpty());
+  }
+
+  @Test
+  void approvingASameNamedDataProductKeepsThePromptReviewOpen(TestNamespace ns) {
+    final String name = ns.shortPrefix("approval");
+    final Task review = submitForReview(Entity.PROMPT_TEMPLATE, "promptTemplates", name, ns);
+    final var admin = SdkClients.adminClient();
+    final var product =
+        ns.trackRoot(
+            Entity.DATA_PRODUCT,
+            admin
+                .dataProducts()
+                .create(
+                    new CreateDataProduct()
+                        .withName(name)
+                        .withDescription("Data product awaiting approval")
+                        .withDomains(
+                            List.of(SharedEntities.get().DOMAIN.getFullyQualifiedName()))));
+    assertEquals(review.getAbout().getFullyQualifiedName(), product.getFullyQualifiedName());
+    GovernanceWorkflowActions.moveToStage(
+        Entity.DATA_PRODUCT, product.getId(), EntityStatus.IN_REVIEW);
+
+    final var inReview = admin.dataProducts().get(product.getId().toString());
+    final var approved =
+        admin
+            .dataProducts()
+            .update(product.getId(), inReview.withEntityStatus(EntityStatus.APPROVED));
+
+    assertEquals(EntityStatus.APPROVED, approved.getEntityStatus());
+    assertEquals(TaskEntityStatus.Open, admin.tasks().get(review.getId().toString()).getStatus());
   }
 
   @Test

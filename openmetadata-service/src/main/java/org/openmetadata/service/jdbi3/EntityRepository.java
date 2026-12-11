@@ -1813,7 +1813,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   private void closeApprovalTask(T entity, String comment) {
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-    taskRepository.closeUnmanagedStatusApproval(
+    taskRepository.closeApprovalTasksForEntity(
         entity.getEntityReference(), entity.getUpdatedBy(), comment);
   }
 

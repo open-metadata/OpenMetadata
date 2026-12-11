@@ -39,6 +39,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.TopicTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.GovernanceWorkflowActions;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.SharedResourceLocks;
@@ -93,6 +94,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
+import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -1114,6 +1116,25 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     // Fetch with reviewers field
     GlossaryTerm fetched = client.glossaryTerms().get(term.getId().toString(), "reviewers");
     assertNotNull(fetched.getReviewers());
+  }
+
+  @Test
+  void approvingATermClosesItsWorkflowApprovalTask(TestNamespace ns) {
+    GlossaryTerm term =
+        createEntity(
+            createRequest(ns.prefix("reviewed_term"), ns)
+                .withReviewers(List.of(testUser1().getEntityReference())));
+    Task review = ChangeRequestITSupport.awaitOpenApprovalTask(term.getFullyQualifiedName());
+    assertNotNull(review.getWorkflowInstanceId());
+    assertEquals(EntityStatus.IN_REVIEW, getEntity(term.getId().toString()).getEntityStatus());
+
+    // The deployed glossary workflow owns the stage. Write it outside the task resolution.
+    GovernanceWorkflowActions.moveToStage(
+        Entity.GLOSSARY_TERM, term.getId(), EntityStatus.APPROVED);
+
+    Task closed = SdkClients.adminClient().tasks().get(review.getId().toString());
+    assertEquals(TaskEntityStatus.Cancelled, closed.getStatus());
+    assertEquals("Approved the glossary term", closed.getResolution().getComment());
   }
 
   @Test
