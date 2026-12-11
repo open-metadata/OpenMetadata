@@ -1,7 +1,7 @@
 # dbt meta.openmetadata.certification sets the table's certification and never clears it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-09 (initial)
+- **Revisions:** v1 2026-12-09 (initial); v2 2026-12-11 (filter by declared classification)
 - **Deciders:** Ingestion maintainers
 - **Guard:** `ingestion/tests/unit/test_dbt_certification.py`;
   `ingestion/tests/integration/ometa/test_ometa_dbt_certification.py`
@@ -34,13 +34,14 @@ several same-named tables.
   The connector sends placeholder dates only because the schema requires them.
 - **No removal:** removing the key from dbt, or the model, never clears a stored certification.
   A certification set in the UI is replaced only when dbt declares a different one.
-- **Ordinary tags:** when a model declares a certification, applied or not, every classification
-  tag of the configured certification classification is dropped from the tags the data model write
-  sends. The declared value is then the only badge, a repeated one does not reset its expiry, and a
-  declaration that was skipped does not let an ordinary tag become the badge. Glossary terms and
-  tags of other classifications pass through unchanged. The connector reads the configured
-  classification once per run and assumes `Certification` when it cannot. Without a declared
-  certification, every tag is sent as before.
+- **Ordinary tags:** when a model declares a well-formed fully qualified certification, applied
+  or not, every ordinary classification tag in that declaration's group is dropped before the
+  data model write. For example, `Quality.Gold` filters `Quality.Silver`, and an unknown
+  `Certification.Unknown` still filters `Certification.Bronze`. Glossary terms and tags of other
+  classifications pass through unchanged. A bare or malformed declaration supplies no group and
+  leaves ordinary tags eligible. Without a declaration, every tag is sent as before. The connector
+  does not read system settings or infer a default classification; the server still validates the
+  certification PATCH against its configured classification.
 - **Ambiguity:** the certification is applied only when the dbt reference names exactly one table.
   A reference with its database and schema that resolved in the configured service is unique by
   its FQN. Otherwise, when the reference lacks its database or schema or resolved in another
@@ -55,7 +56,10 @@ dbt becomes a source of truth for a certification only while it declares one: dr
 hands the badge back to the UI instead of revoking it, so revoking takes a UI or API action. A
 connector that needs a hard sync (clear on removal) needs a new option, not a change to this
 default. A deployment with a custom certification classification uses this key as is, since the
-connector reads the setting and the server validates the tag. A certification tag that reaches the
+declaration supplies the group and the server validates the tag. Filtering follows the declared
+group even when it is the wrong group for the server; tags of the configured group are protected
+only when the declaration names that group. Bare names are unsupported. This avoids an admin-only
+system settings read for ingestion users. A certification tag that reaches the
 data model write by another path is still applied by the server as it stands; guarding that write
 is a server change. Revisit the ambiguity rule if `_search_table` stops using `FIRST_MATCH` and
 reports ambiguity for all dbt metadata.
