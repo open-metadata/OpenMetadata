@@ -1,7 +1,7 @@
 package org.openmetadata.service.resources.ai;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
-import static org.openmetadata.service.util.EntityUtil.getEntityReferenceByName;
+import static org.openmetadata.service.util.EntityUtil.getEntityReference;
 
 import org.openmetadata.schema.api.ai.CreateAIApplication;
 import org.openmetadata.schema.entity.ai.AIApplication;
@@ -16,10 +16,7 @@ public class AIApplicationMapper implements EntityMapper<AIApplication, CreateAI
         .withApplicationType(create.getApplicationType())
         .withDevelopmentStage(create.getDevelopmentStage())
         .withModelConfigurations(listOrEmpty(create.getModelConfigurations()))
-        .withPrimaryModel(
-            create.getPrimaryModel() != null
-                ? getEntityReferenceByName(Entity.LLM_MODEL, create.getPrimaryModel())
-                : null)
+        .withPrimaryModel(getEntityReference(Entity.LLM_MODEL, create.getPrimaryModel()))
         .withMcpServers(create.getMcpServers())
         .withPromptTemplates(create.getPromptTemplates())
         .withTools(create.getTools())

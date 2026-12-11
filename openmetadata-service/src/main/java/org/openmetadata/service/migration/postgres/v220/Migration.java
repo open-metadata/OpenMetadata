@@ -20,6 +20,7 @@ import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v220.AIApplicationUsesBackfill;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
+import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
@@ -49,6 +50,11 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         OntologyShapePolicyRules.STEP_NAME,
         () -> OntologyShapePolicyRules.addShapeResource(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        LLMModelTypeBackfill.STEP_NAME,
+        () -> LLMModelTypeBackfill.migrate(handle, POSTGRES));
     runOnce(
         migrationDAO,
         getVersion(),
