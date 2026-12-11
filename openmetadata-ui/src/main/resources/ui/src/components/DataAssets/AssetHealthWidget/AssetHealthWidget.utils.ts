@@ -269,12 +269,20 @@ export const getContractHealthRow = (
   const status = contract?.latestResult?.status;
   let row: AssetHealthRow;
 
-  if (isNil(status)) {
+  if (isNil(contract)) {
     row = buildSetupRow(
       AssetHealthCategory.Contract,
       AssetHealthCTAType.CreateContract,
       'label.create',
       'message.no-contract'
+    );
+  } else if (isNil(status)) {
+    // An inherited or new contract exists but has not been executed yet.
+    row = buildStatusRow(
+      AssetHealthCategory.Contract,
+      AssetHealthTone.Neutral,
+      'label.not-run-yet',
+      ''
     );
   } else {
     const presentation =
