@@ -24,6 +24,7 @@ import {
 import type { QueryBuilderRuleRowProps } from './QueryBuilderCanvas.types';
 import {
   configUtils,
+  getFieldCellLabelKey,
   operatorTakesNoValue,
   resolveSelectedField,
   toFieldNodes,
@@ -71,6 +72,7 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
             index === 0 ? undefined : `${QUERY_BUILDER_FIELD_TEST_ID}-${index}`,
           items: toFieldNodes(cell.fields ?? config.fields, cell.prefix),
           key: cell.path.join('.'),
+          labelKey: getFieldCellLabelKey(cell.prefix, cell.fields),
           path: cell.path,
           selectedKey: cell.field,
         })),
@@ -174,13 +176,13 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
                 'tw:min-w-[140px]': isLoneField,
               })}
               key={control.key}
-              label={t('label.field')}>
+              label={t(control.labelKey)}>
               {config.settings.renderField?.({
                 ...(control.dataTestId
                   ? { dataTestId: control.dataTestId }
                   : {}),
                 items: control.items,
-                placeholder: t('label.field'),
+                placeholder: t(control.labelKey),
                 readonly,
                 selectedKey: control.selectedKey ?? undefined,
                 setField: (key: string) =>

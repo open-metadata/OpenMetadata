@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Utils as QbUtils } from '@react-awesome-query-builder/ui';
+import { EntityReferenceFields } from '../../../../enums/AdvancedSearch.enum';
 import {
   QUERY_BUILDER_SURFACE,
   type QueryBuilderSurface,
@@ -77,6 +78,32 @@ export const toFieldNodes = (
       return [{ key, label, path }];
     }
   );
+
+/**
+ * The i18n key naming a row's field control: Criteria › Asset Type › Property. Custom properties are
+ * the only fields that drill past the first level (Custom Properties › asset type › property).
+ */
+export const getFieldCellLabelKey = (
+  prefix: string,
+  fields?: Record<string, unknown>
+): string => {
+  const isUnderExtension =
+    prefix.split('.')[0] === EntityReferenceFields.EXTENSION;
+  const options = Object.values(fields ?? {}) as
+    | Array<{ subfields?: unknown; mode?: string }>
+    | undefined;
+  // Asset-type groups wrap a type's properties; a `mode` group is a single multi-row property such as a table.
+  const isAssetTypeLevel =
+    prefix === EntityReferenceFields.EXTENSION &&
+    Boolean(options?.length) &&
+    options?.every((option) => option?.subfields && !option.mode);
+
+  if (!isUnderExtension) {
+    return 'label.criteria';
+  }
+
+  return isAssetTypeLevel ? 'label.asset-type' : 'label.property';
+};
 
 // The `!struct` a dotted field sits under, with the subfields below it.
 export const getStructLevel = (

@@ -18,6 +18,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { EntityType } from '../../../enums/entity.enum';
 import { SearchIndex } from '../../../enums/search.enum';
@@ -995,6 +996,35 @@ describe('QueryBuilder – a count left over from a cleared filter', () => {
       });
 
       expect(screen.getByDisplayValue('Custom Properties')).toBeInTheDocument();
+    });
+
+    it('names each custom property level: Criteria, Asset Type, Property', () => {
+      renderBuilder({
+        entityType: EntityType.ALL,
+        fields,
+        value: tableStringFilter,
+      });
+
+      const grid = screen.getByTestId('query-builder-rule-grid');
+
+      expect(within(grid).getByText('label.criteria')).toBeInTheDocument();
+      expect(within(grid).getByText('label.asset-type')).toBeInTheDocument();
+      expect(within(grid).getByText('label.property')).toBeInTheDocument();
+    });
+
+    it('drops the Criteria label with the hidden root level', () => {
+      renderBuilder({
+        entityType: EntityType.ALL,
+        fields,
+        rootField: 'extension',
+        value: tableStringFilter,
+      });
+
+      const grid = screen.getByTestId('query-builder-rule-grid');
+
+      expect(within(grid).queryByText('label.criteria')).toBeNull();
+      expect(within(grid).getByText('label.asset-type')).toBeInTheDocument();
+      expect(within(grid).getByText('label.property')).toBeInTheDocument();
     });
   });
 
