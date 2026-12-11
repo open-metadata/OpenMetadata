@@ -17,6 +17,8 @@ Remove the scheduled app and its marketplace entry from the 2.1.2 seeds. The nat
 migration removes the persisted Quartz jobs and app entries before startup in OpenMetadata
 and Collate.
 Retire `POST /v1/rdf/rules/materialize` and its SDK and UI clients in the same release.
+Deleting a custom rule clears its inference graph before soft-deleting the rule. The delete
+endpoint returns HTTP `409` while another operation holds the inference lock, so clients can retry.
 
 ## Consequences
 

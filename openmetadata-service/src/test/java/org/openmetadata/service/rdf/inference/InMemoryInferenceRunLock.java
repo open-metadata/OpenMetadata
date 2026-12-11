@@ -17,12 +17,16 @@ package org.openmetadata.service.rdf.inference;
 final class InMemoryInferenceRunLock implements InferenceRunLock {
   private String holder;
   private boolean keptAlive;
+  private Runnable afterNextAcquisition = () -> {};
 
   @Override
   public boolean tryAcquire(final String runId) {
     final boolean acquired = holder == null;
     if (acquired) {
       holder = runId;
+      final Runnable action = afterNextAcquisition;
+      afterNextAcquisition = () -> {};
+      action.run();
     }
     return acquired;
   }
@@ -51,6 +55,10 @@ final class InMemoryInferenceRunLock implements InferenceRunLock {
 
   void holdForAnotherRun() {
     holder = "another-run";
+  }
+
+  void afterNextAcquisition(final Runnable action) {
+    afterNextAcquisition = action;
   }
 
   boolean isHeld() {

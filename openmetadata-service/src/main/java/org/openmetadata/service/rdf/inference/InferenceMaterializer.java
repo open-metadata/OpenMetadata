@@ -112,8 +112,9 @@ public final class InferenceMaterializer {
   public void deleteRule(final InferenceRuleStatus status) {
     requireAvailable();
     try (Lease lease = acquireLease()) {
-      clearRuleGraph(graphUri(status), lease);
+      // Fuseki can clear the graph before the update response reaches this server.
       rules.markAllDirty();
+      clearRuleGraph(graphUri(status), lease);
       rules.delete(status.getRule().getName());
     }
   }
@@ -231,6 +232,7 @@ public final class InferenceMaterializer {
 
   private void clearRuleGraph(final String graphUri, final Lease lease) {
     try {
+      lease.renew();
       store.update(InferenceMaterializationQueryBuilder.clear(List.of(graphUri)));
       lease.renew();
     } catch (LeaseLostException exception) {

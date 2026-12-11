@@ -23,9 +23,11 @@ import jakarta.ws.rs.NotFoundException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
+import org.openmetadata.schema.api.configuration.rdf.InferenceRuleStatus;
 import org.openmetadata.service.rdf.storage.RdfWriteOutcomeUnknownException;
 
 class InferenceRuleServiceTest {
@@ -103,14 +105,31 @@ class InferenceRuleServiceTest {
   }
 
   @Test
+  void losingTheLeaseBeforeClearingLeavesTheGraphIntact() {
+    runLock.afterNextAcquisition(runLock::holdForAnotherRun);
+
+    assertThrows(InferenceRunInProgressException.class, () -> service.delete(COPY_A_TO_B));
+
+    assertEquals(COPY_A_TO_B, service.get(COPY_A_TO_B).getRule().getName());
+    assertEquals(1, store.tripleCount(graph(COPY_A_TO_B)));
+  }
+
+  @Test
   void unknownGraphClearOutcomeKeepsTheLeaseUntilExpiry() {
-    store.timeOutUpdatesContaining("CLEAR SILENT GRAPH");
+    store.afterNextUpdate(
+        () -> {
+          throw new RdfWriteOutcomeUnknownException(
+              "clear rule graph", new TimeoutException("Timed out after the graph clear"));
+        });
 
     final RuntimeException failure =
         assertThrows(RuntimeException.class, () -> service.delete(COPY_A_TO_B));
 
+    final InferenceRuleStatus activeRule = service.get(COPY_A_TO_B);
     assertTrue(RdfWriteOutcomeUnknownException.isPresent(failure));
-    assertEquals(COPY_A_TO_B, service.get(COPY_A_TO_B).getRule().getName());
+    assertEquals(COPY_A_TO_B, activeRule.getRule().getName());
+    assertEquals(0, store.tripleCount(graph(COPY_A_TO_B)));
+    assertTrue(activeRule.getDirty());
     assertTrue(runLock.isHeld());
     assertFalse(runLock.isKeptAlive());
     assertThrows(InferenceRunInProgressException.class, () -> service.delete(COPY_A_TO_B));
