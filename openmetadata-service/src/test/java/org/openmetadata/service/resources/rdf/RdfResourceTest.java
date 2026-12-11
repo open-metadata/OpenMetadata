@@ -212,7 +212,7 @@ class RdfResourceTest {
     assertEquals(Entity.RDF, resource.getValue().getResource());
     assertEquals(
         List.of(MetadataOperation.EXECUTE_SPARQL_QUERY), operation.getValue().getOperations(null));
-    verify(repository, never()).executeAssertedSparqlQuery(any(), any());
+    verify(repository, never()).executeAssertedSparqlQuery(any(), any(), any(AccessScope.class));
   }
 
   @Test

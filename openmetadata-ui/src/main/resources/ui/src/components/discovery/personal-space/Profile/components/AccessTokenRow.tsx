@@ -66,11 +66,13 @@ const AccessTokenLoadingSkeleton = () => (
     className="ai-profile-page__edit-card tw:w-full"
     data-testid="access-token-row"
     variant="muted">
-    <Card.Content className="tw:flex tw:flex-col tw:gap-3">
-      <Skeleton height={16} variant="text" width="60%" />
-      <Skeleton height={44} variant="rounded" width="100%" />
-      <Box justify="end">
-        <Skeleton height={36} variant="rounded" width={120} />
+    <Card.Content>
+      <Box direction="col" gap={3}>
+        <Skeleton height={16} variant="text" width="60%" />
+        <Skeleton height={44} variant="rounded" width="100%" />
+        <Box justify="end">
+          <Skeleton height={36} variant="rounded" width={120} />
+        </Box>
       </Box>
     </Card.Content>
   </Card>

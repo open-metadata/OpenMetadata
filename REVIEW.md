@@ -126,6 +126,11 @@ self-review. They answer "is the change worth it?", which the per-finding list d
 
 ### Authorization, masking and trust
 
+- **Every RDF read states whose access applies.** Pass the effective caller's `AccessScope`
+  through to storage, and carry the caller's impersonation context across worker handoffs. Use a
+  named system scope for approved internal reads. If any scoped read is refused, refuse the entire
+  operation.
+
 - **Every path applies the canonical check.** Any path that creates, links, reveals, counts or
   returns an entity calls the same authorization and masking predicate as the canonical REST
   endpoint, and does not re-derive it. That covers:
@@ -599,8 +604,16 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
 
 ### A green check must have run the change
 
+<!-- The ITs are out of the merge queue for now. To turn them back on, uncomment this paragraph
+and delete the next one.
 PR CI runs Java unit tests, Jest and the browser tests it selects by impact. The ITs and Playwright
 run in the merge queue, so run them with
+`make java_affected_run` and `make playwright_affected_run`. Also check:
+-->
+PR CI runs Java unit tests, Jest and the browser tests it selects by impact. Playwright runs in the
+merge queue; the ITs run nightly and not in the merge queue for now
+(ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit), so
+nothing before merge runs them unless the author does. Run them with
 `make java_affected_run` and `make playwright_affected_run`. Also check:
 
 - that `skip-pr-checks` did not skip the job, nor a fork or Dependabot origin (those PRs skip the jobs that

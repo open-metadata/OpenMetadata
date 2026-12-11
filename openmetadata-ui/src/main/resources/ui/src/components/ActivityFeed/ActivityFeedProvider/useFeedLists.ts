@@ -18,15 +18,21 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { orderBy } from 'lodash';
+import { inRange, orderBy, takeRightWhile, uniqBy } from 'lodash';
 import { PagingResponse } from 'Models';
 import { useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DEFAULT_DOMAIN_VALUE } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
 import { FeedFilter } from '../../../enums/mydata.enum';
+import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import { Conversation } from '../../../generated/entity/feed/conversation';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useDomainStore } from '../../../hooks/useDomainStore';
+import {
+  getEntityActivityByFqn,
+  getUserActivity,
+} from '../../../rest/activityAPI';
 import {
   listConversations,
   ListConversationsParams,
@@ -48,9 +54,13 @@ import {
 
 export const FEED_TASKS_QUERY_KEY = 'feedTasks';
 export const FEED_CONVERSATIONS_QUERY_KEY = 'feedConversations';
+export const FEED_ACTIVITY_QUERY_KEY = 'feedActivity';
+export const ACTIVITY_PAGE_SIZE = 50;
+export const MAX_EMPTY_PAGES_READ_ON = 3;
 
-const TASK_LIST_FIELDS = 'assignees,createdBy,about,comments,payload';
+export const TASK_LIST_FIELDS = 'assignees,createdBy,about,comments,payload';
 
+type FeedListItem = { id?: string };
 type FeedListPage<T> = PagingResponse<T[]>;
 type FeedListData<T> = InfiniteData<FeedListPage<T>, string | undefined>;
 
@@ -161,7 +171,7 @@ interface FeedListOptions<T> {
   errorMessage: string;
 }
 
-const useFeedList = <T>({
+const useFeedList = <T extends FeedListItem>({
   queryKey,
   fetchPage,
   enabled,
@@ -194,9 +204,28 @@ const useFeedList = <T>({
   });
 
   const items = useMemo(
-    () => data?.pages.flatMap((page) => page.data) ?? [],
+    // A page read by time can repeat the previous page's last items.
+    () => uniqBy(data?.pages.flatMap((page) => page.data) ?? [], 'id'),
     [data]
   );
+  const emptyPagesAtEnd = takeRightWhile(
+    data?.pages,
+    (page) => page.data.length === 0
+  ).length;
+  const endsInFewEmptyPages = inRange(
+    emptyPagesAtEnd,
+    1,
+    MAX_EMPTY_PAGES_READ_ON + 1
+  );
+  const isReadingOn =
+    enabled && Boolean(hasNextPage) && !error && endsInFewEmptyPages;
+  const isFetchingMore = isFetchingNextPage || isReadingOn;
+
+  useEffect(() => {
+    if (isReadingOn && !isFetchingNextPage) {
+      void fetchNextPage();
+    }
+  }, [isReadingOn, isFetchingNextPage, emptyPagesAtEnd, fetchNextPage]);
 
   const loadMore = useCallback(() => {
     void fetchNextPage();
@@ -224,8 +253,8 @@ const useFeedList = <T>({
   return {
     items,
     isLoading,
-    isFetchingMore: isFetchingNextPage,
-    isBusy: isLoading || isFetchingNextPage,
+    isFetchingMore,
+    isBusy: isLoading || isFetchingMore,
     error: (error as AxiosError | null) ?? undefined,
     hasMore: Boolean(hasNextPage),
     loadMore,
@@ -303,6 +332,8 @@ interface FeedConversationScope {
   // The user whose profile is open, on a user page.
   profileUserId?: string;
   currentUserId?: string;
+  // The window's start: conversations updated since then.
+  startTs?: number;
 }
 
 /** The conversations request an entity or user feed sends. */
@@ -312,6 +343,7 @@ export const getFeedConversationParams = ({
   fqn,
   profileUserId,
   currentUserId,
+  startTs,
 }: FeedConversationScope): ListConversationsParams => {
   const userId = getConversationsUserId(
     entityType,
@@ -325,6 +357,7 @@ export const getFeedConversationParams = ({
     includeFields: true,
     filterType: getConversationsFilterType(filterType, userId),
     userId,
+    startTs,
   };
 };
 
@@ -354,6 +387,67 @@ export const useFeedConversations = (
   });
 };
 
+export interface FeedActivityScope {
+  entityType?: EntityType;
+  fqn?: string;
+  // The user whose activity a user page lists.
+  userId?: string;
+  // The window's start; it runs to now.
+  startTs: number;
+  enabled?: boolean;
+}
+
+/**
+ * An entity's or a user's activity events in the window, newest first, a page
+ * at a time. A user's activity follows the picked domain; an asset's own
+ * activity is not narrowed by it, like its tasks.
+ */
+export const useFeedActivity = ({
+  entityType,
+  fqn,
+  userId,
+  startTs,
+  enabled = true,
+}: FeedActivityScope): FeedList<ActivityEvent> => {
+  const { t } = useTranslation();
+  const activeDomain = useDomainStore((state) => state.activeDomain);
+  const isUser = entityType === EntityType.USER;
+  const domain =
+    isUser && activeDomain !== DEFAULT_DOMAIN_VALUE ? activeDomain : undefined;
+
+  const queryKey = useMemo(
+    () => [
+      FEED_ACTIVITY_QUERY_KEY,
+      { entityType, fqn, userId, startTs, domain },
+    ],
+    [entityType, fqn, userId, startTs, domain]
+  );
+
+  const fetchPage = useCallback(
+    (after?: string) => {
+      const params = {
+        startTs,
+        limit: ACTIVITY_PAGE_SIZE,
+        endTs: after === undefined ? undefined : Number(after),
+      };
+
+      return isUser
+        ? getUserActivity(userId ?? '', { ...params, domain })
+        : getEntityActivityByFqn(entityType ?? '', fqn ?? '', params);
+    },
+    [isUser, userId, domain, entityType, fqn, startTs]
+  );
+
+  return useFeedList<ActivityEvent>({
+    queryKey,
+    fetchPage,
+    enabled: enabled && Boolean(isUser ? userId : entityType && fqn),
+    errorMessage: t('server.entity-fetch-error', {
+      entity: t('label.activity'),
+    }),
+  });
+};
+
 const updateCachedItems = <T>(
   queryClient: QueryClient,
   key: string,
@@ -376,6 +470,12 @@ export const updateCachedTasks = (
   queryClient: QueryClient,
   update: (tasks: Task[]) => Task[]
 ) => updateCachedItems(queryClient, FEED_TASKS_QUERY_KEY, update);
+
+/** Applies a change to every cached feed activity list. */
+export const updateCachedActivity = (
+  queryClient: QueryClient,
+  update: (events: ActivityEvent[]) => ActivityEvent[]
+) => updateCachedItems(queryClient, FEED_ACTIVITY_QUERY_KEY, update);
 
 /** Applies a change to every cached feed conversation list. */
 export const updateCachedConversations = (

@@ -1375,7 +1375,7 @@ def test_targeted_selection_combines_changed_specs_impacts_and_unmapped_canaries
             [
                 "openmetadata-ui/src/main/resources/ui/playwright/e2e/Pages/Entity.spec.ts",
                 "openmetadata-ui/src/main/resources/ui/src/components/Lineage/Lineage.tsx",
-                "docs/unmapped.md",
+                "images/unmapped.png",
             ]
         )
     )
@@ -1405,7 +1405,7 @@ def test_targeted_selection_combines_changed_specs_impacts_and_unmapped_canaries
         spec.startswith("playwright/e2e/Pages/Lineage/") for spec in selected_specs
     )
     assert "playwright/e2e/Pages/HealthCheck.spec.ts" in selected_specs
-    assert selection["unmappedFiles"] == ["docs/unmapped.md"]
+    assert selection["unmappedFiles"] == ["images/unmapped.png"]
     assert selection["directChangedSpecs"] == ["playwright/e2e/Pages/Entity.spec.ts"]
 
 
@@ -3460,10 +3460,9 @@ def test_unmapped_code_change_escalates_a_pr_to_the_full_plan(tmp_path, monkeypa
 
 def test_unmapped_docs_change_stays_on_the_targeted_plan(tmp_path, monkeypatch):
     """
-    Docs, changelogs, screenshots — none of these can break a spec, so an
-    unmapped docs edit must not drag in the whole suite. Only code paths
-    escalate; docs stay on smoke + canary the way the map already handled
-    them.
+    Docs, changelogs, screenshots — none of these can break a spec, so a
+    docs edit must not drag in the whole suite. Docs are in the map's
+    `ignored` list, so they skip every rung and the plan is smoke.
     """
     selector = load_script("select_playwright_tests")
     changed = tmp_path / "changed.txt"
@@ -3490,10 +3489,9 @@ def test_unmapped_docs_change_stays_on_the_targeted_plan(tmp_path, monkeypatch):
 
     selection = json.loads(output.read_text())
     assert selection["mode"] == "targeted"
-    # Same behaviour as before this change: docs are unmapped, so the canary
-    # slice is added on top of smoke. Selectors is therefore non-empty and
-    # nothing about the plan format has changed for this case.
-    assert selection["selectors"], "docs-only unmapped change should still add canary"
+    assert selection["selectors"], "a docs-only change still runs smoke"
+    assert selection["ignoredFiles"] == ["docs/rfc/2026-09-unmapped.md"]
+    assert selection["unmappedFiles"] == []
 
 
 def test_unmapped_code_escalation_records_all_unmapped_code_files_together(
@@ -3720,7 +3718,7 @@ def _specs(selection):
         (
             "ingestion/src/metadata/profiler/api/models.py",
             "data-quality-observability",
-            "playwright/e2e/Features/DataQuality/Profiler.spec.ts",
+            "playwright/e2e/Features/DataQuality/RunTestCase.spec.ts",
         ),
         (
             "openmetadata-ui/src/main/resources/ui/src/components/Lineage/Lineage.component.tsx",
@@ -3766,11 +3764,157 @@ def test_merge_group_runs_the_plan_when_enforced_and_the_full_suite_in_shadow(tm
     assert shadow_plan["delegatedSpecs"], "recorded for the escape check"
 
 
-@pytest.mark.parametrize("event", ["schedule", "push"])
-def test_schedule_and_push_stay_full_in_either_mode(tmp_path, event):
+def test_schedule_stays_full_in_either_mode(tmp_path):
     for mode in ("shadow", "enforce"):
-        selection, plan = _select_real(tmp_path, "docs/x.md", event=event, mode=mode)
+        selection, plan = _select_real(tmp_path, "docs/x.md", event="schedule", mode=mode)
         assert selection["mode"] == plan["mode"] == "full"
+
+
+def _git(cwd, *args):
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.mark.parametrize("before", ["first", "0" * 40, "f" * 40, ""])
+@pytest.mark.parametrize("mode", ["shadow", "enforce"])
+def test_push_runs_the_full_suite_and_records_the_plan_for_the_pushed_range(
+    tmp_path, before, mode
+):
+    repo = tmp_path / "repo"
+    (repo / "ingestion").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "ci@example.com")
+    _git(repo, "config", "user.name", "ci")
+    (repo / "README").write_text("x\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "first")
+    first = _git(repo, "rev-parse", "HEAD")
+    (repo / "ingestion/source.py").write_text("x = 1\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "second")
+    impact_map = json.loads(IMPACT_MAP_PATH.read_text())
+    (repo / "impact-map.json").write_text(json.dumps(impact_map))
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPTS / "select_playwright_tests.py"),
+            "--event-name",
+            "push",
+            "--push-before",
+            first if before == "first" else before,
+            "--full-suite",
+            "true",
+            "--selection-mode",
+            mode,
+            "--impact-map",
+            "impact-map.json",
+            "--output",
+            "selection.json",
+            "--plan-output",
+            "plan.json",
+        ],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        env={key: value for key, value in os.environ.items() if key != "GITHUB_OUTPUT"},
+    )
+
+    selection = json.loads((repo / "selection.json").read_text())
+    plan = json.loads((repo / "plan.json").read_text())
+    assert selection["mode"] == "full" and selection["selectors"] == []
+    assert plan["changedFiles"] == ["ingestion/source.py"]
+    assert plan["mode"] == "targeted", plan["reason"]
+    assert plan["areas"] == {"services-ingestion-agents": ["ingestion/source.py"]}
+    assert plan["entityMatrix"] == "full"
+
+
+def test_test_mock_and_docs_files_never_escalate(tmp_path):
+    ignored = [
+        f"{JAVA_ROOT.replace('src/main', 'src/test')}NewThingTest.java",
+        "openmetadata-ui/src/main/resources/ui/src/utils/NewThing.test.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/test/browser/new/NewPage.browser.test.tsx",
+        "openmetadata-ui/src/main/resources/ui/src/test/browser/new/fixture.ts",
+        "openmetadata-ui/src/main/resources/ui/src/components/New/__mocks__/New.ts",
+        "openmetadata-service/README.md",
+        "openmetadata-docs/content/new.md",
+    ]
+    selection, _ = _select_real(tmp_path, *ignored)
+    assert selection["mode"] == "targeted", selection["reason"]
+    assert selection["ignoredFiles"] == ignored
+    assert selection["unmappedFiles"] == selection["unboundedCoreFiles"] == []
+    assert selection["areas"] == {}
+
+
+def test_an_ignored_file_beside_a_changed_spec_runs_only_the_spec(tmp_path):
+    spec = "openmetadata-ui/src/main/resources/ui/playwright/e2e/Pages/Glossary.spec.ts"
+    selection, _ = _select_real(
+        tmp_path, spec, "openmetadata-ui/src/main/resources/ui/src/utils/Glossary.test.ts"
+    )
+    assert _specs(selection) == {"playwright/e2e/Pages/Glossary.spec.ts"}
+
+
+def test_integration_tests_keep_their_mapping_instead_of_being_ignored(tmp_path):
+    changed = "openmetadata-integration-tests/src/test/java/org/openmetadata/it/FooIT.java"
+    selection, _ = _select_real(tmp_path, changed)
+    assert selection["ignoredFiles"] == []
+    assert selection["unmappedFiles"] == []
+
+
+def test_a_generated_service_type_selects_the_services_area_not_core(tmp_path):
+    changed = (
+        "openmetadata-ui/src/main/resources/ui/src/generated/entity/services/"
+        "databaseService.ts"
+    )
+    assert (REPO_ROOT / changed).is_file()
+    selection, _ = _select_real(tmp_path, changed)
+    assert selection["mode"] == "targeted", selection["reason"]
+    assert selection["areas"] == {"services-ingestion-agents": [changed]}
+    assert selection["unboundedCoreFiles"] == []
+
+
+def test_every_generated_type_area_names_a_real_area_and_directory():
+    impact_map = json.loads(IMPACT_MAP_PATH.read_text())
+    names = {area["name"] for area in impact_map["areas"]}
+    for prefix, area in impact_map["generatedTypeAreas"].items():
+        assert area in names, area
+        assert (REPO_ROOT / prefix).is_dir(), prefix
+
+
+def test_a_generated_type_no_prefix_matches_stays_core(tmp_path):
+    changed = "openmetadata-ui/src/main/resources/ui/src/generated/type/entityReference.ts"
+    assert (REPO_ROOT / changed).is_file()
+    selection, _ = _select_real(tmp_path, changed)
+    assert selection["mode"] == "full"
+    assert selection["unboundedCoreFiles"] == [changed]
+
+
+def test_an_ingestion_only_diff_plans_smoke_and_the_services_area(tmp_path):
+    impact_map = json.loads(IMPACT_MAP_PATH.read_text())
+    changed = [
+        "ingestion/src/metadata/utils/life_cycle_utils.py",
+        "ingestion/src/metadata/ingestion/source/database/snowflake/metadata.py",
+        "ingestion/tests/unit/test_life_cycle.py",
+        "ingestion/setup.py",
+    ]
+    selection, _ = _select_real(tmp_path, *changed)
+    assert selection["mode"] == "targeted", selection["reason"]
+    assert set(selection["areas"]["services-ingestion-agents"]) >= set(changed[:2])
+    assert set(selection["smoke"]) == {area["smoke"] for area in impact_map["areas"]}
+    assert selection["unboundedCoreFiles"] == selection["unmappedCodeFiles"] == []
+    # The hand mapping for ingestion/** still adds its specs.
+    assert "playwright/e2e/Pages/HealthCheck.spec.ts" in _specs(selection)
+
+
+def test_ingestion_beside_server_code_is_not_ingestion_only(tmp_path):
+    selection, _ = _select_real(
+        tmp_path,
+        "ingestion/src/metadata/utils/life_cycle_utils.py",
+        f"{JAVA_ROOT}Entity.java",
+    )
+    assert selection["mode"] == "full"
+    assert "ingestion/src/metadata/utils/life_cycle_utils.py" in selection["unboundedCoreFiles"]
 
 
 def test_shared_infrastructure_runs_the_full_suite_and_keeps_the_targeted_set(tmp_path):

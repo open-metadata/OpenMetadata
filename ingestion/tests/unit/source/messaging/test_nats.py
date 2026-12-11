@@ -553,6 +553,7 @@ def nats_source():
         src.context = MagicMock()
         src.context.get.return_value.messaging_service = "test_service"
         src.source_config = MagicMock()
+        src.source_config.sampleDataCount = 10
         src.metadata = MagicMock()
         src.register_record = MagicMock()
         src.service_connection.schemaKvBucket = None
