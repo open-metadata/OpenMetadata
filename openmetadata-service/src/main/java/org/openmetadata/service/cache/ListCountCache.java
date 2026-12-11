@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.function.IntSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.jdbi3.ListFilter;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * Read-through cache for paginated entity listing counts (e.g. {@code paging.total} for
@@ -26,15 +27,8 @@ import org.openmetadata.service.jdbi3.ListFilter;
  * HSET, and {@link #invalidate(String)} is a single DEL on the hash key — every filter variant
  * is dropped atomically.
  *
- * <p>Consistency model: invalidation runs from
- * {@link org.openmetadata.service.jdbi3.EntityRepository EntityRepository} lifecycle hooks
- * (postCreate / postDelete / restoreEntity). The {@code @Transaction} annotation on those methods
- * is decorative — {@code EntityRepository} subclasses are instantiated with {@code new ...()} and
- * registered via {@code Entity.registerEntity(...)}, not obtained via {@code jdbi.onDemand} or
- * {@code jdbi.attach}, so the JDBI SqlObject proxy that would honor {@code @Transaction} is never
- * applied. Each underlying DAO call (which IS a SqlObject) auto-commits independently, and
- * invalidation runs after those commits. The window between a DAO commit and the Redis DEL is
- * sub-millisecond; any concurrent reader caching post-commit state sees the live count.
+ * <p>Lifecycle writes invalidate the count after the outer transaction commits so another
+ * reader cannot repopulate it from a row that is about to change.
  *
  * <p><b>TTL semantics — important caveats</b>: {@link CacheProvider#hset} applies {@code EXPIRE}
  * to the entire Redis hash, not per-field. So:
@@ -167,9 +161,13 @@ public final class ListCountCache {
    * invalidates only when it changes the entity's lifecycle stage, which moves it between
    * stage-filtered listings. Routine updates (description, tags, owners) deliberately do not —
    * they don't change the count, and over-invalidation would defeat the cache on heavy editing
-   * workloads. Note the commit-ordering trade-off documented at the class level.
+   * workloads.
    */
   public static void invalidate(String entityType) {
+    PostCommitActionQueue.runOrDefer(() -> invalidateCommittedCount(entityType));
+  }
+
+  private static void invalidateCommittedCount(String entityType) {
     if (EntityCacheBypass.isSkipped()) {
       return;
     }

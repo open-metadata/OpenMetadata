@@ -59,6 +59,7 @@ import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -495,9 +496,12 @@ public class ContainerRepository extends EntityRepository<Container> {
   }
 
   private static void invalidateContainerDerivedCaches(String fqn) {
-    if (fqn == null) {
-      return;
+    if (fqn != null) {
+      PostCommitActionQueue.runOrDefer(() -> invalidateCommittedContainerPages(fqn));
     }
+  }
+
+  private static void invalidateCommittedContainerPages(String fqn) {
     AncestorsCache ancestorsCache = CacheBundle.getAncestorsCache();
     if (ancestorsCache != null) {
       ancestorsCache.invalidate(CONTAINER, fqn);

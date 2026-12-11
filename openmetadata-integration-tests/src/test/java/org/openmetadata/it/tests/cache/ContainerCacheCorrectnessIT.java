@@ -19,9 +19,12 @@ import org.openmetadata.schema.entity.data.Container;
 import org.openmetadata.schema.entity.services.StorageService;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ContainerRepository;
 
 /**
  * End-to-end correctness tests for the Redis-backed container caches.
@@ -161,6 +164,36 @@ class ContainerCacheCorrectnessIT {
         after.getData().get(0).getDisplayName(),
         "the child's PATCH triggers parent's children-page invalidation — the cached row "
             + "must not serve a stale displayName");
+  }
+
+  @Test
+  void groupedRestoreRefreshesWarmListCountAndChildren(TestNamespace ns) throws Exception {
+    final StorageService service = StorageServiceTestFactory.createS3(ns);
+    final Container parent =
+        createChild(ns, "restore_parent", service.getFullyQualifiedName(), null);
+    final Container child =
+        createChild(ns, "restore_child", service.getFullyQualifiedName(), parent);
+    final var containers = SdkClients.adminClient().containers();
+    containers.delete(child.getId().toString());
+    final ListParams params = new ListParams();
+    params.addFilter("service", service.getFullyQualifiedName());
+    assertEquals(1, containers.list(params).getPaging().getTotal());
+    assertEquals(0, getChildren(parent.getFullyQualifiedName()).getPaging().getTotal());
+
+    final ContainerRepository repository =
+        (ContainerRepository) Entity.getEntityRepository(Entity.CONTAINER);
+    repository.executeInTransaction(
+        () -> {
+          repository.restoreEntity("admin", child.getId());
+          assertEquals(1, containers.list(params).getPaging().getTotal());
+          assertEquals(
+              0, containers.listChildren(parent.getFullyQualifiedName()).getPaging().getTotal());
+          return null;
+        });
+
+    assertEquals(2, containers.list(params).getPaging().getTotal());
+    assertEquals(
+        child.getId(), getChildren(parent.getFullyQualifiedName()).getData().getFirst().getId());
   }
 
   // Container parent re-parenting via PATCH is not currently supported by ContainerUpdater

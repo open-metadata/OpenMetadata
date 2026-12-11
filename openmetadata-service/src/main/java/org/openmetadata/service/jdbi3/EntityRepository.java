@@ -11958,12 +11958,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           });
       if (entityStored) {
         try (var ignored = phase("entityUpdateCacheEvict")) {
-          if (AIAssetApprovalWorkflow.ASSET_TYPES.contains(entityType)) {
-            invalidateRequestCacheAfterStore();
-            PostCommitActionQueue.runOrDefer(this::invalidateCachesAfterStore);
-          } else {
-            invalidateCachesAfterStore();
-          }
+          invalidateRequestCacheAfterStore();
+          PostCommitActionQueue.runOrDefer(this::invalidateCachesAfterStore);
         }
       }
     }

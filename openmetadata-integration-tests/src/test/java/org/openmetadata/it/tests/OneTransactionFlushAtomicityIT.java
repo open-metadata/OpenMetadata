@@ -394,6 +394,10 @@ public class OneTransactionFlushAtomicityIT {
           Chart stored = repository.get(null, chart.getId(), fields, include, true);
           Chart edited = JsonUtils.deepCopy(stored, Chart.class).withDescription("nested edit");
           repository.update(null, stored, edited, "admin");
+          assertEquals(
+              chart.getDescription(),
+              SdkClients.adminClient().charts().get(chart.getId().toString()).getDescription(),
+              "A separate request still sees the committed chart");
 
           assertEquals(
               "nested edit",
