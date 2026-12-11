@@ -452,38 +452,6 @@ export const updateOwner = async ({
   ).toBeVisible();
 };
 
-export const removeOwnersFromList = async ({
-  page,
-  endpoint,
-  ownerNames,
-  dataTestId,
-}: {
-  page: Page;
-  endpoint: EntityTypeEndpoint;
-  ownerNames: string[];
-  dataTestId?: string;
-}) => {
-  await page.getByTestId('edit-owner').click();
-  await waitForAllLoadersToDisappear(page);
-
-  for (const ownerName of ownerNames) {
-    const ownerItem = page
-      .locator('[data-testid="owner-option"]')
-      .filter({ hasText: ownerName });
-
-    await ownerItem.click();
-  }
-  const patchRequest = page.waitForResponse(`/api/v1/${endpoint}/*`);
-  await page.click('[data-testid="selectable-list-update-btn"]');
-  await patchRequest;
-
-  for (const ownerName of ownerNames) {
-    await expect(
-      page.getByTestId(dataTestId ?? 'owner-link').getByTestId(ownerName)
-    ).not.toBeVisible();
-  }
-};
-
 // Removes All Owners
 export const removeOwner = async ({
   page,
