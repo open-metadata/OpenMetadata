@@ -710,7 +710,6 @@ public class LineageResource {
         getSubjectContext(securityContext));
   }
 
-  // ADR:2026-12-07-column-impact-csv-matches-the-visible-traversal
   @GET
   @Path("/exportAsync")
   @Produces(MediaType.APPLICATION_JSON)
@@ -738,14 +737,6 @@ public class LineageResource {
                   "Elasticsearch query that will be combined with the query_string query generator from the `query` argument")
           @QueryParam("query_filter")
           String queryFilter,
-      @Parameter(
-              description =
-                  "Selects column-impact export in this direction, emitting only column mappings. Omit for the regular graph CSV.")
-          @QueryParam("direction")
-          LineageDirection direction,
-      @Parameter(description = "Column filter used by the impact analysis table")
-          @QueryParam("column_filter")
-          String columnFilter,
       @Parameter(description = "Filter documents by deleted param. By default deleted is false")
           @QueryParam("includeDeleted")
           boolean deleted,
@@ -769,14 +760,72 @@ public class LineageResource {
             .setFqn(fqn)
             .setEntityType(entityType)
             .setQueryFilter(queryFilter)
-            .setDirection(direction)
-            .setColumnFilter(columnFilter)
             .setDeleted(deleted)
             .setStartTime(startTime)
             .setEndTime(endTime)
             .setUpstreamDepth(upstreamDepth)
             .setDownstreamDepth(downstreamDepth);
     return acceptLineageExportJob(securityContext, args);
+  }
+
+  // ADR:2026-12-07-column-impact-csv-matches-the-visible-traversal
+  @GET
+  @Path("/exportColumnImpactAsync")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      operationId = "exportColumnImpact",
+      summary = "Export column mappings in one lineage direction",
+      responses = {
+        @ApiResponse(
+            responseCode = "202",
+            description = "Column Impact CSV export queued",
+            content =
+                @Content(
+                    mediaType = "application/json",
+                    schema = @Schema(implementation = CSVExportResponse.class)))
+      })
+  public Response exportColumnImpactAsync(
+      @Context SecurityContext securityContext,
+      @Parameter(required = true) @QueryParam("fqn") String fqn,
+      @Parameter(required = true) @QueryParam("type") String entityType,
+      @Parameter(required = true) @QueryParam("direction") LineageDirection direction,
+      @Parameter(description = "Depth in the selected direction", required = true)
+          @QueryParam("depth")
+          Integer depth,
+      @Parameter(description = "Filter for lineage entities") @QueryParam("query_filter")
+          String queryFilter,
+      @Parameter(description = "Filter for column mappings") @QueryParam("column_filter")
+          String columnFilter,
+      @Parameter(description = "Inclusive lower edge time bound in epoch milliseconds")
+          @QueryParam("startTime")
+          Long startTime,
+      @Parameter(description = "Inclusive upper edge time bound in epoch milliseconds")
+          @QueryParam("endTime")
+          Long endTime)
+      throws IOException {
+    validateTemporalBounds(startTime, endTime);
+    if (nullOrEmpty(fqn) || nullOrEmpty(entityType)) {
+      throw new IllegalArgumentException("fqn and type are required.");
+    }
+    if (direction == null || depth == null || depth < 1) {
+      throw new IllegalArgumentException("A direction and a positive depth are required.");
+    }
+    authorizeLineageRoot(securityContext, entityType, fqn);
+    var args =
+        new CsvAsyncJobArgs.ColumnImpactExportArgs()
+            .setFqn(fqn)
+            .setEntityType(entityType)
+            .setDirection(direction)
+            .setDepth(depth)
+            .setQueryFilter(queryFilter)
+            .setColumnFilter(columnFilter)
+            .setStartTime(startTime)
+            .setEndTime(endTime)
+            .setImpersonatedBy(ImpersonationContext.getImpersonatedBy());
+    CsvAsyncJob job =
+        CsvAsyncJobManager.getInstance()
+            .createColumnImpactExportJob(securityContext.getUserPrincipal().getName(), args);
+    return acceptedLineageExport(job);
   }
 
   /**
@@ -789,6 +838,10 @@ public class LineageResource {
     CsvAsyncJob job =
         CsvAsyncJobManager.getInstance()
             .createLineageExportJob(securityContext.getUserPrincipal().getName(), args);
+    return acceptedLineageExport(job);
+  }
+
+  private Response acceptedLineageExport(CsvAsyncJob job) {
     CSVExportResponse response =
         new CSVExportResponse(job.getJobId(), "Export initiated successfully.");
     return Response.accepted().entity(response).type(MediaType.APPLICATION_JSON).build();

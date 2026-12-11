@@ -20,6 +20,7 @@ import { LineageDirection } from '../generated/api/lineage/searchLineageRequest'
 import { PipelineViewMode } from '../generated/configuration/lineageSettings';
 import APIClient from './axiosClient';
 import {
+  exportColumnImpactAsync,
   exportLineageAsync,
   exportLineageByEntityCountAsync,
   getLineageByEntityCount,
@@ -72,32 +73,47 @@ describe('lineageAPI', () => {
     });
   });
 
-  it('sends direction and the column filter for column impact CSV', async () => {
-    await exportLineageAsync(
-      'service.db.schema.table',
-      EntityType.TABLE,
-      { upstreamDepth: 0, downstreamDepth: 2 },
-      undefined,
-      100,
-      200,
-      {
+  it('sends one depth and the column filter to the Column Impact endpoint', async () => {
+    await exportColumnImpactAsync({
+      fqn: 'service.db.schema.table',
+      entityType: EntityType.TABLE,
+      direction: LineageDirection.Downstream,
+      depth: 2,
+      startTime: 100,
+      endTime: 200,
+      columnFilter: 'columnName:email',
+    });
+
+    expect(mockGet).toHaveBeenCalledWith('/lineage/exportColumnImpactAsync', {
+      params: {
+        fqn: 'service.db.schema.table',
+        type: EntityType.TABLE,
         direction: LineageDirection.Downstream,
-        columnFilter: 'columnName:email',
-      }
-    );
+        depth: 2,
+        query_filter: undefined,
+        startTime: 100,
+        endTime: 200,
+        column_filter: 'columnName:email',
+      },
+    });
+  });
+
+  it('preserves the graph CSV route and paired depths', async () => {
+    await exportLineageAsync('service.db.schema.table', EntityType.TABLE, {
+      upstreamDepth: 1,
+      downstreamDepth: 2,
+    });
 
     expect(mockGet).toHaveBeenCalledWith('/lineage/exportAsync', {
       params: {
         fqn: 'service.db.schema.table',
         type: EntityType.TABLE,
-        direction: LineageDirection.Downstream,
-        upstreamDepth: 0,
+        upstreamDepth: 1,
         downstreamDepth: 2,
         query_filter: undefined,
         includeDeleted: false,
-        startTime: 100,
-        endTime: 200,
-        column_filter: 'columnName:email',
+        startTime: undefined,
+        endTime: undefined,
       },
     });
   });

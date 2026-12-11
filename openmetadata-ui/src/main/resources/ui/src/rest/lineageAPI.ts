@@ -45,8 +45,7 @@ export const exportLineageAsync = async (
   config?: LineageConfig,
   queryFilter?: string,
   startTime?: number,
-  endTime?: number,
-  columnOptions?: { direction: LineageDirection; columnFilter?: string }
+  endTime?: number
 ) => {
   const { upstreamDepth = 1, downstreamDepth = 1 } = config ?? {};
   const response = await APIClient.get<CSVExportResponse>(
@@ -61,10 +60,44 @@ export const exportLineageAsync = async (
         includeDeleted: false,
         startTime,
         endTime,
-        ...(columnOptions && {
-          direction: columnOptions.direction,
-          column_filter: columnOptions.columnFilter,
-        }),
+      },
+    }
+  );
+
+  return response.data;
+};
+
+export const exportColumnImpactAsync = async ({
+  fqn,
+  entityType,
+  direction,
+  depth,
+  queryFilter,
+  columnFilter,
+  startTime,
+  endTime,
+}: {
+  fqn: string;
+  entityType: string;
+  direction: LineageDirection;
+  depth: number;
+  queryFilter?: string;
+  columnFilter?: string;
+  startTime?: number;
+  endTime?: number;
+}) => {
+  const response = await APIClient.get<CSVExportResponse>(
+    '/lineage/exportColumnImpactAsync',
+    {
+      params: {
+        fqn,
+        type: entityType,
+        direction,
+        depth,
+        query_filter: queryFilter,
+        column_filter: columnFilter,
+        startTime,
+        endTime,
       },
     }
   );

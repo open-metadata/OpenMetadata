@@ -57,7 +57,7 @@ import { useFqn } from '../../../hooks/useFqn';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { LineageConfig } from '../../../interface/lineage.interface';
 import {
-  exportLineageAsync,
+  exportColumnImpactAsync,
   exportLineageByEntityCountAsync,
 } from '../../../rest/lineageAPI';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
@@ -83,7 +83,7 @@ const CustomControls: FC<{
   impactLevel?: EImpactLevel;
   impactQueryFilter?: string;
   columnFilterValue?: string;
-  columnLevelConfig?: LineageConfig;
+  columnDepth?: number;
   // Reset the host's pagination to page 1 when the user narrows the result set
   // via a quick-filter value change or "Clear all". Hosts that have no
   // pagination (e.g. the lineage graph view) simply omit the prop.
@@ -96,7 +96,7 @@ const CustomControls: FC<{
   impactLevel,
   impactQueryFilter,
   columnFilterValue,
-  columnLevelConfig,
+  columnDepth,
   onPageReset,
 }) => {
   const { t } = useTranslation();
@@ -332,17 +332,18 @@ const CustomControls: FC<{
     }
 
     if (impactLevel === EImpactLevel.ColumnLevel) {
-      if (columnLevelConfig) {
+      if (columnDepth !== undefined) {
         onExportClick([ExportTypes.CSV], () =>
-          exportLineageAsync(
+          exportColumnImpactAsync({
             fqn,
             entityType,
-            columnLevelConfig,
-            impactQueryFilter,
-            timeFilter?.startTime,
-            timeFilter?.endTime,
-            { direction: lineageDirection, columnFilter: columnFilterValue }
-          )
+            direction: lineageDirection,
+            depth: columnDepth,
+            queryFilter: impactQueryFilter,
+            columnFilter: columnFilterValue,
+            startTime: timeFilter?.startTime,
+            endTime: timeFilter?.endTime,
+          })
         );
       }
 
@@ -353,7 +354,7 @@ const CustomControls: FC<{
   }, [
     activeTab,
     columnFilterValue,
-    columnLevelConfig,
+    columnDepth,
     entityType,
     fqn,
     handleImpactAnalysisExport,

@@ -465,6 +465,7 @@ export const serveLineage = ({
     http.get('/api/v1/lineage/:exportEndpoint', ({ request, params }) => {
       if (
         params.exportEndpoint !== 'exportAsync' &&
+        params.exportEndpoint !== 'exportColumnImpactAsync' &&
         params.exportEndpoint !== 'exportByEntityCountAsync'
       ) {
         return undefined;

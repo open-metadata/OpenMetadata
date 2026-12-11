@@ -92,7 +92,7 @@ import org.openmetadata.sdk.exception.CSVExportException;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
-import org.openmetadata.service.csv.CsvAsyncJobArgs.LineageExportArgs;
+import org.openmetadata.service.csv.CsvAsyncJobArgs.ColumnImpactExportArgs;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.lineage.LineageEdgePipeline;
@@ -1049,40 +1049,58 @@ public class LineageRepository {
       Long startTime,
       Long endTime,
       SubjectContext subjectContext) {
-    return exportCsvAsync(
-        new LineageExportArgs()
-            .setFqn(fqn)
-            .setUpstreamDepth(upstreamDepth)
-            .setDownstreamDepth(downstreamDepth)
-            .setQueryFilter(queryFilter)
-            .setEntityType(entityType)
-            .setDeleted(deleted)
-            .setStartTime(startTime)
-            .setEndTime(endTime),
-        subjectContext);
+    SearchLineageRequest request =
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withUpstreamDepth(upstreamDepth)
+            .withDownstreamDepth(downstreamDepth)
+            .withQueryFilter(queryFilter)
+            .withIncludeDeleted(deleted)
+            .withIsConnectedVia(isConnectedVia(entityType))
+            .withStartTime(startTime)
+            .withEndTime(endTime)
+            .withDirection(null);
+    try {
+      SearchLineageResult response =
+          Entity.getSearchRepository().searchLineage(request, subjectContext);
+      return renderLineageCsv(fqn, response, subjectContext, false);
+    } catch (IOException e) {
+      throw CSVExportException.byMessage("Failed to export lineage data to CSV", e.getMessage());
+    }
   }
 
-  public final String exportCsvAsync(LineageExportArgs args, SubjectContext subjectContext) {
+  public final String exportColumnImpactCsvAsync(
+      ColumnImpactExportArgs args, SubjectContext subjectContext) {
+    String fqn = args.getFqn();
+    LineageDirection direction = args.getDirection();
+    SearchLineageRequest request =
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withUpstreamDepth(direction == LineageDirection.UPSTREAM ? args.getDepth() : 0)
+            .withDownstreamDepth(direction == LineageDirection.DOWNSTREAM ? args.getDepth() : 0)
+            .withQueryFilter(args.getQueryFilter())
+            .withIncludeDeleted(false)
+            .withIsConnectedVia(isConnectedVia(args.getEntityType()))
+            .withStartTime(args.getStartTime())
+            .withEndTime(args.getEndTime())
+            .withDirection(direction)
+            .withColumnFilter(args.getColumnFilter())
+            .withPreservePaths(true);
     try {
-      String fqn = args.getFqn();
-      LineageDirection direction = args.getDirection();
-      SearchLineageRequest request =
-          new SearchLineageRequest()
-              .withFqn(fqn)
-              .withUpstreamDepth(args.getUpstreamDepth())
-              .withDownstreamDepth(args.getDownstreamDepth())
-              .withQueryFilter(args.getQueryFilter())
-              .withIncludeDeleted(Boolean.TRUE.equals(args.getDeleted()))
-              .withIsConnectedVia(isConnectedVia(args.getEntityType()))
-              .withStartTime(args.getStartTime())
-              .withEndTime(args.getEndTime())
-              .withDirection(direction)
-              .withColumnFilter(args.getColumnFilter());
       SearchLineageResult response =
-          direction == null
-              ? Entity.getSearchRepository().searchLineage(request, subjectContext)
-              : Entity.getSearchRepository()
-                  .searchLineageWithDirection(request.withPreservePaths(true), subjectContext);
+          Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);
+      return renderLineageCsv(fqn, response, subjectContext, true);
+    } catch (IOException e) {
+      throw CSVExportException.byMessage("Failed to export lineage data to CSV", e.getMessage());
+    }
+  }
+
+  private String renderLineageCsv(
+      String fqn,
+      SearchLineageResult response,
+      SubjectContext subjectContext,
+      boolean columnsOnly) {
+    try {
       response = SearchLineagePermissionFilter.filterFor(subjectContext, response, fqn);
       String jsonResponse = JsonUtils.pojoToJson(response);
       JsonNode rootNode = JsonUtils.readTree(jsonResponse);
@@ -1100,9 +1118,9 @@ public class LineageRepository {
       csvWriter.writeNext(LINEAGE_CSV_HEADERS);
 
       JsonNode upstreamEdges = rootNode.path("upstreamEdges");
-      writeEdge(csvWriter, entityMap, upstreamEdges, direction != null);
+      writeEdge(csvWriter, entityMap, upstreamEdges, columnsOnly);
       JsonNode downstreamEdges = rootNode.path("downstreamEdges");
-      writeEdge(csvWriter, entityMap, downstreamEdges, direction != null);
+      writeEdge(csvWriter, entityMap, downstreamEdges, columnsOnly);
       csvWriter.close();
       return csvContent.toString();
     } catch (IOException e) {

@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,6 +27,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.LineageCsvExport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -571,6 +574,21 @@ public class LineageImpactAnalysisIT {
     JsonNode result = getColumnViewResult(stgA, "Downstream", 3, null, "columnName:email");
     assertNotNull(result);
     assertTrue(getColumnCount(result) > 0);
+  }
+
+  @Test
+  void testColumnImpactCsvRequiresDirectionAndOnePositiveDepth() throws Exception {
+    String path =
+        "/v1/lineage/exportColumnImpactAsync?type=table&fqn="
+            + URLEncoder.encode(stgA.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    CsvJobClient client = CsvJobClient.onDefaultServer();
+    for (String params :
+        List.of(
+            "&depth=1",
+            "&direction=Upstream&upstreamDepth=0&downstreamDepth=1",
+            "&direction=Upstream&depth=0")) {
+      assertEquals(400, client.request("GET", path + params, null).statusCode(), params);
+    }
   }
 
   @Test

@@ -747,7 +747,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     return (
       <CustomControlsComponent
         columnFilterValue={columnFilterValue}
-        columnLevelConfig={columnLevelConfig}
+        columnDepth={nodeDepth}
         impactLevel={impactLevel}
         impactQueryFilter={queryFilter}
         nodeDepthOptions={nodeDepthOptions}
@@ -761,7 +761,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     searchValue,
     nodeDepthOptions,
     columnFilterValue,
-    columnLevelConfig,
+    nodeDepth,
     queryFilter,
     filterNodeIds,
     impactLevel,

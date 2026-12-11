@@ -118,6 +118,15 @@ public final class CsvAsyncJobManager {
         BackgroundJobTypes.CSV_EXPORT);
   }
 
+  public CsvAsyncJob createColumnImpactExportJob(
+      String createdBy, CsvAsyncJobArgs.ColumnImpactExportArgs columnImpactExport) {
+    return insertExportJob(
+        exportArgs(LINEAGE_ENTITY_TYPE, columnImpactExport.getFqn())
+            .setColumnImpactExport(columnImpactExport),
+        createdBy,
+        BackgroundJobTypes.CSV_EXPORT);
+  }
+
   public CsvAsyncJob createTestCaseExportJob(
       String targetFqn, String createdBy, CsvAsyncJobArgs.TestCaseExportArgs testCaseExport) {
     return insertExportJob(

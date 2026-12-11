@@ -334,13 +334,16 @@ describe('Impact analysis', () => {
       await userEvent.click(page.getByTestId('export-button'));
 
       await expect.poll(() => exports.length).toBe(1);
-      expect(exports[0].pathname).toBe('/api/v1/lineage/exportAsync');
+      expect(exports[0].pathname).toBe(
+        '/api/v1/lineage/exportColumnImpactAsync'
+      );
       expect(Object.fromEntries(exports[0].searchParams)).toMatchObject({
         direction: 'Downstream',
-        upstreamDepth: '0',
-        downstreamDepth: '2',
+        depth: '2',
         column_filter: 'columnName:customer_id',
       });
+      expect(exports[0].searchParams.has('upstreamDepth')).toBe(false);
+      expect(exports[0].searchParams.has('downstreamDepth')).toBe(false);
       expect(lastParam(exports, 'query_filter')).toBe(queryFilter);
       expect(lastParam(exports, 'size')).toBeNull();
 
