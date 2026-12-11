@@ -266,8 +266,9 @@ final class SqlRowFilterRenderer {
   private String liveFrom(String relation, String entityType, String table) {
     String entity = alias();
     return ("(%1$s.fromEntity = '%2$s' AND EXISTS (SELECT 1 FROM %3$s %4$s"
-            + " WHERE %4$s.id = %5$s AND %4$s.deleted = FALSE))")
-        .formatted(relation, entityType, table, entity, keyOperand(relation + ".fromId"));
+            + " WHERE %5$s AND %4$s.deleted = FALSE))")
+        .formatted(
+            relation, entityType, table, entity, equalKeys(entity + ".id", relation + ".fromId"));
   }
 
   private String ownerAccepted(OwnerMatch match, String relation) {
@@ -275,13 +276,12 @@ final class SqlRowFilterRenderer {
       case OwnedBy owned -> "%s.fromId IN (%s)".formatted(relation, uuids(owned.owners()));
       case OwnerTeamWithin owned -> teamOwnerIn(relation, owned.teams());
       case AnyTeamOwner ignored -> "%s.fromEntity = '%s'".formatted(relation, Entity.TEAM);
-      case OwnerUnderTeams owned -> "(%s OR (%s.fromEntity = '%s' AND %s.fromId IN (%s)))"
+      case OwnerUnderTeams owned -> "(%s OR (%s.fromEntity = '%s' AND %s))"
           .formatted(
               teamOwnerIn(relation, owned.teams()),
               relation,
               Entity.USER,
-              relation,
-              membersOf(owned.teams()));
+              memberOf(relation + ".fromId", owned.teams()));
     };
   }
 
@@ -296,7 +296,7 @@ final class SqlRowFilterRenderer {
       case OwnedBy owned -> "%s IN (%s)".formatted(row.id(), uuids(owned.owners()));
       case OwnerTeamWithin ignored -> FALSE_SQL;
       case AnyTeamOwner ignored -> FALSE_SQL;
-      case OwnerUnderTeams owned -> "%s IN (%s)".formatted(row.id(), membersOf(owned.teams()));
+      case OwnerUnderTeams owned -> memberOf(row.id(), owned.teams());
     };
   }
 
@@ -304,15 +304,15 @@ final class SqlRowFilterRenderer {
    * The live users who belong directly to one of {@code teams}. A deleted user keeps its membership
    * rows, and the read path does not resolve it, so it is under no team there.
    */
-  private String membersOf(Set<UUID> teams) {
+  private String memberOf(String ownerId, Set<UUID> teams) {
     String member = alias();
     String user = alias();
-    String memberId = keyOperand(member + ".toId");
-    return ("SELECT %9$s FROM %2$s %1$s WHERE %1$s.fromId IN (%3$s)"
+    String memberId = member + ".toId";
+    return ("EXISTS (SELECT 1 FROM %2$s %1$s WHERE %9$s AND %1$s.fromId IN (%3$s)"
             + " AND %1$s.fromEntity = '%4$s' AND %1$s.toEntity = '%5$s'"
             + " AND %1$s.relation = %6$d AND %1$s.deleted = FALSE"
             + " AND EXISTS (SELECT 1 FROM %7$s %8$s"
-            + " WHERE %8$s.id = %9$s AND %8$s.deleted = FALSE)")
+            + " WHERE %10$s AND %8$s.deleted = FALSE))")
         .formatted(
             member,
             RELATIONSHIPS,
@@ -322,13 +322,14 @@ final class SqlRowFilterRenderer {
             Relationship.HAS.ordinal(),
             USER_TABLE,
             user,
-            memberId);
+            equalKeys(memberId, ownerId),
+            equalKeys(user + ".id", memberId));
   }
 
   private String ownDomainMatch(List<String> domainHashes, boolean includeSubDomains, Level row) {
     String relation = alias();
     String domain = alias();
-    return ("EXISTS (SELECT 1 FROM %1$s %2$s JOIN %3$s %4$s ON %4$s.id = %8$s"
+    return ("EXISTS (SELECT 1 FROM %1$s %2$s JOIN %3$s %4$s ON %8$s"
             + " WHERE %5$s AND %2$s.fromEntity = '%6$s' AND %7$s)")
         .formatted(
             RELATIONSHIPS,
@@ -338,7 +339,7 @@ final class SqlRowFilterRenderer {
             relationToRow(relation, Relationship.HAS, row),
             Entity.DOMAIN,
             domainHashCondition(domain + ".fqnHash", domainHashes, includeSubDomains),
-            keyOperand(relation + ".fromId"));
+            equalKeys(domain + ".id", relation + ".fromId"));
   }
 
   private String anyOwnDomain(Level row) {
@@ -355,9 +356,21 @@ final class SqlRowFilterRenderer {
 
   /** The live relationships of one kind that point at the row, read as findFrom reads them. */
   private static String relationToRow(String relation, Relationship kind, Level row) {
-    return ("%1$s.toId = %2$s AND %1$s.toEntity = '%3$s' AND %1$s.relation = %4$d"
+    return ("%2$s AND %1$s.toEntity = '%3$s' AND %1$s.relation = %4$d"
             + " AND %1$s.deleted = FALSE")
-        .formatted(relation, keyOperand(row.id()), row.storage().entityType(), kind.ordinal());
+        .formatted(
+            relation,
+            equalKeys(relation + ".toId", row.id()),
+            row.storage().entityType(),
+            kind.ordinal());
+  }
+
+  // A selective policy can start from the relationship or from the entity. Keep a bare indexed
+  // key for each join order; wrapping only one side can turn the reverse lookup into a table scan.
+  private static String equalKeys(String left, String right) {
+    return DatasourceConfig.getInstance().isMySQL()
+        ? "(%s = %s AND %s = %s)".formatted(left, keyOperand(right), right, keyOperand(left))
+        : left + " = " + right;
   }
 
   // UUIDs and FQN hashes contain only ASCII. MySQL can coerce an ASCII probe to the indexed
