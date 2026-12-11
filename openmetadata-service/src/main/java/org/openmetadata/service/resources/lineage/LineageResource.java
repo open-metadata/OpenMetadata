@@ -1219,11 +1219,9 @@ public class LineageResource {
       responses = {
         @ApiResponse(
             responseCode = "200",
-            description = "Aggregation over the lineage's entities",
-            content =
-                @Content(
-                    mediaType = "application/json",
-                    schema = @Schema(implementation = SearchResponse.class)))
+            description =
+                "Aggregation over the lineage's entities, in the shape of `POST /v1/search/aggregate`",
+            content = @Content(mediaType = "application/json"))
       })
   public Response aggregateLineage(
       @Context SecurityContext securityContext, @Valid LineageAggregationRequest request)

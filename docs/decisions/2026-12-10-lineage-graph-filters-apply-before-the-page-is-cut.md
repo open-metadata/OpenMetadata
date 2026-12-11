@@ -75,6 +75,9 @@ whole lineage first.
   more characters (FQN or display name containing the text, within the graph's filter), and draws
   a match that is not loaded yet by asking `/getLineage` for the root
   narrowed to the match's `fullyQualifiedName`, which is therefore a node-level filter field.
+  That answer holds one node and its path, so its counts are not the graph's: the nodes a search
+  draws carry no child counts, and show no "Load more" for their own children until the graph is
+  loaded again.
 - A walk reads at most 10,000 documents per level, the search engine's default result window.
 
 ## Consequences

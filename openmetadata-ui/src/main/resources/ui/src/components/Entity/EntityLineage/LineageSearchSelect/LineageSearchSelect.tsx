@@ -47,7 +47,7 @@ import { getEntityName } from '../../../../utils/EntityNameUtils';
 import {
   getLineageQueryFilter,
   LINEAGE_SEARCH_MIN_LENGTH,
-} from '../../../../utils/Lineage/LineagePureUtils';
+} from '../../../../utils/Lineage/LineageQuery.utils';
 import { getLineageDomainScope } from '../../../../utils/Lineage/LineageUtils';
 import searchClassBase from '../../../../utils/SearchClassBase';
 import serviceUtilClassBase from '../../../../utils/ServiceUtilClassBase';
@@ -59,8 +59,11 @@ type LineageSearchOption = SelectItemType & {
   content: ReactNode;
 };
 
-/** A server match not drawn yet, shown like a drawn node's option. */
-const getMatchOption = (match: LineageSearchMatch): LineageSearchOption => ({
+/**
+ * The option for a node: one drawn on the graph, or a server match not drawn
+ * yet, so the two always render alike.
+ */
+const getNodeOption = (match: LineageSearchMatch): LineageSearchOption => ({
   id: match.fullyQualifiedName,
   label: getEntityName(match),
   content: (
@@ -151,26 +154,7 @@ const LineageSearchSelect = () => {
         return;
       }
 
-      const nodeOption: LineageSearchOption = {
-        id: node.fullyQualifiedName,
-        label: getEntityName(node),
-        content: (
-          <Box
-            align="center"
-            data-testid={`option-${node.fullyQualifiedName}`}
-            gap={1}>
-            <img
-              alt={node.serviceType}
-              height="16px"
-              src={serviceUtilClassBase.getServiceTypeLogo(node)}
-              width="16px"
-            />
-            <Typography ellipsis size="text-sm">
-              {getEntityName(node)}
-            </Typography>
-          </Box>
-        ),
-      };
+      const nodeOption = getNodeOption(node);
       optionsMap.set(nodeOption.id, nodeOption);
 
       const { children: childrenFlatten } = getEntityChildrenAndLabel(node);
@@ -248,7 +232,7 @@ const LineageSearchSelect = () => {
           graphQueryFilter || undefined
         );
         if (requestId === remoteRequestRef.current) {
-          setRemoteOptions(matches.map(getMatchOption));
+          setRemoteOptions(matches.map(getNodeOption));
         }
       } catch {
         // The drawn matches still show; a failed server search adds none.

@@ -63,10 +63,8 @@ import {
   postLineageAggregateFieldOptions,
 } from '../../../rest/lineageAPI';
 import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
-import {
-  getLineageDomainQuery,
-  getSearchNameEsQuery,
-} from '../../../utils/Lineage/LineagePureUtils';
+import { getSearchNameEsQuery } from '../../../utils/Lineage/LineagePureUtils';
+import { getLineageDomainQuery } from '../../../utils/Lineage/LineageQuery.utils';
 import { getLineageDomainScope } from '../../../utils/Lineage/LineageUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Searchbar from '../../common/SearchBarComponent/SearchBar.component';

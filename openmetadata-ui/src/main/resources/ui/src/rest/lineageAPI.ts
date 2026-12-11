@@ -38,7 +38,7 @@ import { SearchResponse } from '../interface/search.interface';
 import {
   getLineageSearchMatches,
   getLineageSearchQuery,
-} from '../utils/Lineage/LineagePureUtils';
+} from '../utils/Lineage/LineageQuery.utils';
 import APIClient from './axiosClient';
 import { getWildcardAggregationRequest } from './miscAPI';
 

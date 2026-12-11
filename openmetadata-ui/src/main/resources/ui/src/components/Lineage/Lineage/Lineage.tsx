@@ -129,7 +129,7 @@ import {
   getLoadMoreRequest,
   getQueryFilterWithFqn,
   getRevealAdditions,
-} from '../../../utils/Lineage/LineagePureUtils';
+} from '../../../utils/Lineage/LineageQuery.utils';
 import {
   addBaseNodeDepthToNodes,
   getLineageDomainScope,
