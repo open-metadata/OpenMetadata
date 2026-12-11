@@ -2070,10 +2070,14 @@ public class TaskRepository extends EntityRepository<Task> {
 
   public List<Task> listNonTerminalTasksByEntityAndCategory(
       String entityFqn, TaskCategory category) {
+    return listTasksByEntityAndCategory(entityFqn, category, NON_TERMINAL_TASK_STATUS_VALUES);
+  }
+
+  private List<Task> listTasksByEntityAndCategory(
+      String entityFqn, TaskCategory category, List<String> statuses) {
     return daoCollection
         .taskDAO()
-        .listByAboutAndCategoryAndStatuses(
-            entityFqn, category.value(), NON_TERMINAL_TASK_STATUS_VALUES)
+        .listByAboutAndCategoryAndStatuses(entityFqn, category.value(), statuses)
         .stream()
         .map(json -> hydrateStoredTask(JsonUtils.readValue(json, Task.class)))
         .toList();
@@ -2090,33 +2094,26 @@ public class TaskRepository extends EntityRepository<Task> {
         getFields("assignees,reviewers,watchers,about,domains,createdBy,payload,resolution"));
   }
 
-  /** A direct stage change can retire a stranded legacy status review. Runs own their own tasks. */
-  public void closeUnmanagedStatusApproval(EntityReference about, String user, String comment) {
-    listNonTerminalTasksByEntityAndCategory(about.getFullyQualifiedName(), TaskCategory.Approval)
+  /** Close the entity's open approval tasks when its stage leaves review. */
+  public void closeApprovalTasksForEntity(EntityReference about, String user, String comment) {
+    List<String> statuses = OPEN_TASK_STATUSES.stream().map(TaskEntityStatus::value).toList();
+    listTasksByEntityAndCategory(about.getFullyQualifiedName(), TaskCategory.Approval, statuses)
         .stream()
         .filter(
             task ->
                 task.getAbout() != null
                     && EntityUtil.entityReferenceMatch.test(about, task.getAbout()))
-        .filter(
-            task ->
-                task.getType() == TaskEntityType.GlossaryApproval
-                    && task.getWorkflowDefinitionId() == null
-                    && task.getWorkflowInstanceId() == null)
-        .forEach(task -> closeUnlessResolving(task, user, comment));
+        .forEach(task -> closeUnlessResolving(task.getId(), user, comment));
   }
 
   /**
    * A task being resolved is closed only if its resolution leaves it open
    * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
-  private void closeUnlessResolving(Task task, String user, String comment) {
-    if (task != null) {
-      UUID taskId = task.getId();
-      Runnable close = () -> closeIfStillOpen(taskId, user, comment);
-      if (!TaskResolutionScope.deferClose(taskId, close)) {
-        close.run();
-      }
+  private void closeUnlessResolving(UUID taskId, String user, String comment) {
+    Runnable close = () -> closeIfStillOpen(taskId, user, comment);
+    if (!TaskResolutionScope.deferClose(taskId, close)) {
+      close.run();
     }
   }
 
