@@ -1,7 +1,7 @@
 # Purview assets match by source server before regex rules
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-11 (initial)
+- **Revisions:** v1 2026-12-11 (initial); v2 2026-12-11 (a list of target services replaces the server-to-service map)
 - **Deciders:** Ingestion maintainers
 - **Guard:** the Purview connector's matcher tests in Collate (`test_asset_mapper.py`); `ConnectionObjectFieldTemplate.test.tsx` for the Advanced Config divider
 - **Related:** open-metadata/openmetadata-collate#9338, #40361, ADR:2026-12-10-purview-migration-content-is-gated-per-type-defaulting-on
@@ -21,18 +21,26 @@ data source list needs a further Purview role, so the server is the identifier b
 
 ## Decision
 
-- `sourceMappings` is an optional map of Purview source server to OpenMetadata service name. A key
-  may be a bare host, `host:port` or a full Purview qualified name; the connector compares hosts
-  without scheme, port or case.
+- `targetServices` is an optional list of the OpenMetadata services Purview's assets belong to,
+  each `{service, purviewServer?}`. Empty means every service is a candidate. The connector reads
+  how each candidate names its source from its connection (`hostPort` host, Snowflake account,
+  Data Factory name, storage account) and matches a Purview name to the one candidate of a fitting
+  type naming the same source, compared without scheme, port, case or a private-endpoint label.
+  Users enter service names they already know, not Purview server strings, and listing one of two
+  services on a shared server chooses it.
+- `purviewServer` pins a listed service to the source Purview names, for a private endpoint, an
+  alias, or a source whose Purview names carry nothing the connection holds (a Databricks
+  metastore id). It replaces the earlier server-to-service map, which said the same thing from the
+  other side.
 - `assetMappings` stays, titled Advanced Asset Mappings and shown in Advanced Config. A rule for a
   Purview type replaces the built-in matching for that type, so existing configurations keep their
   behavior. `targetFqnTemplate` defaults to `{service}.{database}.{schema}.{table}`.
-- The connector, in Collate, reads the types it knows (Azure SQL and Redshift so far) from their
-  qualified names. A server without a source mapping matches the one database service of a fitting
-  type on it; none or several are reported with the server to pin, never guessed.
+- The connector, in Collate, reads the types it knows from their qualified names, using the
+  patterns Purview publishes in its own type definitions. None or several candidates are
+  reported, never guessed.
 
 ## Consequences
 
-- A Purview tenant whose sources are all known types and each have one service needs no mapping.
-- Two services on one server need one source mapping row.
+- A Purview tenant whose sources each have one service needs no configuration; one with two
+  services on a source lists the right one.
 - Supporting another source type is a connector change; until then it needs an advanced mapping.

@@ -536,13 +536,13 @@ export interface Connection {
     pageSize?:              number;
     requestTimeoutSeconds?: number;
     /**
-     * Optional. Pins a Purview source server to the OpenMetadata database service that holds
-     * its assets. Copy the server from the start of any of its assets' fully qualified names in
-     * Purview, for example myserver.database.windows.net, and give the service name. A server
-     * left out is matched to the one database service whose host is that server; when none or
-     * several are, its assets are reported and skipped.
+     * Optional. The OpenMetadata services holding the assets Purview describes, for example the
+     * Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its
+     * source belongs to, read from the service's connection (host, account or workspace). Leave
+     * empty to consider every service; assets whose source fits none, or several, are reported
+     * and skipped.
      */
-    sourceMappings?:         { [key: string]: string };
+    targetServices?:         TargetService[];
     tenantId?:               string;
     unifiedCatalogEndpoint?: string;
 }
@@ -1164,6 +1164,22 @@ export interface OpenMetadataJWTClientConfig {
      * OpenMetadata generated JWT token.
      */
     jwtToken: string;
+}
+
+/**
+ * An OpenMetadata service whose assets Purview describes.
+ */
+export interface TargetService {
+    /**
+     * Only when Purview names this source differently from the service's connection, for
+     * example through a private endpoint or an alias. Copy it from the start of one of its
+     * assets' fully qualified names in Purview, for example myserver.database.windows.net.
+     */
+    purviewServer?: string;
+    /**
+     * Name of the OpenMetadata service.
+     */
+    service: string;
 }
 
 /**
