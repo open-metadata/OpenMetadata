@@ -1,10 +1,10 @@
 # The UI computes a column deep link's page by mirroring the server's column sort
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-12-08 (alphabetical order is the display-name sort)
 - **Deciders:** UI maintainers
 - **Guard:** `getColumnPageForFqn` cases in `openmetadata-ui/.../src/utils/TablePureUtils.test.ts`, and reviewer for the backend side
-- **Related:** open-metadata/openmetadata-collate#7404, PR #38594
+- **Related:** open-metadata/openmetadata-collate#7404, PR #38594, #38690
 
 ## Context
 A column link (`/table/{column-fqn}`) carries no page. The schema tab pages columns from the server
@@ -24,3 +24,11 @@ No extra request and no new API. In exchange the server order is a contract the 
 if they drift, a deep link opens on the wrong page and the row is not highlighted, though the
 detail panel still opens. A server endpoint that returns a column's offset would remove this
 coupling and make it worth revisiting.
+
+## Amendment
+v2 2026-12-08. The schema tab's alphabetical order now requests `sortBy=displayName`, so the
+server sorts columns by `ChildFieldPageReader.childComparator`'s display-name branch: the display
+name, falling back to name when blank, case-insensitive, then name, the whole comparator reversed
+for `desc`. `getColumnPageForFqn` takes `displayName` and mirrors that order; the `name` branch
+stays for callers that still page by name.
+

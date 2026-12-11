@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { Tooltip, Typography } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
 import {
   cloneDeep,
   groupBy,
@@ -152,7 +151,17 @@ function FileColumnsTable() {
         fixed: 'left',
         width: 300,
         render: (name: Column['name'], record: Column) => {
-          const { displayName } = record;
+          const hasDisplayName = !isEmpty(record.displayName);
+          // The display name leads when set; the column name stays as a secondary line.
+          const nameLabel = (
+            <Typography
+              className="m-b-0 d-block break-word"
+              color={hasDisplayName ? 'secondary' : undefined}
+              data-testid="column-name"
+              size={hasDisplayName ? 'text-xs' : undefined}>
+              {name}
+            </Typography>
+          );
 
           return (
             <div
@@ -163,21 +172,17 @@ function FileColumnsTable() {
                   columnName: name,
                   columnConstraint: record.constraint,
                 })}
-                <Typography
-                  className={classNames(
-                    'm-b-0 d-block break-word tw:text-primary'
-                  )}
-                  data-testid="column-name">
-                  {name}
-                </Typography>
+                {hasDisplayName ? (
+                  <Typography
+                    className="m-b-0 d-block break-word tw:text-primary"
+                    data-testid="column-display-name">
+                    {getEntityName(record)}
+                  </Typography>
+                ) : (
+                  nameLabel
+                )}
               </div>
-              {isEmpty(displayName) ? null : (
-                <Typography
-                  className="m-b-0 d-block break-word tw:text-primary"
-                  data-testid="column-display-name">
-                  {getEntityName(record)}
-                </Typography>
-              )}
+              {hasDisplayName ? nameLabel : null}
             </div>
           );
         },

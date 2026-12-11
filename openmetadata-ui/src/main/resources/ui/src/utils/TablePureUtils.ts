@@ -620,6 +620,11 @@ const compareCaseInsensitive = (x: string, y: string): number => {
   return left < right ? -1 : 1;
 };
 
+// The label a column shows: its display name, or its name when the display name is blank.
+// Mirrors ChildFieldPageReader.shownName.
+const shownColumnName = (column: { name?: string; displayName?: string }) =>
+  column.displayName?.trim() ? column.displayName : column.name;
+
 /**
  * Page (1-based) of the server-paginated column list that holds `targetFqn`, or of its
  * top-level ancestor when the target is nested. The ordering must stay in lockstep with the
@@ -629,6 +634,7 @@ const compareCaseInsensitive = (x: string, y: string): number => {
 export const getColumnPageForFqn = <
   T extends {
     name?: string;
+    displayName?: string;
     ordinalPosition?: number;
     fullyQualifiedName?: string;
     children?: T[];
@@ -636,22 +642,33 @@ export const getColumnPageForFqn = <
 >(
   columns: T[],
   targetFqn: string,
-  sortBy: 'name' | 'ordinalPosition',
+  sortBy: 'name' | 'displayName' | 'ordinalPosition',
   sortOrder: 'asc' | 'desc',
   pageSize: number
 ): number | undefined => {
   const direction = sortOrder === 'desc' ? -1 : 1;
-  const sorted = [...columns].sort(
-    (a, b) =>
-      direction *
-      (sortBy === 'ordinalPosition'
-        ? compareNullsLast(
-            a.ordinalPosition,
-            b.ordinalPosition,
-            (x, y) => x - y
-          )
-        : compareNullsLast(a.name, b.name, compareCaseInsensitive))
-  );
+  const compareColumns = (a: T, b: T): number => {
+    if (sortBy === 'ordinalPosition') {
+      return compareNullsLast(
+        a.ordinalPosition,
+        b.ordinalPosition,
+        (x, y) => x - y
+      );
+    }
+    const byName = compareNullsLast(a.name, b.name, compareCaseInsensitive);
+    if (sortBy === 'name') {
+      return byName;
+    }
+
+    return (
+      compareNullsLast(
+        shownColumnName(a),
+        shownColumnName(b),
+        compareCaseInsensitive
+      ) || byName
+    );
+  };
+  const sorted = [...columns].sort((a, b) => direction * compareColumns(a, b));
   const index = sorted.findIndex((column) =>
     findFieldByFQN([column], targetFqn)
   );

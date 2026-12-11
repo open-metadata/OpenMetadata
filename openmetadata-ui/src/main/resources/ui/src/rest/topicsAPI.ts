@@ -23,6 +23,7 @@ import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
 import { ServicePageData } from '../interface/platform/service.interface';
+import { DISPLAY_NAME_SORT_BY } from '../utils/EntitySortUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -153,10 +154,13 @@ export interface TopicSchemaFieldParams {
   sortOrder?: 'asc' | 'desc';
 }
 
-// 'schema' keeps fields in stored order (the endpoint's own default sorts by name).
+// 'schema' keeps fields in stored order (the endpoint's own default sorts by name). A Name sort
+// orders by the label shown: display name, falling back to name.
 // See ADR:2026-11-16-topic-schema-field-search-returns-flat-rows.
 const schemaFieldSortParams = (sortOrder?: 'asc' | 'desc') =>
-  sortOrder ? { sortBy: 'name', sortOrder } : { sortBy: 'schema' };
+  sortOrder
+    ? { sortBy: DISPLAY_NAME_SORT_BY, sortOrder }
+    : { sortBy: 'schema' };
 
 export const getTopicSchemaFieldsByFQN = async (
   fqn: string,

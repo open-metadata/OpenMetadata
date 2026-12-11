@@ -146,11 +146,11 @@ public class MlModelResource extends EntityResource<MlModel, MlModelRepository> 
           Include include,
       @Parameter(
               description =
-                  "Sort features by. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort features by. Supported values: 'name' (default), 'displayName' (falling back to name), 'ordinalPosition'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {"name", "displayName", "ordinalPosition"}))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,

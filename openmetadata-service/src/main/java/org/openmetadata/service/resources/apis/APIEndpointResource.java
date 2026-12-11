@@ -137,11 +137,12 @@ public class APIEndpointResource extends EntityResource<APIEndpoint, APIEndpoint
           @DefaultValue("non-deleted")
           Include include,
       @Parameter(
-              description = "Sort fields by. Supported values: 'name' (default), 'ordinalPosition'",
+              description =
+                  "Sort fields by. Supported values: 'name' (default), 'displayName' (falling back to name), 'ordinalPosition'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {"name", "displayName", "ordinalPosition"}))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,

@@ -33,6 +33,26 @@ const mockNavigate = jest.fn();
 const mockShowModal = jest.fn();
 
 describe('buildSchemaQueryFilter', () => {
+  it('keeps only top-level assets when a root-only parent field is given', () => {
+    const result = buildSchemaQueryFilter(
+      'service.fullyQualifiedName.keyword',
+      'my-service',
+      undefined,
+      'parent'
+    );
+
+    expect(result).toEqual({
+      query: {
+        bool: {
+          must: [
+            { term: { 'service.fullyQualifiedName.keyword': 'my-service' } },
+          ],
+          must_not: [{ exists: { field: 'parent' } }],
+        },
+      },
+    });
+  });
+
   it('should return a filter with only the field term when no searchValue is provided', () => {
     const result = buildSchemaQueryFilter(
       'service.fullyQualifiedName.keyword',
