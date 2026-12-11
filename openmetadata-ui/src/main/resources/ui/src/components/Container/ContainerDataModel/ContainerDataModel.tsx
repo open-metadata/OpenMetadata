@@ -17,6 +17,7 @@ import {
   isEmpty,
   isUndefined,
   toLower,
+  uniq,
   uniqBy,
 } from 'lodash';
 import { EntityTags, TagFilterOptions } from 'Models';
@@ -47,9 +48,16 @@ import {
   updateContainerColumnTags,
 } from '../../../utils/ContainerDetailPureUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  highlightSearchArrayElement,
+  highlightSearchText,
+  renderHighlightedText,
+  searchInColumns,
+} from '../../../utils/EntitySearchUtils';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
 import { columnFilterIcon } from '../../../utils/TableColumn.util';
 import {
+  getAllRowKeysByKeyName,
   getHighlightedRowClassName,
   pruneEmptyChildren,
 } from '../../../utils/TablePureUtils';
@@ -58,6 +66,7 @@ import { getTableExpandableConfig } from '../../../utils/TableUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import CopyButton from '../../common/CopyButton/CopyButton';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
+import NoSearchResultsPlaceholder from '../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import { ColumnsType } from '../../common/Table/Table.interface';
 import Table from '../../common/Table/TableV2';
@@ -90,16 +99,12 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
   const [editContainerColumnDescription, setEditContainerColumnDescription] =
     useState<Column>();
   const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
+  const [searchText, setSearchText] = useState('');
 
   const schema = useMemo(
     () => pruneEmptyChildren(dataModel?.columns ?? []),
     [dataModel?.columns]
   );
-
-  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
-  useEffect(() => {
-    setDisplayedColumns(schema);
-  }, [schema, setDisplayedColumns]);
 
   const { columnFqn: columnPart, fqn } = useFqn({
     type: EntityType.CONTAINER,
@@ -180,6 +185,38 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
   const { tagFilterState, filteredData, handleTableChange } =
     useTreeTagFilter(schema);
 
+  const searchedData = useMemo(
+    () =>
+      searchText ? searchInColumns(filteredData, searchText) : filteredData,
+    [filteredData, searchText]
+  );
+
+  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
+  useEffect(() => {
+    setDisplayedColumns(searchedData);
+  }, [searchedData, setDisplayedColumns]);
+
+  // Merge rather than replace so rows the user (or a deep link) expanded stay open.
+  useEffect(() => {
+    if (searchText) {
+      setExpandedRowKeys((prev) =>
+        uniq([
+          ...prev,
+          ...getAllRowKeysByKeyName(searchedData, 'fullyQualifiedName'),
+        ])
+      );
+    }
+  }, [searchText, searchedData]);
+
+  const searchProps = useMemo(
+    () => ({
+      placeholder: t('message.find-in-table'),
+      searchValue: searchText,
+      onSearch: setSearchText,
+    }),
+    [searchText, t]
+  );
+
   const columns: ColumnsType<Column> = useMemo(
     () => [
       {
@@ -204,7 +241,9 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
               title={getEntityName(record)}
               triggerClassName="tw:inline-flex">
               <Typography className="text-link-color">
-                {getEntityName(record)}
+                {renderHighlightedText(
+                  highlightSearchText(getEntityName(record), searchText)
+                )}
               </Typography>
             </Tooltip>
             {record.fullyQualifiedName && (
@@ -239,7 +278,10 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
               title={toLower(dataTypeDisplay)}
               triggerClassName="tw:block tw:min-w-0">
               <Typography ellipsis className="cursor-pointer tw:text-primary">
-                {dataTypeDisplay ?? record.dataType}
+                {highlightSearchArrayElement(
+                  dataTypeDisplay ?? record.dataType,
+                  searchText
+                )}
               </Typography>
             </Tooltip>
           );
@@ -254,7 +296,7 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
           <TableDescription
             columnData={{
               fqn: record.fullyQualifiedName ?? '',
-              field: record.description,
+              field: highlightSearchText(record.description, searchText),
             }}
             entityFqn={entityFqn}
             entityType={EntityType.CONTAINER}
@@ -323,6 +365,7 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
       handleFieldTagsChange,
       handleColumnClick,
       tagFilterState,
+      searchText,
     ]
   );
 
@@ -340,7 +383,7 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
         className="align-table-filter-left"
         columns={columns}
         data-testid="container-data-model-table"
-        dataSource={filteredData}
+        dataSource={searchedData}
         defaultVisibleColumns={DEFAULT_CONTAINER_DATA_MODEL_VISIBLE_COLUMNS}
         expandable={{
           ...getTableExpandableConfig<Column>(false, 'text-link-color'),
@@ -348,10 +391,18 @@ const ContainerDataModel: FC<ContainerDataModelProps> = ({
           expandedRowKeys,
           onExpandedRowsChange: (keys) => setExpandedRowKeys(keys as string[]),
         }}
+        locale={{
+          emptyText: (
+            <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+              <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+            </div>
+          ),
+        }}
         pagination={false}
         rowClassName={getRowClassName}
         rowKey="fullyQualifiedName"
         scroll={TABLE_SCROLL_VALUE}
+        searchProps={searchProps}
         size="small"
         staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
         onChange={handleTableChange}
