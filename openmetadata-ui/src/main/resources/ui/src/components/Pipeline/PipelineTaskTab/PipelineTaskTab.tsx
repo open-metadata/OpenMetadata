@@ -28,6 +28,7 @@ import { Link } from 'react-router-dom';
 import { ReactComponent as ExternalLinkIcon } from '../../../assets/svg/external-links.svg';
 import {
   DATA_ASSET_ICON_DIMENSION,
+  INITIAL_PAGING_VALUE,
   NO_DATA_PLACEHOLDER,
 } from '../../../constants/constants';
 import { PIPELINE_TASK_TABS } from '../../../constants/pipeline.constants';
@@ -44,10 +45,15 @@ import {
 } from '../../../generated/entity/data/pipeline';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import { usePaging } from '../../../hooks/paging/usePaging';
+import { useColumnSearch } from '../../../hooks/useColumnSearch';
 import { useFqn } from '../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
 import { useTreeTagFilter } from '../../../hooks/useTreeTagFilter';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  highlightSearchArrayElement,
+  highlightSearchText,
+} from '../../../utils/EntitySearchUtils';
 import { getColumnSorter } from '../../../utils/EntitySortUtils';
 import {
   columnFilterIcon,
@@ -56,6 +62,7 @@ import {
 import { getAllTags } from '../../../utils/TableTags/TableTags.utils';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import NoSearchResultsPlaceholder from '../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
 import Table from '../../common/Table/Table';
@@ -126,11 +133,6 @@ export const PipelineTaskTab = () => {
     selectedColumn: selectedColumn as Task | null,
   });
 
-  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
-  useEffect(() => {
-    setDisplayedColumns(pipelineDetails.tasks ?? []);
-  }, [pipelineDetails.tasks, setDisplayedColumns]);
-
   const {
     editDescriptionPermission,
     editTagsPermission,
@@ -158,20 +160,41 @@ export const PipelineTaskTab = () => {
 
   const { tagFilterState, filteredData, handleTableChange } =
     useTreeTagFilter(allTasksInternal);
+  const { searchText, searchedData, searchProps } =
+    useColumnSearch(filteredData);
+
+  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
+  useEffect(() => {
+    setDisplayedColumns(searchedData);
+  }, [searchedData, setDisplayedColumns]);
 
   useEffect(() => {
-    handlePagingChange({ total: filteredData.length });
-    const maxPage = Math.max(1, Math.ceil(filteredData.length / pageSize));
+    handlePagingChange({ total: searchedData.length });
+    const maxPage = Math.max(1, Math.ceil(searchedData.length / pageSize));
     if (currentPage > maxPage) {
       handlePageChange(maxPage, { cursorType: null, cursorValue: undefined });
     }
-  }, [filteredData.length, pageSize]);
+  }, [searchedData.length, pageSize]);
 
   const tasksInternal = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
 
-    return filteredData.slice(start, start + pageSize);
-  }, [filteredData, currentPage, pageSize]);
+    return searchedData.slice(start, start + pageSize);
+  }, [searchedData, currentPage, pageSize]);
+
+  const taskSearchProps = useMemo(
+    () => ({
+      ...searchProps,
+      onSearch: (value: string) => {
+        searchProps.onSearch(value);
+        handlePageChange(INITIAL_PAGING_VALUE, {
+          cursorType: null,
+          cursorValue: undefined,
+        });
+      },
+    }),
+    [searchProps, handlePageChange]
+  );
 
   const handleTasksPageChange = useCallback(
     ({ currentPage: page }: PagingHandlerParams) => {
@@ -287,14 +310,21 @@ export const PipelineTaskTab = () => {
         }),
         render: (_, record) =>
           isEmpty(record.sourceUrl) ? (
-            <span className="text-link-color">{getEntityName(record)}</span>
+            <span className="text-link-color">
+              {highlightSearchArrayElement(getEntityName(record), searchText)}
+            </span>
           ) : (
             <Link
               className="flex items-center gap-2"
               target="_blank"
               to={record.sourceUrl ?? ''}>
               <div className="d-flex items-center">
-                <span className="break-all">{getEntityName(record)}</span>
+                <span className="break-all">
+                  {highlightSearchArrayElement(
+                    getEntityName(record),
+                    searchText
+                  )}
+                </span>
 
                 <Icon
                   className="m-l-xs flex-none"
@@ -323,7 +353,7 @@ export const PipelineTaskTab = () => {
           <TableDescription
             columnData={{
               fqn: record.fullyQualifiedName ?? '',
-              field: record.description,
+              field: highlightSearchText(record.description, searchText),
             }}
             entityFqn={pipelineFQN}
             entityType={EntityType.PIPELINE}
@@ -396,6 +426,7 @@ export const PipelineTaskTab = () => {
       editDescriptionPermission,
       currentPage,
       pageSize,
+      searchText,
       tagFilterState,
     ]
   );
@@ -426,9 +457,21 @@ export const PipelineTaskTab = () => {
           data-testid="task-table"
           dataSource={tasksInternal}
           defaultVisibleColumns={DEFAULT_PIPELINE_VISIBLE_COLUMNS}
+          locale={
+            searchText
+              ? {
+                  emptyText: (
+                    <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+                      <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+                    </div>
+                  ),
+                }
+              : undefined
+          }
           pagination={false}
           rowKey="name"
           scroll={{ x: 1200 }}
+          searchProps={taskSearchProps}
           size="small"
           staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
           onChange={handleTableChange}

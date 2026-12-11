@@ -32,11 +32,16 @@ import { EntityType } from '../../../enums/entity.enum';
 import type { TagLabel } from '../../../generated/entity/data/chart';
 import { TagSource } from '../../../generated/entity/data/chart';
 import { Dashboard } from '../../../generated/entity/data/dashboard';
+import { useColumnSearch } from '../../../hooks/useColumnSearch';
 import { useTableFilters } from '../../../hooks/useTableFilters';
 import { useTreeTagFilter } from '../../../hooks/useTreeTagFilter';
 import { updateChart } from '../../../rest/chartAPI';
 import { fetchCharts } from '../../../utils/DashboardDetailsUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  highlightSearchArrayElement,
+  highlightSearchText,
+} from '../../../utils/EntitySearchUtils';
 import { getColumnSorter } from '../../../utils/EntitySortUtils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getChartDetailsPath } from '../../../utils/RouterUtils';
@@ -45,6 +50,7 @@ import { getAllTags } from '../../../utils/TableTags/TableTags.utils';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import NoSearchResultsPlaceholder from '../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import ErrorPlaceHolder from '../../common/ErrorWithPlaceholder/ErrorPlaceHolder';
 import Table from '../../common/Table/Table';
@@ -289,6 +295,8 @@ export const DashboardChartTable = ({
 
   const { tagFilterState, filteredData, handleTableChange } =
     useTreeTagFilter(charts);
+  const { searchText, searchedData, searchProps } =
+    useColumnSearch(filteredData);
 
   const tableColumn: ColumnsType<ChartType> = useMemo(
     () => [
@@ -307,7 +315,9 @@ export const DashboardChartTable = ({
           return (
             <div className="d-flex items-center">
               <Link to={getChartDetailsPath(record?.fullyQualifiedName ?? '')}>
-                <span className="break-all">{chartName}</span>
+                <span className="break-all">
+                  {highlightSearchArrayElement(chartName, searchText)}
+                </span>
               </Link>
             </div>
           );
@@ -339,7 +349,7 @@ export const DashboardChartTable = ({
             <TableDescription
               columnData={{
                 fqn: record.fullyQualifiedName ?? '',
-                field: record.description,
+                field: highlightSearchText(record.description, searchText),
               }}
               entityFqn={dashboardDetails?.fullyQualifiedName ?? ''}
               entityType={EntityType.DASHBOARD}
@@ -408,6 +418,7 @@ export const DashboardChartTable = ({
       handleUpdateChart,
       handleChartTagSelection,
       charts,
+      searchText,
       tagFilterState,
     ]
   );
@@ -439,7 +450,7 @@ export const DashboardChartTable = ({
         className="align-table-filter-left"
         columns={tableColumn}
         data-testid="charts-table"
-        dataSource={filteredData}
+        dataSource={searchedData}
         defaultVisibleColumns={DEFAULT_DASHBOARD_CHART_VISIBLE_COLUMNS}
         extraTableFilters={
           <span>
@@ -454,7 +465,11 @@ export const DashboardChartTable = ({
           </span>
         }
         locale={{
-          emptyText: (
+          emptyText: searchText ? (
+            <div className="tw:relative tw:min-h-70">
+              <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+            </div>
+          ) : (
             <ErrorPlaceHolder
               className="border-none mt-0-important"
               type={ERROR_PLACEHOLDER_TYPE.NO_DATA}
@@ -464,6 +479,7 @@ export const DashboardChartTable = ({
         pagination={false}
         rowKey="fullyQualifiedName"
         scroll={{ x: 1200 }}
+        searchProps={searchProps}
         size="small"
         staticVisibleColumns={[TABLE_COLUMNS_KEYS.CHART_NAME]}
         onChange={handleTableChange}
