@@ -23,8 +23,8 @@ import type {
   LineageSearchMatch,
   NodeData,
 } from '../../interface/lineage.interface';
-import type { Aggregations } from '../../interface/search.interface';
 import type { QueryFieldInterface } from '../../interface/queryFilter.interface';
+import type { Aggregations } from '../../interface/search.interface';
 import { getQuickFilterQuery } from '../ExplorePureUtils';
 
 export interface LineageNodeRef {
