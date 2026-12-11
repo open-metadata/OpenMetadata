@@ -137,6 +137,29 @@ describe('FilterSelect', () => {
     );
   });
 
+  it('bolds the trigger label only while its menu is open', () => {
+    const props = {
+      label: 'Service',
+      options: OPTIONS,
+      triggerVariant: 'button' as const,
+      onChange: vi.fn(),
+    };
+    const { rerender } = render(
+      <FilterSelect {...props} isOpen={false} selectedValues={[]} />
+    );
+    const text = screen.getByTestId('search-dropdown-Service');
+
+    expect(text).not.toHaveClass('tw:font-bold');
+    // The reserved bold width comes from the label itself, so the row doesn't shift on open.
+    expect(text).toHaveAttribute('data-label', 'Service');
+
+    rerender(<FilterSelect {...props} isOpen selectedValues={[]} />);
+
+    expect(screen.getByTestId('search-dropdown-Service')).toHaveClass(
+      'tw:font-bold'
+    );
+  });
+
   it('resyncs staged selections on a controlled programmatic open', () => {
     const onChange = vi.fn();
     const props = {

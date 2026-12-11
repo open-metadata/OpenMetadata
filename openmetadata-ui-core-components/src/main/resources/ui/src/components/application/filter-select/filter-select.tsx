@@ -125,7 +125,15 @@ export const TriggerButton = ({
         iconTrailing={isOpen ? ChevronUp : ChevronDown}
         isDisabled={isDisabled}
         size={bordered ? 'md' : 'sm'}>
-        <span data-testid={`search-dropdown-${label}`} id={textId}>
+        <span
+          className={cx(
+            // A hidden bold copy reserves the open width, so bolding the label doesn't shift the row.
+            'tw:inline-flex tw:flex-col tw:after:invisible tw:after:h-0 tw:after:overflow-hidden tw:after:font-bold tw:after:content-[attr(data-label)]',
+            isOpen && 'tw:font-bold'
+          )}
+          data-testid={`search-dropdown-${label}`}
+          data-label={text}
+          id={textId}>
           {text}
         </span>
         {countBadge}
