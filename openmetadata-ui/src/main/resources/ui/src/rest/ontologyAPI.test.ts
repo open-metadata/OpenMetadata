@@ -53,7 +53,6 @@ import {
   listOntologyPacks,
   listOntologyReleases,
   listRelationshipTypes,
-  materializeInferenceRules,
   patchOntologyConcept,
   putOntologyConceptBinding,
   releaseOntologyEditLock,
@@ -586,20 +585,6 @@ describe('ontologyAPI', () => {
     expect(mockedApiClient.put).toHaveBeenCalledWith(
       '/rdf/rules/custom-rule',
       rule
-    );
-    expect(result).toEqual(response.data);
-  });
-
-  it('materializes one rule with explicit force semantics', async () => {
-    const response = { data: { failedRules: 0, successfulRules: 1 } };
-    mockedApiClient.post.mockResolvedValue(response);
-
-    const result = await materializeInferenceRules(true, 'custom-rule');
-
-    expect(mockedApiClient.post).toHaveBeenCalledWith(
-      '/rdf/rules/materialize',
-      undefined,
-      { params: { force: true, ruleName: 'custom-rule' } }
     );
     expect(result).toEqual(response.data);
   });

@@ -13,16 +13,14 @@
 
 package org.openmetadata.sdk.services.ontology;
 
-import org.openmetadata.schema.api.configuration.rdf.InferenceMaterializationResult;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRuleList;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRuleStatus;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpClient;
 import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.sdk.network.RequestOptions;
 
-/** Typed SDK client for durable RDF inference rules and materialization. */
+/** Typed SDK client for stored RDF inference rules. */
 public final class InferenceRuleService {
   private static final String BASE_PATH = "/v1/rdf/rules";
   private final HttpClient httpClient;
@@ -46,21 +44,6 @@ public final class InferenceRuleService {
 
   public void delete(final String name) throws OpenMetadataException {
     httpClient.execute(HttpMethod.DELETE, rulePath(name), null, Void.class);
-  }
-
-  public InferenceMaterializationResult materialize(final boolean force, final String ruleName)
-      throws OpenMetadataException {
-    final RequestOptions.Builder options =
-        RequestOptions.builder().queryParam("force", Boolean.toString(force));
-    if (ruleName != null) {
-      options.queryParam("ruleName", ruleName);
-    }
-    return httpClient.execute(
-        HttpMethod.POST,
-        BASE_PATH + "/materialize",
-        null,
-        InferenceMaterializationResult.class,
-        options.build());
   }
 
   private static String rulePath(final String name) {

@@ -1,9 +1,9 @@
-# Retire the scheduled RDF inference app in 2.1
+# Retire scheduled and on-demand RDF inference runs in 2.1
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-10 (initial)
 - **Deciders:** Pere Miquel Brull
-- **Guard:** RetiredRdfInferenceAppMigrationIT and review of the app seeds
+- **Guard:** RetiredRdfInferenceAppMigrationIT and RdfInferenceMaterializationIT#removedMaterializeRouteReturns405
 - **Related:** ADR:2026-10-11-asserted-only-rdf-reads-name-every-non-inferred-graph
 
 ## Context
@@ -16,9 +16,9 @@ runs report completion with zero rules processed.
 Remove the scheduled app and its marketplace entry from the 2.1.2 seeds. The native 2.1.2
 migration removes the persisted Quartz jobs and app entries before startup in OpenMetadata
 and Collate.
-Administrators can still refresh the inference graphs by calling `POST /v1/rdf/rules/materialize`.
+Retire `POST /v1/rdf/rules/materialize` and its SDK and UI clients in the same release.
 
 ## Consequences
 
-Installations that enabled the app's schedule move to explicit refreshes. The upgrade preserves
-stored rules, derived facts, and historical run records.
+The upgrade preserves stored rules, derived facts, and historical run records. Existing inferred
+graphs contain facts from the last successful run and can become stale as the source graph changes.

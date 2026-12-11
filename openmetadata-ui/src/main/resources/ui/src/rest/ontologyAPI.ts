@@ -14,7 +14,6 @@
 import { AxiosResponse, isAxiosError } from 'axios';
 import { Operation } from 'fast-json-patch';
 import { PagingResponse } from 'Models';
-import { InferenceMaterializationResult } from '../generated/api/configuration/rdf/inferenceMaterializationResult';
 import { InferenceRuleList } from '../generated/api/configuration/rdf/inferenceRuleList';
 import {
   InferenceRule,
@@ -1013,20 +1012,6 @@ export const upsertInferenceRule = async (
 
 export const deleteInferenceRule = async (name: string) => {
   await APIClient.delete(`${INFERENCE_RULES_PATH}/${name}`);
-};
-
-export const materializeInferenceRules = async (
-  force = false,
-  ruleName?: string
-) => {
-  const response = await APIClient.post<
-    undefined,
-    AxiosResponse<InferenceMaterializationResult>
-  >(`${INFERENCE_RULES_PATH}/materialize`, undefined, {
-    params: { force, ruleName },
-  });
-
-  return response.data;
 };
 
 export const listOntologyPacks = async () => {

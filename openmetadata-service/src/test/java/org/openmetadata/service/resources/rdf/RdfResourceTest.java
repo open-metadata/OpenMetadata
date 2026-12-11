@@ -48,7 +48,6 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.api.configuration.rdf.CustomOntology;
 import org.openmetadata.schema.api.configuration.rdf.CustomOntologyClass;
-import org.openmetadata.schema.api.configuration.rdf.InferenceMaterializationResult;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRuleList;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRuleStatus;
@@ -446,26 +445,20 @@ class RdfResourceTest {
     final InferenceRuleService service = Mockito.mock(InferenceRuleService.class);
     final InferenceRule rule = new InferenceRule().withName("custom-rule");
     final InferenceRuleStatus status = new InferenceRuleStatus().withRule(rule);
-    final InferenceMaterializationResult materialization =
-        new InferenceMaterializationResult().withSuccessfulRules(1);
     when(service.list()).thenReturn(List.of(status));
     when(service.upsert("custom-rule", rule)).thenReturn(status);
-    when(service.materialize(true, "custom-rule")).thenReturn(materialization);
     rdfResource = new RdfResource(authorizer, () -> null, null, service);
 
     final InferenceRuleList listed =
         (InferenceRuleList) rdfResource.listInferenceRules(securityContext).getEntity();
     final Response saved = rdfResource.upsertInferenceRule(securityContext, "custom-rule", rule);
-    final Response materialized =
-        rdfResource.materializeInferenceRules(securityContext, true, "custom-rule");
     final Response deleted = rdfResource.deleteInferenceRule(securityContext, "custom-rule");
 
     assertEquals(List.of(status), listed.getRules());
     assertEquals(status, saved.getEntity());
-    assertEquals(materialization, materialized.getEntity());
     assertEquals(Response.Status.NO_CONTENT.getStatusCode(), deleted.getStatus());
     verify(service).delete("custom-rule");
-    verify(authorizer, Mockito.times(4)).authorizeAdmin(securityContext);
+    verify(authorizer, Mockito.times(3)).authorizeAdmin(securityContext);
   }
 
   @Test

@@ -13,36 +13,39 @@
 
 package org.openmetadata.it.util;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Objects;
 import org.awaitility.Awaitility;
 import org.openmetadata.schema.api.configuration.rdf.InferenceMaterializationResult;
-import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.rdf.RdfRepository;
+import org.openmetadata.service.rdf.inference.InferenceRuleService;
+import org.openmetadata.service.rdf.inference.InferenceRunInProgressException;
+import org.openmetadata.service.rdf.inference.InferenceRunSupersededException;
 
 /** Materialization runs that tolerate contention for the cluster-wide run lock. */
 public final class RdfInferenceRuns {
-  private static final int CONFLICT = 409;
   private static final Duration RUN_LOCK_WAIT = Duration.ofMinutes(3);
   private static final Duration RETRY_INTERVAL = Duration.ofSeconds(1);
 
   private RdfInferenceRuns() {}
 
   /**
-   * Retry a 409 when another materialization holds the lock or concurrent writes supersede the run.
+   * Retry when another materialization holds the lock or concurrent writes supersede the run.
    */
   public static InferenceMaterializationResult materializeWhenIdle(
       final boolean force, final String ruleName) {
+    final InferenceRuleService inferenceRules =
+        InferenceRuleService.forRepository(
+            RdfRepository.getInstance(), Entity.getCollectionDAO(), Clock.systemUTC());
     return Awaitility.await("inference materialization run")
         .atMost(RUN_LOCK_WAIT)
         .pollInterval(RETRY_INTERVAL)
-        .ignoreExceptionsMatching(RdfInferenceRuns::isRunInProgress)
-        .until(
-            () -> SdkClients.adminClient().inferenceRules().materialize(force, ruleName),
-            Objects::nonNull);
-  }
-
-  private static boolean isRunInProgress(final Throwable failure) {
-    return failure instanceof OpenMetadataException exception
-        && exception.getStatusCode() == CONFLICT;
+        .ignoreExceptionsMatching(
+            failure ->
+                failure instanceof InferenceRunInProgressException
+                    || failure instanceof InferenceRunSupersededException)
+        .until(() -> inferenceRules.materialize(force, ruleName), Objects::nonNull);
   }
 }

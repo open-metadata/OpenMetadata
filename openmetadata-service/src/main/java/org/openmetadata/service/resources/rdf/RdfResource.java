@@ -45,7 +45,6 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.configuration.rdf.CustomOntology;
-import org.openmetadata.schema.api.configuration.rdf.InferenceMaterializationResult;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRuleList;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRuleStatus;
@@ -479,8 +478,7 @@ public class RdfResource {
       summary = "Delete a custom inference rule and its materialized graph",
       description =
           "Marks the remaining rules dirty, since they may have read the deleted rule's "
-              + "conclusions. When a materialization run is in progress, the next run removes "
-              + "the deleted rule's graph.",
+              + "conclusions.",
       responses = {
         @ApiResponse(responseCode = "204", description = "Rule deleted"),
         @ApiResponse(responseCode = "400", description = "System rules cannot be deleted"),
@@ -492,44 +490,6 @@ public class RdfResource {
     authorizer.authorizeAdmin(securityContext);
     inferenceRuleService().delete(name);
     return Response.noContent().build();
-  }
-
-  @POST
-  @Path("/rules/materialize")
-  @Produces(MediaType.APPLICATION_JSON)
-  @Operation(
-      operationId = "materializeInferenceRules",
-      summary = "Materialize inference rules to a fixed point inside Fuseki",
-      description =
-          "Recomputes every rule from the stored graph when any rule is dirty, or when forced. "
-              + "Rules read each other's conclusions, so the whole bundle always runs together.",
-      responses = {
-        @ApiResponse(responseCode = "200", description = "Materialization completed"),
-        @ApiResponse(responseCode = "403", description = "Forbidden"),
-        @ApiResponse(responseCode = "404", description = "The requested rule does not exist"),
-        @ApiResponse(
-            responseCode = "409",
-            description =
-                "Another run is in progress or took this run over, or writes kept changing the"
-                    + " rules' inputs until the run ran out of passes; the rules stay dirty"),
-        @ApiResponse(responseCode = "503", description = "Materialized inference is disabled")
-      })
-  public Response materializeInferenceRules(
-      @Context final SecurityContext securityContext,
-      @Parameter(description = "Recompute even when no rule is dirty")
-          @QueryParam("force")
-          @DefaultValue("false")
-          final boolean force,
-      @Parameter(
-              description =
-                  "Rule that must exist. The run still computes every rule, because rules read "
-                      + "each other's conclusions.")
-          @QueryParam("ruleName")
-          final String ruleName) {
-    authorizer.authorizeAdmin(securityContext);
-    final InferenceMaterializationResult result =
-        inferenceRuleService().materialize(force, ruleName);
-    return Response.ok(result).build();
   }
 
   @GET

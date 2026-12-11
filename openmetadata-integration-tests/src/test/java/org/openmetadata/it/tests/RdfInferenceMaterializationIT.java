@@ -199,8 +199,9 @@ public class RdfInferenceMaterializationIT {
   }
 
   @Test
-  void materializeRulesAsNonAdminReturns403(final TestNamespace namespace) throws Exception {
-    assertEquals(403, nonAdminRequest("POST", MATERIALIZE_PATH, null).statusCode());
+  void removedMaterializeRouteReturns405() throws Exception {
+    final HttpResponse<String> response = adminRequest("POST", MATERIALIZE_PATH, null);
+    assertEquals(405, response.statusCode(), response.body());
   }
 
   @Test

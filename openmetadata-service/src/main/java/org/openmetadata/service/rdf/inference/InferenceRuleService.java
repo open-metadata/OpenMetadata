@@ -22,7 +22,7 @@ import org.openmetadata.schema.api.configuration.rdf.InferenceRuleStatus;
 import org.openmetadata.service.jdbi3.RdfInfraDAOs;
 import org.openmetadata.service.rdf.RdfRepository;
 
-/** Application service shared by REST and scheduled inference execution. */
+/** Manages stored RDF inference rules and their Fuseki graphs. */
 public final class InferenceRuleService {
   private final InferenceRuleRepository ruleRepository;
   private final InferenceMaterializer materializer;
