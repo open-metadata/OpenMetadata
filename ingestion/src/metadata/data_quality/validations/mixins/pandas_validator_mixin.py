@@ -41,6 +41,7 @@ from metadata.profiler.metrics.core import add_props
 from metadata.profiler.metrics.registry import Metrics
 from metadata.utils.datalake.datalake_utils import GenericDataFrameColumnParser
 from metadata.utils.entity_link import get_decoded_column
+from metadata.utils.fqn import split_raw_name, unquote_name
 from metadata.utils.sqa_like_column import SQALikeColumn
 
 
@@ -90,10 +91,13 @@ class PandasValidatorMixin:
         """
         first_df = next(dfs())
         name = get_decoded_column(entity_link)
-        if name not in first_df.columns and "." in name:
+        parts = split_raw_name(name)
+        if len(parts) == 1:
+            name = unquote_name(parts[0])
+        elif name not in first_df.columns:
             raise ValueError("Nested column tests not supported for pandas (including row-level and tableDiff tests)")
         column = first_df[name]
-        _type = GenericDataFrameColumnParser.fetch_col_types(first_df, get_decoded_column(entity_link))
+        _type = GenericDataFrameColumnParser.fetch_col_types(first_df, name)
         sqa_like_column = SQALikeColumn(
             name=column.name,
             type=_type,

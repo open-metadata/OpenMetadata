@@ -26,6 +26,7 @@ from metadata.data_quality.validations.utils import (
     build_typed_text_clause,
     coerce_test_case_param_value,
 )
+from metadata.utils.fqn import split_raw_name, unquote_name
 from metadata.utils.helpers import is_safe_sql_query
 from metadata.utils.logger import test_suite_logger
 from metadata.utils.sqa_utils import escape_identifier_for_text_clause
@@ -62,8 +63,20 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
 
         raw_params = self._get_raw_user_params()
 
+        column_reference = column_name
+        parts = split_raw_name(column_name)
+        if len(parts) > 1:
+            dialect = cast("QueryRunner", self.runner).session.connection().dialect
+            column_reference = ".".join(
+                dialect.identifier_preparer.quote_identifier(unquote_name(part)) for part in parts
+            )
+            # TextClause applies DBAPI percent escaping when it compiles the final query.
+            if dialect.paramstyle in {"format", "pyformat"}:
+                column_reference = column_reference.replace("%%", "%")
+            column_reference = escape_identifier_for_text_clause(column_reference)
+
         bind_params_template = {
-            "column_name": column_name,
+            "column_name": column_reference,
             "table_name": escape_identifier_for_text_clause(table_name),
         }
         for param_name in raw_params:

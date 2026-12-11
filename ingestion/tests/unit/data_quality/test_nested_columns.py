@@ -99,12 +99,20 @@ def test_nested_statement_compilation(catalog, interface, dialect, reference, sa
     assert catalog.columns[0].children[0].children[0].name.root == "select"
 
 
-def test_pandas_rejects_nested_but_preserves_literal_dots():
+def test_pandas_rejects_nested():
     runner = PandasRunner.from_dataframe(pd.DataFrame({"address": [{"city": "Paris"}]}))
     with pytest.raises(ValueError, match="Nested column tests not supported for pandas"):
         PandasValidatorMixin.get_column_from_list("address.city", runner)
-    runner = PandasRunner.from_dataframe(pd.DataFrame({"address.city": ["Paris"]}))
-    assert PandasValidatorMixin.get_column_from_list("address.city", runner).name == "address.city"
+
+
+@pytest.mark.parametrize("column_path", ["address.city", '"address.city"'])
+def test_pandas_resolves_flat_column_with_literal_dot(column_path):
+    runner = PandasRunner.from_dataframe(pd.DataFrame({"address.city": [42]}))
+    column = PandasValidatorMixin.get_column_from_list(
+        f"<#E::table::service.db.schema.users::columns::{column_path}>", runner
+    )
+    assert column.name == "address.city"
+    assert column.type == DataType.INT
 
 
 def test_quoted_path_resolves_projected_leaf(catalog):
