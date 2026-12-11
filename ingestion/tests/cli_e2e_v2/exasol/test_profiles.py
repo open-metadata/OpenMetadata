@@ -107,7 +107,7 @@ def test_profiler_metrics(cli, exasol):
     )
 
 
-@pytest.mark.e2e_contract("profile.metrics")
+@pytest.mark.e2e_contract("profile.sample.rows")
 def test_profiler_random_row_sample(cli, exasol):
     """A randomized ROWS sample profiles exactly that many of the five customers."""
     filters = _filters("customers")
