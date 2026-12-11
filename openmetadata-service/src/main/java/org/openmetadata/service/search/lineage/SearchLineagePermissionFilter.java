@@ -170,12 +170,12 @@ public class SearchLineagePermissionFilter {
    */
   public void filterUpstreamLineage(
       SecurityContext securityContext, List<Map<String, Object>> documents) {
-    List<List<Map<String, Object>>> entryLists =
-        documents.stream().map(UpstreamLineageEntries::of).toList();
     Map<UUID, EntityReference> referenced = new LinkedHashMap<>();
-    entryLists.forEach(entries -> UpstreamLineageEntries.addReferences(entries, referenced));
+    documents.forEach(
+        document ->
+            UpstreamLineageEntries.addReferences(UpstreamLineageEntries.of(document), referenced));
     Set<UUID> viewable = viewableIds(securityContext, referenced.values());
-    entryLists.forEach(entries -> UpstreamLineageEntries.retainViewable(entries, viewable));
+    documents.forEach(document -> UpstreamLineageEntries.retainViewable(document, viewable));
   }
 
   /** The depth-based request for the graph an entity-count page is cut from. */
@@ -276,7 +276,10 @@ public class SearchLineagePermissionFilter {
     lineage
         .getNodes()
         .values()
-        .forEach(node -> UpstreamLineageEntries.retainViewable(upstreamLineageOf(node), viewable));
+        .forEach(
+            node ->
+                UpstreamLineageEntries.retainViewable(
+                    node == null ? null : node.getEntity(), viewable));
   }
 
   private Set<UUID> viewableReferences(

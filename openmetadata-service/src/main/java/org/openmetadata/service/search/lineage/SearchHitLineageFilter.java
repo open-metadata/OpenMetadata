@@ -34,8 +34,8 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * ADR:2026-12-11-search-hits-name-only-the-lineage-the-caller-can-view
  */
 public final class SearchHitLineageFilter {
-  private static final String FIELD = UpstreamLineageEntries.FIELD;
-  private static final String QUOTED_FIELD = "\"" + FIELD + "\"";
+  private static final List<String> LINEAGE_FIELDS =
+      List.of(UpstreamLineageEntries.FIELD, UpstreamLineageEntries.SQL_QUERIES);
   private static final String HITS = "hits";
   private static final String SOURCE = "_source";
   private static final String INNER_HITS = "inner_hits";
@@ -86,7 +86,7 @@ public final class SearchHitLineageFilter {
     return result;
   }
 
-  /** The hit sources that carry {@code upstreamLineage}: hits, inner hits and aggregation hits. */
+  /** The hit sources that carry lineage: hits, inner hits and aggregation hits. */
   static List<ObjectNode> sourcesWithLineage(JsonNode root) {
     List<ObjectNode> sources = new ArrayList<>();
     addHitSources(root.path(HITS).path(HITS), sources);
@@ -95,7 +95,9 @@ public final class SearchHitLineageFilter {
   }
 
   private static boolean mayNameLineage(Object body) {
-    return body instanceof String json ? json.contains(QUOTED_FIELD) : body != null;
+    return body instanceof String json
+        ? LINEAGE_FIELDS.stream().anyMatch(field -> json.contains("\"" + field + "\""))
+        : body != null;
   }
 
   private void filterSources(List<ObjectNode> sources, SecurityContext securityContext) {
@@ -103,19 +105,30 @@ public final class SearchHitLineageFilter {
         sources.stream().map(SearchHitLineageFilter::lineageOf).toList();
     permissionFilter.filterUpstreamLineage(securityContext, documents);
     for (int i = 0; i < sources.size(); i++) {
-      sources.get(i).set(FIELD, JsonUtils.valueToTree(documents.get(i).get(FIELD)));
+      writeLineage(documents.get(i), sources.get(i));
     }
   }
 
   private static Map<String, Object> lineageOf(ObjectNode source) {
     Map<String, Object> document = new HashMap<>();
-    document.put(FIELD, JsonUtils.convertValue(source.get(FIELD), Object.class));
+    LINEAGE_FIELDS.stream()
+        .filter(source::hasNonNull)
+        .forEach(
+            field -> document.put(field, JsonUtils.convertValue(source.get(field), Object.class)));
     return document;
+  }
+
+  private static void writeLineage(Map<String, Object> document, ObjectNode source) {
+    document.forEach((field, value) -> source.set(field, JsonUtils.valueToTree(value)));
+  }
+
+  private static boolean carriesLineage(ObjectNode source) {
+    return LINEAGE_FIELDS.stream().anyMatch(source::hasNonNull);
   }
 
   private static void addHitSources(JsonNode hits, List<ObjectNode> sources) {
     for (JsonNode hit : hits) {
-      if (hit.path(SOURCE) instanceof ObjectNode source && source.hasNonNull(FIELD)) {
+      if (hit.path(SOURCE) instanceof ObjectNode source && carriesLineage(source)) {
         sources.add(source);
       }
       for (JsonNode innerHits : hit.path(INNER_HITS)) {

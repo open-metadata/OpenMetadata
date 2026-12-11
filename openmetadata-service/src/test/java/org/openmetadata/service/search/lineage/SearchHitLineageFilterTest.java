@@ -88,6 +88,8 @@ class SearchHitLineageFilterTest {
     assertFalse(entries.get(0).has("pipelineEntityType"));
     assertEquals("select 1", entries.at("/0/sqlQuery").asText());
     assertEquals(
+        "{\"1\":\"select visible\"}", root.at("/hits/hits/0/_source/lineageSqlQueries").toString());
+    assertEquals(
         0, root.at("/hits/hits/0/inner_hits/columns/hits/hits/0/_source/upstreamLineage").size());
     assertEquals(0, root.at("/aggregations/top/hits/hits/0/_source/upstreamLineage").size());
     assertFalse(root.toString().contains(HIDDEN_TABLE.toString()));
@@ -113,6 +115,18 @@ class SearchHitLineageFilterTest {
 
     JsonNode root = JsonUtils.valueToTree(result.getEntity());
     assertEquals(1, root.at("/hits/hits/0/_source/upstreamLineage").size());
+  }
+
+  @Test
+  void aHitWhoseEntriesAreNotReturnedLosesItsSql() {
+    String body =
+        "{\"hits\":{\"hits\":[{\"_source\":{\"lineageSqlQueries\":{\"1\":\"select hidden\"}}}]}}";
+
+    Response result =
+        filterWith(Set.of(), new ArrayList<>()).filter(Response.ok(body).build(), null);
+
+    JsonNode root = JsonUtils.readTree((String) result.getEntity());
+    assertEquals(0, root.at("/hits/hits/0/_source/lineageSqlQueries").size());
   }
 
   @Test
@@ -150,6 +164,10 @@ class SearchHitLineageFilterTest {
 
   /** One hit with a kept and a dropped edge, an inner hit and an aggregation hit. */
   private static String page() {
+    Map<String, Object> kept = UpstreamLineageEntriesTest.entry(VISIBLE_TABLE, HIDDEN_PIPELINE);
+    kept.put("sqlQueryKey", "1");
+    Map<String, Object> dropped = UpstreamLineageEntriesTest.entry(HIDDEN_TABLE, null);
+    dropped.put("sqlQueryKey", "2");
     Map<String, Object> hit =
         Map.of(
             "_source",
@@ -157,9 +175,9 @@ class SearchHitLineageFilterTest {
                 "name",
                 "target",
                 "upstreamLineage",
-                List.of(
-                    UpstreamLineageEntriesTest.entry(VISIBLE_TABLE, HIDDEN_PIPELINE),
-                    UpstreamLineageEntriesTest.entry(HIDDEN_TABLE, null))),
+                List.of(kept, dropped),
+                "lineageSqlQueries",
+                Map.of("1", "select visible", "2", "select hidden")),
             "inner_hits",
             Map.of("columns", hitsOf(INNER_HIDDEN_TABLE)));
     return JsonUtils.pojoToJson(

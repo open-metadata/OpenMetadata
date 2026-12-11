@@ -118,7 +118,7 @@ class SearchHitLineageVisibilityIT extends McpTestBase {
       JsonNode kept = hit.at("/_source/upstreamLineage/0");
       assertThat(kept.has("pipeline")).as(route + " pipeline").isFalse();
       assertThat(kept.has("pipelineEntityType")).as(route + " pipeline type").isFalse();
-      assertThat(kept.path("sqlQuery").asText()).as(route + " sql").isEqualTo(VISIBLE_SQL);
+      assertThat(sqlOf(hit.path("_source"))).as(route + " sql").containsExactly(VISIBLE_SQL);
       assertNamesNothingHidden(hit, fixture, route.name());
     }
   }
@@ -168,6 +168,10 @@ class SearchHitLineageVisibilityIT extends McpTestBase {
         .containsExactly(fixture.visibleSource().getFullyQualifiedName());
     assertThat(fqnsOf(requested.path(UPSTREAM_LINEAGE), "pipeline")).isEmpty();
     assertNamesNothingHidden(requested, fixture, "search_metadata with upstreamLineage");
+
+    JsonNode sqlOnly = searchMetadataHit(fixture.target(), restricted, "lineageSqlQueries");
+    assertThat(sqlOf(sqlOnly)).containsExactly(VISIBLE_SQL);
+    assertNamesNothingHidden(sqlOnly, fixture, "search_metadata with lineageSqlQueries");
 
     JsonNode notRequested = searchMetadataHit(fixture.target(), restricted, null);
     assertThat(notRequested.has(UPSTREAM_LINEAGE)).isFalse();
@@ -335,6 +339,13 @@ class SearchHitLineageVisibilityIT extends McpTestBase {
             .path("results");
     assertThat(results.size()).as("search_metadata results").isEqualTo(1);
     return results.get(0);
+  }
+
+  /** Edge SQL is stored once per document, named by each entry's sqlQueryKey. */
+  private static Set<String> sqlOf(JsonNode document) {
+    Set<String> sql = new TreeSet<>();
+    document.path("lineageSqlQueries").forEach(query -> sql.add(query.asText()));
+    return sql;
   }
 
   private static Set<String> upstreamIds(JsonNode hit) {

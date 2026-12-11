@@ -96,6 +96,33 @@ class UpstreamLineageEntriesTest {
   }
 
   @Test
+  void theDocumentKeepsOnlyTheSqlItsKeptEntriesName() {
+    Map<String, Object> visible = entry(VISIBLE_TABLE, null);
+    visible.put("sqlQueryKey", "1");
+    Map<String, Object> hidden = entry(HIDDEN_TABLE, null);
+    hidden.put("sqlQueryKey", "2");
+    Map<String, Object> document = new HashMap<>();
+    document.put("upstreamLineage", new ArrayList<>(List.of(visible, hidden)));
+    document.put(
+        "lineageSqlQueries", new HashMap<>(Map.of("1", "select visible", "2", "select hidden")));
+
+    UpstreamLineageEntries.retainViewable(document, Set.of(VISIBLE_TABLE));
+
+    assertEquals(1, ((List<?>) document.get("upstreamLineage")).size());
+    assertEquals(Map.of("1", "select visible"), document.get("lineageSqlQueries"));
+  }
+
+  @Test
+  void aDocumentWhoseEntriesAreNotReturnedKeepsNoSql() {
+    Map<String, Object> document = new HashMap<>();
+    document.put("lineageSqlQueries", new HashMap<>(Map.of("1", "select hidden")));
+
+    UpstreamLineageEntries.retainViewable(document, Set.of(VISIBLE_TABLE));
+
+    assertEquals(Map.of(), document.get("lineageSqlQueries"));
+  }
+
+  @Test
   void entriesThatAreNotObjectsAreNotReturned() {
     Map<String, Object> document = new HashMap<>();
     document.put(

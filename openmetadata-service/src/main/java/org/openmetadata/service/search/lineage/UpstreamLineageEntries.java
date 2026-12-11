@@ -16,10 +16,13 @@ package org.openmetadata.service.search.lineage;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.openmetadata.schema.type.EntityReference;
 
 /**
@@ -32,12 +35,17 @@ import org.openmetadata.schema.type.EntityReference;
  *       goes too.
  *   <li>A kept entry keeps its pipeline or stored procedure only when the caller may view it.
  *       Otherwise the reference goes, with its type and the edge id that names it.
+ *   <li>The document keeps an edge's SQL, stored once per document in {@code lineageSqlQueries}
+ *       and named by each entry's {@code sqlQueryKey}, only while a kept entry names it. A
+ *       document whose entries are not in the response keeps none of it.
  * </ul>
  *
  * The decision itself is made by the caller, in one batch over {@link #references}.
  */
 final class UpstreamLineageEntries {
   static final String FIELD = "upstreamLineage";
+  static final String SQL_QUERIES = "lineageSqlQueries";
+  private static final String SQL_QUERY_KEY = "sqlQueryKey";
   private static final String FROM_ENTITY = "fromEntity";
   private static final String PIPELINE = "pipeline";
   private static final String PIPELINE_ENTITY_TYPE = "pipelineEntityType";
@@ -82,12 +90,41 @@ final class UpstreamLineageEntries {
     }
   }
 
+  /** Applies the rule to {@code document}, given the ids of the assets the caller may view. */
+  static void retainViewable(Map<String, Object> document, Set<UUID> viewable) {
+    List<Map<String, Object>> entries = of(document);
+    retainViewable(entries, viewable);
+    retainSqlNamedBy(entries, document);
+  }
+
   /** Applies the rule to {@code entries}, given the ids of the assets the caller may view. */
   static void retainViewable(List<Map<String, Object>> entries, Set<UUID> viewable) {
     entries.removeIf(entry -> !viewable.contains(upstreamOf(entry).getId()));
     entries.stream()
         .filter(entry -> !isViewable(pipelineOf(entry), viewable))
         .forEach(entry -> PIPELINE_FIELDS.forEach(entry::remove));
+  }
+
+  private static void retainSqlNamedBy(
+      List<Map<String, Object>> entries, Map<String, Object> document) {
+    if (document != null && document.get(SQL_QUERIES) != null) {
+      Set<String> named =
+          entries.stream()
+              .map(entry -> entry.get(SQL_QUERY_KEY))
+              .filter(Objects::nonNull)
+              .map(String::valueOf)
+              .collect(Collectors.toSet());
+      Map<String, Object> kept = new LinkedHashMap<>();
+      if (document.get(SQL_QUERIES) instanceof Map<?, ?> queries) {
+        queries.forEach(
+            (key, sql) -> {
+              if (named.contains(String.valueOf(key))) {
+                kept.put(String.valueOf(key), sql);
+              }
+            });
+      }
+      document.put(SQL_QUERIES, kept);
+    }
   }
 
   /**
