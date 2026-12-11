@@ -55,6 +55,7 @@ def _(element, compiler, **kw):
 @compiles(LenFn, Dialects.StarRocks)
 @compiles(LenFn, Dialects.Teradata)
 @compiles(LenFn, Dialects.Informix)
+@compiles(LenFn, Dialects.Exasol)
 def _(element, compiler, **kw):
     return "LENGTH(%s)" % compiler.process(element.clauses, **kw)  # noqa: UP031
 
