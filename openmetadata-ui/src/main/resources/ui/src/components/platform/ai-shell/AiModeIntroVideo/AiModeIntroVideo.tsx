@@ -26,6 +26,8 @@ const AiModeIntroVideoModal = withSuspenseFallback(
  * user's first visit to AI mode and never again once dismissed. Leaving AI
  * mode before then cancels it until the next visit. The player is loaded only
  * for that one visit.
+ *
+ * ADR:2026-12-11-the-ai-mode-intro-video-opens-five-seconds-into-a-first-visit
  */
 const AiModeIntroVideo = () => {
   const currentUser = useApplicationStore((state) => state.currentUser);

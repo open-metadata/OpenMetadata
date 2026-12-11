@@ -16,4 +16,5 @@ export const AI_MODE_INTRO_VIDEO_URL =
 
 // Opening on arrival hides the new layout the video is about; a short wait
 // lets the user see AI mode first.
+// ADR:2026-12-11-the-ai-mode-intro-video-opens-five-seconds-into-a-first-visit
 export const AI_MODE_INTRO_VIDEO_DELAY_MS = 5000;
