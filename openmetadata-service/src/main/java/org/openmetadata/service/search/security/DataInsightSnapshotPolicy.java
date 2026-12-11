@@ -139,7 +139,7 @@ public final class DataInsightSnapshotPolicy {
   private static List<Partition> snapshotPartitions(RowPredicate rbac) {
     Map<RowPredicate, Set<String>> typesByPredicate = new LinkedHashMap<>();
     for (String entityType : DataInsightSnapshotFields.snapshotTypes()) {
-      RowPredicate evaluated = evaluateFor(rbac, entityType);
+      RowPredicate evaluated = evaluateForSnapshot(rbac, entityType);
       if (!RowPredicate.FALSE.equals(evaluated)) {
         typesByPredicate.computeIfAbsent(evaluated, key -> new LinkedHashSet<>()).add(entityType);
       }
@@ -153,6 +153,18 @@ public final class DataInsightSnapshotPolicy {
   private static Partition guarded(Target target, Set<String> types, RowPredicate rows) {
     return new Partition(
         target, types, RowPredicate.and(RowPredicate.inResources(Set.copyOf(types)), rows));
+  }
+
+  /**
+   * {@code rbac} for the snapshot rows of {@code entityType}; for a type in {@link
+   * DataInsightSnapshotFields#LEFT_OUT_WHEN_UNJUDGED}, no row when the policy cannot judge it.
+   */
+  private static RowPredicate evaluateForSnapshot(RowPredicate rbac, String entityType) {
+    RowPredicate evaluated = evaluateFor(rbac, entityType);
+    return DataInsightSnapshotFields.LEFT_OUT_WHEN_UNJUDGED.contains(entityType)
+            && !exact(evaluated)
+        ? RowPredicate.FALSE
+        : evaluated;
   }
 
   /** {@code predicate} as it decides the snapshot documents of {@code entityType}. */

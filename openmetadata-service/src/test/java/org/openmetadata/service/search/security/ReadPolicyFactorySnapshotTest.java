@@ -293,14 +293,15 @@ class ReadPolicyFactorySnapshotTest {
 
   @Test
   void theSnapshotExactnessIsIndependentOfTheLiveExactness() {
-    SubjectContext ownerEverywhere = subject(allowAll(), denyUnowned(Entity.ALL_RESOURCES));
-    AccessScope scope = AccessScope.forUser(ownerEverywhere);
+    SubjectContext reviewerLimited =
+        subject(allowAll(), deny("!isReviewer()", Entity.DATA_PRODUCT));
+    AccessScope scope = AccessScope.forUser(reviewerLimited);
 
     ReadPolicy live = factory(true).forRead(scope, chart(true));
     ReadPolicy snapshot = factory(true).forRead(scope, snapshotChart());
 
-    assertTrue(live.exact(), "the live indexes hold every owner");
-    assertFalse(snapshot.exact(), "a test case snapshot does not hold its table's owners");
+    assertTrue(live.exact(), "the live indexes hold every reviewer");
+    assertFalse(snapshot.exact(), "the copy does not hold a data product's reviewers");
   }
 
   @Test
@@ -313,7 +314,8 @@ class ReadPolicyFactorySnapshotTest {
 
   /**
    * How often the copy refuses: of the policy shapes the tests use, those whose rules reach an
-   * attribute the copy does not hold are refused, every other one is answered.
+   * attribute the copy does not hold are refused, every other one is answered. A rule over all
+   * resources is answered: the test case rows it cannot judge are left out (default 6).
    */
   @Test
   void theFixturePoliciesTheCopyCannotJudgeAreRefused() {
@@ -352,11 +354,7 @@ class ReadPolicyFactorySnapshotTest {
         });
 
     assertEquals(
-        List.of(
-            "owner deny on all",
-            "tag deny on table",
-            "reviewer deny on data product",
-            "domain-only access (DomainOnlyAccessPolicy)"),
+        List.of("tag deny on table", "reviewer deny on data product"),
         refused,
         refused.size() + " of " + fixtures.size() + " fixture policies are refused");
   }

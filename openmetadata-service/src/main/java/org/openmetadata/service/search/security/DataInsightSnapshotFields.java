@@ -50,6 +50,14 @@ public final class DataInsightSnapshotFields {
     UNKNOWN
   }
 
+  /**
+   * Types whose rows a policy that cannot judge them leaves out, rather than refusing the read:
+   * every attribute of a test case row is unknown on the copy, so a condition over all resources
+   * would otherwise refuse every snapshot chart
+   * (ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy, default 6).
+   */
+  public static final Set<String> LEFT_OUT_WHEN_UNJUDGED = Set.of(Entity.TEST_CASE);
+
   /** Data-quality types that reach the copy's wildcard as live index documents, not snapshots. */
   public static final Set<String> LIVE_ALIAS_TYPES =
       Set.of(Entity.TEST_CASE_RESULT, Entity.TEST_CASE_RESOLUTION_STATUS);

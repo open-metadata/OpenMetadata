@@ -102,11 +102,28 @@ class DataInsightSnapshotPolicyTest {
     assertTrue(onTablesOnly.exact(), "the owner leaf never reaches test cases");
 
     RowPredicate ownerOnEverything = OWNED;
-    Rewrite onAll = DataInsightSnapshotPolicy.rewrite(ownerOnEverything);
-    assertFalse(onAll.exact(), "a test case is judged by the entity it tests");
     assertInstanceOf(
         Approx.class, DataInsightSnapshotPolicy.evaluateFor(ownerOnEverything, Entity.TEST_CASE));
     assertEquals(OWNED, DataInsightSnapshotPolicy.evaluateFor(ownerOnEverything, Entity.TABLE));
+  }
+
+  /** Default 6: test case rows a policy cannot judge are left out, and every other row counts. */
+  @Test
+  void testCaseRowsAPolicyCannotJudgeAreLeftOutAndTheRestStaysExact() {
+    Rewrite onAll = DataInsightSnapshotPolicy.rewrite(OWNED);
+    Rewrite onTablesOnly = DataInsightSnapshotPolicy.rewrite(DENY_UNOWNED_TABLES);
+
+    assertTrue(onAll.exact(), "a test case is judged by the entity it tests, so it is left out");
+    assertTrue(
+        onAll.partitions().stream().noneMatch(p -> p.entityTypes().contains(Entity.TEST_CASE)),
+        "no partition keeps a test case row");
+    assertTrue(
+        onAll.partitions().stream().anyMatch(p -> p.entityTypes().contains(Entity.TABLE)),
+        "tables are still judged");
+    assertTrue(
+        onTablesOnly.partitions().stream()
+            .anyMatch(p -> p.entityTypes().contains(Entity.TEST_CASE)),
+        "a policy that judges test cases keeps their rows");
   }
 
   @Test
