@@ -27,6 +27,9 @@ import RichTextEditorPreviewerV1 from '../RichTextEditor/RichTextEditorPreviewer
 import { DescriptionSectionProps } from './DescriptionSection.interface';
 import './DescriptionSection.less';
 
+const SECTION_CLASS =
+  'description-section tw:mt-3 tw:border-b-[0.6px] tw:border-subtle tw:px-3.5 tw:pb-4';
+
 const ModalWithMarkdownEditor = withSuspenseFallback(
   lazy(() =>
     import('../../Modals/ModalWithMarkdownEditor/ModalWithMarkdownEditor').then(
@@ -154,7 +157,7 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
   if (!description?.trim()) {
     return (
       <EntityAttachmentProvider entityFqn={entityFqn} entityType={entityType}>
-        <div className="description-section tw:mt-3 tw:border-b-[0.6px] tw:border-subtle tw:px-3.5 tw:pb-4">
+        <div className={SECTION_CLASS}>
           {descriptionHeader}
           <div className="description-content">
             <Typography className={NO_DATA_PLACEHOLDER_CLASS_NAME}>
@@ -172,7 +175,7 @@ const DescriptionSection: React.FC<DescriptionSectionProps> = ({
 
   return (
     <EntityAttachmentProvider entityFqn={entityFqn} entityType={entityType}>
-      <div className="description-section tw:mt-3 tw:border-b-[0.6px] tw:border-subtle tw:px-3.5 tw:pb-4">
+      <div className={SECTION_CLASS}>
         {descriptionHeader}
         <div className="description-content">
           <DescriptionDisplay
