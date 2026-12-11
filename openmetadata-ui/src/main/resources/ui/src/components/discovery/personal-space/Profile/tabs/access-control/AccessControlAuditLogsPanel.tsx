@@ -43,7 +43,6 @@ import React, {
 import type { DateValue } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import AuditLogList from '../../../../../../components/AuditLog/AuditLogList.component';
-import '../../../../../../components/common/atoms/filters/FilterSelection.less';
 import Banner from '../../../../../../components/common/Banner/Banner';
 import { CSVExportWebsocketResponse } from '../../../../../../components/Entity/EntityExportModalProvider/EntityExportModalProvider.interface';
 import {
