@@ -641,7 +641,7 @@ class TestUpdateMssqlIschemaNames:
 
         Whether the inspector truly repoints, and whether the descriptions that
         come back belong to that database, is asserted against a real server in
-        tests/integration/sql_server/test_reflection.py.
+        tests/integration/ingestion/source/database/mssql/test_reflection.py.
         """
         connection = {"database": ENTRY_POINT_DATABASE}
         read_from = []

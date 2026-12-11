@@ -331,7 +331,7 @@ class TestMcpE2EWithRealServer:
     1. Expose an MCP server over StreamableHTTP at an HTTP URL. A stdio-only
        server can be fronted with a stdio-to-HTTP proxy (e.g. mcp-proxy) that
        serves the StreamableHTTP endpoint; set ``url`` to that base URL.
-    2. Run with: pytest -v tests/integration/mcp/test_mcp_integration.py::TestMcpE2EWithRealServer
+    2. Run with: pytest -v tests/integration/ingestion/source/mcp/mcp/test_mcp_integration.py::TestMcpE2EWithRealServer
     """
 
     @pytest.fixture(autouse=True)

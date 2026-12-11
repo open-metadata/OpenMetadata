@@ -113,8 +113,8 @@ Tests are **not** scaffolded — write them using the reference connector's test
 ```
 ingestion/tests/unit/ingestion/source/{service_type}/{name}/test_{name}.py
 ingestion/tests/integration/ingestion/connections/test_{name}_connection.py
-ingestion/tests/integration/{name}/conftest.py
-ingestion/tests/integration/{name}/test_metadata.py
+ingestion/tests/integration/ingestion/source/{service_type}/{name}/conftest.py
+ingestion/tests/integration/ingestion/source/{service_type}/{name}/test_metadata.py
 ```
 
 ### Step 3: Implement the TODO Items

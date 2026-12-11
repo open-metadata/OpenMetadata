@@ -20,7 +20,7 @@ is a running OpenMetadata server on `http://localhost:8585`.
 ```bash
 source env/bin/activate
 cd ingestion
-python -m pytest tests/integration/custom_connectors -q
+python -m pytest tests/integration/workflow/custom_connectors -q
 ```
 
 ## Run one connector by hand
@@ -53,7 +53,7 @@ workflowConfig:
 ```
 
 ```bash
-PYTHONPATH=ingestion/tests/integration/custom_connectors metadata ingest -c workflow.yaml
+PYTHONPATH=ingestion/tests/integration/workflow/custom_connectors metadata ingest -c workflow.yaml
 ```
 
 `connectionOptions` values are `Dict[str, str]`; numeric options have to be parsed by the connector.
