@@ -206,6 +206,10 @@ class PersonalDateRecognizerMigrationIT {
             + jsonType
             + " NOT NULL)");
     handle.execute(
+        "CREATE TABLE policy_entity (id VARCHAR(36) PRIMARY KEY, name VARCHAR(256) NOT NULL, json "
+            + jsonType
+            + " NOT NULL)");
+    handle.execute(
         """
         CREATE TABLE SERVER_MIGRATION_SQL_LOGS (
           version VARCHAR(32) NOT NULL,
