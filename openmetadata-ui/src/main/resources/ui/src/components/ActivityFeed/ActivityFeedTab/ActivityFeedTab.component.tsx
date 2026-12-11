@@ -31,7 +31,15 @@ import {
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty } from 'lodash';
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -576,9 +584,6 @@ const ClassicActivityFeedTab = ({
     () => activeTab === ActivityFeedTabs.TASKS,
     [activeTab]
   );
-  useEffect(() => {
-    setIsFullWidth(false);
-  }, [isTaskActiveTab]);
   const isMentionTabSelected = useMemo(
     () => activeTab === ActivityFeedTabs.MENTIONS,
     [activeTab]
@@ -608,21 +613,26 @@ const ClassicActivityFeedTab = ({
         ),
         { replace: true }
       );
-      setActiveThread();
-      setActiveTask();
-      setActiveActivity(undefined);
-      setIsFullWidth(false);
     },
-    [
-      activeTab,
-      entityType,
-      fqn,
-      navigate,
-      setActiveThread,
-      setActiveTask,
-      setActiveActivity,
-    ]
+    [activeTab, entityType, fqn, navigate]
   );
+
+  // Cleared once the new sub-tab has rendered, not in the click: the router
+  // applies the navigation in a transition, so a selection cleared before it
+  // lands meets the old tab's list, which auto-selects its newest item again.
+  // A layout effect, so it lands before the new list's own (passive) effects
+  // pick its first item and size the panel; a cached list would lose both.
+  const shownTab = useRef(activeTab);
+  useLayoutEffect(() => {
+    if (shownTab.current === activeTab) {
+      return;
+    }
+    shownTab.current = activeTab;
+    setActiveThread();
+    setActiveTask();
+    setActiveActivity(undefined);
+    setIsFullWidth(false);
+  }, [activeTab, setActiveThread, setActiveTask, setActiveActivity]);
 
   const placeholderText = useMemo(() => {
     if (isAllTab) {
