@@ -54,17 +54,24 @@ import { EntityType } from '../../../enums/entity.enum';
 import { SearchIndex } from '../../../enums/search.enum';
 import { LineageDirection } from '../../../generated/api/lineage/entityCountLineageRequest';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
+import { useDomainStore } from '../../../hooks/useDomainStore';
 import { useFqn } from '../../../hooks/useFqn';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { QueryFieldInterface } from '../../../pages/ExplorePage/ExplorePage.interface';
-import { exportLineageByEntityCountAsync } from '../../../rest/lineageAPI';
+import {
+  exportLineageByEntityCountAsync,
+  postLineageAggregateFieldOptions,
+} from '../../../rest/lineageAPI';
 import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
 import { getSearchNameEsQuery } from '../../../utils/Lineage/LineagePureUtils';
+import { getLineageDomainQuery } from '../../../utils/Lineage/LineageQuery.utils';
+import { getLineageDomainScope } from '../../../utils/Lineage/LineageUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Searchbar from '../../common/SearchBarComponent/SearchBar.component';
 import { AssetsUnion } from '../../DataAssets/AssetsSelectionModal/AssetSelectionModal.interface';
 import { ExploreQuickFilterField } from '../../Explore/ExplorePage.interface';
 import ExploreQuickFilters from '../../Explore/ExploreQuickFilters';
+import { PostAggregation } from '../../Explore/ExploreQuickFilters.interface';
 import { EImpactLevel } from '../../LineageTable/LineageTable.interface';
 import { LineageConfig } from './EntityLineage.interface';
 import LineageConfigModal from './LineageConfigModal';
@@ -95,7 +102,6 @@ const CustomControls: FC<{
   const { t } = useTranslation();
   const {
     setSelectedQuickFilters,
-    nodes,
     selectedQuickFilters,
     onExportClick,
     timeFilter,
@@ -115,23 +121,58 @@ const CustomControls: FC<{
   const { fqn } = useFqn();
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
 
+  const { activeDomain, isDomainRestricted } = useDomainStore();
+
+  // Impact Analysis narrows filter options to the rows of its table. The graph
+  // narrows them to its domain scope; the server covers the rest of the lineage.
   const queryFilter = useMemo(() => {
-    const nodeIds = (nodes ?? [])
-      .map((node) => node.data?.node?.id)
-      .filter(Boolean);
+    if (!queryFilterNodeIds) {
+      return getLineageDomainQuery(
+        getLineageDomainScope(isDomainRestricted, activeDomain)
+      );
+    }
 
     return {
       query: {
         bool: {
           must: {
             terms: {
-              'id.keyword': queryFilterNodeIds ?? nodeIds,
+              'id.keyword': queryFilterNodeIds,
             },
           },
         },
       },
     };
-  }, [nodes, queryFilterNodeIds]);
+  }, [queryFilterNodeIds, isDomainRestricted, activeDomain]);
+
+  // The graph holds only the nodes loaded so far, so it asks the server for
+  // filter options over its whole lineage instead.
+  const postLineageAggregation = useMemo<PostAggregation | undefined>(() => {
+    if (queryFilterNodeIds) {
+      return undefined;
+    }
+
+    return (aggregation) =>
+      postLineageAggregateFieldOptions(
+        {
+          fqn: fqn ?? '',
+          type: entityType,
+          upstreamDepth: lineageConfig.upstreamDepth,
+          downstreamDepth: lineageConfig.downstreamDepth,
+          startTime: timeFilter?.startTime,
+          endTime: timeFilter?.endTime,
+        },
+        aggregation
+      );
+  }, [
+    queryFilterNodeIds,
+    fqn,
+    entityType,
+    lineageConfig.upstreamDepth,
+    lineageConfig.downstreamDepth,
+    timeFilter?.startTime,
+    timeFilter?.endTime,
+  ]);
 
   // Query filter for table data & search values
   const quickFilters = useMemo(() => {
@@ -554,6 +595,7 @@ const CustomControls: FC<{
               fields={filteredQuickFilters}
               index={SearchIndex.ALL}
               optionPageSize={AGGREGATE_PAGE_SIZE_LARGE}
+              postAggregation={postLineageAggregation}
               showDeleted={false}
               onFieldValueSelect={handleQuickFiltersValueSelect}
             />

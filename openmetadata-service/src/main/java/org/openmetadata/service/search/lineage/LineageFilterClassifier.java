@@ -37,7 +37,8 @@ public final class LineageFilterClassifier {
           "service.name",
           "domain.displayName",
           "serviceType",
-          "serviceType.keyword");
+          "serviceType.keyword",
+          "fullyQualifiedName");
 
   private LineageFilterClassifier() {}
 

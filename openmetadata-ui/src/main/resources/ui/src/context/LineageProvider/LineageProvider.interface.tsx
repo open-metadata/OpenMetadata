@@ -60,6 +60,13 @@ export interface LineageContextType {
   entityFqn: string;
   timeFilter: LineageTimeRange;
   setTimeFilter: (range: LineageTimeRange) => void;
+  entityType?: EntityType;
+  // The graph's query filter: its quick filters, scoped to the user's domain.
+  queryFilter: string;
+  // Loads the node with `fqn` and its path from the root into the graph, for
+  // a search match that is not drawn yet. Resolves to whether it was drawn: a
+  // failed request, a stale result or a node the filter leaves out is not.
+  revealNode: (fqn: string) => Promise<boolean>;
   exportLineageData: (_: string) => Promise<CSVExportResponse>;
   onInitReactFlow: (reactFlowInstance: ReactFlowInstance) => void;
   onPaneClick: () => void;

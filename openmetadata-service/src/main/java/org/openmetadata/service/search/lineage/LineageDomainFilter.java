@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
@@ -65,6 +66,34 @@ public final class LineageDomainFilter {
       retainEdges(result, keep);
     }
     return result;
+  }
+
+  /**
+   * {@link #prune} for a filtered lineage, decided on {@code wholeLineage}: the nodes the root
+   * reaches on the whole lineage it is cut from. A graph page draws only links that walk found, so
+   * a node the root reaches through visible nodes on the page itself is settled there, and the
+   * walk is asked for only when a visible node is cut off on the page, or a cross link reaches a
+   * node on another page, which only the walk can decide. Any other filtered lineage draws edges
+   * the walk never followed, so it is always decided on the walk.
+   */
+  public static SearchLineageResult pruneFilteredPage(
+      SearchLineageResult page,
+      SubjectContext subjectContext,
+      String rootFqn,
+      boolean graphPage,
+      Supplier<Set<String>> wholeLineage) {
+    if (shouldApply(subjectContext) && page != null && !nullOrEmpty(page.getNodes())) {
+      boolean settlesOnThePage =
+          graphPage && page.getNodes().containsKey(rootFqn) && !reachesOtherPages(page);
+      Set<String> visible = settlesOnThePage ? visibleNodes(page, subjectContext) : Set.of();
+      Set<String> keep =
+          settlesOnThePage ? reachableFromRoot(page, visible, rootFqn) : new HashSet<>();
+      if (!settlesOnThePage || !keep.containsAll(visible)) {
+        keep.addAll(wholeLineage.get());
+      }
+      retain(page, keep);
+    }
+    return page;
   }
 
   private static Set<String> visibleNodes(
@@ -147,11 +176,19 @@ public final class LineageDomainFilter {
     List<EsLineageData> edges = new ArrayList<>();
     edges.addAll(edgesOf(result.getUpstreamEdges()));
     edges.addAll(edgesOf(result.getDownstreamEdges()));
+    edges.addAll(edgesOf(result.getCrossEdges()));
     for (EsLineageData edge : edges) {
       linkVisibleEndpoints(
           adjacency, visible, edgeFqn(edge.getFromEntity()), edgeFqn(edge.getToEntity()));
     }
     return adjacency;
+  }
+
+  /** The FQN of an edge's pipeline reference, or null. */
+  static String pipelineFqn(Object pipeline) {
+    return pipeline instanceof Map<?, ?> ref && ref.get(FQN_FIELD) != null
+        ? ref.get(FQN_FIELD).toString()
+        : null;
   }
 
   private static Collection<EsLineageData> edgesOf(Map<String, EsLineageData> edges) {
@@ -166,9 +203,29 @@ public final class LineageDomainFilter {
     }
   }
 
-  private static void retainEdges(SearchLineageResult result, Set<String> keep) {
+  /** Keeps only the nodes in {@code keep}, and the edges whose two ends are both kept. */
+  public static SearchLineageResult retain(SearchLineageResult result, Set<String> keep) {
+    if (result != null && result.getNodes() != null) {
+      result.getNodes().keySet().retainAll(keep);
+      retainEdges(result, keep);
+    }
+    return result;
+  }
+
+  /** Keeps only the edges whose two ends are both in {@code keep}. */
+  static void retainEdges(SearchLineageResult result, Set<String> keep) {
     edgesOf(result.getUpstreamEdges()).removeIf(edge -> !edgeKept(edge, keep));
     edgesOf(result.getDownstreamEdges()).removeIf(edge -> !edgeKept(edge, keep));
+    edgesOf(result.getCrossEdges()).removeIf(edge -> !edgeKept(edge, keep));
+  }
+
+  /** Whether a cross link of {@code page} has an end on another page. */
+  static boolean reachesOtherPages(SearchLineageResult page) {
+    return edgesOf(page.getCrossEdges()).stream()
+        .anyMatch(
+            edge ->
+                !page.getNodes().containsKey(edgeFqn(edge.getFromEntity()))
+                    || !page.getNodes().containsKey(edgeFqn(edge.getToEntity())));
   }
 
   private static boolean edgeKept(EsLineageData edge, Set<String> keep) {
