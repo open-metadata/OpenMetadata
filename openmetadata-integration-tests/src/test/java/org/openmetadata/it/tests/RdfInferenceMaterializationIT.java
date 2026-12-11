@@ -76,15 +76,23 @@ public class RdfInferenceMaterializationIT {
   @ParameterizedTest
   @CsvSource({
     "GET, /v1/rdf/rules",
-    "GET, /v1/rdf/rules/custom-rule",
-    "PUT, /v1/rdf/rules/custom-rule",
-    "DELETE, /v1/rdf/rules/custom-rule",
+    "GET, /v1/rdf/rules/{name}",
+    "PUT, /v1/rdf/rules/{name}",
+    "DELETE, /v1/rdf/rules/{name}",
     "POST, /v1/rdf/rules/validate",
     "POST, /v1/rdf/rules/materialize"
   })
-  void retiredRuleRoutesReturn404(final String method, final String path) throws Exception {
-    final HttpResponse<String> response = adminRequest(method, path, null);
-    assertEquals(404, response.statusCode(), response.body());
+  void retiredRuleRoutesReturn404(
+      final String method, final String path, final TestNamespace namespace) throws Exception {
+    final String name = "retired-" + namespace.uniqueShortId();
+    insertStoredRule(name);
+    try {
+      final HttpResponse<String> response =
+          adminRequest(method, path.replace("{name}", name), null);
+      assertEquals(404, response.statusCode(), response.body());
+    } finally {
+      removeStoredRule(name);
+    }
   }
 
   @Test
@@ -102,10 +110,11 @@ public class RdfInferenceMaterializationIT {
       insertStoredRule(name);
       assertExplanation(glossary, otherGlossary, name, subject, object);
     } finally {
-      removeFixtureGraph(graph, subject);
-      Entity.getJdbi()
-          .useHandle(
-              handle -> handle.execute("DELETE FROM rdf_inference_rule WHERE name = ?", name));
+      try {
+        removeFixtureGraph(graph, subject);
+      } finally {
+        removeStoredRule(name);
+      }
     }
   }
 
@@ -178,6 +187,11 @@ public class RdfInferenceMaterializationIT {
                     .bind("json", rule)
                     .bind("materializedAt", LAST_MATERIALIZED_AT)
                     .execute());
+  }
+
+  private static void removeStoredRule(final String name) {
+    Entity.getJdbi()
+        .useHandle(handle -> handle.execute("DELETE FROM rdf_inference_rule WHERE name = ?", name));
   }
 
   private static void insertExplanationFacts(

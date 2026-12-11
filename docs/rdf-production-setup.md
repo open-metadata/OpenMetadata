@@ -468,7 +468,8 @@ every write of the run uses those immutable values. Live writes commit a mutatio
 Fuseki and route under the shared SQL fence. Promotion replays the journal into the completed
 snapshot, then atomically checks the final watermark and changes the pointer. Each pod consults
 that pointer when routing; there is no polling delay after cutover. Promotion also marks
-materialized inference rules dirty in the same transaction so their output can be rebuilt.
+stored inference rules dirty in the same transaction. Any inferred graphs in the retired
+dataset disappear when that dataset is cleared.
 
 The journal is bounded to 256 MiB or 100,000 mutations. Exhaustion or inability to capture a
 mutation fails the rebuild while allowing the live mutation to proceed against the serving graph.
