@@ -81,9 +81,8 @@ public final class CacheKeys {
   }
 
   /**
-   * Redis hash key holding cached listing totals for an entity type. Each ListFilter variant
-   * lives as a field (hash of its WHERE clause + bound params) under this single key, so a
-   * single DEL atomically clears every filter variant on create/delete/restore.
+   * Redis hash holding the current listing-count generation. Its deletion invalidates all
+   * filter counts for this entity type, including fills still in flight.
    */
   public String listCount(String entityType) {
     return ns + ":lc:" + entityType;

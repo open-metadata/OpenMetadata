@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -18,13 +20,20 @@ import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.entity.data.Container;
 import org.openmetadata.schema.entity.services.StorageService;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.cache.CacheBundle;
+import org.openmetadata.service.cache.ChildrenPageCache;
+import org.openmetadata.service.cache.EntityCacheBypass;
+import org.openmetadata.service.cache.ListCountCache;
 import org.openmetadata.service.jdbi3.ContainerRepository;
+import org.openmetadata.service.jdbi3.ListFilter;
 
 /**
  * End-to-end correctness tests for the Redis-backed container caches.
@@ -194,6 +203,77 @@ class ContainerCacheCorrectnessIT {
     assertEquals(2, containers.list(params).getPaging().getTotal());
     assertEquals(
         child.getId(), getChildren(parent.getFullyQualifiedName()).getData().getFirst().getId());
+  }
+
+  @Test
+  void coldCountSpanningRestoreCannotRefillCurrentCache(TestNamespace ns) {
+    final DeletedChild fixture = deletedChild(ns);
+    final ListFilter filter = fixture.serviceFilter();
+    final int before =
+        ListCountCache.getOrCompute(
+            Entity.CONTAINER,
+            filter,
+            () -> {
+              final int snapshot = fixture.repository().getDao().listCount(filter);
+              fixture.restoreConcurrently();
+              return snapshot;
+            });
+    final ListFilter after = fixture.serviceFilter();
+    assertEquals(1, before);
+    assertEquals(
+        2,
+        ListCountCache.getOrCompute(
+            Entity.CONTAINER, after, () -> fixture.repository().getDao().listCount(after)));
+  }
+
+  @Test
+  void coldChildrenPageSpanningRestoreCannotRefillCurrentCache(TestNamespace ns) {
+    final DeletedChild fixture = deletedChild(ns);
+    final String parent = fixture.parent().getFullyQualifiedName();
+    final ChildrenPageCache.PageRequest request =
+        new ChildrenPageCache.PageRequest(Entity.CONTAINER, parent, 10, 0, Include.NON_DELETED);
+    final var before =
+        CacheBundle.getChildrenPageCache()
+            .getOrCompute(
+                request,
+                () -> {
+                  final ResultList<Container> snapshot;
+                  try (var ignored = EntityCacheBypass.skip()) {
+                    snapshot =
+                        fixture.repository().listChildren(parent, 10, 0, Include.NON_DELETED, null);
+                  }
+                  fixture.restoreConcurrently();
+                  return snapshot;
+                });
+    assertEquals(0, before.getPaging().getTotal());
+    final var after = fixture.repository().listChildren(parent, 10, 0, Include.NON_DELETED, null);
+    assertEquals(
+        List.of(fixture.child().getId()), after.getData().stream().map(Container::getId).toList());
+  }
+
+  private record DeletedChild(
+      ContainerRepository repository, String serviceFqn, Container parent, Container child) {
+    ListFilter serviceFilter() {
+      return new ListFilter(Include.NON_DELETED).addQueryParam("service", serviceFqn);
+    }
+
+    void restoreConcurrently() {
+      CompletableFuture.runAsync(() -> repository.restoreEntity("admin", child.getId()))
+          .orTimeout(30, TimeUnit.SECONDS)
+          .join();
+    }
+  }
+
+  private static DeletedChild deletedChild(TestNamespace ns) {
+    final StorageService service = StorageServiceTestFactory.createS3(ns);
+    final Container parent = createChild(ns, "cold_parent", service.getFullyQualifiedName(), null);
+    final Container child = createChild(ns, "cold_child", service.getFullyQualifiedName(), parent);
+    SdkClients.adminClient().containers().delete(child.getId().toString());
+    return new DeletedChild(
+        (ContainerRepository) Entity.getEntityRepository(Entity.CONTAINER),
+        service.getFullyQualifiedName(),
+        parent,
+        child);
   }
 
   // Container parent re-parenting via PATCH is not currently supported by ContainerUpdater
