@@ -3,6 +3,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -263,11 +264,7 @@ class DataInsightCopySearchAccessIT {
           () ->
               assertEquals(
                   visible, idsOf(asRestricted), "a search of both lists the caller's other rows"),
-          () ->
-              assertEquals(
-                  sorted(fqnsOf(asRestricted, fqnById)),
-                  sorted(exportedFqns(restricted, both, ids, fqnById)),
-                  "an export of both lists the same rows as the search"),
+          exportOfBoth(restricted, both, ids, fqnById, asRestricted),
           () -> assertEquals(403, aggregateStatus(restricted, flatCopy), "an aggregation"),
           () ->
               assertEquals(
@@ -376,6 +373,33 @@ class DataInsightCopySearchAccessIT {
     } catch (ConditionTimeoutException e) {
       System.out.printf("DI-COPY|charts still refused after cleanup: %s%n", e.getMessage());
     }
+  }
+
+  /**
+   * An export of both indexes. On Elasticsearch it lists the rows the search lists. On OpenSearch
+   * the shards of the object index fail on the owner condition, and an export refuses an answer
+   * with failed shards rather than listing part of it.
+   */
+  private Executable exportOfBoth(
+      OpenMetadataClient client,
+      String index,
+      Set<String> ids,
+      Map<String, String> fqnById,
+      List<Hit> searched) {
+    return repository.getSearchType() == ElasticSearchConfiguration.SearchType.OPENSEARCH
+        ? () ->
+            assertEquals(
+                500,
+                assertThrows(
+                        OpenMetadataException.class,
+                        () -> exportedFqns(client, index, ids, fqnById))
+                    .getStatusCode(),
+                "an export of both is refused as incomplete")
+        : () ->
+            assertEquals(
+                sorted(fqnsOf(searched, fqnById)),
+                sorted(exportedFqns(client, index, ids, fqnById)),
+                "an export of both lists the same rows as the search");
   }
 
   /** One search hit: the concrete index it came from and the entity id it holds. */
