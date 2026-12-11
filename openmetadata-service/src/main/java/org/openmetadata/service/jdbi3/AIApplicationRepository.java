@@ -13,11 +13,13 @@
 
 package org.openmetadata.service.jdbi3;
 
+import jakarta.json.JsonPatch;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.ai.AIApplicationResource;
+import org.openmetadata.service.resources.ai.RegistryWriteContract;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
@@ -56,6 +58,12 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
   @Override
   public void clearFields(AIApplication aiApplication, Fields fields) {
     // No additional fields to clear
+  }
+
+  @Override
+  protected void validatePatch(AIApplication original, AIApplication updated, JsonPatch patch) {
+    super.validatePatch(original, updated, patch);
+    RegistryWriteContract.APPLICATION.validatePatch(original, updated, patch);
   }
 
   @Override

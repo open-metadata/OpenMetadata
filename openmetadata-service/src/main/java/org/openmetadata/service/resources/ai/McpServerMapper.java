@@ -23,6 +23,7 @@ import org.openmetadata.service.mapper.EntityMapper;
 public class McpServerMapper implements EntityMapper<McpServer, CreateMcpServer> {
   @Override
   public McpServer createToEntity(CreateMcpServer create, String user) {
+    RegistryWriteContract.SERVER.validateCreate(create);
     return copy(new McpServer(), create, user)
         .withService(getEntityReference(Entity.MCP_SERVICE, create.getService()))
         .withServerType(create.getServerType())

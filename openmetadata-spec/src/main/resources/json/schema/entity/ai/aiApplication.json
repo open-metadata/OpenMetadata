@@ -287,6 +287,8 @@
         },
         "successRate": {
           "type": "number",
+          "minimum": 0,
+          "maximum": 1,
           "description": "Success rate (0-1)"
         },
         "averageLatencyMs": {
@@ -326,18 +328,26 @@
       "properties": {
         "answerRelevancy": {
           "type": "number",
+          "minimum": 0,
+          "maximum": 1,
           "description": "Answer relevancy score (0-1)"
         },
         "contextPrecision": {
           "type": "number",
+          "minimum": 0,
+          "maximum": 1,
           "description": "Context precision score (0-1)"
         },
         "faithfulness": {
           "type": "number",
+          "minimum": 0,
+          "maximum": 1,
           "description": "Faithfulness to source data (0-1)"
         },
         "hallucinationRate": {
           "type": "number",
+          "minimum": 0,
+          "maximum": 1,
           "description": "Rate of hallucinations (0-1)"
         }
       }

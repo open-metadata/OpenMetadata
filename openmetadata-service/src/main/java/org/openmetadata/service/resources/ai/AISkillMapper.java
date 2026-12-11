@@ -7,6 +7,7 @@ import org.openmetadata.service.mapper.EntityMapper;
 public class AISkillMapper implements EntityMapper<AISkill, CreateAISkill> {
   @Override
   public AISkill createToEntity(CreateAISkill request, String user) {
+    RegistryWriteContract.SKILL.validateCreate(request);
     return copy(new AISkill(), request, user)
         .withInstructions(request.getInstructions())
         .withTrigger(request.getTrigger())
