@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.ForkedServerNode;
 import org.openmetadata.it.bootstrap.ForkedServerNode.Settings;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
@@ -50,6 +52,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.testcontainers.containers.Container.ExecResult;
 
 /**
  * A domain deleted through server A, the suite's server, stops a former member reading a new
@@ -163,8 +166,7 @@ class DomainAuthContextTwoProcessIT {
       long subscribedBefore = subscribers();
       Throwable failure = null;
       try {
-        FernetStoreScan.redis(
-            "redis-cli ACL SETUSER default -subscribe && redis-cli CLIENT KILL TYPE pubsub");
+        redis("redis-cli ACL SETUSER default -subscribe && redis-cli CLIENT KILL TYPE pubsub");
         Awaitility.await("no server is subscribed")
             .atMost(DELIVERY.toMillis(), TimeUnit.MILLISECONDS)
             .until(() -> subscribers() == 0);
@@ -183,7 +185,7 @@ class DomainAuthContextTwoProcessIT {
       } finally {
         // A refused re-subscribe leaves the connection open but unsubscribed, so drop every
         // client whose last command was a subscribe to make it reconnect and subscribe again.
-        FernetStoreScan.redis(
+        redis(
             "redis-cli ACL SETUSER default +subscribe && for id in $(redis-cli CLIENT LIST"
                 + " | grep 'cmd=subscribe' | sed 's/^id=\\([0-9]*\\).*/\\1/'); do"
                 + " redis-cli CLIENT KILL ID $id; done");
@@ -216,8 +218,25 @@ class DomainAuthContextTwoProcessIT {
     }
   }
 
+  /** The output of one {@code sh -c} script in the Redis container. */
+  private static ExecResult redis(String script) {
+    try {
+      ExecResult result =
+          TestSuiteBootstrap.getRedisContainer().execInContainer("sh", "-c", script);
+      if (result.getExitCode() != 0) {
+        throw new IllegalStateException("redis-cli script failed: " + result.getStderr());
+      }
+      return result;
+    } catch (IOException failure) {
+      throw new IllegalStateException("Cannot run redis-cli in the Redis container", failure);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted while running redis-cli", interrupted);
+    }
+  }
+
   private static long subscribers() {
-    String out = FernetStoreScan.redis("redis-cli PUBSUB NUMSUB om:cache:invalidate").getStdout();
+    String out = redis("redis-cli PUBSUB NUMSUB om:cache:invalidate").getStdout();
     String[] lines = out.trim().split("\\s+");
     return Long.parseLong(lines[lines.length - 1]);
   }
