@@ -1270,7 +1270,7 @@ class DbtSource(DbtServiceSource):
                             try:
                                 parts = fqn.split(declared_certification)
                                 if len(parts) >= 2:
-                                    declared_classification = parts[0]
+                                    declared_classification = fqn.quote_name(parts[0])
                             except Exception:  # pylint: disable=broad-except
                                 logger.debug(traceback.format_exc())
                             # The data model write re-applies tags after the certification patch.

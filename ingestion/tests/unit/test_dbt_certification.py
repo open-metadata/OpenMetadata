@@ -17,9 +17,11 @@ from unittest.mock import patch
 
 import pytest
 
+from metadata.generated.schema.entity.classification.tag import Tag
 from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
 from metadata.generated.schema.type.tagLabel import LabelType, State, TagLabel, TagSource
 from metadata.ingestion.ometa.utils import model_str
+from metadata.utils import fqn
 
 from . import test_dbt as dbt_cases  # noqa: TID252
 
@@ -43,7 +45,11 @@ def _label(tag_fqn, source=TagSource.Classification):
 def _known_tag(*_args, tag_name, classification_name=None, tag_type=None, **_kwargs):
     if tag_type is GlossaryTerm:
         return _label(tag_name, TagSource.Glossary)
-    return None if tag_name == UNKNOWN_TAG else _label(f"{classification_name}.{tag_name}")
+    return (
+        None
+        if tag_name == UNKNOWN_TAG
+        else _label(fqn.build(None, Tag, classification_name=classification_name, tag_name=tag_name))
+    )
 
 
 def _payload(certification="Certification.Gold", meta_tags=None, model_tags=None, glossary=None, database="RAW_DB"):
@@ -189,15 +195,23 @@ class TestDbtCertificationWinsOverOrdinaryTags:
 
         assert _model_tags(links) == ["Certification.Customer"]
 
-    def test_only_tags_of_the_declared_certification_classification_are_dropped(self):
+    @pytest.mark.parametrize(
+        ("declared", "competing", "canonical"),
+        [
+            ("Tier.Tier1", "Tier.Tier2", "Tier.Tier1"),
+            ('"Tier".Tier1', "Tier.Tier2", "Tier.Tier1"),
+            ('"Custom.Tier".Tier1', '"Custom.Tier".Tier2', '"Custom.Tier".Tier1'),
+        ],
+    )
+    def test_only_tags_of_the_declared_certification_classification_are_dropped(self, declared, competing, canonical):
         source, links = _run(
             PHYSICAL_FQN,
             MODEL_FQN,
-            payload=_payload(certification="Tier.Tier1", meta_tags=["Certification.Bronze", "Tier.Tier2"]),
+            payload=_payload(certification=declared, meta_tags=["Certification.Bronze", competing]),
         )
 
         assert _model_tags(links) == ["Certification.Bronze"]
-        assert _certification_patches(source) == [(MODEL_FQN, "Tier.Tier1")]
+        assert _certification_patches(source) == [(MODEL_FQN, canonical)]
 
 
 class TestDbtCertificationValue:
