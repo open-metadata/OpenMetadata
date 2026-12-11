@@ -111,6 +111,10 @@ public final class RdfAccessFixtures implements AutoCloseable {
 
   /** A bot authorized on its own policies only; MCP has no impersonation header. */
   public String botToken(final String name, final List<UUID> roleIds) {
+    return botToken(name, roleIds, false);
+  }
+
+  public String botToken(final String name, final List<UUID> roleIds, final boolean administrator) {
     final String botUserName = prefix + name + suffix;
     final User botUser =
         admin
@@ -120,6 +124,7 @@ public final class RdfAccessFixtures implements AutoCloseable {
                     .withName(botUserName)
                     .withEmail(botUserName + "@test.com")
                     .withIsBot(true)
+                    .withIsAdmin(administrator)
                     .withRoles(roleIds)
                     .withAuthenticationMechanism(
                         new AuthenticationMechanism()

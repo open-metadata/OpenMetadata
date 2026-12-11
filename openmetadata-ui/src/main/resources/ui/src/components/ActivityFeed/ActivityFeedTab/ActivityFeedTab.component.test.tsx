@@ -28,6 +28,8 @@ import {
   getInboxDateRange,
   INBOX_DATE_RANGE_OPTIONS,
 } from '../../discovery/personal-space/InboxPage/inbox.utils';
+import ActivityFeedListV1New from '../ActivityFeedList/ActivityFeedListV1New.component';
+import TaskListV1 from '../ActivityFeedList/TaskListV1.component';
 import { ACTIVITY_PAGE_SIZE } from '../ActivityFeedProvider/useFeedLists';
 import { ActivityFeedTab } from './ActivityFeedTab.component';
 import {
@@ -110,14 +112,18 @@ jest.mock('../../../utils/useRequiredParams', () => ({
   useRequiredParams: () => mockUseRequiredParams(),
 }));
 
+const mockSelection: Record<string, { id: string } | null> = {
+  selectedThread: null,
+  selectedTask: null,
+  selectedActivity: null,
+};
+
 jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
   useActivityFeedProvider: () => ({
-    selectedThread: null,
+    ...mockSelection,
     setActiveThread: mockSetActiveThread,
-    selectedTask: null,
     setActiveTask: mockSetActiveTask,
     userId: '',
-    selectedActivity: null,
     setActiveActivity: mockSetActiveActivity,
   }),
 }));
@@ -948,4 +954,41 @@ describe('ActivityFeedTab', () => {
       expect(mockActivityLoadMore).not.toHaveBeenCalled();
     });
   });
+});
+
+describe('ActivityFeedTab list handlers', () => {
+  afterEach(() => {
+    mockSelection.selectedThread = null;
+    mockSelection.selectedTask = null;
+  });
+
+  it.each([
+    [
+      ActivityFeedTabs.ALL,
+      ActivityFeedListV1New,
+      ['onFeedClick', 'onActivityClick'],
+    ],
+    [ActivityFeedTabs.TASKS, TaskListV1, ['onTaskClick', 'onAfterClose']],
+  ])(
+    'keeps the list click handlers when the selection changes on %s',
+    (subTab, list, handlers) => {
+      const { rerender } = renderComponent(subTab);
+      const before = (list as jest.Mock).mock.lastCall[0];
+
+      mockSelection.selectedThread = { id: 'thread-2' };
+      mockSelection.selectedTask = { id: 'task-2' };
+      rerender(
+        <MemoryRouter>
+          <ActivityFeedTab {...defaultProps} />
+        </MemoryRouter>
+      );
+      const after = (list as jest.Mock).mock.lastCall[0];
+
+      expect(after.activeFeedId).not.toBe(before.activeFeedId);
+
+      handlers.forEach((handler) =>
+        expect(after[handler]).toBe(before[handler])
+      );
+    }
+  );
 });
