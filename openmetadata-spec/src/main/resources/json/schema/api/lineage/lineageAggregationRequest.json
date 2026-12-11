@@ -1,0 +1,49 @@
+{
+  "$id": "https://open-metadata.org/schema/api/lineage/lineageAggregationRequest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LineageAggregationRequest",
+  "description": "Field aggregation over every entity in an entity's lineage within the given depths, not only the entities a lineage page has loaded. The lineage graph uses it to list the values its filters can take.",
+  "javaType": "org.openmetadata.schema.api.lineage.LineageAggregationRequest",
+  "type": "object",
+  "properties": {
+    "fqn": {
+      "description": "Fully qualified name of the entity whose lineage is aggregated.",
+      "type": "string"
+    },
+    "type": {
+      "description": "Entity type of the root entity.",
+      "type": "string"
+    },
+    "upstreamDepth": {
+      "description": "How many levels of upstream lineage to cover.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 3
+    },
+    "downstreamDepth": {
+      "description": "How many levels of downstream lineage to cover.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 3
+    },
+    "includeDeleted": {
+      "description": "Include deleted entities in the lineage.",
+      "type": "boolean",
+      "default": false
+    },
+    "startTime": {
+      "description": "Only follow lineage edges observed at or after this time (epoch millis), as the lineage graph does.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "endTime": {
+      "description": "Only follow lineage edges observed at or before this time (epoch millis), as the lineage graph does.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "aggregation": {
+      "description": "The aggregation to run over the lineage's entities. Its query further narrows them, for example to the values already selected in other filters. The query must be a search query object, given whole ({\"query\": {...}}) or as its inner query; a plain-text query is refused.",
+      "$ref": "../../search/aggregationRequest.json"
+    }
+  },
+  "required": ["fqn", "aggregation"],
+  "additionalProperties": false
+}

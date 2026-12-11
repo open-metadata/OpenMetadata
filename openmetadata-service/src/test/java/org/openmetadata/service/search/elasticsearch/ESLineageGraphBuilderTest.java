@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -72,7 +73,7 @@ class ESLineageGraphBuilderTest {
         .when(
             () ->
                 EsUtils.getSearchRequest(
-                    any(LineageDirection.class),
+                    nullable(LineageDirection.class),
                     anyString(),
                     any(),
                     any(),
@@ -1204,7 +1205,7 @@ class ESLineageGraphBuilderTest {
       esUtilsMock.verify(
           () ->
               EsUtils.getSearchRequest(
-                  any(LineageDirection.class),
+                  nullable(LineageDirection.class),
                   anyString(),
                   any(),
                   any(),
