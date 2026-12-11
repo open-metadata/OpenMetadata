@@ -844,6 +844,11 @@ public final class TaskWorkflowLifecycleResolver {
           ? defaultSchema(
               taskType, taskCategory, defaultWorkflowDefinitionRef(taskType), objectSchema())
           : null;
+        // Collate owns the Context Health fix payload, so OSS accepts any object for it.
+      case ContextHealthFix -> taskCategory == TaskCategory.MetadataUpdate
+          ? defaultSchema(
+              taskType, taskCategory, defaultWorkflowDefinitionRef(taskType), objectSchema())
+          : null;
       default -> null;
     };
   }
