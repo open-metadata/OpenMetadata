@@ -1500,6 +1500,7 @@
     "live-auto-scroll": "Défilement automatique en direct",
     "live-indexing": "Indexation en direct",
     "load-more": "Plus",
+    "load-more-count": "Charger plus ({{count}} de plus)",
     "loaded-x-of-y-entity": "{{loaded}}/{{total}} {{entity}}",
     "loading": "Chargement",
     "loading-article": "Chargement de l'article...",

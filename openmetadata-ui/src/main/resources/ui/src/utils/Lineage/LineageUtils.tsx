@@ -20,6 +20,7 @@ import { ReactComponent as ColumnIcon } from '../../assets/svg/entity/column.svg
 import { ReactComponent as TableIcon } from '../../assets/svg/ic-table-new.svg';
 import { NodeData } from '../../components/Lineage/Lineage.interface';
 import { EImpactLevel } from '../../components/LineageTable/LineageTable.interface';
+import { DEFAULT_DOMAIN_VALUE } from '../../constants/constants';
 import { EntityType } from '../../enums/entity.enum';
 import i18n from '../i18next/LocalUtil';
 
@@ -62,6 +63,18 @@ export const renderTruncatedPath = (path: string) => {
 
   return <Breadcrumbs items={items} maxItems={2} size="xs" type="text" />;
 };
+
+/**
+ * The domain the lineage graph is scoped to: the active domain of a
+ * domain-restricted user, or none.
+ */
+export const getLineageDomainScope = (
+  isDomainRestricted: boolean,
+  activeDomain: string
+): string | undefined =>
+  isDomainRestricted && activeDomain !== DEFAULT_DOMAIN_VALUE
+    ? activeDomain
+    : undefined;
 
 export const addBaseNodeDepthToNodes = (
   baseNodeDepth: number,

@@ -1500,6 +1500,7 @@
     "live-auto-scroll": "Canlı otomatik kaydırma",
     "live-indexing": "Canlı Endeksleme",
     "load-more": "Daha Fazla Yükle",
+    "load-more-count": "Daha fazla yükle ({{count}} tane daha)",
     "loaded-x-of-y-entity": "{{loaded}}/{{total}} {{entity}}",
     "loading": "Yükleniyor",
     "loading-article": "Makale yükleniyor...",

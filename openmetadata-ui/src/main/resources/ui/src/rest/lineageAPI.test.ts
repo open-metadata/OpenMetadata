@@ -20,13 +20,17 @@ import {
   getLineageByEntityCount,
   getLineageDataByFQN,
   getLineagePagingData,
+  postLineageAggregateFieldOptions,
+  searchLineageNodes,
 } from './lineageAPI';
 
 jest.mock('./index', () => ({
   get: jest.fn().mockResolvedValue({ data: {} }),
+  post: jest.fn().mockResolvedValue({ data: {} }),
 }));
 
 const mockGet = APIClient.get as jest.MockedFunction<typeof APIClient.get>;
+const mockPost = APIClient.post as jest.MockedFunction<typeof APIClient.post>;
 
 describe('lineageAPI', () => {
   beforeEach(() => {
@@ -137,6 +141,87 @@ describe('lineageAPI', () => {
         startTime: undefined,
         endTime: undefined,
       },
+    });
+  });
+
+  it('getLineageDataByFQN pages a node of a filtered lineage with parent_fqn', async () => {
+    await getLineageDataByFQN({
+      fqn: 'svc.root',
+      entityType: EntityType.TABLE,
+      parentFqn: 'svc.hub',
+      from: 2,
+      direction: LineageDirection.Downstream,
+    });
+
+    expect(mockGet).toHaveBeenCalledWith(
+      expect.stringContaining('lineage/getLineage'),
+      expect.objectContaining({
+        params: expect.objectContaining({
+          fqn: 'svc.root',
+          parent_fqn: 'svc.hub',
+          from: 2,
+        }),
+      })
+    );
+  });
+
+  it('postLineageAggregateFieldOptions scopes the aggregation to the lineage', async () => {
+    await postLineageAggregateFieldOptions(
+      {
+        fqn: 'service.db.schema.table',
+        type: EntityType.TABLE,
+        upstreamDepth: 2,
+        downstreamDepth: 3,
+      },
+      { index: 'all', fieldName: 'serviceType', fieldValue: 'look', size: 10 }
+    );
+
+    expect(mockPost).toHaveBeenCalledWith('/lineage/aggregate', {
+      fqn: 'service.db.schema.table',
+      type: EntityType.TABLE,
+      upstreamDepth: 2,
+      downstreamDepth: 3,
+      aggregation: {
+        index: 'all',
+        fieldName: 'serviceType',
+        fieldValue: '.*look.*',
+        size: 10,
+      },
+    });
+  });
+
+  it('searchLineageNodes searches names and display names over the lineage', async () => {
+    const source = { fullyQualifiedName: 'svc.view', name: 'view' };
+    mockPost.mockResolvedValue({
+      data: {
+        aggregations: {
+          'sterms#fullyQualifiedName': {
+            buckets: [
+              {
+                key: 'svc.view',
+                doc_count: 1,
+                'top_hits#top': { hits: { hits: [{ _source: source }] } },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const scope = { fqn: 'svc.root', upstreamDepth: 1, downstreamDepth: 2 };
+
+    const matches = await searchLineageNodes(scope, 'view', '{"query":{}}');
+
+    expect(matches).toEqual([source]);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost).toHaveBeenCalledWith('/lineage/aggregate', {
+      ...scope,
+      aggregation: expect.objectContaining({
+        index: 'all',
+        fieldName: 'fullyQualifiedName',
+        fieldValue: '.*',
+        query: expect.stringContaining('*view*'),
+        topHits: { size: 1 },
+      }),
     });
   });
 });

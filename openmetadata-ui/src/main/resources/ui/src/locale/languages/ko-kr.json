@@ -1500,6 +1500,7 @@
     "live-auto-scroll": "실시간 자동 스크롤",
     "live-indexing": "라이브 인덱싱",
     "load-more": "더 불러오기",
+    "load-more-count": "더 불러오기 ({{count}}개 더)",
     "loaded-x-of-y-entity": "{{loaded}}/{{total}} {{entity}}",
     "loading": "로딩 중",
     "loading-article": "기사 로드 중...",

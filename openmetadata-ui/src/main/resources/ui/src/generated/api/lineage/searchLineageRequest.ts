@@ -40,6 +40,12 @@ export interface SearchLineageRequest {
      */
     fqn: string;
     /**
+     * With a node-level `queryFilter`: cut a page of the lineage graph, each parent with its
+     * first children and only the links to them, paged by `layerFrom`, `layerSize` and
+     * `parentFqn`. False returns every node the filter keeps, with every edge between them.
+     */
+    graphPage?: boolean;
+    /**
      * Include deleted entities
      */
     includeDeleted?: boolean;
@@ -59,6 +65,12 @@ export interface SearchLineageRequest {
      * Size of the search result.
      */
     layerSize?: number;
+    /**
+     * With a node-level `queryFilter` and `graphPage`: the node whose children `layerFrom` and
+     * `layerSize` page. The lineage is still walked from `fqn`, so these are the children its
+     * filtered paging count promised. Unset pages the children of `fqn`.
+     */
+    parentFqn?: string;
     /**
      * When true, preserves all nodes in the path to filtered results. When false, only returns
      * nodes matching the filter.

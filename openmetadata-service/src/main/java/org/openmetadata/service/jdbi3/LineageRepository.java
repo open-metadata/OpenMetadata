@@ -108,6 +108,7 @@ import org.openmetadata.service.lineage.LineageGraphPruner;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
+import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -118,7 +119,13 @@ import org.openmetadata.service.util.RestUtil;
 public class LineageRepository {
   private final CollectionDAO dao;
 
-  private static final SearchClient searchClient = Entity.getSearchRepository().getSearchClient();
+  /**
+   * The search client of the current search repository, read when it is needed: a copy taken when
+   * this class loaded would keep whichever repository was registered at that moment.
+   */
+  private static SearchClient searchClient() {
+    return Entity.getSearchRepository().getSearchClient();
+  }
 
   public LineageRepository() {
     this.dao = Entity.getCollectionDAO();
@@ -572,16 +579,16 @@ public class LineageRepository {
     EsLineageData lineageData =
         buildEntityLineageData(fromEntity, toEntity, lineageDetails).withToEntity(null);
     Pair<String, String> to = new ImmutablePair<>("_id", toEntity.getId().toString());
-    searchClient.updateLineage(destinationIndexName, to, lineageData);
+    searchClient().updateLineage(destinationIndexName, to, lineageData);
     invalidateLineageCacheForEdge(fromEntity, toEntity);
   }
 
   private void invalidateLineageCacheForEdge(EntityReference from, EntityReference to) {
     if (from != null) {
-      searchClient.invalidateLineageCache(from.getFullyQualifiedName());
+      searchClient().invalidateLineageCache(from.getFullyQualifiedName());
     }
     if (to != null) {
-      searchClient.invalidateLineageCache(to.getFullyQualifiedName());
+      searchClient().invalidateLineageCache(to.getFullyQualifiedName());
     }
   }
 
@@ -758,16 +765,11 @@ public class LineageRepository {
       throws IOException {
     CsvDocumentation documentation = getCsvDocumentation("lineage", false);
     List<CsvHeader> headers = documentation.getHeaders();
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
+            fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType);
     SearchLineageResult result =
-        Entity.getSearchRepository()
-            .searchLineageForExport(
-                fqn,
-                upstreamDepth,
-                downstreamDepth,
-                queryFilter,
-                deleted,
-                entityType,
-                subjectContext);
+        Entity.getSearchRepository().searchLineage(request, subjectContext);
     CsvFile csvFile = new CsvFile().withHeaders(headers);
 
     addRecords(csvFile, result.getUpstreamEdges().values().stream().toList());
@@ -829,20 +831,19 @@ public class LineageRepository {
       Long endTime,
       SubjectContext subjectContext) {
     try {
+      SearchLineageRequest request =
+          new SearchLineageRequest()
+              .withFqn(fqn)
+              .withUpstreamDepth(upstreamDepth)
+              .withDownstreamDepth(downstreamDepth)
+              .withQueryFilter(queryFilter)
+              .withIncludeDeleted(deleted)
+              .withIsConnectedVia(isConnectedVia(entityType))
+              .withStartTime(startTime)
+              .withEndTime(endTime)
+              .withDirection(null);
       SearchLineageResult response =
-          Entity.getSearchRepository()
-              .searchLineage(
-                  new SearchLineageRequest()
-                      .withFqn(fqn)
-                      .withUpstreamDepth(upstreamDepth)
-                      .withDownstreamDepth(downstreamDepth)
-                      .withQueryFilter(queryFilter)
-                      .withIncludeDeleted(deleted)
-                      .withIsConnectedVia(isConnectedVia(entityType))
-                      .withStartTime(startTime)
-                      .withEndTime(endTime)
-                      .withDirection(null),
-                  subjectContext);
+          Entity.getSearchRepository().searchLineage(request, subjectContext);
       String jsonResponse = JsonUtils.pojoToJson(response);
       JsonNode rootNode = JsonUtils.readTree(jsonResponse);
 
@@ -1524,12 +1525,13 @@ public class LineageRepository {
       EntityReference fromEntity, EntityReference toEntity, LineageDetails lineageDetails) {
     String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
     try {
-      searchClient.updateChildren(
-          List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
-          "upstreamLineage.docUniqueId",
-          List.of(uniqueValue),
-          new ImmutablePair<>(
-              REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
+      searchClient()
+          .updateChildren(
+              List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
+              "upstreamLineage.docUniqueId",
+              List.of(uniqueValue),
+              new ImmutablePair<>(
+                  REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
       invalidateLineageCacheForEdge(fromEntity, toEntity);
     } catch (Exception e) {
       SearchIndexRetryQueue.enqueue(

@@ -1500,6 +1500,7 @@
     "live-auto-scroll": "थेट स्वयंचलित स्क्रोल",
     "live-indexing": "लाइव्ह इंडेक्सिंग",
     "load-more": "अधिक लोड करा",
+    "load-more-count": "आणखी लोड करा ({{count}} आणखी)",
     "loaded-x-of-y-entity": "{{loaded}}/{{total}} {{entity}}",
     "loading": "लोड करत आहे",
     "loading-article": "लेख लोड होत आहे...",

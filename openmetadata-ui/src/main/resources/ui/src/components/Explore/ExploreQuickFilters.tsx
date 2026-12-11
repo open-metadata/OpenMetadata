@@ -29,7 +29,8 @@ import {
   getQuickFilterWithDeletedFlag,
 } from '../../utils/ExplorePage/ExplorePageUtils';
 import {
-  getAggregationOptions,
+  getAggregationOptions as getDefaultAggregationOptions,
+  getAggregationOptionsWith,
   getCanonicalEntityType,
   getExploreQueryFilterMust,
 } from '../../utils/ExploreUtils';
@@ -94,6 +95,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   immediateApply = false,
   helperText,
   untitledDropdown = false,
+  postAggregation,
 }) => {
   const location = useCustomLocation();
   const [options, setOptions] = useState<SearchDropdownOption[]>();
@@ -108,6 +110,15 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
     requestId === optionsRequestIdRef.current;
   const { queryFilter } = useAdvanceSearch();
   const { isNLPActive } = useSearchStore();
+  // Hosts that fetch options elsewhere (the lineage graph) pass postAggregation.
+  const getAggregationOptions = useMemo(
+    () =>
+      postAggregation
+        ? getAggregationOptionsWith(postAggregation)
+        : getDefaultAggregationOptions,
+    [postAggregation]
+  );
+
   const getStaticOptions = useCallback(
     (key: string) => fields.find((item) => item.key === key)?.options,
     [fields]
