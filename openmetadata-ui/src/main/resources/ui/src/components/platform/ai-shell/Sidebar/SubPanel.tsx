@@ -89,7 +89,9 @@ const SubPanel: React.FC<SubPanelProps> = ({
   );
 
   return (
-    <div className="ask-sub-panel" data-testid="ask-sub-panel">
+    <div
+      className="ask-sub-panel tw:max-md:min-w-0! tw:max-md:shrink!"
+      data-testid="ask-sub-panel">
       <header className="ask-sub-panel__header">
         <span
           className="ask-sub-panel__title"
@@ -144,10 +146,13 @@ const SubPanel: React.FC<SubPanelProps> = ({
               const Icon =
                 isActive && item.activeIcon ? item.activeIcon : item.icon;
               const count = badges?.[item.key] ?? item.badgeCount;
-              const itemClassName = classNames('ask-sub-panel__item', {
-                'ask-sub-panel__item--active': activeKey === item.key,
-                'ask-sub-panel__item--emphasized': item.emphasized,
-              });
+              const itemClassName = classNames(
+                'ask-sub-panel__item tw:max-md:h-auto! tw:max-md:min-h-8!',
+                {
+                  'ask-sub-panel__item--active': activeKey === item.key,
+                  'ask-sub-panel__item--emphasized': item.emphasized,
+                }
+              );
               const inner = (
                 <>
                   {Icon ? (
@@ -155,7 +160,9 @@ const SubPanel: React.FC<SubPanelProps> = ({
                       <Icon height={20} width={20} />
                     </span>
                   ) : null}
-                  <span className="ask-sub-panel__item-label">{label}</span>
+                  <span className="ask-sub-panel__item-label tw:max-md:wrap-anywhere tw:max-md:whitespace-normal!">
+                    {label}
+                  </span>
                   {isNumber(count) ? (
                     <Badge color={item.badgeColor ?? 'gray'} size="sm">
                       {count}

@@ -222,11 +222,14 @@ const Sidebar = () => {
 
   return (
     <div
-      className={classNames('ask-sidebar', {
-        'ask-sidebar--collapsed': collapsed,
-        'ask-sidebar--sub': inSubMode,
-        'ask-sidebar--sub-collapsed': subCollapsed,
-      })}
+      className={classNames(
+        'ask-sidebar tw:max-md:min-w-0! tw:max-md:max-w-[calc(100%_-_var(--tw-spacing)*3)]!',
+        {
+          'ask-sidebar--collapsed': collapsed,
+          'ask-sidebar--sub': inSubMode,
+          'ask-sidebar--sub-collapsed': subCollapsed,
+        }
+      )}
       data-testid="ask-sidebar">
       <MainPanel nodes={mainNavNodes} onCollapse={handleToggleMain} />
       {showRail ? (

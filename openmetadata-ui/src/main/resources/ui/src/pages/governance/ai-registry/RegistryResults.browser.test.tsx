@@ -17,6 +17,7 @@ import {
   AI_APP_MODE,
   DEFAULT_APP_MODE,
 } from '../../../constants/appMode.constants';
+import type { User } from '../../../generated/entity/teams/user';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../../hooks/useAppMode';
 import { named } from '../../../test/browser/fixtures/entities';
@@ -35,7 +36,7 @@ const skill = {
 const reviewer = { ...ADMIN_USER, id: 'registry-reviewer', isAdmin: false };
 const renderTable = async (
   assignees = [{ id: reviewer.id, type: 'user' }],
-  user = reviewer
+  user: User = reviewer
 ) => {
   useApplicationStore.setState({ currentUser: user });
   const { registryTask } = serveConcurrentApprovalTasks(

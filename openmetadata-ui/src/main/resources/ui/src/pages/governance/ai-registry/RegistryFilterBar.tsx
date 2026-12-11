@@ -83,7 +83,7 @@ export default function RegistryFilterBar({
   return (
     <Box
       align="center"
-      className="tw:@container tw:gap-x-2.5! tw:gap-y-2.5! tw:border-b tw:border-secondary tw:bg-surface tw:px-6 tw:pt-3.5 tw:pb-3"
+      className="tw:@container tw:gap-x-2.5! tw:gap-y-2.5! tw:border-b tw:border-secondary tw:bg-surface tw:px-3 tw:sm:px-6 tw:pt-3.5 tw:pb-3"
       gap={2}
       wrap="wrap">
       <Searchbar
@@ -153,7 +153,7 @@ export default function RegistryFilterBar({
       )}
       <Box
         align="center"
-        className="tw:min-w-0 tw:flex-auto tw:overflow-x-auto tw:[scrollbar-width:thin]"
+        className="tw:min-w-0 tw:flex-auto tw:max-sm:basis-full tw:max-sm:flex-wrap tw:overflow-x-auto tw:[scrollbar-width:thin]"
         gap={2}>
         {canRegister && (
           <Button

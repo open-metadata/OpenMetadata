@@ -70,7 +70,9 @@ describe('AppShell', () => {
     const content = screen.getByTestId('app-shell-content');
 
     expect(shell).toHaveClass('assistant-layout');
-    expect(screen.getByTestId('sidebar')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /navigation/i })
+    ).toBeInTheDocument();
     expect(content).toHaveClass('assistant-content');
     expect(content).toContainElement(screen.getByTestId('banner'));
     expect(content).toContainElement(screen.getByTestId('route-content'));

@@ -26,13 +26,21 @@ import { isAxiosError } from 'axios';
 import classNames from 'classnames';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom';
+import { ActivityFeedTabs } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
 import DocumentTitle from '../../../components/common/DocumentTitle/DocumentTitle';
 import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import PermissionPlaceholder from '../../../components/common/EmptyPlaceholder/PermissionPlaceholder';
 import SomethingWentWrongPlaceholder from '../../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../../components/common/Loader/Loader';
 import RichTextEditorPreviewerNew from '../../../components/common/RichTextEditor/RichTextEditorPreviewNew';
+import TaskDetailPanel from '../../../components/discovery/personal-space/InboxPage/components/TaskDetailPanel';
+import { INBOX_TASK_ID_PARAM } from '../../../components/discovery/personal-space/personalSpace.constants';
 import RegistryAssetActions from '../../../components/governance/ai-registry/RegistryAssetActions';
 import RegistryAssetForm from '../../../components/governance/ai-registry/RegistryAssetForm';
 import {
@@ -40,6 +48,7 @@ import {
   isAIRegistryEntityType,
 } from '../../../constants/aiRegistry.constants';
 import { ROUTES } from '../../../constants/constants';
+import { UUID_REGEX } from '../../../constants/regex.constants';
 import { EntityTabs } from '../../../enums/entity.enum';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import {
@@ -65,17 +74,39 @@ import RegistryVersionHistory from './RegistryVersionHistory';
 
 const REGISTRY_DETAIL_QUERY = 'ai-registry-detail';
 
+function useRegistryReviewLink() {
+  const { entityType, fqn, tab, subTab } = useParams();
+  const [searchParams] = useSearchParams();
+  const isTasksTab =
+    tab === EntityTabs.ACTIVITY_FEED && subTab === ActivityFeedTabs.TASKS;
+  if (!isTasksTab || searchParams.size !== 1 || !entityType || !fqn) {
+    return undefined;
+  }
+  const taskId = searchParams.get(INBOX_TASK_ID_PARAM);
+
+  return taskId && UUID_REGEX.test(taskId)
+    ? { taskId, restrictedAsset: { type: entityType, fullyQualifiedName: fqn } }
+    : undefined;
+}
+
 function DetailError({
+  isCurrentAsset,
   error,
   onReload,
 }: {
+  isCurrentAsset: boolean;
   error: unknown;
   onReload: () => void;
 }) {
   const { t } = useTranslation();
+  const linkedReview = useRegistryReviewLink();
   const status = isAxiosError(error) ? error.response?.status : undefined;
   if (status === 403) {
-    return <PermissionPlaceholder />;
+    return isCurrentAsset && linkedReview ? (
+      <TaskDetailPanel key={linkedReview.taskId} {...linkedReview} />
+    ) : (
+      <PermissionPlaceholder />
+    );
   }
   if (status === 404) {
     return <NoDataPlaceholder title={t('label.page-not-found')} />;
@@ -356,6 +387,7 @@ function AssetDetails({
         <PageLayout.Content className="tw:relative">
           <DetailError
             error={detail.error}
+            isCurrentAsset={!version}
             onReload={() => void detail.refetch()}
           />
         </PageLayout.Content>

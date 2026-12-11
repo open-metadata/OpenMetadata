@@ -16,6 +16,7 @@ import { expect, it } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { AI_APP_MODE } from '../../../constants/appMode.constants';
 import { Operation } from '../../../generated/entity/policies/policy';
+import { TaskCategory, TaskType } from '../../../generated/entity/tasks/task';
 import { useAppModeStore } from '../../../hooks/useAppMode';
 import { named } from '../../../test/browser/fixtures/entities';
 import { serveSearch } from '../../../test/browser/fixtures/paging';
@@ -24,7 +25,12 @@ import {
   servePersona,
 } from '../../../test/browser/fixtures/personas';
 import { worker } from '../../../test/browser/msw';
-import { renderApp } from '../../../test/browser/renderWithApp';
+import { renderAiApp, renderApp } from '../../../test/browser/renderWithApp';
+import {
+  serveTasks,
+  taskOf,
+  userRef,
+} from '../../../test/browser/tasks/taskServer';
 
 it('titles an AI-mode asset once in its own header, without the Classic registry top bar, and returns to the registry', async () => {
   const skill = { ...named('forecast', 1, 'estate'), entityType: 'aiSkill' };
@@ -206,6 +212,126 @@ it('shows access denied when the basic registry read is also forbidden', async (
     .element(page.getByText('Access Denied', { exact: true }))
     .toBeVisible();
   expect(reads).toEqual(['*', expect.stringContaining('dataSources')]);
+});
+
+const privateSkill = { ...named('restricted-skill', 7), type: 'aiSkill' };
+const limitedReviewer = {
+  user: DATA_CONSUMER.user,
+  allowed: [],
+  allowedOn: { task: [Operation.ResolveTask] },
+};
+const reviewTask = taskOf(8, privateSkill, {
+  category: TaskCategory.Approval,
+  type: TaskType.RequestApproval,
+  assignees: [userRef(limitedReviewer.user)],
+  payload: {},
+});
+const privateAssetPath = `/ai-registry/aiSkill/${privateSkill.fullyQualifiedName}`;
+const reviewPath = `${privateAssetPath}/activity_feed/tasks?taskId=${reviewTask.id}`;
+
+it.each([
+  ['Classic', renderApp],
+  ['AI', renderAiApp],
+] as const)(
+  'lets a restricted reviewer decide only the linked task in %s mode',
+  async (_mode, renderMode) => {
+    servePersona(limitedReviewer);
+    const server = serveTasks([reviewTask], userRef(limitedReviewer.user));
+    const assetReads: string[] = [];
+    worker.use(
+      http.get('/api/v1/aiSkills/name/:fqn', ({ request }) => {
+        assetReads.push(new URL(request.url).searchParams.get('fields') ?? '');
+
+        return forbidden();
+      })
+    );
+    await renderMode(reviewPath, limitedReviewer.user);
+
+    const panel = page.getByTestId('task-detail-panel');
+
+    await expect.element(panel.getByTestId('task-about-link')).toBeVisible();
+    await expect
+      .element(page.getByRole('tab', { name: 'Skill Definition' }))
+      .not.toBeInTheDocument();
+
+    await panel.getByRole('button', { name: 'Approve', exact: true }).click();
+
+    await expect
+      .poll(() => server.resolved.map(({ id }) => id))
+      .toEqual([reviewTask.id]);
+    expect(assetReads).toEqual(['*', expect.stringContaining('dataSources')]);
+    expect(
+      server.lists.filter(
+        (params) => params.has('aboutEntityIds') || params.has('aboutEntity')
+      )
+    ).toHaveLength(0);
+  }
+);
+
+it.each([
+  ['task id', { ...reviewTask, id: privateSkill.id }],
+  [
+    'asset type',
+    { ...reviewTask, about: { ...privateSkill, type: 'promptTemplate' } },
+  ],
+  [
+    'asset name',
+    {
+      ...reviewTask,
+      about: { ...privateSkill, fullyQualifiedName: 'another-skill' },
+    },
+  ],
+  ['task permission', undefined],
+])(
+  'keeps a restricted deep link denied for a different %s',
+  async (_reason, task) => {
+    let taskReads = 0;
+    worker.use(
+      http.get('/api/v1/aiSkills/name/:fqn', forbidden),
+      http.get(`/api/v1/tasks/${reviewTask.id}`, () => {
+        taskReads++;
+
+        return task ? HttpResponse.json(task) : forbidden();
+      })
+    );
+    await renderApp(reviewPath);
+
+    await expect
+      .element(page.getByText('Access Denied', { exact: true }))
+      .toBeVisible();
+    expect(taskReads).toBe(1);
+    await expect
+      .element(page.getByTestId('task-detail-panel'))
+      .not.toBeInTheDocument();
+  }
+);
+
+it.each([
+  [`/activity_feed?taskId=${reviewTask.id}`, 403],
+  ['/activity_feed/tasks?taskId=TASK-00008', 403],
+  [`/activity_feed/tasks?taskId=${reviewTask.id}`, 404],
+])('does not request a task for %s after an asset %i', async (path, status) => {
+  let taskReads = 0;
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', () =>
+      HttpResponse.json({}, { status })
+    ),
+    http.get('/api/v1/tasks/:id', () => {
+      taskReads++;
+
+      return forbidden();
+    })
+  );
+  await renderApp(privateAssetPath + path);
+
+  await expect
+    .element(
+      page.getByText(status === 403 ? 'Access Denied' : 'Page Not Found', {
+        exact: true,
+      })
+    )
+    .toBeVisible();
+  expect(taskReads).toBe(0);
 });
 
 it('keeps permitted catalog edits available without opening the masked skill package', async () => {
