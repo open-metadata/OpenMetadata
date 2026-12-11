@@ -53,19 +53,21 @@ indexes.
   server asks the engine which indexes of the expression map `owners` as something other than
   `nested` (`SearchClient.nonNestedOwnerIndexes`, field capabilities, cached for 30 seconds,
   `SearchRepository.getNonNestedOwnerIndexes`), leaves them out of the read with a `must_not` on
-  `_index`, and marks the policy inexact. A lookup whose answer lists failed indexes, or lists
-  indexes but no type for `owners`, fails the read instead of keeping indexes of unknown type. The
-  snapshot template maps `owners` as nested, so another type appears only through an operator action
-  on the cluster (a restore, or an index created with its own mapping); such an index is left out
-  from the next lookup, at most 30 seconds after it appears. A read that needs exact rows (charts,
-  aggregate, count by type) gets 403; a search lists rows from the other indexes only, and on
-  OpenSearch also reports the left-out indexes' shards as failed, since they reject the owner
-  condition. An export lists the same rows on Elasticsearch; on OpenSearch it is refused, because an
-  export does not return an answer with failed shards. A read that reaches only such indexes sends
-  no owner condition and reads no rows. A policy without owner conditions, an admin and a system
-  read are unchanged. Rejected: `ignore_unmapped: false` on the nested owner query, since the
-  data-quality indexes the wildcard reaches through live aliases have no `owners` field at all, so
-  every owner-conditioned read would fail on them.
+  `_index`, and marks the policy inexact. A lookup whose answer lists failed indexes fails the read
+  instead of keeping indexes of unknown type. An answer with no `owners` entry is complete: the
+  engines leave out a field that no reached index maps, so the data-quality aliases read on their
+  own (no `owners` field) are read as before. The snapshot template maps `owners` as nested, so
+  another type appears only through an operator action on the cluster (a restore, or an index
+  created with its own mapping); such an index is left out from the next lookup, at most 30 seconds
+  after it appears. A read that needs exact rows (charts, aggregate, count by type) gets 403; a
+  search lists rows from the other indexes only, and on OpenSearch also reports the left-out
+  indexes' shards as failed, since they reject the owner condition. An export lists the same rows on
+  Elasticsearch; on OpenSearch it is refused, because an export does not return an answer with
+  failed shards. A read that reaches only such indexes sends no owner condition and reads no rows. A
+  policy without owner conditions, an admin and a system read are unchanged. Rejected:
+  `ignore_unmapped: false` on the nested owner query, since the data-quality indexes the wildcard
+  reaches through live aliases have no `owners` field at all, so every owner-conditioned read would
+  fail on them.
 - The rendering is chosen from the index expression a read names (`DataInsightCopyIndexes`), not
   from the kind of read. A filtered read is accepted only when every part of its expression is a
   name the server manages: an entity index or alias (`SearchRepository.getKnownIndexNames`), or a
