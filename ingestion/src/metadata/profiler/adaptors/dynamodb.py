@@ -40,7 +40,8 @@ class DynamoDB(NoSQLAdaptor):
         table = self.client.Table(table.name.root)
         scan_kwargs: dict[str, Any] = {"Limit": limit}
         if columns:
-            attribute_names = {f"#c{i}": column.name.root for i, column in enumerate(columns)}
+            unique_names = dict.fromkeys(column.name.root for column in columns)
+            attribute_names = {f"#c{i}": name for i, name in enumerate(unique_names)}
             projection = ", ".join(attribute_names)
             if len(projection.encode("utf-8")) > MAX_EXPRESSION_BYTES:
                 requested_names = set(attribute_names.values())

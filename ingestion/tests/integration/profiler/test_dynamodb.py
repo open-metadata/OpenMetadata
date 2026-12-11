@@ -115,6 +115,7 @@ def test_sample_data(db_service, db_fqn, metadata):
 @pytest.mark.parametrize(
     ("column_names", "expected_items", "server_projection"),
     [
+        pytest.param(["name", "name"], [{"name": "Alice"}, {"name": "Bob"}], True, id="repeated-name"),
         pytest.param(["name"], [{"name": "Alice"}, {"name": "Bob"}], True, id="reserved-name"),
         pytest.param(
             [],
@@ -144,6 +145,8 @@ def test_scan_projection(localstack_container, db_fqn, metadata, column_names, e
     def check_scan_request(params, **_):
         assert params["Limit"] == 1
         assert ("ProjectionExpression" in params) == server_projection
+        if server_projection:
+            assert params["ExpressionAttributeNames"] == {"#c0": "name"}
 
     client.meta.client.meta.events.register("before-parameter-build.dynamodb.Scan", check_scan_request)
 
@@ -153,8 +156,19 @@ def test_scan_projection(localstack_container, db_fqn, metadata, column_names, e
     assert items[0] in expected_items
 
 
-def test_sampler_projects_selected_columns(db_service, db_fqn, metadata):
+@pytest.mark.parametrize(
+    ("selected_names", "expected_requests", "expected_rows"),
+    [
+        pytest.param(["name"], [("#c0", {"#c0": "name"})], [["Alice"], ["Bob"]], id="cataloged"),
+        pytest.param(["id", "name"], [(None, None)], [["1", "Alice"], ["2", "Bob"]], id="mixed-selection"),
+    ],
+)
+def test_sampler_projects_selected_columns(
+    db_service, db_fqn, metadata, selected_names, expected_requests, expected_rows
+):
     table = metadata.get_by_name(entity=Table, fqn=f"{db_fqn}.test_table")
+    if selected_names == ["id", "name"]:
+        table = table.model_copy(update={"columns": [column for column in table.columns if column.name.root == "id"]})
     sampler = NoSQLSampler(
         service_connection_config=db_service.connection.config,
         ometa_client=metadata,
@@ -163,12 +177,12 @@ def test_sampler_projects_selected_columns(db_service, db_fqn, metadata):
     scan_requests = []
 
     def capture_scan_request(params, **_):
-        scan_requests.append((params["ProjectionExpression"], params["ExpressionAttributeNames"]))
+        scan_requests.append((params.get("ProjectionExpression"), params.get("ExpressionAttributeNames")))
 
     sampler.connection.meta.client.meta.events.register("before-parameter-build.dynamodb.Scan", capture_scan_request)
 
-    sample = sampler.fetch_sample_data([SQALikeColumn(name="name", type=DataType.STRING)])
+    sample = sampler.fetch_sample_data([SQALikeColumn(name=name, type=DataType.STRING) for name in selected_names])
 
-    assert scan_requests == [("#c0", {"#c0": "name"})]
-    assert sample.columns == ["name"]
-    assert sorted(sample.rows) == [["Alice"], ["Bob"]]
+    assert scan_requests == expected_requests
+    assert sample.columns == selected_names
+    assert sorted(sample.rows) == expected_rows

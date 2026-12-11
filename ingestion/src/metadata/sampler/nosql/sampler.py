@@ -79,6 +79,8 @@ class NoSQLSampler(SamplerInterface):
         selected_names = {column.name for column in columns}
         catalog_columns = self.raw_dataset.columns  # pyright: ignore[reportAttributeAccessIssue]
         scan_columns = [column for column in catalog_columns if column.name.root in selected_names]
+        if {column.name.root for column in scan_columns} != selected_names:
+            scan_columns = []
         records = self.client.scan(self.raw_dataset, scan_columns, int(limit))
         rows, cols = self.transpose_records(records, columns)
         return TableData(
