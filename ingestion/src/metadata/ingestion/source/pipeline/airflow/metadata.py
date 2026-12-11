@@ -80,7 +80,11 @@ from metadata.ingestion.source.pipeline.airflow.models import (
     AirflowDagDetails,
     AirflowTask,
 )
-from metadata.ingestion.source.pipeline.airflow.utils import get_schedule_interval
+from metadata.ingestion.source.pipeline.airflow.utils import (
+    get_schedule_interval,
+    run_start_time,
+    run_time,
+)
 from metadata.ingestion.source.pipeline.pipeline_service import PipelineServiceSource
 from metadata.utils import fqn
 from metadata.utils.constants import ENTITY_REFERENCE_TYPE_MAP
@@ -287,6 +291,7 @@ class AirflowSource(PipelineServiceSource):
                     DagRun.queued_at,
                     db_date_column.label("date_value"),
                     DagRun.start_date,
+                    DagRun.end_date,
                     DagRun.state,
                 )
                 .filter(DagRun.dag_id == dag_id)
@@ -313,7 +318,10 @@ class AirflowSource(PipelineServiceSource):
                     "logical_date": date_value,
                 }
 
-                dag_runs.append(DagRun(**kwargs))
+                dag_run = DagRun(**kwargs)
+                # DagRun's constructor takes no end date, so it is set on the built run
+                dag_run.end_date = elem.get("end_date")
+                dag_runs.append(dag_run)
 
             self._status_cache_dag_id = dag_id
             self._status_cache_runs = dag_runs
@@ -466,6 +474,8 @@ class AirflowSource(PipelineServiceSource):
                         taskStatus=task_statuses,
                         executionStatus=STATUS_MAP.get(dag_run.state, StatusType.Pending.value),
                         timestamp=Timestamp(timestamp),
+                        startTime=run_start_time(dag_run.start_date, dag_run.queued_at),
+                        endTime=run_time(dag_run.end_date),
                     )
                     pipeline_fqn = fqn.build(
                         metadata=self.metadata,

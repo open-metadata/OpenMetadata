@@ -52,6 +52,7 @@ from metadata.ingestion.models.pipeline_status import OMetaPipelineStatus
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.progress.modes import TotalsDeclarer
 from metadata.ingestion.source.pipeline.airflow.api.models import AirflowApiDagDetails
+from metadata.ingestion.source.pipeline.airflow.utils import run_start_time, run_time
 from metadata.ingestion.source.pipeline.pipeline_service import PipelineServiceSource
 from metadata.utils import fqn
 from metadata.utils.helpers import clean_uri, datetime_to_ts
@@ -271,6 +272,8 @@ class AirflowApiSource(PipelineServiceSource):
                     taskStatus=task_statuses,
                     executionStatus=STATUS_MAP.get(dag_run.state, StatusType.Pending.value),
                     timestamp=Timestamp(timestamp),
+                    startTime=run_start_time(dag_run.start_date, dag_run.queued_at),
+                    endTime=run_time(dag_run.end_date),
                 )
                 pipeline_fqn = fqn.build(
                     metadata=self.metadata,

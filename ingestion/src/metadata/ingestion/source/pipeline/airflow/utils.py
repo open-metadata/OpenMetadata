@@ -13,10 +13,12 @@ Airflow metadata utils
 """
 
 import traceback
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
+from metadata.generated.schema.type.basic import Timestamp
 from metadata.utils.constants import TIMEDELTA
+from metadata.utils.helpers import datetime_to_ts
 from metadata.utils.importer import import_from_module
 from metadata.utils.logger import ingestion_logger
 
@@ -95,3 +97,18 @@ def get_schedule_interval(pipeline_data: dict[str, Any]) -> str | None:  # noqa:
         dag_id = pipeline_data.get("_dag_id", "unknown")
         logger.warning(f"Couldn't fetch schedule interval for dag {dag_id}: {exc}")
     return None
+
+
+def run_time(moment: datetime | None) -> Timestamp | None:
+    """An Airflow time as a run status time, or None when Airflow has not set it."""
+    millis = datetime_to_ts(moment)
+    return Timestamp(millis) if millis is not None else None
+
+
+def run_start_time(start_date: datetime | None, queued_at: datetime | None) -> Timestamp | None:
+    """
+    When a DAG run started. The run's key is its logical date, an interval before it runs, so the
+    server ranks runs by this time instead. A run still queued has no start date and carries the
+    time it was queued, so it ranks as the newest run and shows as Pending.
+    """
+    return run_time(start_date or queued_at)

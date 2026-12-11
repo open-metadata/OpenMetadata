@@ -254,6 +254,11 @@ def _latest(*times: int | None) -> int | None:
     return max((time for time in times if time is not None), default=None)
 
 
+def _earliest_start(lines: list[TaskStatus]) -> int | None:
+    """When the run started: its earliest step start, the rule the server applies to a run sent without one."""
+    return min((_value(line.startTime) for line in lines if line.startTime and line.startTime.root > 0), default=None)
+
+
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
@@ -404,6 +409,9 @@ def merge_run_status(stored: PipelineStatus | None, update: RunUpdate) -> Pipeli
         timestamp=update.run_key,
         executionId=update.run_id,
         executionStatus=status,
+        # Sent rather than left to the server, which keeps a start it is given: the stored one is
+        # the earliest step read so far, and a step read later may have started before it.
+        startTime=_earliest_start(lines),
         endTime=ended_at,
         error=None if status == StatusType.Successful else (error or update.error),
         taskStatus=lines,

@@ -44,6 +44,7 @@ from metadata.ingestion.source.pipeline.airflow.models import (
     AirflowTask,
 )
 from metadata.ingestion.source.pipeline.airflow.utils import get_schedule_interval
+from metadata.utils.helpers import datetime_to_ts
 
 MOCK_CONFIG = {
     "source": {
@@ -219,6 +220,7 @@ def test_get_pipeline_status_selects_latest_runs(date_column, dates):
         Column("queued_at", DateTime),
         Column(date_column, DateTime),
         Column("start_date", DateTime),
+        Column("end_date", DateTime),
         Column("state", String),
     )
     try:
@@ -230,6 +232,7 @@ def test_get_pipeline_status_selects_latest_runs(date_column, dates):
                     "run_id": run_id,
                     date_column: datetime(2026, 1, date_day) if date_day else None,
                     "start_date": datetime(2026, 1, start_day),
+                    "end_date": datetime(2026, 1, start_day, 1),
                     "state": "success",
                 }
                 for run_id, (date_day, start_day) in zip(["run_1", "run_4", "run_2", "run_3"], dates, strict=True)
@@ -240,6 +243,7 @@ def test_get_pipeline_status_selects_latest_runs(date_column, dates):
                     "run_id": "other_run",
                     date_column: datetime(2026, 1, 7),
                     "start_date": datetime(2026, 1, 7),
+                    "end_date": None,
                     "state": "success",
                 }
             )
@@ -250,6 +254,7 @@ def test_get_pipeline_status_selects_latest_runs(date_column, dates):
             runs = source.get_pipeline_status("my_dag")
 
             assert [run.run_id for run in runs] == ["run_4", "run_3"]
+            assert all(run.end_date == run.start_date.replace(hour=1) for run in runs)
     finally:
         source.connection.dispose()
 
@@ -1555,6 +1560,59 @@ class TestAirflow(TestCase):
         self.assertEqual(len(result["run_stray"]), 1)
         self.assertEqual(result["run_stray"][0].task_id, "task_a")
 
+    def test_yield_pipeline_status_sends_when_each_run_started_and_ended(self):
+        """
+        A run is keyed by its logical date, an interval before it runs, so the status carries the
+        run's own start and end. A run still queued carries the time it was queued, so the server
+        ranks it as the newest run.
+        """
+        from unittest.mock import MagicMock, patch
+
+        logical = datetime(2026, 1, 1)
+        runs = []
+        for run_id, logical_date, queued_at, start_date, end_date, state in [
+            (
+                "started",
+                logical,
+                datetime(2026, 1, 2, 0, 0),
+                datetime(2026, 1, 2, 0, 1),
+                datetime(2026, 1, 2, 0, 9),
+                "success",
+            ),
+            ("queued", datetime(2026, 1, 2), datetime(2026, 1, 3, 0, 0), None, None, "queued"),
+        ]:
+            dag_run = MagicMock()
+            dag_run.dag_id = "my_dag"
+            dag_run.run_id = run_id
+            dag_run.logical_date = logical_date
+            dag_run.queued_at = queued_at
+            dag_run.start_date = start_date
+            dag_run.end_date = end_date
+            dag_run.state = state
+            runs.append(dag_run)
+        pipeline_details = MagicMock()
+        pipeline_details.dag_id = "my_dag"
+        pipeline_details.tasks = [AirflowTask(task_id="t1")]
+        context_value = MagicMock(task_names=["t1"], pipeline_service="svc", pipeline="my_dag")
+
+        with (
+            patch.object(self.airflow, "get_pipeline_status", return_value=runs),
+            patch.object(self.airflow, "get_task_instances", return_value={}),
+            patch.object(self.airflow, "context", MagicMock(get=MagicMock(return_value=context_value))),
+            patch.object(self.airflow, "metadata", MagicMock()),
+            patch("metadata.ingestion.source.pipeline.airflow.metadata.fqn.build", return_value="svc.my_dag"),
+        ):
+            statuses = {
+                result.right.pipeline_status.executionId: result.right.pipeline_status
+                for result in self.airflow.yield_pipeline_status(pipeline_details)
+            }
+
+        self.assertEqual(statuses["started"].timestamp.root, datetime_to_ts(logical))
+        self.assertEqual(statuses["started"].startTime.root, datetime_to_ts(datetime(2026, 1, 2, 0, 1)))
+        self.assertEqual(statuses["started"].endTime.root, datetime_to_ts(datetime(2026, 1, 2, 0, 9)))
+        self.assertEqual(statuses["queued"].startTime.root, datetime_to_ts(datetime(2026, 1, 3, 0, 0)))
+        self.assertIsNone(statuses["queued"].endTime)
+
     def test_yield_pipeline_status_chunks_run_ids(self):
         """
         Defense-in-depth: even though run_ids is already bounded by
@@ -1585,6 +1643,8 @@ class TestAirflow(TestCase):
             dag_run.state = "success"
             dag_run.logical_date = None
             dag_run.start_date = None
+            dag_run.queued_at = None
+            dag_run.end_date = None
             dag_runs.append(dag_run)
 
         pipeline_details = MagicMock()
@@ -1669,6 +1729,8 @@ class TestAirflow(TestCase):
             dag_run.state = "success"
             dag_run.logical_date = None
             dag_run.start_date = None
+            dag_run.queued_at = None
+            dag_run.end_date = None
             dag_runs.append(dag_run)
 
         pipeline_details = MagicMock()
