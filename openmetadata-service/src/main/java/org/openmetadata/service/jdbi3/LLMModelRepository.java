@@ -50,7 +50,7 @@ public class LLMModelRepository extends AIApplicationConsumerRepository<LLMModel
   private static final String FIELD_REGULATORY_COMPLIANCE = "regulatoryCompliance";
   private static final String FIELD_REMEDIATION_ACTIONS = "remediationActions";
   private static final String MODEL_UPDATE_FIELDS = "reviewers";
-  private static final String MODEL_PATCH_FIELDS = "reviewers";
+  private static final String MODEL_PATCH_FIELDS = "usedByAgents,reviewers";
 
   public LLMModelRepository() {
     super(
@@ -249,13 +249,14 @@ public class LLMModelRepository extends AIApplicationConsumerRepository<LLMModel
     llmModel.setService(service.getEntityReference());
   }
 
-  public class LLMModelUpdater extends EntityUpdater {
+  public class LLMModelUpdater extends DirectConsumerUpdater {
     public LLMModelUpdater(LLMModel original, LLMModel updated, Operation operation) {
       super(original, updated, operation);
     }
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      super.entitySpecificUpdate(consolidatingChanges);
       compareAndUpdate(
           "baseModel",
           () -> recordChange("baseModel", original.getBaseModel(), updated.getBaseModel()));

@@ -2,6 +2,7 @@ package org.openmetadata.service.migration.utils.v220;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -14,6 +15,7 @@ import org.openmetadata.service.migration.utils.IdBatches;
 /** Builds the inverse of existing application declarations, including applications awaiting restore. */
 public final class AIApplicationUsesBackfill {
   public static final String STEP_NAME = "backfillAIApplicationUses";
+  public static final String DIRECT_CONSUMERS_STEP = "backfillDirectAIAssetConsumers";
   private static final String APP_TABLE = "ai_application_entity";
 
   private AIApplicationUsesBackfill() {}
@@ -23,15 +25,64 @@ public final class AIApplicationUsesBackfill {
         handle, APP_TABLE, 0, (total, ids) -> total + backfill(handle, database, ids));
   }
 
+  public static int migrateDirectConsumers(final Handle handle, final ConnectionType database) {
+    return backfillDirectConsumers(handle, database, Target.MODEL, "usedByAgents")
+        + backfillDirectConsumers(handle, database, Target.SERVER, "usedByApplications");
+  }
+
+  private static int backfillDirectConsumers(
+      final Handle handle, final ConnectionType database, final Target target, final String field) {
+    return IdBatches.fold(
+        handle,
+        target.table,
+        0,
+        (total, ids) ->
+            total
+                + insertDirectConsumers(
+                    handle, database, target, field, rows(handle, target.table, ids)));
+  }
+
+  private static int insertDirectConsumers(
+      final Handle handle,
+      final ConnectionType database,
+      final Target target,
+      final String field,
+      final List<JsonNode> assets) {
+    final var batch =
+        handle.prepareBatch(
+            insertIgnoringDuplicates(
+                database,
+                """
+        INTO entity_relationship (fromId, toId, fromEntity, toEntity, relation, relationType)
+        SELECT id, :assetId, 'aiApplication', :type, :uses, 'assetConsumer'
+        FROM ai_application_entity WHERE id = :applicationId
+        """));
+    for (final JsonNode asset : assets) {
+      for (final String id : referenceIds(asset.path(field), "aiApplication")) {
+        batch
+            .bind("assetId", asset.path("id").asText())
+            .bind("type", target.type)
+            .bind("uses", Relationship.USES.ordinal())
+            .bind("applicationId", id)
+            .add();
+      }
+    }
+    return Arrays.stream(batch.execute()).sum();
+  }
+
+  private static List<JsonNode> rows(
+      final Handle handle, final String table, final List<String> ids) {
+    return handle
+        .createQuery("SELECT json FROM " + table + " WHERE id IN (<ids>)")
+        .bindList("ids", ids)
+        .mapTo(String.class)
+        .map(JsonUtils::readTree)
+        .list();
+  }
+
   public static int backfill(
       final Handle handle, final ConnectionType database, final List<String> ids) {
-    final var apps =
-        handle
-            .createQuery("SELECT json FROM ai_application_entity WHERE id IN (<ids>)")
-            .bindList("ids", ids)
-            .mapTo(String.class)
-            .map(JsonUtils::readTree)
-            .list();
+    final var apps = rows(handle, APP_TABLE, ids);
     int changed = 0;
     for (final Target target : Target.values()) {
       changed += insertEdges(handle, database, apps, target);
@@ -62,14 +113,18 @@ public final class AIApplicationUsesBackfill {
         case PROMPT -> app.path("promptTemplates").forEach(references::add);
         case SERVER -> app.path("mcpServers").forEach(references::add);
       }
-      final Set<String> ids = new HashSet<>();
-      for (final JsonNode reference : references) {
-        if (type.equals(reference.path("type").asText()) && reference.path("id").isTextual()) {
-          ids.add(reference.path("id").asText());
-        }
-      }
-      return ids;
+      return referenceIds(references, type);
     }
+  }
+
+  private static Set<String> referenceIds(final Iterable<JsonNode> references, final String type) {
+    final Set<String> ids = new HashSet<>();
+    for (final JsonNode reference : references) {
+      if (type.equals(reference.path("type").asText()) && reference.path("id").isTextual()) {
+        ids.add(reference.path("id").asText());
+      }
+    }
+    return ids;
   }
 
   private static int insertEdges(
@@ -79,16 +134,11 @@ public final class AIApplicationUsesBackfill {
       final Target target) {
     // A formerly accepted external or undefined reference must never create a catalog edge.
     final String select =
-        " INTO entity_relationship (fromId, toId, fromEntity, toEntity, relation)"
+        "INTO entity_relationship (fromId, toId, fromEntity, toEntity, relation)"
             + " SELECT :appId, id, 'aiApplication', :type, :uses FROM "
             + target.table
             + " WHERE id = :targetId";
-    final String sql =
-        switch (database) {
-          case MYSQL -> "INSERT IGNORE" + select;
-          case POSTGRES -> "INSERT" + select + " ON CONFLICT DO NOTHING";
-        };
-    final var batch = handle.prepareBatch(sql);
+    final var batch = handle.prepareBatch(insertIgnoringDuplicates(database, select));
     for (final JsonNode app : apps) {
       for (final String id : target.ids(app)) {
         batch
@@ -99,6 +149,14 @@ public final class AIApplicationUsesBackfill {
             .add();
       }
     }
-    return java.util.Arrays.stream(batch.execute()).sum();
+    return Arrays.stream(batch.execute()).sum();
+  }
+
+  private static String insertIgnoringDuplicates(
+      final ConnectionType database, final String select) {
+    return switch (database) {
+      case MYSQL -> "INSERT IGNORE " + select;
+      case POSTGRES -> "INSERT " + select + " ON CONFLICT DO NOTHING";
+    };
   }
 }

@@ -41,7 +41,7 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
   private static final String SERVER_UPDATE_FIELDS =
       "tools,resources,prompts,governanceMetadata,reviewers";
   private static final String SERVER_PATCH_FIELDS =
-      "tools,resources,prompts,governanceMetadata,reviewers";
+      "usedByApplications,tools,resources,prompts,governanceMetadata,reviewers";
 
   public McpServerRepository() {
     super(
@@ -172,13 +172,14 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
     mcpServer.setService(service.getEntityReference());
   }
 
-  public class McpServerUpdater extends EntityUpdater {
+  public class McpServerUpdater extends DirectConsumerUpdater {
     public McpServerUpdater(McpServer original, McpServer updated, Operation operation) {
       super(original, updated, operation);
     }
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      super.entitySpecificUpdate(consolidatingChanges);
       recordChange("serverType", original.getServerType(), updated.getServerType());
       recordChange("transportType", original.getTransportType(), updated.getTransportType());
       recordChange("protocolVersion", original.getProtocolVersion(), updated.getProtocolVersion());

@@ -65,5 +65,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         AIApplicationUsesBackfill.STEP_NAME,
         () -> AIApplicationUsesBackfill.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        AIApplicationUsesBackfill.DIRECT_CONSUMERS_STEP,
+        () -> AIApplicationUsesBackfill.migrateDirectConsumers(handle, POSTGRES));
   }
 }

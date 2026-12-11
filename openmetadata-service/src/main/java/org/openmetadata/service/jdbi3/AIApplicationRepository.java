@@ -16,6 +16,7 @@ package org.openmetadata.service.jdbi3;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.google.common.base.Suppliers;
+import com.google.common.collect.HashMultiset;
 import jakarta.json.JsonPatch;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +30,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.ai.AIApplication;
+import org.openmetadata.schema.entity.ai.ModelConfiguration;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -94,8 +96,15 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
 
   @Override
   public void prepare(AIApplication aiApplication, boolean update) {
+    final Supplier<AIApplication> stored =
+        Suppliers.memoize(() -> update ? storedApplication(aiApplication) : null);
     final Supplier<List<EntityReference>> retained =
-        Suppliers.memoize(() -> update ? storedUses(aiApplication) : List.of());
+        Suppliers.memoize(
+            () ->
+                Stream.ofNullable(stored.get())
+                    .flatMap(AIApplicationRepository::declaredUses)
+                    .toList());
+    validateModelConfigurations(aiApplication, stored);
     final var primary = aiApplication.getPrimaryModel();
     if (primary != null && primary.getId() == null && primary.getFullyQualifiedName() != null) {
       aiApplication.setPrimaryModel(resolvePrimaryModel(primary.getFullyQualifiedName(), retained));
@@ -105,13 +114,36 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
       aiApplication.setPrimaryModel(models.get(aiApplication.getPrimaryModel().getId()));
     }
     for (final var configuration : listOrEmpty(aiApplication.getModelConfigurations())) {
-      configuration.setModel(models.get(configuration.getModel().getId()));
+      if (Entity.LLM_MODEL.equals(configuration.getModel().getType())) {
+        configuration.setModel(models.get(configuration.getModel().getId()));
+      }
     }
     aiApplication.setPromptTemplates(
         resolveList(Entity.PROMPT_TEMPLATE, aiApplication.getPromptTemplates(), retained));
     aiApplication.setMcpServers(
         resolveList(Entity.MCP_SERVER, aiApplication.getMcpServers(), retained));
     AIAssetStatusSync.sync(aiApplication);
+  }
+
+  private static void validateModelConfigurations(
+      final AIApplication app, final Supplier<AIApplication> stored) {
+    // Older catalogs accepted external model types. Each stored declaration may be echoed once.
+    final var retained =
+        Suppliers.memoize(
+            () ->
+                HashMultiset.create(
+                    Stream.ofNullable(stored.get())
+                        .flatMap(a -> listOrEmpty(a.getModelConfigurations()).stream())
+                        .toList()));
+    for (final ModelConfiguration config : listOrEmpty(app.getModelConfigurations())) {
+      if (config == null
+          || config.getModel() == null
+          || config.getModel().getId() == null
+          || (!Entity.LLM_MODEL.equals(config.getModel().getType())
+              && !retained.get().remove(config))) {
+        throw new BadRequestException("Expected a " + Entity.LLM_MODEL + " reference with an id");
+      }
+    }
   }
 
   @Override
@@ -148,7 +180,9 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
     return Stream.concat(
         Stream.ofNullable(app.getPrimaryModel()),
         listOrEmpty(app.getModelConfigurations()).stream()
-            .map(configuration -> configuration == null ? null : configuration.getModel()));
+            .filter(Objects::nonNull)
+            .map(ModelConfiguration::getModel)
+            .filter(ref -> ref != null && Entity.LLM_MODEL.equals(ref.getType())));
   }
 
   private static EntityReference resolvePrimaryModel(
@@ -170,14 +204,12 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
     return model;
   }
 
-  private List<EntityReference> storedUses(final AIApplication app) {
+  private AIApplication storedApplication(final AIApplication app) {
     final String fqn =
         app.getFullyQualifiedName() == null
             ? FullyQualifiedName.quoteName(app.getName())
             : app.getFullyQualifiedName();
-    return dao.findEntityByNames(List.of(fqn), Include.ALL).stream()
-        .flatMap(AIApplicationRepository::declaredUses)
-        .toList();
+    return dao.findEntityByNames(List.of(fqn), Include.ALL).stream().findFirst().orElse(null);
   }
 
   private static Map<UUID, EntityReference> resolve(

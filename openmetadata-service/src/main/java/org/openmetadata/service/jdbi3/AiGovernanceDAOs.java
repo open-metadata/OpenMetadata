@@ -211,15 +211,23 @@ public interface AiGovernanceDAOs {
 
     @SqlQuery(
         """
-        SELECT toId AS assetId, fromId AS applicationId FROM entity_relationship
+        SELECT DISTINCT toId AS assetId, fromId AS applicationId FROM entity_relationship
         WHERE toId IN (<ids>) AND toEntity = :assetType AND fromEntity = 'aiApplication'
-          AND relation = :uses AND relationType = '' AND deleted = FALSE
+          AND relation = :uses AND relationType IN (<sources>) AND deleted = FALSE
         """)
     @RegisterConstructorMapper(ApplicationUse.class)
     List<ApplicationUse> findApplicationUses(
         @BindList("ids") List<String> ids,
         @Bind("assetType") String assetType,
-        @Bind("uses") int uses);
+        @Bind("uses") int uses,
+        @BindList("sources") List<String> sources);
+
+    @SqlQuery(
+        """
+        SELECT id FROM ai_application_entity WHERE id IN (<ids>) AND (deleted = FALSE OR deleted IS NULL)
+        ORDER BY id FOR SHARE
+        """)
+    List<String> lockActiveConsumers(@BindList("ids") List<String> ids);
 
     @SqlUpdate(
         """
