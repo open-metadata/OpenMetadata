@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-10T03:29:27Z",
+  "generatedAt": "2026-12-11T03:13:17Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "46216597406",
-      "sourceSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
-      "recordedAt": "2026-11-29T03:20:37Z"
-    },
     {
       "runId": "46342111798",
       "sourceSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
@@ -53,6 +48,11 @@
       "runId": "48458604872",
       "sourceSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
       "recordedAt": "2026-12-10T03:29:27Z"
+    },
+    {
+      "runId": "48700179119",
+      "sourceSha": "d77bdd5c1a86a0483b4fda3211d4719d3d5fe43e",
+      "recordedAt": "2026-12-11T03:13:17Z"
     }
   ],
   "entries": {
@@ -130,7 +130,6 @@
     },
     "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly": {
       "observations": [
-        "46216597406",
         "47468443497",
         "47599086011",
         "48458604872"
@@ -139,16 +138,6 @@
       "file": "Flow/ServiceForm.spec.ts",
       "title": "Service form functionality \u203a Superset \u203a Verify form selects are working properly",
       "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
-      "hardFailure": false
-    },
-    "IntakeForm :: Pages/IntakeForm.spec.ts :: IntakeForm \u2014 custom-property type regressions \u203a Data Product serializes each custom-property type for the create API": {
-      "observations": [
-        "46216597406"
-      ],
-      "project": "IntakeForm",
-      "file": "Pages/IntakeForm.spec.ts",
-      "title": "IntakeForm \u2014 custom-property type regressions \u203a Data Product serializes each custom-property type for the create API",
-      "lastSeenSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
       "hardFailure": false
     },
     "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it": {
@@ -211,16 +200,6 @@
       "lastSeenSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
       "hardFailure": false
     },
-    "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex": {
-      "observations": [
-        "46216597406"
-      ],
-      "project": "chromium",
-      "file": "Pages/Lineage/DataAssetLineage.spec.ts",
-      "title": "Column Level Lineage \u203a Column lineage for apiEndpoint -> searchIndex",
-      "lastSeenSha": "2d6ca71c1c7d989ce38ccced1ee8b8e71ca0a360",
-      "hardFailure": false
-    },
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for mlModel -> dashboardDataModel": {
       "observations": [
         "46797462641"
@@ -249,6 +228,16 @@
       "file": "Pages/Lineage/DataAssetLineage.spec.ts",
       "title": "Data asset lineage \u203a verify create lineage for entity - Stored Procedure",
       "lastSeenSha": "f7c8801b26e2a154ac53b89a5d8c82bbaac07e45",
+      "hardFailure": false
+    },
+    "chromium :: Pages/PipelineExecution.spec.ts :: Pipeline Execution list paging \u203a Status filter keeps only runs with a task in that status": {
+      "observations": [
+        "48700179119"
+      ],
+      "project": "chromium",
+      "file": "Pages/PipelineExecution.spec.ts",
+      "title": "Pipeline Execution list paging \u203a Status filter keeps only runs with a task in that status",
+      "lastSeenSha": "d77bdd5c1a86a0483b4fda3211d4719d3d5fe43e",
       "hardFailure": false
     },
     "chromium :: Pages/TasksUIFlow.spec.ts :: Tasks UI Flow - Multi Entity Tests \u203a Create and reject tag task for Dashboard via UI": {
