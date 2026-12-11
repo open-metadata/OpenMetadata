@@ -251,9 +251,9 @@ public final class CsvAsyncJobManager {
   static String refusalMessage(final JobDAO.CsvJobRefusal refusal) {
     return refusal == JobDAO.CsvJobRefusal.USER_LIMIT
         ? String.format(
-            "You already have %d CSV jobs queued or running. Wait for one to finish before starting another.",
+            "You already have %d import/export jobs queued or running. Wait for one to finish before starting another.",
             maxActiveJobsPerUser())
-        : "Too many CSV jobs are queued on the server. Try again in a few minutes.";
+        : "Too many import/export jobs are queued on the server. Try again in a few minutes.";
   }
 
   /**
