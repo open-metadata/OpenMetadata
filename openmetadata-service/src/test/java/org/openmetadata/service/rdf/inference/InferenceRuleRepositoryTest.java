@@ -15,6 +15,8 @@ package org.openmetadata.service.rdf.inference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.net.URI;
@@ -50,10 +52,12 @@ class InferenceRuleRepositoryTest {
   }
 
   @Test
-  void anEmptyCatalogHasNoStoredRules() {
+  void readsAnEmptyCatalogWithoutSeedingRules() {
     when(ruleDAO.listActive()).thenReturn(List.of());
 
     assertEquals(List.of(), repository.list());
+    verify(ruleDAO).listActive();
+    verifyNoMoreInteractions(ruleDAO);
   }
 
   private static RdfInferenceRuleRow row(final String name, final int priority) {
