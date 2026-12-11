@@ -30,9 +30,11 @@ also copied into the ODCS contract import, and had drifted from PUT once.
   on one of those operations refuses the update.
 - Those requests are evaluated against the **stored test case**, not the parent table, so
   conditional rules (`isOwner()`, `matchAnyTag(...)`, `hasDomain()`) read the test case.
-- The write is bound to the version that was authorized: it is saved with `updateIfCurrent` /
-  `updateForImportIfCurrent`, and a concurrent change between the check and the write returns 412.
-  Restoring a soft-deleted test case is version-checked the same way.
+- The write uses the version that was authorized. PATCH checks that version before applying the
+  patch, and PUT and CSV carry it through the repository update. A conflicting version fails with
+  412 before a CSV row can rewrite tags. Restoring and updating a soft-deleted case commit together.
+- ODCS retains existing links when a planned update conflicts or the parent has a deletion lock.
+  A successful import with skipped rules returns their count in `X-OpenMetadata-Skipped-Quality-Rules`.
 - A CSV row keeps the stored direct owners (the format has no owner column) and authorizes tag
   removals, because a row replaces the direct tags.
 - The owner operation follows what the repository writes: a bot PUT onto a test case that already

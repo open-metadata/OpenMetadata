@@ -100,8 +100,10 @@ import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.TestCaseResourceContext;
 import org.openmetadata.service.util.CSVExportResponse;
+import org.openmetadata.service.util.EntityETag;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.RestUtil.DeleteResponse;
 import org.openmetadata.service.util.RestUtil.PatchResponse;
@@ -931,24 +933,54 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
 
     ResourceContextInterface testCaseRC =
         getResourceContextById(id, ResourceContextInterface.Operation.PATCH);
+    TestCase stored = (TestCase) testCaseRC.getEntity();
+    AuthRequest tableRequest = new AuthRequest(tableOpContext, tableRC);
+    if (JsonPatchUtils.touchedLocations(patch).stream()
+        .anyMatch(
+            location ->
+                JsonPatchUtils.getMetadataOperation(location, Entity.TEST_CASE)
+                    == MetadataOperation.EDIT_TAGS)) {
+      // Tag operation discovery applies the patch to stored data and can fail before the write.
+      authorizer.authorizeRequests(
+          securityContext,
+          List.of(
+              new AuthRequest(
+                  new OperationContext(Entity.TABLE, MetadataOperation.EDIT_TESTS), tableRC),
+              new AuthRequest(
+                  new OperationContext(Entity.TEST_CASE, MetadataOperation.EDIT_ALL), testCaseRC)),
+          AuthorizationLogic.ANY);
+    }
     OperationContext testCaseOpContext =
         new OperationContext(
-            Entity.TEST_CASE,
-            TestCaseWriteAuthRequests.patchOperations((TestCase) testCaseRC.getEntity(), patch));
+            Entity.TEST_CASE, TestCaseWriteAuthRequests.patchOperations(stored, patch));
 
     List<AuthRequest> requests =
-        List.of(
-            new AuthRequest(tableOpContext, tableRC),
-            new AuthRequest(testCaseOpContext, testCaseRC));
+        List.of(tableRequest, new AuthRequest(testCaseOpContext, testCaseRC));
     authorizer.authorizeRequests(securityContext, requests, AuthorizationLogic.ANY);
     PatchResponse<TestCase> response =
-        repository.patch(uriInfo, id, securityContext.getUserPrincipal().getName(), patch);
-    if (response.entity().getTestCaseResult() != null
+        repository.patch(
+            uriInfo,
+            id,
+            securityContext.getUserPrincipal().getName(),
+            patch,
+            null,
+            EntityETag.generateWeakETag(stored),
+            ImpersonationContext.getImpersonatedBy());
+    boolean emptyPatch = patch.toJsonArray().isEmpty();
+    if (!emptyPatch
+        && response.entity().getTestCaseResult() != null
         && response.entity().getTestCaseResult().getTestCaseStatus() == TestCaseStatus.Success) {
       repository.deleteTestCaseFailedRowsSample(id);
     }
     addHref(uriInfo, response.entity());
-    return response.toResponse();
+    Response result = response.toResponse();
+    if (emptyPatch) {
+      TestCase masked =
+          PIIMasker.getTestCase(
+              JsonUtils.deepCopy(response.entity(), TestCase.class), authorizer, securityContext);
+      result = Response.fromResponse(result).entity(masked).build();
+    }
+    return result;
   }
 
   @PUT

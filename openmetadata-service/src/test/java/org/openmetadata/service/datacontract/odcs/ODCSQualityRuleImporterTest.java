@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -26,6 +27,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -41,6 +43,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.RefreshFrequency;
 import org.openmetadata.schema.entity.data.DataContract;
@@ -57,7 +60,9 @@ import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.SlaOutcome;
 import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.TestCaseOutcome;
 import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.UnsupportedOutcome;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.EntityLockedException;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.util.RestUtil.PutResponse;
@@ -352,7 +357,46 @@ class ODCSQualityRuleImporterTest {
 
     assertInstanceOf(UnsupportedOutcome.class, outcomes.get(0));
     assertInstanceOf(TestCaseOutcome.class, outcomes.get(1));
-    assertTrue(stored.containsKey(TABLE_FQN + ".id.odcs_id_is_set"));
+    TestCase created = stored.get(TABLE_FQN + ".id.odcs_id_is_set");
+    assertEquals(
+        List.of(owned.getId(), created.getId()),
+        contract.getQualityExpectations().stream().map(EntityReference::getId).toList());
+  }
+
+  @Test
+  void anOdcsUpdateUnderADeletingParentKeepsItsExistingLink() {
+    TestCase owned = existingTest("status_check", "status", "columnValuesToBeNotNull");
+    DataContract contract = contract(nullValues("Status check", "status").withId("status_check"));
+
+    try (MockedStatic<EntityRepository> locks = mockStatic(EntityRepository.class)) {
+      locks
+          .when(() -> EntityRepository.checkModificationAllowedByLock(owned))
+          .thenThrow(new EntityLockedException("parent is being deleted"));
+      var outcomes = importer.apply(request(contract, Set.of(owned.getId())));
+
+      assertInstanceOf(UnsupportedOutcome.class, outcomes.getFirst());
+      assertEquals(
+          List.of(owned.getId()),
+          contract.getQualityExpectations().stream().map(EntityReference::getId).toList());
+      assertSame(owned, stored.get(owned.getFullyQualifiedName()));
+    }
+  }
+
+  @Test
+  void aConcurrentDeleteDoesNotRetainTheMissingTestCase() {
+    TestCase owned = existingTest("status_check", "status", "columnValuesToBeNotNull");
+    when(repository.updateIfCurrent(any(), same(owned), any(TestCase.class), eq(USER)))
+        .thenAnswer(
+            invocation -> {
+              stored.remove(owned.getFullyQualifiedName());
+              throw new PreconditionFailedException("changed");
+            });
+    DataContract contract = contract(nullValues("Status check", "status").withId("status_check"));
+
+    List<ODCSRuleOutcome> outcomes = importer.apply(request(contract, Set.of(owned.getId())));
+
+    assertInstanceOf(UnsupportedOutcome.class, outcomes.getFirst());
+    assertTrue(contract.getQualityExpectations().isEmpty());
   }
 
   @Test
@@ -373,7 +417,10 @@ class ODCSQualityRuleImporterTest {
 
     List<ODCSRuleOutcome> outcomes = importer.apply(request(contract, Set.of()));
 
-    assertInstanceOf(UnsupportedOutcome.class, outcomes.get(0));
+    UnsupportedOutcome conflict = assertInstanceOf(UnsupportedOutcome.class, outcomes.get(0));
+    assertEquals(
+        "A test case with this name was created during import. Retry the import.",
+        conflict.reason());
     assertInstanceOf(TestCaseOutcome.class, outcomes.get(1));
     assertEquals(1, stored.size());
   }

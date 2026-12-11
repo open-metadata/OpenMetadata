@@ -169,11 +169,10 @@ class TestCaseWriteAuthRequestsTest {
   }
 
   @Test
-  void aBotPutThatKeepsStoredOwnersNeedsNoEditOwners() {
-    TestCase update = stored().withOwners(List.of(OTHER_OWNER)).withTags(null);
-
+  void anEmptyPatchKeepsTheWritePermission() {
     assertEquals(
-        Set.of(), TestCaseWriteAuthRequests.fieldOperations(stored(), update, false, true));
+        Set.of(MetadataOperation.EDIT_ALL),
+        Set.of(TestCaseWriteAuthRequests.patchOperations(stored(), patch("[]"))));
   }
 
   @Test

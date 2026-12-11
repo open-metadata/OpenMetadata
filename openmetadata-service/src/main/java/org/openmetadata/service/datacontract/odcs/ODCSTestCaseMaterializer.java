@@ -17,6 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -30,12 +31,14 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.TestCaseOutcome;
 import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.UnsupportedOutcome;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.EntityLockedException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.resources.dqtests.TestCaseMapper;
 import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.util.EntityUtil.Fields;
 
 /**
  * Creates, or updates, the test cases {@link ODCSQualityRuleMapper} described. A test case with the
@@ -83,12 +86,12 @@ public final class ODCSTestCaseMaterializer {
     List<Step> planned = planAndAuthorize(request);
     List<Step> settled =
         planned.stream()
-            .map(step -> step instanceof Write write ? persist(write, request.user()) : step)
+            .map(step -> step instanceof Write write ? persist(write, request) : step)
             .toList();
     return new Result(
         settled.stream()
-            .filter(Linked.class::isInstance)
-            .map(step -> ((Linked) step).testCase())
+            .map(ODCSTestCaseMaterializer::linkedTestCase)
+            .filter(Objects::nonNull)
             .toList(),
         settled.stream()
             .filter(Skip.class::isInstance)
@@ -126,7 +129,19 @@ public final class ODCSTestCaseMaterializer {
 
   private record Linked(EntityReference testCase) implements Step {}
 
-  private record Skip(UnsupportedOutcome outcome) implements Step {}
+  private record Skip(UnsupportedOutcome outcome, EntityReference retainedLink) implements Step {
+    private Skip(UnsupportedOutcome outcome) {
+      this(outcome, null);
+    }
+  }
+
+  private static EntityReference linkedTestCase(Step step) {
+    return switch (step) {
+      case Linked linked -> linked.testCase();
+      case Skip skipped -> skipped.retainedLink();
+      case Write write -> throw new IllegalStateException("Test case write is still pending");
+    };
+  }
 
   private Step plan(TestCaseOutcome outcome, Request request) {
     TestCase testCase = mapper.createToEntity(outcome.testCase(), request.user());
@@ -147,36 +162,64 @@ public final class ODCSTestCaseMaterializer {
     return new Write(outcome, testCase, existing);
   }
 
-  private Step persist(Write write, String user) {
+  private Step persist(Write write, Request request) {
     Step settled;
     try {
-      TestCase saved;
-      if (write.existing() != null) {
-        repository.prepareInternal(write.testCase(), true);
-        saved =
-            repository.updateIfCurrent(null, write.existing(), write.testCase(), user).getEntity();
-      } else {
-        saved =
-            repository.create(
-                null, write.testCase(), user, ImpersonationContext.getImpersonatedBy());
-      }
-      settled = new Linked(saved.getEntityReference());
-    } catch (IllegalArgumentException
-        | BadRequestException
-        | EntityNotFoundException
-        | PreconditionFailedException e) {
-      // A 412 is a planned test case that changed before its write; the others are rejections.
+      settled = new Linked(save(write, request.user()).getEntityReference());
+    } catch (PreconditionFailedException | EntityLockedException e) {
+      LOG.debug(
+          "Test case for ODCS rule '{}' changed or is locked", write.outcome().rule().getName(), e);
+      settled =
+          new Skip(
+              new UnsupportedOutcome(write.outcome().rule(), rejectedReason(e)),
+              retainedLink(write.existing(), request.ownedTestCaseIds()));
+    } catch (IllegalArgumentException | BadRequestException | EntityNotFoundException e) {
       LOG.debug("Test case for ODCS rule '{}' was rejected", write.outcome().rule().getName(), e);
       settled = new Skip(new UnsupportedOutcome(write.outcome().rule(), rejectedReason(e)));
     } catch (UnableToExecuteStatementException e) {
-      if (!EntityRepository.isDuplicateKeyException(e)) {
+      if (write.existing() != null || !EntityRepository.isDuplicateKeyException(e)) {
         throw e;
       }
-      // The name was taken by another writer between planning and this create.
       LOG.debug("Test case for ODCS rule '{}' conflicts", write.outcome().rule().getName(), e);
-      settled = new Skip(new UnsupportedOutcome(write.outcome().rule(), rejectedReason(e)));
+      settled =
+          new Skip(
+              new UnsupportedOutcome(
+                  write.outcome().rule(),
+                  "A test case with this name was created during import. Retry the import."));
     }
     return settled;
+  }
+
+  private EntityReference retainedLink(TestCase existing, Set<UUID> ownedTestIds) {
+    EntityReference retained = null;
+    if (existing != null && ownedTestIds.contains(existing.getId())) {
+      retained =
+          repository
+              .getByNameOrNull(
+                  null,
+                  existing.getFullyQualifiedName(),
+                  Fields.EMPTY_FIELDS,
+                  Include.NON_DELETED,
+                  false)
+              .filter(current -> existing.getId().equals(current.getId()))
+              .map(TestCase::getEntityReference)
+              .orElse(null);
+    }
+    return retained;
+  }
+
+  private TestCase save(Write write, String user) {
+    TestCase saved;
+    if (write.existing() != null) {
+      EntityRepository.checkModificationAllowedByLock(write.existing());
+      repository.prepareInternal(write.testCase(), write.existing());
+      saved =
+          repository.updateIfCurrent(null, write.existing(), write.testCase(), user).getEntity();
+    } else {
+      saved =
+          repository.create(null, write.testCase(), user, ImpersonationContext.getImpersonatedBy());
+    }
+    return saved;
   }
 
   private TestCase findExisting(String fullyQualifiedName) {

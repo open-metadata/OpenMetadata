@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -15,6 +17,9 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import jakarta.json.Json;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.SecurityContext;
+import jakarta.ws.rs.core.UriInfo;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -128,7 +133,12 @@ import org.openmetadata.service.datacontract.odcs.ODCSProfiles;
 import org.openmetadata.service.datacontract.odcs.ODCSPublishedSchema;
 import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.limits.DefaultLimits;
 import org.openmetadata.service.resources.data.DataContractResource;
+import org.openmetadata.service.security.AuthRequest;
+import org.openmetadata.service.security.AuthorizationLogic;
+import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -9895,6 +9905,68 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
         first.getQualityExpectations().stream().map(EntityReference::getId).sorted().toList(),
         second.getQualityExpectations().stream().map(EntityReference::getId).sorted().toList());
     assertEquals("5000", parameter(testCaseNamed(second, "odcs_row_count_range"), "maxValue"));
+  }
+
+  @Test
+  void testODCSReplaceKeepsATestThatChangedDuringImport(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = createTestTable(ns, QUALITY_RULE_COLUMNS);
+    String yaml =
+        odcsWithQualityRules(ns.prefix("odcs_replace_conflict"), table.getName())
+                .split("\nquality:\n", 2)[0]
+            + "\n";
+    DataContract first =
+        admin.dataContracts().createOrUpdateFromODCSYaml(yaml, table.getId(), "table");
+    TestCase existing = testCaseNamed(first, "odcs_row_count_range");
+    DataContractResource resource =
+        new DataContractResource(
+            authorizerWithConcurrentTestEdit(admin, existing), new DefaultLimits());
+
+    UriInfo uriInfo = mock(UriInfo.class);
+    when(uriInfo.getBaseUri()).thenReturn(URI.create(SdkClients.baseUrl() + "/api/"));
+    try (Response response =
+        resource.createOrUpdateFromODCSYaml(
+            uriInfo,
+            new CatalogSecurityContext(
+                () -> "admin", "http", CatalogSecurityContext.OPENID_AUTH, java.util.Set.of()),
+            table.getId(),
+            "table",
+            "replace",
+            null,
+            true,
+            yaml.replace("mustBeBetween: [1, 1000]", "mustBeBetween: [1, 5000]"))) {
+      assertEquals(200, response.getStatus());
+      assertEquals("1", response.getHeaderString("X-OpenMetadata-Skipped-Quality-Rules"));
+    }
+    DataContract stored = getEntityByName(first.getFullyQualifiedName());
+    TestCase stillLinked = testCaseNamed(stored, "odcs_row_count_range");
+    assertEquals(first.getTestSuite().getId(), stored.getTestSuite().getId());
+    assertEquals(existing.getId(), stillLinked.getId());
+    assertEquals("concurrent edit", stillLinked.getDescription());
+    assertEquals("1000", parameter(stillLinked, "maxValue"));
+  }
+
+  private static DefaultAuthorizer authorizerWithConcurrentTestEdit(
+      OpenMetadataClient admin, TestCase existing) {
+    return new DefaultAuthorizer() {
+      @Override
+      public void authorizeRequests(
+          SecurityContext context, List<AuthRequest> requests, AuthorizationLogic logic) {
+        super.authorizeRequests(context, requests, logic);
+        if (requests.stream()
+            .anyMatch(
+                request ->
+                    Entity.TEST_CASE.equals(request.operationContext().getResource())
+                        && existing
+                            .getId()
+                            .equals(request.resourceContext().getEntity().getId()))) {
+          String id = existing.getId().toString();
+          admin
+              .testCases()
+              .update(id, admin.testCases().get(id).withDescription("concurrent edit"));
+        }
+      }
+    };
   }
 
   @Test

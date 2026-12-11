@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -87,6 +86,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.TestCaseGeneratedBy;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.tests.TestDefinition;
 import org.openmetadata.schema.tests.TestPlatform;
@@ -125,6 +125,7 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.config.OpenMetadataConfig;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -136,7 +137,9 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.limits.DefaultLimits;
 import org.openmetadata.service.resources.dqtests.TestCaseResource;
 import org.openmetadata.service.security.AuthRequest;
@@ -5365,6 +5368,189 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
+  void patchTestCase_rejectsConcurrentDescriptionEdit(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    TestCase created =
+        admin.testCases().create(rowCountRequest(createTable(ns), ns.prefix("stale_patch")));
+    String id = created.getId().toString();
+    DefaultAuthorizer authorizer =
+        new DefaultAuthorizer() {
+          @Override
+          public void authorizeRequests(
+              jakarta.ws.rs.core.SecurityContext caller,
+              List<AuthRequest> requests,
+              AuthorizationLogic logic) {
+            super.authorizeRequests(caller, requests, logic);
+            TestCase latest = admin.testCases().get(id);
+            admin.testCases().update(id, latest.withDescription("concurrent edit"));
+          }
+        };
+    TestCase edited = JsonUtils.deepCopy(created, TestCase.class).withDescription("stale edit");
+    var patch = JsonUtils.getJsonPatch(created, edited);
+
+    assertThrows(
+        PreconditionFailedException.class,
+        () ->
+            new TestCaseResource(authorizer, new DefaultLimits())
+                .patch(
+                    null,
+                    new CatalogSecurityContext(
+                        () -> "admin",
+                        "http",
+                        CatalogSecurityContext.OPENID_AUTH,
+                        java.util.Set.of()),
+                    created.getId(),
+                    patch));
+    assertEquals("concurrent edit", admin.testCases().get(id).getDescription());
+  }
+
+  @Test
+  void putTestCase_botKeepsStoredOwnerAndUpdatesParameters(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    User editor =
+        userEditAllButDeniedOnTestCase(ns.shortPrefix("botOwner"), MetadataOperation.EDIT_OWNERS);
+    User bot = CredentialFixtures.createBot(ns, "tcput");
+    admin
+        .users()
+        .update(
+            bot.getId().toString(),
+            bot.withRoles(admin.users().get(editor.getId().toString(), "roles").getRoles()));
+    OpenMetadataClient client =
+        new OpenMetadataClient(
+            OpenMetadataConfig.builder()
+                .serverUrl(SdkClients.baseUrl())
+                .accessToken(CredentialFixtures.botToken(bot))
+                .build());
+    CreateTestCase request = rowCountRequest(createTable(ns), ns.prefix("bot_put"));
+    TestCase created = admin.testCases().create(request.withOwners(List.of(shared.USER1_REF)));
+
+    CreateTestCase update =
+        request
+            .withOwners(List.of(shared.USER2_REF))
+            .withParameterValues(
+                List.of(new TestCaseParameterValue().withName("value").withValue("200")));
+    assertThrows(ForbiddenException.class, () -> clientFor(editor).testCases().upsert(update));
+    client.testCases().upsert(update);
+
+    TestCase stored = admin.testCases().get(created.getId().toString(), "owners");
+    assertEquals(List.of(shared.USER1_REF.getId()), ownerIds(stored));
+    assertEquals("200", stored.getParameterValues().getFirst().getValue());
+  }
+
+  @Test
+  void csvImport_dryRunKeepsGeneratedTestFieldsBetweenRows(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = createTable(ns);
+    TestCase generated = createGeneratedRowCountCase(table, ns.prefix("generated_csv"));
+    String fqn = table.getFullyQualifiedName();
+    String changedParameters =
+        csvRowWithTags(generated.getName(), "invalid update", fqn, "")
+            .replace(ROW_COUNT_100, ROW_COUNT_100.replace("100", "200"));
+    String csv =
+        CSV_HEADER
+            + csvRowWithTags(generated.getName(), "allowed update", fqn, "")
+            + changedParameters;
+
+    CsvImportResult preview = importCsvAs(admin, fqn, csv, true);
+    assertEquals(ApiStatus.PARTIAL_SUCCESS, preview.getStatus(), preview.getImportResultsCsv());
+    assertEquals(1, preview.getNumberOfRowsPassed());
+    assertEquals(1, preview.getNumberOfRowsFailed());
+    assertNull(admin.testCases().get(generated.getId().toString()).getDescription());
+
+    CsvImportResult applied = importCsvAs(admin, fqn, csv, false);
+    assertEquals(preview.getStatus(), applied.getStatus(), applied.getImportResultsCsv());
+    assertEquals(preview.getNumberOfRowsPassed(), applied.getNumberOfRowsPassed());
+    assertEquals(preview.getNumberOfRowsFailed(), applied.getNumberOfRowsFailed());
+    TestCase stored = admin.testCases().get(generated.getId().toString());
+    assertEquals("allowed update", stored.getDescription());
+    assertEquals(generated.getGeneratedBy(), stored.getGeneratedBy());
+    assertEquals("100", stored.getParameterValues().getFirst().getValue());
+  }
+
+  @Test
+  void csvImport_noOpChecksTheStoredVersionBeforeWritingTags(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    TagLabel tag = SharedEntities.get().PII_SENSITIVE_TAG_LABEL;
+    CreateTestCase request = rowCountRequest(createTable(ns), ns.prefix("stale_csv_tags"));
+    TestCase created = admin.testCases().create(request.withTags(List.of(tag)));
+    String id = created.getId().toString();
+    TestCaseRepository repository = testCaseRepository();
+    TestCase before =
+        repository.get(
+            null, created.getId(), repository.getFields("*"), Include.NON_DELETED, false);
+    TestCase unchanged = JsonUtils.deepCopy(before, TestCase.class);
+    admin
+        .testCases()
+        .update(id, JsonUtils.deepCopy(before, TestCase.class).withDescription("concurrent edit"));
+
+    assertThrows(
+        PreconditionFailedException.class,
+        () -> repository.updateForImportIfCurrent(null, before, unchanged, "admin"));
+
+    TestCase stored = admin.testCases().get(id, "tags");
+    assertEquals("concurrent edit", stored.getDescription());
+    assertEquals(
+        List.of(tag.getTagFQN()), stored.getTags().stream().map(TagLabel::getTagFQN).toList());
+  }
+
+  @Test
+  void putTestCase_rollsBackRestoreWhenTheUpdateFails(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = createTable(ns);
+    TestCase generated = createGeneratedRowCountCase(table, ns.prefix("failed_restore"));
+    String id = generated.getId().toString();
+    admin.testCases().delete(id);
+    TestCaseRepository repository = testCaseRepository();
+    TestCase deleted =
+        repository.get(null, generated.getId(), repository.getFields("*"), Include.DELETED, false);
+    TestCase invalid =
+        JsonUtils.deepCopy(deleted, TestCase.class)
+            .withParameterValues(
+                List.of(new TestCaseParameterValue().withName("value").withValue("200")));
+
+    assertThrows(
+        BadRequestException.class,
+        () -> repository.updateIfCurrent(null, deleted, invalid, "admin"));
+
+    TestCase stillDeleted =
+        repository.get(null, generated.getId(), repository.getFields("*"), Include.DELETED, false);
+    assertEquals(deleted.getVersion(), stillDeleted.getVersion());
+    assertEquals(generated.getParameterValues(), stillDeleted.getParameterValues());
+    TestCase restored =
+        admin
+            .testCases()
+            .upsert(rowCountRequest(table, generated.getName()).withDescription("restored"));
+    assertEquals(generated.getId(), restored.getId());
+    assertEquals("restored", admin.testCases().get(id).getDescription());
+  }
+
+  private static TestCase createGeneratedRowCountCase(Table table, String name) {
+    TestCase created = SdkClients.adminClient().testCases().create(rowCountRequest(table, name));
+    String digest = UUID.randomUUID().toString().replace("-", "").repeat(2);
+    TestCaseGeneratedBy generatedBy =
+        new TestCaseGeneratedBy()
+            .withIdentity(digest)
+            .withContentDigest(digest)
+            .withShape(new EntityReference().withId(UUID.randomUUID()).withType("ontologyShape"))
+            .withConstraintId("rowCount")
+            .withPart("minCount")
+            .withClass(new EntityReference().withId(UUID.randomUUID()).withType("ontologyConcept"));
+    return testCaseRepository()
+        .updateGenerated(
+            created.getId(),
+            created.getEntityLink(),
+            created.getParameterValues(),
+            null,
+            generatedBy,
+            "admin");
+  }
+
+  private static TestCaseRepository testCaseRepository() {
+    return (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
+  }
+
+  @Test
   void importCsv_deniesTagRemovalAndPreservesExistingOwners(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
@@ -5522,10 +5708,11 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     return JsonUtils.readValue(raw, CsvImportResult.class);
   }
 
-  /** The SDK wraps a refused test case update; the 403 is its cause. */
   private static void assertForbidden(org.junit.jupiter.api.function.Executable update) {
     OpenMetadataException error = assertThrows(OpenMetadataException.class, update);
-    assertInstanceOf(ForbiddenException.class, error.getCause(), error.getMessage());
+    assertTrue(
+        error instanceof ForbiddenException || error.getCause() instanceof ForbiddenException,
+        error.getMessage());
   }
 
   /** A client allowed EditAll on tables and test cases, but denied {@code denied} on test cases. */

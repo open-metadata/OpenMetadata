@@ -24,7 +24,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -144,7 +143,8 @@ public final class TestCaseWriteAuthRequests {
     ResourceContextInterface testCaseContext = snapshotContext(repository, stored);
     List<MetadataOperation> editOperations = new ArrayList<>();
     editOperations.add(MetadataOperation.EDIT_ALL);
-    boolean preserveOwners = !replaceFields && preservesStoredOwners(stored, testCase);
+    boolean preserveOwners =
+        !replaceFields && repository.preservesOwnersOnPut(stored, testCase.getUpdatedBy());
     editOperations.addAll(fieldOperations(stored, testCase, replaceFields, preserveOwners));
     return List.of(
         new AuthRequest(
@@ -253,19 +253,19 @@ public final class TestCaseWriteAuthRequests {
   }
 
   /**
-   * The operations a PATCH of a test case needs. EditAll stands in for the other field operations
-   * when the patch also touches a field without one of its own, so EditOwners is kept alongside it
-   * for a patch that changes the owners: a Deny rule on EditOwners must refuse it either way.
+   * Keep the test-case write gate, including for an empty patch. The generic operation resolver
+   * folds EditOwners into EditAll for a mixed patch, so add it back for test cases.
    */
   public static MetadataOperation[] patchOperations(TestCase stored, JsonPatch patch) {
     Set<MetadataOperation> operations =
         new HashSet<>(JsonPatchUtils.getMetadataOperations(Entity.TEST_CASE, stored, patch));
-    if (operations.contains(MetadataOperation.EDIT_ALL)
-        && JsonPatchUtils.touchedLocations(patch).stream()
-            .anyMatch(
-                location ->
-                    JsonPatchUtils.getMetadataOperation(location, Entity.TEST_CASE)
-                        == MetadataOperation.EDIT_OWNERS)) {
+    operations.remove(MetadataOperation.VIEW_BASIC);
+    operations.add(MetadataOperation.EDIT_ALL);
+    if (JsonPatchUtils.touchedLocations(patch).stream()
+        .anyMatch(
+            location ->
+                JsonPatchUtils.getMetadataOperation(location, Entity.TEST_CASE)
+                    == MetadataOperation.EDIT_OWNERS)) {
       operations.add(MetadataOperation.EDIT_OWNERS);
     }
     return operations.toArray(new MetadataOperation[0]);
@@ -289,20 +289,6 @@ public final class TestCaseWriteAuthRequests {
       keys.add(tagKey(tag));
     }
     return keys;
-  }
-
-  /** Whether the repository would keep the stored owners of a PUT made by a bot, as it does. */
-  private static boolean preservesStoredOwners(TestCase stored, TestCase update) {
-    boolean preserves = false;
-    if (update.getUpdatedBy() != null && !directOwners(stored.getOwners()).isEmpty()) {
-      try {
-        User author = Entity.getEntityByName(Entity.USER, update.getUpdatedBy(), "", Include.ALL);
-        preserves = Boolean.TRUE.equals(author.getIsBot());
-      } catch (EntityNotFoundException e) {
-        preserves = false;
-      }
-    }
-    return preserves;
   }
 
   private static boolean sameIds(List<EntityReference> stored, List<EntityReference> update) {
