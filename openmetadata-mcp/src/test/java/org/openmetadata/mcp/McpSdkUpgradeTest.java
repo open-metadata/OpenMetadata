@@ -267,6 +267,31 @@ public class McpSdkUpgradeTest {
   }
 
   @Test
+  void callableExamplesUseDeclaredProperties() {
+    List<McpSchema.Tool> tools = McpUtils.getToolProperties("json/data/mcp/tools.json");
+    assertThat(tools)
+        .filteredOn(tool -> tool.inputSchema().containsKey("examples"))
+        .allSatisfy(
+            tool -> {
+              Object rawExamples = tool.inputSchema().get("examples");
+              assertThat(rawExamples).isInstanceOf(List.class);
+              List<?> examples = (List<?>) rawExamples;
+              Object rawProperties = tool.inputSchema().get("properties");
+              Map<?, ?> properties =
+                  rawProperties instanceof Map<?, ?> declared ? declared : Map.of();
+              for (Object example : examples) {
+                assertThat(example).isInstanceOf(Map.class);
+                Map<?, ?> exampleMap = (Map<?, ?>) example;
+                for (Object key : exampleMap.keySet()) {
+                  assertThat(properties.containsKey(key))
+                      .as("example key '%s' is a declared property of %s", key, tool.name())
+                      .isTrue();
+                }
+              }
+            });
+  }
+
+  @Test
   void looseArgumentsStillReachTheTool() {
     McpStatelessServerTransport transport = mock(McpStatelessServerTransport.class);
     final McpServer mcpServer = new McpServer();

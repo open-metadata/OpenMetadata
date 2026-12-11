@@ -15,8 +15,9 @@ import org.openmetadata.schema.utils.JsonUtils;
 @Slf4j
 public class McpUtils {
 
-  // Legacy descriptions and examples stay in the source file.
-  // See ADR:2026-11-06-mcp-tool-schemas-leave-out-the-tools-json-doc-keys.
+  // tools.json parameters carry a top-level description and examples that clients have never
+  // received. See ADR:2026-11-06-mcp-tool-schemas-leave-out-the-tools-json-doc-keys.
+  // Tools can opt in to callable examples with a top-level inputSchemaExamples field.
   private static final Set<String> DOC_ONLY_SCHEMA_KEYS = Set.of("description", "examples");
   private static final Map<String, Object> NO_ARGUMENTS_SCHEMA = Map.of("type", "object");
 

@@ -23,12 +23,14 @@ is sent as written. A tool without `parameters` gets `{"type": "object"}`.
 ## Consequences
 
 `tools/list` keeps the size and shape clients saw on SDK 1.x, and the examples stay documentation in
-the file. Sending them to models was left open in #37248.
+the file. Sending them to models is an open choice in #37248; doing it means taking the key out of
+the set in `McpUtils` and updating the Guard test.
 
 ## Amendment (2026-12-09)
 
 For #37272, `search_metadata` publishes one example a client can copy directly to
 `tools/call`. A tool can supply top-level `inputSchemaExamples` to populate
-`inputSchema.examples` after the documentation keys have been removed. The example contains
-only accepted arguments. Keeping callable examples separate preserves the existing documentation
-and keeps every other tool's advertised schema unchanged.
+`inputSchema.examples` after the documentation keys have been removed, leaving
+`DOC_ONLY_SCHEMA_KEYS` intact. Every example contains only keys declared in that tool's
+`parameters.properties`, preserving the existing documentation and leaving every other tool's
+advertised schema unchanged.
