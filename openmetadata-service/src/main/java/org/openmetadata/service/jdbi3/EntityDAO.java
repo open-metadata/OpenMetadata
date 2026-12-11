@@ -675,6 +675,13 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @BindFQN("name") String name,
       @Define("cond") String cond);
 
+  @SqlQuery("SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond> FOR UPDATE")
+  String findByNameForUpdate(
+      @Define("table") String table,
+      @Define("nameColumnHash") String nameColumn,
+      @BindFQN("name") String name,
+      @Define("cond") String cond);
+
   @SqlQuery("SELECT <nameColumnHash>, json FROM <table> WHERE <nameColumnHash> IN (<names>) <cond>")
   @RegisterRowMapper(EntityNameColumnHashJsonPairMapper.class)
   List<EntityNameColumnHashJsonPair> findByNames(

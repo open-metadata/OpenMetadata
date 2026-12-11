@@ -1980,17 +1980,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
     T entity =
         withPhase("entityLookup", () -> find(id, relationIncludes.getDefaultInclude(), useCache));
-    ReadPlan readPlan =
-        withPhase("readCreatePlan", () -> createReadPlan(entity, fields, relationIncludes));
-    ReadBundle readBundle = withPhase("buildReadBundle", () -> buildReadBundle(entity, readPlan));
-    ReadBundleContext.push(readBundle);
-    try {
-      withPhase("setFields", () -> setFieldsInternal(entity, fields, relationIncludes));
-      withPhase("setInheritedFields", () -> setInheritedFields(entity, fields));
-    } finally {
-      ReadBundleContext.pop();
-    }
-    withPhase("readClearFields", () -> clearFieldsInternal(entity, fields));
+    hydrateRead(entity, fields, relationIncludes);
     T hydratedEntity = withPhase("readWithHref", () -> withHref(uriInfo, entity));
     withPhase(
         "requestCachePutById",
@@ -2011,6 +2001,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                   entityClass));
     }
     return hydratedEntity;
+  }
+
+  private void hydrateRead(T entity, Fields fields, RelationIncludes relationIncludes) {
+    ReadPlan readPlan =
+        withPhase("readCreatePlan", () -> createReadPlan(entity, fields, relationIncludes));
+    ReadBundle readBundle = withPhase("buildReadBundle", () -> buildReadBundle(entity, readPlan));
+    ReadBundleContext.push(readBundle);
+    try {
+      withPhase("setFields", () -> setFieldsInternal(entity, fields, relationIncludes));
+      withPhase("setInheritedFields", () -> setInheritedFields(entity, fields));
+    } finally {
+      ReadBundleContext.pop();
+    }
+    withPhase("readClearFields", () -> clearFieldsInternal(entity, fields));
   }
 
   private <R> R withPhase(String phaseName, Supplier<R> operation) {
@@ -5415,38 +5419,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       ChangeSource changeSource,
       String ifMatchHeader,
       boolean requestsRegistryReview) {
-    final Set<String> patchedFieldNames = JsonUtils.extractPatchedFields(patch);
-
-    // Get only the fields relevant to this patch operation
-    T original;
-    try (var ignored = phase("patchLoadOriginal")) {
-      original = get(null, id, patchFields, NON_DELETED, false);
-    }
-
-    // Validate ETag if If-Match header is provided
-    boolean useOptimisticLocking = ifMatchHeader != null && !ifMatchHeader.isEmpty();
-    if (useOptimisticLocking) {
-      LOG.debug(
-          "PATCH with ETag validation - entity: {}, version: {}, updatedAt: {}, provided ETag: {}",
-          original.getId(),
-          original.getVersion(),
-          original.getUpdatedAt(),
-          ifMatchHeader);
-      EntityETag.validateETag(ifMatchHeader, original, true);
-    }
-
-    // Apply JSON patch to the original entity to get the updated entity
     return withInheritedTags(
-        patchCommonWithOptimisticLocking(
-            original,
-            patch,
-            patchedFieldNames,
-            actor,
-            uriInfo,
-            changeSource,
-            useOptimisticLocking,
-            null,
-            requestsRegistryReview));
+        patchTarget(
+            () ->
+                withPhase(
+                    "patchLoadOriginal", () -> get(null, id, patchFields, NON_DELETED, false)),
+            () -> lockedPatchTarget(id),
+            new PatchRequest(
+                uriInfo, actor, patch, changeSource, ifMatchHeader, requestsRegistryReview, null)));
   }
 
   /**
@@ -5503,38 +5483,69 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final JsonPatch patch,
       final ChangeSource changeSource,
       final String ifMatchHeader) {
-    final Set<String> patchedFieldNames = JsonUtils.extractPatchedFields(patch);
-
-    // Get only the fields relevant to this patch operation
-    T original;
-    try (var ignored = phase("patchLoadOriginalByName")) {
-      original = getByName(null, fqn, patchFields, NON_DELETED, false);
-    }
-
-    // Validate ETag if If-Match header is provided
-    boolean useOptimisticLocking = ifMatchHeader != null && !ifMatchHeader.isEmpty();
-    if (useOptimisticLocking) {
-      LOG.debug(
-          "PATCH with ETag validation - entity: {}, version: {}, updatedAt: {}, provided ETag: {}",
-          original.getId(),
-          original.getVersion(),
-          original.getUpdatedAt(),
-          ifMatchHeader);
-      EntityETag.validateETag(ifMatchHeader, original, true);
-    }
-
-    // Apply JSON patch to the original entity to get the updated entity
     return withInheritedTags(
-        patchCommonWithOptimisticLocking(
-            original,
-            patch,
-            patchedFieldNames,
-            actor,
-            uriInfo,
-            changeSource,
-            useOptimisticLocking,
-            null,
-            false));
+        patchTarget(
+            () ->
+                withPhase(
+                    "patchLoadOriginalByName",
+                    () -> getByName(null, fqn, patchFields, NON_DELETED, false)),
+            () -> lockedPatchTarget(fqn),
+            new PatchRequest(uriInfo, actor, patch, changeSource, ifMatchHeader, false, null)));
+  }
+
+  private T lockedPatchTarget(UUID id) {
+    return dao.jsonToEntity(dao.findJsonByIdForUpdate(id, NON_DELETED), id);
+  }
+
+  private T lockedPatchTarget(String fqn) {
+    final String json =
+        dao.findByNameForUpdate(
+            dao.getTableName(),
+            dao.getNameHashColumn(),
+            quoteFqn ? quoteName(fqn) : fqn,
+            dao.getCondition(NON_DELETED));
+    return dao.jsonToEntity(json, fqn);
+  }
+
+  private record PatchRequest(
+      UriInfo uriInfo,
+      ChangeActor actor,
+      JsonPatch patch,
+      ChangeSource changeSource,
+      String ifMatch,
+      boolean requestsRegistryReview,
+      ApprovedApplication approval) {
+    boolean conditional() {
+      return ifMatch != null && !ifMatch.isEmpty();
+    }
+  }
+
+  private PatchResponse<T> patchTarget(Supplier<T> load, Supplier<T> lock, PatchRequest request) {
+    final Set<String> fields = JsonUtils.extractPatchedFields(request.patch());
+    return withPatchTarget(load, lock, fields, current -> applyPatch(current, fields, request));
+  }
+
+  private PatchResponse<T> withPatchTarget(
+      Supplier<T> load, Supplier<T> lock, Set<String> fields, Function<T, PatchResponse<T>> write) {
+    return AIAssetApprovalWorkflow.ASSET_TYPES.contains(entityType)
+        ? executeInTransaction(() -> patchLockedRegistryAsset(lock, fields, write))
+        : write.apply(load.get());
+  }
+
+  private PatchResponse<T> patchLockedRegistryAsset(
+      Supplier<T> lock, Set<String> fields, Function<T, PatchResponse<T>> write) {
+    if (fields.contains(FIELD_DOMAINS)) {
+      LineageDomainCoordinator.lockDomainMoves();
+    }
+    // A consolidated edit can keep its version. Apply both the workflow and user patches
+    // to the locked row, even if this request already read the asset before a competing edit.
+    try (var ignored = FreshReadScope.enter()) {
+      final T current = lock.get();
+      try (var cache = EntityCacheBypass.skip()) {
+        hydrateRead(current, patchFields, RelationIncludes.fromInclude(NON_DELETED));
+      }
+      return write.apply(current);
+    }
   }
 
   /**
@@ -5553,57 +5564,64 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return response;
   }
 
-  private PatchResponse<T> patchCommonWithOptimisticLocking(
-      T original,
-      JsonPatch patch,
-      Set<String> patchedFieldNames,
-      ChangeActor actor,
-      UriInfo uriInfo,
-      ChangeSource changeSource,
-      boolean useOptimisticLocking,
-      ApprovedApplication approval,
-      boolean requestsRegistryReview) {
-    // An approved change was checked when it was requested, as admitOrVerify does below.
-    if (approval == null) {
-      authorizePatchBeforeApply(original, patch, actor);
+  private PatchResponse<T> applyPatch(T original, Set<String> fields, PatchRequest request) {
+    if (request.conditional()) {
+      EntityETag.validateETag(request.ifMatch(), original, true);
     }
-    T updated = preparePatched(original, patch, actor.userName(), actor.impersonatedBy());
-    Optional<StagedChange> staged =
-        admitOrVerify(original, updated, actor, approval, patchedFieldNames);
-    return staged
-        .map(change -> stagedPatchResponse(uriInfo, original, change))
-        .orElseGet(
-            () ->
-                patchAndStore(
-                    original,
-                    updated,
-                    patchedFieldNames,
-                    uriInfo,
-                    changeSource,
-                    useOptimisticLocking,
-                    approval != null,
-                    requestsRegistryReview
-                        ? AIAssetApprovalWorkflow.permittedStageOwner(entityType, updated)
-                        : null));
+    final ChangeActor actor = request.actor();
+    // An approved change was checked when it was requested, as admitOrVerify does below.
+    if (request.approval() == null) {
+      authorizePatchBeforeApply(original, request.patch(), actor);
+    }
+    final T updated =
+        preparePatched(original, request.patch(), actor.userName(), actor.impersonatedBy());
+    final Optional<StagedChange> staged =
+        admitOrVerify(original, updated, actor, request.approval(), fields);
+    final PatchResponse<T> response =
+        staged
+            .map(change -> stagedPatchResponse(request.uriInfo(), original, change))
+            .orElseGet(
+                () ->
+                    patchAndStore(
+                        original,
+                        updated,
+                        fields,
+                        request.uriInfo(),
+                        request.changeSource(),
+                        request.conditional(),
+                        request.approval() != null,
+                        request.requestsRegistryReview()
+                            ? AIAssetApprovalWorkflow.permittedStageOwner(entityType, updated)
+                            : null));
+    if (request.approval() != null) {
+      createAndInsertChangeEvent(
+          original,
+          response.entity(),
+          response.entity().getChangeDescription(),
+          response.changeType());
+    }
+    return response;
   }
 
   /**
-   * PATCH of an entity the caller has already loaded with the patch fields: the same steps as the
-   * PATCH endpoint, without the load. Bulk edits load their entities in groups and save each one
-   * through here ({@link EntityPatchBatch}), so a single edit and a bulk one run the same code,
-   * approval gating included.
+   * A bulk edit computes positional patch operations and authorizes them against the same entity
+   * it changes. A registry asset may have changed since the batch loaded its group.
    */
-  final PatchResponse<T> patch(T original, JsonPatch patch, ChangeActor actor) {
-    return patchCommonWithOptimisticLocking(
-        original,
-        patch,
-        JsonUtils.extractPatchedFields(patch),
-        actor,
-        null,
-        null,
-        false,
-        null,
-        false);
+  final PatchResponse<T> patchBulkEdit(
+      T original, JsonPatch prepared, ChangeActor actor, Function<T, JsonPatch> authorizedPatch) {
+    return withPatchTarget(
+        () -> original,
+        () -> lockedPatchTarget(original.getId()),
+        JsonUtils.extractPatchedFields(prepared),
+        current -> {
+          final JsonPatch patch = authorizedPatch.apply(current);
+          return patch.toJsonArray().isEmpty()
+              ? new PatchResponse<>(Status.OK, current, ENTITY_NO_CHANGE)
+              : applyPatch(
+                  current,
+                  JsonUtils.extractPatchedFields(patch),
+                  new PatchRequest(null, actor, patch, null, null, false, null));
+        });
   }
 
   /**
@@ -5808,24 +5826,18 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * requests (#37892).
    */
   public final PatchResponse<T> applyApprovedChange(ApprovedApplication approval, JsonPatch patch) {
-    T original = get(null, approval.entityId(), patchFields, NON_DELETED, false);
-    PatchResponse<T> response =
-        patchCommonWithOptimisticLocking(
-            original,
-            patch,
-            JsonUtils.extractPatchedFields(patch),
+    final UUID id = approval.entityId();
+    return patchTarget(
+        () -> get(null, id, patchFields, NON_DELETED, false),
+        () -> lockedPatchTarget(id),
+        new PatchRequest(
+            null,
             ChangeActor.recorded(approval.requestedBy(), null),
+            patch,
             null,
             null,
             false,
-            approval,
-            false);
-    createAndInsertChangeEvent(
-        original,
-        response.entity(),
-        response.entity().getChangeDescription(),
-        response.changeType());
-    return response;
+            approval));
   }
 
   private PatchResponse<T> patchAndStore(
@@ -11941,7 +11953,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           });
       if (entityStored) {
         try (var ignored = phase("entityUpdateCacheEvict")) {
-          invalidateCachesAfterStore();
+          PostCommitActionQueue.runOrDefer(this::invalidateCachesAfterStore);
         }
       }
     }

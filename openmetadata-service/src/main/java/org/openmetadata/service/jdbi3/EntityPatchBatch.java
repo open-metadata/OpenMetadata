@@ -44,9 +44,9 @@ import org.openmetadata.service.util.RestUtil.PatchResponse;
 
 /**
  * Applies an edit to many entities of one type, each as its own PATCH: authorized for that entity
- * with the operations its patch implies, saved by {@code EntityRepository.patch(original, patch,
- * actor)} in its own transaction, and recorded with the change event that PATCH records. Only the
- * loads and the event inserts are grouped.
+ * with the operations its patch implies, saved by {@link EntityRepository#patchBulkEdit} in its own
+ * transaction, and recorded with the change event that PATCH records. Only the loads and the event
+ * inserts are grouped.
  *
  * <p>An entity that fails (authorization, rule, validation or save) is reported with its message and
  * keeps no change; the others go on. An entity whose PATCH an approval workflow holds is reported as
@@ -135,8 +135,12 @@ final class EntityPatchBatch<T extends EntityInterface<?>> {
     try {
       JsonPatch patch = patchOf(original, edit);
       if (!patch.toJsonArray().isEmpty()) {
-        authorize(original, patch, loaded);
-        event = dryRun ? prepare(original, patch) : save(original, patch);
+        if (dryRun) {
+          authorize(original, patch, loaded);
+          event = prepare(original, patch);
+        } else {
+          event = save(original, patch, edit, loaded);
+        }
       }
     } catch (Exception e) {
       LOG.debug("Patch failed for {} {}", repository.getEntityType(), original.getId(), e);
@@ -171,8 +175,20 @@ final class EntityPatchBatch<T extends EntityInterface<?>> {
   }
 
   // A held PATCH saves nothing and records no event: its change request does.
-  private Optional<String> save(T original, JsonPatch patch) {
-    PatchResponse<T> response = repository.patch(original, patch, requester.actor());
+  private Optional<String> save(
+      T original, JsonPatch prepared, EntityEdit<T> edit, BulkFieldHydrator loaded) {
+    final PatchResponse<T> response =
+        repository.patchBulkEdit(
+            original,
+            prepared,
+            requester.actor(),
+            current -> {
+              final JsonPatch patch = current == original ? prepared : patchOf(current, edit);
+              if (!patch.toJsonArray().isEmpty()) {
+                authorize(current, patch, loaded);
+              }
+              return patch;
+            });
     Optional.ofNullable(response.pendingChangeRequestId())
         .ifPresent(id -> held.put(original.getId(), ApprovalGate.pendingMessage(id)));
     Optional<String> event = Optional.empty();

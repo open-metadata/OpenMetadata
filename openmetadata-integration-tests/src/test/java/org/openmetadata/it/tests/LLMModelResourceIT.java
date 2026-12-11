@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -24,13 +26,19 @@ import org.openmetadata.schema.type.AIDetectionSource;
 import org.openmetadata.schema.type.AIEvidence;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.RemediationAction;
 import org.openmetadata.schema.type.RemediationStatus;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.LLMModelRepository;
 import org.openmetadata.service.resources.ai.LLMModelResource;
+import org.openmetadata.service.util.EntityFieldUtils;
+import org.openmetadata.service.util.FreshReadScope;
 
 @Execution(ExecutionMode.CONCURRENT)
 public class LLMModelResourceIT extends BaseEntityIT<LLMModel, CreateLLMModel> {
@@ -179,6 +187,39 @@ public class LLMModelResourceIT extends BaseEntityIT<LLMModel, CreateLLMModel> {
     final LLMModel stored =
         http.execute(HttpMethod.GET, "/v1/llmModels/" + created.getId(), null, LLMModel.class);
     assertEquals(EntityStatus.DRAFT, stored.getEntityStatus());
+  }
+
+  @Test
+  void workflowApprovalKeepsAConcurrentConsolidatedEvidenceEdit(TestNamespace ns) {
+    final var model = createEntity(createMinimalRequest(ns));
+    ns.trackRoot(Entity.LLM_SERVICE, model.getService().getId());
+    final var repository = (LLMModelRepository) Entity.getEntityRepository(Entity.LLM_MODEL);
+    final var initial = patchEvidence(model.getId(), "https://example.com/initial");
+    try (var ignored = FreshReadScope.enter()) {
+      final var reviewing =
+          repository.get(
+              null, model.getId(), repository.getPatchFields(), Include.NON_DELETED, false);
+      // The HTTP writer commits on another thread while the workflow is evaluating this model.
+      final var edited = patchEvidence(model.getId(), MODEL_CARD_URL);
+      assertEquals(initial.getVersion(), edited.getVersion(), "the user's edits consolidated");
+      assertEquals(MODEL_CARD_URL, edited.getEvidence().getModelCardUrl());
+      EntityFieldUtils.setEntityField(
+          reviewing, Entity.LLM_MODEL, "admin", "entityStatus", "Approved", true, GOVERNANCE_BOT);
+    }
+    final var stored = getEntity(model.getId().toString());
+    assertEquals(EntityStatus.APPROVED, stored.getEntityStatus());
+    assertEquals(MODEL_CARD_URL, stored.getEvidence().getModelCardUrl());
+  }
+
+  private static LLMModel patchEvidence(UUID id, String url) {
+    return SdkClients.adminClient()
+        .llmModels()
+        .patch(
+            id,
+            JsonUtils.valueToTree(
+                List.of(
+                    Map.of(
+                        "op", "add", "path", "/evidence", "value", Map.of("modelCardUrl", url)))));
   }
 
   @Test
