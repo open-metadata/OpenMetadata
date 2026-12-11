@@ -15,19 +15,25 @@ package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.schema.type.Include.NON_DELETED;
 
+import jakarta.json.JsonPatch;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.ai.LLMModel;
+import org.openmetadata.schema.entity.ai.ModelType;
 import org.openmetadata.schema.entity.services.LLMService;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.resources.ai.LLMModelResource;
+import org.openmetadata.service.resources.ai.RegistryWriteContract;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -137,11 +143,31 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
   }
 
   @Override
+  protected void validatePatch(LLMModel original, LLMModel updated, JsonPatch patch) {
+    super.validatePatch(original, updated, patch);
+    RegistryWriteContract.MODEL.validatePatch(original, updated, patch);
+    if (original.getModelType() == null && updated.getModelType() == null) {
+      updated.setModelType(ModelType.BaseModel);
+    }
+    if (original.getGovernanceStatus() != updated.getGovernanceStatus()
+        && original.getEntityStatus() == updated.getEntityStatus()) {
+      applyGovernanceStatusChange(original, updated);
+    }
+  }
+
+  @Override
   public void prepare(LLMModel llmModel, boolean update) {
     if (llmModel.getService() != null) {
       populateService(llmModel);
     }
-    AIAssetStatusSync.sync(llmModel);
+    if (!update && llmModel.getModelType() == null) {
+      llmModel.setModelType(ModelType.BaseModel);
+    }
+    // On PUT the absent stage belongs to the stored model. Interpret the input only after loading
+    // it.
+    if (!update || llmModel.getEntityStatus() != null) {
+      AIAssetStatusSync.sync(llmModel);
+    }
   }
 
   @Override
@@ -169,6 +195,15 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
   @Override
   public EntityRepository<LLMModel>.EntityUpdater getUpdater(
       LLMModel original, LLMModel updated, Operation operation, ChangeSource changeSource) {
+    if (operation.isPut()) {
+      if (updated.getModelType() == null) {
+        updated.setModelType(
+            Objects.requireNonNullElse(original.getModelType(), ModelType.BaseModel));
+      }
+      if (updated.getEntityStatus() == null) {
+        retainOrUpdateGovernanceStatus(original, updated);
+      }
+    }
     return new LLMModelUpdater(original, updated, operation);
   }
 
@@ -191,7 +226,27 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
             null, service.getFullyQualifiedName(), parentFields, Include.ALL, true);
   }
 
+  private void retainOrUpdateGovernanceStatus(LLMModel original, LLMModel updated) {
+    if (updated.getGovernanceStatus() == null
+        || updated.getGovernanceStatus() == original.getGovernanceStatus()) {
+      updated.setGovernanceStatus(original.getGovernanceStatus());
+      updated.setEntityStatus(original.getEntityStatus());
+    } else {
+      applyGovernanceStatusChange(original, updated);
+    }
+  }
+
+  private void applyGovernanceStatusChange(LLMModel original, LLMModel updated) {
+    stageOwnership.requireAvailableStage(Entity.LLM_MODEL, original, null);
+    updated.setEntityStatus(
+        Objects.requireNonNullElse(
+            AIAssetStatusSync.stageForGovernanceStatus(updated), EntityStatus.DRAFT));
+  }
+
   private void populateService(LLMModel llmModel) {
+    if (!Entity.LLM_SERVICE.equals(llmModel.getService().getType())) {
+      throw new BadRequestException("service must reference a " + Entity.LLM_SERVICE);
+    }
     var service =
         (LLMService) getCachedParentOrLoad(llmModel.getService(), "", Include.NON_DELETED);
     llmModel.setService(service.getEntityReference());

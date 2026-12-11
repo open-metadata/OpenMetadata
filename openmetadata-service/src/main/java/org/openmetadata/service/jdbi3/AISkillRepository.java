@@ -39,6 +39,7 @@ import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.resources.ai.AISkillResource;
+import org.openmetadata.service.resources.ai.RegistryWriteContract;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -212,6 +213,8 @@ public class AISkillRepository extends EntityRepository<AISkill> {
 
   @Override
   protected void validatePatch(AISkill original, AISkill updated, JsonPatch patch) {
+    super.validatePatch(original, updated, patch);
+    RegistryWriteContract.SKILL.validatePatch(original, updated, patch);
     // prepare validates retained loaders before the common PATCH path restores immutable fields.
     updated.setFullyQualifiedName(original.getFullyQualifiedName());
   }

@@ -95,7 +95,7 @@ final class AIAssetStatusSync {
     if (isApprovalStatus(status)) {
       model.setGovernanceStatus(LLMModel.GovernanceStatus.fromValue(llmGovernanceFor(status)));
     } else if (isUnset(status)) {
-      EntityStatus derived = entityStatusForLlm(governanceStatusOf(model));
+      EntityStatus derived = stageForGovernanceStatus(model);
       if (derived != null) {
         model.setEntityStatus(derived);
       }
@@ -189,8 +189,9 @@ final class AIAssetStatusSync {
         : governance.getRegistrationStatus().value();
   }
 
-  private static String governanceStatusOf(LLMModel model) {
-    return model.getGovernanceStatus() == null ? null : model.getGovernanceStatus().value();
+  static EntityStatus stageForGovernanceStatus(LLMModel model) {
+    return entityStatusForLlm(
+        model.getGovernanceStatus() == null ? null : model.getGovernanceStatus().value());
   }
 
   private static GovernanceMetadata governanceMetadata(AIApplication app) {

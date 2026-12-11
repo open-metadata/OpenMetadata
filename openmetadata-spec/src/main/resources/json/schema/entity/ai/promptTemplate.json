@@ -88,6 +88,8 @@
         },
         "successRate": {
           "type": "number",
+          "minimum": 0,
+          "maximum": 1,
           "description": "Success rate (0-1) of executions using this template"
         },
         "lastUsedAt": {
@@ -119,7 +121,9 @@
     },
     "templateContent": {
       "description": "The actual prompt template content with variables in {{variable}} format",
-      "type": "string"
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\s*\\S[\\s\\S]*$"
     },
     "systemPrompt": {
       "description": "System prompt to set the AI's behavior and context",

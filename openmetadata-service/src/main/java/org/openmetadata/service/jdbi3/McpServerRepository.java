@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.jdbi3;
 
+import jakarta.json.JsonPatch;
 import java.util.List;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -26,7 +27,9 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.resources.ai.McpServerResource;
+import org.openmetadata.service.resources.ai.RegistryWriteContract;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
@@ -79,6 +82,12 @@ public class McpServerRepository extends EntityRepository<McpServer> {
   public void restorePatchAttributes(McpServer original, McpServer updated) {
     super.restorePatchAttributes(original, updated);
     updated.withService(original.getService());
+  }
+
+  @Override
+  protected void validatePatch(McpServer original, McpServer updated, JsonPatch patch) {
+    super.validatePatch(original, updated, patch);
+    RegistryWriteContract.SERVER.validatePatch(original, updated, patch);
   }
 
   @Override
@@ -156,6 +165,9 @@ public class McpServerRepository extends EntityRepository<McpServer> {
   }
 
   private void populateService(McpServer mcpServer) {
+    if (!Entity.MCP_SERVICE.equals(mcpServer.getService().getType())) {
+      throw new BadRequestException("service must reference a " + Entity.MCP_SERVICE);
+    }
     McpService service =
         (McpService) getCachedParentOrLoad(mcpServer.getService(), "", Include.NON_DELETED);
     mcpServer.setService(service.getEntityReference());

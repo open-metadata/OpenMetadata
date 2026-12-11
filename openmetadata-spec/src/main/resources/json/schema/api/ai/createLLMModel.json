@@ -22,7 +22,9 @@
     },
     "baseModel": {
       "description": "Base model name",
-      "type": "string"
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\s*\\S[\\s\\S]*$"
     },
     "modelType": {
       "description": "Type of LLM model",
