@@ -16,10 +16,10 @@ import { GlossaryTermPropertyDatatype } from '../../../../generated/type/glossar
 import { PROPERTY_VALUE_PLACEHOLDERS } from '../../../../utils/governance/glossary/GlossaryTermProperties.constants';
 import { GlossaryTermPropertyValueFieldProps } from '../../../../utils/governance/glossary/GlossaryTermProperties.types';
 
-const NUMERIC_DATATYPES: GlossaryTermPropertyDatatype[] = [
+const NUMERIC_DATATYPES = new Set<GlossaryTermPropertyDatatype>([
   GlossaryTermPropertyDatatype.Decimal,
   GlossaryTermPropertyDatatype.Integer,
-];
+]);
 
 const GlossaryTermPropertyTextValue = ({
   property,
@@ -37,7 +37,7 @@ const GlossaryTermPropertyTextValue = ({
     ? t('message.separate-values-with-commas')
     : undefined;
   // A native number input rejects "99.5" under its default step; the value is checked as text.
-  const isNumeric = NUMERIC_DATATYPES.includes(datatype) && !multiValued;
+  const isNumeric = NUMERIC_DATATYPES.has(datatype) && !multiValued;
 
   return (
     <Input

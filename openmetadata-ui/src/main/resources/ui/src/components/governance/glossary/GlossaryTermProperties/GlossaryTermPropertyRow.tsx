@@ -80,11 +80,10 @@ const GlossaryTermPropertyRow = ({
               {label}
               {property.required && (
                 <span
-                  aria-label={t('label.required')}
                   className="tw:ml-0.5 tw:text-error-primary"
-                  data-testid={`glossary-term-property-required-${property.name}`}
-                  role="img">
-                  *
+                  data-testid={`glossary-term-property-required-${property.name}`}>
+                  <span aria-hidden="true">*</span>
+                  <span className="tw:sr-only">{t('label.required')}</span>
                 </span>
               )}
             </Typography>

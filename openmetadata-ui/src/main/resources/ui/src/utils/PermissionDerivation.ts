@@ -59,13 +59,13 @@ export interface DerivedPermissionFlags {
 }
 
 // EditAll implies the four property operations, though two of them do not start with "Edit".
-const PROPERTY_OPERATIONS: Operation[] = [
+const PROPERTY_OPERATIONS = new Set<Operation>([
   Operation.CreateProperty,
   Operation.DeleteProperty,
-];
+]);
 
 const isEditOperation = (operation: Operation): boolean =>
-  operation.startsWith('Edit') || PROPERTY_OPERATIONS.includes(operation);
+  operation.startsWith('Edit') || PROPERTY_OPERATIONS.has(operation);
 
 const isViewOperation = (operation: Operation): boolean =>
   operation.startsWith('View');

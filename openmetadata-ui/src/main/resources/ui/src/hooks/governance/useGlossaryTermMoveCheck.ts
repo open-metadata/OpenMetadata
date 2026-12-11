@@ -28,7 +28,7 @@ export type GlossaryTermMoveCheckState =
 
 // A refused check (circular move, no permission) will be refused again by the move; any other
 // failure leaves the decision to the server when the move is made.
-const REFUSAL_STATUSES = [400, 403];
+const REFUSAL_STATUSES = new Set([400, 403]);
 
 export const isGlossaryTermMoveBlocked = (state: GlossaryTermMoveCheckState) =>
   state.status === 'checking' ||
@@ -71,9 +71,7 @@ export const useGlossaryTermMoveCheck = (
               state: {
                 status: 'failed',
                 message: getErrorText(error, t('server.unexpected-error')),
-                blocksMove: REFUSAL_STATUSES.includes(
-                  error.response?.status ?? 0
-                ),
+                blocksMove: REFUSAL_STATUSES.has(error.response?.status ?? 0),
               },
             });
           }
