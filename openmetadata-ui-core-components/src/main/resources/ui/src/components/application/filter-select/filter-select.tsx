@@ -131,8 +131,8 @@ export const TriggerButton = ({
             'tw:inline-flex tw:flex-col tw:after:invisible tw:after:h-0 tw:after:overflow-hidden tw:after:font-bold tw:after:content-[attr(data-label)]',
             isOpen && 'tw:font-bold'
           )}
-          data-testid={`search-dropdown-${label}`}
           data-label={text}
+          data-testid={`search-dropdown-${label}`}
           id={textId}>
           {text}
         </span>
