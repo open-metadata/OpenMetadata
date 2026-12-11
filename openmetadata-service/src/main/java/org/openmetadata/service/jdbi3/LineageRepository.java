@@ -118,7 +118,13 @@ import org.openmetadata.service.util.RestUtil;
 public class LineageRepository {
   private final CollectionDAO dao;
 
-  private static final SearchClient searchClient = Entity.getSearchRepository().getSearchClient();
+  /**
+   * The search client of the current search repository, read when it is needed: a copy taken when
+   * this class loaded would keep whichever repository was registered at that moment.
+   */
+  private static SearchClient searchClient() {
+    return Entity.getSearchRepository().getSearchClient();
+  }
 
   public LineageRepository() {
     this.dao = Entity.getCollectionDAO();
@@ -688,7 +694,7 @@ public class LineageRepository {
     EsLineageData lineageData =
         buildEntityLineageData(fromEntity, toEntity, lineageDetails).withToEntity(null);
     Pair<String, String> to = new ImmutablePair<>("_id", toEntity.getId().toString());
-    searchClient.updateLineage(destinationIndexName, to, lineageData);
+    searchClient().updateLineage(destinationIndexName, to, lineageData);
     invalidateLineageCacheForEdge(fromEntity, toEntity);
   }
 
@@ -1696,12 +1702,13 @@ public class LineageRepository {
   private void removeLineageFromSearch(EntityReference fromEntity, EntityReference toEntity) {
     String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
     try {
-      searchClient.updateChildren(
-          List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
-          "upstreamLineage.docUniqueId",
-          List.of(uniqueValue),
-          new ImmutablePair<>(
-              REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
+      searchClient()
+          .updateChildren(
+              List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
+              "upstreamLineage.docUniqueId",
+              List.of(uniqueValue),
+              new ImmutablePair<>(
+                  REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
       invalidateLineageCacheForEdge(fromEntity, toEntity);
     } catch (Exception e) {
       SearchIndexRetryQueue.enqueue(

@@ -135,6 +135,10 @@ final class LineageSceneLoader {
     return fetchFocusedLineage(request.focusFqn(), request.entityType(), request.size());
   }
 
+  /**
+   * A focused scene is a page of lineage like the lineage graph's: with a node-level filter it is
+   * cut from the whole filtered lineage, at most {@code size} nodes per level.
+   */
   private SearchLineageResult fetchFocusedLineage(String focusFqn, String entityType, int size)
       throws IOException {
     return repository.searchLineage(
@@ -144,6 +148,7 @@ final class LineageSceneLoader {
             .withDownstreamDepth(request.downstreamDepth())
             .withQueryFilter(request.queryFilterJson())
             .withPreservePaths(true)
+            .withGraphPage(true)
             .withIncludeDeleted(request.includeDeleted())
             .withLayerSize(size)
             .withIsConnectedVia(isConnectedVia(entityType))

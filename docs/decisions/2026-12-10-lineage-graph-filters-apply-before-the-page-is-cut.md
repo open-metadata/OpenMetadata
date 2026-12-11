@@ -27,10 +27,11 @@ whole lineage first.
 ## Decision
 - With a node-level filter, a lineage search walks the whole lineage within the requested depth
   (structural filters only, slim documents), finds the matches with one search over the walked
-  nodes, and keeps the nodes on the path from the root to each match. `/getLineage` and
-  `/getLineage/{direction}` ask for a graph page (`graphPage`), cut only then by the rules below.
-  Any other caller, such as the CSV export or the MCP root cause tool, gets every kept node and
-  every edge between them. Whole documents are loaded for the returned nodes only.
+  nodes, and keeps the nodes on the path from the root to each match. `/getLineage`,
+  `/getLineage/{direction}` and the focused scenes of the hierarchical lineage map ask for a graph
+  page (`graphPage`), cut only then by the rules below, at their own size. Any other caller, such
+  as the CSV export or the MCP root cause tool, gets every kept node and every edge between them.
+  Whole documents are loaded for the returned nodes only.
 - A node's children are its kept neighbours one level further from the root, in FQN order. The
   root's children are paged by `from` and `size`; each deeper level shows at most `size` children
   of the nodes shown above it. Each node's `paging` count is its number of kept children. A client

@@ -73,6 +73,8 @@ class LineageSceneLoaderTest {
               assertTrue(request.getQueryFilter().contains("PII.Sensitive"));
               assertEquals(1, request.getUpstreamDepth());
               assertEquals(2, request.getDownstreamDepth());
+              // A scene is a page: a filter is applied to the whole lineage, then cut at its size.
+              assertEquals(Boolean.TRUE, request.getGraphPage());
               return LineageSceneLoader.emptyLineage();
             });
 
