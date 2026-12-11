@@ -80,6 +80,7 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Pipeline;
+import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -109,6 +110,7 @@ import org.openmetadata.schema.type.PartitionIntervalTypes;
 import org.openmetadata.schema.type.ProfileSampleConfig;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.StaticSamplingConfig;
+import org.openmetadata.schema.type.StatusType;
 import org.openmetadata.schema.type.SystemProfile;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableData;
@@ -1155,6 +1157,179 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     assertFalse(
         filtered.getData().stream().anyMatch(c -> "flat_plain".equals(c.getName())),
         "Non-matching top-level column should not appear");
+  }
+
+  @Test
+  void searchColumns_missingDescriptionFilterReturnsMatchesAcrossPages(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+
+    int totalColumns = 60;
+    int nullDescriptionIndex = 55;
+    int blankDescriptionIndex = 58;
+    List<Column> columns = new ArrayList<>();
+    for (int i = 0; i < totalColumns; i++) {
+      Column column =
+          new Column()
+              .withName(String.format("col_%02d", i))
+              .withDataType(ColumnDataType.VARCHAR)
+              .withDataLength(100)
+              .withDescription("Described column " + i);
+      if (i == nullDescriptionIndex) {
+        column.withDescription(null);
+      }
+      if (i == blankDescriptionIndex) {
+        column.withDescription("   ");
+      }
+      columns.add(column);
+    }
+
+    CreateTable request = new CreateTable();
+    request.setName(ns.prefix("col_missing_desc_filter"));
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setColumns(columns);
+    Table table = createEntity(request);
+
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    String nullDescriptionColumn = String.format("col_%02d", nullDescriptionIndex);
+    String blankDescriptionColumn = String.format("col_%02d", blankDescriptionIndex);
+
+    TableColumnList withoutFilter = searchColumns(client, encodedFqn, "limit=50&offset=0");
+    assertEquals(totalColumns, withoutFilter.getPaging().getTotal());
+
+    TableColumnList described =
+        searchColumns(client, encodedFqn, "limit=100&offset=0&hasDescription=true");
+    assertEquals(
+        totalColumns - 2,
+        described.getPaging().getTotal(),
+        "hasDescription=true counts every described column and leaves out null and blank ones");
+    assertEquals(totalColumns - 2, described.getData().size());
+    assertFalse(
+        described.getData().stream()
+            .anyMatch(
+                c ->
+                    nullDescriptionColumn.equals(c.getName())
+                        || blankDescriptionColumn.equals(c.getName())));
+
+    TableColumnList filtered =
+        searchColumns(client, encodedFqn, "limit=50&offset=0&hasDescription=false");
+    assertEquals(
+        2,
+        filtered.getPaging().getTotal(),
+        "Missing description total should count all matches, not a page");
+    assertEquals(
+        List.of(nullDescriptionColumn, blankDescriptionColumn),
+        filtered.getData().stream().map(Column::getName).toList(),
+        "Null and blank descriptions both count as missing; described columns are excluded");
+
+    TableColumnList filteredById =
+        searchColumnsById(
+            client, table.getId().toString(), "limit=50&offset=0&hasDescription=false");
+    assertEquals(
+        2,
+        filteredById.getPaging().getTotal(),
+        "By-id endpoint should honour the same missing description filter");
+
+    TableColumnList filteredWithQuery =
+        searchColumns(
+            client,
+            encodedFqn,
+            "limit=50&offset=0&hasDescription=false&q=" + blankDescriptionColumn);
+    assertEquals(1, filteredWithQuery.getPaging().getTotal(), "q and hasDescription AND");
+    assertEquals(blankDescriptionColumn, filteredWithQuery.getData().get(0).getName());
+  }
+
+  @Test
+  void searchColumns_missingDescriptionKeepsNestedMatchesAndCombinesWithTags(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+
+    String tagFqn = createClassificationWithTag(client, ns.prefix("MissingDescTag"), "Pii");
+    TagLabel piiLabel =
+        new TagLabel()
+            .withTagFQN(tagFqn)
+            .withSource(TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL)
+            .withState(TagLabel.State.CONFIRMED);
+
+    Column undescribedTaggedChild =
+        new Column()
+            .withName("child_no_desc_tagged")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100)
+            .withTags(List.of(piiLabel));
+    Column undescribedPlainChild =
+        new Column()
+            .withName("child_no_desc_plain")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100);
+    Column describedTaggedChild =
+        new Column()
+            .withName("child_described_tagged")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100)
+            .withDescription("Documented child")
+            .withTags(List.of(piiLabel));
+    Column describedParent =
+        new Column()
+            .withName("struct_parent")
+            .withDataType(ColumnDataType.STRUCT)
+            .withDescription("Documented parent")
+            .withChildren(
+                List.of(undescribedTaggedChild, describedTaggedChild, undescribedPlainChild));
+    Column undescribedFlat =
+        new Column()
+            .withName("flat_no_desc")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100);
+    Column describedFlat =
+        new Column()
+            .withName("flat_described")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100)
+            .withDescription("Documented flat column");
+
+    CreateTable request = new CreateTable();
+    request.setName(ns.prefix("col_missing_desc_nested"));
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setColumns(List.of(describedParent, undescribedFlat, describedFlat));
+    Table table = createEntity(request);
+
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+
+    TableColumnList filtered =
+        searchColumns(client, encodedFqn, "limit=50&offset=0&hasDescription=false");
+    assertEquals(
+        List.of("flat_no_desc", "struct_parent"),
+        filtered.getData().stream().map(Column::getName).toList(),
+        "A described parent stays as the ancestor of its undescribed children");
+    assertEquals(2, filtered.getPaging().getTotal(), "Total counts top-level columns");
+    Column returnedParent =
+        filtered.getData().stream()
+            .filter(c -> "struct_parent".equals(c.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(
+        Set.of("child_no_desc_tagged", "child_no_desc_plain"),
+        returnedParent.getChildren().stream().map(Column::getName).collect(Collectors.toSet()),
+        "Only undescribed children stay under the parent");
+
+    String encodedTag = URLEncoder.encode(tagFqn, StandardCharsets.UTF_8);
+    TableColumnList filteredWithTag =
+        searchColumns(
+            client,
+            encodedFqn,
+            "limit=50&offset=0&fields=tags&hasDescription=false&tags=" + encodedTag);
+    assertEquals(1, filteredWithTag.getPaging().getTotal(), "tags and hasDescription AND");
+    Column taggedParent = filteredWithTag.getData().get(0);
+    assertEquals("struct_parent", taggedParent.getName());
+    assertEquals(
+        List.of("child_no_desc_tagged"),
+        taggedParent.getChildren().stream().map(Column::getName).toList(),
+        "Only the child that is both tagged and undescribed is kept");
   }
 
   private String createGlossaryTermWithTag(
@@ -4393,6 +4568,82 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                 return upstreamLineage.contains(renamedColFqn)
                     && !upstreamLineage.contains(sourceColFqn);
               });
+    }
+  }
+
+  // A new pipeline run must reach the downstream table's upstreamLineage[].pipeline copy, which
+  // the lineage edge colour reads; a stale per-thread read on the background rebuild keeps the old
+  // run.
+  @Test
+  void test_pipelineStatusPropagatesToDownstreamLineageInSearch(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    Table sourceTable =
+        client
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("pipe_status_src"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build())));
+    Table targetTable =
+        client
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("pipe_status_tgt"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build())));
+    // A short pipeline FQN keeps the cross-index reference lookup independent of the long
+    // namespaced names other tests in this class index.
+    String pipelineServiceName = "airflow_" + UUID.randomUUID().toString().substring(0, 8);
+    ns.trackRoot(
+        Entity.PIPELINE_SERVICE,
+        client
+            .pipelineServices()
+            .create(
+                new org.openmetadata.schema.api.services.CreatePipelineService()
+                    .withName(pipelineServiceName)
+                    .withServiceType(
+                        org.openmetadata.schema.api.services.CreatePipelineService
+                            .PipelineServiceType.Airflow)));
+    Pipeline pipeline =
+        client
+            .pipelines()
+            .create(new CreatePipeline().withName("pipe_status").withService(pipelineServiceName));
+    addLineage(
+        client,
+        sourceTable,
+        targetTable,
+        new LineageDetails().withPipeline(pipeline.getEntityReference()));
+
+    long now = System.currentTimeMillis();
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      Awaitility.await("downstream upstreamLineage carries the pipeline")
+          .atMost(Duration.ofSeconds(30))
+          .pollInterval(Duration.ofSeconds(1))
+          .ignoreExceptions()
+          .until(
+              () ->
+                  getUpstreamLineageFromIndex(searchClient, targetTable.getId().toString())
+                      .contains(pipeline.getFullyQualifiedName()));
+      for (StatusType status : List.of(StatusType.Successful, StatusType.Failed)) {
+        client
+            .pipelines()
+            .addPipelineStatus(
+                pipeline.getFullyQualifiedName(),
+                new PipelineStatus().withExecutionStatus(status).withTimestamp(now++));
+        String expected = "\"executionStatus\":\"" + status.value() + "\"";
+        Awaitility.await("downstream upstreamLineage shows pipeline status " + status)
+            .atMost(Duration.ofSeconds(30))
+            .pollInterval(Duration.ofSeconds(1))
+            .ignoreExceptions()
+            .until(
+                () ->
+                    getUpstreamLineageFromIndex(searchClient, targetTable.getId().toString())
+                        .contains(expected));
+      }
     }
   }
 
