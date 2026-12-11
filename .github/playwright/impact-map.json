@@ -38,7 +38,7 @@
     },
     {
       "projects": ["GlobalSettings"],
-      "specs": ["playwright/e2e/Pages/SearchSettings.spec.ts"]
+      "specs": ["playwright/e2e/Flow/LineageSettings.spec.ts"]
     },
     {
       "projects": ["SystemCertificationTags"],
@@ -52,7 +52,7 @@
   "areas": [
     {
       "name": "discovery-search",
-      "smoke": "playwright/e2e/Flow/ExploreDiscovery.spec.ts",
+      "smoke": "playwright/e2e/Pages/ExploreTree.spec.ts",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/search/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/search/**",
@@ -75,15 +75,11 @@
       "specs": [
         "playwright/e2e/Features/AdvancedSearch*.spec.ts",
         "playwright/e2e/Features/Explore*.spec.ts",
-        "playwright/e2e/Features/GlobalSearchSuggestions.spec.ts",
         "playwright/e2e/Features/SearchExport.spec.ts",
         "playwright/e2e/Features/SearchIndexNestedColumns.spec.ts",
         "playwright/e2e/Features/SearchSeparation/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/GlobalSearch.spec.ts",
-        "playwright/e2e/Flow/ExploreAggregationCountsMatching.spec.ts",
-        "playwright/e2e/Flow/ExploreDiscovery.spec.ts",
         "playwright/e2e/Pages/Explore*.spec.ts",
-        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/LiveIndexingTab.spec.ts",
         "playwright/e2e/Search/*.spec.ts"
@@ -185,12 +181,10 @@
         "playwright/e2e/Features/Entity*.spec.ts",
         "playwright/e2e/Features/DescriptionSuggestion.spec.ts",
         "playwright/e2e/Features/TagsSuggestion.spec.ts",
-        "playwright/e2e/Features/SuggestionsSliderPermissions.spec.ts",
         "playwright/e2e/Features/RestoreEntityInheritedFields.spec.ts",
         "playwright/e2e/Features/MultipleRename.spec.ts",
         "playwright/e2e/Features/ChangeSummaryBadge.spec.ts",
         "playwright/e2e/Features/Dashboards.spec.ts",
-        "playwright/e2e/Features/Permissions/EntityPermissions.spec.ts",
         "playwright/e2e/Features/Permissions/ServiceEntityPermissions.spec.ts",
         "playwright/e2e/Features/Permissions/TableQueriesTabPermissions.spec.ts",
         "playwright/e2e/Flow/SchemaTable.spec.ts",
@@ -484,7 +478,6 @@
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/Bots*.spec.ts",
         "playwright/e2e/Pages/AIProfile/**/*.spec.ts",
-        "playwright/e2e/Features/Permission.spec.ts",
         "playwright/e2e/Features/TeamUserCustomProperties.spec.ts",
         "playwright/e2e/Features/OnlineUsers.spec.ts",
         "playwright/e2e/Features/UserProfileOnlineStatus.spec.ts",
@@ -519,7 +512,6 @@
         "openmetadata-ui/src/main/resources/ui/src/components/common/LoginButton/**"
       ],
       "specs": [
-        "playwright/e2e/Features/SSOConfiguration.spec.ts",
         "playwright/e2e/Features/TokenStorage.spec.ts",
         "playwright/e2e/Features/StorageStateRecovery.spec.ts",
         "playwright/e2e/Features/ProfileSsoSettings.spec.ts"
@@ -977,7 +969,6 @@
         "playwright/e2e/Search/**/*.spec.ts",
         "playwright/e2e/Features/SearchSeparation/**/*.spec.ts",
         "playwright/e2e/**/*AfterReindex.spec.ts",
-        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/Glossary.spec.ts"
       ]
     },
@@ -1215,7 +1206,6 @@
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
         "playwright/e2e/Flow/LineageSettings.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
-        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts"
       ]
@@ -1309,15 +1299,9 @@
       "specs": [
         "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
         "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
-        "playwright/e2e/Features/ExploreFilterComposition.spec.ts",
-        "playwright/e2e/Features/ExploreQuickFilters.spec.ts",
-        "playwright/e2e/Features/ExploreSortOrderFilter.spec.ts",
-        "playwright/e2e/Features/ExploreUrlState.spec.ts",
         "playwright/e2e/Features/ImpactAnalysis.spec.ts",
-        "playwright/e2e/Flow/ExploreDiscovery.spec.ts",
         "playwright/e2e/Pages/AuditLogs.spec.ts",
         "playwright/e2e/Pages/DataProductCertificationFilter.spec.ts",
-        "playwright/e2e/Pages/ExploreBrowse.spec.ts",
         "playwright/e2e/Pages/ExploreTree.spec.ts",
         "playwright/e2e/Pages/LearningResources.spec.ts",
         "playwright/e2e/Pages/Lineage/LineageFilters.spec.ts"
@@ -1436,8 +1420,7 @@
       "sources": ["openmetadata-ui/src/main/resources/ui/src/utils/queryBuilder/**"],
       "specs": [
         "playwright/e2e/Features/Workflows/**/*.spec.ts",
-        "playwright/e2e/Features/AdvancedSearch.spec.ts",
-        "playwright/e2e/Features/AdvancedSearchSuggestions.spec.ts"
+        "playwright/e2e/Features/AdvancedSearch.spec.ts"
       ]
     },
     {
@@ -2006,7 +1989,6 @@
         "playwright/e2e/Features/DataQuality/AddTestCaseNewFlow.spec.ts",
         "playwright/e2e/Features/DataQuality/DataQuality.spec.ts",
         "playwright/e2e/Features/IncidentManager.spec.ts",
-        "playwright/e2e/Features/SSOConfiguration.spec.ts",
         "playwright/e2e/Features/ServiceAgentsDeploymentSummary.spec.ts",
         "playwright/e2e/Features/ServiceAgentsLiveProgress.spec.ts",
         "playwright/e2e/Features/ServiceAgentsStatusDegradation.spec.ts",
@@ -2023,18 +2005,17 @@
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
-        "playwright/e2e/Pages/SearchSettings.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
       ]
     },
     {
-      "_comment": "SSO configuration form and its tests; the form itself is also mapped by the generated map.",
+      "_comment": "SSO configuration form and its tests; the form itself is also mapped by the generated map. Mapped to no specs: its Playwright checks moved to src/test/browser/sso/SsoTestLogin.browser.test.tsx and SamlSecurityConfigIT, which run outside this suite.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/SettingsSso/SSOConfigurationForm/**"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Features/SSOConfiguration.spec.ts"]
+      "specs": []
     },
     {
       "_comment": "Shared data-asset picker (shell, rows, footer, count bar, async options hook) behind both DataAssetSelectList and DataAssetAsyncSelectList.",
@@ -2056,7 +2037,6 @@
       ],
       "projects": ["chromium", "Basic", "GlobalSettings"],
       "specs": [
-        "playwright/e2e/Features/SSOConfiguration.spec.ts",
         "playwright/e2e/Pages/AppRunsHistoryLogs.spec.ts",
         "playwright/e2e/Pages/AppStopRunModal.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
@@ -2084,6 +2064,8 @@
         "openmetadata-ui/src/main/resources/ui/src/utils/DataContract/**",
         "openmetadata-ui/src/main/resources/ui/src/hooks/governance/dataContract/**",
         "openmetadata-ui/src/main/resources/ui/src/pages/DataContractRedirectPage/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/data-contract/**",
+        "openmetadata-ui/src/main/resources/ui/src/pages/data-contract/**",
         "openmetadata-ui/src/main/resources/ui/src/rest/contractAPI.ts",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/DataContractRepository.java"
       ],
@@ -2129,8 +2111,7 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Features/DataQuality/TestCaseSoftDeleteRestore.spec.ts",
-        "playwright/e2e/Features/TestSuiteMultiPipeline.spec.ts",
-        "playwright/e2e/Pages/SearchSettings.spec.ts"
+        "playwright/e2e/Features/TestSuiteMultiPipeline.spec.ts"
       ]
     },
     {
@@ -2217,7 +2198,6 @@
       "projects": ["Basic"],
       "specs": [
         "playwright/e2e/Features/EntitySuggestions.spec.ts",
-        "playwright/e2e/Features/SuggestionsSliderPermissions.spec.ts",
         "playwright/e2e/Features/TagsSuggestion.spec.ts"
       ]
     },

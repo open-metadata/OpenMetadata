@@ -365,7 +365,7 @@
   },
   "playwright/e2e/Pages/ExploreTree.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 4
+      "count": 1
     }
   },
   "playwright/e2e/Pages/Glossary.spec.ts": {
@@ -403,14 +403,6 @@
       "count": 8
     }
   },
-  "playwright/e2e/Pages/SearchSettings.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 1
-    },
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
   "playwright/e2e/Pages/Tag.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -438,7 +430,7 @@
   },
   "playwright/e2e/Search/SearchRelevance.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 2
+      "count": 1
     }
   },
   "playwright/e2e/VersionPages/EntityVersionPages.spec.ts": {

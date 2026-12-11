@@ -71,7 +71,9 @@ import { parseExportErrorMessage } from '../../utils/APIUtils';
 import { highlightEntityNameAndDescription } from '../../utils/EntitySearchUtils';
 import { getCombinedQueryFilterObject } from '../../utils/ExplorePage/ExplorePageUtils';
 import {
+  buildQuickFilterWithChips,
   getExploreQueryFilterMust,
+  getNonChipQuickFilter,
   getSelectedValuesFromQuickFilter,
   truncateBrowsePath,
 } from '../../utils/ExplorePureUtils';
@@ -356,6 +358,7 @@ const ExploreExportScopeModal = ({
 
 interface ExploreFilterStatusRowProps {
   shouldShowQueryFilterChips: boolean;
+  hasNonChipFilter: boolean;
   browseFields: ExploreQuickFilterField[];
   searchQueryParam: string;
   quickFilterFields: ExploreQuickFilterField[];
@@ -375,6 +378,7 @@ interface ExploreFilterStatusRowProps {
 /** The row of applied-filter chips, the "index not found" banner, and the SQL filter text. */
 const ExploreFilterStatusRow = ({
   shouldShowQueryFilterChips,
+  hasNonChipFilter,
   browseFields,
   searchQueryParam,
   quickFilterFields,
@@ -401,6 +405,7 @@ const ExploreFilterStatusRow = ({
                 : t('message.browse-estate-query-placeholder')
             }
             fields={quickFilterFields}
+            hasNonChipFilter={hasNonChipFilter}
             onClearAll={clearFilters}
             onRemoveBrowseLevel={handleRemoveBrowseLevel}
             onRemoveValue={handleRemoveQuickFilterValue}
@@ -936,23 +941,26 @@ const ExploreV1: React.FC<ExploreProps> = ({
     onResetAllFilters();
   };
 
+  const dropdownItems = useMemo(
+    () => getDropDownItems(activeTabKey),
+    [activeTabKey]
+  );
+
+  const nonChipQuickFilter = useMemo(
+    () => getNonChipQuickFilter(dropdownItems, quickFilters),
+    [dropdownItems, quickFilters]
+  );
+
   const handleQuickFiltersChange = useCallback(
     (data: ExploreQuickFilterField[]) => {
-      const must = getExploreQueryFilterMust(data);
-
       onChangeAdvancedSearchQuickFilters(
-        isEmpty(must)
-          ? undefined
-          : {
-              query: {
-                bool: {
-                  must,
-                },
-              },
-            }
+        buildQuickFilterWithChips(
+          getExploreQueryFilterMust(data),
+          nonChipQuickFilter
+        )
       );
     },
-    [onChangeAdvancedSearchQuickFilters]
+    [onChangeAdvancedSearchQuickFilters, nonChipQuickFilter]
   );
 
   const handleQuickFiltersValueSelect = (field: ExploreQuickFilterField) => {
@@ -1022,16 +1030,16 @@ const ExploreV1: React.FC<ExploreProps> = ({
 
         setSelectedQuickFilters(merged);
 
-        const must = getExploreQueryFilterMust(merged);
         onTreeSelect({
           browseFields: updatedBrowseFields,
-          quickFilter: isEmpty(must)
-            ? undefined
-            : { query: { bool: { must } } },
+          quickFilter: buildQuickFilterWithChips(
+            getExploreQueryFilterMust(merged),
+            nonChipQuickFilter
+          ),
         });
       }
     },
-    [onTreeSelect, selectedQuickFilters]
+    [onTreeSelect, selectedQuickFilters, nonChipQuickFilter]
   );
 
   const handleRemoveBrowseLevel = useCallback(
@@ -1056,9 +1064,10 @@ const ExploreV1: React.FC<ExploreProps> = ({
     index: activeTabKey,
   });
 
+  const hasNonChipFilter = !isUndefined(nonChipQuickFilter);
   const hasActiveFilterQuery = useMemo(
-    () => hasQuickFilterValues || !isEmpty(browseFields),
-    [hasQuickFilterValues, browseFields]
+    () => hasQuickFilterValues || hasNonChipFilter || !isEmpty(browseFields),
+    [hasQuickFilterValues, hasNonChipFilter, browseFields]
   );
   const shouldShowQueryFilterChips = useMemo(
     () => hasActiveFilterQuery || !searchQueryParam,
@@ -1178,11 +1187,6 @@ const ExploreV1: React.FC<ExploreProps> = ({
   }, []);
 
   useEffect(() => {
-    const dropdownItems: Array<{
-      label: string;
-      key: string;
-    }> = getDropDownItems(activeTabKey);
-
     const selectedValuesFromQuickFilter = getSelectedValuesFromQuickFilter(
       dropdownItems,
       quickFilters
@@ -1194,7 +1198,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
         value: selectedValuesFromQuickFilter?.[item.label] ?? [],
       }))
     );
-  }, [activeTabKey, quickFilters]);
+  }, [dropdownItems, quickFilters]);
 
   useEffect(() => {
     if (!isUndefined(searchResults) && searchResults?.hits?.hits[0]) {
@@ -1346,6 +1350,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
             clearFilters={clearFilters}
             handleRemoveBrowseLevel={handleRemoveBrowseLevel}
             handleRemoveQuickFilterValue={handleRemoveQuickFilterValue}
+            hasNonChipFilter={hasNonChipFilter}
             isElasticSearchIssue={isElasticSearchIssue}
             quickFilterFields={quickFilterFields}
             searchQueryParam={searchQueryParam}

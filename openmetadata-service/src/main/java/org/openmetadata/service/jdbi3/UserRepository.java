@@ -57,6 +57,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
+import org.openmetadata.csv.CsvEntityDiff;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.EntityCsv;
@@ -1628,8 +1629,26 @@ public class UserRepository extends EntityRepository<User> {
       rejectEmailOutsideSignInDomains(printer, csvRecord, user, stored);
       if (processRecord) {
         keepStoredFieldsTheRowDoesNotWrite(user, stored);
-        createUserEntity(printer, csvRecord, user);
+        boolean unchanged =
+            stored != null && CsvEntityDiff.isUnchanged(stored, rowOver(stored, user));
+        createUserEntity(printer, csvRecord, user, unchanged);
       }
+    }
+
+    /**
+     * The stored user with this row's cells written over it. A row builds a new User from its cells
+     * only, so it is compared as the user the row would leave behind.
+     */
+    private static User rowOver(final User stored, final User row) {
+      return JsonUtils.deepCopy(stored, User.class)
+          .withName(row.getName())
+          .withDisplayName(row.getDisplayName())
+          .withDescription(row.getDescription())
+          .withEmail(row.getEmail())
+          .withTimezone(row.getTimezone())
+          .withIsAdmin(row.getIsAdmin())
+          .withTeams(row.getTeams())
+          .withRoles(row.getRoles());
     }
 
     // Loaded once per row with every field the checks and the carry-over below read.
