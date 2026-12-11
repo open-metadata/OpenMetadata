@@ -1030,6 +1030,31 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void propagateInheritedFieldsToChildrenSubmitsNothingWhenTheChangeBuildsNoStatement()
+      throws IOException {
+    doReturn(
+            List.of(
+                new PropagationDescriptor(
+                    "parent", PropagationDescriptor.PropagationType.ENTITY_REFERENCE, null)))
+        .when(Entity.getEntityRepository(Entity.DATABASE_SERVICE))
+        .getSearchPropagationDescriptors();
+    EntityInterface<?> serviceEntity =
+        mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "svc");
+    ChangeDescription changeDescription =
+        changeDescription(List.of(), List.of(), List.of(new FieldChange().withName("parent")));
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DATABASE_SERVICE,
+        "service-id",
+        changeDescription,
+        DATABASE_SERVICE_MAPPING,
+        serviceEntity);
+
+    verify(searchClient, never())
+        .updateChildrenInBackground(anyList(), any(Pair.class), any(Pair.class));
+  }
+
+  @Test
   void propagateInheritedFieldsToChildrenUpdatesDomainChildrenAndDataProductsSeparately()
       throws IOException {
     EntityInterface<?> domainEntity = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
@@ -2801,9 +2826,9 @@ class SearchRepositoryBehaviorTest {
     Pair<String, Map<String, Object>> updates =
         invokeGetInheritedFieldChanges(changeDescription, serviceEntity);
 
-    assertFalse(
-        updates.getLeft().contains("service.displayName"),
-        "NESTED_FIELD delete should be a no-op (no case in switch)");
+    assertEquals(
+        "ctx._source.service.displayName = params.displayName;", updates.getLeft().strip());
+    assertEquals("svc", updates.getRight().get(Entity.FIELD_DISPLAY_NAME));
   }
 
   @Test

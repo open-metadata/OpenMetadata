@@ -1,10 +1,10 @@
 # The German UI calls a data asset "Daten-Asset" and an asset "Asset"
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application) · v11 2026-12-01 (clear, assignee, stage and words that keep their product meaning) · v12 2026-12-02 (formal address, capitalization in `-lowercase` keys, quotation marks, final punctuation) · v13 2026-12-03 (ontology release, capture, binding and roll back) · v14 2026-12-04 (AI, memory, bulk edit, impersonation and words that stay English)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-26 (ingestion is "Erfassung") · v3 2026-11-26 (domain is "Domäne") · v4 2026-11-27 (service is "Dienst") · v5 2026-11-28 (owner is "Eigentümer") · v6 2026-11-28 (tier, classification, test case, data product and connector) · v7 2026-11-28 (lineage is "Lineage", tag is "Tag") · v8 2026-11-30 (governance is "Governance") · v9 2026-11-30 (an @mention is "erwähnen") · v10 2026-11-30 (alert, topic, edge, conversation, health, insight and application) · v11 2026-12-01 (clear, assignee, stage and words that keep their product meaning) · v12 2026-12-02 (formal address, capitalization in `-lowercase` keys, quotation marks, final punctuation) · v13 2026-12-03 (ontology release, capture, binding and roll back) · v14 2026-12-04 (AI, memory, bulk edit, impersonation and words that stay English) · v15 2026-12-04 (a release of OpenMetadata is a "Version")
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383, open-metadata/OpenMetadata#39484, open-metadata/OpenMetadata#39551, open-metadata/OpenMetadata#39633, open-metadata/OpenMetadata#39815
+- **Related:** open-metadata/OpenMetadata#38630, open-metadata/OpenMetadata#37334, open-metadata/OpenMetadata#37335, open-metadata/OpenMetadata#38843, open-metadata/OpenMetadata#38869, open-metadata/OpenMetadata#38934, open-metadata/OpenMetadata#39199, open-metadata/OpenMetadata#39207, open-metadata/OpenMetadata#39210, open-metadata/OpenMetadata#39281, open-metadata/OpenMetadata#39301, open-metadata/OpenMetadata#39383, open-metadata/OpenMetadata#39484, open-metadata/OpenMetadata#39551, open-metadata/OpenMetadata#39633, open-metadata/OpenMetadata#39815, open-metadata/OpenMetadata#39866
 
 ## Context
 `de-de.json` rendered the English "data asset" with seven different words: "Daten-Asset",
@@ -264,3 +264,12 @@ the file already translates one way in most places; this records that way.
   HTTP header ("Allowed Origins", "Origin-Header-URI").
 - A compound with the product name or an English word takes a hyphen: "{{brandName}}-Logo",
   "{{brandName}}-URL", "MCP-Server", "CSV-Datei".
+
+## Amendment — 2026-12-04: a release of OpenMetadata is a "Version"
+
+Follow-up to #38630, tracked in #39866. v13 made "Release" the word for an ontology release and left a
+release of OpenMetadata itself open; `de-de.json` used "Version" and "Release" for it.
+
+- A release of OpenMetadata is a "Version" ("in einer kommenden Version", "in der nächsten Version",
+  "neue Versionen"). Release notes stay "Versionshinweise". "Release" stays for an ontology release (v13).
+- "What's New" is "Neuigkeiten", also with a version number ("Neuigkeiten in ({{version}})").
