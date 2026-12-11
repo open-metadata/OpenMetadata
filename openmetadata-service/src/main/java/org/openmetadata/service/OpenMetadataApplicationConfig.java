@@ -239,7 +239,7 @@ public class OpenMetadataApplicationConfig extends Configuration {
 
   @JsonProperty("backgroundJobLimits")
   @Valid
-  private BackgroundJobLimitsConfiguration backgroundJobLimitsConfiguration;
+  private BackgroundJobLimitsConfiguration backgroundJobLimits;
 
   @JsonProperty("alerting")
   @Valid
@@ -264,10 +264,10 @@ public class OpenMetadataApplicationConfig extends Configuration {
   }
 
   public BackgroundJobLimitsConfiguration getBackgroundJobLimitsConfiguration() {
-    if (backgroundJobLimitsConfiguration == null) {
-      backgroundJobLimitsConfiguration = new BackgroundJobLimitsConfiguration();
+    if (backgroundJobLimits == null) {
+      backgroundJobLimits = new BackgroundJobLimitsConfiguration();
     }
-    return backgroundJobLimitsConfiguration;
+    return backgroundJobLimits;
   }
 
   public BulkOperationConfiguration getBulkOperationConfiguration() {
