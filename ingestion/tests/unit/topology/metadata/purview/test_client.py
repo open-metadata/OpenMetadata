@@ -16,7 +16,6 @@ from urllib.parse import urlsplit
 
 import pytest
 import requests
-from tests.unit.topology.metadata.purview import real_payloads
 
 from metadata.generated.schema.entity.services.connections.metadata.purviewConnection import PurviewConnection
 from metadata.ingestion.source.metadata.purview.client import (
@@ -29,6 +28,8 @@ from metadata.ingestion.source.metadata.purview.client import (
 )
 from metadata.ingestion.source.metadata.purview.known_sources import KNOWN_SOURCES
 from metadata.ingestion.source.metadata.purview.models import ClassicEntity, UnifiedAsset, UnifiedDomain
+
+from . import real_payloads  # noqa: TID252
 
 
 def response(status: int, payload=None, headers=None) -> requests.Response:

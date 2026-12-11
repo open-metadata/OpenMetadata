@@ -14,7 +14,6 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
-from tests.unit.topology.metadata.purview import real_payloads
 
 from metadata.generated.schema.api.data.createDataContract import CreateDataContractRequest
 from metadata.generated.schema.api.data.createGlossary import CreateGlossaryRequest
@@ -65,6 +64,8 @@ from metadata.ingestion.source.metadata.purview.models import (
 from metadata.ingestion.source.metadata.purview.utils import AttributeType, custom_property_name, tag_label
 from metadata.ingestion.source.metadata.purview.writer import PURVIEW_PATCH_FIELDS
 from metadata.utils import fqn
+
+from . import real_payloads  # noqa: TID252
 
 INCLUDE_SWITCHES = (
     "includeDescriptions",
