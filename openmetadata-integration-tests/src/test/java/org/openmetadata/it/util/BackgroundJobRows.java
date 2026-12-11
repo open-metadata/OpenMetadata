@@ -34,12 +34,7 @@ public final class BackgroundJobRows {
   }
 
   private static long insert(
-      String jobType,
-      String jobArgs,
-      String createdBy,
-      String status,
-      long updatedAt,
-      Long runAt) {
+      String jobType, String jobArgs, String createdBy, String status, long updatedAt, Long runAt) {
     String jsonArgs =
         TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
             ? "CAST(:jobArgs AS jsonb)"
