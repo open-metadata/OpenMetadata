@@ -85,6 +85,40 @@ class ChangeEventsTest {
   }
 
   @Test
+  void maskedResponseSerializesTheViewAndRecordsTheOriginalChange() {
+    ChangeDescription change =
+        new ChangeDescription()
+            .withPreviousVersion(0.1)
+            .withFieldsUpdated(
+                List.of(new FieldChange().withName("description").withNewValue("updated")));
+    Glossary original =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.2)
+            .withDescription("updated")
+            .withChangeDescription(change);
+    Glossary masked =
+        JsonUtils.deepCopy(original, Glossary.class)
+            .withDescription(null)
+            .withChangeDescription(null);
+    RestUtil.MaskedEntity<Glossary> body = new RestUtil.MaskedEntity<>(original, masked);
+    ContainerResponseContext response = mock(ContainerResponseContext.class);
+    when(response.hasEntity()).thenReturn(true);
+    when(response.getEntity()).thenReturn(body);
+    when(response.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER))
+        .thenReturn(EventType.ENTITY_UPDATED.value());
+
+    ChangeEvent event =
+        ChangeEvents.getChangeEventFromResponseContext(response, "editor").orElseThrow();
+
+    assertEquals(JsonUtils.pojoToJsonNode(masked), JsonUtils.pojoToJsonNode(body));
+    assertEquals(change, event.getChangeDescription());
+    assertSame(original, event.getEntity());
+  }
+
+  @Test
   void deleteEventsAreDatedAtTheDeleteNotTheLastEdit() {
     long lastEditedAt = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000;
     Glossary glossary =
