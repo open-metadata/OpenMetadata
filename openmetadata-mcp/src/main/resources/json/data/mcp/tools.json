@@ -45,6 +45,13 @@
     {
       "name": "search_metadata",
       "title": "Search Metadata",
+      "inputSchemaExamples": [
+        {
+          "query": "customer",
+          "entityType": "table",
+          "size": 5
+        }
+      ],
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
