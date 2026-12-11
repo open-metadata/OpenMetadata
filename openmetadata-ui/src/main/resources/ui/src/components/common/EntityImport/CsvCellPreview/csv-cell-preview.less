@@ -13,74 +13,19 @@
 
 @import '../../../../styles/variables.less';
 
-.csv-cell-empty {
-  color: @grey-400;
+// Kept as LESS: getChipStyle sets only the text colour when the item colour is not a hex value, so these backgrounds still show.
+.csv-chip-tier {
+  background: @yellow-10;
+  color: @yellow-11;
 }
 
-// Chip pills for domains / data products / tiers / related metrics.
-.csv-chip {
-  background: @grey-36;
-  border-radius: var(--om-radius-md);
-  color: @grey-700;
-  flex-shrink: 0;
-  font-size: var(--om-font-size-xs);
-  font-weight: @font-medium;
-  max-width: 160px;
-  overflow: hidden;
-  padding: var(--om-space-2) var(--om-space-8);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  &-tier {
-    background: @yellow-10;
-    color: @yellow-11;
-  }
-
-  &-domain {
-    background: @primary-50;
-    color: @primary-7;
-  }
-
-  &-prop {
-    background: @grey-36;
-    color: @grey-700;
-  }
+.csv-chip-domain {
+  background: @primary-50;
+  color: @primary-7;
 }
 
-.csv-chip-value {
-  color: @grey-900;
-  font-weight: @font-semibold;
-}
-
-// Owner / reviewer avatar chips.
-.csv-owner-chip {
-  align-items: center;
-  display: inline-flex;
-  flex-shrink: 0;
-  gap: var(--om-space-6);
-  max-width: 180px;
-}
-
-.csv-owner-name {
-  color: @grey-800;
-  font-size: var(--om-font-size-13);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+// Kept as LESS: two of the six avatar colours have no design token yet.
 .csv-owner-avatar {
-  align-items: center;
-  border-radius: 50%;
-  color: @white;
-  display: inline-flex;
-  flex-shrink: 0;
-  font-size: var(--om-font-size-11);
-  font-weight: @font-semibold;
-  height: 24px;
-  justify-content: center;
-  width: 24px;
-
   &.avatar-0 {
     background: var(--om-legacy-color-7f56d9);
   }
