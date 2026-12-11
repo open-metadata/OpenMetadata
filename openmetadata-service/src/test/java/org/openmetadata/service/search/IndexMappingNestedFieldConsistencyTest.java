@@ -112,6 +112,21 @@ class IndexMappingNestedFieldConsistencyTest {
   }
 
   @Test
+  void registryTagFacetsAreAggregatableAcrossEveryIndexAndLanguage() {
+    for (String entity :
+        List.of("aiApplication", "aiSkill", "llmModel", "mcpServer", "promptTemplate")) {
+      for (String language : LANGUAGES) {
+        String key = entity + "[" + language + "]";
+        JsonNode properties = getTopLevelProperties(allMappings.get(key));
+        for (String facet : List.of("classificationTags", "glossaryTags")) {
+          assertEquals(
+              KEYWORD_TYPE, properties.path(facet).path("type").asText(), key + "." + facet);
+        }
+      }
+    }
+  }
+
+  @Test
   void ownersFieldMustBeNestedInAllIndices() {
     List<String> violations = new ArrayList<>();
     for (Map.Entry<String, JsonNode> entry : allMappings.entrySet()) {

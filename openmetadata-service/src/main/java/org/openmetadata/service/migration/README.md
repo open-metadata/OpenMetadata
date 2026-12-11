@@ -46,3 +46,17 @@ gate: no supported upgrade path may leave a Flowable process definition referrin
 Task lifecycle notifications use `entityCreated` / `entityUpdated` with `entityType=task`.
 The retired `taskCreated`, `taskUpdated`, `taskResolved`, and `taskClosed` event values are
 not available; tolerant event readers skip historical rows carrying those values.
+
+## AI application search on upgrade
+
+An existing AI application index can have text mappings for `classificationTags` or
+`glossaryTags` if it indexed tagged applications before the registry upgrade. Registry
+and Explore aggregate on those fields as keywords. After deploying the updated mappings,
+rebuild the AI application index from the catalog with the operations CLI:
+
+```sh
+./bootstrap/openmetadata-ops.sh reindex --force --entities=aiApplication
+```
+
+The reindexer promotes the replacement index after indexing completes. The same procedure
+applies to OpenMetadata and to the Collate deployment using its operations CLI.

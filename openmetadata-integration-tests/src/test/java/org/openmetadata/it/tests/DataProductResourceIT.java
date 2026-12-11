@@ -553,6 +553,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     final String name = "registry" + ns.shortPrefix();
     final var request = AIRegistryAssetTestFactory.createRequest(type, name, ns);
     request.put("domains", List.of(domain));
+    request.put("tags", List.of(new TagLabel().withTagFQN("PII.Sensitive")));
     if (applicationType != null) {
       request.put("applicationType", applicationType);
     }
@@ -564,7 +565,8 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     ns.trackRoot(type, id);
     final var asset = new EntityReference().withType(type).withId(id);
     final BulkAssets selection = new BulkAssets().withAssets(List.of(asset));
-    for (String index : List.of("all", "dataAsset")) {
+    for (String index :
+        List.of("all", "dataAsset", "aiApplication,llmModel,mcpServer,promptTemplate,aiSkill")) {
       Awaitility.await("registry asset in " + index)
           .atMost(Duration.ofSeconds(45))
           .untilAsserted(

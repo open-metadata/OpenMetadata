@@ -79,7 +79,7 @@ public class AIFrameworkControlResource
       @QueryParam("include") @DefaultValue("non-deleted") Include include) {
     ListFilter filter = new ListFilter(include);
     if (frameworkFqn != null && !frameworkFqn.isBlank()) {
-      filter.addQueryParam("framework", frameworkFqn);
+      filter.addQueryParam("parent", frameworkFqn);
     }
     return super.listInternal(
         uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
