@@ -21,6 +21,7 @@ import * as fs from 'fs';
 import { ACTION_TIMEOUT, EXTENDED_TEST_TIMEOUT } from '../../constant/common';
 
 import { RDG_ACTIVE_CELL_SELECTOR } from '../../constant/bulkImportExport';
+import { migratedTo } from '../../constant/migration';
 import { VIEW_ONLY_RULE } from '../../constant/permission';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
@@ -143,6 +144,10 @@ interface MetricBulkFixtures {
   owner: EntityReference;
   reviewer: EntityReference;
 }
+
+const BROWSER_TEST = migratedTo.browser(
+  'src/test/browser/bulk-import/BulkImport.Metric.browser.test.tsx'
+);
 
 const METRIC_FIXTURE_COUNT = 18;
 const CSV_HEADERS = [
@@ -1055,64 +1060,66 @@ test.describe(
       await disposeApiContext?.();
     });
 
-    test('Admin starts exactly one async export job from the metrics listing', async ({
-      browser,
-    }) => {
-      const page = await browser.newPage();
-      await metricExportUser.signIn(page);
-      try {
-        await redirectToHomePage(page);
-        await waitForMetricsPage(page);
-        await filterMetrics(page, fixtures.prefix);
-        await openMetricActions(page);
+    test(
+      'Admin starts exactly one async export job from the metrics listing',
+      BROWSER_TEST,
+      async ({ browser }) => {
+        const page = await browser.newPage();
+        await metricExportUser.signIn(page);
+        try {
+          await redirectToHomePage(page);
+          await waitForMetricsPage(page);
+          await filterMetrics(page, fixtures.prefix);
+          await openMetricActions(page);
 
-        let exportRequestCount = 0;
-        page.on('request', (request) => {
-          if (request.url().includes('/api/v1/metrics/name/*/exportAsync')) {
-            exportRequestCount += 1;
-          }
-        });
+          let exportRequestCount = 0;
+          page.on('request', (request) => {
+            if (request.url().includes('/api/v1/metrics/name/*/exportAsync')) {
+              exportRequestCount += 1;
+            }
+          });
 
-        const exportResponse = page.waitForResponse(
-          (response) =>
-            response.url().includes('/api/v1/metrics/name/*/exportAsync') &&
-            response.request().method() === 'GET'
-        );
+          const exportResponse = page.waitForResponse(
+            (response) =>
+              response.url().includes('/api/v1/metrics/name/*/exportAsync') &&
+              response.request().method() === 'GET'
+          );
 
-        await clickMetricAction(page, 'Export');
-        const response = await exportResponse;
-        expect(response.status()).toBe(202);
-        // Verify exactly one export request was fired (no duplicate calls).
-        await expect.poll(() => exportRequestCount).toBe(1);
-        // A job reaching a terminal state auto-opens the tray, and the launcher
-        // button only renders while the tray is closed -- so a fast export
-        // removes the very element this used to wait for, and the test lost a
-        // race it could not win. Accept either state, and click only if the
-        // tray has not opened itself.
-        const trayLauncher = page.locator('.csv-jobs-tray-launcher');
-        const trayPopover = page.locator('.csv-jobs-tray-popover');
+          await clickMetricAction(page, 'Export');
+          const response = await exportResponse;
+          expect(response.status()).toBe(202);
+          // Verify exactly one export request was fired (no duplicate calls).
+          await expect.poll(() => exportRequestCount).toBe(1);
+          // A job reaching a terminal state auto-opens the tray, and the launcher
+          // button only renders while the tray is closed -- so a fast export
+          // removes the very element this used to wait for, and the test lost a
+          // race it could not win. Accept either state, and click only if the
+          // tray has not opened itself.
+          const trayLauncher = page.locator('.csv-jobs-tray-launcher');
+          const trayPopover = page.locator('.csv-jobs-tray-popover');
 
-        await expect(trayLauncher.or(trayPopover)).toBeVisible({
-          timeout: ACTION_TIMEOUT,
-        });
+          await expect(trayLauncher.or(trayPopover)).toBeVisible({
+            timeout: ACTION_TIMEOUT,
+          });
 
-        // The job can finish between a visibility check and the click, unmounting
-        // the launcher mid-click; retry until the popover is open either way.
-        await clickUntilVisible(trayLauncher, trayPopover);
-        // Verify the export job appears in the tray. Each test uses a dedicated
-        // user session so only this test's own job is visible — checking the
-        // label is sufficient.
-        await expect(
-          page
-            .locator('.csv-jobs-tray-item')
-            .filter({ hasText: /Exporting Metrics|Exported Metrics/ })
-        ).toBeVisible();
-      } finally {
-        // A failed test tears the context down first, so closing here throws a
-        // protocol error that replaces the real failure in the report.
-        await page.close().catch(() => undefined);
+          // The job can finish between a visibility check and the click, unmounting
+          // the launcher mid-click; retry until the popover is open either way.
+          await clickUntilVisible(trayLauncher, trayPopover);
+          // Verify the export job appears in the tray. Each test uses a dedicated
+          // user session so only this test's own job is visible — checking the
+          // label is sufficient.
+          await expect(
+            page
+              .locator('.csv-jobs-tray-item')
+              .filter({ hasText: /Exporting Metrics|Exported Metrics/ })
+          ).toBeVisible();
+        } finally {
+          // A failed test tears the context down first, so closing here throws a
+          // protocol error that replaces the real failure in the report.
+          await page.close().catch(() => undefined);
+        }
       }
-    });
+    );
 
     test('Admin imports a metric CSV through preview and async apply', async ({
       browser,
@@ -1309,573 +1316,628 @@ test.describe(
       expect(updatedMetric.displayName).toBe(updatedDisplayName);
     });
 
-    test('Admin bulk edit keeps text edits on blur and can revert to no changes', async ({
-      page,
-    }) => {
-      const targetMetricName = fixtures.metrics[2].name;
-      const originalDisplayName = fixtures.metrics[2].displayName ?? '';
-      const updatedDisplayName = `${fixtures.prefix} Blur Saved`;
+    test(
+      'Admin bulk edit keeps text edits on blur and can revert to no changes',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const targetMetricName = fixtures.metrics[2].name;
+        const originalDisplayName = fixtures.metrics[2].displayName ?? '';
+        const updatedDisplayName = `${fixtures.prefix} Blur Saved`;
 
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await filterMetrics(page, targetMetricName);
-      await page.getByTestId('bulk-edit-metric').click();
-      await waitForMetricBulkEditGrid(page, targetMetricName);
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, targetMetricName);
+        await page.getByTestId('bulk-edit-metric').click();
+        await waitForMetricBulkEditGrid(page, targetMetricName);
 
-      const nextButton = getBulkEditNextButton(page);
-      await expect(nextButton).toBeDisabled();
-      await editFirstDisplayNameCellAndBlur(page, updatedDisplayName);
-      await expect(nextButton).toBeEnabled();
+        const nextButton = getBulkEditNextButton(page);
+        await expect(nextButton).toBeDisabled();
+        await editFirstDisplayNameCellAndBlur(page, updatedDisplayName);
+        await expect(nextButton).toBeEnabled();
 
-      await page.getByRole('button', { name: 'Revert Changes' }).click();
-      await expect(nextButton).toBeDisabled();
-      await expect(
-        // eslint-disable-next-line om-playwright/no-positional-locator -- metric grid rows are keyed by the metric uuid
-        page.locator('.rdg-row').first().locator('[aria-colindex="3"]')
-      ).toContainText(originalDisplayName);
-    });
-
-    test('Admin bulk edit hydrates filtered metrics across cursor pages', async ({
-      page,
-    }) => {
-      const { getPageRequestCount, pagedMetricName } =
-        await routePagedMetricBulkHydration(page);
-      let exportRequestCount = 0;
-      page.on('request', (request) => {
-        if (request.url().includes('/exportAsync')) {
-          exportRequestCount += 1;
-        }
-      });
-
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await filterMetrics(page, 'paged_only_metric');
-      await page.getByTestId('bulk-edit-metric').click();
-      await waitForMetricBulkEditGrid(page, pagedMetricName);
-
-      await expect.poll(getPageRequestCount).toBe(2);
-      await expect.poll(() => exportRequestCount).toBe(0);
-      await expect(
-        page.getByText(`${fixtures.prefix}_paged_skip`)
-      ).not.toBeVisible();
-    });
-
-    test('Admin bulk edit renders complex fields from listing hydration', async ({
-      page,
-    }) => {
-      const targetMetric = fixtures.metrics[0];
-
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await filterMetrics(page, targetMetric.name);
-      await page.getByTestId('bulk-edit-metric').click();
-      await waitForMetricBulkEditGrid(page, targetMetric.name);
-
-      await expect(
-        page.getByText(targetMetric.displayName ?? '')
-      ).toBeVisible();
-      await expectVisibleAfterHorizontalScroll(
-        page,
-        page.getByText(/SELECT SUM\(amount\)/)
-      );
-
-      await expectVisibleAfterHorizontalScroll(
-        page,
-        page.getByText(fixtures.tag.fullyQualifiedName)
-      );
-      // Match the chip itself, not its `title`. The title is an implementation
-      // detail of how the tooltip is delivered — a native attribute today, a
-      // <Tooltip> wrapper under #32211, which renders the text into a popover and
-      // leaves no `title` in the DOM at all. The assertion here is "the grid shows
-      // this glossary term", so key it on the chip and the term name, which hold
-      // either way. The chip renders the term as a ` / ` hierarchy, so match on the
-      // leaf name rather than the dotted FQN.
-      await expectVisibleAfterHorizontalScroll(
-        page,
-        page
-          .locator('.csv-chip-glossary')
-          .filter({ hasText: fixtures.nestedGlossaryTerm.name })
-      );
-      await expectVisibleAfterHorizontalScroll(page, page.getByText('Tier2'));
-      await expectVisibleAfterHorizontalScroll(
-        page,
-        page.getByText(fixtures.owner.name)
-      );
-      await expectVisibleAfterHorizontalScroll(
-        page,
-        page.getByText(fixtures.reviewer.name)
-      );
-      await expectVisibleAfterHorizontalScroll(
-        page,
-        page.getByText(fixtures.domain.fullyQualifiedName)
-      );
-      await expectVisibleAfterHorizontalScroll(
-        page,
-        page.getByText(fixtures.dataProduct.fullyQualifiedName)
-      );
-      await expectVisibleAfterHorizontalScroll(
-        page,
-        page.getByText(`${fixtures.prefix} custom property 0`)
-      );
-    });
-
-    test('Admin bulk edits only selected metric rows', async ({ page }) => {
-      let exportRequestCount = 0;
-      page.on('request', (request) => {
-        if (request.url().includes('/exportAsync')) {
-          exportRequestCount += 1;
-        }
-      });
-
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      const { metric: selectedMetric, row } =
-        await getFirstVisibleFixtureMetricRow(page);
-
-      // eslint-disable-next-line playwright/no-force-option -- styled checkbox control intercepts the native input.
-      await row.getByRole('checkbox').check({ force: true });
-      await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
-
-      await page.getByTestId('bulk-edit-metric').click();
-      await waitForMetricBulkEditGrid(page, selectedMetric.name);
-
-      await expect.poll(() => exportRequestCount).toBe(0);
-      await expect(page.locator('.bulk-edit-name-value')).toHaveText([
-        selectedMetric.name,
-      ]);
-    });
-
-    test('Cancel from metric bulk edit returns to the metrics listing', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await getFirstVisibleFixtureMetricRow(page);
-      await page.getByTestId('bulk-edit-metric').click();
-      await waitForMetricBulkEditGrid(page);
-
-      await page.getByRole('button', { name: 'Cancel' }).click();
-      await expect(page).toHaveURL(/\/metrics/);
-    });
-
-    test('Custom metric editor role can import export and bulk edit metrics', async ({
-      browser,
-    }) => {
-      const metricEditorPage = await browser.newPage();
-      await metricEditorUser.signIn(metricEditorPage);
-
-      try {
-        await redirectToHomePage(metricEditorPage);
-        await waitForMetricsPage(metricEditorPage);
+        await page.getByRole('button', { name: 'Revert Changes' }).click();
+        await expect(nextButton).toBeDisabled();
         await expect(
-          metricEditorPage.getByTestId('create-metric')
-        ).toBeVisible();
-        await expect(
-          metricEditorPage.getByTestId('bulk-edit-metric')
-        ).toBeVisible();
-        await openMetricActions(metricEditorPage);
-        await expect(
-          getMetricActionsMenu(metricEditorPage).getByRole('menuitemradio', {
-            name: 'Export',
-            exact: true,
-          })
-        ).toBeVisible();
-        await expect(
-          getMetricActionsMenu(metricEditorPage).getByRole('menuitemradio', {
-            name: 'Import',
-            exact: true,
-          })
-        ).toBeVisible();
-        await metricEditorPage.keyboard.press('Escape');
-
-        await verifyPageAccess(metricEditorPage, '/bulk/import/metric/*', true);
-        await verifyPageAccess(metricEditorPage, '/bulk/edit/metric/*', true);
-      } finally {
-        await metricEditorPage.close();
+          // eslint-disable-next-line om-playwright/no-positional-locator -- metric grid rows are keyed by the metric uuid
+          page.locator('.rdg-row').first().locator('[aria-colindex="3"]')
+        ).toContainText(originalDisplayName);
       }
-    });
+    );
 
-    test('Restricted roles cannot access metric import or bulk edit', async ({
-      browser,
-      dataConsumerPage,
-      dataStewardPage,
-      viewOnlyPage,
-    }) => {
-      test.slow();
-      const customViewOnlyPage = await browser.newPage();
-      await viewOnlyUser.signIn(customViewOnlyPage);
-
-      try {
-        for (const restrictedPage of [
-          dataConsumerPage,
-          dataStewardPage,
-          viewOnlyPage,
-          customViewOnlyPage,
-        ]) {
-          await redirectToHomePage(restrictedPage);
-          await waitForMetricsPage(restrictedPage);
-          await expect(
-            restrictedPage.getByTestId('create-metric')
-          ).not.toBeVisible();
-          await expect(
-            restrictedPage.getByTestId('bulk-edit-metric')
-          ).not.toBeVisible();
-          await expect(
-            restrictedPage.getByTestId('metric-actions')
-          ).not.toBeVisible();
-          await verifyPageAccess(
-            restrictedPage,
-            '/bulk/import/metric/*',
-            false
-          );
-          await verifyPageAccess(restrictedPage, '/bulk/edit/metric/*', false);
-        }
-      } finally {
-        await customViewOnlyPage.close();
-      }
-    });
-
-    test('Bulk edit grid shows NO_CHANGE badge on unmodified rows', async ({
-      page,
-    }) => {
-      const targetMetric = fixtures.metrics[3];
-
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await filterMetrics(page, targetMetric.name);
-      await page.getByTestId('bulk-edit-metric').click();
-      await waitForMetricBulkEditGrid(page, targetMetric.name);
-
-      await expect(
-        page
-          .locator('.bulk-edit-operation-badge-no_change')
-          .filter({ visible: true })
-      ).not.toHaveCount(0);
-      await expect(
-        page.getByTestId('bulk-edit-operation-summary')
-      ).toBeVisible();
-      await expect(
-        page.locator('.bulk-edit-operation-summary-count-no_change')
-      ).toContainText('1');
-      await expect(
-        page.locator('.bulk-edit-operation-summary-count-update')
-      ).toContainText('0');
-    });
-
-    test('Bulk edit grid shows UPDATE badge and increments summary after editing a cell', async ({
-      page,
-    }) => {
-      const targetMetric = fixtures.metrics[4];
-      const updatedDisplayName = `${fixtures.prefix} Badge Update Test`;
-
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await filterMetrics(page, targetMetric.name);
-      await page.getByTestId('bulk-edit-metric').click();
-      await waitForMetricBulkEditGrid(page, targetMetric.name);
-
-      await expect(
-        page
-          .locator('.bulk-edit-operation-badge-no_change')
-          .filter({ visible: true })
-      ).not.toHaveCount(0);
-      await expect(
-        page.locator('.bulk-edit-operation-summary-count-update')
-      ).toContainText('0');
-
-      await editFirstDisplayNameCell(page, updatedDisplayName);
-
-      await expect(
-        page
-          .locator('.bulk-edit-operation-badge-update')
-          .filter({ visible: true })
-      ).not.toHaveCount(0);
-      await expect(
-        page.locator('.bulk-edit-operation-summary-count-update')
-      ).toContainText('1');
-      await expect(
-        page.locator('.bulk-edit-operation-summary-count-no_change')
-      ).toContainText('0');
-    });
-
-    test('Adding a new metric row shows CREATE badge once name is filled', async ({
-      page,
-    }) => {
-      const targetMetric = fixtures.metrics[5];
-      const newMetricName = `${fixtures.prefix}_add_row_test`;
-
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await filterMetrics(page, targetMetric.name);
-      await page.getByTestId('bulk-edit-metric').click();
-      await waitForMetricBulkEditGrid(page, targetMetric.name);
-
-      await page.getByTestId('bulk-edit-add-metric').click();
-
-      await expect(page.locator('.rdg-row')).toHaveCount(2);
-
-      const newRow = page.locator('.rdg-row').last();
-      const nameCell = newRow.locator('[aria-colindex="2"]');
-      await nameCell.dblclick();
-
-      const nameEditor = page
-        .locator(`${RDG_ACTIVE_CELL_SELECTOR} input`)
-        .first();
-      await expect(nameEditor).toBeVisible();
-      await nameEditor.fill(newMetricName);
-      await nameEditor.press('Enter');
-
-      await expect(
-        page.locator('.bulk-edit-operation-badge-create')
-      ).toBeVisible();
-      await expect(
-        page.locator('.bulk-edit-operation-summary-count-create')
-      ).toContainText('1');
-    });
-
-    test('New metric row without a name shows error pill and SKIP badge', async ({
-      page,
-    }) => {
-      const targetMetric = fixtures.metrics[6];
-
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await filterMetrics(page, targetMetric.name);
-      await page.getByTestId('bulk-edit-metric').click();
-      await waitForMetricBulkEditGrid(page, targetMetric.name);
-
-      await page.getByTestId('bulk-edit-add-metric').click();
-
-      await expect(page.locator('.bulk-edit-error-pill')).toBeVisible();
-      await expect(
-        page
-          .locator('.bulk-edit-operation-badge-skip')
-          .filter({ visible: true })
-      ).not.toHaveCount(0);
-    });
-
-    test('Removing a newly added metric row restores the grid state', async ({
-      page,
-    }) => {
-      const targetMetric = fixtures.metrics[7];
-
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await filterMetrics(page, targetMetric.name);
-      await page.getByTestId('bulk-edit-metric').click();
-      await waitForMetricBulkEditGrid(page, targetMetric.name);
-
-      const rowsBefore = await page.locator('.rdg-row').count();
-
-      await page.getByTestId('bulk-edit-add-metric').click();
-      await expect(page.locator('.rdg-row')).toHaveCount(rowsBefore + 1);
-
-      await page.getByTestId('bulk-edit-remove-row').click();
-      await expect(page.locator('.rdg-row')).toHaveCount(rowsBefore);
-      await expect(page.locator('.bulk-edit-error-pill')).not.toBeVisible();
-    });
-
-    test('Bulk edit grid search filters rows to match the search term', async ({
-      page,
-    }) => {
-      const firstMetric = fixtures.metrics[0];
-      const lastMetric = fixtures.metrics[METRIC_FIXTURE_COUNT - 2];
-
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await filterMetrics(page, fixtures.prefix);
-      await page.getByTestId('bulk-edit-metric').click();
-      await expect(page).toHaveURL(/\/bulk\/edit\/metric\/\*/);
-      await expect(page.locator('.rdg-header-row')).toBeVisible({
-        timeout: 90_000,
-      });
-      await expect(
-        page.locator('.rdg-row').filter({ visible: true })
-      ).not.toHaveCount(0);
-
-      const searchInput = page.getByTestId('bulk-edit-search').locator('input');
-      await searchInput.fill(firstMetric.name);
-
-      await expect(page.getByText(firstMetric.name)).toBeVisible();
-      await expect(page.getByText(lastMetric.name)).not.toBeVisible();
-    });
-
-    test('Clearing the bulk edit search box restores all rows', async ({
-      page,
-    }) => {
-      const firstMetric = fixtures.metrics[0];
-      const lastMetric = fixtures.metrics[METRIC_FIXTURE_COUNT - 2];
-
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await filterMetrics(page, fixtures.prefix);
-      await page.getByTestId('bulk-edit-metric').click();
-      await expect(page).toHaveURL(/\/bulk\/edit\/metric\/\*/);
-      await expect(page.locator('.rdg-header-row')).toBeVisible({
-        timeout: 90_000,
-      });
-      await expect(
-        page.locator('.rdg-row').filter({ visible: true })
-      ).not.toHaveCount(0);
-
-      const searchInput = page.getByTestId('bulk-edit-search').locator('input');
-      await searchInput.fill(firstMetric.name);
-      await expect(page.getByText(lastMetric.name)).not.toBeVisible();
-
-      await searchInput.fill('');
-      await expect(page.getByText(lastMetric.name)).toBeVisible();
-    });
-
-    test('Admin can cancel a metric import mid-flight and cancel API is called', async ({
-      page,
-    }) => {
-      test.slow();
-
-      const cancelMetricName = `${fixtures.prefix}_cancel_flight`;
-      const csvPath = createMetricCsvFile(cancelMetricName);
-
-      // The Cancel Import button is enabled only after the server sends a WebSocket
-      // STARTED event.  We must intercept the socket BEFORE the first navigation so
-      // the connection is routed through Playwright.  We use a flag to let the
-      // dry-run (dryRun=true) COMPLETED event pass — it renders the preview grid —
-      // while blocking the actual import COMPLETED to keep the button clickable.
-      let blockImportCompletion = false;
-
-      await page.routeWebSocket(/\/api\/v1\/push\/feed/, (ws) => {
-        const server = ws.connectToServer();
-
-        server.onMessage((msg) => {
-          if (
-            blockImportCompletion &&
-            typeof msg === 'string' &&
-            msg.includes('csvImportChannel') &&
-            (msg.includes('COMPLETED') || msg.includes('FAILED'))
-          ) {
-            return; // Drop — keeps the Cancel Import button enabled
+    test(
+      'Admin bulk edit hydrates filtered metrics across cursor pages',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const { getPageRequestCount, pagedMetricName } =
+          await routePagedMetricBulkHydration(page);
+        let exportRequestCount = 0;
+        page.on('request', (request) => {
+          if (request.url().includes('/exportAsync')) {
+            exportRequestCount += 1;
           }
-          ws.send(msg);
         });
 
-        ws.onMessage((msg) => server.send(msg));
-      });
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, 'paged_only_metric');
+        await page.getByTestId('bulk-edit-metric').click();
+        await waitForMetricBulkEditGrid(page, pagedMetricName);
 
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      await openMetricActions(page);
-      await clickMetricAction(page, 'Import');
-      await expect(page).toHaveURL(/\/bulk\/import\/metric\/\*/);
+        await expect.poll(getPageRequestCount).toBe(2);
+        await expect.poll(() => exportRequestCount).toBe(0);
+        await expect(
+          page.getByText(`${fixtures.prefix}_paged_skip`)
+        ).not.toBeVisible();
+      }
+    );
 
-      // Dry-run preview — let COMPLETED through (blockImportCompletion is false)
-      await uploadMetricCsvAndWaitForPreview(page, csvPath);
-      await expect(
-        page.getByRole('button', { name: /Start Import/i })
-      ).toBeVisible();
+    test(
+      'Admin bulk edit renders complex fields from listing hydration',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const targetMetric = fixtures.metrics[0];
 
-      // From this point block the actual import COMPLETED so the cancel button
-      // stays enabled after STARTED fires.
-      blockImportCompletion = true;
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, targetMetric.name);
+        await page.getByTestId('bulk-edit-metric').click();
+        await waitForMetricBulkEditGrid(page, targetMetric.name);
 
-      let cancelApiCalled = false;
-      await page.route('**/api/v1/csvAsyncJobs/*/cancel', async (route) => {
-        cancelApiCalled = true;
-        await route.fulfill({
-          contentType: 'application/json',
-          json: { status: 'CANCELLING' },
+        await expect(
+          page.getByText(targetMetric.displayName ?? '')
+        ).toBeVisible();
+        await expectVisibleAfterHorizontalScroll(
+          page,
+          page.getByText(/SELECT SUM\(amount\)/)
+        );
+
+        await expectVisibleAfterHorizontalScroll(
+          page,
+          page.getByText(fixtures.tag.fullyQualifiedName)
+        );
+        // Match the chip itself, not its `title`. The title is an implementation
+        // detail of how the tooltip is delivered — a native attribute today, a
+        // <Tooltip> wrapper under #32211, which renders the text into a popover and
+        // leaves no `title` in the DOM at all. The assertion here is "the grid shows
+        // this glossary term", so key it on the chip and the term name, which hold
+        // either way. The chip renders the term as a ` / ` hierarchy, so match on the
+        // leaf name rather than the dotted FQN.
+        await expectVisibleAfterHorizontalScroll(
+          page,
+          page
+            .locator('.csv-chip-glossary')
+            .filter({ hasText: fixtures.nestedGlossaryTerm.name })
+        );
+        await expectVisibleAfterHorizontalScroll(page, page.getByText('Tier2'));
+        await expectVisibleAfterHorizontalScroll(
+          page,
+          page.getByText(fixtures.owner.name)
+        );
+        await expectVisibleAfterHorizontalScroll(
+          page,
+          page.getByText(fixtures.reviewer.name)
+        );
+        await expectVisibleAfterHorizontalScroll(
+          page,
+          page.getByText(fixtures.domain.fullyQualifiedName)
+        );
+        await expectVisibleAfterHorizontalScroll(
+          page,
+          page.getByText(fixtures.dataProduct.fullyQualifiedName)
+        );
+        await expectVisibleAfterHorizontalScroll(
+          page,
+          page.getByText(`${fixtures.prefix} custom property 0`)
+        );
+      }
+    );
+
+    test(
+      'Admin bulk edits only selected metric rows',
+      BROWSER_TEST,
+      async ({ page }) => {
+        let exportRequestCount = 0;
+        page.on('request', (request) => {
+          if (request.url().includes('/exportAsync')) {
+            exportRequestCount += 1;
+          }
         });
-      });
 
-      await page.getByRole('button', { name: /Start Import/i }).click();
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        const { metric: selectedMetric, row } =
+          await getFirstVisibleFixtureMetricRow(page);
 
-      // Wait for STARTED WebSocket event → button becomes enabled
-      const cancelBtn = page.getByRole('button', { name: /Cancel Import/i });
-      await expect(cancelBtn).toBeEnabled({ timeout: ACTION_TIMEOUT });
-      await cancelBtn.click();
+        // eslint-disable-next-line playwright/no-force-option -- styled checkbox control intercepts the native input.
+        await row.getByRole('checkbox').check({ force: true });
+        await expect(
+          page.getByText('1 selected', { exact: true })
+        ).toBeVisible();
 
-      await expect.poll(() => cancelApiCalled, { timeout: 15_000 }).toBe(true);
-    });
+        await page.getByTestId('bulk-edit-metric').click();
+        await waitForMetricBulkEditGrid(page, selectedMetric.name);
 
-    test('MetricListPage header checkbox selects all visible metrics', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
+        await expect.poll(() => exportRequestCount).toBe(0);
+        await expect(page.locator('.bulk-edit-name-value')).toHaveText([
+          selectedMetric.name,
+        ]);
+      }
+    );
 
-      const searchResponse = waitForMetricsListingResponse(page);
-      await filterMetrics(page, fixtures.prefix);
-      await searchResponse;
+    test(
+      'Cancel from metric bulk edit returns to the metrics listing',
+      BROWSER_TEST,
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await getFirstVisibleFixtureMetricRow(page);
+        await page.getByTestId('bulk-edit-metric').click();
+        await waitForMetricBulkEditGrid(page);
 
-      await expect(
-        page.getByTestId('metric-name').filter({ visible: true })
-      ).not.toHaveCount(0);
+        await page.getByRole('button', { name: 'Cancel' }).click();
+        await expect(page).toHaveURL(/\/metrics/);
+      }
+    );
 
-      await page.locator('thead label[slot="selection"]').click();
+    test(
+      'Custom metric editor role can import export and bulk edit metrics',
+      BROWSER_TEST,
+      async ({ browser }) => {
+        const metricEditorPage = await browser.newPage();
+        await metricEditorUser.signIn(metricEditorPage);
 
-      await expect(page.getByTestId('clear-metric-selection')).toBeVisible();
-      await expect(page.getByText(/^[1-9]\d* selected$/)).toBeVisible();
-    });
+        try {
+          await redirectToHomePage(metricEditorPage);
+          await waitForMetricsPage(metricEditorPage);
+          await expect(
+            metricEditorPage.getByTestId('create-metric')
+          ).toBeVisible();
+          await expect(
+            metricEditorPage.getByTestId('bulk-edit-metric')
+          ).toBeVisible();
+          await openMetricActions(metricEditorPage);
+          await expect(
+            getMetricActionsMenu(metricEditorPage).getByRole('menuitemradio', {
+              name: 'Export',
+              exact: true,
+            })
+          ).toBeVisible();
+          await expect(
+            getMetricActionsMenu(metricEditorPage).getByRole('menuitemradio', {
+              name: 'Import',
+              exact: true,
+            })
+          ).toBeVisible();
+          await metricEditorPage.keyboard.press('Escape');
 
-    test('MetricListPage unchecking header checkbox clears the selection bar', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
+          await verifyPageAccess(
+            metricEditorPage,
+            '/bulk/import/metric/*',
+            true
+          );
+          await verifyPageAccess(metricEditorPage, '/bulk/edit/metric/*', true);
+        } finally {
+          await metricEditorPage.close();
+        }
+      }
+    );
 
-      const searchResponse = waitForMetricsListingResponse(page);
-      await filterMetrics(page, fixtures.prefix);
-      await searchResponse;
+    test(
+      'Restricted roles cannot access metric import or bulk edit',
+      BROWSER_TEST,
+      async ({ browser, dataConsumerPage, dataStewardPage, viewOnlyPage }) => {
+        test.slow();
+        const customViewOnlyPage = await browser.newPage();
+        await viewOnlyUser.signIn(customViewOnlyPage);
 
-      await expect(
-        page.getByTestId('metric-name').filter({ visible: true })
-      ).not.toHaveCount(0);
+        try {
+          for (const restrictedPage of [
+            dataConsumerPage,
+            dataStewardPage,
+            viewOnlyPage,
+            customViewOnlyPage,
+          ]) {
+            await redirectToHomePage(restrictedPage);
+            await waitForMetricsPage(restrictedPage);
+            await expect(
+              restrictedPage.getByTestId('create-metric')
+            ).not.toBeVisible();
+            await expect(
+              restrictedPage.getByTestId('bulk-edit-metric')
+            ).not.toBeVisible();
+            await expect(
+              restrictedPage.getByTestId('metric-actions')
+            ).not.toBeVisible();
+            await verifyPageAccess(
+              restrictedPage,
+              '/bulk/import/metric/*',
+              false
+            );
+            await verifyPageAccess(
+              restrictedPage,
+              '/bulk/edit/metric/*',
+              false
+            );
+          }
+        } finally {
+          await customViewOnlyPage.close();
+        }
+      }
+    );
 
-      await page.locator('thead label[slot="selection"]').click();
-      const clearSelection = page.getByTestId('clear-metric-selection');
-      await expect(clearSelection).toBeVisible();
+    test(
+      'Bulk edit grid shows NO_CHANGE badge on unmodified rows',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const targetMetric = fixtures.metrics[3];
 
-      await page.locator('thead label[slot="selection"]').click();
-      await expect(clearSelection).not.toBeVisible();
-    });
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, targetMetric.name);
+        await page.getByTestId('bulk-edit-metric').click();
+        await waitForMetricBulkEditGrid(page, targetMetric.name);
 
-    test('MetricListPage clicking anywhere in a row navigates to metric details', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      const searchResponse = waitForMetricsListingResponse(page);
-      await filterMetrics(page, fixtures.prefix);
-      await searchResponse;
+        await expect(
+          page
+            .locator('.bulk-edit-operation-badge-no_change')
+            .filter({ visible: true })
+        ).not.toHaveCount(0);
+        await expect(
+          page.getByTestId('bulk-edit-operation-summary')
+        ).toBeVisible();
+        await expect(
+          page.locator('.bulk-edit-operation-summary-count-no_change')
+        ).toContainText('1');
+        await expect(
+          page.locator('.bulk-edit-operation-summary-count-update')
+        ).toContainText('0');
+      }
+    );
 
-      const row = page
-        .locator('tr')
-        .filter({ hasText: fixtures.prefix })
-        .first();
-      await expect(row).toBeVisible();
+    test(
+      'Bulk edit grid shows UPDATE badge and increments summary after editing a cell',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const targetMetric = fixtures.metrics[4];
+        const updatedDisplayName = `${fixtures.prefix} Badge Update Test`;
 
-      // Status and Health are both role="status" pills; click the Status one.
-      await row.getByTestId('metric-status-pill').click();
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, targetMetric.name);
+        await page.getByTestId('bulk-edit-metric').click();
+        await waitForMetricBulkEditGrid(page, targetMetric.name);
 
-      await expect(page).toHaveURL(/\/metric\//);
-    });
+        await expect(
+          page
+            .locator('.bulk-edit-operation-badge-no_change')
+            .filter({ visible: true })
+        ).not.toHaveCount(0);
+        await expect(
+          page.locator('.bulk-edit-operation-summary-count-update')
+        ).toContainText('0');
 
-    test('MetricListPage clicking the row checkbox selects without navigating', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await waitForMetricsPage(page);
-      const searchResponse = waitForMetricsListingResponse(page);
-      await filterMetrics(page, fixtures.prefix);
-      await searchResponse;
+        await editFirstDisplayNameCell(page, updatedDisplayName);
 
-      const row = page
-        .locator('tr')
-        .filter({ hasText: fixtures.prefix })
-        .first();
-      await expect(row).toBeVisible();
+        await expect(
+          page
+            .locator('.bulk-edit-operation-badge-update')
+            .filter({ visible: true })
+        ).not.toHaveCount(0);
+        await expect(
+          page.locator('.bulk-edit-operation-summary-count-update')
+        ).toContainText('1');
+        await expect(
+          page.locator('.bulk-edit-operation-summary-count-no_change')
+        ).toContainText('0');
+      }
+    );
 
-      await row.locator('label[slot="selection"]').click();
+    test(
+      'Adding a new metric row shows CREATE badge once name is filled',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const targetMetric = fixtures.metrics[5];
+        const newMetricName = `${fixtures.prefix}_add_row_test`;
 
-      await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
-      await expect(page).toHaveURL(/\/metrics/);
-    });
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, targetMetric.name);
+        await page.getByTestId('bulk-edit-metric').click();
+        await waitForMetricBulkEditGrid(page, targetMetric.name);
+
+        await page.getByTestId('bulk-edit-add-metric').click();
+
+        await expect(page.locator('.rdg-row')).toHaveCount(2);
+
+        const newRow = page.locator('.rdg-row').last();
+        const nameCell = newRow.locator('[aria-colindex="2"]');
+        await nameCell.dblclick();
+
+        const nameEditor = page
+          .locator(`${RDG_ACTIVE_CELL_SELECTOR} input`)
+          .first();
+        await expect(nameEditor).toBeVisible();
+        await nameEditor.fill(newMetricName);
+        await nameEditor.press('Enter');
+
+        await expect(
+          page.locator('.bulk-edit-operation-badge-create')
+        ).toBeVisible();
+        await expect(
+          page.locator('.bulk-edit-operation-summary-count-create')
+        ).toContainText('1');
+      }
+    );
+
+    test(
+      'New metric row without a name shows error pill and SKIP badge',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const targetMetric = fixtures.metrics[6];
+
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, targetMetric.name);
+        await page.getByTestId('bulk-edit-metric').click();
+        await waitForMetricBulkEditGrid(page, targetMetric.name);
+
+        await page.getByTestId('bulk-edit-add-metric').click();
+
+        await expect(page.locator('.bulk-edit-error-pill')).toBeVisible();
+        await expect(
+          page
+            .locator('.bulk-edit-operation-badge-skip')
+            .filter({ visible: true })
+        ).not.toHaveCount(0);
+      }
+    );
+
+    test(
+      'Removing a newly added metric row restores the grid state',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const targetMetric = fixtures.metrics[7];
+
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, targetMetric.name);
+        await page.getByTestId('bulk-edit-metric').click();
+        await waitForMetricBulkEditGrid(page, targetMetric.name);
+
+        const rowsBefore = await page.locator('.rdg-row').count();
+
+        await page.getByTestId('bulk-edit-add-metric').click();
+        await expect(page.locator('.rdg-row')).toHaveCount(rowsBefore + 1);
+
+        await page.getByTestId('bulk-edit-remove-row').click();
+        await expect(page.locator('.rdg-row')).toHaveCount(rowsBefore);
+        await expect(page.locator('.bulk-edit-error-pill')).not.toBeVisible();
+      }
+    );
+
+    test(
+      'Bulk edit grid search filters rows to match the search term',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const firstMetric = fixtures.metrics[0];
+        const lastMetric = fixtures.metrics[METRIC_FIXTURE_COUNT - 2];
+
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, fixtures.prefix);
+        await page.getByTestId('bulk-edit-metric').click();
+        await expect(page).toHaveURL(/\/bulk\/edit\/metric\/\*/);
+        await expect(page.locator('.rdg-header-row')).toBeVisible({
+          timeout: 90_000,
+        });
+        await expect(
+          page.locator('.rdg-row').filter({ visible: true })
+        ).not.toHaveCount(0);
+
+        const searchInput = page
+          .getByTestId('bulk-edit-search')
+          .locator('input');
+        await searchInput.fill(firstMetric.name);
+
+        await expect(page.getByText(firstMetric.name)).toBeVisible();
+        await expect(page.getByText(lastMetric.name)).not.toBeVisible();
+      }
+    );
+
+    test(
+      'Clearing the bulk edit search box restores all rows',
+      BROWSER_TEST,
+      async ({ page }) => {
+        const firstMetric = fixtures.metrics[0];
+        const lastMetric = fixtures.metrics[METRIC_FIXTURE_COUNT - 2];
+
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, fixtures.prefix);
+        await page.getByTestId('bulk-edit-metric').click();
+        await expect(page).toHaveURL(/\/bulk\/edit\/metric\/\*/);
+        await expect(page.locator('.rdg-header-row')).toBeVisible({
+          timeout: 90_000,
+        });
+        await expect(
+          page.locator('.rdg-row').filter({ visible: true })
+        ).not.toHaveCount(0);
+
+        const searchInput = page
+          .getByTestId('bulk-edit-search')
+          .locator('input');
+        await searchInput.fill(firstMetric.name);
+        await expect(page.getByText(lastMetric.name)).not.toBeVisible();
+
+        await searchInput.fill('');
+        await expect(page.getByText(lastMetric.name)).toBeVisible();
+      }
+    );
+
+    test(
+      'Admin can cancel a metric import mid-flight and cancel API is called',
+      BROWSER_TEST,
+      async ({ page }) => {
+        test.slow();
+
+        const cancelMetricName = `${fixtures.prefix}_cancel_flight`;
+        const csvPath = createMetricCsvFile(cancelMetricName);
+
+        // The Cancel Import button is enabled only after the server sends a WebSocket
+        // STARTED event.  We must intercept the socket BEFORE the first navigation so
+        // the connection is routed through Playwright.  We use a flag to let the
+        // dry-run (dryRun=true) COMPLETED event pass — it renders the preview grid —
+        // while blocking the actual import COMPLETED to keep the button clickable.
+        let blockImportCompletion = false;
+
+        await page.routeWebSocket(/\/api\/v1\/push\/feed/, (ws) => {
+          const server = ws.connectToServer();
+
+          server.onMessage((msg) => {
+            if (
+              blockImportCompletion &&
+              typeof msg === 'string' &&
+              msg.includes('csvImportChannel') &&
+              (msg.includes('COMPLETED') || msg.includes('FAILED'))
+            ) {
+              return; // Drop — keeps the Cancel Import button enabled
+            }
+            ws.send(msg);
+          });
+
+          ws.onMessage((msg) => server.send(msg));
+        });
+
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await openMetricActions(page);
+        await clickMetricAction(page, 'Import');
+        await expect(page).toHaveURL(/\/bulk\/import\/metric\/\*/);
+
+        // Dry-run preview — let COMPLETED through (blockImportCompletion is false)
+        await uploadMetricCsvAndWaitForPreview(page, csvPath);
+        await expect(
+          page.getByRole('button', { name: /Start Import/i })
+        ).toBeVisible();
+
+        // From this point block the actual import COMPLETED so the cancel button
+        // stays enabled after STARTED fires.
+        blockImportCompletion = true;
+
+        let cancelApiCalled = false;
+        await page.route('**/api/v1/csvAsyncJobs/*/cancel', async (route) => {
+          cancelApiCalled = true;
+          await route.fulfill({
+            contentType: 'application/json',
+            json: { status: 'CANCELLING' },
+          });
+        });
+
+        await page.getByRole('button', { name: /Start Import/i }).click();
+
+        // Wait for STARTED WebSocket event → button becomes enabled
+        const cancelBtn = page.getByRole('button', { name: /Cancel Import/i });
+        await expect(cancelBtn).toBeEnabled({ timeout: ACTION_TIMEOUT });
+        await cancelBtn.click();
+
+        await expect
+          .poll(() => cancelApiCalled, { timeout: 15_000 })
+          .toBe(true);
+      }
+    );
+
+    test(
+      'MetricListPage header checkbox selects all visible metrics',
+      BROWSER_TEST,
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+
+        const searchResponse = waitForMetricsListingResponse(page);
+        await filterMetrics(page, fixtures.prefix);
+        await searchResponse;
+
+        await expect(
+          page.getByTestId('metric-name').filter({ visible: true })
+        ).not.toHaveCount(0);
+
+        await page.locator('thead label[slot="selection"]').click();
+
+        await expect(page.getByTestId('clear-metric-selection')).toBeVisible();
+        await expect(page.getByText(/^[1-9]\d* selected$/)).toBeVisible();
+      }
+    );
+
+    test(
+      'MetricListPage unchecking header checkbox clears the selection bar',
+      BROWSER_TEST,
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+
+        const searchResponse = waitForMetricsListingResponse(page);
+        await filterMetrics(page, fixtures.prefix);
+        await searchResponse;
+
+        await expect(
+          page.getByTestId('metric-name').filter({ visible: true })
+        ).not.toHaveCount(0);
+
+        await page.locator('thead label[slot="selection"]').click();
+        const clearSelection = page.getByTestId('clear-metric-selection');
+        await expect(clearSelection).toBeVisible();
+
+        await page.locator('thead label[slot="selection"]').click();
+        await expect(clearSelection).not.toBeVisible();
+      }
+    );
+
+    test(
+      'MetricListPage clicking anywhere in a row navigates to metric details',
+      BROWSER_TEST,
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        const searchResponse = waitForMetricsListingResponse(page);
+        await filterMetrics(page, fixtures.prefix);
+        await searchResponse;
+
+        const row = page
+          .locator('tr')
+          .filter({ hasText: fixtures.prefix })
+          .first();
+        await expect(row).toBeVisible();
+
+        // Status and Health are both role="status" pills; click the Status one.
+        await row.getByTestId('metric-status-pill').click();
+
+        await expect(page).toHaveURL(/\/metric\//);
+      }
+    );
+
+    test(
+      'MetricListPage clicking the row checkbox selects without navigating',
+      BROWSER_TEST,
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        const searchResponse = waitForMetricsListingResponse(page);
+        await filterMetrics(page, fixtures.prefix);
+        await searchResponse;
+
+        const row = page
+          .locator('tr')
+          .filter({ hasText: fixtures.prefix })
+          .first();
+        await expect(row).toBeVisible();
+
+        await row.locator('label[slot="selection"]').click();
+
+        await expect(
+          page.getByText('1 selected', { exact: true })
+        ).toBeVisible();
+        await expect(page).toHaveURL(/\/metrics/);
+      }
+    );
   }
 );
