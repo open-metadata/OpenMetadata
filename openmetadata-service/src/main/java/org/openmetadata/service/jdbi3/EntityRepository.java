@@ -5624,6 +5624,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         });
   }
 
+  final PatchResponse<T> patch(T original, JsonPatch patch, ChangeActor actor) {
+    return patchTarget(
+        () -> original,
+        () -> lockedPatchTarget(original.getId()),
+        new PatchRequest(null, actor, patch, null, null, false, null));
+  }
+
   /**
    * What approval gating would decide for a PATCH by {@code user}, computed on the same prepared
    * entity a real PATCH admits, without storing anything.
