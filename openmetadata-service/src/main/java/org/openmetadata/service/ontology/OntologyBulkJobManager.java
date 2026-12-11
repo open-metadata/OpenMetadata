@@ -31,6 +31,7 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.utils.EntityInterfaceUtil;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -44,11 +45,7 @@ public final class OntologyBulkJobManager implements OntologyBulkExecutionServic
   private static final String CANCELLED_MESSAGE = "Ontology bulk operation cancelled.";
   // Each queued job holds its upload until a worker runs it, so the queue is bounded like CSV
   // jobs, with its own budget (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall).
-  static final int MAX_ACTIVE_JOBS_PER_USER = 5;
-  static final int MAX_QUEUED_JOBS = 100;
-  private static final JobDAO.CsvJobLimits JOB_LIMITS =
-      new JobDAO.CsvJobLimits(
-          List.of(BackgroundJobTypes.ONTOLOGY_BULK), MAX_ACTIVE_JOBS_PER_USER, MAX_QUEUED_JOBS);
+  private static final List<String> LIMITED_JOB_TYPES = List.of(BackgroundJobTypes.ONTOLOGY_BULK);
   private final JobDAO jobDao;
   private final Clock clock;
 
@@ -152,7 +149,7 @@ public final class OntologyBulkJobManager implements OntologyBulkExecutionServic
                 FullyQualifiedName.buildHash(EntityInterfaceUtil.quoteName(user)),
                 totalRows,
                 QUEUED_MESSAGE),
-            JOB_LIMITS);
+            CsvAsyncJobManager.jobLimits(LIMITED_JOB_TYPES));
     if (enqueued.refusal() != null) {
       throw new WebApplicationException(
           refusalMessage(enqueued.refusal()), Response.Status.TOO_MANY_REQUESTS);
@@ -164,7 +161,7 @@ public final class OntologyBulkJobManager implements OntologyBulkExecutionServic
     return refusal == JobDAO.CsvJobRefusal.USER_LIMIT
         ? String.format(
             "You already have %d ontology bulk jobs queued or running. Wait for one to finish before starting another.",
-            MAX_ACTIVE_JOBS_PER_USER)
+            CsvAsyncJobManager.maxActiveJobsPerUser())
         : "Too many ontology bulk jobs are queued on the server. Try again in a few minutes.";
   }
 

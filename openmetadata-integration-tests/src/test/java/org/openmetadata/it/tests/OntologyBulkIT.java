@@ -63,6 +63,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.RateLimitException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.JobDAO;
 
@@ -245,9 +246,10 @@ public class OntologyBulkIT {
   void refusesBackgroundJobsPastTheUserLimit(final TestNamespace namespace) {
     final JobOwner jobOwner = jobOwner(namespace, "cap");
     final Glossary glossary = ownedGlossary(namespace, "CappedOntology", jobOwner);
+    final int limit = CsvAsyncJobManager.maxActiveJobsPerUser();
     final List<Long> inFlight = new ArrayList<>();
     try {
-      for (int i = 0; i < 5; i++) {
+      for (int i = 0; i < limit; i++) {
         inFlight.add(
             BackgroundJobRows.insertRunning(
                 BackgroundJobTypes.ONTOLOGY_BULK,
@@ -266,7 +268,7 @@ public class OntologyBulkIT {
                       .submit(request(glossary, namespace, largeCsv(namespace), true)));
 
       assertEquals(429, refused.getStatusCode());
-      assertTrue(refused.getMessage().contains("already have 5 ontology bulk jobs"));
+      assertTrue(refused.getMessage().contains("already have " + limit + " ontology bulk jobs"));
     } finally {
       inFlight.forEach(BackgroundJobRows::delete);
     }

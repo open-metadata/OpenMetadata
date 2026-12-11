@@ -37,6 +37,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jobs.BackgroundJobLog;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
+import org.openmetadata.service.config.BackgroundJobLimitsConfiguration;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -62,16 +63,13 @@ public final class CsvAsyncJobManager {
   // Each queued import holds its upload in the jobs table until a worker runs it, so the queue is
   // bounded per user and overall
   // (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall).
-  public static final int MAX_ACTIVE_JOBS_PER_USER = 5;
-  public static final int MAX_QUEUED_JOBS = 100;
-  private static final JobDAO.CsvJobLimits JOB_LIMITS =
-      new JobDAO.CsvJobLimits(
-          List.of(
-              BackgroundJobTypes.CSV_IMPORT,
-              BackgroundJobTypes.CSV_EXPORT,
-              BackgroundJobTypes.AUDIT_EXPORT),
-          MAX_ACTIVE_JOBS_PER_USER,
-          MAX_QUEUED_JOBS);
+  private static final List<String> LIMITED_JOB_TYPES =
+      List.of(
+          BackgroundJobTypes.CSV_IMPORT,
+          BackgroundJobTypes.CSV_EXPORT,
+          BackgroundJobTypes.AUDIT_EXPORT);
+  private static volatile BackgroundJobLimitsConfiguration jobLimits =
+      new BackgroundJobLimitsConfiguration();
   private static final int IMPORT_RESULT_COMPRESS_THRESHOLD_CHARS = 64 * 1024;
   private static final int DEFAULT_LOG_LIMIT = 100;
 
@@ -94,6 +92,21 @@ public final class CsvAsyncJobManager {
 
   public static void initialize(JobDAO dao) {
     INSTANCE.dao = dao;
+  }
+
+  public static void configureLimits(BackgroundJobLimitsConfiguration limits) {
+    jobLimits = limits;
+  }
+
+  /** The configured limits applied to the given job types, which share one budget. */
+  public static JobDAO.CsvJobLimits jobLimits(List<String> jobTypes) {
+    BackgroundJobLimitsConfiguration limits = jobLimits;
+    return new JobDAO.CsvJobLimits(
+        jobTypes, limits.getMaxActiveJobsPerUser(), limits.getMaxQueuedJobs());
+  }
+
+  public static int maxActiveJobsPerUser() {
+    return jobLimits.getMaxActiveJobsPerUser();
   }
 
   public CsvAsyncJob createJob(
@@ -226,7 +239,7 @@ public final class CsvAsyncJobManager {
                 FullyQualifiedName.buildHash(EntityInterfaceUtil.quoteName(createdBy)),
                 0,
                 message),
-            JOB_LIMITS);
+            jobLimits(LIMITED_JOB_TYPES));
     if (enqueued.refusal() != null) {
       throw new WebApplicationException(
           refusalMessage(enqueued.refusal()), Response.Status.TOO_MANY_REQUESTS);
@@ -239,7 +252,7 @@ public final class CsvAsyncJobManager {
     return refusal == JobDAO.CsvJobRefusal.USER_LIMIT
         ? String.format(
             "You already have %d CSV jobs queued or running. Wait for one to finish before starting another.",
-            MAX_ACTIVE_JOBS_PER_USER)
+            maxActiveJobsPerUser())
         : "Too many CSV jobs are queued on the server. Try again in a few minutes.";
   }
 

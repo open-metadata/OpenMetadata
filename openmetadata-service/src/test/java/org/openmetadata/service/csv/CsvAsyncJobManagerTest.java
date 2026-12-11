@@ -80,7 +80,7 @@ class CsvAsyncJobManagerTest {
 
     assertTrue(
         refusal == JobDAO.CsvJobRefusal.USER_LIMIT
-            ? message.contains(String.valueOf(CsvAsyncJobManager.MAX_ACTIVE_JOBS_PER_USER))
+            ? message.contains(String.valueOf(CsvAsyncJobManager.maxActiveJobsPerUser()))
             : message.contains("queued on the server"),
         message);
   }

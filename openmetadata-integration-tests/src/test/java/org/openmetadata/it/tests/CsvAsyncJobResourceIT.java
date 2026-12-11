@@ -588,7 +588,7 @@ public class CsvAsyncJobResourceIT {
     String path = "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/exportAsync";
     List<Long> inFlight = new ArrayList<>();
     try {
-      for (int i = 1; i < CsvAsyncJobManager.MAX_ACTIVE_JOBS_PER_USER; i++) {
+      for (int i = 1; i < CsvAsyncJobManager.maxActiveJobsPerUser(); i++) {
         inFlight.add(
             BackgroundJobRows.insertRunning(
                 BackgroundJobTypes.CSV_EXPORT, "{}", userName, System.currentTimeMillis()));
