@@ -38,6 +38,7 @@ from metadata.profiler.processor.runner import QueryRunner
 from metadata.sampler.sampler_interface import SamplerInterface
 from metadata.utils.constants import TEN_MIN
 from metadata.utils.entity_link import get_decoded_column
+from metadata.utils.fqn import split_raw_name, unquote_name
 from metadata.utils.logger import test_suite_logger
 from metadata.utils.ssl_manager import get_ssl_connection
 from metadata.utils.timeout import cls_timeout
@@ -103,12 +104,14 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
         if resolved.depth:
             if not self.supports_nested_columns or resolved.nested_projection is None:
                 raise ValueError(f"Nested column {path} is not supported for {self.table_entity.serviceType}")
+            runner.test_column_path = tuple(unquote_name(part) for part in split_raw_name(resolved.nested_projection))
             leaf = resolved.column.model_copy(
                 update={"name": type(resolved.column.name)(root=resolved.nested_projection)}
             )
             runner.dataset, runner.test_column_name = self._with_nested_column(runner.dataset, leaf)
         else:
             runner.test_column_name = model_str(resolved.column.name)
+            runner.test_column_path = (runner.test_column_name,)
         return runner
 
     def create_session(self):

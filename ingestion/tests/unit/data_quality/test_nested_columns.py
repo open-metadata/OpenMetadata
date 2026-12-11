@@ -11,6 +11,7 @@
 """Nested DQ paths retain types and compile against physical and sampled datasets."""
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -113,6 +114,58 @@ def test_pandas_resolves_flat_column_with_literal_dot(column_path):
     )
     assert column.name == "address.city"
     assert column.type == DataType.INT
+
+
+def test_pandas_uses_catalog_boundaries_when_flat_label_collides(catalog):
+    catalog.columns.append(Column(name="address.details.select", dataType=DataType.INT))
+    runner = PandasRunner.from_dataframe(
+        pd.DataFrame({"address": [{"details": {"select": "nested"}}], "address.details.select": [42]})
+    )
+    runner.table_entity = catalog
+    link = "<#E::table::svc.db.schema.users::columns::{}>"
+    with pytest.raises(ValueError, match="Nested column tests not supported for pandas"):
+        PandasValidatorMixin.get_column_from_list(link.format("address.details.select"), runner)
+
+    column = PandasValidatorMixin.get_column_from_list(link.format('"address.details.select"'), runner)
+    assert column.name == "address.details.select"
+    assert column.type == DataType.INT
+
+
+@pytest.mark.parametrize(
+    "nested,reference",
+    [(False, "`address.details.select`"), (True, "`address`.`details`.`select`")],
+)
+def test_rule_library_builder_renders_resolved_physical_column(catalog, nested, reference):
+    if not nested:
+        catalog.columns = [Column(name="address.details.select", dataType=DataType.INT)]
+    physical = SATable("users", MetaData(), SAColumn("address", String), SAColumn("address.details.select", Integer))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="customRule",
+        fullyQualifiedName="customRule",
+        validatorClass="ColumnRuleLibrarySqlExpressionValidator",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+        sqlExpression="SELECT {{ column_name }} FROM {{ table_name }}",
+    )
+    test_case = TestCase(
+        name="customRule",
+        fullyQualifiedName="svc.db.schema.users.customRule",
+        entityLink="<#E::table::svc.db.schema.users::columns::address.details.select>",
+        testDefinition=EntityReference(id=definition.id.root, type="testDefinition", fullyQualifiedName="customRule"),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+    )
+    metadata = MagicMock()
+    metadata.get_by_name.return_value = definition
+    session = MagicMock()
+    session.connection.return_value.dialect = DatabricksDialect()
+    session.connection.return_value.get_execution_options.return_value = {}
+    validator = _interface(catalog, physical, metadata, session)._get_validator_builder(test_case, "COLUMN").validator
+    validator.runtime_params = SimpleNamespace(test_definition=definition)
+
+    sql, _ = validator.compile_sql_expression(validator.get_column_name(), validator.get_table_name())
+
+    assert sql == f"SELECT {reference} FROM users"
 
 
 def test_quoted_path_resolves_projected_leaf(catalog):

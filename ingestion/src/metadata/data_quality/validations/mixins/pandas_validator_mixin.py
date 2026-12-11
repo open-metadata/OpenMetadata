@@ -37,8 +37,10 @@ from metadata.data_quality.validations.impact_score import (
     get_volume_factor,
 )
 from metadata.data_quality.validations.mixins.protocols import HasValidatorContext
+from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.metrics.core import add_props
 from metadata.profiler.metrics.registry import Metrics
+from metadata.profiler.orm.converter.base import resolve_om_column
 from metadata.utils.datalake.datalake_utils import GenericDataFrameColumnParser
 from metadata.utils.entity_link import get_decoded_column
 from metadata.utils.fqn import split_raw_name, unquote_name
@@ -89,13 +91,19 @@ class PandasValidatorMixin:
         Returns:
             SQALikeColumn: The corresponding SQALikeColumn object
         """
-        first_df = next(dfs())
         name = get_decoded_column(entity_link)
+        table = dfs.table_entity
+        resolved = resolve_om_column(table, name) if table is not None else None
+        first_df = next(dfs())
         parts = split_raw_name(name)
-        if len(parts) == 1:
-            name = unquote_name(parts[0])
-        elif name not in first_df.columns:
+        if (resolved is not None and resolved.depth) or (
+            len(parts) > 1 and resolved is None and name not in first_df.columns
+        ):
             raise ValueError("Nested column tests not supported for pandas (including row-level and tableDiff tests)")
+        if resolved is not None:
+            name = model_str(resolved.column.name)
+        elif len(parts) == 1:
+            name = unquote_name(parts[0])
         column = first_df[name]
         _type = GenericDataFrameColumnParser.fetch_col_types(first_df, name)
         sqa_like_column = SQALikeColumn(
