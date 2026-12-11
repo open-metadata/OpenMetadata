@@ -1131,9 +1131,19 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   @ParameterizedTest
   @EnumSource(StatusWrite.class)
   void approvingATermClosesItsWorkflowApprovalTask(StatusWrite writer, TestNamespace ns) {
+    Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("stage_" + writer))
+                    .withDescription("Glossary for a status review"));
     GlossaryTerm term =
         createEntity(
-            createRequest(ns.prefix("reviewed_term_" + writer), ns)
+            new CreateGlossaryTerm()
+                .withName("reviewed_term")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term with a pending status review")
                 .withReviewers(List.of(testUser1().getEntityReference())));
     Task review = ChangeRequestITSupport.awaitOpenApprovalTask(term.getFullyQualifiedName());
     assertNotNull(review.getWorkflowInstanceId());
