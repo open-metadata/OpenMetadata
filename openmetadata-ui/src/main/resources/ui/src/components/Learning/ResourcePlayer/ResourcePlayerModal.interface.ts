@@ -44,3 +44,11 @@ export interface ResourcePlayerFrameProps {
   className?: string;
   children: ReactNode;
 }
+
+export interface ResourcePlayerDialogProps {
+  isOpen: boolean;
+  /** Runs on the close button, Escape and a click outside. */
+  onClose: () => void;
+  'data-testid': string;
+  children: ReactNode;
+}

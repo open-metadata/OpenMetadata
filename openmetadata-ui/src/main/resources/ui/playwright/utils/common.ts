@@ -289,6 +289,46 @@ export const suppressWelcomeScreen = async (page: Page, userName: string) => {
   }
 };
 
+const USER_PREFERENCES_STORE_KEY = 'user-preferences-store';
+
+/**
+ * Mark the AI-mode intro video as already seen for this user.
+ *
+ * The AI shell opens that video in a modal on a user's first AI-mode visit
+ * (AiModeIntroVideo.tsx), and the modal makes the rest of the page inert, so
+ * every AI-mode click would time out behind it. The flag lives in the
+ * persisted `user-preferences-store` slice keyed by `currentUser.name`; it is
+ * seeded before the first navigation, the same way as `suppressWelcomeScreen`.
+ */
+export const suppressAiModeIntroVideo = async (
+  page: Page,
+  userName: string
+) => {
+  const name = userName.includes('@') ? userName.split('@')[0] : userName;
+  const seed = ({ key, user }: { key: string; user: string }) => {
+    const stored = JSON.parse(localStorage.getItem(key) ?? 'null') ?? {
+      state: {},
+      version: 0,
+    };
+    const preferences = stored.state?.preferences ?? {};
+    stored.state = {
+      ...stored.state,
+      preferences: {
+        ...preferences,
+        [user]: { ...preferences[user], hasSeenAiModeIntroVideo: true },
+      },
+    };
+    localStorage.setItem(key, JSON.stringify(stored));
+  };
+  const arg = { key: USER_PREFERENCES_STORE_KEY, user: name };
+
+  await page.addInitScript(seed, arg);
+
+  if (/^https?:/.test(page.url())) {
+    await page.evaluate(seed, arg);
+  }
+};
+
 export const redirectToHomePage = async (
   page: Page,
   _waitForLoaders = true

@@ -11,9 +11,12 @@
  *  limitations under the License.
  */
 
-import { Dialog, Modal, ModalOverlay } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
-import { ResourcePlayerFrame } from '../../../Learning/ResourcePlayer/ResourcePlayerModal.component';
+import { PLAYER_DIALOG_BODY_CLASS } from '../../../Learning/ResourcePlayer/ResourcePlayer.constants';
+import {
+  ResourcePlayerDialog,
+  ResourcePlayerFrame,
+} from '../../../Learning/ResourcePlayer/ResourcePlayerModal.component';
 import { ResourcePlayerHeaderContent } from '../../../Learning/ResourcePlayer/ResourcePlayerModal.interface';
 import { VideoPlayer } from '../../../Learning/ResourcePlayer/VideoPlayer.component';
 import { AI_MODE_INTRO_VIDEO_URL } from './AiModeIntroVideo.constants';
@@ -37,25 +40,17 @@ const AiModeIntroVideoModal = ({ onClose }: AiModeIntroVideoModalProps) => {
   };
 
   return (
-    <ModalOverlay
-      isDismissable
+    <ResourcePlayerDialog
       isOpen
-      onOpenChange={(isOpenState) => {
-        if (!isOpenState) {
-          onClose();
-        }
-      }}>
-      <Modal>
-        <Dialog data-testid="ai-mode-intro-video-dialog" width={1143}>
-          <ResourcePlayerFrame
-            className="tw:max-h-[90vh] tw:overflow-auto"
-            header={header}
-            onClose={onClose}>
-            <VideoPlayer title={title} url={AI_MODE_INTRO_VIDEO_URL} />
-          </ResourcePlayerFrame>
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
+      data-testid="ai-mode-intro-video-dialog"
+      onClose={onClose}>
+      <ResourcePlayerFrame
+        className={PLAYER_DIALOG_BODY_CLASS}
+        header={header}
+        onClose={onClose}>
+        <VideoPlayer title={title} url={AI_MODE_INTRO_VIDEO_URL} />
+      </ResourcePlayerFrame>
+    </ResourcePlayerDialog>
   );
 };
 

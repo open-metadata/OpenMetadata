@@ -194,20 +194,21 @@ describe('ResourcePlayerModal', () => {
   });
 
   it('should use resource name as fallback when displayName is not provided', () => {
+    (VideoPlayer as jest.Mock).mockImplementationOnce(
+      jest.requireActual('./VideoPlayer.component').VideoPlayer
+    );
     const resource = createMockResource('Video', {
       displayName: undefined,
+      source: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
     });
     render(
       <ResourcePlayerModal open resource={resource} onClose={mockOnClose} />
     );
 
     expect(screen.getByText('test-resource')).toBeInTheDocument();
-    expect(VideoPlayer).toHaveBeenCalledWith(
-      {
-        title: 'test-resource',
-        url: 'https://example.com/resource',
-      },
-      {}
+    expect(screen.getByTitle('test-resource')).toHaveAttribute(
+      'src',
+      expect.stringContaining('https://www.youtube.com/embed/dQw4w9WgXcQ')
     );
   });
 

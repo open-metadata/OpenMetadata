@@ -15,7 +15,9 @@ import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { ServiceSummary } from '../../../generated/api/services/servicesOverview';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
 import { many, uid } from '../fixtures/entities';
+import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
@@ -301,3 +303,25 @@ describe(
     });
   }
 );
+
+describe('AI app mode › intro video', suiteTimeout(120_000), () => {
+  test('a first AI-mode visit opens the intro video over the shell, and Escape dismisses it for good', async () => {
+    await mountApp('/explore', DefaultAppMode.AI, { isFirstAiModeVisit: true });
+
+    const dialog = page.getByTestId('ai-mode-intro-video-dialog');
+
+    await expect.element(dialog, { timeout: scaled(60_000) }).toBeVisible();
+    await expect
+      .element(dialog.getByText('Classic to AI Mode: Where Everything Moved'))
+      .toBeVisible();
+
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(sidebar()).toBeVisible();
+    expect(
+      usePersistentStorage.getState().getUserPreference(ADMIN_USER.name)
+        .hasSeenAiModeIntroVideo
+    ).toBe(true);
+  });
+});

@@ -45,7 +45,9 @@ import {
 } from '../Learning.interface';
 import { ArticleViewer } from './ArticleViewer.component';
 import { PdfViewer } from './PdfViewer';
+import { PLAYER_DIALOG_BODY_CLASS } from './ResourcePlayer.constants';
 import {
+  ResourcePlayerDialogProps,
   ResourcePlayerFrameProps,
   ResourcePlayerHeaderContent,
   ResourcePlayerModalProps,
@@ -422,28 +424,43 @@ export const ResourcePlayer: FC<ResourcePlayerProps> = ({
   );
 };
 
-export const ResourcePlayerModal: React.FC<ResourcePlayerModalProps> = ({
-  open,
-  resource,
+/** The modal a resource player opens in; also used by the AI-mode intro video. */
+export const ResourcePlayerDialog: FC<ResourcePlayerDialogProps> = ({
+  isOpen,
   onClose,
+  'data-testid': testId,
+  children,
 }) => (
   <ModalOverlay
     isDismissable
-    isOpen={open}
+    isOpen={isOpen}
     onOpenChange={(isOpenState) => {
       if (!isOpenState) {
         onClose();
       }
     }}>
     <Modal>
-      <Dialog data-testid="resource-player-dialog" width={1143}>
-        <ResourcePlayer
-          className="tw:max-h-[90vh] tw:overflow-auto"
-          resource={resource}
-          resourceId={resource.id}
-          onClose={onClose}
-        />
+      <Dialog data-testid={testId} width={1143}>
+        {children}
       </Dialog>
     </Modal>
   </ModalOverlay>
+);
+
+export const ResourcePlayerModal: React.FC<ResourcePlayerModalProps> = ({
+  open,
+  resource,
+  onClose,
+}) => (
+  <ResourcePlayerDialog
+    data-testid="resource-player-dialog"
+    isOpen={open}
+    onClose={onClose}>
+    <ResourcePlayer
+      className={PLAYER_DIALOG_BODY_CLASS}
+      resource={resource}
+      resourceId={resource.id}
+      onClose={onClose}
+    />
+  </ResourcePlayerDialog>
 );

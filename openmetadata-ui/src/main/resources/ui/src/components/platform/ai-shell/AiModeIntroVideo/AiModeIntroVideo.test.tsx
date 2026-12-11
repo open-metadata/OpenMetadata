@@ -94,6 +94,22 @@ describe('AiModeIntroVideo', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('remembers a dismissal by Escape too', async () => {
+    renderForUser();
+
+    fireEvent.keyDown(await screen.findByTestId('ai-mode-intro-video-dialog'), {
+      key: 'Escape',
+    });
+
+    expect(
+      screen.queryByTestId('ai-mode-intro-video-dialog')
+    ).not.toBeInTheDocument();
+    expect(
+      usePersistentStorage.getState().getUserPreference(USER_NAME)
+        .hasSeenAiModeIntroVideo
+    ).toBe(true);
+  });
+
   it('stays closed for a user who already dismissed it', async () => {
     renderForUser(true);
     await flushLazyModal();
