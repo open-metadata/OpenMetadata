@@ -967,6 +967,9 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
       entityFqn,
       timeFilter.startTime,
       timeFilter.endTime,
+      lineageData?.downstreamEdges,
+      lineageData?.upstreamEdges,
+      lineageData?.crossEdges,
     ]
   );
 
