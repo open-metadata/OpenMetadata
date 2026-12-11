@@ -19,24 +19,27 @@ import MemoryExtractionMenuItem from './MemoryExtractionMenuItem';
 const requestExtraction = jest.fn();
 
 // The real menu: react-aria wires the item's name, description and action.
-const openMenu = async (extraction: Partial<MemoryExtraction>) => {
-  render(
-    <Dropdown.Root>
-      <Button>open</Button>
-      <Dropdown.Popover>
-        <Dropdown.Menu>
-          <MemoryExtractionMenuItem
-            isRequesting={false}
-            requestExtraction={requestExtraction}
-            {...extraction}
-          />
-        </Dropdown.Menu>
-      </Dropdown.Popover>
-    </Dropdown.Root>
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'open' }));
+const renderMenu = (extraction: Partial<MemoryExtraction>) => (
+  <Dropdown.Root>
+    <Button>open</Button>
+    <Dropdown.Popover>
+      <Dropdown.Menu>
+        <MemoryExtractionMenuItem
+          isRequesting={false}
+          requestExtraction={requestExtraction}
+          {...extraction}
+        />
+      </Dropdown.Menu>
+    </Dropdown.Popover>
+  </Dropdown.Root>
+);
 
-  return screen.findByRole('menu');
+const openMenu = async (extraction: Partial<MemoryExtraction>) => {
+  const view = render(renderMenu(extraction));
+  fireEvent.click(screen.getByRole('button', { name: 'open' }));
+  await screen.findByRole('menu');
+
+  return view;
 };
 
 describe('MemoryExtractionMenuItem', () => {
@@ -68,6 +71,25 @@ describe('MemoryExtractionMenuItem', () => {
     expect(requestExtraction).not.toHaveBeenCalled();
   });
 
+  // React Aria resolves the description slot once, on mount: a reason that arrives while the menu
+  // is open must still be the item's description.
+  it('describes a reason that arrives while the menu is open', async () => {
+    const { rerender } = await openMenu({
+      action: MemoryExtractionAction.Retry,
+    });
+
+    rerender(
+      renderMenu({
+        action: MemoryExtractionAction.Retry,
+        disabledReasonKey: 'message.memory-extraction-off',
+      })
+    );
+    const item = screen.getByTestId('memory-extraction-menu-btn');
+
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(item).toHaveAccessibleDescription('message.memory-extraction-off');
+  });
+
   it('cannot be pressed again while its request runs', async () => {
     await openMenu({
       action: MemoryExtractionAction.Extract,
@@ -80,7 +102,9 @@ describe('MemoryExtractionMenuItem', () => {
   });
 
   it('offers nothing when the document has no action', async () => {
-    expect(await openMenu({ action: undefined })).toBeInTheDocument();
+    await openMenu({ action: undefined });
+
+    expect(screen.getByRole('menu')).toBeInTheDocument();
     expect(
       screen.queryByTestId('memory-extraction-menu-btn')
     ).not.toBeInTheDocument();
