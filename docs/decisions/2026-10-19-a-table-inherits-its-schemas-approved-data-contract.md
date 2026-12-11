@@ -31,4 +31,4 @@ schema contracts together, is a new decision.
 
 ## Amendment: Guard moves to the replacement tests (2026-12-11)
 
-`DataContractSchemaContract.spec.ts` was migrated in Governance wave 2c and deleted under #39985. The Guard now names the tests that replaced it. The rule is unchanged.
+The inheritance tests in `DataContractSchemaContract.spec.ts` were migrated in Governance wave 2c and deleted under #39985 (the file keeps an unrelated Asset Health test). The Guard now names the tests that replaced them. The rule is unchanged.
