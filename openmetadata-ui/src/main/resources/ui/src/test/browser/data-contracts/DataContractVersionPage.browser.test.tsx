@@ -325,6 +325,17 @@ describe('Data contract version page', () => {
       expect(currentUrl()).toBe(versionUrl('0.2'));
       expect(requests.versions).toBe(1);
 
+      // Close lands on the table's contract tab, whose page reads the table.
+      // Only the URL is under test, so that read stops at a 404, whether it
+      // starts before the test ends or after.
+      worker.use(
+        http.get('/api/v1/tables/name/:fqn', () =>
+          HttpResponse.json(
+            { code: 404, message: 'table not found' },
+            { status: 404 }
+          )
+        )
+      );
       await userEvent.click(timeline.getByRole('button', { name: 'Close' }));
 
       await expect
