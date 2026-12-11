@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.op;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.patch;
+import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.patchDocument;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.property;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.removeOp;
 import static org.openmetadata.it.tests.GlossaryTermPropertyFixtures.term;
@@ -276,6 +278,24 @@ class GlossaryTermPropertiesCsvIT {
     GlossaryTerm created =
         admin.glossaryTerms().getByName(glossary.getName() + ".Needy", "propertyValues");
     assertEquals(List.of("CC-7"), created.getPropertyValues().get("costCenter"));
+  }
+
+  @Test
+  void anExistingTermWhoseRowSetsNoPropertiesReimportsWithoutANewRequiredValue(TestNamespace ns) {
+    Glossary glossary =
+        glossary(ns, "csvlater", property("costCenter", GlossaryTermPropertyDatatype.STRING));
+    term(glossary, null, "Older", null, null);
+    admin
+        .glossaries()
+        .patch(
+            glossary.getId().toString(),
+            patchDocument(op("replace", "/propertyDefinitions/0/required", "true")));
+    String reimport = exportOf(admin, glossary);
+
+    for (boolean dryRun : List.of(true, false)) {
+      String result = importOf(admin, glossary, reimport, dryRun);
+      assertFalse(result.contains("failure"), result);
+    }
   }
 
   @Test

@@ -1363,8 +1363,9 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       final ReferenceLookup lookup,
       final ChangeActor actor) {
     final GlossaryTerm stored = storedTermForImport(row);
+    final boolean moved = stored != null && !Objects.equals(parentFqn(stored), parentFqn(row));
     if (stored != null) {
-      keepStoredPropertiesAndCheckMove(row, stored);
+      keepStoredPropertiesAndCheckMove(row, stored, moved);
     }
     if (!nullOrEmpty(cell)) {
       final Set<UUID> hidden = stored == null ? Set.of() : importerHiddenIds(actor, stored);
@@ -1373,13 +1374,17 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       propertyGuard.applyImportedValues(
           row, stored, new Imported(cell, lookup, hidden, singleValued));
     }
-    propertyGuard.requireValuesForImport(row);
+    // Required values are checked on the writes that set properties: a new term, a move, or a cell.
+    if (stored == null || moved || !nullOrEmpty(cell)) {
+      propertyGuard.requireValuesForImport(row);
+    }
   }
 
-  private void keepStoredPropertiesAndCheckMove(final GlossaryTerm row, final GlossaryTerm stored) {
+  private void keepStoredPropertiesAndCheckMove(
+      final GlossaryTerm row, final GlossaryTerm stored, final boolean moved) {
     row.setPropertyDefinitions(stored.getPropertyDefinitions());
     row.setPropertyValues(copyOfValues(stored.getPropertyValues()));
-    if (!Objects.equals(parentFqn(stored), parentFqn(row))) {
+    if (moved) {
       propertyGuard.checkMove(
           stored, stored.getFullyQualifiedName(), row.getParent(), row.getGlossary());
     }

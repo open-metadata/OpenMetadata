@@ -68,7 +68,7 @@ class GlossaryTermRequiredPropertyApprovalIT {
   }
 
   @Test
-  void aPersonsEditOfTheSameTermStillNeedsTheRequiredValue(TestNamespace ns) {
+  void aPersonsEditOfTheSameTermsPropertiesStillNeedsTheRequiredValue(TestNamespace ns) {
     Glossary glossary = reviewedGlossary(ns);
     GlossaryTerm draft = createDraft(glossary);
     awaitOpenApprovalTask(draft);
@@ -81,7 +81,11 @@ class GlossaryTermRequiredPropertyApprovalIT {
                 .glossaryTerms()
                 .patch(
                     draft.getId().toString(),
-                    patchDocument(op("replace", "/description", "\"A sharper definition\""))));
+                    patchDocument(
+                        op(
+                            "add",
+                            "/propertyDefinitions",
+                            "[{\"name\":\"note\",\"datatype\":\"string\"}]"))));
   }
 
   private static Glossary reviewedGlossary(TestNamespace ns) {

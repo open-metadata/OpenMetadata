@@ -77,7 +77,10 @@ public final class GlossaryTermPropertyGuard {
     }
   }
 
-  /** Rules 1, 2 and 3 for a term being written; the updater runs the full set for an existing one. */
+  /**
+   * Rules 1 to 4 for a new term. For an existing one only the checks that read no other entity run
+   * here; {@link #checkEdit} runs the rest in the updater, against the stored term.
+   */
   public void checkOnPrepare(final GlossaryTerm entity, final boolean update) {
     entity.setEffectiveProperties(null);
     GlossaryTermPropertyRules.validateDefinitions(
@@ -85,14 +88,14 @@ public final class GlossaryTermPropertyGuard {
     GlossaryTermPropertyRules.validateStoredSize(
         entity.getPropertyDefinitions(), entity.getPropertyValues());
     GlossaryTermPropertyRules.removeEmptyValues(entity.getPropertyValues());
-    final Above above = scopes.above(entity.getParent(), entity.getGlossary());
-    GlossaryTermPropertyRules.validateNoAncestorClash(entity, above.ancestors(), above.glossary());
     if (!update) {
-      checkNewTerm(entity, above);
+      checkNewTerm(entity);
     }
   }
 
-  private void checkNewTerm(final GlossaryTerm entity, final Above above) {
+  private void checkNewTerm(final GlossaryTerm entity) {
+    final Above above = scopes.above(entity.getParent(), entity.getGlossary());
+    GlossaryTermPropertyRules.validateNoAncestorClash(entity, above.ancestors(), above.glossary());
     GlossaryTermPropertyRules.validateKeys(
         entity, above.ancestors(), above.glossary(), keysOf(entity));
     final List<DeclaredProperty> declared =
@@ -119,11 +122,21 @@ public final class GlossaryTermPropertyGuard {
    * Rules 1 to 5 and 8 for an edit of {@code original} into {@code updated}. Drops stored entries
    * that name no effective property and stored references whose target was hard deleted, and
    * returns what the reference index must hold afterwards.
+   *
+   * <p>An edit that changes no definition, value or placement reads nothing when the term holds no
+   * values, and skips the required check either way. A term that holds values is still read: a
+   * definition deleted since the caller read the term leaves a value its copy still carries, and
+   * that value is dropped here rather than written back.
    */
   public PropertyWrite checkEdit(final GlossaryTerm original, final GlossaryTerm updated) {
-    if (isExempt(original, updated)) {
-      return PropertyWrite.EXEMPT;
-    }
+    final boolean changesContent = changesPropertyContent(original, updated);
+    final boolean readsNothing =
+        isExempt(original, updated) || !changesContent && nullOrEmpty(updated.getPropertyValues());
+    return readsNothing ? PropertyWrite.EXEMPT : checkWrite(original, updated, changesContent);
+  }
+
+  private PropertyWrite checkWrite(
+      final GlossaryTerm original, final GlossaryTerm updated, final boolean changesContent) {
     final boolean placementChanged = placementChanged(original, updated);
     final Above above =
         placementChanged
@@ -154,7 +167,9 @@ public final class GlossaryTermPropertyGuard {
         GlossaryTermPropertyRules.changedKeys(
             original.getPropertyValues(), updated.getPropertyValues()));
     final Typed typed = syncReferences(original, updated, above);
-    requireValuesUnlessWorkflow(updated, above);
+    if (changesContent) {
+      requireValuesUnlessWorkflow(updated, above);
+    }
     checkBelow(original, updated, change);
     return new PropertyWrite(typed);
   }
@@ -468,9 +483,12 @@ public final class GlossaryTermPropertyGuard {
    * a term and change its content in one write, and that write is checked like any other edit.
    */
   static boolean isExempt(final GlossaryTerm original, final GlossaryTerm updated) {
-    final boolean changesDeletedState =
-        Boolean.TRUE.equals(original.getDeleted()) || Boolean.TRUE.equals(updated.getDeleted());
-    return changesDeletedState && !changesPropertyContent(original, updated);
+    return isDeletedStateChange(original, updated) && !changesPropertyContent(original, updated);
+  }
+
+  private static boolean isDeletedStateChange(
+      final GlossaryTerm original, final GlossaryTerm updated) {
+    return Boolean.TRUE.equals(original.getDeleted()) || Boolean.TRUE.equals(updated.getDeleted());
   }
 
   private static boolean changesPropertyContent(
