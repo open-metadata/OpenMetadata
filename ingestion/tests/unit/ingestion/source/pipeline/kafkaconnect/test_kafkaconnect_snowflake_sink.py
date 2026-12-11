@@ -853,7 +853,7 @@ class TestPackageImportRegistersTheResolvers:
 
 def _new_source() -> KafkaconnectSource:
     """A KafkaconnectSource with __init__ bypassed, matching the idiom already
-    used throughout tests/unit/topology/pipeline/test_kafkaconnect.py, so these
+    used throughout tests/unit/ingestion/source/pipeline/kafkaconnect/test_kafkaconnect_source.py, so these
     unbound-style calls exercise real instance dispatch (subclass overrides of
     _resolver_for included) instead of a None stand-in."""
     return object.__new__(KafkaconnectSource)

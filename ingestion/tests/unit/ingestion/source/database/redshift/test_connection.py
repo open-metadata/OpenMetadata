@@ -11,7 +11,7 @@
 """Unit tests for the Redshift BaseConnection wiring and test-connection checks.
 
 The IAM/basic URL building and credential fetching are covered in
-tests/unit/topology/database/test_redshift_connection.py.
+tests/unit/ingestion/source/database/redshift/test_redshift_connection.py.
 """
 
 from unittest.mock import MagicMock, patch
