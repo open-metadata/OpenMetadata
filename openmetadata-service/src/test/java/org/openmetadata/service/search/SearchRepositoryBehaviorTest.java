@@ -508,6 +508,17 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void theOwnersMappingIsLookedUpOnTheIndexesAReadReaches() throws IOException {
+    SearchRepository prod = newRepository(Map.of(), "prod");
+    when(searchClient.nonNestedOwnerIndexes("prod-di-data-assets-legacy"))
+        .thenReturn(Set.of("prod-di-data-assets-legacy-000001"));
+
+    assertEquals(
+        Set.of("prod-di-data-assets-legacy-000001"),
+        prod.getNonNestedOwnerIndexes("di-data-assets-legacy"));
+  }
+
+  @Test
   void getIndexOrAliasNamePreservesDataInsightsWithoutClusterAlias() {
     assertEquals(
         "di-data-assets-*", newRepository(Map.of(), null).getIndexOrAliasName("di-data-assets-*"));

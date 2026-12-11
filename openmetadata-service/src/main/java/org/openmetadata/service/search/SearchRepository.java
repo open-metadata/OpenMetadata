@@ -5639,7 +5639,8 @@ public class SearchRepository {
 
   /**
    * The indexes {@code indexExpression} reaches whose {@code owners} field is mapped but not nested
-   * ({@link NonNestedOwnerIndexes}).
+   * ({@link NonNestedOwnerIndexes}). The expression is resolved with the cluster prefix, as the read
+   * that names it is.
    */
   public Set<String> getNonNestedOwnerIndexes(String indexExpression) {
     return nonNestedOwnerIndexCache.get(indexExpression, this::lookUpNonNestedOwnerIndexes);
@@ -5648,7 +5649,7 @@ public class SearchRepository {
   private Set<String> lookUpNonNestedOwnerIndexes(String indexExpression) {
     Set<String> indexes;
     try {
-      indexes = getSearchClient().nonNestedOwnerIndexes(indexExpression);
+      indexes = getSearchClient().nonNestedOwnerIndexes(getIndexOrAliasName(indexExpression));
     } catch (IOException e) {
       throw new UncheckedIOException(
           "Cannot read the owners mapping of index '" + indexExpression + "'", e);
