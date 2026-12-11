@@ -64,6 +64,7 @@ public final class NamespaceCleanup {
           Map.entry(Entity.MLMODEL_SERVICE, "services/mlmodelServices"),
           Map.entry(Entity.LLM_SERVICE, "services/llmServices"),
           Map.entry(Entity.MCP_SERVICE, "services/mcpServices"),
+          Map.entry(Entity.LLM_SERVICE, "services/llmServices"),
           Map.entry(Entity.STORAGE_SERVICE, "services/storageServices"),
           Map.entry(Entity.SEARCH_SERVICE, "services/searchServices"),
           Map.entry(Entity.API_SERVICE, "services/apiServices"),
