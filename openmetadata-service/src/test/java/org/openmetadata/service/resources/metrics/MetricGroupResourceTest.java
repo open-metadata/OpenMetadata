@@ -289,7 +289,9 @@ class MetricGroupResourceTest {
       when(fixture.authorizer().getPermission(securityContext, "alice", Entity.METRIC))
           .thenReturn(metricViewPermission(Permission.Access.CONDITIONAL_ALLOW));
       when(fixture.repository().get(any(), eq(groupId), any())).thenReturn(original);
-      when(fixture.repository().patch(any(), eq(groupId), anyString(), any(), any(), any(), any()))
+      when(fixture
+              .repository()
+              .patchWithProjection(any(), eq(groupId), any(), any(), any(), any(), any()))
           .thenReturn(new PatchResponse<>(Response.Status.OK, patched, EventType.ENTITY_UPDATED));
       when(fixture.repository().sanitizeMembership(eq(patched), any())).thenReturn(sanitized);
 

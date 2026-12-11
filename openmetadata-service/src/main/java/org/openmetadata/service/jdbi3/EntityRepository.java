@@ -169,6 +169,7 @@ import java.util.stream.StreamSupport;
 import lombok.Getter;
 import lombok.NonNull;
 import lombok.Setter;
+import lombok.With;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.csv.CSVFormat;
@@ -5402,31 +5403,44 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final JsonPatch patch,
       final ChangeSource changeSource,
       final String ifMatchHeader) {
-    return patchById(uriInfo, id, actor, patch, changeSource, ifMatchHeader, false);
+    return patchWithProjection(
+        uriInfo, id, actor, patch, changeSource, ifMatchHeader, current -> patch);
   }
 
-  /** Requests the registry workflow's review stage through the regular, version-guarded PATCH path. */
-  public final PatchResponse<T> submitForRegistryReview(
-      UUID id, ChangeActor actor, JsonPatch patch, String ifMatchHeader) {
-    return patchById(null, id, actor, patch, null, ifMatchHeader, true);
-  }
-
-  private PatchResponse<T> patchById(
+  /** Projects a caller's patch against the same target that the write will change. */
+  public final PatchResponse<T> patchWithProjection(
       UriInfo uriInfo,
       UUID id,
       ChangeActor actor,
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader,
-      boolean requestsRegistryReview) {
+      Function<T, JsonPatch> patchForTarget) {
+    return patchById(
+        id,
+        new PatchRequest(uriInfo, actor, patch, changeSource, ifMatchHeader, false, null),
+        patchForTarget);
+  }
+
+  /** Requests the registry workflow's review stage through the regular, version-guarded PATCH path. */
+  public final PatchResponse<T> submitForRegistryReview(
+      UUID id, ChangeActor actor, JsonPatch patch, String ifMatchHeader) {
+    return patchById(
+        id,
+        new PatchRequest(null, actor, patch, null, ifMatchHeader, true, null),
+        current -> patch);
+  }
+
+  private PatchResponse<T> patchById(
+      UUID id, PatchRequest request, Function<T, JsonPatch> patchForTarget) {
     return withInheritedTags(
         patchTarget(
             () ->
                 withPhase(
                     "patchLoadOriginal", () -> get(null, id, patchFields, NON_DELETED, false)),
             () -> lockedPatchTarget(id),
-            new PatchRequest(
-                uriInfo, actor, patch, changeSource, ifMatchHeader, requestsRegistryReview, null)));
+            request,
+            patchForTarget));
   }
 
   /**
@@ -5483,6 +5497,18 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final JsonPatch patch,
       final ChangeSource changeSource,
       final String ifMatchHeader) {
+    return patchWithProjection(
+        uriInfo, fqn, actor, patch, changeSource, ifMatchHeader, current -> patch);
+  }
+
+  public final PatchResponse<T> patchWithProjection(
+      UriInfo uriInfo,
+      String fqn,
+      ChangeActor actor,
+      JsonPatch patch,
+      ChangeSource changeSource,
+      String ifMatchHeader,
+      Function<T, JsonPatch> patchForTarget) {
     return withInheritedTags(
         patchTarget(
             () ->
@@ -5490,7 +5516,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                     "patchLoadOriginalByName",
                     () -> getByName(null, fqn, patchFields, NON_DELETED, false)),
             () -> lockedPatchTarget(fqn),
-            new PatchRequest(uriInfo, actor, patch, changeSource, ifMatchHeader, false, null)));
+            new PatchRequest(uriInfo, actor, patch, changeSource, ifMatchHeader, false, null),
+            patchForTarget));
   }
 
   private T lockedPatchTarget(UUID id) {
@@ -5510,7 +5537,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private record PatchRequest(
       UriInfo uriInfo,
       ChangeActor actor,
-      JsonPatch patch,
+      @With JsonPatch patch,
       ChangeSource changeSource,
       String ifMatch,
       boolean requestsRegistryReview,
@@ -5520,9 +5547,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  private PatchResponse<T> patchTarget(Supplier<T> load, Supplier<T> lock, PatchRequest request) {
+  private PatchResponse<T> patchTarget(
+      Supplier<T> load,
+      Supplier<T> lock,
+      PatchRequest request,
+      Function<T, JsonPatch> patchForTarget) {
     final Set<String> fields = JsonUtils.extractPatchedFields(request.patch());
-    return withPatchTarget(load, lock, fields, current -> applyPatch(current, fields, request));
+    return withPatchTarget(
+        load,
+        lock,
+        fields,
+        current -> {
+          final JsonPatch patch = patchForTarget.apply(current);
+          final Set<String> written =
+              patch == request.patch() ? fields : JsonUtils.extractPatchedFields(patch);
+          return applyPatch(current, written, request.withPatch(patch));
+        });
   }
 
   private PatchResponse<T> withPatchTarget(
@@ -5624,7 +5664,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return patchTarget(
         () -> original,
         () -> lockedPatchTarget(original.getId()),
-        new PatchRequest(null, actor, patch, null, null, false, null));
+        new PatchRequest(null, actor, patch, null, null, false, null),
+        current -> patch);
   }
 
   /**
@@ -5840,7 +5881,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             null,
             null,
             false,
-            approval));
+            approval),
+        current -> patch);
   }
 
   private PatchResponse<T> patchAndStore(
