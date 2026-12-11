@@ -543,6 +543,59 @@ describe('Owner interactive={false} (read-only preview)', () => {
     expect(screen.getByTestId('avatar-group-overflow')).toHaveTextContent('+2');
   });
 
+  describe('interactive="links" (a preview whose owners link)', () => {
+    it.each([
+      ['one owner', 1, ['/users/user0']],
+      ['a stack', 5, ['/users/user0', '/users/user1', '/users/user2']],
+    ])(
+      '%s: links each visible owner to their profile, with no hover card',
+      (_, count, hrefs) => {
+        render(
+          <Owner
+            interactive="links"
+            isCompactView={false}
+            maxVisibleOwners={3}
+            owners={owners.slice(0, count)}
+            showLabel={false}
+          />
+        );
+
+        expect(screen.queryByTestId(/^hover-card-/)).toBeNull();
+        expect(
+          screen
+            .getAllByTestId('owner-link')
+            .map((link) => link.getAttribute('href'))
+        ).toEqual(hrefs);
+      }
+    );
+
+    it('keeps +N a plain count', () => {
+      render(
+        <Owner
+          interactive="links"
+          isCompactView={false}
+          owners={owners}
+          showLabel={false}
+        />
+      );
+
+      const overflow = screen.getByTestId('avatar-group-overflow');
+
+      expect(overflow).toHaveTextContent('+2');
+      expect(overflow.tagName).toBe('SPAN');
+    });
+
+    it('keeps the compact +N a plain count', () => {
+      render(
+        <Owner interactive="links" maxVisibleOwners={2} owners={owners} />
+      );
+
+      expect(screen.getByTestId('owner-overflow-count')).toHaveTextContent(
+        '+3'
+      );
+    });
+  });
+
   it('shows the compact overflow count as plain text', () => {
     render(<Owner interactive={false} maxVisibleOwners={2} owners={owners} />);
 

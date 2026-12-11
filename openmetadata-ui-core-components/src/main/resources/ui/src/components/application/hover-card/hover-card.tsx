@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import type { ReactNode } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Placement } from 'react-aria';
 import {
@@ -27,6 +28,23 @@ import { cx } from '@/utils/cx';
 
 /** Long enough for the pointer to cross the gap between the trigger and the card. */
 export const HOVER_CARD_CLOSE_DELAY = 200;
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const focusables = (root: ParentNode | null | undefined) =>
+  Array.from(root?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
+
+/** The first control after `node` in the page, outside `skip`. */
+const nextFocusableAfter = (node: Node, skip: Node | null) =>
+  focusables(document.body).find(
+    (element) =>
+      !skip?.contains(element) &&
+      !node.contains(element) &&
+      Boolean(
+        node.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING
+      )
+  );
 
 export interface HoverCardProps {
   /** The trigger element. */
@@ -72,6 +90,7 @@ export const HoverCard = ({
   className,
 }: HoverCardProps) => {
   const triggerRef = useRef<HTMLSpanElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const dismissed = useRef(false);
   const hasExternalAnchor = useRef(false);
@@ -142,12 +161,50 @@ export const HoverCard = ({
     close();
   }, [close]);
 
+  // Keys pressed inside the card. On `window` in the capture phase, ahead of
+  // the popover's own focus scope, which would send Shift+Tab from the card to
+  // the control before the trigger instead of the trigger.
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      const card = cardRef.current;
+      const trigger = triggerRef.current;
+      if (!card || !trigger || !card.contains(event.target as Node)) {
+        return;
+      }
+      const controls = focusables(card);
+      let target: HTMLElement | undefined;
+      if (event.key === 'Escape') {
+        // The card's content is about to unmount: focus goes back to the trigger.
+        target = focusables(trigger)[0];
+      } else if (event.key === 'Tab' && event.shiftKey) {
+        target =
+          event.target === controls[0] ? focusables(trigger)[0] : undefined;
+      } else if (event.key === 'Tab') {
+        target =
+          event.target === controls.at(-1)
+            ? nextFocusableAfter(trigger, card)
+            : undefined;
+      }
+      if (target && event.key === 'Tab') {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      target?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen]);
+
   // Focus may still be outside the card when a keyboard dismissal is needed.
   useEffect(() => {
     if (isDisabled || (!isTriggerActive && !isOpen)) {
       return;
     }
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         dismiss();
       }
@@ -156,6 +213,27 @@ export const HoverCard = ({
 
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [dismiss, isDisabled, isOpen, isTriggerActive]);
+
+  // The card renders in a portal at the end of the page, so the Tab order
+  // would skip it. It is put right after the trigger: Tab from the trigger
+  // enters it, and the listener above takes Tab and Shift+Tab back out.
+  const onTriggerKeyDown = (event: KeyboardEvent) => {
+    const first =
+      isOpen && event.key === 'Tab' && !event.shiftKey
+        ? focusables(cardRef.current)[0]
+        : undefined;
+    if (first) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  // A link in the card navigates away, so the card goes with it.
+  const onCardClick = (event: MouseEvent) => {
+    if ((event.target as Element).closest('a[href]')) {
+      dismiss();
+    }
+  };
 
   const { hoverProps: triggerHoverProps } = useHover({
     isDisabled: isDisabled || isExternal,
@@ -182,7 +260,9 @@ export const HoverCard = ({
         // child (an entity link) ellipsizes instead of holding the row open.
         className="tw:inline-flex tw:min-w-0 tw:max-w-full"
         ref={triggerRef}
-        {...mergeProps(triggerHoverProps, focusWithinProps)}>
+        {...mergeProps(triggerHoverProps, focusWithinProps, {
+          onKeyDown: onTriggerKeyDown,
+        })}>
         {children}
       </span>
       <AriaPopover
@@ -210,13 +290,16 @@ export const HoverCard = ({
           </AriaOverlayArrow>
         )}
         <div
-          {...mergeProps(cardHoverProps, cardFocusWithinProps)}
+          {...mergeProps(cardHoverProps, cardFocusWithinProps, {
+            onClick: onCardClick,
+          })}
           className={cx(
             'tw:dark:text-primary',
             !unstyled &&
               'tw:rounded-xl tw:bg-floating tw:p-4 tw:shadow-raised tw:outline-1 tw:outline-secondary_alt',
             className
-          )}>
+          )}
+          ref={cardRef}>
           {content}
         </div>
       </AriaPopover>

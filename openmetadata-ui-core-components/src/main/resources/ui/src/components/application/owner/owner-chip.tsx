@@ -106,7 +106,7 @@ export const OwnerChip = ({
   // behaviour is identical across compact chips, avatar stacks and the overflow
   // popover — no `renderOwnerContent` prop is threaded through the call sites.
   const withRenderer = (chip: ReactElement): ReactNode => {
-    const render = interactive ? getOwnerRenderer() : undefined;
+    const render = interactive === true ? getOwnerRenderer() : undefined;
 
     return render ? render(owner, chip) : chip;
   };
