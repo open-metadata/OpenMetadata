@@ -93,6 +93,12 @@ public final class SearchGateway {
     return execute(new ReadOperation.Search(request), scope);
   }
 
+  public Response search(
+      SearchRequest request, AccessScope scope, SearchAccessDecision searchAccessDecision)
+      throws IOException {
+    return execute(new ReadOperation.Search(request, searchAccessDecision), scope);
+  }
+
   public SearchResultListMapper searchForExport(SearchRequest request, AccessScope scope)
       throws IOException {
     return execute(new ReadOperation.SearchForExport(request), scope);

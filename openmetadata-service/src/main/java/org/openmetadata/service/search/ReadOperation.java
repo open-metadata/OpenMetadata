@@ -87,7 +87,12 @@ public sealed interface ReadOperation<R> {
   /** Deep pagination sort and cursor parameters. */
   record DeepSpec(SearchSortFilter sort, Cursor cursor) {}
 
-  record Search(SearchRequest request) implements ReadOperation<Response> {
+  record Search(SearchRequest request, SearchAccessDecision searchAccessDecision)
+      implements ReadOperation<Response> {
+    public Search(SearchRequest request) {
+      this(request, null);
+    }
+
     @Override
     public ValueReads valueReads() {
       return ValueReads.ofFields(request.getSortFieldParam());
