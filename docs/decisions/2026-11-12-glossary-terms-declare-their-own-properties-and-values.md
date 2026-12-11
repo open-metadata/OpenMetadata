@@ -1,7 +1,7 @@
 # Glossaries and glossary terms declare properties, and each term holds its own values
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references) · v5 2026-12-03 (an absent property container is patched as empty, so a first write appends) · v6 2026-12-08 (a restoring PUT that changes property content is checked in full; governance workflows skip the required-value check; held changes that no longer fit are refused at approval; a term that loses a value to a definition change gets a version and a change event, the glossary's row orders definition changes and term writes, and a change event records the stored change and is filtered for each reader)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-30 (glossaries declare properties, values are not inherited, generic property operations, `markdown` and `entityReference` datatypes, required properties) · v3 2026-12-03 (a PATCH is authorized by the change it makes and applied to the term as its author was shown it, in the repository; change descriptions and versions name only viewable references) · v4 2026-12-03 (Data Steward grant, CSV `properties` column, vote and delete responses show only viewable references) · v5 2026-12-03 (an absent property container is patched as empty, so a first write appends) · v6 2026-12-08 (a restoring PUT that changes property content is checked in full; governance workflows skip the required-value check; held changes that no longer fit are refused at approval; a term that loses a value to a definition change gets a version and a change event, the glossary's row orders definition changes and term writes, and a change event records the stored change and is filtered for each reader) · v7 2026-12-11 (required values are checked on the writes that set properties, and a write that changes no property content of a term without values reads no scope)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `reviewer`
 - **Related:** `docs/plans/2026-11-12-glossary-term-properties.md`, #37819,
@@ -77,9 +77,10 @@ generic shape.
   appends a definition with `/propertyDefinitions/-` and sets a value at `/propertyValues/<name>`,
   never by writing the whole list or map. Two editors who both read a term without properties then
   both keep what they save, where a whole-container `add` from the second would replace the first.
-- A create or update of a term whose effective properties include a required property with no value
-  returns 400 naming the missing properties. Deleting, restoring, following and voting are exempt
-  when they leave the term's definitions, values and placement as stored (v6). A write made by a
+- A create of a term, or an update that changes its definitions, values or placement, returns 400
+  naming the missing properties when its effective properties include a required property with no
+  value. An update that changes none of them, such as a description edit, a rename, a delete, a
+  restore, a follow or a vote, is not checked for required values (v7). A write made by a
   governance workflow, as `governance-bot` or impersonating it, such as the approval's status change
   or a Set Entity Attribute task, skips this check and only this one. Type, declaration and
   permission checks still run.
@@ -174,9 +175,11 @@ generic shape.
   two sides then read the same is not listed.
 - The repository checks skip a system write. REST and MCP record every write by the account named
   `admin` as one, so they still check that account when it exists and is not an admin.
-- A required property is enforced strictly. Adding one, or making one required, blocks every later
-  write to every term in scope that lacks a value, until someone fills it. That covers bot and
-  ingestion PUTs, CSV imports, moves, renames and every PATCH made by a person or an integration. A
+- A required property is enforced on the writes that set properties. Adding one, or making one
+  required, leaves the terms in scope that lack a value editable: a description, owner or rename
+  edit, a bot or ingestion PUT that leaves the properties as stored, and a CSV row that names no
+  property all succeed. The first write that changes the term's definitions or values, or moves it,
+  needs the value, whether a person, an integration or a CSV import makes it. A
   workflow's write is the exception: approving a draft term whose scope gained a required property
   after it was written still approves it, and a periodic workflow that sets an attribute does not
   fail on every term without a value. A move under a
@@ -185,7 +188,8 @@ generic shape.
   show the cost before `required: true` is saved.
 - A CSV row is held to the same rule. A new term whose `properties` cell leaves out a required value
   fails its row with the property name, in a dry run and in the import, and a cell that supplies
-  the value creates it.
+  the value creates it. A row of an existing term with an empty cell that does not move it is not
+  checked for required values.
 - The Data Steward policy allows `EditPropertyValues` on `glossaryTerm` by default, in the rule
   `DataStewardPolicy-EditPropertyValuesRule`. Stewards set values and still cannot define, edit or
   delete a property. The 2.2.0 migration appends the rule to a stored policy once. The Data Consumer
@@ -275,6 +279,22 @@ long transaction could be lost. The event of a removal starts no workflow run: a
 only takes away values of properties it no longer has was not edited, and the definition change
 is what a workflow reviews. A run would otherwise send each approved term back into review, and
 rejecting it would restore a value with no property.
+
+v7, 2026-12-11. Review of #37819 found that every write of a term loaded its glossary and ancestor
+terms, up to three times for one PATCH and also in glossaries that never used properties: the
+patch check, `prepare` and the updater each read the scope, and each edit also read the term's
+reference rows. On a write that changes no property content, only the required-value check needed
+that scope. A property that became required therefore blocked unrelated edits of every term in
+scope without a value, and a description fix needed the value first. The check now runs only on
+creates and on writes that change definitions, values or placement, and `prepare` no longer reads
+the scope for an update, which the updater checks. An edit that changes no property content of a
+term without values reads nothing. A term that holds values is still read once by the patch check
+and once by the updater: a definition removed since the caller read the term leaves a value in its
+copy, and that check drops the value instead of writing it back. A create still reads the scope
+before its transaction, which is the only check of a bulk create and a CSV dry run, and again under
+the glossary lock. A term that lacks a required value now stays that way until a write sets its
+properties. The impact count and the UI confirmation still show how many terms miss a value when
+`required: true` is saved.
 
 Known limits, not fixed in v6.
 - A bulk create or update of terms, which a CSV import and the bulk API use, stores rows outside

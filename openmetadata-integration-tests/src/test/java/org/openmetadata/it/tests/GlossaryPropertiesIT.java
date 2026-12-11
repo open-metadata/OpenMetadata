@@ -209,7 +209,7 @@ class GlossaryPropertiesIT {
   }
 
   @Test
-  void requiredIsEnforcedOnCreateAndEveryUpdateExceptDelete(TestNamespace ns) {
+  void requiredIsEnforcedOnCreateAndOnEveryEditOfTheTermsProperties(TestNamespace ns) {
     Glossary glossary = glossary(ns, "required");
     GlossaryTerm early = term(glossary, null, "Early", null, null);
     GlossaryTerm doomed = term(glossary, null, "Doomed", null, null);
@@ -227,16 +227,23 @@ class GlossaryPropertiesIT {
     InvalidRequestException create =
         assertThrows(InvalidRequestException.class, () -> term(glossary, null, "Late", null, null));
     assertTrue(create.getMessage().contains("owner"), create.getMessage());
-    assertThrows(
-        InvalidRequestException.class,
-        () -> patch(admin, early, op("add", "/description", "\"changed\"")));
+    GlossaryTerm described = patch(admin, early, op("add", "/description", "\"changed\""));
+    assertEquals("changed", described.getDescription());
+    InvalidRequestException ownProperty =
+        assertThrows(
+            InvalidRequestException.class,
+            () ->
+                patch(
+                    admin,
+                    described,
+                    op(
+                        "add",
+                        "/propertyDefinitions",
+                        "[{\"name\":\"note\",\"datatype\":\"string\"}]")));
+    assertTrue(ownProperty.getMessage().contains("owner"), ownProperty.getMessage());
     GlossaryTerm filled =
-        patch(
-            admin,
-            early,
-            op("add", "/propertyValues", "{\"owner\":[\"finance\"]}"),
-            op("add", "/description", "\"changed\""));
-    assertEquals("changed", filled.getDescription());
+        patch(admin, described, op("add", "/propertyValues", "{\"owner\":[\"finance\"]}"));
+    assertEquals(List.of("finance"), withStored(filled).getPropertyValues().get("owner"));
     admin.glossaries().get(glossary.getId().toString());
     admin.glossaryTerms().delete(doomed.getId().toString());
     assertTrue(admin.glossaryTerms().get(doomed.getId().toString(), "", "all").getDeleted());

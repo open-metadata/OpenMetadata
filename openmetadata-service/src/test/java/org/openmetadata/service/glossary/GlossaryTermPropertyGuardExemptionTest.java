@@ -1,7 +1,11 @@
 package org.openmetadata.service.glossary;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.property;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.term;
 
@@ -13,6 +17,8 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.glossary.GlossaryTermPropertyGuard.PropertyWrite;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 
 class GlossaryTermPropertyGuardExemptionTest {
   private static final GlossaryTerm STORED =
@@ -52,5 +58,20 @@ class GlossaryTermPropertyGuardExemptionTest {
     assertFalse(
         GlossaryTermPropertyGuard.isExempt(
             STORED, copy(false).withPropertyValues(Map.of("days", List.of("31")))));
+  }
+
+  @Test
+  void anEditThatLeavesATermWithoutValuesAsStoredReadsNothing() {
+    final CollectionDAO dao = mock(CollectionDAO.class);
+    final GlossaryTermPropertyGuard guard = new GlossaryTermPropertyGuard(dao);
+    clearInvocations(dao);
+    final GlossaryTerm stored = term("G.Plain", null, null).withDescription("before");
+    final GlossaryTerm described =
+        JsonUtils.deepCopy(stored, GlossaryTerm.class).withDescription("after");
+
+    assertSame(PropertyWrite.EXEMPT, guard.checkEdit(stored, described));
+    guard.checkOnPrepare(described, true);
+
+    verifyNoInteractions(dao);
   }
 }
