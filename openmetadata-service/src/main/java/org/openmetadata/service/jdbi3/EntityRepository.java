@@ -155,6 +155,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -723,6 +724,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   // Static setter for lock manager initialization
   public static void setLockManager(HierarchicalLockManager manager) {
     lockManager = manager;
+  }
+
+  /** Rejects a write to {@code entity} while a parent's cascade deletion holds its lock. */
+  public static void checkModificationAllowedByLock(EntityInterface<?> entity) {
+    if (lockManager != null) {
+      lockManager.checkModificationAllowed(entity);
+    }
   }
 
   protected final void checkModificationsAllowed(final List<T> entities) {
@@ -5242,7 +5250,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       boolean requireCurrentVersion,
       Set<String> patchedFields) {
     Supplier<PutResponse<T>> write =
-        () -> applyPut(uriInfo, original, updated, requireCurrentVersion, patchedFields);
+        () ->
+            applyWithRestoreLock(
+                original,
+                updated,
+                requireCurrentVersion,
+                (before, after) ->
+                    applyPut(uriInfo, before, after, requireCurrentVersion, patchedFields));
     return Boolean.TRUE.equals(original.getDeleted())
         ? executeEntityWrite(List.of(original), write)
         : write.get();
@@ -5254,12 +5268,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       T updated,
       boolean requireCurrentVersion,
       Set<String> patchedFields) {
-    // If the entity state is soft-deleted, recursively undelete the entity and it's children
-    if (Boolean.TRUE.equals(original.getDeleted())) {
-      try (var ignored = phase("putRestoreEntity")) {
-        restoreEntity(updated.getUpdatedBy(), original.getId());
-      }
-    }
+    boolean restoredBeforeUpdate = restoreBeforeUpdate(original, updated, requireCurrentVersion);
 
     // Update the attributes and relationships of an entity. When patchedFields is non-null, only
     // those fields are compared and persisted (EntityUpdater.shouldCompare returns false for the
@@ -5278,6 +5287,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
     EventType change = entityUpdater.getChangeType();
+    if (restoredBeforeUpdate && change == ENTITY_NO_CHANGE) {
+      change = ENTITY_RESTORED;
+    }
     if (!entityUpdater.isAllInheritedFieldsSet()) {
       try (var ignored = phase("putSetInheritedFields")) {
         setInheritedFields(updated, new Fields(allowedFields));
@@ -5289,14 +5301,90 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new PutResponse<>(Status.OK, withHref(uriInfo, updated), change);
   }
 
+  private PutResponse<T> applyWithRestoreLock(
+      T original,
+      T updated,
+      boolean requireCurrentVersion,
+      BiFunction<T, T, PutResponse<T>> write) {
+    PutResponse<T> response;
+    if (requireCurrentVersion && Boolean.TRUE.equals(original.getDeleted())) {
+      response =
+          executeInTransaction(
+              () -> {
+                lockAndValidateVersion(entityDAOForWrite(), original, original.getVersion());
+                try (var ignored = FreshReadScope.enter()) {
+                  // A retry must start from the version that was authorized, before restoration.
+                  return write.apply(
+                      JsonUtils.deepCopy(original, entityClass),
+                      JsonUtils.deepCopy(updated, entityClass));
+                }
+              });
+    } else {
+      response = write.apply(original, updated);
+    }
+    return response;
+  }
+
+  private boolean restoreBeforeUpdate(T original, T updated, boolean requireCurrentVersion) {
+    boolean restoredWithVersionCheck = false;
+    if (Boolean.TRUE.equals(original.getDeleted())) {
+      try (var ignored = phase("putRestoreEntity")) {
+        PutResponse<T> restored = restoreEntity(updated.getUpdatedBy(), original.getId());
+        if (requireCurrentVersion) {
+          if (restored == null || restored.getEntity() == null) {
+            throw new PreconditionFailedException(
+                "The entity has been modified by another user. Please refresh and retry.");
+          }
+          original.setVersion(restored.getEntity().getVersion());
+          original.setUpdatedAt(restored.getEntity().getUpdatedAt());
+          original.setDeleted(false);
+          restoredWithVersionCheck = true;
+        }
+      }
+    }
+    return restoredWithVersionCheck;
+  }
+
+  public final PutResponse<T> createForImport(UriInfo uriInfo, T updated, String updatedBy) {
+    return createForImport(uriInfo, updated, updatedBy, ImpersonationContext.getImpersonatedBy());
+  }
+
+  public final PutResponse<T> createForImport(
+      UriInfo uriInfo, T updated, String updatedBy, String impersonatedBy) {
+    try (var populateGuard = skipPopulateOnUpsert()) {
+      updated.setImpersonatedBy(impersonatedBy);
+      T created;
+      try (var ignored = phase("upsertCreateImport")) {
+        created = withHref(uriInfo, createNewEntity(updated));
+      }
+      return new PutResponse<>(Status.CREATED, created, ENTITY_CREATED);
+    }
+  }
+
   public final PutResponse<T> updateForImport(
       UriInfo uriInfo, T original, T updated, String updatedBy) {
     return updateForImport(
         uriInfo, original, updated, updatedBy, ImpersonationContext.getImpersonatedBy());
   }
 
+  public final PutResponse<T> updateForImportIfCurrent(
+      UriInfo uriInfo, T original, T updated, String updatedBy) {
+    return updateForImportInternal(
+        uriInfo, original, updated, updatedBy, ImpersonationContext.getImpersonatedBy(), true);
+  }
+
   public final PutResponse<T> updateForImport(
       UriInfo uriInfo, T original, T updated, String updatedBy, String impersonatedBy) {
+    return updateForImportInternal(uriInfo, original, updated, updatedBy, impersonatedBy, false);
+  }
+
+  private PutResponse<T> updateForImportInternal(
+      UriInfo uriInfo,
+      T original,
+      T updated,
+      String updatedBy,
+      String impersonatedBy,
+      boolean requireCurrentVersion) {
     // Get all the fields in the original entity that can be updated during PUT operation
     try (var ignored = phase("putHydrateOriginalImport")) {
       setFieldsInternal(original, putFields);
@@ -5315,23 +5403,36 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             Edit.importUpdate());
     return staged
         .map(change -> stagedPutResponse(uriInfo, original, change))
-        .orElseGet(() -> putForImportAndStore(uriInfo, original, updated));
+        .orElseGet(
+            () ->
+                applyWithRestoreLock(
+                    original,
+                    updated,
+                    requireCurrentVersion,
+                    (before, after) ->
+                        putForImportAndStore(uriInfo, before, after, requireCurrentVersion)));
   }
 
-  private PutResponse<T> putForImportAndStore(UriInfo uriInfo, T original, T updated) {
-    // If the entity state is soft-deleted, recursively undelete the entity and it's children
-    if (Boolean.TRUE.equals(original.getDeleted())) {
-      try (var ignored = phase("putRestoreEntityImport")) {
-        restoreEntity(updated.getUpdatedBy(), original.getId());
-      }
-    }
+  private PutResponse<T> putForImportAndStore(
+      UriInfo uriInfo, T original, T updated, boolean requireCurrentVersion) {
+    boolean restoredBeforeUpdate = restoreBeforeUpdate(original, updated, requireCurrentVersion);
 
     // Update the attributes and relationships of an entity
-    EntityUpdater entityUpdater = getUpdater(original, updated, Operation.PUT, null);
+    EntityUpdater entityUpdater =
+        requireCurrentVersion
+            ? getUpdater(original, updated, Operation.PUT, null, true)
+            : getUpdater(original, updated, Operation.PUT, null);
     try (var ignored = phase("putEntityUpdateImport")) {
-      entityUpdater.updateForImport();
+      if (requireCurrentVersion) {
+        entityUpdater.updateForImportWithOptimisticLocking();
+      } else {
+        entityUpdater.updateForImport();
+      }
     }
     EventType change = entityUpdater.getChangeType();
+    if (restoredBeforeUpdate && change == ENTITY_NO_CHANGE) {
+      change = ENTITY_RESTORED;
+    }
     if (!entityUpdater.isAllInheritedFieldsSet()) {
       try (var ignored = phase("putSetInheritedFieldsImport")) {
         setInheritedFields(updated, new Fields(allowedFields));
@@ -10740,6 +10841,18 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return keepsStored ? null : sent;
   }
 
+  public final boolean preservesOwnersOnPut(T original, String updatedBy) {
+    return updatedBy != null
+        && !nullOrEmpty(original.getOwners())
+        && preservesOwnersOnPut(
+            original.getOwners(), Boolean.TRUE.equals(authorOf(updatedBy).getIsBot()), false);
+  }
+
+  private boolean preservesOwnersOnPut(
+      List<EntityReference> owners, boolean byBot, boolean overrideMetadata) {
+    return byBot && !overrideMetadata && !EntityUpdater.getEntityReferences(owners).isEmpty();
+  }
+
   /** The user a write records as its author; {@code admin} is the system, an unknown name a user. */
   protected static User authorOf(final String userName) {
     final User author =
@@ -11867,6 +11980,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
 
+    public final void updateForImportWithOptimisticLocking() {
+      try (var ignored = phase("entityUpdateFlushImportOptimistic")) {
+        flushUpdate(true, true);
+      }
+      try (var ignored = phase("entityUpdateReact")) {
+        reactUpdate();
+      }
+    }
+
     /**
      * Flush phase: all canonical writes stay in one transaction (entity row, relations, tags,
      * extensions, history), wrapped in a single JDBI transaction + deadlock retry. Tag RDF and the
@@ -11888,6 +12010,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       UpdaterSnapshot snapshot = snapshotUpdaterState();
       boolean[] firstAttempt = {true};
       boolean movesDomains = movesOwnDomains(importMode);
+      boolean optimistic = useOptimisticStore || useOptimisticLocking;
       flushInOneTransaction(
           List.of(original),
           () -> {
@@ -11896,7 +12019,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             }
             restoreUpdaterState(snapshot, !firstAttempt[0]);
             firstAttempt[0] = false;
-            flushUpdateBody(useOptimisticStore || useOptimisticLocking, importMode);
+            if (importMode && optimistic) {
+              // An import can rewrite tag usage even when its entity diff is empty.
+              lockAndValidateVersion(entityDAOForWrite(), original, original.getVersion());
+            }
+            flushUpdateBody(optimistic, importMode);
             storePendingGlossaryTerms(heldTerms, writer);
           });
       if (entityStored) {
@@ -12549,9 +12676,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // reassigns them.
       boolean preserveUserOwners =
           operation.isPut()
-              && updatedByBot()
-              && !nullOrEmpty(getEntityReferences(original.getOwners()))
-              && !overrideMetadata;
+              && preservesOwnersOnPut(original.getOwners(), updatedByBot(), overrideMetadata);
       if (preserveUserOwners) {
         updated.setOwners(original.getOwners());
         return;
@@ -16999,7 +17124,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return result;
   }
 
-  static boolean isDuplicateKeyException(Exception e) {
+  public static boolean isDuplicateKeyException(Exception e) {
     Throwable cause = e.getCause();
     if (cause instanceof SQLException sqlEx) {
       // MySQL: error code 1062 = ER_DUP_ENTRY

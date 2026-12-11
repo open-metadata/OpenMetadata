@@ -140,9 +140,9 @@ const DataQualityProvider = ({
         fetchTotalEntityCount(filters),
       ]);
 
-      const unhealthy = parseInt(unhealthyData[0].originEntityFQN);
-      const total = parseInt(totalDQCoverage[0].originEntityFQN);
-      let totalEntityCount = parseInt(entityCount[0].fullyQualifiedName);
+      const unhealthy = Number.parseInt(unhealthyData[0].originEntityFQN);
+      const total = Number.parseInt(totalDQCoverage[0].originEntityFQN);
+      let totalEntityCount = Number.parseInt(entityCount[0].fullyQualifiedName);
 
       if (total > totalEntityCount) {
         totalEntityCount = total;

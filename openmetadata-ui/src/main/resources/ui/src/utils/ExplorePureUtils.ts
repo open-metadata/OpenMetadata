@@ -1028,6 +1028,7 @@ export const getExploreResetFiltersSearchParams = (parsedSearch: ParsedQs) =>
     ...parsedSearch,
     browsePath: undefined,
     currentPage: '1',
+    customPropertyFilter: undefined,
     quickFilter: undefined,
     queryFilter: undefined,
     showDeleted: undefined,
@@ -1056,6 +1057,20 @@ export const parseExploreQueryFilterParam = (
   }
 
   return {};
+};
+
+// The Custom Properties quick filter's URL value as one required clause: merged as-is, the top-level `should` an "any"
+// filter produces would sit beside other filters' `must` clauses and stop being required.
+export const getCustomPropertyQueryFilter = (
+  value: unknown
+): QueryFilterInterface | undefined => {
+  const { queryFilter } = parseExploreQueryFilterParam(value);
+
+  return queryFilter
+    ? ({
+        query: { bool: { must: [queryFilter.query] } },
+      } as QueryFilterInterface)
+    : undefined;
 };
 
 // The URL keeps the advanced search as the Elasticsearch filter it applies, not the builder tree it came from: the tree

@@ -391,7 +391,7 @@ const TestSuiteDetail = () => {
       />
       <PageLayout.Header>
         <Box
-          className="tw:relative tw:rounded-xl tw:border tw:border-border-secondary tw:bg-primary tw:px-5 tw:py-4 data-assets-header-container"
+          className="tw:relative tw:rounded-xl tw:border tw:border-border-secondary tw:bg-surface tw:px-5 tw:py-4 data-assets-header-container"
           data-testid="test-suite-header-container"
           direction="col"
           gap={4}>

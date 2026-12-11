@@ -56,8 +56,8 @@ import {
   GlobalSearchSourceContribution,
 } from './GlobalSearch.types';
 import {
-  getFacetQueryFilter,
   getPageSize,
+  getTabQueryFilter,
   hasFacetSelection,
 } from './GlobalSearch.utils';
 
@@ -137,13 +137,15 @@ const toTaskRow = (task: Task): GlobalSearchRow => ({
 /** Narrows the `all` index to one entity type, plus that tab's own filters. */
 const entityTypeFilter = (
   entityType: string,
-  facets: GlobalSearchFacetSelection
+  facets: GlobalSearchFacetSelection,
+  customPropertyFilter?: string
 ) => ({
   query: {
     bool: {
       must: [
         { term: { [EntityFields.ENTITY_TYPE_KEYWORD]: entityType } },
-        ...(getFacetQueryFilter(facets)?.query.bool.must ?? []),
+        ...(getTabQueryFilter(facets, customPropertyFilter)?.query.bool.must ??
+          []),
       ],
     },
   },
@@ -178,6 +180,8 @@ export interface GlobalSearchQuery {
   /** Opened from Recent Chat: search only these plugin sources. */
   scopedSources?: GlobalSearchCategory[];
   facets: GlobalSearchFacetSelection;
+  /** The open tab's Custom Properties filter, serialised as Explore's `customPropertyFilter` param. */
+  customPropertyFilter?: string;
   sort: string;
   sortOrder: string;
   taskStatus?: TaskStatus;
@@ -207,7 +211,9 @@ const fetchAssets = async (params: GlobalSearchQuery, signal: AbortSignal) => {
     trackTotalHits: true,
     // Facets belong to the active tab; another type's filters must not
     // narrow the asset count.
-    queryFilter: getFacetQueryFilter(isAssetsTab ? params.facets : {}),
+    queryFilter: isAssetsTab
+      ? getTabQueryFilter(params.facets, params.customPropertyFilter)
+      : undefined,
     // The sort control lives on the Data assets tab only.
     sortField: isAssetsTab ? params.sort : DEFAULT_ASSET_SORT,
     sortOrder: isAssetsTab ? params.sortOrder : SORT_ORDER.DESC,
@@ -233,10 +239,14 @@ const fetchEntityType = async (
     pageNumber: 1,
     pageSize: pageSizeFor(entityType, params.filter),
     trackTotalHits: true,
-    queryFilter: entityTypeFilter(
-      entityType,
-      params.filter === entityType ? params.facets : {}
-    ),
+    queryFilter:
+      params.filter === entityType
+        ? entityTypeFilter(
+            entityType,
+            params.facets,
+            params.customPropertyFilter
+          )
+        : entityTypeFilter(entityType, {}),
     signal,
   });
 
@@ -410,7 +420,7 @@ const fetchAll = async (
 /** The open tab's own filters narrowed its results (sort does not change counts). */
 const hasOwnFilters = (params: GlobalSearchQuery) =>
   hasFacetSelection(params.facets) ||
-  Boolean(params.taskStatus || params.taskType);
+  Boolean(params.customPropertyFilter || params.taskStatus || params.taskType);
 
 /**
  * A failed load shows the error, not an empty state: whenever something failed
@@ -442,7 +452,7 @@ export const useGlobalSearchResults = (params: GlobalSearchQuery) => {
   const [hasError, setHasError] = useState(false);
   const trimmed = params.query.trim();
   const scopeKey = params.scopedSources?.join() ?? '';
-  const facetKey = JSON.stringify(params.facets);
+  const facetKey = JSON.stringify([params.facets, params.customPropertyFilter]);
   const sourceKey = params.sources.map((source) => source.key).join();
   // Everything that reshapes the list rather than refining it: a change here
   // shows skeletons instead of leaving the previous list on screen.

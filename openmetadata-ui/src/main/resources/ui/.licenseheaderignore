@@ -88,9 +88,6 @@ Thumbs.db
 # containing "/.", so the directory itself cannot be listed here.
 *.gz
 
-# Sonar cloud
-"sonar-project.properties"
-
 # ignore antlr generated source
 src/generated/antlr
 

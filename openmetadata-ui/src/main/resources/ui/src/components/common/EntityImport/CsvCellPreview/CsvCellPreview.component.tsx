@@ -53,7 +53,7 @@ const CHIP_FALLBACK_COLORS: Record<string, string> = {
 const CHIP_CLASS =
   'csv-chip tw:max-w-40 tw:shrink-0 tw:truncate tw:rounded-md tw:bg-utility-gray-100 tw:px-2 tw:py-0.5 tw:text-[length:var(--tw-text-xs)] tw:font-medium tw:text-utility-gray-700';
 
-const AVATAR_COLUMNS = ['owners', 'owner', 'reviewers'];
+const AVATAR_COLUMNS = new Set(['owners', 'owner', 'reviewers']);
 const HIERARCHY_SEPARATOR = ' / ';
 
 const AVATAR_PALETTE = [
@@ -188,7 +188,7 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
         </Box>
       );
     }
-  } else if (items.length && AVATAR_COLUMNS.includes(column)) {
+  } else if (items.length && AVATAR_COLUMNS.has(column)) {
     content = (
       <Box
         align="center"

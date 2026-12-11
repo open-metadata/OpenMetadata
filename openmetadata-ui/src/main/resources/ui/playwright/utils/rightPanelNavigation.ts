@@ -12,7 +12,6 @@
  */
 
 import { expect, Page } from '@playwright/test';
-import { GlossaryTerm } from '../support/glossary/GlossaryTerm';
 import { TagClass } from '../support/tag/TagClass';
 import { UserClass } from '../support/user/UserClass';
 import { redirectToHomePage } from './common';
@@ -21,33 +20,6 @@ import { visitUserProfilePage } from './user';
 import { waitForResponseWithStatus } from './waitHelpers';
 
 const PANEL_SELECTOR = '[data-testid="entity-summary-panel-container"]';
-
-/**
- * Navigate to a glossary term's Assets tab, click the entity row to open the right panel.
- */
-export async function navigateToGlossaryTermAssetsAndOpenPanel(
-  page: Page,
-  glossaryTerm: GlossaryTerm,
-  entityFqn: string
-): Promise<void> {
-  await glossaryTerm.visitPage(page);
-  const assetsRes = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/v1/search/query') &&
-      response.url().includes('index=all')
-  );
-  await page.getByTestId('assets').click();
-  await assetsRes.catch(() => {
-    // Search response may come quickly — continue regardless
-  });
-  await waitForAllLoadersToDisappear(page);
-  const card = page.getByTestId(`table-data-card_${entityFqn}`);
-  await card.waitFor({ state: 'visible' });
-  // dispatchEvent fires the click on the outer card div directly, so the entity-link
-  // child is never the event target and React Router never triggers navigation.
-  await card.dispatchEvent('click');
-  await page.locator(PANEL_SELECTOR).waitFor({ state: 'visible' });
-}
 
 /**
  * Navigate to a classification tag's assets page, click the entity row to open the right panel.
