@@ -2078,10 +2078,36 @@ describe('ContractImportModal', () => {
           name: mockExistingContract.name,
           displayName: 'OM Contract',
           entity: { id: 'table-1', type: 'table' },
+          odcsQualityRules: [],
+          odcsElementExtensions: [],
+          odcsPreservedFields: {},
         })
       );
       expect(deleteContractById).not.toHaveBeenCalled();
       expect(createContract).not.toHaveBeenCalled();
+    });
+
+    it('should keep the ODCS fields a replace file sets', async () => {
+      (createOrUpdateContract as jest.Mock).mockResolvedValue(
+        mockImportedContract
+      );
+
+      await uploadOpenMetadataFileForReplace(`${validOpenMetadataYaml}
+odcsPreservedFields:
+  slaDefaultElement: id`);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+      });
+
+      await waitFor(() => {
+        expect(createOrUpdateContract).toHaveBeenCalledWith(
+          expect.objectContaining({
+            odcsQualityRules: [],
+            odcsPreservedFields: { slaDefaultElement: 'id' },
+          })
+        );
+      });
     });
 
     it('should leave the existing contract in place when a replace import is rejected', async () => {

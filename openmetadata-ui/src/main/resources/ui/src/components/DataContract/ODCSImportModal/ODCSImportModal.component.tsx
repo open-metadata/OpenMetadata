@@ -163,11 +163,16 @@ const buildContractImportRequest = (
 // before it writes anything, so a rejected import leaves the existing contract,
 // its test suite and its run history in place. Keeping the existing name keeps
 // the contract's fully qualified name, and with it the contract's id.
+// A PUT keeps the ODCS passthrough fields it omits, so they are cleared unless the
+// file sets them: a replaced contract must not export the old contract's ODCS rules.
 const applyReplaceImport = async (
   existingContract: DataContract,
   contractData: CreateDataContract
 ): Promise<DataContract> =>
   createOrUpdateContract({
+    odcsQualityRules: [],
+    odcsElementExtensions: [],
+    odcsPreservedFields: {},
     ...contractData,
     name: existingContract.name,
   });
