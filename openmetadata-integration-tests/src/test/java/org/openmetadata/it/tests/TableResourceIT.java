@@ -1159,6 +1159,179 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
         "Non-matching top-level column should not appear");
   }
 
+  @Test
+  void searchColumns_missingDescriptionFilterReturnsMatchesAcrossPages(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+
+    int totalColumns = 60;
+    int nullDescriptionIndex = 55;
+    int blankDescriptionIndex = 58;
+    List<Column> columns = new ArrayList<>();
+    for (int i = 0; i < totalColumns; i++) {
+      Column column =
+          new Column()
+              .withName(String.format("col_%02d", i))
+              .withDataType(ColumnDataType.VARCHAR)
+              .withDataLength(100)
+              .withDescription("Described column " + i);
+      if (i == nullDescriptionIndex) {
+        column.withDescription(null);
+      }
+      if (i == blankDescriptionIndex) {
+        column.withDescription("   ");
+      }
+      columns.add(column);
+    }
+
+    CreateTable request = new CreateTable();
+    request.setName(ns.prefix("col_missing_desc_filter"));
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setColumns(columns);
+    Table table = createEntity(request);
+
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    String nullDescriptionColumn = String.format("col_%02d", nullDescriptionIndex);
+    String blankDescriptionColumn = String.format("col_%02d", blankDescriptionIndex);
+
+    TableColumnList withoutFilter = searchColumns(client, encodedFqn, "limit=50&offset=0");
+    assertEquals(totalColumns, withoutFilter.getPaging().getTotal());
+
+    TableColumnList described =
+        searchColumns(client, encodedFqn, "limit=100&offset=0&hasDescription=true");
+    assertEquals(
+        totalColumns - 2,
+        described.getPaging().getTotal(),
+        "hasDescription=true counts every described column and leaves out null and blank ones");
+    assertEquals(totalColumns - 2, described.getData().size());
+    assertFalse(
+        described.getData().stream()
+            .anyMatch(
+                c ->
+                    nullDescriptionColumn.equals(c.getName())
+                        || blankDescriptionColumn.equals(c.getName())));
+
+    TableColumnList filtered =
+        searchColumns(client, encodedFqn, "limit=50&offset=0&hasDescription=false");
+    assertEquals(
+        2,
+        filtered.getPaging().getTotal(),
+        "Missing description total should count all matches, not a page");
+    assertEquals(
+        List.of(nullDescriptionColumn, blankDescriptionColumn),
+        filtered.getData().stream().map(Column::getName).toList(),
+        "Null and blank descriptions both count as missing; described columns are excluded");
+
+    TableColumnList filteredById =
+        searchColumnsById(
+            client, table.getId().toString(), "limit=50&offset=0&hasDescription=false");
+    assertEquals(
+        2,
+        filteredById.getPaging().getTotal(),
+        "By-id endpoint should honour the same missing description filter");
+
+    TableColumnList filteredWithQuery =
+        searchColumns(
+            client,
+            encodedFqn,
+            "limit=50&offset=0&hasDescription=false&q=" + blankDescriptionColumn);
+    assertEquals(1, filteredWithQuery.getPaging().getTotal(), "q and hasDescription AND");
+    assertEquals(blankDescriptionColumn, filteredWithQuery.getData().get(0).getName());
+  }
+
+  @Test
+  void searchColumns_missingDescriptionKeepsNestedMatchesAndCombinesWithTags(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+
+    String tagFqn = createClassificationWithTag(client, ns.prefix("MissingDescTag"), "Pii");
+    TagLabel piiLabel =
+        new TagLabel()
+            .withTagFQN(tagFqn)
+            .withSource(TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL)
+            .withState(TagLabel.State.CONFIRMED);
+
+    Column undescribedTaggedChild =
+        new Column()
+            .withName("child_no_desc_tagged")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100)
+            .withTags(List.of(piiLabel));
+    Column undescribedPlainChild =
+        new Column()
+            .withName("child_no_desc_plain")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100);
+    Column describedTaggedChild =
+        new Column()
+            .withName("child_described_tagged")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100)
+            .withDescription("Documented child")
+            .withTags(List.of(piiLabel));
+    Column describedParent =
+        new Column()
+            .withName("struct_parent")
+            .withDataType(ColumnDataType.STRUCT)
+            .withDescription("Documented parent")
+            .withChildren(
+                List.of(undescribedTaggedChild, describedTaggedChild, undescribedPlainChild));
+    Column undescribedFlat =
+        new Column()
+            .withName("flat_no_desc")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100);
+    Column describedFlat =
+        new Column()
+            .withName("flat_described")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100)
+            .withDescription("Documented flat column");
+
+    CreateTable request = new CreateTable();
+    request.setName(ns.prefix("col_missing_desc_nested"));
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setColumns(List.of(describedParent, undescribedFlat, describedFlat));
+    Table table = createEntity(request);
+
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+
+    TableColumnList filtered =
+        searchColumns(client, encodedFqn, "limit=50&offset=0&hasDescription=false");
+    assertEquals(
+        List.of("flat_no_desc", "struct_parent"),
+        filtered.getData().stream().map(Column::getName).toList(),
+        "A described parent stays as the ancestor of its undescribed children");
+    assertEquals(2, filtered.getPaging().getTotal(), "Total counts top-level columns");
+    Column returnedParent =
+        filtered.getData().stream()
+            .filter(c -> "struct_parent".equals(c.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(
+        Set.of("child_no_desc_tagged", "child_no_desc_plain"),
+        returnedParent.getChildren().stream().map(Column::getName).collect(Collectors.toSet()),
+        "Only undescribed children stay under the parent");
+
+    String encodedTag = URLEncoder.encode(tagFqn, StandardCharsets.UTF_8);
+    TableColumnList filteredWithTag =
+        searchColumns(
+            client,
+            encodedFqn,
+            "limit=50&offset=0&fields=tags&hasDescription=false&tags=" + encodedTag);
+    assertEquals(1, filteredWithTag.getPaging().getTotal(), "tags and hasDescription AND");
+    Column taggedParent = filteredWithTag.getData().get(0);
+    assertEquals("struct_parent", taggedParent.getName());
+    assertEquals(
+        List.of("child_no_desc_tagged"),
+        taggedParent.getChildren().stream().map(Column::getName).toList(),
+        "Only the child that is both tagged and undescribed is kept");
+  }
+
   private String createGlossaryTermWithTag(
       OpenMetadataClient client, String glossaryName, String termName, String tagFqn) {
     CreateGlossary createGlossary =

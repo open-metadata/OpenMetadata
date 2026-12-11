@@ -552,32 +552,3 @@ export const verifyEntityTypeFilterInTagAssets = async (
   await page.getByText('Clear').click();
   await clearResponse;
 };
-
-export const selectTagInTagSuggestion = async (
-  page: Page,
-  {
-    searchTerm,
-    tagFqn,
-    triggerTestId = 'tags-input',
-  }: {
-    searchTerm: string;
-    tagFqn: string;
-    triggerTestId?: string;
-  }
-) => {
-  const tagSearchResponse = page.waitForResponse((response) => {
-    const url = response.url();
-    return (
-      url.includes('/api/v1/search/query') &&
-      url.includes('index=tag') &&
-      response.request().method() === 'GET'
-    );
-  });
-
-  await page.getByTestId(triggerTestId).click();
-  await page.getByTestId('search-input').fill(searchTerm);
-  await tagSearchResponse;
-
-  await page.getByTestId(tagFqn).click();
-  await page.keyboard.press('Escape');
-};

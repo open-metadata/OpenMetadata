@@ -13,6 +13,8 @@
 import { Box, Divider } from '@openmetadata/ui-core-components';
 import { useMemo } from 'react';
 import { ExploreQuickFilterField } from '../../../../interface/quickFilter.interface';
+import CustomPropertyQuickFilter from '../../../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter';
+import { AdvanceSearchProvider } from '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
 import ExploreQuickFilters from '../../../Explore/ExploreQuickFilters';
 import {
   GlobalSearchCategory,
@@ -26,6 +28,8 @@ export interface GlobalSearchFilterBarProps {
   query: string;
   facets: GlobalSearchFacetSelection;
   onFacetChange: (field: ExploreQuickFilterField) => void;
+  customPropertyFilter: string;
+  onCustomPropertyFilterChange: (value: string) => void;
 }
 
 /** The active type's own filters (Explore's quick filters), narrowed to the query. */
@@ -34,6 +38,8 @@ const GlobalSearchFilterBar = ({
   query,
   facets,
   onFacetChange,
+  customPropertyFilter,
+  onCustomPropertyFilterChange,
 }: GlobalSearchFilterBarProps) => {
   const config = useMemo(
     () => (category ? getCategoryFilterConfig(category) : undefined),
@@ -62,6 +68,19 @@ const GlobalSearchFilterBar = ({
           ignoreHostSearchState
           immediateApply
           singleLine
+          additionalActions={
+            // The modal sits outside Explore's provider; this one only supplies the custom property fields.
+            <AdvanceSearchProvider
+              isExplorePage={false}
+              loadingFallback={null}
+              updateURL={false}>
+              <CustomPropertyQuickFilter
+                placement="bottom end"
+                value={customPropertyFilter}
+                onApply={onCustomPropertyFilterChange}
+              />
+            </AdvanceSearchProvider>
+          }
           fields={fields}
           index={config.index}
           searchText={query}

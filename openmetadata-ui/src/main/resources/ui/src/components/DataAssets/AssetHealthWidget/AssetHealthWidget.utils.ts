@@ -327,6 +327,9 @@ export const getAssetHealthHeader = (
 
   if (configured.length === 0) {
     header = { tone: AssetHealthTone.Neutral, labelKey: 'label.not-set-up' };
+  } else if (configured.every((row) => row.tone === AssetHealthTone.Neutral)) {
+    // Set up but never run, e.g. an inherited contract: nothing has passed yet.
+    header = { tone: AssetHealthTone.Neutral, labelKey: 'label.not-run-yet' };
   } else if (errorCount >= 2) {
     header = { tone: AssetHealthTone.Error, labelKey: 'label.critical' };
   } else if (errorCount === 1) {
