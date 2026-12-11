@@ -83,6 +83,7 @@ import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.search.IndexManagementClient.IndexStats;
 import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.ReadOperation;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchGateway;
 import org.openmetadata.service.search.SearchHealthStatus;
@@ -90,6 +91,7 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchResultCsvExporter;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.SearchIndex;
+import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
@@ -279,8 +281,13 @@ public class SearchResource {
             .withExplain(explain)
             .withIncludeAggregations(includeAggregations);
 
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        cachedSearch(request, subjectContext), securityContext, request, subjectContext);
+        cachedSearch(request, subjectContext, decision),
+        securityContext,
+        request,
+        subjectContext,
+        decision);
   }
 
   @POST
@@ -338,17 +345,33 @@ public class SearchResource {
             .withSearchAfter(body.getSearchAfter())
             .withExplain(body.getExplain())
             .withIncludeAggregations(body.getIncludeAggregations());
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        cachedSearch(request, subjectContext), securityContext, request, subjectContext);
+        cachedSearch(request, subjectContext, decision),
+        securityContext,
+        request,
+        subjectContext,
+        decision);
   }
 
+  /**
+   * The search response as the caller may see it. {@code decision} is the Search enforcement
+   * decision the hits were read under, so what the hits name follows the same decision.
+   */
   private Response filterSearchResponses(
       Response response,
       SecurityContext securityContext,
       SearchRequest request,
-      SubjectContext subject)
+      SubjectContext subject,
+      SearchAccessDecision decision)
       throws IOException {
-    final var filtered = filterTestCaseResponses(response, securityContext, request);
+    final var filtered =
+        SearchHitLineageFilter.filter(
+            filterTestCaseResponses(response, securityContext, request),
+            authorizer,
+            securityContext,
+            subject,
+            decision);
     return subject.isAdmin()
             && searchRepository
                 .getEntityTypesForIndex(request.getIndex())
@@ -363,13 +386,17 @@ public class SearchResource {
         response, authorizer, securityContext, searchRepository, request);
   }
 
-  private Response cachedSearch(SearchRequest request, SubjectContext subjectContext)
+  private Response cachedSearch(
+      SearchRequest request, SubjectContext subjectContext, SearchAccessDecision decision)
       throws IOException {
-    return cachedSearch(request, subjectContext, CachedSearchLayer.Operation.QUERY);
+    return cachedSearch(request, subjectContext, CachedSearchLayer.Operation.QUERY, decision);
   }
 
   private Response cachedSearch(
-      SearchRequest request, SubjectContext subjectContext, CachedSearchLayer.Operation operation)
+      SearchRequest request,
+      SubjectContext subjectContext,
+      CachedSearchLayer.Operation operation,
+      SearchAccessDecision decision)
       throws IOException {
     // Auth-aware response cache (Item 1). Bots bypass — they do bulk indexing reads with
     // cardinalities that would pollute the user-keyed cache. Uses the layer's loadOrCompute
@@ -380,7 +407,7 @@ public class SearchResource {
     String principal = subjectContext.user() != null ? subjectContext.user().getName() : null;
     boolean cacheable = searchCache != null && searchCache.enabled() && !subjectContext.isBot();
     if (!cacheable) {
-      return executeSearch(request, subjectContext, operation);
+      return executeSearch(request, subjectContext, operation, decision);
     }
 
     // Buffer the upstream response body once so the cache stores exactly what we return. The
@@ -400,7 +427,7 @@ public class SearchResource {
             operation,
             () -> {
               try {
-                Response upstream = executeSearch(request, subjectContext, operation);
+                Response upstream = executeSearch(request, subjectContext, operation, decision);
                 capturedResponse[0] = upstream;
                 if (upstream.getStatus() != 200) {
                   return null; // don't cache non-200; loadOrCompute treats null as "no cache write"
@@ -428,17 +455,20 @@ public class SearchResource {
     // response was non-cacheable, so the cache stayed empty and we received body=null. Fall
     // through to a live call (this is rare and only affects the second+ caller of a query
     // that's currently returning errors).
-    return executeSearch(request, subjectContext, operation);
+    return executeSearch(request, subjectContext, operation, decision);
   }
 
   private Response executeSearch(
-      SearchRequest request, SubjectContext subjectContext, CachedSearchLayer.Operation operation)
+      SearchRequest request,
+      SubjectContext subjectContext,
+      CachedSearchLayer.Operation operation,
+      SearchAccessDecision decision)
       throws IOException {
     SearchGateway gateway = searchRepository.getSearchGateway();
     AccessScope scope = AccessScope.forUser(subjectContext);
     return operation == CachedSearchLayer.Operation.ENTITY_TYPE_COUNTS
         ? gateway.countByType(request, request.getIndex(), scope)
-        : gateway.search(request, scope);
+        : gateway.search(request, scope, decision);
   }
 
   @GET
@@ -803,11 +833,13 @@ public class SearchResource {
             .withSearchAfter(SearchUtils.searchAfter(searchAfter))
             .withExplain(explain);
 
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
         searchRepository.searchWithNLQ(request, subjectContext),
         securityContext,
         request,
-        subjectContext);
+        subjectContext,
+        decision);
   }
 
   @GET
@@ -877,6 +909,7 @@ public class SearchResource {
       throws IOException {
 
     final var subject = getSubjectContext(securityContext);
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
         searchRepository
             .getSearchGateway()
@@ -884,7 +917,8 @@ public class SearchResource {
                 fieldName, fieldValue, index, deleted, from, size, AccessScope.forUser(subject)),
         securityContext,
         new SearchRequest().withIndex(index),
-        subject);
+        subject,
+        decision);
   }
 
   @GET
@@ -1117,7 +1151,11 @@ public class SearchResource {
             .withIncludeAggregations(false);
 
     request.setIndex(index);
-    return cachedSearch(request, subjectContext, CachedSearchLayer.Operation.ENTITY_TYPE_COUNTS);
+    return cachedSearch(
+        request,
+        subjectContext,
+        CachedSearchLayer.Operation.ENTITY_TYPE_COUNTS,
+        SearchAccessDecision.capture());
   }
 
   @POST

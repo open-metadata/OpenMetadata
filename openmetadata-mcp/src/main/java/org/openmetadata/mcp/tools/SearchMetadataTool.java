@@ -34,6 +34,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.search.SearchAccessDecision;
+import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
@@ -338,14 +339,19 @@ public class SearchMetadataTool implements McpTool {
             .withTrackTotalHits(true);
 
     SubjectContext subjectContext = getSubjectContext(securityContext);
+    SearchAccessDecision decision =
+        searchAccessDecision == null ? SearchAccessDecision.capture() : searchAccessDecision;
     Response response =
-        searchAccessDecision == null
-            ? Entity.getSearchRepository().search(searchRequest, subjectContext)
-            : Entity.getSearchRepository()
-                .search(searchRequest, subjectContext, searchAccessDecision);
+        Entity.getSearchRepository().search(searchRequest, subjectContext, decision);
     response =
         TestCaseSearchMasker.maskSearch(
             response, authorizer, securityContext, Entity.getSearchRepository(), searchRequest);
+    // Only a requested upstreamLineage reaches the caller, so only then is it worth deciding.
+    if (requestedFields.contains(UPSTREAM_LINEAGE_FIELD)) {
+      response =
+          SearchHitLineageFilter.filter(
+              response, authorizer, securityContext, subjectContext, decision);
+    }
 
     Map<String, Object> searchResponse;
     if (response.getEntity() instanceof String responseStr) {

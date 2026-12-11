@@ -58,8 +58,12 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  *   <li>nodes the caller cannot view are removed, and so is every node reachable from the root only
  *       through one of them;
  *   <li>edges keep only kept endpoints, and lose a pipeline the caller cannot view;
- *   <li>a kept node's {@code upstreamLineage} keeps only entries from assets the caller can view.
+ *   <li>a kept node's {@code upstreamLineage} follows {@link UpstreamLineageEntries}: only entries
+ *       from assets the caller can view, each with its pipeline only if the caller can view it.
  * </ul>
+ *
+ * <p>The same {@code upstreamLineage} rule applies to search hits, through {@link
+ * #filterUpstreamLineage}.
  *
  * <p>Decisions come from {@link ViewPermissionFilter}, which fails closed: anything past {@link
  * #MAX_FILTERED_REFERENCES} is hidden unchecked. Admins see everything.
@@ -68,22 +72,19 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 @Slf4j
 public class SearchLineagePermissionFilter {
   private static final int MAX_FILTERED_REFERENCES = 1000;
-  private static final String UPSTREAM_LINEAGE = "upstreamLineage";
-  private static final String FROM_ENTITY = "fromEntity";
-  private static final String PIPELINE = "pipeline";
   private static final String ID = "id";
   private static final String TYPE = "type";
   private static final String ENTITY_TYPE = "entityType";
   private static final String FQN = "fullyQualifiedName";
 
-  // Never authorized and never viewable: it stands for a reference this filter cannot identify.
-  private static final EntityReference UNRESOLVABLE =
-      new EntityReference().withId(new UUID(0L, 0L)).withType("unresolvable");
-
   private final ViewPermissionFilter viewFilter;
 
   public SearchLineagePermissionFilter(Authorizer authorizer) {
-    this.viewFilter = new ViewPermissionFilter(authorizer);
+    this(new ViewPermissionFilter(authorizer));
+  }
+
+  SearchLineagePermissionFilter(ViewPermissionFilter viewFilter) {
+    this.viewFilter = viewFilter;
   }
 
   /**
@@ -160,6 +161,21 @@ public class SearchLineagePermissionFilter {
     keep.add(request.getFqn());
     retainOnly(securityContext, page, keep);
     return page;
+  }
+
+  /**
+   * The {@code upstreamLineage} of {@code documents} as the caller may see them, cut in place, for
+   * documents the caller was already allowed to read, such as one page of search hits. One batched
+   * decision covers every document. The caller decides whether this caller's reads are filtered.
+   */
+  public void filterUpstreamLineage(
+      SecurityContext securityContext, List<Map<String, Object>> documents) {
+    List<List<Map<String, Object>>> entryLists =
+        documents.stream().map(UpstreamLineageEntries::of).toList();
+    Map<UUID, EntityReference> referenced = new LinkedHashMap<>();
+    entryLists.forEach(entries -> UpstreamLineageEntries.addReferences(entries, referenced));
+    Set<UUID> viewable = viewableIds(securityContext, referenced.values());
+    entryLists.forEach(entries -> UpstreamLineageEntries.retainViewable(entries, viewable));
   }
 
   /** The depth-based request for the graph an entity-count page is cut from. */
@@ -257,7 +273,10 @@ public class SearchLineagePermissionFilter {
     edges.stream()
         .filter(edge -> !isViewable(edgePipeline(edge), viewable))
         .forEach(edge -> edge.setPipeline(null));
-    lineage.getNodes().values().forEach(node -> hideUnviewableUpstreamLineage(node, viewable));
+    lineage
+        .getNodes()
+        .values()
+        .forEach(node -> UpstreamLineageEntries.retainViewable(upstreamLineageOf(node), viewable));
   }
 
   private Set<UUID> viewableReferences(
@@ -266,29 +285,17 @@ public class SearchLineagePermissionFilter {
       Collection<NodeInformation> nodes,
       Set<UUID> keptIds) {
     Map<UUID, EntityReference> referenced = new LinkedHashMap<>();
-    edges.forEach(edge -> addReference(referenced, edgePipeline(edge)));
-    for (NodeInformation node : nodes) {
-      for (Map<String, Object> entry : upstreamLineageOf(node)) {
-        addReference(referenced, mapRef(entry.get(FROM_ENTITY), null));
-        addReference(referenced, mapRef(entry.get(PIPELINE), null));
-      }
-    }
+    edges.forEach(edge -> UpstreamLineageEntries.addReference(referenced, edgePipeline(edge)));
+    nodes.forEach(
+        node -> UpstreamLineageEntries.addReferences(upstreamLineageOf(node), referenced));
     referenced.keySet().removeAll(keptIds);
     Set<UUID> viewable = new HashSet<>(viewableIds(securityContext, referenced.values()));
     viewable.addAll(keptIds);
     return viewable;
   }
 
-  private static void hideUnviewableUpstreamLineage(NodeInformation node, Set<UUID> viewable) {
-    List<Map<String, Object>> entries = upstreamLineageOf(node);
-    entries.removeIf(entry -> !isViewable(mapRef(entry.get(FROM_ENTITY), null), viewable));
-    entries.stream()
-        .filter(entry -> !isViewable(mapRef(entry.get(PIPELINE), null), viewable))
-        .forEach(entry -> entry.remove(PIPELINE));
-  }
-
   private static EntityReference edgePipeline(EsLineageData edge) {
-    return mapRef(edge.getPipeline(), edge.getPipelineEntityType());
+    return UpstreamLineageEntries.mapRef(edge.getPipeline(), edge.getPipelineEntityType());
   }
 
   private static List<EsLineageData> allEdges(SearchLineageResult lineage) {
@@ -334,30 +341,8 @@ public class SearchLineagePermissionFilter {
     return ref == null || viewable.contains(ref.getId());
   }
 
-  private static void addReference(Map<UUID, EntityReference> references, EntityReference ref) {
-    if (ref != null && ref != UNRESOLVABLE) {
-      references.putIfAbsent(ref.getId(), ref);
-    }
-  }
-
-  /**
-   * The node's {@code upstreamLineage}, made mutable in place. A node whose entries cannot be read
-   * loses them, rather than keeping entries this filter could not check.
-   */
-  @SuppressWarnings("unchecked")
   private static List<Map<String, Object>> upstreamLineageOf(NodeInformation node) {
-    Map<String, Object> entity = node == null ? null : node.getEntity();
-    if (entity == null || !(entity.get(UPSTREAM_LINEAGE) instanceof List<?> entries)) {
-      return new ArrayList<>();
-    }
-    List<Map<String, Object>> readable = new ArrayList<>();
-    for (Object entry : entries) {
-      if (entry instanceof Map<?, ?> map) {
-        readable.add((Map<String, Object>) map);
-      }
-    }
-    entity.put(UPSTREAM_LINEAGE, readable);
-    return readable;
+    return UpstreamLineageEntries.of(node == null ? null : node.getEntity());
   }
 
   /** A node the filter cannot identify is not returned: it has no decision. */
@@ -367,36 +352,13 @@ public class SearchLineagePermissionFilter {
         (key, node) -> {
           Map<String, Object> entity = node == null ? null : node.getEntity();
           Object type = entity == null ? null : entity.getOrDefault(ENTITY_TYPE, entity.get(TYPE));
-          EntityReference ref = entity == null ? null : reference(entity.get(ID), type);
+          EntityReference ref =
+              entity == null ? null : UpstreamLineageEntries.reference(entity.get(ID), type);
           if (ref != null) {
             refs.put(key, ref);
           }
         });
     return refs;
-  }
-
-  /**
-   * A reference stored as a map, or null when there is none. One that cannot be resolved to a type
-   * and id cannot be checked, so it counts as naming an asset the caller cannot view.
-   */
-  private static EntityReference mapRef(Object value, String defaultType) {
-    if (!(value instanceof Map<?, ?> map) || map.isEmpty()) {
-      return null;
-    }
-    Object type = map.get(TYPE) != null ? map.get(TYPE) : defaultType;
-    EntityReference ref = reference(map.get(ID), type);
-    return ref != null ? ref : UNRESOLVABLE;
-  }
-
-  private static EntityReference reference(Object id, Object type) {
-    if (id == null || type == null || nullOrEmpty(type.toString())) {
-      return null;
-    }
-    try {
-      return new EntityReference().withId(UUID.fromString(id.toString())).withType(type.toString());
-    } catch (IllegalArgumentException e) {
-      return null;
-    }
   }
 
   private static Collection<EsLineageData> edgesOf(Map<String, EsLineageData> edges) {
