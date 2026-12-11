@@ -28,7 +28,9 @@ import org.openmetadata.schema.entity.data.Container;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Verifies memory-control guards across {@link CachedReadBundle}, {@link CachedTagUsageDao}, {@link
@@ -37,6 +39,30 @@ import org.openmetadata.schema.utils.ResultList;
 class CachedMemoryGuardsTest {
 
   private static final String TYPE = "table";
+
+  @Test
+  void aLatePageFromAnOlderServerCannotOverwriteTheCurrentPage() {
+    final InMemoryCacheProvider cache = new InMemoryCacheProvider();
+    final CacheKeys keys = new CacheKeys("om");
+    final ChildrenPageCache pages = new ChildrenPageCache(cache, keys, new CacheConfig());
+    final String parent = "svc.parent";
+    pages.invalidate("container", parent);
+    final String version = cache.get(keys.childrenVersion("container", parent)).orElseThrow();
+    final ResultList<Container> current =
+        new ResultList<>(List.of(new Container().withName("restored")), null, null, 1);
+    pages.put("container", parent, 10, 0, Include.NON_DELETED, current);
+    // A server still on the old release stamps the result of its earlier SELECT at write time.
+    final String legacyKey =
+        "om:kids:container:%s:v%s:ind:l10:o0"
+            .formatted(FullyQualifiedName.buildHash(parent), version);
+    cache.set(
+        legacyKey,
+        JsonUtils.pojoToJson(new ResultList<>(List.of(), null, null, 0)),
+        Duration.ofMinutes(1));
+    assertEquals(
+        "restored",
+        pages.get("container", parent, 10, 0, Include.NON_DELETED).getData().getFirst().getName());
+  }
 
   @Test
   void missingChildrenVersionCannotReviveAnOldPage() {

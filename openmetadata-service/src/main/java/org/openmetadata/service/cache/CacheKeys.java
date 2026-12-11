@@ -169,6 +169,8 @@ public final class CacheKeys {
    * Cached page of {@code /v1/&lt;entityType&gt;/name/{parentFqn}/children}. Keyed by the
    * parent's FQN hash + the per-parent version + page coordinates so a single version bump
    * orphans every cached page in one shot.
+   * The payload namespace separates reads from older servers that stamp pages after their query.
+   * Both server versions invalidate the same parent version key.
    *
    * <p>{@code includeTag} (a 1-2 char tag — "nd" / "a" / "d", derived from the
    * {@link org.openmetadata.schema.type.Include} enum value) is part of the key because the
@@ -180,7 +182,7 @@ public final class CacheKeys {
       String type, String parentFqn, String version, int limit, int offset, String includeTag) {
     String fqnHash = FullyQualifiedName.buildHash(parentFqn);
     return ns
-        + ":kids:"
+        + ":kids2:"
         + type
         + ":"
         + fqnHash
