@@ -21,11 +21,16 @@ import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.APISchema;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.ContainerDataModel;
 import org.openmetadata.schema.type.DescriptionUpdatePayload;
 import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldDataType;
+import org.openmetadata.schema.type.MessageSchema;
 import org.openmetadata.schema.type.MlFeature;
 import org.openmetadata.schema.type.MlFeatureDataType;
+import org.openmetadata.schema.type.SchemaType;
 import org.openmetadata.schema.type.SearchIndexDataType;
 import org.openmetadata.schema.type.SearchIndexField;
 import org.openmetadata.schema.type.TaskCategory;
@@ -37,8 +42,8 @@ import org.openmetadata.schema.utils.JsonUtils;
 /**
  * Approving a description task about a nested field writes the description onto that field: API
  * endpoint request and response schema fields, a data model's columns, an ML model's features, and
- * a search index's fields, top-level and nested. {@link TaskResourceIT} covers table columns and
- * topic schema fields.
+ * a search index's fields, top-level and nested, a topic's nested schema fields and a container's
+ * data model columns. {@link TaskResourceIT} covers table columns and top-level topic fields.
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
@@ -108,6 +113,25 @@ class TaskNestedFieldResolutionIT {
                 "mlFeatures.sales.description",
                 "/mlFeatures",
                 List.of("sales")),
+            new Target(
+                "topic nested schema field",
+                "topic",
+                TaskNestedFieldResolutionIT::topic,
+                entity -> new TopicResourceIT().getEntity(entity.getId().toString()),
+                "messageSchema.schemaFields.default.name.last_name.description",
+                "/messageSchema/schemaFields",
+                List.of("default", "name", "last_name")),
+            new Target(
+                "container data model column",
+                "container",
+                TaskNestedFieldResolutionIT::container,
+                entity ->
+                    SdkClients.adminClient()
+                        .containers()
+                        .get(entity.getId().toString(), "dataModel"),
+                "dataModel.columns.pw_object.description",
+                "/dataModel/columns",
+                List.of("pw_object")),
             new Target(
                 "searchIndex field",
                 "searchIndex",
@@ -187,27 +211,56 @@ class TaskNestedFieldResolutionIT {
     return match;
   }
 
+  /** A record field {@code default} holding {@code name}, which holds {@code last_name}. */
+  private static List<Field> nestedFields() {
+    return List.of(
+        new Field()
+            .withName("default")
+            .withDataType(FieldDataType.RECORD)
+            .withChildren(
+                List.of(
+                    new Field()
+                        .withName("name")
+                        .withDataType(FieldDataType.RECORD)
+                        .withChildren(
+                            List.of(
+                                new Field()
+                                    .withName("last_name")
+                                    .withDataType(FieldDataType.STRING))))));
+  }
+
   private static EntityInterface<?> apiEndpoint(final TestNamespace ns) {
-    final List<Field> fields =
-        List.of(
-            new Field()
-                .withName("default")
-                .withDataType(FieldDataType.RECORD)
-                .withChildren(
-                    List.of(
-                        new Field()
-                            .withName("name")
-                            .withDataType(FieldDataType.RECORD)
-                            .withChildren(
-                                List.of(
-                                    new Field()
-                                        .withName("last_name")
-                                        .withDataType(FieldDataType.STRING))))));
+    final List<Field> fields = nestedFields();
     final APIEndpointResourceIT it = new APIEndpointResourceIT();
     return it.createEntity(
         it.createMinimalRequest(ns)
             .withRequestSchema(new APISchema().withSchemaFields(fields))
             .withResponseSchema(new APISchema().withSchemaFields(fields)));
+  }
+
+  private static EntityInterface<?> topic(final TestNamespace ns) {
+    final TopicResourceIT it = new TopicResourceIT();
+    return it.createEntity(
+        it.createMinimalRequest(ns)
+            .withMessageSchema(
+                new MessageSchema()
+                    .withSchemaText("{\"type\":\"record\",\"name\":\"Person\"}")
+                    .withSchemaType(SchemaType.Avro)
+                    .withSchemaFields(nestedFields())));
+  }
+
+  private static EntityInterface<?> container(final TestNamespace ns) {
+    final ContainerResourceIT it = new ContainerResourceIT();
+    return it.createEntity(
+        it.createMinimalRequest(ns)
+            .withDataModel(
+                new ContainerDataModel()
+                    .withIsPartitioned(false)
+                    .withColumns(
+                        List.of(
+                            new Column()
+                                .withName("pw_object")
+                                .withDataType(ColumnDataType.STRING)))));
   }
 
   private static Object readApiEndpoint(final EntityInterface<?> entity) {
