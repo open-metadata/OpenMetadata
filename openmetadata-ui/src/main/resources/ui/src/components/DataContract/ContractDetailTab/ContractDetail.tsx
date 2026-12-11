@@ -300,18 +300,22 @@ const ContractDetail: React.FC<{
     [isRunning, t]
   );
 
-  const approvedStamp = isApprovedStatus(contract?.entityStatus) ? (
-    <img
-      alt={t('label.approved-entity', {
-        entity: t('label.contract'),
-      })}
-      className="contract-status-img"
-      data-testid="contract-approved-stamp"
-      height={90}
-      src={approvedIcon}
-      width={90}
-    />
-  ) : null;
+  const approvedStamp = useMemo(
+    () =>
+      isApprovedStatus(contract?.entityStatus) ? (
+        <img
+          alt={t('label.approved-entity', {
+            entity: t('label.contract'),
+          })}
+          className="contract-status-img"
+          data-testid="contract-approved-stamp"
+          height={90}
+          src={approvedIcon}
+          width={90}
+        />
+      ) : null,
+    [contract?.entityStatus, t]
+  );
 
   const renderDataContractHeader = useMemo(() => {
     if (!contract) {
