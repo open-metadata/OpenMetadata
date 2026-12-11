@@ -329,8 +329,8 @@ describe('LineageNodeLabelV1', () => {
 
     describe('lineageMapChildrenCount precedence', () => {
       it('should prefer the scene full count over the truncated local count', () => {
-        // Simulates a Field-band scene node: the backend ships a 10-item
-        // (server-trimmed to FIELD_ENDPOINTS_PER_NODE) columns array while the
+        // Simulates a Field-band scene node: the backend ships a trimmed
+        // columns array (only the columns with visible edges) while the
         // scene graph supplies the true total via lineageMapChildrenCount.
         const truncatedNode = {
           ...mockBasicNode,

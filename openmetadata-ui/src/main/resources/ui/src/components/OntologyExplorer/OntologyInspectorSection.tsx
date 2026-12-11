@@ -175,36 +175,42 @@ export const InspectorForm = ({
       className="tw:border-brand tw:outline-4 tw:outline-utility-brand-100"
       data-testid={testId}
       size="sm">
-      <Card.Content className="tw:flex tw:flex-col tw:gap-3 tw:p-4">
-        <Box align="center" gap={2}>
-          <Typography
-            className="tw:flex-1 tw:text-secondary"
-            size="text-xs"
-            weight="semibold">
-            {title}
-          </Typography>
-          <ButtonUtility
-            color="tertiary"
-            icon={XClose}
-            size="sm"
-            tooltip={t('label.cancel')}
-            onClick={onCancel}
-          />
-        </Box>
-        {children}
-        <Box gap={2} justify="end">
-          <Button color="secondary" size="sm" type="button" onPress={onCancel}>
-            {t('label.cancel')}
-          </Button>
-          <Button
-            color="primary"
-            data-testid={submitTestId}
-            isDisabled={isSubmitDisabled}
-            size="sm"
-            type="button"
-            onPress={onSubmit}>
-            {submitLabel}
-          </Button>
+      <Card.Content className="tw:p-4">
+        <Box direction="col" gap={3}>
+          <Box align="center" gap={2}>
+            <Typography
+              className="tw:flex-1 tw:text-secondary"
+              size="text-xs"
+              weight="semibold">
+              {title}
+            </Typography>
+            <ButtonUtility
+              color="tertiary"
+              icon={XClose}
+              size="sm"
+              tooltip={t('label.cancel')}
+              onClick={onCancel}
+            />
+          </Box>
+          {children}
+          <Box gap={2} justify="end">
+            <Button
+              color="secondary"
+              size="sm"
+              type="button"
+              onPress={onCancel}>
+              {t('label.cancel')}
+            </Button>
+            <Button
+              color="primary"
+              data-testid={submitTestId}
+              isDisabled={isSubmitDisabled}
+              size="sm"
+              type="button"
+              onPress={onSubmit}>
+              {submitLabel}
+            </Button>
+          </Box>
         </Box>
       </Card.Content>
     </Card>

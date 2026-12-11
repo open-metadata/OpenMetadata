@@ -97,39 +97,14 @@
       "count": 2
     }
   },
-  "playwright/e2e/Features/DataQuality/ColumnLevelTests.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
-  "playwright/e2e/Features/DataQuality/DataQualityDashboard.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    }
-  },
-  "playwright/e2e/Features/DataQuality/TableLevelTests.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    }
-  },
   "playwright/e2e/Features/DataQuality/TestCaseResultPermissions.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
     }
   },
-  "playwright/e2e/Features/DataQuality/TestDefinitionPermissions.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
   "playwright/e2e/Features/EntitySummaryPanel.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 4
-    }
-  },
-  "playwright/e2e/Features/FailedTestCaseSampleData.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
     }
   },
   "playwright/e2e/Features/Glossary/GlossaryAdvancedOperations.spec.ts": {
@@ -310,11 +285,6 @@
       "count": 2
     }
   },
-  "playwright/e2e/Flow/ObservabilityAlerts.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    }
-  },
   "playwright/e2e/Flow/SchemaTable.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 3
@@ -395,7 +365,7 @@
   },
   "playwright/e2e/Pages/ExploreTree.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 4
+      "count": 1
     }
   },
   "playwright/e2e/Pages/Glossary.spec.ts": {
@@ -433,14 +403,6 @@
       "count": 8
     }
   },
-  "playwright/e2e/Pages/SearchSettings.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 1
-    },
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
   "playwright/e2e/Pages/Tag.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -461,14 +423,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Pages/TestSuiteDetailsPage.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    },
-    "playwright/no-wait-for-selector": {
-      "count": 1
-    }
-  },
   "playwright/e2e/Pages/UserDetails.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -476,7 +430,7 @@
   },
   "playwright/e2e/Search/SearchRelevance.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 2
+      "count": 1
     }
   },
   "playwright/e2e/VersionPages/EntityVersionPages.spec.ts": {
@@ -570,7 +524,7 @@
   },
   "playwright/utils/dataQuality.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 5
+      "count": 3
     }
   },
   "playwright/utils/entity.ts": {
