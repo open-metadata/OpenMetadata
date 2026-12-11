@@ -4,6 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.net.URI;
@@ -34,6 +35,7 @@ import org.apache.jena.vocabulary.RDFS;
 import org.apache.jena.vocabulary.SKOS;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.ServiceEntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfOwnedResources;
 import org.openmetadata.service.rdf.RdfUtils;
@@ -86,6 +88,17 @@ public class RdfPropertyMapper {
           "sourceConfig",
           "openMetadataServerConnection",
           "authenticationMechanism");
+  // History embeds package content. The relationship writer projects skill links as edges;
+  // an opaque JSON literal containing the entire reference list would bypass target visibility.
+  private static final Set<String> SKILL_NON_GRAPH_PROPERTIES =
+      Set.of(
+          "instructions",
+          "files",
+          "changeDescription",
+          "incrementalChangeDescription",
+          "usedByAgents",
+          "dataSources");
+
   private static final Set<String> NON_GRAPH_PROPERTIES =
       Stream.concat(
               Stream.of("changeDescription", "votes", "isFirstTimeUser"),
@@ -268,8 +281,19 @@ public class RdfPropertyMapper {
     mapDocumentToRdf(entity, entityJson, labels, entityResource, model);
   }
 
-  JsonNode document(EntityInterface<?> entity) {
-    return objectMapper.valueToTree(entity);
+  ObjectNode document(EntityInterface<?> entity) {
+    final ObjectNode document = objectMapper.valueToTree(entity);
+    document.remove(CREDENTIAL_PROPERTIES);
+    if (entity instanceof AISkill
+        || Entity.AI_SKILL.equals(entity.getEntityReference().getType())) {
+      document.remove(SKILL_NON_GRAPH_PROPERTIES);
+    }
+    return document;
+  }
+
+  public static boolean isIndexableEntityField(String entityType, String fieldName) {
+    return isIndexableEntityField(fieldName)
+        && !(Entity.AI_SKILL.equals(entityType) && SKILL_NON_GRAPH_PROPERTIES.contains(fieldName));
   }
 
   /**

@@ -22,6 +22,7 @@ import jakarta.json.JsonObject;
 import jakarta.json.JsonPatch;
 import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
+import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,6 +37,9 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.ResourceRegistry;
+import org.openmetadata.service.resources.ai.AISkillVisibility;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 /**
@@ -60,6 +64,20 @@ public class JsonPatchUtils {
       Caffeine.newBuilder().maximumSize(MAX_INTROSPECTED_TYPES).build();
 
   private JsonPatchUtils() {}
+
+  /** Check source visibility before resolving edit operations, which may apply the patch to compare tags. */
+  public static void authorize(
+      final Authorizer authorizer,
+      final SecurityContext caller,
+      final ResourceContextInterface resource,
+      final JsonPatch patch) {
+    final String type = resource.getResource();
+    if (Entity.AI_SKILL.equals(type) && AISkillVisibility.requiresPackageRead(patch)) {
+      authorizer.authorize(
+          caller, new OperationContext(type, MetadataOperation.VIEW_ALL), resource);
+    }
+    authorizer.authorize(caller, new OperationContext(type, patch), resource);
+  }
 
   public static Set<MetadataOperation> getMetadataOperations(
       ResourceContextInterface resourceContextInterface, JsonPatch jsonPatch) {

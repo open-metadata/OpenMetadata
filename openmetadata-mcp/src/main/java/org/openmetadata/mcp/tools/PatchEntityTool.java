@@ -22,10 +22,10 @@ import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
-import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.BoundedJsonPatch;
+import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.RestUtil;
 
 /**
@@ -118,10 +118,11 @@ public class PatchEntityTool implements McpTool {
 
     // The permission comes from the patch itself: the operations it carries decide which
     // MetadataOperations are checked, exactly as the REST resource does it.
-    authorizer.authorize(
+    JsonPatchUtils.authorize(
+        authorizer,
         securityContext,
-        new OperationContext(entityType, jsonPatch),
-        new ResourceContext<>(entityType, null, fqn, ResourceContextInterface.Operation.PATCH));
+        new ResourceContext<>(entityType, null, fqn, ResourceContextInterface.Operation.PATCH),
+        jsonPatch);
 
     // The response echoes the changed fields, so this write answers a read as well: apply the
     // per-entity visibility rules the authorize() above cannot see, since they live outside the

@@ -5,9 +5,13 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 import static org.openmetadata.service.security.mask.PIIMasker.MASKED_VALUE;
 
+import jakarta.json.JsonObject;
+import jakarta.json.JsonPatch;
+import jakarta.json.JsonValue;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -21,6 +25,8 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.resources.EntityResource.ReferenceListField;
 import org.openmetadata.service.security.ViewPermissionFilter;
 
@@ -38,7 +44,72 @@ public final class AISkillVisibility {
           new ReferenceListField<>(
               DATA_SOURCES, AISkill::getDataSources, AISkill::setDataSources, true));
 
+  // These stored sources can contain references whose targets need independent authorization.
+  private static final Set<String> UNPROJECTED_SOURCES =
+      Set.of(
+          "",
+          "/",
+          "/" + USED_BY_AGENTS,
+          "/" + DATA_SOURCES,
+          "/changeDescription",
+          "/incrementalChangeDescription");
+  private static final Set<String> SKILL_FIELDS = Set.copyOf(Entity.getEntityFields(AISkill.class));
+
   private AISkillVisibility() {}
+
+  /** Read prerequisites are resolved from the pointers alone, before evaluating any operation. */
+  public static boolean requiresPackageRead(final JsonPatch patch) {
+    boolean readsBody = false;
+    for (final JsonValue entry : patch.toJsonArray()) {
+      final JsonObject operation = entry.asJsonObject();
+      final String op = operation.getString("op", "");
+      final String source =
+          switch (op.toLowerCase(Locale.ROOT)) {
+            case "copy", "move" -> operation.getString("from", "");
+            case "test" -> operation.getString("path", "");
+            default -> null;
+          };
+      if (source != null) {
+        final int separator = source.indexOf('/', 1);
+        final String field = separator < 0 ? source : source.substring(0, separator);
+        if (UNPROJECTED_SOURCES.contains(field)) {
+          throw new BadRequestException(
+              "A skill patch cannot read a whole document, filtered reference list or change history");
+        }
+        readsBody |= field.equals("/" + INSTRUCTIONS) || field.equals("/" + FILES);
+      }
+    }
+    return readsBody;
+  }
+
+  /** Generic MCP responses describe working metadata. Only an explicit package read resolves a release. */
+  public static AISkill metadataCopy(
+      AISkill skill, ViewPermissionFilter permissions, SecurityContext caller) {
+    final AISkill metadata = visibleCopy(skill, permissions, caller);
+    metadata.setInstructions(null);
+    metadata.setFiles(null);
+    metadata.setIncrementalChangeDescription(null);
+    final ChangeDescription changes = metadata.getChangeDescription();
+    if (changes != null) {
+      metadata.setChangeDescription(
+          new ChangeDescription()
+              .withFieldsAdded(namesOnly(changes.getFieldsAdded()))
+              .withFieldsUpdated(namesOnly(changes.getFieldsUpdated()))
+              .withFieldsDeleted(namesOnly(changes.getFieldsDeleted())));
+    }
+    return metadata;
+  }
+
+  private static List<FieldChange> namesOnly(final List<FieldChange> changes) {
+    return listOrEmpty(changes).stream()
+        .map(FieldChange::getName)
+        .filter(Objects::nonNull)
+        .map(name -> name.split("\\.", 2)[0])
+        .filter(SKILL_FIELDS::contains)
+        .distinct()
+        .map(name -> new FieldChange().withName(name))
+        .toList();
+  }
 
   public static AISkill visibleCopy(
       AISkill skill, ViewPermissionFilter permissions, SecurityContext caller) {
@@ -141,7 +212,11 @@ public final class AISkillVisibility {
     return name != null
         && (nestedReference(name, USED_BY_AGENTS)
             || nestedReference(name, DATA_SOURCES)
-            || (!showBody && (name.startsWith(INSTRUCTIONS) || name.startsWith(FILES))));
+            || (!showBody && isPackageField(name)));
+  }
+
+  public static boolean isPackageField(final String name) {
+    return name != null && (name.startsWith(INSTRUCTIONS) || name.startsWith(FILES));
   }
 
   private static boolean nestedReference(String name, String field) {

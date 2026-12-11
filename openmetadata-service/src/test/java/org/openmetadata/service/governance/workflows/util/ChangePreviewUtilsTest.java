@@ -34,6 +34,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -48,6 +49,27 @@ import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.Fie
 
 class ChangePreviewUtilsTest {
   private static final GlossaryTerm TERM = new GlossaryTerm().withName("t");
+
+  @Test
+  void aStoredSkillReviewPreviewOnlyCarriesMetadata() {
+    final var pending =
+        new ChangeDescription()
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange()
+                        .withName("instructions")
+                        .withOldValue("old-body")
+                        .withNewValue("new-body"),
+                    new FieldChange().withName("files.private-path").withNewValue("file-value"),
+                    new FieldChange().withName("description").withNewValue("revised metadata")));
+    final var payload =
+        ChangePreviewUtils.buildProposedChangesPayload(new AISkill(), null, pending);
+    final String json = JsonUtils.pojoToJson(payload);
+    assertTrue(json.contains("revised metadata"), json);
+    for (final String value : List.of("old-body", "new-body", "private-path", "file-value")) {
+      assertFalse(json.contains(value), json);
+    }
+  }
 
   @Test
   void mcpTaskPreviewMasksConnectionChangesWithoutChangingPendingValues() {

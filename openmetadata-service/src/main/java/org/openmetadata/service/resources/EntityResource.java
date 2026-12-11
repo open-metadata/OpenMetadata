@@ -1602,11 +1602,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    OperationContext operationContext = new OperationContext(entityType, patch);
-    authorizer.authorize(
+    JsonPatchUtils.authorize(
+        authorizer,
         securityContext,
-        operationContext,
-        getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
+        getResourceContextById(id, ResourceContextInterface.Operation.PATCH),
+        patch);
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     PatchResponse<T> response =
         repository.patch(
@@ -1679,11 +1679,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    OperationContext operationContext = new OperationContext(entityType, patch);
-    authorizer.authorize(
+    JsonPatchUtils.authorize(
+        authorizer,
         securityContext,
-        operationContext,
-        getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH));
+        getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH),
+        patch);
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     Supplier<T> stored =
         () ->

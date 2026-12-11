@@ -36,10 +36,10 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
-import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.ChildFieldResolver;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.RestUtil.PatchResponse;
 
 /**
@@ -157,12 +157,11 @@ final class EntityPatchBatch<T extends EntityInterface<?>> {
 
   private void authorize(T original, JsonPatch patch, BulkFieldHydrator loaded) {
     String entityType = repository.getEntityType();
-    requester
-        .authorizer()
-        .authorize(
-            requester.securityContext(),
-            new OperationContext(entityType, patch),
-            new ResourceContext<>(entityType, original, repository, loaded));
+    JsonPatchUtils.authorize(
+        requester.authorizer(),
+        requester.securityContext(),
+        new ResourceContext<>(entityType, original, repository, loaded),
+        patch);
   }
 
   private Optional<String> prepare(T original, JsonPatch patch) {
