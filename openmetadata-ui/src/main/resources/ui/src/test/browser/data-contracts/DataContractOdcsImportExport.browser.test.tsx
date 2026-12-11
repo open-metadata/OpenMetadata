@@ -28,17 +28,17 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
+  DataContract,
+  MaxLatencyUnit,
+  RefreshFrequencyUnit,
+} from '../../../generated/entity/data/dataContract';
+import {
   ContractValidation,
   OdcsImportIssueCategory,
   OdcsImportIssueSeverity,
   ODCSImportReport,
   Outcome,
 } from '../../../generated/entity/datacontract/contractValidation';
-import {
-  DataContract,
-  MaxLatencyUnit,
-  RefreshFrequencyUnit,
-} from '../../../generated/entity/data/dataContract';
 import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
 import {
   ContractServer,

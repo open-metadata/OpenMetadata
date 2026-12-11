@@ -13,7 +13,6 @@
 import { expect } from '@playwright/test';
 import { load } from 'js-yaml';
 import { ACTION_TIMEOUT } from '../../constant/common';
-import { migratedTo } from '../../constant/migration';
 import {
   generateODCSContract,
   getODCSWithRunnableQualityRules,
@@ -40,6 +39,7 @@ import {
   ODCS_WITH_QUALITY_RULES_YAML,
   ODCS_WITH_SLA_YAML,
 } from '../../constant/dataContracts';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import {
   getApiContext,
