@@ -23,7 +23,6 @@ import {
   Modal,
   ModalOverlay,
   Owner,
-  SkeletonParagraph,
   Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
@@ -166,6 +165,7 @@ import {
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import CommentCard from '../../../ActivityFeed/ActivityFeedCardNew/CommentCard.component';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../../../ActivityFeed/ActivityFeedProvider/useFeedActions';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import CommentComposer from '../../../common/CommentComposer/CommentComposer';
 import InlineEdit from '../../../common/InlineEdit/InlineEdit.component';
@@ -389,13 +389,8 @@ export const TaskTabNew = ({
   const { t } = useTranslation();
   const [editablePayload, setEditablePayload] = useState<TaskPayload>();
   const { isAdminUser } = useAuth();
-  const {
-    postFeed,
-    updateTask,
-    setActiveTask,
-    fetchUpdatedThread,
-    isPostsLoading,
-  } = useActivityFeedProvider();
+  const { setActiveTask } = useActivityFeedProvider();
+  const { postFeed, updateTask, fetchUpdatedTask } = useFeedActions();
   const incidentStateId = getIncidentStateId(task);
   const { statuses: testCaseResolutionStatus, addStatuses } =
     useIncidentHistory(incidentStateId);
@@ -787,7 +782,7 @@ export const TaskTabNew = ({
     const latest = refreshed?.data?.[0];
     if (latest) {
       addStatuses([latest]);
-      await fetchUpdatedThread(task.id, true);
+      await fetchUpdatedTask(task.id);
     }
   };
 
@@ -811,6 +806,7 @@ export const TaskTabNew = ({
         })
       );
       const taskRemainsOpen = isTaskPendingFurtherApproval(updatedTask);
+      setShowEditTaskModel(false);
       showSuccessToast(
         taskRemainsOpen
           ? t('message.vote-recorded-waiting-for-other-approvers')
@@ -823,7 +819,7 @@ export const TaskTabNew = ({
       await refreshIncidentStatus();
 
       if (taskRemainsOpen) {
-        await fetchUpdatedThread(task.id, true);
+        await fetchUpdatedTask(task.id);
       } else {
         rest.onAfterClose?.();
       }
@@ -1830,16 +1826,6 @@ export const TaskTabNew = ({
   );
 
   const comments = useMemo(() => {
-    if (isPostsLoading) {
-      return (
-        <Box className="m-y-md" direction="col" gap={4}>
-          <SkeletonParagraph />
-          <SkeletonParagraph />
-          <SkeletonParagraph />
-        </Box>
-      );
-    }
-
     const sortedComments = orderBy(
       task.comments ?? [],
       ['createdAt'],
@@ -1865,7 +1851,7 @@ export const TaskTabNew = ({
               onDelete={async () => {
                 try {
                   await deleteTaskComment(task.id, comment.id);
-                  await fetchUpdatedThread(task.id, true);
+                  await fetchUpdatedTask(task.id);
                 } catch (error) {
                   // The REST helpers throw without surfacing anything of their
                   // own. Rethrow after toasting so the card leaves the
@@ -1879,7 +1865,7 @@ export const TaskTabNew = ({
               onEdit={async (message) => {
                 try {
                   await editTaskComment(task.id, comment.id, message);
-                  await fetchUpdatedThread(task.id, true);
+                  await fetchUpdatedTask(task.id);
                 } catch (error) {
                   showErrorToast(error as AxiosError);
 
@@ -1891,7 +1877,7 @@ export const TaskTabNew = ({
         })}
       </div>
     );
-  }, [task, closeFeedEditor, isPostsLoading, currentUser, fetchUpdatedThread]);
+  }, [task, closeFeedEditor, currentUser, fetchUpdatedTask]);
 
   useEffect(() => {
     closeFeedEditor();

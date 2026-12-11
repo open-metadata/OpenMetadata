@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,12 +13,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchAccessDecision;
+import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class VectorSearchQueryBuilderTest {
@@ -26,6 +32,55 @@ class VectorSearchQueryBuilderTest {
 
   private static final UUID USER_ID = UUID.randomUUID();
   private static final UUID TEAM_ID = UUID.randomUUID();
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aCapturedDecisionControlsPolicyAndChunkVersionButKeepsContextVisibility(boolean liveSwitch)
+      throws Exception {
+    float[] vector = {0.1f, 0.2f};
+    SubjectContext caller = nonAdminSubject();
+    String policy = "{\"term\":{\"service.name\":\"analytics\"}}";
+    AtomicInteger policyCompilations = new AtomicInteger();
+    Set<String> readableAnchors = Set.of("readable-anchor");
+    VectorIndexService service =
+        new OpenSearchVectorService(
+            null,
+            null,
+            ignored -> readableAnchors,
+            ignored -> {
+              policyCompilations.incrementAndGet();
+              return policy;
+            });
+    VectorSearchParameters defaults =
+        new VectorSearchParameters(null, Map.of(), 0, 0, 10, 0, null, caller, null);
+    VectorSearchParameters capturedOff =
+        new VectorSearchParameters(
+            null, Map.of(), 0, 0, 10, 0, null, caller, null, SearchAccessDecision.NOT_ENFORCED);
+    VectorSearchParameters capturedOn =
+        new VectorSearchParameters(
+            null, Map.of(), 0, 0, 10, 0, null, caller, null, SearchAccessDecision.ENFORCED);
+    try (var settings = mockStatic(SearchUtils.class)) {
+      settings.when(SearchUtils::isAccessControlEnabled).thenReturn(liveSwitch);
+      JsonNode off = vectorSecurityFilters(service.knnQueryClause(vector, capturedOff));
+      assertEquals(0, policyCompilations.get(), "An off decision skips policy compilation");
+      JsonNode on = vectorSecurityFilters(service.knnQueryClause(vector, capturedOn));
+      assertEquals(MAPPER.readTree(policy), on.get(1));
+      assertEquals(
+          VectorDocBuilder.CHUNK_DOC_VERSION,
+          on.get(2).at("/bool/should/0/range/docVersion/gte").asInt());
+      assertEquals(on, vectorSecurityFilters(service.knnQueryClause(vector, defaults)));
+      assertEquals(on.get(0), off.get(0));
+      assertEquals(1, off.size(), "Only memory and file visibility may constrain the candidate");
+      assertEquals(
+          off,
+          vectorSecurityFilters(
+              VectorSearchQueryBuilder.buildQuery(vector, capturedOff, readableAnchors, policy)));
+    }
+  }
+
+  private static JsonNode vectorSecurityFilters(String query) throws Exception {
+    return MAPPER.readTree(query).at("/knn/embedding/filter/bool/filter");
+  }
 
   private static SubjectContext nonAdminSubject() {
     User user =

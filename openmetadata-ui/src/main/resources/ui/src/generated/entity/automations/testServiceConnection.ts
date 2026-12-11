@@ -308,6 +308,10 @@ export interface TestServiceConnectionConnection {
  *
  * Tableau Pipeline Connection Config
  *
+ * Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML
+ * exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob
+ * container.
+ *
  * MlFlow Connection Config
  *
  * Sklearn Connection Config
@@ -644,6 +648,10 @@ export interface AirflowConnectionObject {
      * https://eu1.anypoint.mulesoft.com for EU cloud, or your on-premises URL.
      *
      * Tableau Server URL.
+     *
+     * Base URL of the Lobster_data web interface, used to link each pipeline to its profile.
+     * The exports only contain the server's local address, so no link is created without this
+     * value.
      *
      * Host and port of the Amundsen Neo4j Connection. This expect a URI format like:
      * bolt://localhost:7687.
@@ -1519,6 +1527,14 @@ export interface AirflowConnectionObject {
      */
     includeStreams?: boolean;
     /**
+     * Read QUERY_HISTORY, ACCESS_HISTORY and DESCRIBE TRANSACTION during metadata ingestion to
+     * collect verified source modification timestamps. Requires Snowflake Enterprise Edition or
+     * higher and permission to read history and describe transactions. These reads can add
+     * warehouse time and credit cost. Disabled by default; source creation timestamps are still
+     * ingested. Independent of the useAccessHistory lineage setting.
+     */
+    includeTableUpdateHistory?: boolean;
+    /**
      * Ingest transient tables alongside permanent ones.
      */
     includeTransientTables?: boolean;
@@ -2271,6 +2287,11 @@ export interface AirflowConnectionObject {
      */
     environmentId?: string;
     /**
+     * Microsoft Fabric REST API base URL. Change it only for a workspace with workspace-level
+     * private link.
+     */
+    apiEndpoint?: string;
+    /**
      * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
      */
     authorityUri?: string;
@@ -2300,6 +2321,15 @@ export interface AirflowConnectionObject {
      * administrator.
      */
     includeExtractRefreshes?: boolean;
+    /**
+     * Where the Lobster QuickReport and ExportProfiles XML files are stored.
+     */
+    exportConnection?: S3ConnectionClass | string;
+    /**
+     * Regex to include or exclude export files by their path relative to the location root.
+     * Only files ending in .xml are read.
+     */
+    exportFileFilterPattern?: FilterPattern;
     /**
      * Regex to only fetch MlModels with names matching the pattern.
      */
@@ -2715,6 +2745,9 @@ export interface UsernamePasswordAuthentication {
  * Regex to only include/exclude Process Chains that match the pattern.
  *
  * Regex exclude or include pipelines that match the pattern.
+ *
+ * Regex to include or exclude export files by their path relative to the location root.
+ * Only files ending in .xml are read.
  *
  * Regex to only fetch MlModels with names matching the pattern.
  *
@@ -4725,6 +4758,55 @@ export interface ElasticsSearch {
 }
 
 /**
+ * S3 Connection.
+ *
+ * ADLS Connection.
+ */
+export interface S3ConnectionClass {
+    awsConfig?: AWSCredentials;
+    /**
+     * Bucket Names of the data source.
+     */
+    bucketNames?:         string[];
+    connectionArguments?: { [key: string]: any };
+    connectionOptions?:   { [key: string]: string };
+    /**
+     * Console EndPoint URL for S3-compatible services
+     */
+    consoleEndpointURL?: string;
+    /**
+     * Regex to only fetch containers that matches the pattern.
+     */
+    containerFilterPattern?:     FilterPattern;
+    supportsMetadataExtraction?: boolean;
+    supportsProfiler?:           boolean;
+    /**
+     * Service Type
+     */
+    type?: S3ConnectionType;
+    /**
+     * Container Name of the data source.
+     */
+    containerName?: string;
+    /**
+     * Azure Credentials
+     */
+    credentials?: AzureCredentials;
+}
+
+/**
+ * Service Type
+ *
+ * S3 service type
+ *
+ * ADLS service type
+ */
+export enum S3ConnectionType {
+    Adls = "ADLS",
+    S3 = "S3",
+}
+
+/**
  * FHIR specification version (R4, STU3, DSTU2)
  */
 export enum FHIRVersion {
@@ -5017,55 +5099,6 @@ export interface OracleConnectionType {
      */
     oracleTNSConnection?: string;
     [property: string]: any;
-}
-
-/**
- * S3 Connection.
- *
- * ADLS Connection.
- */
-export interface S3ConnectionClass {
-    awsConfig?: AWSCredentials;
-    /**
-     * Bucket Names of the data source.
-     */
-    bucketNames?:         string[];
-    connectionArguments?: { [key: string]: any };
-    connectionOptions?:   { [key: string]: string };
-    /**
-     * Console EndPoint URL for S3-compatible services
-     */
-    consoleEndpointURL?: string;
-    /**
-     * Regex to only fetch containers that matches the pattern.
-     */
-    containerFilterPattern?:     FilterPattern;
-    supportsMetadataExtraction?: boolean;
-    supportsProfiler?:           boolean;
-    /**
-     * Service Type
-     */
-    type?: S3ConnectionType;
-    /**
-     * Container Name of the data source.
-     */
-    containerName?: string;
-    /**
-     * Azure Credentials
-     */
-    credentials?: AzureCredentials;
-}
-
-/**
- * Service Type
- *
- * S3 service type
- *
- * ADLS service type
- */
-export enum S3ConnectionType {
-    Adls = "ADLS",
-    S3 = "S3",
 }
 
 /**
@@ -5586,6 +5619,7 @@ export enum AirflowConnectionType {
     Kinesis = "Kinesis",
     KinesisFirehose = "KinesisFirehose",
     Lightdash = "Lightdash",
+    Lobster = "Lobster",
     Looker = "Looker",
     MariaDB = "MariaDB",
     Matillion = "Matillion",

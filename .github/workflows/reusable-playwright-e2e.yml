@@ -57,7 +57,8 @@ on:
       selection_mode:
         description: >-
           `shadow` runs the complete suite on merge_group and records the
-          computed plan beside it; `enforce` runs the plan. Other events are
+          computed plan beside it; `enforce` runs the plan. push always runs
+          the complete suite and records the plan; other events are
           unaffected (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
         required: false
         type: string
@@ -605,6 +606,11 @@ jobs:
         env:
           ALL_FILES: ${{ steps.all-changes.outputs.all_changed_files }}
           SELECTION_MODE: ${{ inputs.selection_mode }}
+          # push plans before..HEAD (the selector falls back to HEAD~1..HEAD) and
+          # always runs the full suite: `enforce` is not wired to push until the
+          # shadow record from push runs supports it.
+          PUSH_BEFORE: ${{ github.event.before }}
+          FULL_SUITE: ${{ github.event_name == 'push' || inputs.full_suite }}
         run: |
           out="$RUNNER_TEMP/playwright-selection"
           mkdir -p "$out"
@@ -617,7 +623,8 @@ jobs:
             --changed-files "$out/changed-files.txt" \
             --impact-map .github/playwright/impact-map.json \
             --generated-impact-map "$out/impact-map.generated.json" \
-            --full-suite "${{ inputs.full_suite }}" \
+            --full-suite "$FULL_SUITE" \
+            --push-before "$PUSH_BEFORE" \
             --selection-mode "$SELECTION_MODE" \
             --output "$out/selection.json" \
             --plan-output "$out/plan.json" \
@@ -627,7 +634,8 @@ jobs:
           jq '{mode, reason, selected: (.selectors | length)}' "$out/selection.json"
 
       # selection.json is what runs; plan.json is the computed plan (they differ
-      # only for merge_group in shadow mode); the generated map is kept for audit.
+      # for push, and for merge_group in shadow mode); the generated map is kept
+      # for audit.
       - name: Upload Playwright selection
         uses: actions/upload-artifact@v7
         with:

@@ -488,6 +488,163 @@ public class DomainIsolationIT {
   }
 
   @Test
+  void test_domainRename_keepsMemberAccess(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain domain = createDomain(admin, p + "_d1", cleanup);
+      Table table = createTable(admin, p + "_t1", createSchema(ns, cleanup), domain, cleanup);
+      Role domainOnlyRole = admin.roles().getByName("DomainOnlyAccessRole");
+      String email = p + "_member@test.openmetadata.org";
+      User user =
+          admin
+              .users()
+              .create(
+                  new CreateUser()
+                      .withName(p + "_member")
+                      .withEmail(email)
+                      .withDomains(List.of(domain.getFullyQualifiedName()))
+                      .withRoles(List.of(domainOnlyRole.getId())));
+      cleanup.push(() -> admin.users().delete(user.getId()));
+      OpenMetadataClient client = SdkClients.createClient(email, email, new String[] {});
+      String tableId = table.getId().toString();
+
+      // The allowed read caches the member with the domain's original FQN
+      assertEquals(tableId, client.tables().get(tableId).getId().toString());
+
+      Domain renamed = admin.domains().get(domain.getId().toString());
+      renamed.setName(p + "_d1_renamed");
+      admin.domains().update(domain.getId().toString(), renamed);
+
+      assertEquals(tableId, client.tables().get(tableId).getId().toString());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void test_domainDeleteAndRecreate_formerMemberDenied(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      String domainName = p + "_dr";
+      Domain oldDomain = createDomain(admin, domainName, cleanup);
+      DatabaseSchema schema = createSchema(ns, cleanup);
+      Table oldTable = createTable(admin, p + "_t_old", schema, oldDomain, cleanup);
+      Role domainOnlyRole = admin.roles().getByName("DomainOnlyAccessRole");
+      String email = p + "_former@test.openmetadata.org";
+      User user =
+          admin
+              .users()
+              .create(
+                  new CreateUser()
+                      .withName(p + "_former")
+                      .withEmail(email)
+                      .withDomains(List.of(oldDomain.getFullyQualifiedName()))
+                      .withRoles(List.of(domainOnlyRole.getId())));
+      cleanup.push(() -> admin.users().delete(user.getId()));
+      OpenMetadataClient client = SdkClients.createClient(email, email, new String[] {});
+
+      // Caches the member's context holding the old domain's FQN
+      assertEquals(
+          oldTable.getId().toString(),
+          client.tables().get(oldTable.getId().toString()).getId().toString());
+
+      admin
+          .domains()
+          .delete(oldDomain.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+      Domain newDomain = createDomain(admin, domainName, cleanup);
+      Table newTable = createTable(admin, p + "_t_new", schema, newDomain, cleanup);
+
+      assertThrows(
+          ForbiddenException.class,
+          () -> client.tables().get(newTable.getId().toString()),
+          "A member of the deleted domain must not reach the same-named new domain's assets");
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void test_parentDomainRename_keepsParentAndSubDomainMembersAccess(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain parent = createDomain(admin, p + "_par", cleanup);
+      Domain sub = createSubDomain(admin, p + "_sub", parent, cleanup);
+      Table table = createTable(admin, p + "_t1", createSchema(ns, cleanup), sub, cleanup);
+      OpenMetadataClient parentMember =
+          createRestrictedUserClient(admin, p + "_pm", parent, cleanup);
+      OpenMetadataClient subMember = createRestrictedUserClient(admin, p + "_sm", sub, cleanup);
+      String tableId = table.getId().toString();
+
+      // The allowed reads cache both members with the original parent and sub-domain FQNs
+      assertEquals(tableId, parentMember.tables().get(tableId).getId().toString());
+      assertEquals(tableId, subMember.tables().get(tableId).getId().toString());
+
+      Domain renamed = admin.domains().get(parent.getId().toString());
+      renamed.setName(p + "_par_renamed");
+      admin.domains().update(parent.getId().toString(), renamed);
+
+      assertEquals(tableId, parentMember.tables().get(tableId).getId().toString());
+      assertEquals(
+          tableId,
+          subMember.tables().get(tableId).getId().toString(),
+          "Renaming the parent changes the sub-domain's FQN too");
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void test_domainRename_keepsTeamInheritedMemberAccess(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain domain = createDomain(admin, p + "_td", cleanup);
+      Table table = createTable(admin, p + "_t1", createSchema(ns, cleanup), domain, cleanup);
+      Role domainOnlyRole = admin.roles().getByName("DomainOnlyAccessRole");
+      String email = p + "_inherits@test.openmetadata.org";
+      User user =
+          admin
+              .users()
+              .create(
+                  new CreateUser()
+                      .withName(p + "_inherits")
+                      .withEmail(email)
+                      .withRoles(List.of(domainOnlyRole.getId())));
+      cleanup.push(() -> admin.users().delete(user.getId()));
+      Team team =
+          admin
+              .teams()
+              .create(
+                  new CreateTeam()
+                      .withName(p + "_team")
+                      .withTeamType(CreateTeam.TeamType.GROUP)
+                      .withDomains(List.of(domain.getFullyQualifiedName()))
+                      .withUsers(List.of(user.getId())));
+      cleanup.push(() -> admin.teams().delete(team.getId()));
+      OpenMetadataClient client = SdkClients.createClient(email, email, new String[] {});
+      String tableId = table.getId().toString();
+
+      // The allowed read caches the member with the domain it inherits from its team
+      assertEquals(tableId, client.tables().get(tableId).getId().toString());
+
+      Domain renamed = admin.domains().get(domain.getId().toString());
+      renamed.setName(p + "_td_renamed");
+      admin.domains().update(domain.getId().toString(), renamed);
+
+      assertEquals(tableId, client.tables().get(tableId).getId().toString());
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
   void test_lineage_userWithoutRoleSeesFullChain(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
@@ -1064,6 +1221,59 @@ public class DomainIsolationIT {
     }
   }
 
+  /**
+   * A user with no domain sends no {@code domain} param, so the server-side policy is the only thing
+   * that can withhold an incident from them (issue #31740). A user with a domain is no guard here:
+   * the page sends {@code domain=<their domain>}, which hides foreign incidents on its own.
+   */
+  @Test
+  void test_incidents_userWithoutDomainSeesOnlyDomainlessIncidents(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Domain domain = createDomain(admin, p + "_d1", cleanup);
+      DatabaseSchema schema = createShortNamedSchema(admin, p, cleanup);
+      Table domainTable = createTable(admin, p + "_domain", schema, domain, cleanup);
+      Table domainlessTable = createTable(admin, p + "_nodomain", schema, null, cleanup);
+
+      String testDefinitionFqn = "columnValuesToBeNotNull";
+      String domainIncidentFqn =
+          createIncident(admin, domainTable, p + "_domain_tc", testDefinitionFqn);
+      String domainlessIncidentFqn =
+          createIncident(admin, domainlessTable, p + "_nodomain_tc", testDefinitionFqn);
+
+      OpenMetadataClient noDomainUser =
+          createDomainOnlyUserClient(admin, p + "_nodomain", List.of(), cleanup);
+
+      boolean originalAccessControl = enableSearchAccessControl(admin);
+      cleanup.push(() -> restoreSearchAccessControl(admin, originalAccessControl));
+
+      Awaitility.await("Incident listing withholds domain incidents from a domainless user")
+          .atMost(Duration.ofSeconds(90))
+          .pollInterval(Duration.ofSeconds(2))
+          .untilAsserted(
+              () -> {
+                Set<String> adminVisible = incidentTestCaseFqns(admin, true);
+                assertTrue(
+                    adminVisible.containsAll(List.of(domainIncidentFqn, domainlessIncidentFqn)),
+                    "Admin sees incidents from every domain. Saw: " + adminVisible);
+                for (boolean latest : new boolean[] {false, true}) {
+                  Set<String> visible = incidentTestCaseFqns(noDomainUser, latest);
+                  assertTrue(
+                      visible.contains(domainlessIncidentFqn),
+                      "Domainless incident visible (latest=" + latest + "). Saw: " + visible);
+                  assertFalse(
+                      visible.contains(domainIncidentFqn),
+                      "Domain incident hidden (latest=" + latest + "). Saw: " + visible);
+                }
+              });
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   /** Creates a column-level test case on {@code table} plus an open incident for it. */
   private String createIncident(
       OpenMetadataClient admin, Table table, String name, String testDefinitionFqn) {
@@ -1400,14 +1610,20 @@ public class DomainIsolationIT {
 
   private OpenMetadataClient createRestrictedUserClient(
       OpenMetadataClient admin, String prefix, Domain allowedDomain, Deque<Runnable> cleanup) {
+    return createDomainOnlyUserClient(
+        admin, prefix + "_restricted", List.of(allowedDomain.getFullyQualifiedName()), cleanup);
+  }
+
+  /** A user holding the seeded {@code DomainOnlyAccessRole} with exactly {@code domainFqns}. */
+  private OpenMetadataClient createDomainOnlyUserClient(
+      OpenMetadataClient admin, String name, List<String> domainFqns, Deque<Runnable> cleanup) {
     Role domainOnlyRole = admin.roles().getByName("DomainOnlyAccessRole");
-    String name = prefix + "_restricted";
     String email = name + "@test.openmetadata.org";
     CreateUser request =
         new CreateUser()
             .withName(name)
             .withEmail(email)
-            .withDomains(List.of(allowedDomain.getFullyQualifiedName()))
+            .withDomains(domainFqns)
             .withRoles(List.of(domainOnlyRole.getId()));
     org.openmetadata.schema.entity.teams.User user = admin.users().create(request);
     cleanup.push(() -> admin.users().delete(user.getId()));

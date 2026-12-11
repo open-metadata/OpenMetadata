@@ -150,7 +150,27 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
 
   test('Verify metrics appear in description chart', async ({ page }) => {
     test.slow();
+    const chartResponsePromise = waitForResponseWithStatus(
+      page,
+      (response) =>
+        response.request().method() === 'GET' &&
+        response
+          .url()
+          .includes(
+            '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_data_asset_with_description/data'
+          ),
+      200
+    );
     await navigateToDataInsightPage(page);
+
+    await test.step('Chart API response groups metric entities', async () => {
+      const responseData = await (await chartResponsePromise).json();
+      const metricData =
+        responseData.results?.filter(
+          (r: { group: string }) => r.group === 'metric'
+        ) ?? [];
+      expect(metricData.length).toBeGreaterThan(0);
+    });
 
     await test.step('Verify metric entity type is visible', async () => {
       const chartCard = page.getByTestId(
@@ -175,34 +195,40 @@ test.describe('Data Insight Page', { tag: '@data-insight' }, () => {
     });
   });
 
-  test('Verify metrics in chart API response', async ({ page }) => {
-    test.slow();
+  test(
+    'Verify metrics in chart API response',
+    migratedTo.javaIT(
+      'DataInsightSystemChartResourceIT#test_dataAssetsWithDescription_groupsMetricEntities'
+    ),
+    async ({ page }) => {
+      test.slow();
 
-    await test.step('Capture and validate API response', async () => {
-      const chartResponsePromise = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'GET' &&
-          response
-            .url()
-            .includes(
-              '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_data_asset_with_description/data'
-            ),
-        200
-      );
+      await test.step('Capture and validate API response', async () => {
+        const chartResponsePromise = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.request().method() === 'GET' &&
+            response
+              .url()
+              .includes(
+                '/api/v1/analytics/dataInsights/system/charts/name/percentage_of_data_asset_with_description/data'
+              ),
+          200
+        );
 
-      await navigateToDataInsightPage(page);
+        await navigateToDataInsightPage(page);
 
-      const chartResponse = await chartResponsePromise;
-      const responseData = await chartResponse.json();
+        const chartResponse = await chartResponsePromise;
+        const responseData = await chartResponse.json();
 
-      const metricData =
-        responseData.results?.filter(
-          (r: { group: string }) => r.group === 'metric'
-        ) ?? [];
-      expect(metricData.length).toBeGreaterThan(0);
-    });
-  });
+        const metricData =
+          responseData.results?.filter(
+            (r: { group: string }) => r.group === 'metric'
+          ) ?? [];
+        expect(metricData.length).toBeGreaterThan(0);
+      });
+    }
+  );
 
   test(
     'Verify No owner and description redirection to explore page',

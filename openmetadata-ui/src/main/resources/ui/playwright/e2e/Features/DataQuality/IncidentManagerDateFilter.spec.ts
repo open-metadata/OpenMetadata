@@ -205,16 +205,6 @@ test.describe(
       await responsePromise;
     });
 
-    test('Date picker shows placeholder when no date is selected', async ({
-      page,
-    }) => {
-      await expectEmptyDateRange(page);
-    });
-
-    test('Select preset date range', async ({ page }) => {
-      await applyTodayRange(page);
-    });
-
     test(
       'Clear selected date range',
       MIGRATED_TO_ENTITY_TAB,
@@ -284,12 +274,6 @@ test.describe(
       }
     );
 
-    test('should switch to "Updated At" and call API with dateField=updatedAt', async ({
-      page,
-    }) => {
-      await selectDateField(page, 'updatedAt');
-    });
-
     test(
       'should switch back to "Created at" and call API with dateField=timestamp',
       MIGRATED_TO_LIST_PAGE,
@@ -319,12 +303,6 @@ test.describe(
       const responsePromise = waitForIncidentList(page);
       await sidebarClick(page, SidebarItem.INCIDENT_MANAGER);
       await responsePromise;
-    });
-
-    test('Date picker shows placeholder by default on Incident Manager page', async ({
-      page,
-    }) => {
-      await expectEmptyDateRange(page);
     });
 
     test(

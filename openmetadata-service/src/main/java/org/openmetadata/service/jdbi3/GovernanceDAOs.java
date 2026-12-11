@@ -106,12 +106,6 @@ public interface GovernanceDAOs {
         connectionType = POSTGRES)
     List<String> listStyles();
 
-    /** Ids of the domain with {@code fqnHash} and of every domain nested under it. */
-    @SqlQuery(
-        "SELECT id FROM domain_entity WHERE fqnHash = :fqnHash OR fqnHash LIKE :fqnHashPrefix")
-    List<String> listSubtreeIds(
-        @Bind("fqnHash") String fqnHash, @Bind("fqnHashPrefix") String fqnHashPrefix);
-
     /**
      * Ids of several domain subtrees in one query; {@code condition} ORs {@code fqnHash = :hN} and
      * {@code fqnHash LIKE :pN} over the bound hashes.
@@ -288,9 +282,11 @@ public interface GovernanceDAOs {
       return "fqnHash";
     }
 
+    // Both lookups are backed by idx_data_contract_entity_entity_id (2.1.2 migration): a column on
+    // MySQL, an index on the same json expression on Postgres.
     @ConnectionAwareSqlQuery(
         value =
-            "SELECT json FROM data_contract_entity WHERE JSON_EXTRACT(json, '$.entity.id') = :entityId AND JSON_EXTRACT(json, '$.entity.type') = :entityType AND (JSON_EXTRACT(json, '$.deleted') IS NULL OR JSON_EXTRACT(json, '$.deleted') = false) LIMIT 1",
+            "SELECT json FROM data_contract_entity WHERE entityId = :entityId AND JSON_EXTRACT(json, '$.entity.type') = :entityType AND (JSON_EXTRACT(json, '$.deleted') IS NULL OR JSON_EXTRACT(json, '$.deleted') = false) LIMIT 1",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =

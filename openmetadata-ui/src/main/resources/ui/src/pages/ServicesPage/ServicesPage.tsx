@@ -184,7 +184,7 @@ const ServicesPage = () => {
           </Tabs.List>
           {tabItems.map(({ key, children }) => (
             <Tabs.Panel
-              className="tw:rounded-xl tw:border tw:border-secondary tw:bg-primary tw:p-5"
+              className="tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:p-5"
               id={key}
               key={key}>
               {children}

@@ -413,63 +413,67 @@ export const ContractSecurityFormTab: React.FC<{
         className="contract-security-form tw:flex tw:flex-col tw:gap-5"
         form={form}>
         <Card className="contract-form-content-container">
-          <Card.Content className="tw:flex tw:flex-col tw:gap-6">
-            {getField({
-              id: 'dataClassification',
-              label: t('label.data-classification'),
-              name: 'dataClassification',
-              placeholder: t('label.please-enter-entity-name', {
-                entity: t('label.data-classification'),
-              }),
-              props: { 'data-testid': 'data-classification-input' },
-              type: FieldTypes.TEXT,
-            })}
+          <Card.Content>
+            <Box direction="col" gap={6}>
+              {getField({
+                id: 'dataClassification',
+                label: t('label.data-classification'),
+                name: 'dataClassification',
+                placeholder: t('label.please-enter-entity-name', {
+                  entity: t('label.data-classification'),
+                }),
+                props: { 'data-testid': 'data-classification-input' },
+                type: FieldTypes.TEXT,
+              })}
+            </Box>
           </Card.Content>
         </Card>
 
         <Card className="contract-form-content-container">
-          <Card.Content className="tw:flex tw:flex-col tw:gap-6">
-            <div className="tw:flex tw:items-center tw:justify-between">
-              <div className="consumer-title-container">
-                <Typography
-                  className="consumer-title"
-                  size="text-md"
-                  weight="medium">
-                  {t('label.policy-plural')}
-                </Typography>
-                <Typography
-                  as="p"
-                  className="consumer-description tw:mb-0"
-                  color="secondary"
-                  size="text-sm">
-                  {t('message.contract-security-consume-description')}
-                </Typography>
+          <Card.Content>
+            <Box direction="col" gap={6}>
+              <div className="tw:flex tw:items-center tw:justify-between">
+                <div className="consumer-title-container">
+                  <Typography
+                    className="consumer-title"
+                    size="text-md"
+                    weight="medium">
+                    {t('label.policy-plural')}
+                  </Typography>
+                  <Typography
+                    as="p"
+                    className="consumer-description tw:mb-0"
+                    color="secondary"
+                    size="text-sm">
+                    {t('message.contract-security-consume-description')}
+                  </Typography>
+                </div>
+
+                <Button
+                  color="link-color"
+                  data-testid="add-policy-button"
+                  iconLeading={PlusIcon}
+                  isDisabled={!isNull(editingKey)}
+                  onPress={handleAddPolicy}>
+                  {t('label.add-entity', { entity: t('label.policy') })}
+                </Button>
               </div>
 
-              <Button
-                color="link-color"
-                data-testid="add-policy-button"
-                iconLeading={PlusIcon}
-                isDisabled={!isNull(editingKey)}
-                onPress={handleAddPolicy}>
-                {t('label.add-entity', { entity: t('label.policy') })}
-              </Button>
-            </div>
-
-            {policyFields.map((policy, policyIndex) => (
-              <ContractPolicyCard
-                columnItems={columnItems}
-                control={form.control}
-                hasRowFilters={SUPPORTED_ROW_FILTER_ENTITIES.includes(
-                  entityType
-                )}
-                isEditing={editingKey === policyIndex}
-                key={policy.id}
-                policyIndex={policyIndex}
-                onDelete={handleDeletePolicy}
-                onEdit={setEditingKey}
-              />
-            ))}
+              {policyFields.map((policy, policyIndex) => (
+                <ContractPolicyCard
+                  columnItems={columnItems}
+                  control={form.control}
+                  hasRowFilters={SUPPORTED_ROW_FILTER_ENTITIES.includes(
+                    entityType
+                  )}
+                  isEditing={editingKey === policyIndex}
+                  key={policy.id}
+                  policyIndex={policyIndex}
+                  onDelete={handleDeletePolicy}
+                  onEdit={setEditingKey}
+                />
+              ))}
+            </Box>
           </Card.Content>
         </Card>
       </HookForm>

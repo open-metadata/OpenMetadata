@@ -44,7 +44,7 @@ test('the suppressions baseline matches its recorded state exactly', () => {
   // Known gap: counts are per file+rule, so swapping one violation for another
   // of the same rule in the same file stays invisible here.
   const EXPECTED = {
-    'om-playwright/justified-rule-disable': 9,
+    'om-playwright/justified-rule-disable': 3,
     // The merged fixes target named elements in replyAnnouncement,
     // DomainFilterQueryFilter, ActivityFeed, and SearchExport; the core
     // Popover/Dropdown migration also removed a positional locator.
@@ -82,7 +82,9 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // five more. The task workflow helper targets the transition comment by
     // its accessible name, one more. Deleting the tests migrated to Java ITs only
     // migrated to browser tests and Java ITs removes 1 more.
-    'om-playwright/no-positional-locator': 503,
+    // Deleting the migrated Search, Explore, Permissions and SSO tests removes
+    // 6 more.
+    'om-playwright/no-positional-locator': 429,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
     'playwright/no-wait-for-selector': 14,
