@@ -21,6 +21,7 @@ import { MlmodelServiceClass } from '../../../support/entity/service/MlmodelServ
 import { PipelineServiceClass } from '../../../support/entity/service/PipelineServiceClass';
 import { SearchIndexServiceClass } from '../../../support/entity/service/SearchIndexServiceClass';
 import { StorageServiceClass } from '../../../support/entity/service/StorageServiceClass';
+import { migratedTo } from '../../../constant/migration';
 import { test as baseTest } from '../../../support/fixtures/userPages';
 import { UserClass } from '../../../support/user/UserClass';
 import { performAdminLogin } from '../../../utils/admin';
@@ -37,6 +38,10 @@ import {
   assignRoleToUser,
   initializePermissions,
 } from '../../../utils/permission';
+
+const BROWSER_TEST = migratedTo.browser(
+  'src/test/browser/entity-matrix/ServiceEntityPermissions.browser.test.tsx'
+);
 
 // Kept beside its only consumer: in constant/service.ts this map closed an
 // import cycle (the service classes import that module), so whichever spec
@@ -116,31 +121,35 @@ Object.entries(
        * including EditDescription, EditOwners, EditTier, EditDisplayName, EditTags, EditGlossaryTerms,
        * EditCustomFields, and Delete operations
        */
-      test(`${entityType} allow common operations permissions`, async ({
-        testUserPage,
-      }) => {
-        test.slow(true);
-
-        await runCommonPermissionTests(testUserPage, entity, 'allow');
-      });
-
-      if (serviceConfig?.specificTest) {
-        test(`${entityType} allow entity-specific permission operations`, async ({
-          testUserPage,
-        }) => {
+      test(
+        `${entityType} allow common operations permissions`,
+        BROWSER_TEST,
+        async ({ testUserPage }) => {
           test.slow(true);
 
-          await runEntitySpecificPermissionTests(
-            testUserPage,
-            entity,
-            'allow',
-            serviceConfig.specificTest as (
-              page: Page,
-              entity: EntityClass,
-              effect: 'allow' | 'deny'
-            ) => Promise<void>
-          );
-        });
+          await runCommonPermissionTests(testUserPage, entity, 'allow');
+        }
+      );
+
+      if (serviceConfig?.specificTest) {
+        test(
+          `${entityType} allow entity-specific permission operations`,
+          BROWSER_TEST,
+          async ({ testUserPage }) => {
+            test.slow(true);
+
+            await runEntitySpecificPermissionTests(
+              testUserPage,
+              entity,
+              'allow',
+              serviceConfig.specificTest as (
+                page: Page,
+                entity: EntityClass,
+                effect: 'allow' | 'deny'
+              ) => Promise<void>
+            );
+          }
+        );
       }
     });
 
@@ -157,20 +166,22 @@ Object.entries(
         }
       );
 
-      test('AutoPilot trigger button is visible with app and service Trigger permissions', async ({
-        testUserPage,
-      }) => {
-        await entity.visitEntityPage(testUserPage);
-        await waitForAllLoadersToDisappear(testUserPage);
-        await expect(
-          testUserPage.getByTestId('entity-header-name')
-        ).toBeVisible();
-        await expect(testUserPage.getByTestId('insights')).toBeVisible();
+      test(
+        'AutoPilot trigger button is visible with app and service Trigger permissions',
+        BROWSER_TEST,
+        async ({ testUserPage }) => {
+          await entity.visitEntityPage(testUserPage);
+          await waitForAllLoadersToDisappear(testUserPage);
+          await expect(
+            testUserPage.getByTestId('entity-header-name')
+          ).toBeVisible();
+          await expect(testUserPage.getByTestId('insights')).toBeVisible();
 
-        await expect(
-          testUserPage.getByTestId('trigger-auto-pilot-application-button')
-        ).toBeVisible();
-      });
+          await expect(
+            testUserPage.getByTestId('trigger-auto-pilot-application-button')
+          ).toBeVisible();
+        }
+      );
     });
 
     test.describe('Application-only Trigger permissions', () => {
@@ -186,38 +197,41 @@ Object.entries(
         }
       );
 
-      test('AutoPilot trigger button is hidden without service Trigger permission', async ({
-        testUserPage,
-      }) => {
-        const appPermissionResponse = testUserPage.waitForResponse((response) =>
-          response
-            .url()
-            .includes('/api/v1/permissions/app/name/AutoPilotApplication')
-        );
-        const servicePermissionResponse = testUserPage.waitForResponse(
-          (response) =>
-            response.url().includes('/api/v1/permissions/') &&
-            response
-              .url()
-              .endsWith(`/name/${encodeURIComponent(entity.entity.name)}`)
-        );
+      test(
+        'AutoPilot trigger button is hidden without service Trigger permission',
+        BROWSER_TEST,
+        async ({ testUserPage }) => {
+          const appPermissionResponse = testUserPage.waitForResponse(
+            (response) =>
+              response
+                .url()
+                .includes('/api/v1/permissions/app/name/AutoPilotApplication')
+          );
+          const servicePermissionResponse = testUserPage.waitForResponse(
+            (response) =>
+              response.url().includes('/api/v1/permissions/') &&
+              response
+                .url()
+                .endsWith(`/name/${encodeURIComponent(entity.entity.name)}`)
+          );
 
-        await entity.visitEntityPage(testUserPage);
-        const [appPermission, servicePermission] = await Promise.all([
-          appPermissionResponse,
-          servicePermissionResponse,
-        ]);
-        expect(appPermission.status()).toBe(200);
-        expect(servicePermission.status()).toBe(200);
-        await waitForAllLoadersToDisappear(testUserPage);
-        await expect(
-          testUserPage.getByTestId('entity-header-name')
-        ).toBeVisible();
-        await expect(testUserPage.getByTestId('insights')).toBeVisible();
-        await expect(
-          testUserPage.getByTestId('trigger-auto-pilot-application-button')
-        ).toBeHidden();
-      });
+          await entity.visitEntityPage(testUserPage);
+          const [appPermission, servicePermission] = await Promise.all([
+            appPermissionResponse,
+            servicePermissionResponse,
+          ]);
+          expect(appPermission.status()).toBe(200);
+          expect(servicePermission.status()).toBe(200);
+          await waitForAllLoadersToDisappear(testUserPage);
+          await expect(
+            testUserPage.getByTestId('entity-header-name')
+          ).toBeVisible();
+          await expect(testUserPage.getByTestId('insights')).toBeVisible();
+          await expect(
+            testUserPage.getByTestId('trigger-auto-pilot-application-button')
+          ).toBeHidden();
+        }
+      );
     });
 
     test.describe('View only permissions', () => {
@@ -233,20 +247,22 @@ Object.entries(
         }
       );
 
-      test('AutoPilot trigger button is hidden with view-only permission', async ({
-        testUserPage,
-      }) => {
-        await entity.visitEntityPage(testUserPage);
-        await waitForAllLoadersToDisappear(testUserPage);
-        await expect(
-          testUserPage.getByTestId('entity-header-name')
-        ).toBeVisible();
-        await expect(testUserPage.getByTestId('insights')).toBeVisible();
+      test(
+        'AutoPilot trigger button is hidden with view-only permission',
+        BROWSER_TEST,
+        async ({ testUserPage }) => {
+          await entity.visitEntityPage(testUserPage);
+          await waitForAllLoadersToDisappear(testUserPage);
+          await expect(
+            testUserPage.getByTestId('entity-header-name')
+          ).toBeVisible();
+          await expect(testUserPage.getByTestId('insights')).toBeVisible();
 
-        await expect(
-          testUserPage.getByTestId('trigger-auto-pilot-application-button')
-        ).not.toBeVisible();
-      });
+          await expect(
+            testUserPage.getByTestId('trigger-auto-pilot-application-button')
+          ).not.toBeVisible();
+        }
+      );
     });
 
     test.describe('Deny Trigger permissions', () => {
@@ -262,20 +278,22 @@ Object.entries(
         }
       );
 
-      test('AutoPilot trigger button is hidden with denied trigger permission', async ({
-        testUserPage,
-      }) => {
-        await entity.visitEntityPage(testUserPage);
-        await waitForAllLoadersToDisappear(testUserPage);
-        await expect(
-          testUserPage.getByTestId('entity-header-name')
-        ).toBeVisible();
-        await expect(testUserPage.getByTestId('insights')).toBeVisible();
+      test(
+        'AutoPilot trigger button is hidden with denied trigger permission',
+        BROWSER_TEST,
+        async ({ testUserPage }) => {
+          await entity.visitEntityPage(testUserPage);
+          await waitForAllLoadersToDisappear(testUserPage);
+          await expect(
+            testUserPage.getByTestId('entity-header-name')
+          ).toBeVisible();
+          await expect(testUserPage.getByTestId('insights')).toBeVisible();
 
-        await expect(
-          testUserPage.getByTestId('trigger-auto-pilot-application-button')
-        ).not.toBeVisible();
-      });
+          await expect(
+            testUserPage.getByTestId('trigger-auto-pilot-application-button')
+          ).not.toBeVisible();
+        }
+      );
     });
 
     test.describe('Deny permissions', () => {
@@ -294,31 +312,35 @@ Object.entries(
        * including EditDescription, EditOwners, EditTier, EditDisplayName, EditTags, EditGlossaryTerms,
        * EditCustomFields, and Delete operations. UI elements for these actions should be hidden or disabled
        */
-      test(`${entityType} deny common operations permissions`, async ({
-        testUserPage,
-      }) => {
-        test.slow(true);
-
-        await runCommonPermissionTests(testUserPage, entity, 'deny');
-      });
-
-      if (serviceConfig?.specificTest) {
-        test(`${entityType} deny entity-specific permission operations`, async ({
-          testUserPage,
-        }) => {
+      test(
+        `${entityType} deny common operations permissions`,
+        BROWSER_TEST,
+        async ({ testUserPage }) => {
           test.slow(true);
 
-          await runEntitySpecificPermissionTests(
-            testUserPage,
-            entity,
-            'deny',
-            serviceConfig.specificTest as (
-              page: Page,
-              entity: EntityClass,
-              effect: 'allow' | 'deny'
-            ) => Promise<void>
-          );
-        });
+          await runCommonPermissionTests(testUserPage, entity, 'deny');
+        }
+      );
+
+      if (serviceConfig?.specificTest) {
+        test(
+          `${entityType} deny entity-specific permission operations`,
+          BROWSER_TEST,
+          async ({ testUserPage }) => {
+            test.slow(true);
+
+            await runEntitySpecificPermissionTests(
+              testUserPage,
+              entity,
+              'deny',
+              serviceConfig.specificTest as (
+                page: Page,
+                entity: EntityClass,
+                effect: 'allow' | 'deny'
+              ) => Promise<void>
+            );
+          }
+        );
       }
     });
   });
