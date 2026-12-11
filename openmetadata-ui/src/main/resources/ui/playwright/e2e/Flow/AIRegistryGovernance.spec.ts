@@ -305,11 +305,7 @@ test(
         await okJson<{ id: string }>(await created, 'Create the intake draft')
       ).id;
       await okJson(await submitted, 'Submit intake note with registration');
-      const taskId = await waitForRegistryReviewTask(
-        api,
-        promptId,
-        team.responseData.id
-      );
+      const taskId = await waitForRegistryReviewTask(api, promptId, member.id);
       await expectNoRegistryReview(page, promptPath);
       await reviewerPage.goto('/my-data');
       await switchToAiModeViaSidebarSwitcher(reviewerPage);

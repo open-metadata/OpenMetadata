@@ -682,12 +682,6 @@ export const ENTITY_ICON_MAPPER: Record<
     borderClass: BORDER_UTILITY_FUCHSIA_200,
     icon: CodeSquare01,
   },
-  [EntityType.PROMPT_TEMPLATE]: {
-    iconClass: TEXT_UTILITY_BLUE_700,
-    bgClass: BG_UTILITY_BLUE_50,
-    borderClass: BORDER_UTILITY_BLUE_200,
-    icon: Documents,
-  },
   [EntityType.AI_APPLICATION]: {
     iconClass: TEXT_UTILITY_BLUE_700,
     bgClass: BG_UTILITY_BLUE_50,
