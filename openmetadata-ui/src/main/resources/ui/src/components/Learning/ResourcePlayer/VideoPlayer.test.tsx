@@ -12,34 +12,20 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { LearningResource } from '../../../rest/learningResourceAPI';
 import { VideoPlayer } from './VideoPlayer.component';
 
-const createMockResource = (url: string): LearningResource => ({
-  id: 'test-id',
-  name: 'test-video',
-  displayName: 'Test Video',
-  resourceType: 'Video',
-  source: { url },
-  categories: [],
-  contexts: [{ pageId: 'glossary' }],
-});
+const renderVideo = (url: string) =>
+  render(<VideoPlayer title="Test Video" url={url} />);
 
 describe('VideoPlayer', () => {
   it('should render loading spinner initially', () => {
-    const resource = createMockResource(
-      'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
-    );
-    render(<VideoPlayer resource={resource} />);
+    renderVideo('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
 
     expect(screen.queryByTestId('loader')).toBeInTheDocument();
   });
 
   it('should render iframe with correct YouTube embed URL', () => {
-    const resource = createMockResource(
-      'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
-    );
-    render(<VideoPlayer resource={resource} />);
+    renderVideo('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
 
     const iframe = screen.getByTitle('Test Video');
 
@@ -50,8 +36,7 @@ describe('VideoPlayer', () => {
   });
 
   it('should handle YouTube short URL format', () => {
-    const resource = createMockResource('https://youtu.be/dQw4w9WgXcQ');
-    render(<VideoPlayer resource={resource} />);
+    renderVideo('https://youtu.be/dQw4w9WgXcQ');
 
     const iframe = screen.getByTitle('Test Video');
 
@@ -61,10 +46,7 @@ describe('VideoPlayer', () => {
   });
 
   it('should preserve YouTube embed URL as-is', () => {
-    const resource = createMockResource(
-      'https://www.youtube.com/embed/dQw4w9WgXcQ'
-    );
-    render(<VideoPlayer resource={resource} />);
+    renderVideo('https://www.youtube.com/embed/dQw4w9WgXcQ');
 
     const iframe = screen.getByTitle('Test Video');
 
@@ -74,8 +56,7 @@ describe('VideoPlayer', () => {
   });
 
   it('should handle Vimeo URL format', () => {
-    const resource = createMockResource('https://vimeo.com/123456789');
-    render(<VideoPlayer resource={resource} />);
+    renderVideo('https://vimeo.com/123456789');
 
     const iframe = screen.getByTitle('Test Video');
 
@@ -85,10 +66,7 @@ describe('VideoPlayer', () => {
   });
 
   it('should handle Vimeo player URL format', () => {
-    const resource = createMockResource(
-      'https://player.vimeo.com/video/123456789'
-    );
-    render(<VideoPlayer resource={resource} />);
+    renderVideo('https://player.vimeo.com/video/123456789');
 
     const iframe = screen.getByTitle('Test Video');
 
@@ -98,8 +76,7 @@ describe('VideoPlayer', () => {
   });
 
   it('should use original URL for unknown video providers', () => {
-    const resource = createMockResource('https://example.com/video.mp4');
-    render(<VideoPlayer resource={resource} />);
+    renderVideo('https://example.com/video.mp4');
 
     const iframe = screen.getByTitle('Test Video');
 
@@ -107,10 +84,7 @@ describe('VideoPlayer', () => {
   });
 
   it('should have sandbox attribute for security', () => {
-    const resource = createMockResource(
-      'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
-    );
-    render(<VideoPlayer resource={resource} />);
+    renderVideo('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
 
     const iframe = screen.getByTitle('Test Video');
 
@@ -120,10 +94,7 @@ describe('VideoPlayer', () => {
   });
 
   it('should hide loading spinner after iframe loads', () => {
-    const resource = createMockResource(
-      'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
-    );
-    render(<VideoPlayer resource={resource} />);
+    renderVideo('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
 
     const iframe = screen.getByTitle('Test Video');
     fireEvent.load(iframe);
@@ -131,22 +102,8 @@ describe('VideoPlayer', () => {
     expect(screen.queryByTestId('loader')).not.toBeInTheDocument();
   });
 
-  it('should use resource name as title fallback', () => {
-    const resource: LearningResource = {
-      id: 'test-id',
-      name: 'test-video-name',
-      resourceType: 'Video',
-      source: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
-      categories: [],
-      contexts: [{ pageId: 'glossary' }],
-    };
-    render(<VideoPlayer resource={resource} />);
-
-    expect(screen.getByTitle('test-video-name')).toBeInTheDocument();
-  });
-
   it('should show the invalid-URL state, not a frame, for a URL that does not parse', () => {
-    render(<VideoPlayer resource={createMockResource('not-a-valid-url')} />);
+    renderVideo('not-a-valid-url');
 
     expect(screen.getByText('label.invalid-url')).toBeInTheDocument();
     expect(screen.queryByTitle('Test Video')).not.toBeInTheDocument();
@@ -160,7 +117,7 @@ describe('VideoPlayer', () => {
     'should never load a non-web or same-origin URL into the frame: %s',
     (url) => {
       const { container } = render(
-        <VideoPlayer resource={createMockResource(url)} />
+        <VideoPlayer title="Test Video" url={url} />
       );
 
       expect(container.querySelector('iframe')).toBeNull();
@@ -169,10 +126,7 @@ describe('VideoPlayer', () => {
   );
 
   it('should reject URLs with youtube.com in path but different host', () => {
-    const resource = createMockResource(
-      'https://malicious-site.com/youtube.com/watch?v=abc123'
-    );
-    render(<VideoPlayer resource={resource} />);
+    renderVideo('https://malicious-site.com/youtube.com/watch?v=abc123');
 
     const iframe = screen.getByTitle('Test Video');
 

@@ -1,0 +1,39 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import { lazy } from 'react';
+import { useCurrentUserPreferences } from '../../../../hooks/currentUserStore/useCurrentUserStore';
+import { useApplicationStore } from '../../../../hooks/useApplicationStore';
+import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
+
+const AiModeIntroVideoModal = withSuspenseFallback(
+  lazy(() => import('./AiModeIntroVideoModal'))
+);
+
+/**
+ * Shows where Classic pages live in AI mode: opens on the user's first visit
+ * to AI mode and never again once dismissed. The player is loaded only for
+ * that one visit.
+ */
+const AiModeIntroVideo = () => {
+  const currentUser = useApplicationStore((state) => state.currentUser);
+  const { preferences, setPreference } = useCurrentUserPreferences();
+
+  return currentUser && !preferences.hasSeenAiModeIntroVideo ? (
+    <AiModeIntroVideoModal
+      onClose={() => setPreference({ hasSeenAiModeIntroVideo: true })}
+    />
+  ) : null;
+};
+
+export default AiModeIntroVideo;

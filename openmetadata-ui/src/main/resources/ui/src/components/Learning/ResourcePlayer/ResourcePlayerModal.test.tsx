@@ -22,6 +22,7 @@ import {
   ResourcePlayerModal,
 } from './ResourcePlayerModal.component';
 import { StorylaneTour } from './StorylaneTour.component';
+import { VideoPlayer } from './VideoPlayer.component';
 
 // The modal tests pass the list row, so a failed refetch falls back to it.
 jest.mock('../../../rest/learningResourceAPI', () => ({
@@ -201,6 +202,13 @@ describe('ResourcePlayerModal', () => {
     );
 
     expect(screen.getByText('test-resource')).toBeInTheDocument();
+    expect(VideoPlayer).toHaveBeenCalledWith(
+      {
+        title: 'test-resource',
+        url: 'https://example.com/resource',
+      },
+      {}
+    );
   });
 
   it('should display all category tags when more than 3 categories', () => {

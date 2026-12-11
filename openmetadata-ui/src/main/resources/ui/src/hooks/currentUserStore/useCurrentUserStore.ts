@@ -56,6 +56,12 @@ export interface UserPreferences {
   showLineageTempTables?: boolean;
   /** Whether the Ontology Studio health card is collapsed to its one-line strip. */
   isOntologyHealthMinimized?: boolean;
+  /**
+   * Whether the user has dismissed the "Classic to AI mode" intro video that
+   * opens on their first visit to AI mode. On-device only, so a new browser
+   * shows it once more.
+   */
+  hasSeenAiModeIntroVideo?: boolean;
 }
 
 interface Store {
