@@ -220,17 +220,25 @@ describe('PageHeader', () => {
   it('wraps the actions below a readable-width title on narrow screens', () => {
     const actionLabel = 'Action';
     render(
-      <PageHeader actions={<button>{actionLabel}</button>} title="Narrow" />
+      <PageHeader
+        actions={<button>{actionLabel}</button>}
+        icon={<span data-testid="leading-icon" />}
+        title="Narrow"
+      />
     );
 
     const heading = screen.getByRole('heading', { level: 3, name: 'Narrow' });
     const titleContent = heading.parentElement?.parentElement?.parentElement;
+    const titleGroup = titleContent?.parentElement;
     const actions = screen.getByRole('button', {
       name: actionLabel,
     }).parentElement;
 
-    expect(titleContent).toHaveClass('tw:basis-60');
-    expect(titleContent?.parentElement).toHaveClass('tw:flex-wrap');
+    // The icon shares the non-wrapping title group, so it never sits alone.
+    expect(titleGroup).toContainElement(screen.getByTestId('leading-icon'));
+    expect(titleGroup).toHaveClass('tw:basis-60');
+    expect(titleGroup).not.toHaveClass('tw:flex-wrap');
+    expect(titleGroup?.parentElement).toHaveClass('tw:flex-wrap');
     // The actions stay on one line; only the whole group moves below the title.
     expect(actions).not.toHaveClass('tw:flex-wrap');
   });
