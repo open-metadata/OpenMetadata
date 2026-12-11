@@ -285,7 +285,7 @@ describe('QueryBuilderCanvas – labels', () => {
 
     // `t()` resolves to the key under jest, so these are the keys the
     // canvas asks for — the locale files carry the wording.
-    expect(screen.getByText('label.field')).toBeInTheDocument();
+    expect(screen.getByText('label.criteria')).toBeInTheDocument();
     expect(screen.getByText('label.operator')).toBeInTheDocument();
     // the column label, not the placeholder the empty value control shows
     expect(

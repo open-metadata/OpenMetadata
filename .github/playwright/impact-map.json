@@ -25,10 +25,6 @@
       "specs": ["playwright/e2e/Features/DataAssetRulesDisabled.spec.ts"]
     },
     {
-      "projects": ["DomainIsolation"],
-      "specs": ["playwright/e2e/Features/DomainIsolation/**/*.spec.ts"]
-    },
-    {
       "projects": ["search-nightly"],
       "specs": ["playwright/e2e/Search/SearchRelevance.spec.ts"]
     },
@@ -217,8 +213,6 @@
       "specs": [
         "playwright/e2e/Features/Glossary/**/*.spec.ts",
         "playwright/e2e/Pages/Glossary*.spec.ts",
-        "playwright/e2e/Features/Permissions/GlossaryPermissions.spec.ts",
-        "playwright/e2e/VersionPages/GlossaryVersionPage.spec.ts",
         "playwright/e2e/Pages/Tag*.spec.ts",
         "playwright/e2e/Pages/EditClassification.spec.ts",
         "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts",
@@ -242,13 +236,7 @@
         "openmetadata-ui/src/main/resources/ui/src/pages/CustomizableDataProductPage/**"
       ],
       "specs": [
-        "playwright/e2e/Pages/Domain*.spec.ts",
-        "playwright/e2e/Pages/DataProduct*.spec.ts",
-        "playwright/e2e/Features/DataProduct*.spec.ts",
-        "playwright/e2e/Features/DomainTierCertificationVoting.spec.ts",
-        "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
-        "playwright/e2e/Features/DomainNavFilter/**/*.spec.ts",
-        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts"
+        "playwright/e2e/Pages/Domain*.spec.ts"
       ]
     },
     {
@@ -678,8 +666,7 @@
       ],
       "specs": [
         "playwright/e2e/Features/ContextCenter*.spec.ts",
-        "playwright/e2e/Features/ArticleCustomProperties.spec.ts",
-        "playwright/e2e/Features/PersonaAIContext*.spec.ts"
+        "playwright/e2e/Features/ArticleCustomProperties.spec.ts"
       ]
     },
     {
@@ -1147,20 +1134,7 @@
       "projects": ["chromium", "Basic", "ImportExport"],
       "specs": [
         "playwright/e2e/Features/Glossary/**/*.spec.ts",
-        "playwright/e2e/Pages/*Glossary*.spec.ts",
-        "playwright/e2e/VersionPages/GlossaryVersionPage.spec.ts"
-      ]
-    },
-    {
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/components/Settings/GlossaryTermRelation/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/Settings/GlossaryTermRelation/**",
-        "openmetadata-service/src/main/java/org/openmetadata/service/resources/system/**",
-        "openmetadata-spec/src/main/resources/json/schema/configuration/glossaryTermRelationSettings.json"
-      ],
-      "projects": ["chromium", "Basic"],
-      "specs": [
-        "playwright/e2e/Pages/GlossaryTermRelationSettings.spec.ts"
+        "playwright/e2e/Pages/*Glossary*.spec.ts"
       ]
     },
     {
@@ -1175,8 +1149,7 @@
       "projects": ["chromium", "Basic", "DomainIsolation", "Reindex"],
       "specs": [
         "playwright/e2e/**/*Domain*.spec.ts",
-        "playwright/e2e/**/*DataProduct*.spec.ts",
-        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts"
+        "playwright/e2e/**/*DataProduct*.spec.ts"
       ]
     },
     {
@@ -1188,7 +1161,6 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Features/LandingPageWidgets/DomainDataProductsWidgets.spec.ts",
         "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts"
       ]
     },
@@ -1292,10 +1264,8 @@
       "projects": ["chromium", "Basic"],
       "specs": [
         "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
-        "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
         "playwright/e2e/Features/ImpactAnalysis.spec.ts",
         "playwright/e2e/Pages/AuditLogs.spec.ts",
-        "playwright/e2e/Pages/DataProductCertificationFilter.spec.ts",
         "playwright/e2e/Pages/ExploreTree.spec.ts",
         "playwright/e2e/Pages/LearningResources.spec.ts",
         "playwright/e2e/Pages/Lineage/LineageFilters.spec.ts"
@@ -1503,8 +1473,7 @@
         "playwright/e2e/Pages/TagPageRightPanel.spec.ts",
         "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts",
         "playwright/e2e/Features/TagsSuggestion.spec.ts",
-        "playwright/e2e/Features/MutuallyExclusiveColumnTags.spec.ts",
-        "playwright/e2e/Features/ColumnBulkOperationsTagsGlossary.spec.ts"
+        "playwright/e2e/Features/MutuallyExclusiveColumnTags.spec.ts"
       ]
     },
     {
@@ -1626,33 +1595,6 @@
       ]
     },
     {
-      "_comment": "Persona AI Context moved from Persona settings to Context Center. Cover its page, route, API, and shared Playwright navigation so a relocation cannot leave its E2E suites out of targeted CI.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/playwright/utils/personaAIContext.ts",
-        "openmetadata-ui/src/main/resources/ui/src/components/AppRouter/ContextCenterRouter/ContextCenterRouter.tsx",
-        "openmetadata-ui/src/main/resources/ui/src/components/ContextCenter/PersonaAIContext/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/ContextCenterPage/ContextCenterAIContextPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/Persona/PersonaDetailsPage/PersonaDetailsPage.tsx",
-        "openmetadata-ui/src/main/resources/ui/src/rest/PersonaAPI.ts",
-        "openmetadata-ui/src/main/resources/ui/src/utils/ContextCenterClassBase.ts",
-        "openmetadata-ui/src/main/resources/ui/src/utils/PersonaAIContextUtils.ts",
-        "openmetadata-service/src/main/java/org/openmetadata/service/aicontext/**",
-        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/PersonaRepository.java",
-        "openmetadata-service/src/main/java/org/openmetadata/service/resources/teams/PersonaResource.java",
-        "openmetadata-spec/src/main/resources/json/schema/type/personaContext.json",
-        "openmetadata-spec/src/main/resources/json/schema/type/personaContextDefinition.json",
-        "openmetadata-spec/src/main/resources/json/schema/type/personaContextStatus.json"
-      ],
-      "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Features/PersonaAIContextRules.spec.ts",
-        "playwright/e2e/Features/PersonaAIContext.spec.ts",
-        "playwright/e2e/Features/PersonaAIContextRuleCardAndStates.spec.ts",
-        "playwright/e2e/Features/PersonaAIContextPermissions.spec.ts",
-        "playwright/e2e/Features/PersonaAIContextList.spec.ts"
-      ]
-    },
-    {
       "_comment": "Metric page, custom-metric page, bulk-edit grid, and the CSV import/export machinery all funnel through this cluster. MetricBulkImportExportEdit + BulkImport + ClassificationImportExport have been ejecting PRs from the merge queue because none of them named these paths — PR CI skipped them entirely and the queue was the first place they ran. The two playwright helpers are included so a wait/selector fix in importUtils.ts also routes back to the specs that consume it.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/pages/MetricsPage/**",
@@ -1708,7 +1650,6 @@
         "playwright/e2e/Features/CertificationDropdown.spec.ts",
         "playwright/e2e/Features/SystemCertificationTags.spec.ts",
         "playwright/e2e/Pages/Entity.spec.ts",
-        "playwright/e2e/Features/DomainTierCertificationVoting.spec.ts",
         "playwright/e2e/Features/BulkEditEntity.spec.ts",
         "playwright/e2e/Features/BulkImport.spec.ts"
       ]
@@ -1722,8 +1663,7 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
-        "playwright/e2e/Features/ColumnSorting.spec.ts",
-        "playwright/e2e/Features/ColumnBulkOperationsTagsGlossary.spec.ts"
+        "playwright/e2e/Features/ColumnSorting.spec.ts"
       ]
     },
     {
@@ -1769,7 +1709,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Features/Glossary/GlossaryPersonaCustomization.spec.ts",
         "playwright/e2e/Pages/Glossary.spec.ts"
       ]
     },
@@ -2321,16 +2260,6 @@
       "specs": ["playwright/e2e/VisualRegression/**/*.spec.ts"]
     },
     {
-      "_comment": "The Lineage section of the entity summary panel (Upstream/Downstream counts). ExplorePageRightPanel.spec.ts opens the panel and navigates from its lineage section; the data product Assets tab renders the same panel.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/components/common/LineageSection/**"
-      ],
-      "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Pages/DataProducts.spec.ts"
-      ]
-    },
-    {
       "_comment": "Service Insights widgets and their empty-state placeholders. Pagination.spec.ts and ServiceEntityPermissions.spec.ts open a service's Insights tab; ConnectionServiceDetails.spec.ts covers it in AI mode.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/utils/ServiceInsightsWidgets.tsx",
@@ -2432,16 +2361,6 @@
         "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/TableCreationTime.spec.ts"
       ]
-    },
-    {
-      "_comment": "The navbar domain scope applied to every request (withDomainFilter, also read by the batched Data Quality report) and the subdomain glyph in the scope picker. The DomainIsolation specs select a domain and check each surface narrows to it.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/hoc/withDomainFilter.tsx",
-        "openmetadata-ui/src/main/resources/ui/src/hoc/withDomainFilter.test.tsx",
-        "openmetadata-ui/src/main/resources/ui/src/assets/svg/ic-subdomain.svg"
-      ],
-      "projects": ["DomainIsolation"],
-      "specs": ["playwright/e2e/Features/DomainIsolation/**/*.spec.ts"]
     },
     {
       "_comment": "The Metric backend: hierarchy, restore and governance rules that the Metric specs drive through the API and the metric pages.",

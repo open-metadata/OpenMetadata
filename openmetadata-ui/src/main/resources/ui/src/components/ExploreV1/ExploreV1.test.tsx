@@ -33,6 +33,14 @@ import ExploreTree from '../Explore/ExploreTree/ExploreTree';
 import SearchedData from '../SearchedData/SearchedData';
 import ExploreV1 from './ExploreV1.component';
 
+jest.mock(
+  '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter',
+  () => ({
+    __esModule: true,
+    default: () => <div data-testid="custom-property-quick-filter-trigger" />,
+  })
+);
+
 jest.mock('@openmetadata/ui-core-components', () => {
   const Button = ({
     children,
@@ -352,6 +360,7 @@ jest.mock(
   '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.component',
   () => ({
     useAdvanceSearch: jest.fn().mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: undefined,
@@ -453,6 +462,7 @@ const props = {
   sortValue: '',
   onChangeSort: onChangeSort,
   onChangeShowDeleted: onChangeShowDeleted,
+  onChangeCustomPropertyFilter: jest.fn(),
   showDeleted: false,
   onChangePage: onChangePage,
   onChangePageSize: onChangePageSize,
@@ -477,6 +487,7 @@ describe('ExploreV1', () => {
       search: '',
     }));
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: undefined,
@@ -497,6 +508,14 @@ describe('ExploreV1', () => {
     render(<ExploreV1 {...props} />, { wrapper: Wrapper });
 
     expect(screen.getByText('ExploreTree')).toBeInTheDocument();
+  });
+
+  it('renders the Custom Properties quick filter with the quick filters', () => {
+    render(<ExploreV1 {...props} />, { wrapper: Wrapper });
+
+    expect(
+      screen.getByTestId('custom-property-quick-filter-trigger')
+    ).toBeInTheDocument();
   });
 
   it('lists entity types as selectable tabs while searching', () => {
@@ -581,6 +600,7 @@ describe('ExploreV1', () => {
   it('shows query-panel empty text for an advanced-search-only filter', () => {
     const onResetAllFilters = jest.fn();
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: 'serviceType = BigQuery',
       queryFilter: { query: { bool: { must: [] } } },
@@ -602,6 +622,7 @@ describe('ExploreV1', () => {
     const onResetQueryFilter = jest.fn();
     const onResetAllFilters = jest.fn();
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: 'serviceType = BigQuery',
       queryFilter: { query: { bool: { must: [] } } },
@@ -939,6 +960,7 @@ describe('ExploreV1', () => {
 
   it('passes showResultCount=false to SearchedData when no filters are active', () => {
     (useAdvanceSearch as jest.Mock).mockReturnValueOnce({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: undefined,
@@ -959,6 +981,7 @@ describe('ExploreV1', () => {
 
   it('passes showResultCount=true to SearchedData when advanced search queryFilter is active', () => {
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
       toggleModal: jest.fn(),
       sqlQuery: '',
       queryFilter: {
@@ -966,6 +989,32 @@ describe('ExploreV1', () => {
       },
       onResetQueryFilter: jest.fn(),
       onResetAllFilters: jest.fn(),
+    }));
+
+    render(<ExploreV1 {...props} quickFilters={undefined} />, {
+      wrapper: Wrapper,
+    });
+
+    const lastCall = (SearchedData as jest.Mock).mock.calls.at(-1)?.[0];
+
+    expect(lastCall).toEqual(
+      expect.objectContaining({ showResultCount: true })
+    );
+  });
+
+  it('passes showResultCount=true to SearchedData when only the custom property filter is active', () => {
+    (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: {} },
+      toggleModal: jest.fn(),
+      sqlQuery: '',
+      queryFilter: undefined,
+      onResetQueryFilter: jest.fn(),
+      onResetAllFilters: jest.fn(),
+    }));
+    (useCustomLocation as jest.Mock).mockImplementation(() => ({
+      search: `?customPropertyFilter=${encodeURIComponent(
+        JSON.stringify({ query: { term: { entityType: 'table' } } })
+      )}`,
     }));
 
     render(<ExploreV1 {...props} quickFilters={undefined} />, {

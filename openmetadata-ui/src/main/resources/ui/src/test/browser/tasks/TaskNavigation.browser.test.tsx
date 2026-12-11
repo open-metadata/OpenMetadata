@@ -35,7 +35,14 @@ import { networkIdle } from '../network';
 import { currentUrl, renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import { taskOf, userRef } from './taskServer';
-import { ABOUT, openTask, openTasksTab, taskCard, taskPanel } from './tasksTab';
+import {
+  ABOUT,
+  ABOUT_PROFILE,
+  openTask,
+  openTasksTab,
+  taskCard,
+  taskPanel,
+} from './tasksTab';
 
 const TASKS_TAB = getEntityTasksPath(
   EntityType.TABLE,
@@ -131,6 +138,18 @@ describe('Getting to a task', suiteTimeout(300_000), () => {
     await expect.poll(() => currentUrl().split('?')[0]).toBe(TASKS_TAB);
 
     expect(currentUrl()).not.toMatch(/\/table\/TASK-/);
+  });
+
+  test('a card’s task link opens its asset’s hover card with the asset’s profile', async () => {
+    await openTasksTab(ADMIN, THREE);
+
+    await userEvent.hover(
+      taskCard(THREE[0]).getByTestId('redirect-task-button-link')
+    );
+
+    await expect
+      .element(page.getByTestId('context-card'), { timeout: scaled(5_000) })
+      .toHaveTextContent(String(ABOUT_PROFILE.rowCount));
   });
 
   test('the bell lists the viewer’s open tasks and leads to the asset’s Tasks tab', async () => {

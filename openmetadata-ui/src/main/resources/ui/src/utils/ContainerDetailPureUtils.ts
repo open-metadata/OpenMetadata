@@ -29,10 +29,12 @@ const getUpdatedContainerColumnTags = (
   containerColumn: Column,
   newContainerColumnTags: EntityTags[] = []
 ) => {
-  const newTagsFqnList = newContainerColumnTags.map((newTag) => newTag.tagFQN);
+  const newTagsFqnList = new Set(
+    newContainerColumnTags.map((newTag) => newTag.tagFQN)
+  );
 
   const prevTags = containerColumn?.tags?.filter((tag) =>
-    newTagsFqnList.includes(tag.tagFQN)
+    newTagsFqnList.has(tag.tagFQN)
   );
 
   const prevTagsFqnList = prevTags?.map((prevTag) => prevTag.tagFQN);

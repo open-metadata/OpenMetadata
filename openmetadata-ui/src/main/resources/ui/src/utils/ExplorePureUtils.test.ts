@@ -32,6 +32,7 @@ import {
   getBrowsePathAncestorKeys,
   getBrowsePathQueryFilter,
   getCanonicalEntityType,
+  getCustomPropertyQueryFilter,
   getDisabledExploreTreeKeys,
   getExploreClearQueryFilterSearchParams,
   getExploreResetFiltersSearchParams,
@@ -296,6 +297,7 @@ describe('getExploreResetFiltersSearchParams', () => {
     const search = getExploreResetFiltersSearchParams({
       browsePath: '[{"key":"serviceType"}]',
       currentPage: '3',
+      customPropertyFilter: '{"query":{"match_all":{}}}',
       pageSize: '25',
       queryFilter: '{"some":"value"}',
       quickFilter: '{"some":"value"}',
@@ -308,10 +310,35 @@ describe('getExploreResetFiltersSearchParams', () => {
     expect(searchParams.get('pageSize')).toBe('25');
     expect(searchParams.get('search')).toBe('orders');
     expect(searchParams.has('browsePath')).toBe(false);
+    expect(searchParams.has('customPropertyFilter')).toBe(false);
     expect(searchParams.has('queryFilter')).toBe(false);
     expect(searchParams.has('quickFilter')).toBe(false);
     expect(searchParams.has('showDeleted')).toBe(false);
   });
+});
+
+describe('getCustomPropertyQueryFilter', () => {
+  it('wraps the filter as one required clause, so an "any" filter stays required beside other filters', () => {
+    const anyOf = {
+      bool: {
+        should: [
+          { term: { 'customPropertiesTyped.name': 'a' } },
+          { term: { 'customPropertiesTyped.name': 'b' } },
+        ],
+      },
+    };
+
+    expect(
+      getCustomPropertyQueryFilter(JSON.stringify({ query: anyOf }))
+    ).toEqual({ query: { bool: { must: [anyOf] } } });
+  });
+
+  it.each([undefined, '', 'not json', '{"type":"group"}'])(
+    'returns undefined for %p',
+    (value) => {
+      expect(getCustomPropertyQueryFilter(value)).toBeUndefined();
+    }
+  );
 });
 
 describe('getExploreClearQueryFilterSearchParams', () => {

@@ -77,10 +77,12 @@ const FileNode = Node.create<FileNodeOptions>({
           return {
             url,
             fileName,
-            fileSize: fileSize ? parseInt(fileSize) : null,
+            fileSize: fileSize ? Number.parseInt(fileSize) : null,
             mimeType,
             isUploading,
-            uploadProgress: uploadProgress ? parseInt(uploadProgress) : 0,
+            uploadProgress: uploadProgress
+              ? Number.parseInt(uploadProgress)
+              : 0,
             tempFile: tempFile ? JSON.parse(tempFile) : null,
             isImage,
             alt,

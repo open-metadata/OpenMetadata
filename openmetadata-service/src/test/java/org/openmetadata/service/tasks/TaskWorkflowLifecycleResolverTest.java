@@ -14,6 +14,7 @@
 
 package org.openmetadata.service.tasks;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -508,6 +509,47 @@ class TaskWorkflowLifecycleResolverTest {
       verify(repository)
           .resolve(
               TaskEntityType.DescriptionUpdate.value(), TaskCategory.MetadataUpdate.value(), null);
+    }
+  }
+
+  @Test
+  void contextHealthFixRunsTheCustomWorkflowAsAMetadataUpdate() {
+    assertEquals(
+        "CustomTaskWorkflow",
+        TaskWorkflowLifecycleResolver.defaultWorkflowDefinitionRef(
+            TaskEntityType.ContextHealthFix));
+    assertEquals(
+        TaskCategory.MetadataUpdate,
+        TaskWorkflowLifecycleResolver.resolveDefaultTaskCategory(
+            TaskEntityType.ContextHealthFix, null));
+  }
+
+  @Test
+  void contextHealthFixPayloadValidatesWithoutASeededFormSchema() {
+    TaskFormSchemaRepository repository = mock(TaskFormSchemaRepository.class);
+    Map<String, Object> payload = Map.of("kind", "RULE", "change", Map.of("op", "add"));
+    Task task =
+        new Task()
+            .withId(UUID.randomUUID())
+            .withType(TaskEntityType.ContextHealthFix)
+            .withPayload(payload);
+
+    try (MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.TASK_FORM_SCHEMA))
+          .thenReturn(repository);
+      when(repository.resolve(
+              TaskEntityType.ContextHealthFix.value(),
+              TaskCategory.MetadataUpdate.value(),
+              payload))
+          .thenReturn(Optional.empty());
+
+      TaskWorkflowLifecycleResolver.TaskWorkflowBinding binding =
+          TaskWorkflowLifecycleResolver.resolveBinding(task).orElseThrow();
+
+      assertEquals("CustomTaskWorkflow", binding.workflowDefinitionRef());
+      assertNotNull(binding.createFormSchema());
+      assertDoesNotThrow(() -> TaskFieldValidator.validatePayloadAgainstFormSchema(task));
     }
   }
 
