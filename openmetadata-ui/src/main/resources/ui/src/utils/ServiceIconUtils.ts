@@ -134,7 +134,7 @@ import gcs from '../assets/img/service-icon-gcs.webp';
 import alationsink from '../assets/img/service-icon-alation-sink.webp';
 import amundsen from '../assets/img/service-icon-amundsen.webp';
 import atlas from '../assets/img/service-icon-atlas.webp';
-import purview from '../assets/img/service-icon-purview.svg';
+import purview from '../assets/img/service-icon-purview.webp';
 
 // Drive services
 
