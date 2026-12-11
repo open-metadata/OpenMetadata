@@ -38,7 +38,6 @@ import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -300,29 +299,6 @@ public class UserRepository extends EntityRepository<User> {
     validateRoles(user.getRoles());
     validateDefaultDomain(user);
     validateDefaultPersona(user);
-  }
-
-  /**
-   * Names of users whose navbar selection ({@code defaultDomain}) is one of {@code domainIds}. The
-   * selection is a {@code DEFAULTS_TO} relationship, so deleting the domain removes it; callers use
-   * this only to evict those users' cached context.
-   */
-  public List<String> listUsersDefaultingTo(Collection<UUID> domainIds) {
-    List<String> userIds =
-        daoCollection
-            .relationshipDAO()
-            .findToBatch(
-                domainIds.stream().map(UUID::toString).toList(),
-                Relationship.DEFAULTS_TO.ordinal(),
-                Entity.DOMAIN,
-                USER)
-            .stream()
-            .map(CollectionDAO.EntityRelationshipObject::getToId)
-            .distinct()
-            .toList();
-    return batchResolveRefs(USER, userIds.stream().map(UUID::fromString).toList()).values().stream()
-        .map(EntityReference::getName)
-        .toList();
   }
 
   /** A navbar selection must resolve to a real domain; anything else is rejected up front. */
@@ -905,18 +881,13 @@ public class UserRepository extends EntityRepository<User> {
         daoCollection
             .relationshipDAO()
             .findToBatch(teamIds, Relationship.HAS.ordinal(), TEAM, Entity.PERSONA);
-    Set<UUID> seen = new HashSet<>();
-    List<EntityReference> inherited = new ArrayList<>();
-    for (CollectionDAO.EntityRelationshipObject record : personaRecords) {
-      UUID personaId = UUID.fromString(record.getToId());
-      if (seen.add(personaId)) {
-        EntityReference ref = Entity.getEntityReferenceById(Entity.PERSONA, personaId, Include.ALL);
-        if (!Boolean.TRUE.equals(ref.getDeleted())) {
-          inherited.add(ref);
-        }
-      }
-    }
-    return inherited;
+    List<UUID> personaIds =
+        personaRecords.stream().map(r -> UUID.fromString(r.getToId())).distinct().toList();
+    Map<UUID, EntityReference> refs = batchResolveRefs(Entity.PERSONA, personaIds);
+    return personaIds.stream()
+        .map(refs::get)
+        .filter(ref -> !Boolean.TRUE.equals(ref.getDeleted()))
+        .toList();
   }
 
   private void assignRoles(User user, List<EntityReference> roles) {

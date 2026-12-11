@@ -31,7 +31,15 @@ import {
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty } from 'lodash';
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -294,7 +302,7 @@ const TaskFilterBar = ({
       : `${t('label.closed')} (${countData?.closedTaskCount ?? 0})`;
 
   return (
-    <div className="d-flex gap-4 task-filter-container justify-between items-center tw:flex-wrap">
+    <div className="d-flex gap-4 task-filter-container justify-between items-center tw:flex-wrap tw:px-5 tw:pt-5">
       <Dropdown.Root>
         <Button
           color="secondary"
@@ -493,7 +501,7 @@ const ActivityFeedTabRightPanel = ({
         {hasSelection && !loading
           ? content
           : !loading && (
-              <div className="p-x-md no-data-placeholder-container-right-panel d-flex justify-center items-center h-full">
+              <div className="p-x-md no-data-placeholder-container-right-panel d-flex justify-center items-center h-full tw:mt-9">
                 <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
                   <NoDataPlaceholder
                     data-testid="no-data-placeholder"
@@ -577,9 +585,6 @@ const ClassicActivityFeedTab = ({
     () => activeTab === ActivityFeedTabs.TASKS,
     [activeTab]
   );
-  useEffect(() => {
-    setIsFullWidth(false);
-  }, [isTaskActiveTab]);
   const isMentionTabSelected = useMemo(
     () => activeTab === ActivityFeedTabs.MENTIONS,
     [activeTab]
@@ -609,21 +614,26 @@ const ClassicActivityFeedTab = ({
         ),
         { replace: true }
       );
-      setActiveThread();
-      setActiveTask();
-      setActiveActivity(undefined);
-      setIsFullWidth(false);
     },
-    [
-      activeTab,
-      entityType,
-      fqn,
-      navigate,
-      setActiveThread,
-      setActiveTask,
-      setActiveActivity,
-    ]
+    [activeTab, entityType, fqn, navigate]
   );
+
+  // Cleared once the new sub-tab has rendered, not in the click: the router
+  // applies the navigation in a transition, so a selection cleared before it
+  // lands meets the old tab's list, which auto-selects its newest item again.
+  // A layout effect, so it lands before the new list's own (passive) effects
+  // pick its first item and size the panel; a cached list would lose both.
+  const shownTab = useRef(activeTab);
+  useLayoutEffect(() => {
+    if (shownTab.current === activeTab) {
+      return;
+    }
+    shownTab.current = activeTab;
+    setActiveThread();
+    setActiveTask();
+    setActiveActivity(undefined);
+    setIsFullWidth(false);
+  }, [activeTab, setActiveThread, setActiveTask, setActiveActivity]);
 
   const placeholderText = useMemo(() => {
     if (isAllTab) {
@@ -1062,11 +1072,14 @@ const ClassicActivityFeedTab = ({
 
   return (
     <div
-      className={classNames('activity-feed-tab', {
-        'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
-        'two-panel-layout-container':
-          layoutType === ActivityFeedLayoutType.TWO_PANEL,
-      })}>
+      className={classNames(
+        'activity-feed-tab tw:flex tw:w-full tw:overflow-x-hidden',
+        {
+          'tw:rounded-xl tw:border tw:border-utility-gray-blue-100': bordered,
+          'two-panel-layout-container tw:gap-4':
+            layoutType === ActivityFeedLayoutType.TWO_PANEL,
+        }
+      )}>
       <ActivityFeedTabLeftPanel
         activeTab={activeTab}
         countData={countData.data}

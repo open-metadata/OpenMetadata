@@ -455,6 +455,12 @@ class SearchIndexFactoryTest {
   }
 
   @Test
+  void dashboardDataModelReindexFieldsIncludeColumns() {
+    // The column reference custom property merge needs both fields.
+    assertReindexFields(Entity.DASHBOARD_DATA_MODEL, "columns", "extension");
+  }
+
+  @Test
   void domainReindexFieldsIncludeParent() {
     Set<String> domainFields = factory.getReindexFieldsFor(Entity.DOMAIN);
     assertTrue(
