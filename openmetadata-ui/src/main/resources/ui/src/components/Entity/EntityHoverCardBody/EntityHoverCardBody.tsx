@@ -45,22 +45,33 @@ const getStatusTone = (
     ? (status.status as ContextCardTone)
     : undefined;
 
+let loadedIconLookup: typeof getEntityHoverCardIcon | undefined;
+
+const loadIconLookup = () =>
+  import('./entityHoverCardIcon').then((m) => {
+    loadedIconLookup = m.getEntityHoverCardIcon;
+
+    return loadedIconLookup;
+  });
+
 /** A person's avatar, an app's own icon, or the type's glyph, the last two once their lookup has loaded. */
 const useHeaderIcon = (view: HoverCardView) => {
-  const [getIcon, setGetIcon] = useState<typeof getEntityHoverCardIcon>();
+  const [getIcon, setGetIcon] = useState(() => loadedIconLookup);
 
   useEffect(() => {
     let active = true;
-    import('./entityHoverCardIcon').then((m) => {
-      if (active) {
-        setGetIcon(() => m.getEntityHoverCardIcon);
-      }
-    });
+    if (!getIcon) {
+      loadIconLookup().then((lookup) => {
+        if (active) {
+          setGetIcon(() => lookup);
+        }
+      });
+    }
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [getIcon]);
 
   return view.avatarName ? (
     <ProfilePicture name={view.avatarName} size="md" />

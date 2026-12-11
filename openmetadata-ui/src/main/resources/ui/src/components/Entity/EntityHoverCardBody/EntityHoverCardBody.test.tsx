@@ -68,6 +68,12 @@ const renderBody = (
     </ContextCard>
   );
 
+const loadIconLookup = async () => {
+  const { unmount } = renderBody({});
+  await screen.findByTestId('context-card-icon-tile');
+  unmount();
+};
+
 describe('EntityHoverCardBody', () => {
   it('renders every slot the view carries', async () => {
     renderBody({});
@@ -125,17 +131,24 @@ describe('EntityHoverCardBody', () => {
     expect(screen.queryByTestId('context-card-no-access')).toBeNull();
   });
 
-  it("shows the title before the type's glyph loads, then draws the glyph", async () => {
+  it("shows the title at once and draws the type's glyph", async () => {
     renderBody({});
 
     expect(screen.getByTestId('context-card-title')).toBeInTheDocument();
-    expect(screen.queryByTestId('context-card-icon-tile')).toBeNull();
     expect(
       await screen.findByTestId('context-card-icon-tile')
     ).toBeInTheDocument();
   });
 
-  it('leaves the icon tile out for a type with no icon', () => {
+  it('draws the glyph on first paint once the icon lookup has loaded', async () => {
+    await loadIconLookup();
+    renderBody({});
+
+    expect(screen.getByTestId('context-card-icon-tile')).toBeInTheDocument();
+  });
+
+  it('leaves the icon tile out for a type with no icon', async () => {
+    await loadIconLookup();
     renderBody({ view: { ...VIEW, entityType: 'unknownType' } });
 
     expect(screen.queryByTestId('context-card-icon-tile')).toBeNull();
