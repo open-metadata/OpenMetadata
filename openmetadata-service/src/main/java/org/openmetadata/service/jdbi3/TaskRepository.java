@@ -44,6 +44,10 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.flowable.common.engine.impl.cfg.TransactionContext;
+import org.flowable.common.engine.impl.cfg.TransactionListener;
+import org.flowable.common.engine.impl.cfg.TransactionState;
+import org.flowable.common.engine.impl.context.Context;
 import org.jdbi.v3.core.Jdbi;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.tasks.Task;
@@ -2128,10 +2132,25 @@ public class TaskRepository extends EntityRepository<Task> {
           final Task current =
               JsonUtils.readValue(dao.findJsonByIdForUpdate(taskId, NON_DELETED), Task.class);
           if (current != null && OPEN_TASK_STATUSES.contains(current.getStatus())) {
-            closeTask(current, user, comment);
+            Task closed = closeTask(current, user, comment);
+            if (closed.getWorkflowInstanceId() != null) {
+              PostCommitActionQueue.runOrDefer(() -> endStatusReviewProcess(closed, user));
+            }
           }
           return null;
         });
+  }
+
+  /** The catalog cancellation has committed even if the surrounding Flowable command rolls back. */
+  private void endStatusReviewProcess(Task closed, String user) {
+    TransactionContext transaction = Context.getTransactionContext();
+    if (transaction == null) {
+      endWorkflowProcess(closed, user);
+    } else {
+      TransactionListener endWaitingProcess = ignored -> endWorkflowProcess(closed, user);
+      transaction.addTransactionListener(TransactionState.COMMITTED, endWaitingProcess);
+      transaction.addTransactionListener(TransactionState.ROLLED_BACK, endWaitingProcess);
+    }
   }
 
   @Override
