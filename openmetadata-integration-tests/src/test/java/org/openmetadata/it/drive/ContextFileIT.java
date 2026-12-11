@@ -29,10 +29,14 @@ import java.util.stream.StreamSupport;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.ChangeEventLog;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SearchDocs;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
@@ -1023,61 +1027,83 @@ class ContextFileIT {
         List.of(hidden.getId()), linkedIds(getFile(admin, file.getId(), "relatedEntities")));
   }
 
+  // Row-scoped listings apply only while list API enforcement is on
+  // (ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface).
   @Test
+  @ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
   void testAnOwnerRuleLeavesOnlyOwnedDocumentsInEveryListing(TestNamespace ns) throws Exception {
-    RestClient admin = RestClient.admin();
-    User reader = userSeeingOnlyDocuments(ns, "OwnedDocs", "!isOwner()", List.of());
-    Table asset = createTable(ns);
-    ContextFile owned =
-        createFile(
-            admin,
-            uploadedFile(ns.prefix("owned-doc")).withOwners(List.of(reader.getEntityReference())));
-    ContextFile unowned = createFile(admin, uploadedFile(ns.prefix("unowned-doc")));
-    changeLinks(HttpMethod.PUT, owned.getId(), List.of(asset.getEntityReference()));
-    changeLinks(HttpMethod.PUT, unowned.getId(), List.of(asset.getEntityReference()));
-    RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
-    String linkedToAsset = FILE_PATH + "?limit=100&relatedEntityId=" + asset.getId();
+    Runnable restoreListApis =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
+    try {
+      RestClient admin = RestClient.admin();
+      User reader = userSeeingOnlyDocuments(ns, "OwnedDocs", "!isOwner()", List.of());
+      Table asset = createTable(ns);
+      ContextFile owned =
+          createFile(
+              admin,
+              uploadedFile(ns.prefix("owned-doc"))
+                  .withOwners(List.of(reader.getEntityReference())));
+      ContextFile unowned = createFile(admin, uploadedFile(ns.prefix("unowned-doc")));
+      changeLinks(HttpMethod.PUT, owned.getId(), List.of(asset.getEntityReference()));
+      changeLinks(HttpMethod.PUT, unowned.getId(), List.of(asset.getEntityReference()));
+      RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
+      String linkedToAsset = FILE_PATH + "?limit=100&relatedEntityId=" + asset.getId();
 
-    assertEquals(Set.of(owned.getId()), listedIds(readListing(readerRest, linkedToAsset)));
-    assertEquals(
-        Set.of(owned.getId()),
-        listedIds(readListing(readerRest, linkedToAsset + "&orderBy=DESC")),
-        "the ordered listing the Documents page and an asset page read is scoped the same way");
-    assertEquals(200, statusOf(readerRest, FILE_PATH + "/" + owned.getId()));
-    assertEquals(403, statusOf(readerRest, FILE_PATH + "/" + unowned.getId()));
+      assertEquals(Set.of(owned.getId()), listedIds(readListing(readerRest, linkedToAsset)));
+      assertEquals(
+          Set.of(owned.getId()),
+          listedIds(readListing(readerRest, linkedToAsset + "&orderBy=DESC")),
+          "the ordered listing the Documents page and an asset page read is scoped the same way");
+      assertEquals(200, statusOf(readerRest, FILE_PATH + "/" + owned.getId()));
+      assertEquals(403, statusOf(readerRest, FILE_PATH + "/" + unowned.getId()));
+    } finally {
+      restoreListApis.run();
+    }
   }
 
+  // Row-scoped listings apply only while list API enforcement is on
+  // (ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface).
   @Test
+  @ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
   void testADomainRuleLeavesOnlyDocumentsInTheCallersDomain(TestNamespace ns) throws Exception {
-    RestClient admin = RestClient.admin();
-    DomainService domains = new DomainService(SdkClients.adminClient().getHttpClient());
-    Domain mine = domains.create(aggregateDomain(ns.prefix("my-domain")));
-    Domain other = domains.create(aggregateDomain(ns.prefix("other-domain")));
-    User reader =
-        userSeeingOnlyDocuments(
-            ns, "DomainDocs", "!hasDomain()", List.of(mine.getFullyQualifiedName()));
-    Table asset = createTable(ns);
-    ContextFile inMine =
-        createFile(
-            admin,
-            uploadedFile(ns.prefix("mine-doc")).withDomains(List.of(mine.getFullyQualifiedName())));
-    ContextFile inOther =
-        createFile(
-            admin,
-            uploadedFile(ns.prefix("other-doc"))
-                .withDomains(List.of(other.getFullyQualifiedName())));
-    for (ContextFile file : List.of(inMine, inOther)) {
-      changeLinks(HttpMethod.PUT, file.getId(), List.of(asset.getEntityReference()));
-    }
-    RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
+    Runnable restoreListApis =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
+    try {
+      RestClient admin = RestClient.admin();
+      DomainService domains = new DomainService(SdkClients.adminClient().getHttpClient());
+      Domain mine = domains.create(aggregateDomain(ns.prefix("my-domain")));
+      Domain other = domains.create(aggregateDomain(ns.prefix("other-domain")));
+      User reader =
+          userSeeingOnlyDocuments(
+              ns, "DomainDocs", "!hasDomain()", List.of(mine.getFullyQualifiedName()));
+      Table asset = createTable(ns);
+      ContextFile inMine =
+          createFile(
+              admin,
+              uploadedFile(ns.prefix("mine-doc"))
+                  .withDomains(List.of(mine.getFullyQualifiedName())));
+      ContextFile inOther =
+          createFile(
+              admin,
+              uploadedFile(ns.prefix("other-doc"))
+                  .withDomains(List.of(other.getFullyQualifiedName())));
+      for (ContextFile file : List.of(inMine, inOther)) {
+        changeLinks(HttpMethod.PUT, file.getId(), List.of(asset.getEntityReference()));
+      }
+      RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
 
-    assertEquals(
-        Set.of(inMine.getId()),
-        listedIds(
-            readListing(
-                readerRest,
-                FILE_PATH + "?limit=100&orderBy=DESC&relatedEntityId=" + asset.getId())));
-    assertEquals(403, statusOf(readerRest, FILE_PATH + "/" + inOther.getId()));
+      assertEquals(
+          Set.of(inMine.getId()),
+          listedIds(
+              readListing(
+                  readerRest,
+                  FILE_PATH + "?limit=100&orderBy=DESC&relatedEntityId=" + asset.getId())));
+      assertEquals(403, statusOf(readerRest, FILE_PATH + "/" + inOther.getId()));
+    } finally {
+      restoreListApis.run();
+    }
   }
 
   @Test
@@ -1208,8 +1234,9 @@ class ContextFileIT {
 
   private static JsonNode readListing(RestClient rest, String path) {
     try (Response response = rest.rawGet(path)) {
-      assertEquals(200, response.getStatus());
-      return JsonUtils.readTree(response.readEntity(String.class));
+      String body = response.readEntity(String.class);
+      assertEquals(200, response.getStatus(), body);
+      return JsonUtils.readTree(body);
     }
   }
 
