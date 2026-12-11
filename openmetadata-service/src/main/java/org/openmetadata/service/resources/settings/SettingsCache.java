@@ -81,6 +81,7 @@ import org.openmetadata.service.config.source.DeploymentConfig;
 import org.openmetadata.service.config.source.DeploymentConfigReconciler;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.system.SearchSettingsHandler;
 import org.openmetadata.service.search.SearchRepository;
@@ -211,8 +212,8 @@ public class SettingsCache {
     }
 
     // Initialise Search Settings
-    Settings storedSearchSettings =
-        Entity.getSystemRepository().getConfigWithKey(SEARCH_SETTINGS.toString());
+    String storedSearchJson =
+        Entity.getCollectionDAO().systemDAO().getConfigJsonWithKey(SEARCH_SETTINGS.value());
     try {
       List<String> jsonDataFiles =
           EntityUtil.getJsonDataResources(".*json/data/settings/searchSettings.json$");
@@ -221,21 +222,22 @@ public class SettingsCache {
             CommonUtil.getResourceAsStream(
                 EntityRepository.class.getClassLoader(), jsonDataFiles.get(0));
         SearchSettings defaultSearchSettings = JsonUtils.readValue(json, SearchSettings.class);
-        if (storedSearchSettings == null) {
+        if (storedSearchJson == null) {
           Settings setting =
               new Settings().withConfigType(SEARCH_SETTINGS).withConfigValue(defaultSearchSettings);
           Entity.getSystemRepository().createNewSetting(setting);
         } else {
           SearchSettings existingSearchSettings =
-              JsonUtils.convertValue(storedSearchSettings.getConfigValue(), SearchSettings.class);
+              JsonUtils.readValue(storedSearchJson, SearchSettings.class);
+          // The merge fills missing entries in place. Capture the original before merging.
+          var original = JsonUtils.valueToTree(existingSearchSettings);
           SearchSettings mergedSettings =
               new SearchSettingsHandler()
                   .mergeSearchSettings(defaultSearchSettings, existingSearchSettings);
-          // Only update if merged settings differ from existing settings
-          if (!JsonUtils.pojoToJson(mergedSettings)
-              .equals(JsonUtils.pojoToJson(existingSearchSettings))) {
-            storedSearchSettings.setConfigValue(mergedSettings);
-            storeMergedSearchSettings(storedSearchSettings);
+          if (!original.equals(JsonUtils.valueToTree(mergedSettings))) {
+            storeMergedSearchSettings(
+                new Settings().withConfigType(SEARCH_SETTINGS).withConfigValue(mergedSettings),
+                storedSearchJson);
           }
         }
       }
@@ -841,9 +843,11 @@ public class SettingsCache {
    * Stores the search settings merged with the defaults. A failed write keeps the stored settings,
    * which the server starts with, rather than stopping the start.
    */
-  private static void storeMergedSearchSettings(final Settings merged) {
+  private static void storeMergedSearchSettings(final Settings merged, final String expectedJson) {
     try {
-      Entity.getSystemRepository().createOrUpdate(merged);
+      Entity.getSystemRepository().replaceSettingIfCurrent(merged, expectedJson);
+    } catch (PreconditionFailedException concurrentWrite) {
+      LOG.info("Search settings changed during startup; keeping the newer settings");
     } catch (CustomExceptionMessage notStored) {
       LOG.error(
           "Could not store the search settings merged with the defaults; keeping the stored ones",
