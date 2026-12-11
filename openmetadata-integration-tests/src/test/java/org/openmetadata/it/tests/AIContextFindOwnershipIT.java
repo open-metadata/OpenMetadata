@@ -53,6 +53,7 @@ import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
@@ -86,6 +87,7 @@ class AIContextFindOwnershipIT extends McpTestBase {
   private static final String FIND = "/api/v1/ai/context/find";
   private static final String ATTACHED_KNOWLEDGE = "/api/v1/ai/context/attachedKnowledge";
   private static final String IMPERSONATE_HEADER = "X-Impersonate-User";
+  private static final int UNAUTHORIZED = 401;
   private static final int FORBIDDEN = 403;
   private static final List<String> OWNED_TYPES =
       List.of(Entity.GLOSSARY_TERM, Entity.METRIC, Entity.PAGE, Entity.TABLE);
@@ -199,11 +201,17 @@ class AIContextFindOwnershipIT extends McpTestBase {
           for (String token : List.of(callers.noViewBotToken(), callers.deniedUserToken())) {
             assertEquals(FORBIDDEN, restFindResponse(token, null, 10).statusCode());
             assertMcpForbidden(mcpCall(token, null, 10));
+            assertEquals(
+                FORBIDDEN, attachedKnowledgeResponse(token, null, ownedTable).statusCode());
           }
-          assertEquals(
-              FORBIDDEN,
-              attachedKnowledgeResponse(callers.noViewBotToken(), null, ownedTable).statusCode());
         });
+  }
+
+  @Test
+  void knowledgeReadsRequireAuthentication() throws Exception {
+    assertEquals(UNAUTHORIZED, restFindResponse(null, null, 10).statusCode());
+    assertEquals(UNAUTHORIZED, attachedKnowledgeResponse(null, null, ownedTable).statusCode());
+    assertEquals(UNAUTHORIZED, mcpResponse(null, null, 10).statusCode());
   }
 
   @Test
@@ -251,6 +259,36 @@ class AIContextFindOwnershipIT extends McpTestBase {
           assertEquals(Set.of(), itemFqns(rest), rest::toString);
           assertEquals(Set.of(), candidateFqns(rest), rest::toString);
           assertEquals(Set.of(), itemFqns(mcpFind(callers.teamDeniedUserToken(), null, 10)));
+        });
+  }
+
+  @Test
+  void aFalseCallerOnlyAllowLeavesResultsToViewBasic() throws Exception {
+    String teamName =
+        namespace
+            .trackRoot(
+                Entity.TEAM,
+                SdkClients.adminClient()
+                    .teams()
+                    .create(
+                        new CreateTeam()
+                            .withName(namespace.prefix("other_team"))
+                            .withTeamType(CreateTeam.TeamType.GROUP)))
+            .getFullyQualifiedName();
+    String conditionalOnly =
+        OwnershipRuleCallers.callerWithFalseTeamAllow(namespace, teamName, OWNED_TYPES, false);
+    String alsoViewBasic =
+        OwnershipRuleCallers.callerWithFalseTeamAllow(namespace, teamName, OWNED_TYPES, true);
+    withFixedVectorIndex(
+        () -> {
+          assertEquals(Set.of(), itemFqns(restFind(conditionalOnly, null, 10)));
+          assertEquals(Set.of(), itemFqns(mcpFind(conditionalOnly, null, 10)));
+          assertEquals(Set.of(), attachedKnowledge(conditionalOnly, null, ownedTable));
+          assertEverything(restFind(alsoViewBasic, null, 10));
+          assertEverything(mcpFind(alsoViewBasic, null, 10));
+          assertEquals(
+              Set.of(ownedMetric.getFullyQualifiedName()),
+              attachedKnowledge(alsoViewBasic, null, ownedTable));
         });
   }
 
@@ -335,18 +373,22 @@ class AIContextFindOwnershipIT extends McpTestBase {
   }
 
   private JsonNode mcpCall(String token, String impersonate, int size) throws Exception {
+    HttpResponse<String> response = mcpResponse(token, impersonate, size);
+    assertEquals(200, response.statusCode(), response.body());
+    return OBJECT_MAPPER.readTree(extractJsonFromResponse(response.body()));
+  }
+
+  private HttpResponse<String> mcpResponse(String token, String impersonate, int size)
+      throws Exception {
     Map<String, Object> call =
         McpTestUtils.createToolCallRequest(
             "find_context", Map.of("query", "monthly revenue", "format", "json", "size", size));
-    HttpResponse<String> response =
-        send(
-            request("/mcp", token, impersonate)
-                .header("Accept", "application/json, text/event-stream")
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(OBJECT_MAPPER.writeValueAsString(call)))
-                .build());
-    assertEquals(200, response.statusCode(), response.body());
-    return OBJECT_MAPPER.readTree(extractJsonFromResponse(response.body()));
+    return send(
+        request("/mcp", token, impersonate)
+            .header("Accept", "application/json, text/event-stream")
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(OBJECT_MAPPER.writeValueAsString(call)))
+            .build());
   }
 
   private Set<String> attachedKnowledge(String token, String impersonate, Table table)
@@ -380,8 +422,10 @@ class AIContextFindOwnershipIT extends McpTestBase {
     HttpRequest.Builder request =
         HttpRequest.newBuilder()
             .uri(URI.create(TestSuiteBootstrap.getBaseUrl() + path))
-            .header("Authorization", token)
             .timeout(Duration.ofSeconds(30));
+    if (token != null) {
+      request.header("Authorization", token);
+    }
     if (impersonate != null) {
       request.header(IMPERSONATE_HEADER, impersonate);
     }

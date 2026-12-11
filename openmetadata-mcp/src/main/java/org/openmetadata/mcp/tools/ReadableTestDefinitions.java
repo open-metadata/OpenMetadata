@@ -12,7 +12,6 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TestDefinitionRepository;
 import org.openmetadata.service.security.Authorizer;
-import org.openmetadata.service.security.EntityTypeAccess;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.CallerScope;
@@ -52,18 +51,6 @@ final class ReadableTestDefinitions {
     this.securityContext = securityContext;
     this.scope = authorizer.listScope(securityContext, Entity.TEST_DEFINITION, READ);
     this.filter = filter.withAccessScope(scope);
-  }
-
-  /**
-   * Refuses a caller who may read no test definition. A scope that allows some row authorizes the
-   * listing itself; otherwise the check on the type admits a caller whose view depends on the row,
-   * whose rows are then each checked.
-   */
-  void authorize() {
-    if (!scope.authorizesListing(READ)) {
-      EntityTypeAccess.authorizeSomeEntities(
-          authorizer, securityContext, Entity.TEST_DEFINITION, VIEW_BASIC);
-    }
   }
 
   /** Up to {@code limit} readable rows after {@code after}, a cursor this tool returned. */

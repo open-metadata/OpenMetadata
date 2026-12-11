@@ -286,6 +286,7 @@ class McpOwnershipRuleToolsIT extends McpTestBase {
   void testDefinitionsStillRefuseACallerWithNoViewOfDefinitions() throws Exception {
     for (Caller caller : refusedCallers()) {
       assertForbidden(call(caller, "get_test_definitions", Map.of("limit", 50)));
+      assertForbidden(call(caller, "get_test_definitions", Map.of("entityType", "unknown")));
     }
   }
 

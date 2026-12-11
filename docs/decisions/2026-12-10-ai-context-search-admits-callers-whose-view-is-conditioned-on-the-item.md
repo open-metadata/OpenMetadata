@@ -7,7 +7,7 @@
 - **Deciders:** AI context team
 - **Guard:** `AIContextFindOwnershipIT`, `McpOwnershipRuleToolsIT`, `AIContextFinderAccessTest`
   (`authorizeKnowledgeAccess_*`), `PolicyEvaluatorTest` (conditional allow), `CompanyContextToolTest`,
-  `RankedHitsTest`, `ListCursorsTest`
+  `TestDefinitionsToolTest`, `ReadableTestDefinitionsTest`, `RankedHitsTest`, `ListCursorsTest`
 - **Related:** open-metadata/openmetadata-collate#9308, ADR:2026-11-16-entity-type-reads-skip-conditional-deny-rules,
   ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies
 
@@ -42,27 +42,28 @@ Center pills) and `get_test_definitions` (a listing) had the same check on their
   - `company_context` by question: ViewAll on each pill, as reading it by name asks. The check runs
     when a rule could decide a pill differently from its type (`RowDecisionGate.mayDiffer`). A pill
     left out is not counted, and the cursor moves past it (`RankedHits.consumedThrough`).
-  - `get_test_definitions`: ViewBasic on each row. The query applies the caller's list scope
-    (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies), and a
-    scope that allows some row authorizes the listing in place of the entry check. When the scope
+  - `get_test_definitions`: ViewBasic at entry, before filter validation and list scope compilation.
+    The query applies the caller's list scope
+    (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies). When the scope
     does not decide every row, what a page says depends only on the rows the caller may read: each
     row is checked, rows are read until one past the page is readable or the list ends, `hasMore`
     and the next cursor come from those readable rows, there is no cursor back, and the total is
     left out. Cursors are also sealed, and a plain cursor is refused while cursors are sealed. Past
     10,000 rows scanned for one page the call is refused with a request to narrow the listing.
-  - `semantic_search` keeps its entry and per-hit checks; a metric's parent and variant count now
-    answer to the per-item check as in `find_context`.
+  - `semantic_search` authorizes hits individually. A metric's parent and variant count now
+    follow the same per-item checks as in `find_context`.
 
 ## Consequences
 
 - An owner-rule caller gets what they own. The vector search is not scoped to the caller, so their
   items compete with ones they cannot view for the search's top hits and may not appear for a broad
   question; a `company_context` page can come back short for the same reason.
-- A caller whose condition reads only the caller is admitted and gets an empty answer rather than a
-  403: the entry check cannot tell such a condition from one that reads the item. This holds for a
-  conditional allow that is false (e.g. `inAnyTeam('X')` for someone outside X) and for a conditional
-  deny that is true (e.g. `Deny ViewAll if inAnyTeam('Contractors')` for a contractor). A client that
-  read 403 as "no access" now reads an empty result.
+- At entry, caller-only and item-dependent conditions are treated alike. A false caller-only allow
+  admits the call and grants no items by itself. A caller who separately holds ViewBasic on an
+  item can still receive it on `find_context`, `/find` and `/attachedKnowledge`. A true
+  caller-only deny excludes every item it applies to.
+- Reviewers need a policy that admits the request on surfaces with an entry check. Reviewer
+  permissions apply when the check has an entity to evaluate.
 - A caller who received every `company_context` hit before now has each pill checked when a rule
   could decide pills differently, as reading the pill by name already did.
 - With no encryption key configured (`no_encryption_at_rest`), cursors stay plain and are accepted

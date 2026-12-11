@@ -151,7 +151,24 @@ final class OwnershipRuleCallers {
     return teamDeniedUserToken;
   }
 
-  private static Role role(TestNamespace namespace, String name, Rule rule) {
+  static String callerWithFalseTeamAllow(
+      TestNamespace namespace, String teamName, List<String> types, boolean hasViewBasic) {
+    String name = hasViewBasic ? "basic_view" : "conditional_view";
+    Rule conditional =
+        rule(Rule.Effect.ALLOW, types, "inAnyTeam('" + teamName + "')", MetadataOperation.VIEW_ALL);
+    Role role =
+        hasViewBasic
+            ? role(
+                namespace,
+                name,
+                conditional,
+                rule(Rule.Effect.ALLOW, types, null, MetadataOperation.VIEW_BASIC)
+                    .withName("basic"))
+            : role(namespace, name, conditional);
+    return bearerFor(botWithOnly(namespace, role, name));
+  }
+
+  private static Role role(TestNamespace namespace, String name, Rule... rules) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Policy policy =
         namespace.trackRoot(
@@ -162,7 +179,7 @@ final class OwnershipRuleCallers {
                     new CreatePolicy()
                         .withName(namespace.prefix(name))
                         .withDescription("Ownership rule test policy")
-                        .withRules(List.of(rule))));
+                        .withRules(List.of(rules))));
     return namespace.trackRoot(
         Entity.ROLE,
         admin

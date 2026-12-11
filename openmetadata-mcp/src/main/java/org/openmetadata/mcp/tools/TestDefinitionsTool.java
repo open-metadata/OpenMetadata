@@ -1,5 +1,7 @@
 package org.openmetadata.mcp.tools;
 
+import static org.openmetadata.schema.type.MetadataOperation.VIEW_BASIC;
+
 import com.google.common.annotations.VisibleForTesting;
 import java.util.Map;
 import java.util.Optional;
@@ -11,10 +13,12 @@ import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.schema.tests.TestPlatform;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TestDefinitionRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.EntityTypeAccess;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 
 @Slf4j
@@ -29,13 +33,14 @@ public class TestDefinitionsTool implements McpTool {
       Authorizer authorizer,
       CatalogSecurityContext catalogSecurityContext,
       Map<String, Object> params) {
+    EntityTypeAccess.authorizeSomeEntities(
+        authorizer, catalogSecurityContext, Entity.TEST_DEFINITION, VIEW_BASIC);
     int limit = resolveLimit(params);
     String entityType = stringParam(params, "entityType", DEFAULT_ENTITY_TYPE);
     String testPlatform = stringParam(params, "testPlatform", TestPlatform.OPEN_METADATA.value());
     ReadableTestDefinitions definitions =
         new ReadableTestDefinitions(
             authorizer, catalogSecurityContext, buildFilter(entityType, testPlatform));
-    definitions.authorize();
     String after = keysetCursorOrAfter(params);
     LOG.info(
         "Listing test definitions for entityType: {}, testPlatform: {}, limit: {}",

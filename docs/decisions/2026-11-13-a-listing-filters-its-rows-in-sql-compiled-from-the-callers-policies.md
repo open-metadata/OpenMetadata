@@ -81,8 +81,8 @@ conditional allow such as `ViewAll` with `isOwner()` answers 403 to the whole li
 
 ## Amendment
 
-v3 2026-12-10: the MCP tool `get_test_definitions` lists through the caller's scope: the query
-applies the scope, and a scope that allows some row authorizes the listing. When the scope does
+v3 2026-12-10: the MCP tool `get_test_definitions` authorizes ViewBasic at entry, then compiles
+and applies the caller's list scope. When the scope does
 not decide every row, each row is checked and the page, its `hasMore` and its cursor depend only on
 the rows the caller may read
 (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item). The
