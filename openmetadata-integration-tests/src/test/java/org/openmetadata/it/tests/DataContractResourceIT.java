@@ -9338,6 +9338,57 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   /**
+   * The UI's Replace import (#39904) is a single PUT that keeps the contract's name. It is safe
+   * only because prepare rejects the contract before anything is written: if the test-suite step
+   * ran first, a rejected Replace whose file has no qualityExpectations would drop the suite.
+   */
+  @Test
+  void testRejectedPutUpdateLeavesContractAndTestSuiteUnchanged(TestNamespace ns) {
+    Table table = createTestTable(ns);
+    TestCase testCase =
+        SdkClients.adminClient()
+            .testCases()
+            .create(
+                new CreateTestCase()
+                    .withName(ns.prefix("rejected_put_tc"))
+                    .withEntityLink("<#E::table::" + table.getFullyQualifiedName() + ">")
+                    .withTestDefinition("tableRowCountToBeBetween")
+                    .withParameterValues(
+                        List.of(
+                            new TestCaseParameterValue().withName("minValue").withValue("0"),
+                            new TestCaseParameterValue().withName("maxValue").withValue("100"))));
+    DataContract contract =
+        createEntity(
+            new CreateDataContract()
+                .withName(ns.prefix("rejected_put"))
+                .withEntity(table.getEntityReference())
+                .withQualityExpectations(List.of(testCase.getEntityReference())));
+    assertNotNull(contract.getTestSuite());
+
+    CreateDataContract rejectedReplace =
+        new CreateDataContract()
+            .withName(contract.getName())
+            .withEntity(table.getEntityReference())
+            .withSchema(
+                List.of(new Column().withName("not_in_table").withDataType(ColumnDataType.STRING)));
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> SdkClients.adminClient().dataContracts().createOrUpdate(rejectedReplace));
+    assertEquals(400, error.getStatusCode());
+
+    DataContract stored =
+        SdkClients.adminClient()
+            .dataContracts()
+            .get(contract.getId().toString(), "qualityExpectations");
+    assertEquals(contract.getVersion(), stored.getVersion());
+    assertEquals(contract.getTestSuite().getId(), stored.getTestSuite().getId());
+    assertEquals(1, stored.getQualityExpectations().size());
+    assertNotNull(
+        SdkClients.adminClient().testSuites().get(contract.getTestSuite().getId().toString()));
+  }
+
+  /**
    * Regression guard for the NaN qualityScore bug. When every test case referenced by a contract's
    * qualityExpectations is soft-deleted (without pruning qualityExpectations), the auto-created DQ
    * pipeline completion fires {@code onTestSuiteExecutionComplete -> updateContractDQResults ->
