@@ -48,9 +48,11 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -552,9 +554,17 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
       status =
           failures.isEmpty()
               ? ChildUpdateStatus.succeeded()
-              : new ChildUpdateStatus(true, String.join("; ", failures));
+              : ChildUpdateStatus.failedWith(String.join("; ", failures), errorTypes(task.error()));
     }
     return status;
+  }
+
+  private static Set<String> errorTypes(ErrorCause error) {
+    Set<String> types = new HashSet<>();
+    for (ErrorCause cause = error; cause != null; cause = cause.causedBy()) {
+      types.add(cause.type());
+    }
+    return types;
   }
 
   // The engine wraps the reason a task stopped, e.g. too_many_scroll_contexts_exception, inside a

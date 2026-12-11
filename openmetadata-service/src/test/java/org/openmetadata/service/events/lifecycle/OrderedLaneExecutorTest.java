@@ -13,7 +13,10 @@
 
 package org.openmetadata.service.events.lifecycle;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
@@ -27,10 +30,15 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.OrderedLaneExecutor.OrderedTask;
+import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.util.RequestEntityCache;
 
 /**
  * Unit coverage for the ordered-lane async substrate: per-entity FIFO ordering (the lane-FIFO
@@ -71,6 +79,43 @@ class OrderedLaneExecutorTest {
       assertEquals(
           sequence(taskCount), executionOrder, "Same-entity tasks must apply in submission order");
     }
+  }
+
+  @Test
+  void sameLaneTasksDoNotShareRequestContext() throws InterruptedException {
+    final UUID entityId = UUID.randomUUID();
+    final Table table = new Table().withId(entityId).withName("orders");
+    final AtomicReference<Table> cachedTable = new AtomicReference<>();
+    final AtomicReference<String> impersonatedBy = new AtomicReference<>();
+    final CountDownLatch firstDone = new CountDownLatch(1);
+    final CountDownLatch secondDone = new CountDownLatch(1);
+
+    try (OrderedLaneExecutor executor = new OrderedLaneExecutor((task, failure) -> {})) {
+      executor.submit(
+          entityId,
+          () -> {
+            RequestEntityCache.putById(
+                Entity.TABLE, entityId, null, null, true, table, Table.class);
+            ImpersonationContext.setImpersonatedBy("lane-bot");
+            firstDone.countDown();
+          });
+      assertTrue(firstDone.await(10, TimeUnit.SECONDS));
+
+      executor.submit(
+          entityId,
+          () -> {
+            cachedTable.set(
+                RequestEntityCache.getById(Entity.TABLE, entityId, null, null, true, Table.class));
+            impersonatedBy.set(ImpersonationContext.getImpersonatedBy());
+            secondDone.countDown();
+          });
+      assertTrue(secondDone.await(10, TimeUnit.SECONDS));
+    }
+
+    assertAll(
+        () -> assertNull(cachedTable.get(), "The previous task's cache entry must be cleared"),
+        () ->
+            assertNull(impersonatedBy.get(), "The previous task's impersonation must be cleared"));
   }
 
   @Test
@@ -393,6 +438,28 @@ class OrderedLaneExecutorTest {
       executor.submit(null, ran::incrementAndGet);
     }
     assertEquals(1, ran.get(), "A null lane key must run the task inline, never drop it");
+  }
+
+  @Test
+  void nullEntityKeyPreservesCallerRequestContext() {
+    final UUID entityId = UUID.randomUUID();
+    final Table table = new Table().withId(entityId).withName("orders");
+    final AtomicReference<Thread> taskThread = new AtomicReference<>();
+
+    try (OrderedLaneExecutor executor = new OrderedLaneExecutor((task, failure) -> {})) {
+      RequestEntityCache.putById(Entity.TABLE, entityId, null, null, true, table, Table.class);
+      ImpersonationContext.setImpersonatedBy("caller-bot");
+
+      executor.submit(null, () -> taskThread.set(Thread.currentThread()));
+
+      assertSame(Thread.currentThread(), taskThread.get());
+      assertEquals("caller-bot", ImpersonationContext.getImpersonatedBy());
+      assertEquals(
+          table, RequestEntityCache.getById(Entity.TABLE, entityId, null, null, true, Table.class));
+    } finally {
+      ImpersonationContext.clear();
+      RequestEntityCache.clear();
+    }
   }
 
   @Test
