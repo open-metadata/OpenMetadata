@@ -867,7 +867,6 @@ class TestChunkProcessing(unittest.TestCase):
         # Process chunk with failing processor
         result = process_chunk_in_subprocess(chunk, failing_processor, mock_queue)
 
-        self.assertFalse(result)
         self.assertIs(result, False)
         self.assertEqual(list(mock_queue.process()), [])
 

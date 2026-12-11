@@ -144,7 +144,6 @@ def test_malformed_nested_type_falls_back_to_its_base_type():
     ],
 )
 def test_sqlalchemy_type_for_reflection_consumers(duckdb_type, sqla_type):
-    assert isinstance(sqla_type_for(duckdb_type), sqla_type)
     assert type(sqla_type_for(duckdb_type)) is sqla_type
 
 

@@ -167,5 +167,4 @@ def test_variant_display_does_not_override_unrelated_catalog_type_or_service():
         (DatabaseServiceType.Postgres, DataType.JSON),
     ]:
         column = build_orm_col(0, Column(name="payload", dataType=data_type, dataTypeDisplay="variant"), service_type)
-        assert not column.type._variant_mapping
         assert column.type._variant_mapping == {}

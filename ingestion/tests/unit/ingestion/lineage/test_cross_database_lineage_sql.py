@@ -399,7 +399,6 @@ class CrossDatabaseLineageSQLTest(TestCase):
                 )
             )
 
-            # Verify the method executes without errors
             self.assertIsInstance(result, list)
             self.assertEqual(
                 [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in result],
@@ -428,7 +427,7 @@ class CrossDatabaseLineageSQLTest(TestCase):
 
             # Verify that lineage was attempted with multiple services
             self.assertIsInstance(result, list)
-            # Verify that search_table_entities was called (the exact parameters may vary)
+            # Verify that search_table_entities was called
             mock_search.assert_called()
             self.assertEqual(
                 [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in result],
@@ -467,7 +466,7 @@ class CrossDatabaseLineageSQLTest(TestCase):
                     )
                 )
 
-                # Verify the method executes without errors
+                # Verify the view lineage edge and its ViewLineage source
                 self.assertIsInstance(result, list)
                 self.assertEqual(
                     [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in result],
@@ -646,9 +645,7 @@ class CrossDatabaseLineageSQLTest(TestCase):
                     )
                 )
 
-                # Verify that the method was called with the correct service names
-                # The actual lineage generation depends on the mocked dependencies
-                # but we can verify that the method executes without errors
+                # Verify the edge, its stored-procedure pipeline and the services searched
                 self.assertIsInstance(result, list)
                 self.assertEqual(
                     [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in result],

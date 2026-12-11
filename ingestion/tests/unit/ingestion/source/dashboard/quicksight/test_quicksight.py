@@ -246,25 +246,20 @@ class QuickSightUnitTest(TestCase):
     @pytest.mark.order(4)
     def test_include_owners_flag_enabled(self):
         """
-        Test that when includeOwners is True, owner information is processed
+        QuickSight does not resolve owners, so enabling includeOwners still yields none
         """
-        # Mock the source config to have includeOwners = True
         self.quicksight.source_config.includeOwners = True
 
-        # Test that owner information is processed when includeOwners is True
         self.assertTrue(self.quicksight.source_config.includeOwners)
-        # QuickSight does not resolve owners, so an enabled flag still yields none
         assert self.quicksight.get_owner_ref(dashboard_details=DashboardDetail(**MOCK_DASHBOARD_DETAILS)) is None
 
     @pytest.mark.order(5)
     def test_include_owners_flag_disabled(self):
         """
-        Test that when includeOwners is False, owner information is not processed
+        With includeOwners disabled, QuickSight yields no owner
         """
-        # Mock the source config to have includeOwners = False
         self.quicksight.source_config.includeOwners = False
 
-        # Test that owner information is not processed when includeOwners is False
         self.assertFalse(self.quicksight.source_config.includeOwners)
         assert self.quicksight.get_owner_ref(dashboard_details=DashboardDetail(**MOCK_DASHBOARD_DETAILS)) is None
 
@@ -281,14 +276,13 @@ class QuickSightUnitTest(TestCase):
     @pytest.mark.order(7)
     def test_include_owners_flag_affects_owner_processing(self):
         """
-        Test that the includeOwners flag affects how owner information is processed
+        QuickSight does not resolve owners, so includeOwners has no effect:
+        both flag values yield no owner
         """
-        # Test with includeOwners = True
         self.quicksight.source_config.includeOwners = True
         self.assertTrue(self.quicksight.source_config.includeOwners)
         assert self.quicksight.get_owner_ref(dashboard_details=DashboardDetail(**MOCK_DASHBOARD_DETAILS)) is None
 
-        # Test with includeOwners = False
         self.quicksight.source_config.includeOwners = False
         self.assertFalse(self.quicksight.source_config.includeOwners)
         assert self.quicksight.get_owner_ref(dashboard_details=DashboardDetail(**MOCK_DASHBOARD_DETAILS)) is None

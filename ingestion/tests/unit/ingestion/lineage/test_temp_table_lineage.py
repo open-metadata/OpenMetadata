@@ -310,8 +310,8 @@ class TestTimeoutBehavior:
 
     def test_timeout_on_large_graph(self):
         """
-        Test that processing times out gracefully for very large graphs.
-        Note: This test may not trigger actual timeout in fast environments.
+        Test that a highly connected 5x5 grid graph completes and yields
+        exactly the 70 root-to-leaf paths it contains.
         """
         # Create a highly connected graph that could cause slow processing
         graph = nx.DiGraph()
@@ -329,7 +329,6 @@ class TestTimeoutBehavior:
         # Should complete without hanging
         paths = _get_paths_from_subtree(graph)
 
-        # Verify we got some paths (exact count depends on cutoff)
         assert isinstance(paths, list)
         # Every monotone route through the 5x5 grid: C(8, 4) paths from the one root to the one leaf
         assert len(paths) == 70

@@ -773,9 +773,7 @@ class DatalakeYieldTableNameTest(TestCase):
 
         request = self._yield_table_request(table_name)
 
-        self.assertIsNotNone(request)
         self.assertEqual(request.name.root, expected_hash)
-        self.assertEqual(len(request.name.root), 32)
         self.assertEqual(request.displayName, table_name)
 
 

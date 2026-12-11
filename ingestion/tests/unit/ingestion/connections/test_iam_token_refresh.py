@@ -113,7 +113,7 @@ class TestRdsIamTokenRefresh:
 
         EXPECTED TO FAIL once the shared path grows its own IAM listener.
         """
-        with patch.object(builders, "listen", wraps=builders.listen) as mock_listen:
+        with patch.object(builders, "listen") as mock_listen:
             builders.create_generic_db_connection(
                 connection=_iam_connection(),
                 get_connection_url_fn=builders.get_connection_url_common,

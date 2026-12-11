@@ -180,15 +180,10 @@ class TestStarRocksTypeMappings:
     )
     def test_type_resolves_to_expected_class(self, type_str, expected_sqa_class):
         result = _get_sqlalchemy_type(type_str)
-        assert isinstance(result, expected_sqa_class), (
-            f"_get_sqlalchemy_type('{type_str}') returned {type(result).__name__}, "
-            f"expected {expected_sqa_class.__name__}"
-        )
         assert type(result) is expected_sqa_class
 
     def test_unknown_type_returns_null_type(self):
         result = _get_sqlalchemy_type("UNKNOWN_CUSTOM_TYPE")
-        assert isinstance(result, sqltypes.NullType)
         assert type(result) is sqltypes.NullType
 
 
