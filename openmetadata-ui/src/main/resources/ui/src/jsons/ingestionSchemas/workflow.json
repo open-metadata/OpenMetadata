@@ -4682,25 +4682,6 @@
                       "additionalProperties": false
                     },
                     {
-                      "title": "RdfInferenceAppConfig",
-                      "description": "Scheduled RDF inference materialization configuration.",
-                      "type": "object",
-                      "javaType": "org.openmetadata.schema.entity.applications.configuration.internal.RdfInferenceAppConfig",
-                      "properties": {
-                        "force": {
-                          "description": "Recompute every rule even when no rule is dirty.",
-                          "type": "boolean",
-                          "default": false
-                        },
-                        "ruleName": {
-                          "description": "Optional rule that must exist. The run still computes every rule, because rules read each other's conclusions.",
-                          "type": "string",
-                          "pattern": "^[a-z][a-z0-9-]{1,62}[a-z0-9]$"
-                        }
-                      },
-                      "additionalProperties": false
-                    },
-                    {
                       "title": "Retention Configuration",
                       "description": "Configure retention policies for each entity.",
                       "properties": {
@@ -4801,7 +4782,7 @@
                         "type": {
                           "title": "Application Type",
                           "description": "Application Type",
-                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/18/properties/appConfig/oneOf/10/definitions/autoPilotAppType",
+                          "$ref": "#/definitions/sourceConfig/properties/config/oneOf/18/properties/appConfig/oneOf/9/definitions/autoPilotAppType",
                           "default": "AutoPilotApplication"
                         },
                         "active": {
