@@ -66,7 +66,10 @@ class IoThreadWatcherTest {
 
       sendRequestWhoseResponseThrows(client, new OutOfMemoryError("Java heap space"));
 
-      await().atMost(Duration.ofSeconds(10)).until(watcher::hasDeadThread);
+      await()
+          .dontCatchUncaughtExceptions()
+          .atMost(Duration.ofSeconds(10))
+          .until(watcher::hasDeadThread);
       // The client's own status cannot see it, which is why the thread itself is watched.
       assertEquals(IOReactorStatus.ACTIVE, client.getStatus());
       ExecutionException failure = assertThrows(ExecutionException.class, () -> get(client));
@@ -95,11 +98,19 @@ class IoThreadWatcherTest {
     assertEquals("test-dispatch-1", thread.getName());
   }
 
+  // The error the test throws must end on the client's thread: a default handler (Awaitility
+  // installs
+  // one while waiting) would hand an OutOfMemoryError to JUnit, which aborts the whole test run.
   private static CloseableHttpAsyncClient singleIoThreadClient(IoThreadWatcher watcher) {
     return HttpAsyncClients.custom()
         .setIOReactorConfig(IOReactorConfig.custom().setIoThreadCount(1).build())
-        .setThreadFactory(watcher.threadFactory())
+        .setThreadFactory(task -> swallowingUncaught(watcher.threadFactory().newThread(task)))
         .build();
+  }
+
+  private static Thread swallowingUncaught(Thread thread) {
+    thread.setUncaughtExceptionHandler((ignoredThread, ignoredError) -> {});
+    return thread;
   }
 
   private SimpleHttpResponse get(CloseableHttpAsyncClient client) throws Exception {
