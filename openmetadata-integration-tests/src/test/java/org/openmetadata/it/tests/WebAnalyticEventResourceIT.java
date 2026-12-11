@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -126,6 +127,51 @@ public class WebAnalyticEventResourceIT {
     assertEquals(eventData.getTimestamp(), submittedData.getTimestamp(), "Timestamps should match");
     assertEquals(
         eventData.getEventType(), submittedData.getEventType(), "Event types should match");
+  }
+
+  /**
+   * The UI posts a page view on every route change in exactly this shape, naming the signed-in
+   * user; the server stores it and answers with the same event plus the {@code eventId} it
+   * assigned.
+   */
+  @Test
+  void testCollectEchoesThePageViewTheUiSends(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String callerId =
+        OBJECT_MAPPER
+            .readTree(
+                client
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET,
+                        "/v1/users/loggedInUser",
+                        null,
+                        RequestOptions.builder().build()))
+            .path("id")
+            .asText();
+    ObjectNode pageView = OBJECT_MAPPER.createObjectNode();
+    pageView.put("eventType", "PageView");
+    pageView.put("timestamp", isolatedBaseTimestamp(ns));
+    pageView
+        .putObject("eventData")
+        .put("fullUrl", "http://localhost:8585/glossary")
+        .put("url", "/glossary")
+        .put("userId", callerId)
+        .put("sessionId", UUID.randomUUID().toString());
+
+    ObjectNode stored =
+        (ObjectNode)
+            OBJECT_MAPPER.readTree(
+                client
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.PUT,
+                        COLLECT_PATH,
+                        OBJECT_MAPPER.writeValueAsString(pageView),
+                        RequestOptions.builder().build()));
+
+    assertNotNull(stored.remove("eventId"), "the stored event should carry its eventId");
+    assertEquals(pageView, stored);
   }
 
   @Test
