@@ -34,7 +34,11 @@ public interface JobDAO {
   // the worker running the job, so job reads leave it out and a job that ends drops it
   // (ADR:2026-12-10-a-background-job-keeps-its-uploaded-csv-only-while-it-runs).
   String MYSQL_JOB_ARGS_WITHOUT_CSV = "JSON_REMOVE(jobArgs, '$.csv', '$.request.csv')";
-  String POSTGRES_JOB_ARGS_WITHOUT_CSV = "((jobArgs - 'csv') #- '{request,csv}')";
+  // Postgres raises on `-` / `#-` for non-object JSON, so other shapes pass through unchanged.
+  String POSTGRES_JOB_ARGS_WITHOUT_CSV =
+      "(CASE WHEN jsonb_typeof(jobArgs) <> 'object' THEN jobArgs "
+          + "WHEN jsonb_typeof(jobArgs -> 'request') = 'object' THEN (jobArgs - 'csv') #- '{request,csv}' "
+          + "ELSE jobArgs - 'csv' END)";
 
   default long insertJob(String jobType, JobHandler handler, String jobArgs, String createdBy) {
     return insertJob(jobType, handler, jobArgs, createdBy, null);
