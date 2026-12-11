@@ -305,10 +305,16 @@ describe(
 );
 
 describe('AI app mode › intro video', suiteTimeout(120_000), () => {
-  test('a first AI-mode visit opens the intro video over the shell, and Escape dismisses it for good', async () => {
+  test('a first AI-mode visit shows the shell first, then opens the intro video, and Escape dismisses it for good', async () => {
     await mountApp('/explore', DefaultAppMode.AI, { isFirstAiModeVisit: true });
 
-    const dialog = page.getByTestId('ai-mode-intro-video-dialog');
+    const dialog = page.getByRole('dialog', {
+      name: 'Classic to AI Mode: Where Everything Moved',
+    });
+
+    await expect.element(sidebar(), { timeout: scaled(60_000) }).toBeVisible();
+
+    expect(dialog.query()).toBeNull();
 
     await expect.element(dialog, { timeout: scaled(60_000) }).toBeVisible();
     await expect

@@ -11,12 +11,21 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import { User } from '../../../../generated/entity/teams/user';
 import { usePersistentStorage } from '../../../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import AiModeIntroVideo from './AiModeIntroVideo';
-import { AI_MODE_INTRO_VIDEO_URL } from './AiModeIntroVideo.constants';
+import {
+  AI_MODE_INTRO_VIDEO_DELAY_MS,
+  AI_MODE_INTRO_VIDEO_URL,
+} from './AiModeIntroVideo.constants';
 
 const USER_NAME = 'intro-user';
 
@@ -25,6 +34,11 @@ const USER_NAME = 'intro-user';
 const flushLazyModal = () =>
   act(async () => {
     await import('./AiModeIntroVideoModal');
+  });
+
+const advanceBy = (ms: number) =>
+  act(() => {
+    jest.advanceTimersByTime(ms);
   });
 
 const renderForUser = (hasSeenAiModeIntroVideo?: boolean) => {
@@ -41,15 +55,24 @@ const renderForUser = (hasSeenAiModeIntroVideo?: boolean) => {
 };
 
 describe('AiModeIntroVideo', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
   afterEach(() => {
+    cleanup();
+    jest.useRealTimers();
     usePersistentStorage.getState().clearUserPreference(USER_NAME);
     useApplicationStore.setState({ currentUser: undefined });
   });
 
   it('plays the Classic-to-AI-mode video on the first visit to AI mode', async () => {
     renderForUser();
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
 
-    const dialog = await screen.findByTestId('ai-mode-intro-video-dialog');
+    const dialog = await screen.findByRole('dialog', {
+      name: 'message.ai-mode-intro-video-title',
+    });
 
     expect(dialog).toHaveTextContent('message.ai-mode-intro-video-title');
     expect(dialog).toHaveTextContent('message.ai-mode-intro-video-description');
@@ -72,8 +95,44 @@ describe('AiModeIntroVideo', () => {
     );
   });
 
+  it('lets the user see AI mode for a few seconds before opening', async () => {
+    renderForUser();
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS - 1);
+    await flushLazyModal();
+
+    expect(
+      screen.queryByTestId('ai-mode-intro-video-dialog')
+    ).not.toBeInTheDocument();
+
+    advanceBy(1);
+
+    expect(
+      await screen.findByTestId('ai-mode-intro-video-dialog')
+    ).toBeInTheDocument();
+  });
+
+  it('waits for the next visit when the user leaves AI mode before it opens', async () => {
+    const { unmount } = renderForUser();
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS - 1);
+    unmount();
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
+
+    expect(
+      usePersistentStorage.getState().getUserPreference(USER_NAME)
+        .hasSeenAiModeIntroVideo
+    ).toBeUndefined();
+
+    render(<AiModeIntroVideo />);
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
+
+    expect(
+      await screen.findByTestId('ai-mode-intro-video-dialog')
+    ).toBeInTheDocument();
+  });
+
   it('remembers the dismissal so the video does not open again', async () => {
     const { unmount } = renderForUser();
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
 
     fireEvent.click(await screen.findByTestId('close-resource-player'));
 
@@ -87,6 +146,7 @@ describe('AiModeIntroVideo', () => {
 
     unmount();
     render(<AiModeIntroVideo />);
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
     await flushLazyModal();
 
     expect(
@@ -96,6 +156,7 @@ describe('AiModeIntroVideo', () => {
 
   it('remembers a dismissal by Escape too', async () => {
     renderForUser();
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
 
     fireEvent.keyDown(await screen.findByTestId('ai-mode-intro-video-dialog'), {
       key: 'Escape',
@@ -112,6 +173,7 @@ describe('AiModeIntroVideo', () => {
 
   it('stays closed for a user who already dismissed it', async () => {
     renderForUser(true);
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
     await flushLazyModal();
 
     expect(
@@ -121,6 +183,7 @@ describe('AiModeIntroVideo', () => {
 
   it('waits for the signed-in user before opening', async () => {
     render(<AiModeIntroVideo />);
+    advanceBy(AI_MODE_INTRO_VIDEO_DELAY_MS);
     await flushLazyModal();
 
     expect(

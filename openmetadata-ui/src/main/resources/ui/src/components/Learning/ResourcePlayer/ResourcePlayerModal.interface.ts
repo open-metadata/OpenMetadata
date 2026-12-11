@@ -46,6 +46,8 @@ export interface ResourcePlayerFrameProps {
 }
 
 export interface ResourcePlayerDialogProps {
+  /** The dialog's accessible name: the title of what it plays. */
+  'aria-label': string;
   isOpen: boolean;
   /** Runs on the close button, Escape and a click outside. */
   onClose: () => void;

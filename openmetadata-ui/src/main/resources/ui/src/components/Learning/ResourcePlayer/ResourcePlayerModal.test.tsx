@@ -84,6 +84,17 @@ describe('ResourcePlayerModal', () => {
     expect(screen.getByText('Test Resource')).toBeInTheDocument();
   });
 
+  it('should name the dialog after the resource for screen readers', () => {
+    const resource = createMockResource('Video');
+    render(
+      <ResourcePlayerModal open resource={resource} onClose={mockOnClose} />
+    );
+
+    expect(
+      screen.getByRole('dialog', { name: 'Test Resource' })
+    ).toBeInTheDocument();
+  });
+
   it('should not render modal content when open is false', () => {
     const resource = createMockResource('Video');
     render(

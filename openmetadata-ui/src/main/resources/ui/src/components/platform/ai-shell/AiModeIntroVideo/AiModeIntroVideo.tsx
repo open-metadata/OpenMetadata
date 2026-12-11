@@ -11,25 +11,42 @@
  *  limitations under the License.
  */
 
-import { lazy } from 'react';
+import { lazy, useEffect, useState } from 'react';
 import { useCurrentUserPreferences } from '../../../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
+import { AI_MODE_INTRO_VIDEO_DELAY_MS } from './AiModeIntroVideo.constants';
 
 const AiModeIntroVideoModal = withSuspenseFallback(
   lazy(() => import('./AiModeIntroVideoModal'))
 );
 
 /**
- * Shows where Classic pages live in AI mode: opens on the user's first visit
- * to AI mode and never again once dismissed. The player is loaded only for
- * that one visit.
+ * Shows where Classic pages live in AI mode: opens a few seconds into the
+ * user's first visit to AI mode and never again once dismissed. Leaving AI
+ * mode before then cancels it until the next visit. The player is loaded only
+ * for that one visit.
  */
 const AiModeIntroVideo = () => {
   const currentUser = useApplicationStore((state) => state.currentUser);
   const { preferences, setPreference } = useCurrentUserPreferences();
+  const [isDelayOver, setIsDelayOver] = useState(false);
+  const isPending =
+    Boolean(currentUser) && !preferences.hasSeenAiModeIntroVideo;
 
-  return currentUser && !preferences.hasSeenAiModeIntroVideo ? (
+  useEffect(() => {
+    if (!isPending) {
+      return;
+    }
+    const timer = setTimeout(
+      () => setIsDelayOver(true),
+      AI_MODE_INTRO_VIDEO_DELAY_MS
+    );
+
+    return () => clearTimeout(timer);
+  }, [isPending]);
+
+  return isPending && isDelayOver ? (
     <AiModeIntroVideoModal
       onClose={() => setPreference({ hasSeenAiModeIntroVideo: true })}
     />

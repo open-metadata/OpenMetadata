@@ -44,6 +44,7 @@ const AiModeIntroVideoModal = ({ onClose }: AiModeIntroVideoModalProps) => {
   return (
     <ResourcePlayerDialog
       isOpen
+      aria-label={title}
       data-testid="ai-mode-intro-video-dialog"
       onClose={onClose}>
       <ResourcePlayerFrame

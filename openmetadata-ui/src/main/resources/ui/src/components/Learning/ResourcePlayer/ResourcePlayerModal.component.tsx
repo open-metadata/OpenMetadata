@@ -426,6 +426,7 @@ export const ResourcePlayer: FC<ResourcePlayerProps> = ({
 
 /** The modal a resource player opens in; also used by the AI-mode intro video. */
 export const ResourcePlayerDialog: FC<ResourcePlayerDialogProps> = ({
+  'aria-label': ariaLabel,
   isOpen,
   onClose,
   'data-testid': testId,
@@ -440,7 +441,7 @@ export const ResourcePlayerDialog: FC<ResourcePlayerDialogProps> = ({
       }
     }}>
     <Modal>
-      <Dialog data-testid={testId} width={1143}>
+      <Dialog aria-label={ariaLabel} data-testid={testId} width={1143}>
         {children}
       </Dialog>
     </Modal>
@@ -453,6 +454,7 @@ export const ResourcePlayerModal: React.FC<ResourcePlayerModalProps> = ({
   onClose,
 }) => (
   <ResourcePlayerDialog
+    aria-label={resource.displayName || resource.name}
     data-testid="resource-player-dialog"
     isOpen={open}
     onClose={onClose}>

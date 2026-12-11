@@ -13,3 +13,7 @@
 
 export const AI_MODE_INTRO_VIDEO_URL =
   'https://www.youtube.com/watch?v=RO4h2Urp06k';
+
+// Opening on arrival hides the new layout the video is about; a short wait
+// lets the user see AI mode first.
+export const AI_MODE_INTRO_VIDEO_DELAY_MS = 5000;
