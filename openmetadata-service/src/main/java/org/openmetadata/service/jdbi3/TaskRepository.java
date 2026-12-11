@@ -2094,7 +2094,7 @@ public class TaskRepository extends EntityRepository<Task> {
         getFields("assignees,reviewers,watchers,about,domains,createdBy,payload,resolution"));
   }
 
-  /** Close the entity's open approval tasks when its stage leaves review. */
+  /** Close the entity's status reviews when its stage leaves review. */
   public void closeApprovalTasksForEntity(EntityReference about, String user, String comment) {
     List<String> statuses = OPEN_TASK_STATUSES.stream().map(TaskEntityStatus::value).toList();
     listTasksByEntityAndCategory(about.getFullyQualifiedName(), TaskCategory.Approval, statuses)
@@ -2103,6 +2103,7 @@ public class TaskRepository extends EntityRepository<Task> {
             task ->
                 task.getAbout() != null
                     && EntityUtil.entityReferenceMatch.test(about, task.getAbout()))
+        .filter(task -> !ChangeRequestTasks.reviewsChangeRequest(task))
         .forEach(task -> closeUnlessResolving(task.getId(), user, comment));
   }
 
@@ -2118,15 +2119,19 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   /**
-   * Re-reads the task and closes it only while it is still open, so an outcome recorded since it
-   * was looked up is never overwritten. Approved counts as non-terminal for the access-request
-   * lifecycle, so "still open" is the open statuses, not every non-terminal one.
+   * Holds the row lock from the status check through cancellation. Approved can still be
+   * non-terminal for access requests, so only the open statuses qualify.
    */
   private void closeIfStillOpen(UUID taskId, String user, String comment) {
-    Task current = findCommittedTask(taskId);
-    if (current != null && OPEN_TASK_STATUSES.contains(current.getStatus())) {
-      closeTask(current, user, comment);
-    }
+    executeInTransaction(
+        () -> {
+          final Task current =
+              JsonUtils.readValue(dao.findJsonByIdForUpdate(taskId, NON_DELETED), Task.class);
+          if (current != null && OPEN_TASK_STATUSES.contains(current.getStatus())) {
+            closeTask(current, user, comment);
+          }
+          return null;
+        });
   }
 
   @Override
