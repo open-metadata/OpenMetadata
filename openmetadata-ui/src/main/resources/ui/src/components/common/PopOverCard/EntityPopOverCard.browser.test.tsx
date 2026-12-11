@@ -10,13 +10,26 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  setOwnerHrefResolver,
+  setOwnerRenderer,
+} from '@openmetadata/ui-core-components';
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, test } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { EntityType } from '../../../enums/entity.enum';
 import { worker } from '../../../test/browser/msw';
 import { currentUrl, renderWithApp } from '../../../test/browser/renderWithApp';
 import { scaled } from '../../../test/browser/timeouts';
+import { renderOwnerPopover } from '../../../utils/ownerRenderUtils';
+import { getOwnerHref } from '../../../utils/ownerUtils';
 import EntityPopOverCard from './EntityPopOverCard';
 
 const TABLE_FQN = 'sample_data.ecommerce_db.shopify.dim_address';
@@ -155,6 +168,18 @@ const openByHover = async (fqn: string) => {
 };
 
 describe('EntityPopOverCard', () => {
+  // As the app's entry point does: owners link to their profiles and, outside
+  // a card, open the user's own card.
+  beforeEach(() => {
+    setOwnerRenderer(renderOwnerPopover);
+    setOwnerHrefResolver(getOwnerHref);
+  });
+
+  afterAll(() => {
+    setOwnerRenderer(undefined);
+    setOwnerHrefResolver(undefined);
+  });
+
   afterEach(() => {
     document.documentElement.classList.remove('dark-mode');
   });
@@ -179,14 +204,17 @@ describe('EntityPopOverCard', () => {
     expect(requests.profiles).toBe(1);
   });
 
-  test('nothing inside the card takes the pointer: it falls through to the card surface', async () => {
+  test('links in the card take the pointer; everything else falls through to the card surface', async () => {
     serveTable();
     renderCard(EntityType.TABLE, TABLE_FQN);
     await openByHover(TABLE_FQN);
 
-    await expect
-      .element(page.getByTestId('context-card-row-owners'))
-      .toBeVisible();
+    const ownerLink = page
+      .getByTestId('context-card-row-owners')
+      .getByRole('link');
+    const tagLink = page.getByRole('link', { name: 'PII.Sensitive' });
+
+    await expect.element(ownerLink).toBeVisible();
 
     const card = page.getByTestId('context-card').element();
     const hitAt = (element: Element) => {
@@ -198,15 +226,161 @@ describe('EntityPopOverCard', () => {
       );
     };
 
-    // The owner, a tag chip and the title would otherwise open an owner
-    // hover card, a tooltip or a link inside this hover card.
-    for (const target of [
-      page.getByTestId('context-card-row-owners').element(),
-      page.getByTestId('context-card-row-tags').element(),
-      page.getByTestId('context-card-title').element(),
-    ]) {
-      expect(hitAt(target)).toBe(card);
-    }
+    // Computed in the browser: the app's own Tailwind build generates the
+    // card's pointer rule from the core bundle, which jsdom cannot check.
+    expect(getComputedStyle(tagLink.element()).pointerEvents).toBe('auto');
+    expect(ownerLink.element().contains(hitAt(ownerLink.element()))).toBe(true);
+    expect(tagLink.element().contains(hitAt(tagLink.element()))).toBe(true);
+    expect(hitAt(page.getByTestId('context-card-title').element())).toBe(card);
+    expect(
+      hitAt(page.getByTestId('context-card-row-label').first().element())
+    ).toBe(card);
+  });
+
+  test('every chip, owner and the tier link to the page of what they name', async () => {
+    serveTable({
+      table: {
+        ...TABLE,
+        tags: [
+          ...TABLE.tags,
+          {
+            tagFQN: 'Tier.Tier1',
+            name: 'Tier1',
+            source: 'Classification',
+            labelType: 'Manual',
+            state: 'Confirmed',
+          },
+        ],
+      },
+    });
+    renderCard(EntityType.TABLE, TABLE_FQN);
+    await openByHover(TABLE_FQN);
+
+    await expect
+      .element(page.getByRole('link', { name: 'Tier1' }))
+      .toHaveAttribute('href', '/tag/Tier.Tier1');
+    await expect
+      .element(page.getByRole('link', { name: 'PII.Sensitive' }))
+      .toHaveAttribute('href', '/tag/PII.Sensitive');
+    await expect
+      .element(page.getByTestId('context-card-row-owners').getByRole('link'))
+      .toHaveAttribute('href', '/users/aaron');
+  });
+
+  test("an owner in the card is not wrapped in the user's own card", async () => {
+    const wrapped: string[] = [];
+    setOwnerRenderer((owner, chip) => {
+      wrapped.push(owner.name ?? '');
+
+      return renderOwnerPopover(owner, chip);
+    });
+    serveTable();
+    renderCard(EntityType.TABLE, TABLE_FQN);
+    await openByHover(TABLE_FQN);
+
+    await expect
+      .element(page.getByTestId('context-card-row-owners').getByRole('link'))
+      .toHaveAttribute('href', '/users/aaron');
+
+    // The owner renders without the app's user hover card, so no second card
+    // can open over this one.
+    expect(wrapped).toEqual([]);
+  });
+
+  test('a tag chip in the card opens its tag page and the card closes', async () => {
+    serveTable();
+    renderCard(EntityType.TABLE, TABLE_FQN);
+    await openByHover(TABLE_FQN);
+
+    await userEvent.click(page.getByRole('link', { name: 'PII.Sensitive' }));
+
+    await expect.poll(currentUrl).toBe('/tag/PII.Sensitive');
+    await expect
+      .element(page.getByTestId('context-card'))
+      .not.toBeInTheDocument();
+  });
+
+  test("Tab from the trigger walks the card's links, with a visible focus ring, then leaves the card", async () => {
+    serveTable();
+    renderWithApp(
+      <>
+        <EntityPopOverCard entityFQN={TABLE_FQN} entityType={EntityType.TABLE}>
+          <a href="#entity">{TABLE_FQN}</a>
+        </EntityPopOverCard>
+        <button type="button">After</button>
+      </>,
+      { url: '/', path: '/' }
+    );
+
+    // An earlier test may leave the pointer where the trigger now is, which
+    // would hold the card open once focus leaves it.
+    await userEvent.hover(page.getByRole('button', { name: 'After' }));
+    await userEvent.tab();
+
+    await expect
+      .element(page.getByTestId('context-card'), { timeout: scaled(5_000) })
+      .toBeVisible();
+
+    const ownerLink = page
+      .getByTestId('context-card-row-owners')
+      .getByRole('link');
+
+    await expect.element(ownerLink).toBeVisible();
+
+    await userEvent.tab();
+
+    await expect.element(ownerLink).toHaveFocus();
+
+    await userEvent.tab();
+    const tagLink = page.getByRole('link', { name: 'PII.Sensitive' });
+
+    await expect.element(tagLink).toHaveFocus();
+
+    // The tag tint drops the outline for its border; keyboard focus brings
+    // the focus ring back.
+    const { outlineStyle, outlineWidth } = getComputedStyle(tagLink.element());
+
+    expect(outlineStyle).toBe('solid');
+    expect(outlineWidth).toBe('2px');
+
+    await userEvent.tab({ shift: true });
+
+    await expect.element(ownerLink).toHaveFocus();
+
+    await userEvent.tab();
+    await userEvent.tab();
+
+    await expect
+      .element(page.getByRole('button', { name: 'After' }))
+      .toHaveFocus();
+    await expect
+      .element(page.getByTestId('context-card'), { timeout: scaled(5_000) })
+      .not.toBeInTheDocument();
+  });
+
+  test('Escape from a link in the card closes it and returns focus to the trigger', async () => {
+    serveTable();
+    renderCard(EntityType.TABLE, TABLE_FQN);
+
+    await userEvent.tab();
+    const ownerLink = page
+      .getByTestId('context-card-row-owners')
+      .getByRole('link');
+
+    await expect.element(ownerLink, { timeout: scaled(5_000) }).toBeVisible();
+
+    await userEvent.tab();
+
+    await expect.element(ownerLink).toHaveFocus();
+
+    await userEvent.keyboard('{Escape}');
+
+    await expect
+      .element(page.getByTestId('context-card'))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole('link', { name: TABLE_FQN }))
+      .toHaveFocus();
   });
 
   test('View more takes the pointer and opens the entity page', async () => {
@@ -370,6 +544,16 @@ describe('EntityPopOverCard', () => {
     await expect
       .element(page.getByTestId('context-card-status-dot'))
       .toHaveAttribute('data-status', 'deleted');
+    // It names its owner and tags, but sends no one to them.
+    await expect
+      .element(page.getByTestId('context-card-row-tags'))
+      .toHaveTextContent('PII.Sensitive');
+    await expect
+      .element(page.getByTestId('context-card-row-owners'))
+      .toHaveTextContent('Aaron Johnson');
+    expect(
+      page.getByTestId('context-card').element().querySelectorAll('a[href]')
+    ).toHaveLength(0);
   });
 
   test('a column card asks the column endpoint for tags and profile', async () => {
