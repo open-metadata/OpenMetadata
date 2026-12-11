@@ -11,17 +11,7 @@
  *  limitations under the License.
  */
 
-@import '../../../styles/variables.less';
-
-@warning-bg-color: var(--om-legacy-color-240-175-44-0-051);
-
-.airflow-message-banner {
-  border: 1px solid @warning-color;
-  border-radius: var(--om-radius-sm);
-  padding: var(--om-space-8);
-  background: @warning-bg-color;
-  + .rjsf .form-group.field {
-    margin-top: 0;
-  }
-  width: 100%;
+// Kept as LESS: the sibling rule reaches into the RJSF form markup that follows the banner.
+.airflow-message-banner + .rjsf .form-group.field {
+  margin-top: 0;
 }
