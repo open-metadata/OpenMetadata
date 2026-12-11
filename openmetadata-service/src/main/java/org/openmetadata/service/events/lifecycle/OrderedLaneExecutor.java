@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 /**
  * A striped, single-consumer-per-lane async executor that preserves per-entity ordering.
@@ -190,7 +191,13 @@ public final class OrderedLaneExecutor implements AutoCloseable {
 
     @Override
     public void run() {
-      runSafely(task);
+      // Each queued task is its own unit of work and may read different committed entity data.
+      PerRequestContextCleaner.clear();
+      try {
+        runSafely(task);
+      } finally {
+        PerRequestContextCleaner.clear();
+      }
     }
   }
 

@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -35,6 +36,8 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.LogStreamEvent
 import org.openmetadata.schema.entity.services.ingestionPipelines.LogStreamEventType;
 import org.openmetadata.service.logstorage.stream.IngestionLogTailer.LogStreamRun;
 import org.openmetadata.service.logstorage.stream.IngestionLogTailer.RunState;
+import org.openmetadata.service.logstorage.stream.IngestionLogTailer.WindowStart;
+import org.openmetadata.service.logstorage.stream.LogTailSource.LogChunk;
 
 /**
  * Behaviour of the shared reader that backs every live log stream.
@@ -94,6 +97,69 @@ class IngestionLogTailerTest {
     assertEquals("shared line", first.logs());
     assertEquals("shared line", second.logs());
     assertEquals("shared line", third.logs());
+  }
+
+  @Test
+  void sendsTheSnapshotFirstAndOnlyStreamsLinesBeyondEachViewersSnapshot() {
+    String alreadySeen = "新しい行\n";
+    long start = 10;
+    long snapshotEnd = start + alreadySeen.getBytes(StandardCharsets.UTF_8).length;
+    String fresh = "live\n";
+    long end = snapshotEnd + fresh.length();
+    Deque<LogChunk> appended = new ArrayDeque<>();
+    LogTailSource windowSource = () -> appended.poll();
+    IngestionLogTailer tailer =
+        new IngestionLogTailer(
+            new LogStreamRun(RUN_ID, windowSource, runState::get, "10"),
+            SETTINGS,
+            clock,
+            terminations::incrementAndGet,
+            start);
+    RecordingSseEventSink first = new RecordingSseEventSink();
+    tailer.attach(subscriberFor(first), "10", new WindowStart(start, null));
+
+    LogStreamEvent snapshot =
+        new LogStreamEvent()
+            .withRunId(RUN_ID)
+            .withEventType(LogStreamEventType.LOGS)
+            .withLogs(alreadySeen)
+            .withBefore("before-snapshot")
+            .withAfter("after-snapshot");
+    RecordingSseEventSink latest = new RecordingSseEventSink();
+    tailer.attach(
+        subscriberFor(latest), snapshot.getAfter(), new WindowStart(snapshotEnd, snapshot));
+    assertEquals(snapshot, latest.events().getFirst());
+
+    appended.add(new LogChunk(alreadySeen + fresh, "new-cursor", start, end));
+    tailer.poll();
+
+    assertEquals(alreadySeen + fresh, first.events().getFirst().getLogs());
+    assertEquals(fresh, latest.events().getLast().getLogs());
+    assertEquals("new-cursor", latest.events().getLast().getAfter());
+
+    RecordingSseEventSink resumed = new RecordingSseEventSink();
+    tailer.attach(subscriberFor(resumed), snapshot.getAfter(), new WindowStart(snapshotEnd, null));
+    assertEquals(fresh, resumed.events().getFirst().getLogs());
+    assertEquals("new-cursor", resumed.events().getFirst().getAfter());
+    assertTrue(resumed.events().getFirst().getReplay());
+    assertEquals(1, resumed.events().size());
+  }
+
+  @Test
+  void reportsAReplayGapWhenTheFirstViewerStartsBeforeTheSharedReader() {
+    IngestionLogTailer tailer =
+        new IngestionLogTailer(
+            new LogStreamRun(RUN_ID, source, runState::get, "100"),
+            SETTINGS,
+            clock,
+            terminations::incrementAndGet,
+            100);
+    RecordingSseEventSink viewer = new RecordingSseEventSink();
+
+    tailer.attach(subscriberFor(viewer), "50", new WindowStart(50, null));
+
+    assertEquals(1, viewer.events().size());
+    assertTrue(viewer.events().getFirst().getTruncated());
   }
 
   @Test
