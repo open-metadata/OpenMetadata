@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { RJSFSchema } from '@rjsf/utils';
+import { ArrayFieldTemplateProps, RJSFSchema } from '@rjsf/utils';
 import { render, screen } from '@testing-library/react';
 import FormBuilderV1 from './FormBuilderV1';
 
@@ -100,5 +100,28 @@ describe('FormBuilderV1 array fields', () => {
 
     expect(screen.getByText('label.no-entity-added')).toBeInTheDocument();
     expect(screen.queryByTestId('array-item-0')).not.toBeInTheDocument();
+  });
+
+  it('keeps item titles when a form brings its own array template', () => {
+    const PlainArrayTemplate = ({ items }: ArrayFieldTemplateProps) => (
+      <div>
+        {items.map((element) => (
+          <div key={element.key}>{element.children}</div>
+        ))}
+      </div>
+    );
+
+    render(
+      <FormBuilderV1
+        hideFooter
+        formData={{ mappings: [{ sourceType: 'sql_table' }] }}
+        idSeparator="/"
+        schema={schema}
+        templates={{ ArrayFieldTemplate: PlainArrayTemplate }}
+      />
+    );
+
+    expect(screen.getByText('Mapping')).toBeInTheDocument();
+    expect(screen.queryByText('Mapping 1')).not.toBeInTheDocument();
   });
 });

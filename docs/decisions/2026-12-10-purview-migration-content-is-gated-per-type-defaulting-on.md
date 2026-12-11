@@ -1,7 +1,7 @@
 # Purview migration content is gated per type, defaulting on
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-10 (initial)
+- **Revisions:** v1 2026-12-10 (initial) · v2 2026-12-11 (where experts land)
 - **Deciders:** Ingestion maintainers
 - **Guard:** the Purview connector's unit tests for the switches in Collate (`test_source.py`, the `switched_off` cases)
 - **Related:** open-metadata/openmetadata-collate#9337, open-metadata/openmetadata-collate#9338, #40361
@@ -24,7 +24,7 @@ everything.
 - `includeDescriptions` covers descriptions on assets and their columns. Glossary terms, domains and
   data products always keep their description, which OpenMetadata requires.
   `includeLegacyDescriptions` only applies when `includeDescriptions` is on.
-- `includeOwners` covers both owners and experts, on assets and on governance objects.
+- `includeOwners` covers both owners and experts, on assets and on governance objects. Experts are not written as owners: domains and data products keep them in their `experts` field, and every other entity gets them in an Experts custom property (`purviewExperts`).
 - `includeTags` covers Purview classifications only. Glossary term assignments are not tags here.
 - `includeGlossaries` covers glossaries, their terms, and term assignments on assets. With it off,
   no term is assigned, since the terms would not exist.

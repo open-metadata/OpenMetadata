@@ -58,10 +58,21 @@ const ArrayField = (props: FieldProps) => {
     return <CoreEnumMultiSelectField {...props} />;
   }
 
-  return hasObjectItems(props.schema, props.registry) ? (
-    <RjsfArrayField {...props} uiSchema={withUntitledItems(props.uiSchema)} />
-  ) : (
-    <CoreArrayField {...props} />
+  if (!hasObjectItems(props.schema, props.registry)) {
+    return <CoreArrayField {...props} />;
+  }
+  // Only CoreArrayFieldTemplate draws the numbered item headings; a form that
+  // brings its own array template keeps each item's own title.
+  const ownsItemTitles =
+    props.registry.templates.ArrayFieldTemplate === CoreArrayFieldTemplate;
+
+  return (
+    <RjsfArrayField
+      {...props}
+      uiSchema={
+        ownsItemTitles ? withUntitledItems(props.uiSchema) : props.uiSchema
+      }
+    />
   );
 };
 
