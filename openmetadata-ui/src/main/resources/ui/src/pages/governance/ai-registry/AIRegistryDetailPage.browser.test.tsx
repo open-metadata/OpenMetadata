@@ -25,6 +25,7 @@ import {
   servePersona,
 } from '../../../test/browser/fixtures/personas';
 import { worker } from '../../../test/browser/msw';
+import { networkIdle } from '../../../test/browser/network';
 import { renderAiApp, renderApp } from '../../../test/browser/renderWithApp';
 import {
   serveTasks,
@@ -285,6 +286,8 @@ it.each([
 ])(
   'keeps a restricted deep link denied for a different %s',
   async (_reason, task) => {
+    servePersona(DATA_CONSUMER);
+    const server = serveTasks([], userRef(DATA_CONSUMER.user));
     let taskReads = 0;
     worker.use(
       http.get('/api/v1/aiSkills/name/:fqn', forbidden),
@@ -294,7 +297,7 @@ it.each([
         return task ? HttpResponse.json(task) : forbidden();
       })
     );
-    await renderApp(reviewPath);
+    await renderApp(reviewPath, DATA_CONSUMER.user);
 
     await expect
       .element(page.getByText('Access Denied', { exact: true }))
@@ -303,6 +306,11 @@ it.each([
     await expect
       .element(page.getByTestId('task-detail-panel'))
       .not.toBeInTheDocument();
+
+    await networkIdle();
+
+    expect(server.created).toHaveLength(0);
+    expect(server.resolved).toHaveLength(0);
   }
 );
 
