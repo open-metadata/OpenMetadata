@@ -17,7 +17,7 @@ export interface ServiceConnection {
     /**
      * Service Connection.
      */
-    serviceConnection?: ServiceConnection;
+    serviceConnection?: ServiceConnectionClass;
     [property: string]: any;
 }
 
@@ -48,7 +48,7 @@ export interface ServiceConnection {
  *
  * MCP Service Connection.
  */
-export interface ServiceConnection {
+export interface ServiceConnectionClass {
     config?: any[] | boolean | number | null | AirflowConnectionObject | string;
 }
 

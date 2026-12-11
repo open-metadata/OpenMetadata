@@ -17,7 +17,7 @@ export interface TestServiceConnection {
     /**
      * Connection object.
      */
-    connection?: TmpConnection;
+    connection?: TestServiceConnectionConnection;
     /**
      * Type of the connection to test such as Snowflake, MySQL, Looker, etc.
      */
@@ -63,7 +63,7 @@ export interface TestServiceConnection {
  *
  * Drive Connection.
  */
-export interface TmpConnection {
+export interface TestServiceConnectionConnection {
     config?: any[] | boolean | number | null | AirflowConnectionObject | string;
 }
 
