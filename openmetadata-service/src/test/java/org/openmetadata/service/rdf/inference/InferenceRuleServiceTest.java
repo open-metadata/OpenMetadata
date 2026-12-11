@@ -26,6 +26,7 @@ import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
+import org.openmetadata.service.rdf.storage.RdfWriteOutcomeUnknownException;
 
 class InferenceRuleServiceTest {
   private static final Clock CLOCK =
@@ -99,6 +100,20 @@ class InferenceRuleServiceTest {
     service.delete(COPY_A_TO_B);
     assertThrows(NotFoundException.class, () -> service.get(COPY_A_TO_B));
     assertEquals(0, store.tripleCount(graph(COPY_A_TO_B)));
+  }
+
+  @Test
+  void unknownGraphClearOutcomeKeepsTheLeaseUntilExpiry() {
+    store.timeOutUpdatesContaining("CLEAR SILENT GRAPH");
+
+    final RuntimeException failure =
+        assertThrows(RuntimeException.class, () -> service.delete(COPY_A_TO_B));
+
+    assertTrue(RdfWriteOutcomeUnknownException.isPresent(failure));
+    assertEquals(COPY_A_TO_B, service.get(COPY_A_TO_B).getRule().getName());
+    assertTrue(runLock.isHeld());
+    assertFalse(runLock.isKeptAlive());
+    assertThrows(InferenceRunInProgressException.class, () -> service.delete(COPY_A_TO_B));
   }
 
   @Test
