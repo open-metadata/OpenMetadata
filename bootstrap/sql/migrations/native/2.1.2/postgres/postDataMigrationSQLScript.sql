@@ -91,11 +91,11 @@ DELETE FROM QRTZ_JOB_DETAILS
 WHERE JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';
 DELETE FROM entity_relationship
 WHERE fromId IN (
-    SELECT id FROM installed_apps WHERE nameHash = MD5('RdfInferenceApp')
-    UNION ALL SELECT id FROM apps_marketplace WHERE nameHash = MD5('RdfInferenceApp'));
+    SELECT id FROM installed_apps WHERE name = 'RdfInferenceApp'
+    UNION ALL SELECT id FROM apps_marketplace WHERE name = 'RdfInferenceApp');
 DELETE FROM entity_relationship
 WHERE toId IN (
-    SELECT id FROM installed_apps WHERE nameHash = MD5('RdfInferenceApp')
-    UNION ALL SELECT id FROM apps_marketplace WHERE nameHash = MD5('RdfInferenceApp'));
-DELETE FROM installed_apps WHERE nameHash = MD5('RdfInferenceApp');
-DELETE FROM apps_marketplace WHERE nameHash = MD5('RdfInferenceApp');
+    SELECT id FROM installed_apps WHERE name = 'RdfInferenceApp'
+    UNION ALL SELECT id FROM apps_marketplace WHERE name = 'RdfInferenceApp');
+DELETE FROM installed_apps WHERE name = 'RdfInferenceApp';
+DELETE FROM apps_marketplace WHERE name = 'RdfInferenceApp';

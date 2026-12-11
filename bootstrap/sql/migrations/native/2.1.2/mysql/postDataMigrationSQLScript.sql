@@ -84,11 +84,11 @@ DELETE FROM QRTZ_JOB_DETAILS
 WHERE CAST(JOB_CLASS_NAME AS BINARY) = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';
 DELETE FROM entity_relationship
 WHERE fromId IN (
-    SELECT id FROM installed_apps WHERE nameHash = MD5('RdfInferenceApp')
-    UNION ALL SELECT id FROM apps_marketplace WHERE nameHash = MD5('RdfInferenceApp'));
+    SELECT id FROM installed_apps WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+    UNION ALL SELECT id FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp');
 DELETE FROM entity_relationship
 WHERE toId IN (
-    SELECT id FROM installed_apps WHERE nameHash = MD5('RdfInferenceApp')
-    UNION ALL SELECT id FROM apps_marketplace WHERE nameHash = MD5('RdfInferenceApp'));
-DELETE FROM installed_apps WHERE nameHash = MD5('RdfInferenceApp');
-DELETE FROM apps_marketplace WHERE nameHash = MD5('RdfInferenceApp');
+    SELECT id FROM installed_apps WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+    UNION ALL SELECT id FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp');
+DELETE FROM installed_apps WHERE CAST(name AS BINARY) = 'RdfInferenceApp';
+DELETE FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp';
