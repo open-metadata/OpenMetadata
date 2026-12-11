@@ -15,7 +15,7 @@ Round-trip test for the Metric entities the Databricks metric-view adapter build
 The unit tests prove the YAML maps to the right ``CreateMetricRequest``; this proves
 the server accepts that request, stores every field, and gives it back unchanged on a
 second unchanged run. It runs against the same live OpenMetadata instance as the rest
-of ``tests/integration/ometa``.
+of ``tests/integration/ingestion/ometa``.
 """
 
 import textwrap

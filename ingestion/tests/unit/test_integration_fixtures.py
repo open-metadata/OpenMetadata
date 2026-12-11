@@ -131,3 +131,23 @@ def test_database_readiness_ignores_import_time_timeout(container_type, marker, 
     else:
         container_type._connect(container)
         assert elapsed == ready_after
+
+
+@pytest.mark.parametrize(
+    ("directories", "suite"),
+    [
+        (["ingestion", "source", "database", "trino"], "ingestion/source/database/trino"),
+        (["ingestion", "source", "database", "mysql", "data"], "ingestion/source/database/mysql"),
+        (["ingestion", "source", "drive"], "ingestion/source/drive"),
+        (["ingestion", "ometa"], "ingestion/ometa"),
+        (["ingestion", "lineage", "e2e"], "ingestion/lineage"),
+        (["workflow", "usage"], "workflow/usage"),
+        (["workflow"], "workflow"),
+        (["profiler"], "profiler"),
+        ([], None),
+    ],
+)
+def test_each_connector_and_package_is_its_own_integration_suite(directories, suite):
+    from ingestion.tests.integration.conftest import _suite_of
+
+    assert _suite_of(directories) == suite

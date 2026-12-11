@@ -47,7 +47,7 @@ OM_JWT = (
     "93VanKpUAfzIiOiIbhg"
 )
 
-_DOCKERFILE = "tests/integration/airflow/Dockerfile"
+_DOCKERFILE = str((Path(__file__).resolve().parent / "Dockerfile").relative_to(Path(__file__).resolve().parents[6]))
 
 # A list, and via bash: the base image's entrypoint prefixes anything it does not
 # recognise with `airflow`, and a single string would be re-split by the runtime.

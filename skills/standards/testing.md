@@ -93,7 +93,7 @@ Tests that the connection can be established against a real or containerized ser
 
 ### Metadata Integration Test
 
-Location: `ingestion/tests/integration/{name}/`
+Location: `ingestion/tests/integration/ingestion/source/{service_type}/{name}/`
 
 ```
 {name}/

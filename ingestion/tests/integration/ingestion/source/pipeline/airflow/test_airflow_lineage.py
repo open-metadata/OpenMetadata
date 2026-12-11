@@ -46,7 +46,7 @@ OUTLET_NAME = "lineage-test-outlet"
 SCHEMA_FQN = f"{DB_SERVICE_NAME}.{DATABASE_NAME}.{SCHEMA_NAME}"
 
 DAG_SOURCE = f'''
-"""DAG owned by tests/integration/airflow/test_airflow_lineage.py."""
+"""DAG owned by tests/integration/ingestion/source/pipeline/airflow/test_airflow_lineage.py."""
 from datetime import datetime, timedelta
 
 from airflow import DAG
