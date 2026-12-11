@@ -167,50 +167,7 @@
       "count": 1
     }
   },
-  "playwright/e2e/Features/Tasks.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 4
-    },
-    "playwright/no-wait-for-selector": {
-      "count": 3
-    }
-  },
-  "playwright/e2e/Features/Tasks/ActivityFeed.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
-  "playwright/e2e/Features/Tasks/TaskAssigneeManagement.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
-  "playwright/e2e/Features/Tasks/TaskComments.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    }
-  },
-  "playwright/e2e/Features/Tasks/TaskCreation.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
-  "playwright/e2e/Features/Tasks/TaskDashboardEntity.spec.ts": {
-    "playwright/no-wait-for-selector": {
-      "count": 1
-    }
-  },
   "playwright/e2e/Features/Tasks/TaskNavigation.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 6
-    }
-  },
-  "playwright/e2e/Features/Tasks/TaskPermissions.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 6
-    }
-  },
-  "playwright/e2e/Features/Tasks/TeamActivity.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
     }
