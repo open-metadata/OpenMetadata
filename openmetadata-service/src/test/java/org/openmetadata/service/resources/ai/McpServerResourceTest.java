@@ -26,6 +26,7 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.ai.McpServerType;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -236,7 +237,11 @@ class McpServerResourceTest {
           .when(resource)
           .create(any(UriInfo.class), any(SecurityContext.class), any(McpServer.class));
 
-      CreateMcpServer createRequest = new CreateMcpServer().withName("srv");
+      CreateMcpServer createRequest =
+          new CreateMcpServer()
+              .withName("srv")
+              .withServerType(McpServerType.Custom)
+              .withService("service");
       Response result = resource.create(uriInfo, securityContext, false, createRequest);
 
       assertNotNull(result);
@@ -261,7 +266,11 @@ class McpServerResourceTest {
           .when(resource)
           .createOrUpdate(any(UriInfo.class), any(SecurityContext.class), any(McpServer.class));
 
-      CreateMcpServer createRequest = new CreateMcpServer().withName("srv");
+      CreateMcpServer createRequest =
+          new CreateMcpServer()
+              .withName("srv")
+              .withServerType(McpServerType.Custom)
+              .withService("service");
       Response result = resource.createOrUpdate(uriInfo, securityContext, createRequest);
 
       assertNotNull(result);
