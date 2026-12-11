@@ -21,9 +21,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.LLMModelTestFactory;
+import org.openmetadata.it.tests.search.SearchAssetFixtures;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateAIApplication;
@@ -62,6 +65,15 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 public class AIApplicationResourceIT {
+
+  private static final String REGISTRY_INDICES =
+      String.join(
+          ",",
+          Entity.AI_APPLICATION,
+          Entity.LLM_MODEL,
+          Entity.MCP_SERVER,
+          Entity.PROMPT_TEMPLATE,
+          Entity.AI_SKILL);
 
   @BeforeAll
   static void setup() {
@@ -208,6 +220,47 @@ public class AIApplicationResourceIT {
     assertEquals("Test AI Application", app.getDescription());
     assertNotNull(app.getId());
     assertNotNull(app.getFullyQualifiedName());
+  }
+
+  @Test
+  void taggedApplicationIsSearchableAcrossRegistryAndExplore(final TestNamespace ns) {
+    final var tag = SharedEntities.get().PII_SENSITIVE_TAG_LABEL;
+    final var request =
+        new CreateAIApplication()
+            .withName("agent" + ns.uniqueShortId())
+            .withApplicationType(ApplicationType.Agent)
+            .withTags(List.of(tag));
+    final var app =
+        ns.trackRoot(
+            Entity.AI_APPLICATION, SdkClients.adminClient().aiApplications().create(request));
+    final String tagFilter =
+        JsonUtils.pojoToJson(
+            Map.of("query", Map.of("term", Map.of("classificationTags", tag.getTagFQN()))));
+    awaitTaggedApplication(app, REGISTRY_INDICES, null, tag.getTagFQN());
+    awaitTaggedApplication(app, SearchAssetFixtures.DATA_ASSET_INDEX, tagFilter, tag.getTagFQN());
+    awaitTaggedApplication(app, Entity.AI_APPLICATION, null, tag.getTagFQN());
+  }
+
+  private static void awaitTaggedApplication(
+      final AIApplication app, final String index, final String filter, final String tagFqn) {
+    final var search =
+        SdkClients.adminClient()
+            .search()
+            .query(app.getName())
+            .index(index)
+            .queryFilter(filter)
+            .size(1);
+    Awaitility.await("classified application in " + index)
+        .pollInterval(Duration.ofMillis(500))
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () -> {
+              final var hit = JsonUtils.readTree(search.execute()).at("/hits/hits/0/_source");
+              assertEquals(app.getId().toString(), hit.path("id").asText());
+              assertEquals(Entity.AI_APPLICATION, hit.path("entityType").asText());
+              assertEquals(app.getApplicationType().value(), hit.path("applicationType").asText());
+              assertTrue(SearchDocs.tagFqns(hit).contains(tagFqn));
+            });
   }
 
   @Test
