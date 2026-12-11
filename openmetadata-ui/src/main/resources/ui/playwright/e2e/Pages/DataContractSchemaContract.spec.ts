@@ -243,6 +243,24 @@ test.describe(
       });
     });
 
+    // Real inheritance: the server copies the schema's contract onto the table
+    // without its execution state, which a mocked response cannot prove.
+    test('a table with an inherited contract that has not run shows it in Asset Health', async ({
+      page,
+    }) => {
+      await page.goto(
+        `/table/${getEncodedFqn(
+          approvedSchemaTable.entityResponseData.fullyQualifiedName ?? ''
+        )}`
+      );
+      await waitForAllLoadersToDisappear(page);
+      const contractRow = page.getByTestId('asset-health-row-contract');
+
+      await expect(contractRow).toContainText('Not run yet');
+      await expect(contractRow).not.toContainText('No contract');
+      await expect(page.getByTestId('asset-health-cta-contract')).toBeHidden();
+    });
+
     test('schema activity feed lists its contract and links to it', async ({
       browser,
       page,
