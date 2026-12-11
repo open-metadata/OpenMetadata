@@ -111,16 +111,21 @@ class NonNestedOwnerIndexesTest {
         () -> NonNestedOwnerIndexes.fromFieldCaps(EXPRESSION, JsonUtils.readTree(response)));
   }
 
+  /**
+   * Both engines leave out a field that no reached index maps, even with {@code include_unmapped}:
+   * the data-quality indexes the copy's wildcard reaches through live aliases have no {@code
+   * owners}, so an expression of those alone lists them with no {@code owners} entry.
+   */
   @Test
-  void anAnswerThatListsIndexesButNoOwnersTypeIsAnError() {
+  void indexesThatMapNoOwnersLeaveNothingOut() throws IOException {
     String response =
         """
-        {"indices": ["%s", "%s"], "fields": {}}
-        """.formatted(CURRENT, OLDER);
+        {"indices": ["%s"], "fields": {}}
+        """.formatted(LIVE_ALIAS);
 
-    assertThrows(
-        IOException.class,
-        () -> NonNestedOwnerIndexes.fromFieldCaps(EXPRESSION, JsonUtils.readTree(response)));
+    assertEquals(
+        NonNestedOwnerIndexes.Found.NONE,
+        NonNestedOwnerIndexes.fromFieldCaps(EXPRESSION, JsonUtils.readTree(response)));
   }
 
   @Test

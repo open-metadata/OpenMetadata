@@ -126,15 +126,14 @@ public final class NonNestedOwnerIndexes {
   }
 
   /**
-   * Refuses an answer with failed indexes, which it leaves out of {@code indices}, and one that
-   * lists indexes but no type for {@code owners}, which {@code include_unmapped} rules out.
+   * Refuses an answer with failed indexes, which it leaves out of {@code indices}, so their {@code
+   * owners} type is unknown. An answer with no {@code owners} entry is complete: both engines leave
+   * out a field that no reached index maps, even with {@code include_unmapped}, so every index it
+   * lists maps no {@code owners}.
    */
   private static void requireEveryIndexAnswered(String indexExpression, JsonNode response)
       throws IOException {
-    boolean failed = !response.path(FAILURES).isEmpty();
-    boolean ownersMissing =
-        !response.path(INDICES).isEmpty() && response.path(FIELDS).path(OWNERS_FIELD).isEmpty();
-    if (failed || ownersMissing) {
+    if (!response.path(FAILURES).isEmpty()) {
       throw new IOException(
           "Field capabilities of '"
               + indexExpression

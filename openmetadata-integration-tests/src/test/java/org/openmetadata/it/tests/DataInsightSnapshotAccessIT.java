@@ -58,6 +58,7 @@ import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCase;
+import org.openmetadata.schema.api.tests.CreateTestCaseResult;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
@@ -78,6 +79,7 @@ import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
@@ -126,6 +128,7 @@ class DataInsightSnapshotAccessIT {
   private static final String LIVE_TABLES = "table_search_index";
   private static final String COPY_TABLES = "di-data-assets-table";
   private static final String COPY_TEST_CASES = "di-data-assets-testcase";
+  private static final String COPY_TEST_CASE_RESULTS = "di-data-assets-testcaseresult";
   private static final String ENTITY_VIEW_REPORT = "web_analytic_entity_view_report_data_index";
   private static final String DOMAIN_ONLY_ROLE = "DomainOnlyAccessRole";
   private static final String ENTITY_TYPE_FIELD = "entityType.keyword";
@@ -146,6 +149,7 @@ class DataInsightSnapshotAccessIT {
   private final SearchClient search = repository.getSearchClient();
   private final OpenMetadataClient admin = SdkClients.adminClient();
   private String lastTableFqn;
+  private String ownedTableFqn;
 
   private Set<String> tableIds;
   private String testCaseId;
@@ -228,6 +232,34 @@ class DataInsightSnapshotAccessIT {
     assertAll(
         () -> assertEquals(403, chartStatus(tagRuleOnTables), "a tag rule on tables"),
         () -> assertEquals(200, chartStatus(ownerLimited), "an owner rule on tables"));
+  }
+
+  /**
+   * The data-quality names under the snapshot prefix are aliases of live indexes that map no
+   * {@code owners} field. An owner-conditioned caller reading one on its own gets its rows, as
+   * through the live index.
+   */
+  @Test
+  void anOwnerConditionedCallerReadsADataQualityAliasOnItsOwn() throws Exception {
+    String testCaseFqn =
+        testCaseOn(ownedTableFqn, ns.shortPrefix() + "_owned_case").getFullyQualifiedName();
+    admin
+        .testCaseResults()
+        .create(
+            testCaseFqn,
+            new CreateTestCaseResult()
+                .withTimestamp(System.currentTimeMillis())
+                .withTestCaseStatus(TestCaseStatus.Success)
+                .withResult("Data Insights snapshot access fixture"));
+    String filter =
+        JsonUtils.pojoToJson(
+            Map.of("query", Map.of("match", Map.of("testCase.fullyQualifiedName", testCaseFqn))));
+    Awaitility.await("the result is in the data-quality alias")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(() -> assertEquals(1, rows(admin, COPY_TEST_CASE_RESULTS, filter), "admin"));
+
+    assertEquals(1, rows(ownerLimited, COPY_TEST_CASE_RESULTS, filter), "owner-limited caller");
   }
 
   /**
@@ -436,13 +468,17 @@ class DataInsightSnapshotAccessIT {
   }
 
   private int copyRows(OpenMetadataClient caller, String index) throws Exception {
+    return rows(caller, index, idsFilter());
+  }
+
+  private static int rows(OpenMetadataClient caller, String index, String filter) throws Exception {
     JsonNode rows =
         MAPPER.readTree(
             caller
                 .search()
                 .query("*")
                 .index(index)
-                .queryFilter(idsFilter())
+                .queryFilter(filter)
                 .size(100)
                 .includeAggregations(false)
                 .execute());
@@ -587,6 +623,7 @@ class DataInsightSnapshotAccessIT {
     for (int i = 0; i < OWNED_BY_CALLER; i++) {
       ids.add(table(schema, "mine_" + i, ownerLimitedUser, false, domain));
     }
+    ownedTableFqn = lastTableFqn;
     for (int i = 0; i < OWNED_BY_ADMIN; i++) {
       ids.add(table(schema, "admins_" + i, adminRef, false, otherDomain));
     }
@@ -629,17 +666,22 @@ class DataInsightSnapshotAccessIT {
 
   /** A test case on the last seeded table, which has no domain. */
   private String testCase(String name) {
+    return testCaseOn(lastTableFqn, name).getId().toString();
+  }
+
+  /** A test case on the {@code id} column of {@code tableFqn}. */
+  private TestCase testCaseOn(String tableFqn, String name) {
     TestCase created =
         admin
             .testCases()
             .create(
                 new CreateTestCase()
                     .withName(name)
-                    .withEntityLink("<#E::table::" + lastTableFqn + "::columns::id>")
+                    .withEntityLink("<#E::table::" + tableFqn + "::columns::id>")
                     .withTestDefinition("columnValuesToBeNotNull"));
     cleanup.push(
         () -> admin.testCases().delete(created.getId().toString(), Map.of("hardDelete", "true")));
-    return created.getId().toString();
+    return created;
   }
 
   private String domain(String name) {
