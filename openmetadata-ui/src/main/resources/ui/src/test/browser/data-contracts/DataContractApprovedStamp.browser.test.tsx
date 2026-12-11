@@ -18,8 +18,8 @@
 import { describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import {
-    DataContract,
-    EntityStatus
+  DataContract,
+  EntityStatus,
 } from '../../../generated/entity/data/dataContract';
 import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
 import { CONTRACT_ID, serveDataContracts } from '../fixtures/dataContracts';

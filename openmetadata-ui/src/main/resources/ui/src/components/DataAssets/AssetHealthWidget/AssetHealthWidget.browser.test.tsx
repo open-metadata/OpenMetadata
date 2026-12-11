@@ -14,19 +14,19 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
-    ContractExecutionStatus,
-    DataContract,
-    EntityStatus
+  ContractExecutionStatus,
+  DataContract,
+  EntityStatus,
 } from '../../../generated/entity/data/dataContract';
 import { Table } from '../../../generated/entity/data/table';
 import {
-    entityConfig,
-    mountEntityPage
+  entityConfig,
+  mountEntityPage,
 } from '../../../test/browser/entity-matrix/entityMatrix';
 import { UNTOUCHED } from '../../../test/browser/fixtures/dataAssets';
 import {
-    CONTRACT_ID,
-    serveDataContracts
+  CONTRACT_ID,
+  serveDataContracts,
 } from '../../../test/browser/fixtures/dataContracts';
 import { ADMIN } from '../../../test/browser/fixtures/personas';
 import { makeTable, TABLE_FQN } from '../../../test/browser/fixtures/table';
