@@ -529,6 +529,52 @@ describe('Glossary terms table', suiteTimeout(150_000), () => {
       );
     });
 
+    test('a child term onto the header of a term page is checked against its own glossary', async () => {
+      const requests = serveGlossaryPage([
+        { glossary: GLOSSARY, terms: NESTED },
+      ]);
+      const checks: unknown[] = [];
+      worker.use(
+        http.post(
+          '/api/v1/glossaryTerms/:id/moveCheck',
+          async ({ request }) => {
+            checks.push(await request.json());
+
+            return HttpResponse.json({ problems: [], total: 0 });
+          }
+        )
+      );
+      await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}.PW_Level_1`);
+      const tab = page.getByTestId('terms');
+
+      await expect.element(tab, { timeout: scaled(60_000) }).toBeVisible();
+
+      await userEvent.click(tab);
+      await waitForTerms('PW_Level_2');
+
+      await drag('PW_Level_2', 'header');
+
+      await expect
+        .element(
+          page
+            .getByTestId('confirmation-modal')
+            .getByRole('button', { name: 'Move' })
+        )
+        .toBeEnabled();
+
+      expect(checks).toEqual([
+        { parent: { id: GLOSSARY.id, type: 'glossary' } },
+      ]);
+
+      await move(
+        `Click on Confirm if you’d like to move PW_Level_2 under ${GLOSSARY.displayName} .`
+      );
+
+      expect(sent(requests, 'patch')[0].ops).toContainEqual(
+        expect.objectContaining({ path: '/parent', value: null })
+      );
+    });
+
     test('in a glossary with reviewers the move waits for the status to be confirmed', async () => {
       const reviewed: Glossary = {
         ...GLOSSARY,
