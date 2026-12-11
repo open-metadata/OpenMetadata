@@ -14,7 +14,7 @@
 # Imported for its registration side effect, and re-exported below so that removing the
 # import is an obvious API change: production reaches the resolvers through this package,
 # and an unregistered connector class silently degrades to DefaultResolver.
-from metadata.ingestion.source.pipeline.kafkaconnect.sinks import snowflake
+from metadata.ingestion.source.pipeline.kafkaconnect.sinks import s3, snowflake
 from metadata.ingestion.source.pipeline.kafkaconnect.sinks.base import (
     DefaultResolver,
     SinkDatasetResolver,
@@ -26,6 +26,7 @@ __all__ = [
     "DefaultResolver",
     "SinkDatasetResolver",
     "get_resolver",
+    "s3",
     "sink_resolver_registry",
     "snowflake",
 ]
