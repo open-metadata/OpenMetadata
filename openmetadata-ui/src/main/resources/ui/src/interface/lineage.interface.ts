@@ -141,6 +141,12 @@ export type LineageData = {
   nodes: Record<string, NodeData>;
   downstreamEdges: Record<string, EdgeDetails>;
   upstreamEdges: Record<string, EdgeDetails>;
+  /**
+   * A filtered page's other edges between kept nodes, such as one on a longer
+   * route to a match. Drawn once both ends are loaded, never counted when
+   * paging a node's children.
+   */
+  crossEdges?: Record<string, EdgeDetails>;
 };
 
 export interface LineageNodeData {

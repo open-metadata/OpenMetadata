@@ -1107,6 +1107,7 @@ export const Lineage = ({
             ...lineageData?.upstreamEdges,
             ...res.upstreamEdges,
           },
+          crossEdges: { ...lineageData?.crossEdges, ...res.crossEdges },
         };
 
         const { nodes: newNodes, edges: newEdges } = parseLineageData(
@@ -1146,6 +1147,7 @@ export const Lineage = ({
             nodes: prev?.nodes ?? {},
             downstreamEdges: concatenatedLineageData.downstreamEdges,
             upstreamEdges: concatenatedLineageData.upstreamEdges,
+            crossEdges: concatenatedLineageData.crossEdges,
           };
         });
       } catch (err) {
@@ -1168,6 +1170,7 @@ export const Lineage = ({
       entityLineage.edges,
       lineageData?.downstreamEdges,
       lineageData?.upstreamEdges,
+      lineageData?.crossEdges,
       entityFqn,
       updateLineageData,
       t,
@@ -1503,6 +1506,7 @@ export const Lineage = ({
             ...lineageData?.upstreamEdges,
             ...upstream.edges,
           },
+          crossEdges: { ...lineageData?.crossEdges, ...res.crossEdges },
         };
         const { nodes: newNodes, edges: newEdges } = parseLineageData(
           merged,
@@ -1542,6 +1546,7 @@ export const Lineage = ({
       entityLineage,
       lineageData?.downstreamEdges,
       lineageData?.upstreamEdges,
+      lineageData?.crossEdges,
       setEntityLineage,
       redrawLineage,
       t,
@@ -1597,6 +1602,7 @@ export const Lineage = ({
             ...lineageData?.upstreamEdges,
             ...res.upstreamEdges,
           },
+          crossEdges: { ...lineageData?.crossEdges, ...res.crossEdges },
         };
 
         setLineageData(concatenatedLineageData);
@@ -1643,6 +1649,7 @@ export const Lineage = ({
       entityType,
       entityLineage,
       lineageConfig,
+      lineageData?.crossEdges,
       lineageData?.downstreamEdges,
       lineageData?.nodes,
       lineageData?.upstreamEdges,

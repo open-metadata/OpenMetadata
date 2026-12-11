@@ -177,6 +177,40 @@ describe('parseLineageData', () => {
     });
   });
 
+  it('draws a cross edge once both its ends are loaded, without counting it as a child', () => {
+    // a has one child not loaded yet; a -> b is a cross edge, which must not
+    // stand in for that child and hide a's Load more.
+    const { nodes, edges } = parseLineageData(
+      {
+        ...lineage(
+          [
+            tableNode(ROOT, 0, { entityDownstreamCount: 2 }),
+            tableNode('svc.a', 1, { entityDownstreamCount: 1 }),
+            tableNode('svc.b', 1),
+          ],
+          [lineageEdge(ROOT, 'svc.a'), lineageEdge(ROOT, 'svc.b')]
+        ),
+        crossEdges: {
+          ab: lineageEdge('svc.a', 'svc.b'),
+          fromOtherPage: lineageEdge('svc.notLoaded', 'svc.b'),
+        },
+      },
+      ROOT,
+      ROOT
+    );
+
+    expect(
+      edges
+        .filter((e) => e.toEntity.fullyQualifiedName === 'svc.b')
+        .map((e) => e.fromEntity.fullyQualifiedName)
+    ).toEqual([ROOT, 'svc.a']);
+    expect(
+      nodes
+        .filter((node) => node.type === EntityLineageNodeType.LOAD_MORE)
+        .map((node) => node.pagination_data)
+    ).toEqual([{ index: 0, parentId: 'id-svc.a', childrenLength: 1 }]);
+  });
+
   it('adds a load-more node for each side that has fewer edges than its paging count', () => {
     const { nodes, edges } = parseLineageData(
       lineage(

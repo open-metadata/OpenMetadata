@@ -19,14 +19,18 @@ import org.openmetadata.schema.type.lineage.NodeInformation;
 /**
  * The page of a filtered lineage graph, cut from a walk of the whole graph.
  *
- * <p>A node is kept when it matches the filter or lies on a path from the root to a match. A
- * node's children are its kept neighbours one level further from the root, in name order. A page
- * shows the children of one node, the root for the graph's first page, by {@code from} and {@code
- * size}; every deeper level shows at most {@code size} children of the nodes shown above it. Each
- * node reports how many kept children it has, so a client pages the rest of them by asking for that
- * node's children out of the same walk, with {@code from} set to the children it already shows. For
- * that count to hold, the page draws only the edges from each parent to the children shown under
- * it, which are always the first of its children in name order.
+ * <p>A node is kept when it matches the filter or lies on any path from the root to a match that
+ * never steps back toward the root: a match can be reached from it by following the walk's edges
+ * that stay on its level or move away from the root. A node's children are its
+ * kept neighbours one level further from the root, in name order. A page shows the children of one
+ * node, the root for the graph's first page, by {@code from} and {@code size}; every deeper level
+ * shows at most {@code size} children of the nodes shown above it. Each node reports how many kept
+ * children it has, so a client pages the rest of them by asking for that node's children out of the
+ * same walk, with {@code from} set to the children it already shows. For that count to hold, a page
+ * links each parent only to the children shown under it, always its first children in name order.
+ * Every other edge the walk followed between two kept nodes, such as one between nodes of the same
+ * level or one on a second, longer path to a match, is a cross link: drawn, but not counted when
+ * paging.
  * See ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut.
  */
 public final class FilteredLineagePage {
@@ -35,16 +39,19 @@ public final class FilteredLineagePage {
   private final Map<String, SortedSet<String>> downstreamChildren;
   private final Map<String, SortedSet<String>> upstreamChildren;
   private final Set<String> kept;
+  private final Set<String> walkedEdges;
 
   private FilteredLineagePage(
       Map<String, Integer> depthByFqn,
       Map<String, SortedSet<String>> downstreamChildren,
       Map<String, SortedSet<String>> upstreamChildren,
-      Set<String> kept) {
+      Set<String> kept,
+      Set<String> walkedEdges) {
     this.depthByFqn = depthByFqn;
     this.downstreamChildren = downstreamChildren;
     this.upstreamChildren = upstreamChildren;
     this.kept = kept;
+    this.walkedEdges = walkedEdges;
   }
 
   /**
@@ -65,10 +72,11 @@ public final class FilteredLineagePage {
     }
     adoptOrphans(rootFqn, depthByFqn, downstream, upstream);
     Map<String, Set<String>> carried = endsOfEdgesTheRootCarries(walk, rootFqn);
-    Set<String> kept = kept(rootFqn, matchingFqns, downstream, upstream, carried);
+    Map<String, Set<String>> closerToRoot = closerToRoot(walk, depthByFqn, downstream, upstream);
+    Set<String> kept = kept(rootFqn, matchingFqns, closerToRoot, carried);
     retainKept(downstream, kept);
     retainKept(upstream, kept);
-    return new FilteredLineagePage(depthByFqn, downstream, upstream, kept);
+    return new FilteredLineagePage(depthByFqn, downstream, upstream, kept, walkedEdges(walk));
   }
 
   /**
@@ -113,6 +121,28 @@ public final class FilteredLineagePage {
 
   private static String linkKey(String parent, String child) {
     return parent + "\n" + child;
+  }
+
+  /**
+   * Whether the edge from {@code fromFqn} to {@code toFqn}, in the direction data flows, is a cross
+   * link: the walk followed it, both ends are kept, and it is not an edge from a parent to one of
+   * its children, which a page draws only as a link it counts. An edge the walk did not follow,
+   * such as one between two nodes of its last level, is not drawn, as on the unfiltered graph.
+   */
+  public boolean isCrossLink(String fromFqn, String toFqn) {
+    boolean bothKept = kept.contains(fromFqn) && kept.contains(toFqn) && !fromFqn.equals(toFqn);
+    boolean parentToChild =
+        childrenOf(downstreamChildren, fromFqn).contains(toFqn)
+            || childrenOf(upstreamChildren, toFqn).contains(fromFqn);
+    return bothKept && !parentToChild && walkedEdges.contains(linkKey(fromFqn, toFqn));
+  }
+
+  private static Set<String> walkedEdges(SearchLineageResult walk) {
+    Set<String> walked = new HashSet<>();
+    List<EsLineageData> all = new ArrayList<>(edges(walk.getUpstreamEdges()));
+    all.addAll(edges(walk.getDownstreamEdges()));
+    all.forEach(edge -> walked.add(linkKey(fromFqn(edge), toFqn(edge))));
+    return walked;
   }
 
   public int downstreamCount(String fqn) {
@@ -230,31 +260,81 @@ public final class FilteredLineagePage {
   }
 
   /**
-   * A node is kept with its parents, up to the root. A pipeline or stored procedure root reaches its
-   * first nodes only through the edges it carries, and an edge is drawn only between two shown
-   * nodes, so a node kept at one end of such an edge keeps the other end too: that edge is what
-   * connects it to the root.
+   * A node is kept when a match can be reached from it without stepping back toward the root: it
+   * lies on some path from the root to the match, the shortest or a longer one. A pipeline or stored
+   * procedure root reaches its first nodes only through the edges it carries, and an edge is drawn
+   * only between two shown nodes, so a node kept at one end of such an edge keeps the other end too:
+   * that edge is what connects it to the root.
    */
   private static Set<String> kept(
       String rootFqn,
       Set<String> matchingFqns,
-      Map<String, SortedSet<String>> downstream,
-      Map<String, SortedSet<String>> upstream,
+      Map<String, Set<String>> closerToRoot,
       Map<String, Set<String>> carried) {
-    Map<String, Set<String>> parentsByChild = new HashMap<>();
-    invert(downstream, parentsByChild);
-    invert(upstream, parentsByChild);
     Set<String> kept = new HashSet<>();
     kept.add(rootFqn);
     Deque<String> pending = new ArrayDeque<>(matchingFqns);
     while (!pending.isEmpty()) {
       String fqn = pending.pop();
       if (kept.add(fqn)) {
-        pending.addAll(parentsByChild.getOrDefault(fqn, Set.of()));
+        pending.addAll(closerToRoot.getOrDefault(fqn, Set.of()));
         pending.addAll(carried.getOrDefault(fqn, Set.of()));
       }
     }
     return kept;
+  }
+
+  /**
+   * For each walked node, the nodes it can be reached from by one edge that does not lead back
+   * toward the root: downstream, an edge's source; upstream, the node the edge leads to. An edge
+   * between two nodes of the same level counts, so a node on a longer path to a match is found too;
+   * an edge back toward the root, as in a cycle, does not, since no path from the root to a match
+   * needs it. The links the walk gave the root to the nodes it reaches only through the edges it
+   * carries count as well.
+   */
+  private static Map<String, Set<String>> closerToRoot(
+      SearchLineageResult walk,
+      Map<String, Integer> depthByFqn,
+      Map<String, SortedSet<String>> downstream,
+      Map<String, SortedSet<String>> upstream) {
+    Map<String, Set<String>> before = new HashMap<>();
+    for (EsLineageData edge : edges(walk.getDownstreamEdges())) {
+      addUnlessBack(before, depthByFqn, toFqn(edge), fromFqn(edge), 1);
+    }
+    for (EsLineageData edge : edges(walk.getUpstreamEdges())) {
+      addUnlessBack(before, depthByFqn, fromFqn(edge), toFqn(edge), -1);
+    }
+    downstream.forEach((parent, children) -> children.forEach(c -> addBefore(before, c, parent)));
+    upstream.forEach((parent, children) -> children.forEach(c -> addBefore(before, c, parent)));
+    return before;
+  }
+
+  private static void addBefore(Map<String, Set<String>> before, String fqn, String previous) {
+    if (fqn != null && previous != null && !fqn.equals(previous)) {
+      before.computeIfAbsent(fqn, k -> new HashSet<>()).add(previous);
+    }
+  }
+
+  /**
+   * Records an edge of one side of the root, {@code step} 1 downstream and -1 upstream, when both
+   * ends were walked on that side and {@code fqn} is no closer to the root than {@code previous}.
+   */
+  private static void addUnlessBack(
+      Map<String, Set<String>> before,
+      Map<String, Integer> depthByFqn,
+      String fqn,
+      String previous,
+      int step) {
+    Integer depth = depthByFqn.get(fqn);
+    Integer previousDepth = depthByFqn.get(previous);
+    boolean notBack =
+        depth != null
+            && previousDepth != null
+            && Integer.signum(previousDepth) != -step
+            && depth * step >= previousDepth * step;
+    if (notBack) {
+      addBefore(before, fqn, previous);
+    }
   }
 
   /** For each end of an edge the root carries as its pipeline, the other ends of those edges. */
@@ -276,14 +356,6 @@ public final class FilteredLineagePage {
       }
     }
     return otherEnds;
-  }
-
-  private static void invert(
-      Map<String, SortedSet<String>> childrenByParent, Map<String, Set<String>> parentsByChild) {
-    childrenByParent.forEach(
-        (parent, children) ->
-            children.forEach(
-                child -> parentsByChild.computeIfAbsent(child, k -> new HashSet<>()).add(parent)));
   }
 
   private static void retainKept(

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
@@ -563,6 +564,9 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
             .withNodes(new HashMap<>())
             .withUpstreamEdges(new HashMap<>())
             .withDownstreamEdges(new HashMap<>());
+    if (!selection.everyEdge()) {
+      result.setCrossEdges(new HashMap<>());
+    }
     for (Map.Entry<String, Integer> entry : selection.shown().entrySet()) {
       Map<String, Object> document = documents.get(entry.getKey());
       if (document != null) {
@@ -576,34 +580,58 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
                     page.downstreamCount(fqn),
                     page.upstreamCount(fqn),
                     entry.getValue()));
-        addShownEdges(result, document, entry.getValue() > 0, selection, request);
+        addShownEdges(result, document, entry.getValue() > 0, page, selection, request);
       }
     }
     return result;
   }
 
   /**
-   * The edges into this node that the page links. A document stores the edges that end at it, so
-   * an edge into a downstream node runs parent to child and any other runs child to parent.
+   * The edges into this node that the page draws. A document stores the edges that end at it, so
+   * an edge into a downstream node runs parent to child and any other runs child to parent. On a
+   * graph page, every other edge from a kept node is a cross link, whichever page its source is on:
+   * each one is sent with the page that shows its target.
    */
   private void addShownEdges(
       SearchLineageResult result,
       Map<String, Object> document,
       boolean downstreamNode,
+      FilteredLineagePage page,
       FilteredLineagePage.Selection selection,
       SearchLineageRequest request) {
     String fqn = document.get(FQN_FIELD).toString();
-    Map<String, EsLineageData> edges =
-        downstreamNode ? result.getDownstreamEdges() : result.getUpstreamEdges();
     for (EsLineageData edge :
         getUpstreamLineageListIfExist(document, request.getStartTime(), request.getEndTime())) {
       String from =
           edge.getFromEntity() == null ? null : edge.getFromEntity().getFullyQualifiedName();
-      boolean linked = downstreamNode ? selection.isLink(from, fqn) : selection.isLink(fqn, from);
-      if (from != null && linked) {
-        edges.putIfAbsent(edge.getDocId(), edge.withToEntity(getRelationshipRef(document)));
-      }
+      drawnIn(result, from, fqn, downstreamNode, page, selection)
+          .ifPresent(
+              target ->
+                  target.putIfAbsent(
+                      edge.getDocId(), edge.withToEntity(getRelationshipRef(document))));
     }
+  }
+
+  /**
+   * Where a page draws the edge from {@code from} into {@code fqn}: with its links when it links a
+   * parent to a child shown under it, with its cross links when it is one, nowhere otherwise.
+   */
+  private static Optional<Map<String, EsLineageData>> drawnIn(
+      SearchLineageResult result,
+      String from,
+      String fqn,
+      boolean downstreamNode,
+      FilteredLineagePage page,
+      FilteredLineagePage.Selection selection) {
+    boolean linked =
+        from != null
+            && (downstreamNode ? selection.isLink(from, fqn) : selection.isLink(fqn, from));
+    boolean crossLink =
+        from != null && !linked && result.getCrossEdges() != null && page.isCrossLink(from, fqn);
+    Map<String, EsLineageData> links =
+        downstreamNode ? result.getDownstreamEdges() : result.getUpstreamEdges();
+    Map<String, EsLineageData> crossLinks = crossLink ? result.getCrossEdges() : null;
+    return linked ? Optional.of(links) : Optional.ofNullable(crossLinks);
   }
 
   /**

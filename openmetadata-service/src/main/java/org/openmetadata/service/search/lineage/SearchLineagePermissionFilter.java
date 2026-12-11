@@ -204,7 +204,8 @@ public class SearchLineagePermissionFilter {
    * page keeps the nodes the root reaches there through nodes the caller can view. A graph page
    * draws only links the walk found, so a node the root reaches through viewable nodes on the page
    * itself is settled there, and the walk is needed only when a viewable node is cut off on the page,
-   * as on a page of a node's children, which leaves the root out. Any other filtered lineage draws
+   * as on a page of a node's children, which leaves the root out, or when a cross link reaches a node
+   * on another page. Any other filtered lineage draws
    * every edge between its nodes, some the walk never followed, so it is always decided on the walk.
    */
   public SearchLineageResult filterLineagePage(
@@ -215,7 +216,9 @@ public class SearchLineagePermissionFilter {
     if (needsFiltering(subjectContext) && !isEmpty(page)) {
       String rootFqn = request.getFqn();
       boolean settlesOnThePage =
-          Boolean.TRUE.equals(request.getGraphPage()) && isRooted(page, rootFqn);
+          Boolean.TRUE.equals(request.getGraphPage())
+              && isRooted(page, rootFqn)
+              && !LineageDomainFilter.reachesOtherPages(page);
       Set<String> viewable =
           settlesOnThePage
               ? visibleNodeKeys(securityContext, nodeReferences(page.getNodes()), page, rootFqn)
@@ -388,6 +391,7 @@ public class SearchLineagePermissionFilter {
   private static List<EsLineageData> allEdges(SearchLineageResult lineage) {
     List<EsLineageData> edges = new ArrayList<>(edgesOf(lineage.getUpstreamEdges()));
     edges.addAll(edgesOf(lineage.getDownstreamEdges()));
+    edges.addAll(edgesOf(lineage.getCrossEdges()));
     return edges;
   }
 

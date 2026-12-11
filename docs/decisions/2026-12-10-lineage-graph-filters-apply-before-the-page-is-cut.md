@@ -1,18 +1,21 @@
 # Lineage graph filters apply before the page is cut
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-10 (initial)
+- **Revisions:** v1 2026-12-10 (initial); v2 2026-12-11 (every route to a match is kept, and its
+  other edges are sent as cross links)
 - **Deciders:** Adrià Manero
 - **Guard:** `LineageFilterIT` (`getLineage_filter_findsMatchOutsideTheFirstPage`,
   `getLineage_upstreamFilter_keepsTheNodeBetweenMatchAndRoot`,
   `getLineage_filter_loadMoreOfANodePagesTheChildrenItsCountPromised`,
+  `getLineage_filter_keepsANodeOnALongerRouteToAMatchAndSendsItsEdgeAsACrossLink`,
   `getLineage_parentFqnWithoutAFilterIsRefused`, `aggregate_*`),
   `SubResourceAuthorizationIT` (`lineageAggregate_*`, `lineageParentPage_*`,
   `lineageFilteredPage_keepsANodeTheRootReachesAnotherWay`,
+  `lineageFilteredPage_dropsACrossLinkFromAHiddenNodeOnAnotherPage`,
   `lineageFilteredExport_keepsWhatTheRootReachesOnTheWholeLineage`,
   `lineageSearch_aFilteredPipelineKeepsTheTableItWrites`),
   `FilteredLineagePageTest`, `SearchLineagePermissionFilterTest`, `LineageDomainFilterTest`,
-  `LineageBeyondLoadedPage.spec.ts`
+  `LineageSceneLoaderTest`, `EntityLineagePureUtils.test.ts`, `LineageBeyondLoadedPage.spec.ts`
 - **Related:** ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request,
   ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view
 
@@ -27,7 +30,13 @@ whole lineage first.
 ## Decision
 - With a node-level filter, a lineage search walks the whole lineage within the requested depth
   (structural filters only, slim documents), finds the matches with one search over the walked
-  nodes, and keeps the nodes on the path from the root to each match. `/getLineage`,
+  nodes, and keeps every node on a route from the root to a match: a node is kept when a match can
+  be reached from it along the walk's edges without stepping back toward the root. A node on a
+  longer route is kept as well as the nodes on the shortest one, so the filtered graph shows every
+  way data reaches the match, as the unfiltered graph does. Only the edges the walk follows count,
+  so a route longer than the requested depth keeps nothing, as the unfiltered graph does not draw
+  it either. An edge back toward the root, as in a cycle, keeps no node: no route from the root to
+  a match needs it. `/getLineage`,
   `/getLineage/{direction}` and the focused scenes of the hierarchical lineage map ask for a graph
   page (`graphPage`), cut only then by the rules below, at their own size. Any other caller, such
   as the CSV export or the MCP root cause tool, gets every kept node and every edge between them.
@@ -42,9 +51,14 @@ whole lineage first.
   reaches directly would become its child, and the page would repeat or move nodes.
 - `parent_fqn` needs a node-level filter that keeps paths, and is a 400 without one: only the
   filtered walk counts children this way. A parent the caller cannot view is a 403, as a root is.
-- For the count to hold, a graph page draws only the edge from each parent to each child shown
-  under it, always its first children in name order. An edge between two shown nodes of the same
-  level, or back toward the root, is not drawn.
+- For the count to hold, a graph page links each parent only to the children shown under it,
+  always its first children in name order, in `upstreamEdges` and `downstreamEdges`. Every other
+  edge the walk followed between two kept nodes (between nodes of the same level, on a longer
+  route, or back toward the root) is a cross link, sent in `crossEdges` with the page that shows its target. A cross link
+  is drawn but never counted as a child, and its source may be on a page not loaded yet: the graph
+  keeps the cross links it has received and draws each one once both its ends are loaded. The
+  hierarchical lineage map pages nothing, so its focused scenes draw cross links as their other
+  edges.
 - What a non-admin may see of a filtered lineage, a graph page (root or parent) or an export, is
   decided on the whole lineage it is cut from, walked from the root without the node-level
   filter: the domain filter and the view-permission filter keep the nodes the root reaches through
@@ -56,7 +70,7 @@ whole lineage first.
   aggregation does. A graph page draws only links the walk found, so a page node the root
   reaches through visible nodes on the page itself is settled there; the whole lineage is walked
   only when a visible node is cut off on the page (its drawn parent is hidden, or the page is a
-  parent page). Any other filtered lineage, an export included, draws every edge between its
+  parent page), or when a cross link names a node on another page, which the page cannot judge. Any other filtered lineage, an export included, draws every edge between its
   nodes, some the walk never followed, so it is always decided on the walk. One request walks the
   whole lineage once, for both checks: the walk is held for that request only, for at most a
   minute, and the server holds at most ten walks' worth of nodes at the 10,000-per-level ceiling. A node kept whose drawn parent is hidden is shown without
@@ -82,11 +96,12 @@ whole lineage first.
 - A walk reads at most 10,000 documents per level, the search engine's default result window.
 
 ## Consequences
-A filter finds every match within the depth, so the graph and Impact Analysis agree. A REST
-caller of a filtered `/getLineage` gets the graph page's parent-to-child edges, not an edge
-between two nodes of the same level, which the path preserver this replaces returned; internal
-callers that do not page, such as the export and the MCP root cause tool, still get every edge
-between kept nodes. A filtered
+A filter finds every match within the depth, so the graph and Impact Analysis agree, and every
+route to a match is shown. A REST caller of a filtered `/getLineage` gets the parent-to-child edges
+in `upstreamEdges` and `downstreamEdges` and every other edge between kept nodes in `crossEdges`,
+where the path preserver this replaces mixed them; internal callers that do not page, such as the
+export and the MCP root cause tool, still get every edge between kept nodes in the first two. A
+cross link to a node on another page makes a non-admin's graph page take the whole walk. A filtered
 request costs a whole-lineage walk of slim documents plus two searches; results of filtered
 requests are not cached.
 

@@ -72,8 +72,9 @@ public final class LineageDomainFilter {
    * {@link #prune} for a filtered lineage, decided on {@code wholeLineage}: the nodes the root
    * reaches on the whole lineage it is cut from. A graph page draws only links that walk found, so
    * a node the root reaches through visible nodes on the page itself is settled there, and the
-   * walk is asked for only when a visible node is cut off on the page. Any other filtered lineage
-   * draws edges the walk never followed, so it is always decided on the walk.
+   * walk is asked for only when a visible node is cut off on the page, or a cross link reaches a
+   * node on another page, which only the walk can decide. Any other filtered lineage draws edges
+   * the walk never followed, so it is always decided on the walk.
    */
   public static SearchLineageResult pruneFilteredPage(
       SearchLineageResult page,
@@ -82,7 +83,8 @@ public final class LineageDomainFilter {
       boolean graphPage,
       Supplier<Set<String>> wholeLineage) {
     if (shouldApply(subjectContext) && page != null && !nullOrEmpty(page.getNodes())) {
-      boolean settlesOnThePage = graphPage && page.getNodes().containsKey(rootFqn);
+      boolean settlesOnThePage =
+          graphPage && page.getNodes().containsKey(rootFqn) && !reachesOtherPages(page);
       Set<String> visible = settlesOnThePage ? visibleNodes(page, subjectContext) : Set.of();
       Set<String> keep =
           settlesOnThePage ? reachableFromRoot(page, visible, rootFqn) : new HashSet<>();
@@ -175,6 +177,7 @@ public final class LineageDomainFilter {
     List<EsLineageData> edges = new ArrayList<>();
     edges.addAll(edgesOf(result.getUpstreamEdges()));
     edges.addAll(edgesOf(result.getDownstreamEdges()));
+    edges.addAll(edgesOf(result.getCrossEdges()));
     for (EsLineageData edge : edges) {
       String from = edgeFqn(edge.getFromEntity());
       String to = edgeFqn(edge.getToEntity());
@@ -220,6 +223,16 @@ public final class LineageDomainFilter {
   static void retainEdges(SearchLineageResult result, Set<String> keep) {
     edgesOf(result.getUpstreamEdges()).removeIf(edge -> !edgeKept(edge, keep));
     edgesOf(result.getDownstreamEdges()).removeIf(edge -> !edgeKept(edge, keep));
+    edgesOf(result.getCrossEdges()).removeIf(edge -> !edgeKept(edge, keep));
+  }
+
+  /** Whether a cross link of {@code page} has an end on another page. */
+  static boolean reachesOtherPages(SearchLineageResult page) {
+    return edgesOf(page.getCrossEdges()).stream()
+        .anyMatch(
+            edge ->
+                !page.getNodes().containsKey(edgeFqn(edge.getFromEntity()))
+                    || !page.getNodes().containsKey(edgeFqn(edge.getToEntity())));
   }
 
   private static boolean edgeKept(EsLineageData edge, Set<String> keep) {

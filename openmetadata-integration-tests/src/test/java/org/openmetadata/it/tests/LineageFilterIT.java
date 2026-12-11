@@ -122,6 +122,9 @@ public class LineageFilterIT {
   private Table diamondHub;
   private Table diamondSide;
   private List<Table> diamondLeaves;
+  private Table routeRoot;
+  private Table routeMid;
+  private Table routeMatch;
 
   @BeforeAll
   void setUp() {
@@ -155,6 +158,7 @@ public class LineageFilterIT {
     setUpWideGraph(ns);
     setUpPipelineGraph(ns);
     setUpDiamondGraph(ns);
+    setUpRouteGraph(ns);
     awaitIndexedGraph();
   }
 
@@ -192,6 +196,22 @@ public class LineageFilterIT {
     addEdge(diamondRoot, diamondSide);
     addEdge(diamondHub, diamondSide);
     diamondLeaves.forEach(leaf -> addEdge(diamondHub, leaf));
+  }
+
+  /**
+   * Two routes to one Snowflake table: straight from the root, and through a Postgres table on the
+   * same level. The Postgres table matches nothing and leads to no other match, so only the longer
+   * route keeps it.
+   */
+  private void setUpRouteGraph(TestNamespace ns) {
+    DatabaseService postgres = DatabaseServiceTestFactory.createPostgres(ns);
+    routeRoot = createTable(ns, postgres, "route_root", "id");
+    routeMid = createTable(ns, postgres, "route_mid", "id");
+    routeMatch =
+        createTable(ns, DatabaseServiceTestFactory.createSnowflake(ns), "route_snow", "id");
+    addEdge(routeRoot, routeMid);
+    addEdge(routeRoot, routeMatch);
+    addEdge(routeMid, routeMatch);
   }
 
   /** A pipeline's lineage: its edge writes a Postgres table from a Snowflake one. */
@@ -253,6 +273,23 @@ public class LineageFilterIT {
     assertEquals(
         Set.of(diamondRoot.getFullyQualifiedName() + "->" + diamondSide.getFullyQualifiedName()),
         edgesInto(lineage, "downstreamEdges", diamondSide));
+    assertEquals(
+        Set.of(diamondHub.getFullyQualifiedName() + "->" + diamondSide.getFullyQualifiedName()),
+        edgesInto(lineage, "crossEdges", diamondSide));
+  }
+
+  @Test
+  void getLineage_filter_keepsANodeOnALongerRouteToAMatchAndSendsItsEdgeAsACrossLink() {
+    JsonNode lineage = routeLineage(termFilter("serviceType", "Snowflake"));
+
+    assertEquals(fqns(routeRoot, routeMid, routeMatch), nodeFqns(lineage));
+    assertEquals(2, downstreamCount(lineage, routeRoot));
+    assertEquals(
+        Set.of(routeRoot.getFullyQualifiedName() + "->" + routeMatch.getFullyQualifiedName()),
+        edgesInto(lineage, "downstreamEdges", routeMatch));
+    assertEquals(
+        Set.of(routeMid.getFullyQualifiedName() + "->" + routeMatch.getFullyQualifiedName()),
+        edgesInto(lineage, "crossEdges", routeMatch));
   }
 
   @Test
@@ -570,7 +607,27 @@ public class LineageFilterIT {
                         == WIDE_POSTGRES_CHILDREN + 4
                     && nodeFqns(pipelineLineage(null))
                         .contains(pipelineInput.getFullyQualifiedName())
-                    && everyDiamondNode().size() == 6);
+                    && everyDiamondNode().size() == 6
+                    && nodeFqns(routeLineage(null)).size() == 3);
+  }
+
+  /**
+   * The route graph's downstream lineage, two per level. Two levels deep, so the walk follows the
+   * edges of the first level's nodes: the longer route is two edges long.
+   */
+  private JsonNode routeLineage(String queryFilter) {
+    RequestOptions.Builder options =
+        RequestOptions.builder()
+            .queryParam("fqn", routeRoot.getFullyQualifiedName())
+            .queryParam("type", "table")
+            .queryParam("upstreamDepth", "0")
+            .queryParam("downstreamDepth", "2")
+            .queryParam("includeDeleted", "false")
+            .queryParam("size", PAGE_SIZE);
+    if (queryFilter != null) {
+      options.queryParam("query_filter", queryFilter);
+    }
+    return get(GET_LINEAGE_PATH, options.build());
   }
 
   /** The diamond's downstream lineage under a Snowflake filter, two per level. */

@@ -159,6 +159,37 @@ class SearchLineagePermissionFilterTest {
     }
   }
 
+  /**
+   * A cross link names a node on another page, which only the walk can decide: the link from Y,
+   * which the caller can view, is kept; the one from H, which it cannot, goes with its node's name.
+   */
+  @Test
+  void aFilteredPageWithACrossLinkToAnotherPageIsDecidedOnTheWalk() throws Exception {
+    SubjectContext restricted = mock(SubjectContext.class);
+    when(restricted.isAdmin()).thenReturn(false);
+    SearchRepository previous = Entity.getSearchRepository();
+    SearchRepository search = mock(SearchRepository.class);
+    when(search.lineageWalkedForPage(any(), any()))
+        .thenAnswer(invocation -> lineage(List.of("R->V", "R->Y", "R->H")));
+    SearchLineageResult page = lineage(List.of("R->V"));
+    page.setCrossEdges(lineage(List.of("Y->V", "H->V")).getDownstreamEdges());
+    SearchLineagePermissionFilter filter =
+        SearchLineagePermissionFilter.forWholeLineage(mock(Authorizer.class));
+    try {
+      Entity.setSearchRepository(search);
+
+      SearchLineageResult shown =
+          filter.filterLineagePage(
+              mock(SecurityContext.class), restricted, page, filteredLineage("R", true));
+
+      verify(search, times(1)).lineageWalkedForPage(any(), any());
+      assertEquals(Set.of("R", "V"), shown.getNodes().keySet());
+      assertEquals(Set.of("Y->V"), shown.getCrossEdges().keySet());
+    } finally {
+      Entity.setSearchRepository(previous);
+    }
+  }
+
   private static SearchLineageRequest filteredLineage(String rootFqn, boolean graphPage) {
     return filteredPage(null).withFqn(rootFqn).withGraphPage(graphPage);
   }

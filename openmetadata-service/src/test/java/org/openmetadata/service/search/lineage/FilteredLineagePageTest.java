@@ -85,14 +85,63 @@ class FilteredLineagePageTest {
   }
 
   @Test
-  void edgeBetweenNodesOfTheSameLevelDoesNotKeepANonMatchingNode() {
+  void nodeOnALongerRouteToAMatchIsShownAndItsEdgeIsACrossLink() {
+    // b is a direct child of the root and also fed by a: a lies on a second route to the match.
     Walk walk = new Walk().downstream(ROOT, "a", 1).downstream(ROOT, "b", 1);
-    walk.downstream("a", "b", 1);
+    walk.downstream("a", "b", 1).downstream(ROOT, "other", 1);
 
     FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("b"));
+    FilteredLineagePage.Selection selection = page.select(ROOT, 0, 50);
 
-    assertEquals(Map.of(ROOT, 0, "b", 1), page.select(ROOT, 0, 50).shown());
+    assertEquals(Map.of(ROOT, 0, "a", 1, "b", 1), selection.shown());
+    assertEquals(2, page.downstreamCount(ROOT));
     assertEquals(0, page.downstreamCount("a"));
+    assertFalse(selection.isLink("a", "b"));
+    assertEquals(
+        List.of(true, false, false),
+        List.of(
+            page.isCrossLink("a", "b"),
+            page.isCrossLink(ROOT, "b"),
+            page.isCrossLink(ROOT, "other")));
+  }
+
+  @Test
+  void anEdgeTheWalkDidNotFollowIsNoCrossLink() {
+    // a and b match on the walk's last level, and u upstream: a document may store an edge between
+    // any two of them, but the walk followed none, so the unfiltered graph would not draw it.
+    Walk walk = new Walk().downstream(ROOT, "a", 1).downstream(ROOT, "b", 1);
+    walk.upstream("u", ROOT, -1);
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("a", "b", "u"));
+
+    assertEquals(
+        List.of(false, false), List.of(page.isCrossLink("a", "b"), page.isCrossLink("u", "a")));
+  }
+
+  @Test
+  void upstreamNodeOnALongerRouteToAMatchIsShown() {
+    Walk walk = new Walk().upstream("u1", ROOT, -1).upstream("u2", ROOT, -1);
+    walk.upstream("u1", "u2", -1);
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of("u1"));
+
+    assertEquals(Map.of(ROOT, 0, "u1", -1, "u2", -1), page.select(ROOT, 0, 50).shown());
+    assertEquals(2, page.upstreamCount(ROOT));
+    assertTrue(page.isCrossLink("u1", "u2"));
+  }
+
+  @Test
+  void edgeBackTowardTheRootKeepsNoNodeButIsACrossLinkBetweenKeptOnes() {
+    // A cycle: c is a's child and feeds a back. No route from the root to a needs c.
+    Walk walk = new Walk().downstream(ROOT, "a", 1).downstream("a", "c", 2);
+    walk.downstream("c", "a", 1);
+
+    FilteredLineagePage onlyA = FilteredLineagePage.of(walk.result, ROOT, Set.of("a"));
+    FilteredLineagePage both = FilteredLineagePage.of(walk.result, ROOT, Set.of("a", "c"));
+
+    assertEquals(Map.of(ROOT, 0, "a", 1), onlyA.select(ROOT, 0, 50).shown());
+    assertEquals(
+        List.of(true, false), List.of(both.isCrossLink("c", "a"), both.isCrossLink("a", "c")));
   }
 
   @Test

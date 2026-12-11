@@ -1200,6 +1200,50 @@ public class SubResourceAuthorizationIT {
   }
 
   /**
+   * A cross link can name a node on another page of the graph. The hidden table feeds the match,
+   * so it is kept on the longer route to it, and sorts after the match, so a page of one child
+   * shows only the match: the hidden table reaches that page only as the source of a cross link,
+   * which must go with it.
+   */
+  @Test
+  void lineageFilteredPage_dropsACrossLinkFromAHiddenNodeOnAnotherPage(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTable(ns, schema, "cx_root", List.of());
+    Table match = createTable(ns, schema, "cx_match", List.of());
+    Table hidden = createTable(ns, schema, "cx_zhidden", List.of(piiSensitiveTag()));
+    addLineage(root, match);
+    addLineage(root, hidden);
+    addLineage(hidden, match);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("crosslink"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String page =
+        "/v1/lineage/getLineage?type=table&upstreamDepth=0&downstreamDepth=2&size=1&fqn="
+            + encodeURIComponent(root.getFullyQualifiedName())
+            + "&query_filter="
+            + encodeURIComponent(fqnFilter(match));
+    Awaitility.await("the admin's page links the hidden table to the match across pages")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              JsonNode adminView = JsonUtils.readTree(adminGet(page));
+              assertFalse(adminView.path("nodes").has(hidden.getFullyQualifiedName()));
+              assertTrue(
+                  adminView.path("crossEdges").toString().contains(hidden.getFullyQualifiedName()));
+            });
+
+    String view = denied.getHttpClient().executeForString(HttpMethod.GET, page, null);
+
+    assertTrue(view.contains(match.getFullyQualifiedName()), view);
+    assertFalse(view.contains(hidden.getFullyQualifiedName()), view);
+  }
+
+  /**
    * A filtered export keeps what the root reaches through nodes the caller can view on the whole
    * lineage, not only on the paths the filter keeps: X is kept as the path to the match through a
    * node they cannot view, and the root reaches it another way, through nodes the filter leaves
