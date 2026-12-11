@@ -12,13 +12,13 @@
  */
 
 import {
-  Box,
-  Button,
-  ButtonUtility,
-  Grid,
-  SimpleModal,
-  Toggle,
-  Typography,
+    Box,
+    Button,
+    ButtonUtility,
+    Grid,
+    SimpleModal,
+    Toggle,
+    Typography
 } from '@openmetadata/ui-core-components';
 import { Restore, Trash01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
@@ -39,8 +39,8 @@ import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { WILD_CARD_CHAR } from '../../constants/char.constants';
 import { INITIAL_PAGING_VALUE, ROUTES } from '../../constants/constants';
 import {
-  GlobalSettingOptions,
-  GlobalSettingsMenuCategory,
+    GlobalSettingOptions,
+    GlobalSettingsMenuCategory
 } from '../../constants/GlobalSettings.constants';
 import { ADMIN_ONLY_ACTION } from '../../constants/HelperTextUtil';
 import { LEARNING_PAGE_IDS } from '../../constants/Learning.constants';
@@ -66,7 +66,6 @@ import { getTermQuery } from '../../utils/SearchPureUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
 import { commonUserDetailColumns } from '../../utils/Users.util';
-import './user-list-page-v1.less';
 
 const extractSource = <T,>({ _source }: { _source: T }): T => _source;
 
