@@ -106,6 +106,7 @@ import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.RestUtil.DeleteResponse;
+import org.openmetadata.service.util.RestUtil.MaskedEntity;
 import org.openmetadata.service.util.RestUtil.PatchResponse;
 import org.openmetadata.service.util.RestUtil.PutResponse;
 
@@ -974,11 +975,13 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
     }
     addHref(uriInfo, response.entity());
     Response result = response.toResponse();
-    if (emptyPatch) {
+    if (PIIMasker.shouldMaskTestCase(response.entity(), authorizer, securityContext)) {
       TestCase masked =
-          PIIMasker.getTestCase(
-              JsonUtils.deepCopy(response.entity(), TestCase.class), authorizer, securityContext);
-      result = Response.fromResponse(result).entity(masked).build();
+          PIIMasker.maskTestCase(JsonUtils.deepCopy(response.entity(), TestCase.class));
+      result =
+          Response.fromResponse(result)
+              .entity(new MaskedEntity<>(response.entity(), masked))
+              .build();
     }
     return result;
   }

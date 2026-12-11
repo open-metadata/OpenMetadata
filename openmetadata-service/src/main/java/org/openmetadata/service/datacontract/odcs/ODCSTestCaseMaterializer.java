@@ -54,11 +54,8 @@ public final class ODCSTestCaseMaterializer {
   /** Authorizes writing one test case before it is persisted; throws when the caller may not. */
   @FunctionalInterface
   public interface WriteGuard {
-    void authorize(TestCase testCase, boolean overwritesExisting);
-
-    default void authorize(TestCase testCase, TestCase existing) {
-      authorize(testCase, existing != null);
-    }
+    /** The existing snapshot is null when the rule would create a test case. */
+    void authorize(TestCase testCase, TestCase existing);
   }
 
   /**

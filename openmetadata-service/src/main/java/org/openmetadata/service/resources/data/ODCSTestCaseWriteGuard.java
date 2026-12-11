@@ -85,15 +85,6 @@ final class ODCSTestCaseWriteGuard implements ODCSTestCaseMaterializer.WriteGuar
   }
 
   @Override
-  public void authorize(TestCase testCase, boolean overwritesExisting) {
-    List<AuthRequest> requests =
-        overwritesExisting
-            ? TestCaseWriteAuthRequests.forUpdate(testCase)
-            : createRequests(testCase);
-    authorizer.authorizeRequests(securityContext, requests, AuthorizationLogic.ANY);
-  }
-
-  @Override
   public void authorize(TestCase testCase, TestCase existing) {
     List<AuthRequest> requests;
     if (existing != null) {

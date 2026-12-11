@@ -473,10 +473,7 @@ class ODCSQualityRuleImporterTest {
 
   private ODCSQualityRuleImporter.Request request(DataContract contract, Set<UUID> owned) {
     return new ODCSQualityRuleImporter.Request(
-        contract,
-        owned,
-        (testCase, overwritesExisting) -> guardedOverwrites.add(overwritesExisting),
-        USER);
+        contract, owned, (testCase, existing) -> guardedOverwrites.add(existing != null), USER);
   }
 
   private TestCase existingTest(String name, String column, String definition) {

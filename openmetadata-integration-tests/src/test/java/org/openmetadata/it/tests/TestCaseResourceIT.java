@@ -3968,6 +3968,59 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     }
   }
 
+  @Test
+  void test_piiColumnTestCaseIsMaskedInEmptyAndNonEmptyPatchResponses(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Table table = createTable(ns);
+    Table tagged = admin.tables().get(table.getId().toString(), "columns");
+    Column column =
+        tagged.getColumns().stream()
+            .filter(candidate -> "name".equals(candidate.getName()))
+            .findFirst()
+            .orElseThrow();
+    column.setTags(
+        List.of(
+            new TagLabel()
+                .withTagFQN(PIIMasker.SENSITIVE_PII_TAG)
+                .withSource(TagLabel.TagSource.CLASSIFICATION)));
+    admin.tables().update(table.getId().toString(), tagged);
+    TestCase created =
+        admin
+            .testCases()
+            .create(
+                new CreateTestCase()
+                    .withName(ns.prefix("pii_patch"))
+                    .withDescription("Stored description")
+                    .withEntityLink(
+                        "<#E::table::%s::columns::%s>"
+                            .formatted(table.getFullyQualifiedName(), column.getName()))
+                    .withTestDefinition("columnValuesToMatchRegex")
+                    .withParameterValues(
+                        List.of(
+                            new TestCaseParameterValue().withName("regex").withValue("^[A-Z]+$"))));
+    addTestCaseResult(admin, created, TestCaseStatus.Failed, 3L);
+    String path = TestCaseResource.COLLECTION_PATH + created.getId();
+    var patch = JsonUtils.getObjectMapper().createArrayNode();
+    OpenMetadataClient editor =
+        clientGrantedOnTestCase(ns.shortPrefix("piiPatchEditor"), MetadataOperation.EDIT_ALL);
+
+    assertMaskedTestCase(
+        editor.getHttpClient().execute(HttpMethod.PATCH, path, patch, TestCase.class), created);
+
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/description")
+        .put("value", "Edited description");
+    TestCase updated =
+        editor.getHttpClient().execute(HttpMethod.PATCH, path, patch, TestCase.class);
+    assertMaskedTestCase(updated, created);
+    assertNull(updated.getChangeDescription());
+    assertNull(updated.getIncrementalChangeDescription());
+    assertEquals(
+        "Edited description", admin.testCases().get(created.getId().toString()).getDescription());
+  }
+
   private static void assertMaskedTestCase(TestCase masked, TestCase original) {
     assertEquals(original.getName() + " [MASKED]", masked.getName());
     assertEquals(original.getId(), masked.getId());
@@ -4936,15 +4989,23 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   @Test
-  void test_failedRowsSampleAcceptedWhenPassingWithinThreshold(TestNamespace ns) {
+  void test_emptyPatchKeepsFailedRowsSampleWhenPassingWithinThreshold(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     TestCase testCase = createRowCountTestCase(client, ns, "within_threshold_sample");
     addTestCaseResult(client, testCase, TestCaseStatus.Success, 7L);
+    String id = testCase.getId().toString();
+    TableData sample = idSample();
+    client.testCases().addFailedRowsSample(id, sample);
 
-    client.testCases().addFailedRowsSample(testCase.getId().toString(), idSample());
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PATCH,
+            TestCaseResource.COLLECTION_PATH + id,
+            JsonUtils.getObjectMapper().createArrayNode(),
+            TestCase.class);
 
-    TableData fetchedSample = client.testCases().getFailedRowsSample(testCase.getId().toString());
-    assertEquals(3, fetchedSample.getRows().size());
+    assertEquals(sample.getRows(), client.testCases().getFailedRowsSample(id).getRows());
   }
 
   @Test

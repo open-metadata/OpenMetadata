@@ -65,10 +65,12 @@ public final class TestCaseWriteAuthRequests {
     try {
       stored = repository.findByName(fqn, Include.ALL, false);
     } catch (EntityNotFoundException e) {
-      return null;
+      stored = null;
     }
-    EntityRepository.checkModificationAllowedByLock(stored);
-    repository.setFieldsInternal(stored, authorizationAndTagFields(repository));
+    if (stored != null) {
+      EntityRepository.checkModificationAllowedByLock(stored);
+      repository.setFieldsInternal(stored, authorizationAndTagFields(repository));
+    }
     return stored;
   }
 
@@ -102,21 +104,6 @@ public final class TestCaseWriteAuthRequests {
         new AuthRequest(
             new OperationContext(Entity.TEST_CASE, MetadataOperation.CREATE),
             new CreateResourceContext<>(Entity.TEST_CASE, testCase)));
-  }
-
-  /**
-   * Updating needs EditTests on the table, or Create or EditAll on the stored test case, which
-   * {@code testCase} must name by its stored FQN. The EditAll request also carries the operations
-   * for the owners and tags the update changes, so a Deny rule on one of them refuses the update.
-   */
-  public static List<AuthRequest> forUpdate(TestCase testCase) {
-    TestCaseRepository repository =
-        (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
-    TestCase stored = loadStoredForUpdate(repository, testCase.getFullyQualifiedName());
-    if (stored == null) {
-      throw EntityNotFoundException.byName(testCase.getFullyQualifiedName());
-    }
-    return forUpdate(stored, testCase);
   }
 
   /**
@@ -280,7 +267,7 @@ public final class TestCaseWriteAuthRequests {
   private static String tagKey(TagLabel tag) {
     TagLabel.TagSource source =
         tag.getSource() != null ? tag.getSource() : TagLabel.TagSource.CLASSIFICATION;
-    return tag.getTagFQN() + ":" + source;
+    return "%s:%s".formatted(tag.getTagFQN(), source);
   }
 
   private static Set<String> tagKeys(List<TagLabel> tags) {
