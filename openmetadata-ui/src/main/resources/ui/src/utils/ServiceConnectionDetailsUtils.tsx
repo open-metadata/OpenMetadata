@@ -81,7 +81,7 @@ const renderInputField = (
           {value.map((item, index) => (
             // eslint-disable-next-line react/no-array-index-key
             <Badge color="gray" key={`${item}-${index}`} size="sm" type="color">
-              {String(item)}
+              {isRecord(item) ? JSON.stringify(item) : String(item)}
             </Badge>
           ))}
         </Box>

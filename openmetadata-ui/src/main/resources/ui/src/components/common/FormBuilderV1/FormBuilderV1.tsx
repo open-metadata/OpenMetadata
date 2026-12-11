@@ -12,8 +12,9 @@
  */
 
 import { Box, Button } from '@openmetadata/ui-core-components';
-import Form, { IChangeEvent } from '@rjsf/core';
-import { FieldProps } from '@rjsf/utils';
+import Form, { getDefaultRegistry, IChangeEvent } from '@rjsf/core';
+import { FieldProps, RJSFSchema } from '@rjsf/utils';
+import { isArray, isObject } from 'lodash';
 import validator from '@rjsf/validator-ajv8';
 import { forwardRef, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -40,12 +41,31 @@ import CorePasswordWidget from './widgets/CorePasswordWidget';
 import CoreRadioWidget from './widgets/CoreRadioWidget';
 import CoreSelectWidget from './widgets/CoreSelectWidget';
 import CoreTextAreaWidget from './widgets/CoreTextAreaWidget';
-const ArrayField = (props: FieldProps) =>
-  props.schema.uiFieldType === 'treeSelect' ? (
-    <CoreEnumMultiSelectField {...props} />
+const RjsfArrayField = getDefaultRegistry().fields.ArrayField;
+
+// CoreArrayField edits a list of strings as chips. A list of objects (such as
+// a connection's mapping rules) needs RJSF's own field, which renders a form
+// per item; as chips, each object would be rendered as a React child and crash.
+const hasObjectItems = ({ schema, registry }: FieldProps) => {
+  if (!isObject(schema.items) || isArray(schema.items)) {
+    return false;
+  }
+  const items = registry.schemaUtils.retrieveSchema(schema.items as RJSFSchema);
+
+  return items.type === 'object' || isObject(items.properties);
+};
+
+const ArrayField = (props: FieldProps) => {
+  if (props.schema.uiFieldType === 'treeSelect') {
+    return <CoreEnumMultiSelectField {...props} />;
+  }
+
+  return hasObjectItems(props) ? (
+    <RjsfArrayField {...props} />
   ) : (
     <CoreArrayField {...props} />
   );
+};
 
 const defaultFields = {
   AnyOfField: CoreOneOfField,

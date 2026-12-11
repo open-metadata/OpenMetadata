@@ -245,6 +245,12 @@ describe('getKeyValues', () => {
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
+  it('shows each object in an array as JSON rather than [object Object]', () => {
+    renderConnection({ hosts: [{ sourceType: 'sql_table' }] });
+
+    expect(screen.getByText('{"sourceType":"sql_table"}')).toBeVisible();
+  });
+
   it('skips a filter pattern whose includes and excludes are both empty', () => {
     render(
       <div>
