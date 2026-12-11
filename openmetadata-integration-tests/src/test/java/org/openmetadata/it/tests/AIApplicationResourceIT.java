@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.util.ApiAssertions.assertBadRequest;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.json.Json;
 import java.time.Duration;
 import java.util.List;
@@ -394,6 +396,111 @@ public class AIApplicationResourceIT {
     assertTrue(
         ids(client.mcpServers().get(serverId, "usedByApplications").getUsedByApplications())
             .isEmpty());
+  }
+
+  @Test
+  void directModelAndServerConsumersSurviveApplicationEdits(final TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final var model = LLMModelTestFactory.createGPT(ns);
+    final var service = ns.prefix("directConsumerService");
+    createMcpService(service);
+    final var server = createMcpServer(ns, service);
+    final var app = draftApplication(ns, "directConsumer", List.of());
+    final var models = client.llmModels();
+    final var servers = client.mcpServers();
+    final var modelId = model.getId().toString();
+    final var serverId = server.getId().toString();
+    final var appRef = List.of(app.getEntityReference());
+    final var expected = List.of(app.getId());
+    models.patch(modelId, setField("usedByAgents", appRef));
+    servers.patch(serverId, setField("usedByApplications", appRef));
+    editDisplayName(app);
+    assertEquals(expected, ids(models.get(modelId, "usedByAgents").getUsedByAgents()));
+    assertEquals(
+        expected, ids(servers.get(serverId, "usedByApplications").getUsedByApplications()));
+
+    client
+        .aiApplications()
+        .patch(app.getId(), setField("primaryModel", model.getEntityReference()));
+    assertEquals(expected, ids(models.get(modelId, "usedByAgents").getUsedByAgents()));
+    assertBadRequest(
+        () -> models.patch(modelId, setField("usedByAgents", List.of())),
+        "Application-declared uses must be removed on the application");
+    client
+        .aiApplications()
+        .patch(
+            app.getId(),
+            JsonUtils.readTree("""
+        [{"op":"remove","path":"/primaryModel"}]
+        """));
+    assertEquals(expected, ids(models.get(modelId, "usedByAgents").getUsedByAgents()));
+
+    final var missing =
+        new EntityReference().withType(Entity.AI_APPLICATION).withId(UUID.randomUUID());
+    for (final var invalid : List.of(model.getEntityReference(), missing)) {
+      assertBadRequest(
+          () -> models.patch(modelId, setField("usedByAgents", List.of(invalid))),
+          "A direct consumer must be an existing application");
+    }
+    models.patch(modelId, setField("usedByAgents", List.of()));
+    servers.patch(serverId, setField("usedByApplications", List.of()));
+    assertTrue(ids(models.get(modelId, "usedByAgents").getUsedByAgents()).isEmpty());
+    assertTrue(ids(servers.get(serverId, "usedByApplications").getUsedByApplications()).isEmpty());
+  }
+
+  private static JsonNode setField(final String field, final Object value) {
+    return JsonUtils.valueToTree(List.of(Map.of("op", "add", "path", "/" + field, "value", value)));
+  }
+
+  @Test
+  void unrelatedWritesRetainLegacyExternalModelConfigurations(final TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final var apps = client.aiApplications();
+    final var models = client.llmModels();
+    final var model = LLMModelTestFactory.createGPT(ns);
+    final var modelId = model.getId().toString();
+    final var request =
+        new CreateAIApplication()
+            .withName(ns.prefix("legacyModel"))
+            .withApplicationType(ApplicationType.Agent);
+    final var app = ns.trackRoot(Entity.AI_APPLICATION, apps.create(request));
+    final var external =
+        new ModelConfiguration()
+            .withModel(new EntityReference().withId(model.getId()).withType("externalModel"))
+            .withPurpose(ModelPurpose.Reasoning);
+    // Pre-upgrade rows could contain a provider-specific model type.
+    Entity.getEntityRepository(Entity.AI_APPLICATION)
+        .getDao()
+        .update(app.withModelConfigurations(List.of(external)));
+    assertEquals(List.of(external), editDisplayName(app).getModelConfigurations());
+    request
+        .withDescription("Still uses the external model")
+        .withModelConfigurations(List.of(external));
+    final var echoed =
+        client
+            .getHttpClient()
+            .execute(HttpMethod.PUT, "/v1/aiApplications", request, AIApplication.class);
+    assertEquals(List.of(external), echoed.getModelConfigurations());
+    assertTrue(ids(models.get(modelId, "usedByAgents").getUsedByAgents()).isEmpty());
+
+    final var changedPurpose = setField("modelConfigurations/0/purpose", "Fallback");
+    assertBadRequest(
+        () -> apps.patch(app.getId(), changedPurpose),
+        "Editing the legacy declaration must revalidate it");
+    assertBadRequest(
+        () -> apps.create(request.withName(ns.prefix("newExternal"))),
+        "A new application cannot declare an external type");
+    request.withName(app.getName()).withModelConfigurations(List.of(external, external));
+    assertBadRequest(
+        () ->
+            client
+                .getHttpClient()
+                .execute(HttpMethod.PUT, "/v1/aiApplications", request, AIApplication.class),
+        "An existing external declaration cannot be duplicated");
+    final var corrected =
+        apps.patch(app.getId(), setField("modelConfigurations/0/model/type", Entity.LLM_MODEL));
+    assertEquals(model.getId(), corrected.getModelConfigurations().getFirst().getModel().getId());
+    assertEquals(List.of(app.getId()), ids(models.get(modelId, "usedByAgents").getUsedByAgents()));
   }
 
   @Test
