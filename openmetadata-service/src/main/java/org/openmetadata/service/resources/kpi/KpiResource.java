@@ -1,5 +1,7 @@
 package org.openmetadata.service.resources.kpi;
 
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
+
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
@@ -52,6 +54,7 @@ import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 
 @Slf4j
@@ -521,7 +524,8 @@ public class KpiResource extends EntityResource<Kpi, KpiRepository> {
           OrderBy orderBy)
       throws IOException {
     authorizeKpiView(securityContext, name);
-    return repository.getKpiResults(name, startTs, endTs, orderBy);
+    return repository.getKpiResults(
+        name, startTs, endTs, orderBy, AccessScope.forUser(getSubjectContext(securityContext)));
   }
 
   @GET
