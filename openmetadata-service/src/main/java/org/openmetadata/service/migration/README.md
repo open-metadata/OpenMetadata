@@ -47,16 +47,27 @@ Task lifecycle notifications use `entityCreated` / `entityUpdated` with `entityT
 The retired `taskCreated`, `taskUpdated`, `taskResolved`, and `taskClosed` event values are
 not available; tolerant event readers skip historical rows carrying those values.
 
-## AI application search on upgrade
+## AI registry search on upgrade
 
 An existing AI application index can have text mappings for `classificationTags` or
 `glossaryTags` if it indexed tagged applications before the registry upgrade. Registry
-and Explore aggregate on those fields as keywords. After deploying the updated mappings,
-rebuild the AI application index from the catalog with the operations CLI:
+and Explore aggregate on those fields as keywords.
+
+Older LLM model and prompt template documents can also contain `usedByAgents`, and MCP
+server documents can contain `usedByApplications`. The registry now derives these references
+from application declarations and checks access when the catalog returns them. The change
+to the search document builder leaves the bundled mapping hashes for these three types
+unchanged. A same-release smart reindex can therefore skip documents that still contain
+old values, including soft-deleted assets.
+
+After migrating the catalog, run the updated operations CLI before reopening search traffic.
+Rebuild all four entity indexes from the catalog so shared aliases such as `dataAsset` and
+`all` also serve the updated documents.
 
 ```sh
-./bootstrap/openmetadata-ops.sh reindex --force --entities=aiApplication
+./bootstrap/openmetadata-ops.sh reindex --force --entities=aiApplication,llmModel,promptTemplate,mcpServer
 ```
 
-The reindexer promotes the replacement index after indexing completes. The same procedure
-applies to OpenMetadata and to the Collate deployment using its operations CLI.
+Wait for successful completion and promotion of all four indexes. Until promotion, the live
+indexes can still match old consumer values. The same procedure applies to OpenMetadata and
+to the Collate deployment using its operations CLI.
