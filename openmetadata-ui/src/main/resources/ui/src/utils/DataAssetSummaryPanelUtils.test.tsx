@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { ExplorePageTabs } from '../enums/Explore.enum';
+import { Pipeline } from '../generated/entity/data/pipeline';
 import { MOCK_CHART_DATA } from '../mocks/Chart.mock';
 import { MOCK_TABLE, MOCK_TIER_DATA } from '../mocks/TableData.mock';
 import { getEntityOverview } from './DataAssetSummaryPanelUtils';
@@ -81,4 +82,36 @@ describe('getEntityOverview', () => {
     expect(result).toContain('4');
     expect(result).toContain('14567');
   });
+
+  it.each([
+    [undefined, 'example_dag'],
+    ['', 'example_dag'],
+    ['Example DAG', 'Example DAG'],
+  ])(
+    'should display the correct pipeline URL label for displayName %s',
+    (displayName, expectedLabel) => {
+      const pipeline: Pipeline = {
+        id: 'pipeline-id',
+        name: 'example_dag',
+        displayName,
+        sourceUrl: 'https://example.com/dags/example_dag',
+        service: {
+          id: 'service-id',
+          type: 'pipelineService',
+          name: 'airflow',
+        },
+      };
+
+      const overview = getEntityOverview(ExplorePageTabs.PIPELINES, pipeline);
+
+      expect(
+        overview.find((item) => item.dataTestId === 'pipeline-url-label')
+      ).toMatchObject({
+        value: expectedLabel,
+        url: pipeline.sourceUrl,
+        isLink: true,
+        isExternal: true,
+      });
+    }
+  );
 });
