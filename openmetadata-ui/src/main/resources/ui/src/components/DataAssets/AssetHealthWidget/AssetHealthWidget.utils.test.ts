@@ -191,11 +191,21 @@ describe('AssetHealthWidget.utils', () => {
   });
 
   describe('getContractHealthRow', () => {
-    it('should return a setup CTA row when there is no latest result', () => {
+    it('should return a setup CTA row when there is no contract', () => {
       const row = getContractHealthRow(undefined);
 
       expect(row.tone).toBe(AssetHealthTone.Neutral);
       expect(row.cta?.type).toBe(AssetHealthCTAType.CreateContract);
+    });
+
+    it('should show not-run-yet without a CTA for a contract that has never run', () => {
+      const row = getContractHealthRow({
+        name: 'inherited',
+      } as DataContract);
+
+      expect(row.tone).toBe(AssetHealthTone.Neutral);
+      expect(row.cta).toBeUndefined();
+      expect(row.badgeLabel).toBe(t('label.not-run-yet'));
     });
 
     it('should map a failed contract to a breach (error tone)', () => {
