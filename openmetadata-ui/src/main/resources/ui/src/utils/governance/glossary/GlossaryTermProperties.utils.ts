@@ -12,7 +12,7 @@
  */
 
 import { compare, Operation } from 'fast-json-patch';
-import { isEmpty, isEqual, omit, pickBy, uniq } from 'lodash';
+import { isEmpty, isEqual, omit, pickBy } from 'lodash';
 import {
   CreateGlossaryTerm,
   GlossaryTermProperty,
@@ -72,13 +72,14 @@ export const sanitizePropertyName = (displayName: string): string =>
     .slice(0, PROPERTY_MAX_NAME_LENGTH)
     .trim();
 
-export const parseEnumValues = (text: string): string[] =>
-  uniq(
+export const parseEnumValues = (text: string): string[] => [
+  ...new Set(
     text
       .split(',')
       .map((value) => value.trim())
       .filter((value) => value !== '')
-  );
+  ),
+];
 
 const isValidDate = (value: string): boolean => {
   if (!DATE_PATTERN.test(value)) {
