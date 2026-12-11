@@ -2003,15 +2003,6 @@ public class RdfRepository {
    * never builds an inference model in its own heap; other levels report they are unavailable.
    */
   public InferenceQueryResult executeSparqlQueryWithInferenceResult(
-      final String query, final String format, final String inferenceLevel) {
-    return executeSparqlQueryWithInferenceResult(
-        query,
-        format,
-        inferenceLevel,
-        AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ));
-  }
-
-  public InferenceQueryResult executeSparqlQueryWithInferenceResult(
       final String query,
       final String format,
       final String inferenceLevel,

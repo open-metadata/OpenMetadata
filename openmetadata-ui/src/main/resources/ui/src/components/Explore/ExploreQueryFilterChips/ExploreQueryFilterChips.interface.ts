@@ -22,6 +22,9 @@ export interface ExploreQueryFilterChipsProps {
   onRemoveValue: (field: ExploreQuickFilterField, optionKey: string) => void;
   // Remove a browse level (and implicitly everything below it).
   onRemoveBrowseLevel?: (levelKey: string) => void;
+  // The query also holds clauses no chip represents; shown as one read-only
+  // chip, removed only by Clear All.
+  hasNonChipFilter?: boolean;
   // Clear every active filter at once.
   onClearAll?: () => void;
   // Shown when nothing is active — keeps the QUERY bar persistent.

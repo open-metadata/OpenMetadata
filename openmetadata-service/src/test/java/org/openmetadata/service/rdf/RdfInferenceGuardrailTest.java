@@ -33,6 +33,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.service.rdf.RdfRepository.InferenceQueryResult;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /** OpenMetadata never pulls the RDF store into its own heap to answer an inference request. */
 class RdfInferenceGuardrailTest {
@@ -40,6 +41,8 @@ class RdfInferenceGuardrailTest {
       "ASK { <http://example.com/a> <http://example.com/p> <http://example.com/b> }";
   private static final String DIRECT_RESULT = "{\"head\":{},\"boolean\":true}";
   private static final String JSON_LD = "application/ld+json";
+  private static final AccessScope SCOPE =
+      AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ);
   private static final String TRIPLE_TERM_CONSTRUCT =
       "CONSTRUCT { <http://example.com/r> <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> "
           + "<<( <http://example.com/a> <http://example.com/p> <http://example.com/b> )>> } WHERE {}";
@@ -55,7 +58,7 @@ class RdfInferenceGuardrailTest {
             ServiceUnavailableException.class,
             () ->
                 repository.executeSparqlQueryWithInferenceResult(
-                    ASK_QUERY, "json", inferenceLevel));
+                    ASK_QUERY, "json", inferenceLevel, SCOPE));
 
     assertTrue(exception.getMessage().contains(inferenceLevel.toLowerCase(Locale.ROOT)));
     verifyNoInteractions(storage);
@@ -68,7 +71,7 @@ class RdfInferenceGuardrailTest {
 
     assertThrows(
         ServiceUnavailableException.class,
-        () -> repository.executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "custom"));
+        () -> repository.executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "custom", SCOPE));
     verifyNoInteractions(storage);
   }
 
@@ -79,7 +82,7 @@ class RdfInferenceGuardrailTest {
 
     final InferenceQueryResult result =
         repository(storage, materializedInference())
-            .executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "custom");
+            .executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "custom", SCOPE);
 
     assertEquals(DIRECT_RESULT, result.results());
     assertNull(result.warning());
@@ -113,7 +116,7 @@ class RdfInferenceGuardrailTest {
         UnsupportedRdfSerializationException.class,
         () ->
             repository.executeSparqlQueryWithInferenceResult(
-                TRIPLE_TERM_CONSTRUCT, JSON_LD, inferenceLevel));
+                TRIPLE_TERM_CONSTRUCT, JSON_LD, inferenceLevel, SCOPE));
   }
 
   @Test
@@ -125,7 +128,7 @@ class RdfInferenceGuardrailTest {
 
     assertThrows(
         IllegalStateException.class,
-        () -> repository.executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "none"));
+        () -> repository.executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "none", SCOPE));
   }
 
   private static RdfConfiguration materializedInference() {
