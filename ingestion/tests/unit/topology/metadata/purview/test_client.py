@@ -12,6 +12,7 @@
 import copy
 import json
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlsplit
 
 import pytest
 import requests
@@ -733,10 +734,10 @@ def test_endpoints_default_from_the_account_and_honour_overrides():
             )
         )
 
-    assert default.data_map.endpoint.startswith("https://catalog.purview.azure.com")
-    assert default.catalog.endpoint.startswith("https://api.purview-service.microsoft.com")
+    assert urlsplit(default.data_map.endpoint)[:2] == ("https", "catalog.purview.azure.com")
+    assert urlsplit(default.catalog.endpoint)[:2] == ("https", "api.purview-service.microsoft.com")
     assert default.data_map.max_retries == 5
-    assert custom.data_map.endpoint.startswith("https://datamap.example.com")
+    assert urlsplit(custom.data_map.endpoint)[:2] == ("https", "datamap.example.com")
     assert (custom.catalog.max_retries, custom.catalog.timeout_seconds) == (0, 5)
 
 

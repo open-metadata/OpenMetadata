@@ -37,6 +37,18 @@ A client secret, or a PEM certificate and its private key (with the passphrase w
 $$
 
 $$section
+### Enable Classic Catalog $(id="enableClassicCatalog")
+
+Read the Purview Data Map: classic glossaries, curation on assets, and lineage.
+$$
+
+$$section
+### Enable Unified Catalog $(id="enableUnifiedCatalog")
+
+Read the Unified Catalog: domains, data products, terms, critical data elements and data quality rules. Turn it off when the account has no Unified Catalog, or the app registration has no Unified Catalog reader role.
+$$
+
+$$section
 ### Dry Run $(id="dryRun")
 
 On by default. The run reads Purview, matches assets and reports what it would write, without writing anything. Turn it off to migrate.
@@ -46,6 +58,12 @@ $$section
 ### Overwrite Metadata $(id="overwriteMetadata")
 
 Replace descriptions, display names and certifications already set in OpenMetadata. Owners, tags and other lists are always merged.
+$$
+
+$$section
+### Include Legacy Descriptions $(id="includeLegacyDescriptions")
+
+Use a classic asset's `description` when it has no user description. Off by default, because Purview scans can fill `description` from the source. Has no effect when **Include Descriptions** is off.
 $$
 
 $$section
@@ -82,6 +100,12 @@ $$section
 ### Include Custom Properties $(id="includeCustomProperties")
 
 Migrate Purview custom attributes as custom properties.
+$$
+
+$$section
+### Classification Name $(id="classificationName")
+
+The OpenMetadata classification that Purview classifications and labels are created under. Defaults to `Purview`.
 $$
 
 $$section
