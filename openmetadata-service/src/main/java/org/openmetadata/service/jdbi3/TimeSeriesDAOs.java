@@ -665,6 +665,46 @@ public interface TimeSeriesDAOs {
         @Define("pageOrder") String pageOrder,
         @Bind("offset") int offset);
 
+    /** Re-pointed at the active sort key for the same reason as {@link #getCursorAtOffset}. */
+    @Override
+    default CursorRow getCursorAfter(
+        ListFilter filter, String afterName, String afterId, int offset) {
+      SortSql sort = resolveSortSql(filter);
+
+      return getCursorAfterBySortKey(
+          getTableName(),
+          filter.getQueryParams(),
+          filter.getCondition(),
+          sort.sortKey(),
+          keysetCondition(sort.sortKey(), sort.afterCmp(), Cursor.after(afterId)),
+          sort.pageOrder(),
+          afterName,
+          afterId,
+          offset);
+    }
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT <sortKey> AS name, id FROM <table> <cond> <keysetCond> "
+                + "ORDER BY 1 <pageOrder>,2 LIMIT 1 OFFSET :offset",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT <sortKey> AS name, id FROM <table> <cond> <keysetCond> "
+                + "ORDER BY 1 <pageOrder>,2 LIMIT 1 OFFSET :offset",
+        connectionType = POSTGRES)
+    @RegisterRowMapper(EntityDAO.CursorRowMapper.class)
+    CursorRow getCursorAfterBySortKey(
+        @Define("table") String table,
+        @BindMap Map<String, ?> params,
+        @Define("cond") String cond,
+        @Define("sortKey") String sortKey,
+        @Define("keysetCond") String keysetCond,
+        @Define("pageOrder") String pageOrder,
+        @Bind("afterName") String afterName,
+        @Bind("afterId") String afterId,
+        @Bind("offset") int offset);
+
     @ConnectionAwareSqlQuery(
         value = "SELECT count(<nameHashColumn>) FROM <table> <mysqlCond>",
         connectionType = MYSQL)

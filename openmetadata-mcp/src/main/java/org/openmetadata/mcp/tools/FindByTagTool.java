@@ -26,6 +26,7 @@ import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfUtils;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /** Finds entities associated with a tag or glossary-term fully qualified name. */
 public class FindByTagTool extends RdfMcpTool<FindByTagTool.Result> {
@@ -82,13 +83,16 @@ public class FindByTagTool extends RdfMcpTool<FindByTagTool.Result> {
     String entityType = validatedEntityType(parameters.optionalString("entityType"));
     int limit = clamp(parameters.integer("limit", DEFAULT_LIMIT), 1, MAX_LIMIT);
     int offset = Math.max(parameters.integer("offset", 0), 0);
+    AccessScope scope = callerScope(securityContext);
     RdfRepository repository = repository();
-    requireReadyProjectionForNonAdmin(securityContext);
     String sparql = buildSparql(tagFqn, entityType, limit, offset);
     String json =
-        guardedRead(
+        guardedGraphRead(
             securityContext,
-            () -> repository.executeSparqlQuery(sparql, "application/sparql-results+json"));
+            scope,
+            () ->
+                repository.executeSparqlQueryDirect(
+                    sparql, "application/sparql-results+json", scope));
     List<EntityMatch> matches = parseRows(json);
 
     return Result.of(tagFqn, entityType, limit, offset, matches);

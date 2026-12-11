@@ -19,8 +19,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.tests.ResultSummary;
 import org.openmetadata.schema.tests.TestCase;
+import org.openmetadata.schema.tests.TestSuite;
+import org.openmetadata.schema.tests.type.TestCaseStatus;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.insights.utils.TimestampUtils;
 import org.openmetadata.service.exception.SearchIndexException;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
@@ -43,6 +49,40 @@ class TestCaseSnapshotEnrichmentTest {
     assertFalse(snapshot.containsKey("testCaseResult"));
     assertEquals("testCase", snapshot.get("entityType"));
     assertEquals(1, snapshot.get("hasDescription"), "shared enrichment must run");
+  }
+
+  @Test
+  void snapshotKeepsSuiteIdentityAndOmitsSuiteChangeHistory() throws Exception {
+    final TestCase testCase = definition("<#E::table::service.db.schema.table>");
+    final ResultSummary result =
+        new ResultSummary()
+            .withTestCaseName(testCase.getName())
+            .withStatus(TestCaseStatus.Aborted)
+            .withTimestamp(DAY);
+    final ChangeDescription history =
+        new ChangeDescription()
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange()
+                        .withName("testCaseResultSummary")
+                        .withOldValue(List.of(result))));
+    final TestSuite suite =
+        new TestSuite()
+            .withId(UUID.randomUUID())
+            .withName("table_suite")
+            .withChangeDescription(history)
+            .withIncrementalChangeDescription(history);
+    testCase.setTestSuites(List.of(suite));
+
+    final Map<String, Object> snapshot =
+        capture(testCase, DAY, List.of(Entity.FIELD_TEST_SUITES), UUID.randomUUID());
+    final List<?> suites = (List<?>) snapshot.get(Entity.FIELD_TEST_SUITES);
+    assertEquals(1, suites.size());
+    final Map<?, ?> indexedSuite = (Map<?, ?>) suites.getFirst();
+    assertEquals(suite.getId().toString(), indexedSuite.get("id"));
+    assertEquals(suite.getName(), indexedSuite.get("name"));
+    assertFalse(indexedSuite.containsKey("incrementalChangeDescription"));
+    assertFalse(indexedSuite.containsKey("changeDescription"));
   }
 
   @Test

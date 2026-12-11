@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.awaitility.Awaitility;
@@ -23,12 +24,14 @@ import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.tasks.BulkTaskOperation;
 import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -208,6 +211,75 @@ public class TaskChangeEventIT {
     ChangeEvent event = awaitUpdatedEvents(task.getId(), closedAt, 1).getFirst();
     assertStatusChange(event, TaskEntityStatus.Open, TaskEntityStatus.Cancelled);
     assertTrue(names(event.getChangeDescription().getFieldsAdded()).contains(RESOLUTION));
+  }
+
+  /**
+   * Approving runs the workflow step that moves the entity out of review. That status change must
+   * not first close the task being approved as Cancelled: subscribers would hear a Cancelled update
+   * before the Approved one.
+   */
+  @Test
+  void approvingAnEntityApprovalTaskRecordsOnlyTheApproval(TestNamespace ns) throws Exception {
+    Metric metric = createMetricUnderReview(ns, "approve");
+    Task task = awaitOpenApprovalTask(metric);
+
+    long resolvedAt = System.currentTimeMillis();
+    resolveAsReviewer(task, TaskResolutionType.Approved);
+
+    ChangeEvent event = awaitUpdatedEvents(task.getId(), resolvedAt, 1).getFirst();
+    assertStatusChange(event, TaskEntityStatus.Open, TaskEntityStatus.Approved);
+    assertEntityStatus(metric, EntityStatus.APPROVED);
+  }
+
+  @Test
+  void rejectingAnEntityApprovalTaskRecordsOnlyTheRejection(TestNamespace ns) throws Exception {
+    Metric metric = createMetricUnderReview(ns, "reject");
+    Task task = awaitOpenApprovalTask(metric);
+
+    long resolvedAt = System.currentTimeMillis();
+    resolveAsReviewer(task, TaskResolutionType.Rejected);
+
+    ChangeEvent event = awaitUpdatedEvents(task.getId(), resolvedAt, 1).getFirst();
+    assertStatusChange(event, TaskEntityStatus.Open, TaskEntityStatus.Rejected);
+    assertEntityStatus(metric, EntityStatus.REJECTED);
+  }
+
+  /** Rejecting an update rolls the entity back to its approved version, out of review. */
+  @Test
+  void rejectingAnEntityUpdateRecordsOnlyTheRejection(TestNamespace ns) throws Exception {
+    Metric metric = createMetricUnderReview(ns, "rollback");
+    resolveAsReviewer(awaitOpenApprovalTask(metric), TaskResolutionType.Approved);
+    assertEntityStatus(metric, EntityStatus.APPROVED);
+    Metric update = client().metrics().get(metric.getId().toString());
+    update.setDescription("an update the reviewer rejects");
+    client().metrics().update(metric.getId().toString(), update);
+    Task task = awaitOpenApprovalTask(metric);
+
+    long resolvedAt = System.currentTimeMillis();
+    resolveAsReviewer(task, TaskResolutionType.Rejected);
+
+    ChangeEvent event = awaitUpdatedEvents(task.getId(), resolvedAt, 1).getFirst();
+    assertStatusChange(event, TaskEntityStatus.Open, TaskEntityStatus.Rejected);
+    assertEntityStatus(metric, EntityStatus.APPROVED);
+  }
+
+  /**
+   * An edit that sends the entity back to Draft runs a newer workflow run. The task of the run it
+   * leaves behind is not being resolved by anyone, so it is still closed as Cancelled.
+   */
+  @Test
+  void sendingAnEntityBackToDraftCancelsItsOpenApprovalTask(TestNamespace ns) throws Exception {
+    Metric metric = createMetricUnderReview(ns, "draft");
+    Task task = awaitOpenApprovalTask(metric);
+
+    long editedAt = System.currentTimeMillis();
+    Metric update = client().metrics().get(metric.getId().toString());
+    update.setDescription(null);
+    client().metrics().update(metric.getId().toString(), update);
+
+    ChangeEvent event = awaitUpdatedEvents(task.getId(), editedAt, 1).getFirst();
+    assertStatusChange(event, TaskEntityStatus.Open, TaskEntityStatus.Cancelled);
+    assertEntityStatus(metric, EntityStatus.DRAFT);
   }
 
   @Test
@@ -444,6 +516,60 @@ public class TaskChangeEventIT {
                 .withFieldPath("description")
                 .withCurrentDescription(table.getDescription())
                 .withNewDescription("approved description"));
+  }
+
+  // ---------------------------------------------------------------- entity approval workflow
+
+  /** The seeded MetricApprovalWorkflow puts a described Metric with reviewers in review. */
+  private static Metric createMetricUnderReview(TestNamespace ns, String name) {
+    return client()
+        .metrics()
+        .create(
+            new CreateMetric()
+                .withName(ns.prefix("approval-" + name))
+                .withDescription("A metric awaiting review")
+                .withReviewers(List.of(SharedEntities.get().USER1_REF)));
+  }
+
+  private static Task awaitOpenApprovalTask(Metric metric) {
+    AtomicReference<Task> task = new AtomicReference<>();
+    Awaitility.await("open approval task for " + metric.getFullyQualifiedName())
+        .atMost(EVENT_TIMEOUT)
+        .pollInterval(Duration.ofMillis(500))
+        .until(() -> openApprovalTask(metric, task));
+    return task.get();
+  }
+
+  private static boolean openApprovalTask(Metric metric, AtomicReference<Task> task) {
+    client()
+        .tasks()
+        .listWithFilters(
+            Map.of(
+                "status", TaskEntityStatus.Open.value(),
+                "category", TaskCategory.Approval.value(),
+                "aboutEntity", metric.getFullyQualifiedName()))
+        .getData()
+        .stream()
+        .findFirst()
+        .ifPresent(task::set);
+    return task.get() != null
+        && WorkflowHandler.getInstance().hasActiveRuntimeTask(task.get().getId());
+  }
+
+  private static void resolveAsReviewer(Task task, TaskResolutionType resolution) {
+    SdkClients.user1Client()
+        .tasks()
+        .resolve(task.getId().toString(), new ResolveTask().withResolutionType(resolution));
+  }
+
+  private static void assertEntityStatus(Metric metric, EntityStatus expected) {
+    Awaitility.await("%s is %s".formatted(metric.getFullyQualifiedName(), expected))
+        .atMost(EVENT_TIMEOUT)
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    expected, client().metrics().get(metric.getId().toString()).getEntityStatus()));
   }
 
   private static void awaitWorkflowBound(UUID taskId) {

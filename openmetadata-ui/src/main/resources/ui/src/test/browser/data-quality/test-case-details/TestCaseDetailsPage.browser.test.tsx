@@ -15,10 +15,13 @@
  * renders the app-mode page, which the Playwright specs it replaces open;
  * the version history is the classic page's (`/test-case/:fqn/versions/:v`).
  */
+import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { TestCase, TestCaseStatus } from '../../../../generated/tests/testCase';
+import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
 import { TestDataType } from '../../../../generated/tests/testDefinition';
+import { TaskCategory, TaskEntityType } from '../../../../rest/tasksAPI';
 import {
   makeBasicTestSuite,
   makeIncident,
@@ -37,6 +40,7 @@ import {
   servePersona,
 } from '../../fixtures/personas';
 import { makeTable } from '../../fixtures/table';
+import { EMPTY_LIST, worker } from '../../msw';
 import { networkIdle } from '../../network';
 import { currentUrl, renderAiApp, renderApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
@@ -106,6 +110,9 @@ const openDetails = async (
 };
 
 const runNow = () => byTestId('run-test-case-button');
+
+/** The task POST /tasks creates for a new incident; not the resolved one's id. */
+const NEW_INCIDENT_TASK_ID = '7a5c0000-0000-4000-8000-000000000002';
 
 /** Run now is disabled, and its reason is reachable by keyboard. */
 const expectRunNowDisabledWith = async (reason: string) => {
@@ -424,6 +431,94 @@ describe('Run now on the test case details page', suiteTimeout(180_000), () => {
     }
   });
 });
+
+describe(
+  'A resolved incident on the test case details page',
+  suiteTimeout(180_000),
+  () => {
+    test('offers only Resolved and New; New creates a new incident task and the status reads New', async () => {
+      const testCase = makeTestCase(6, {
+        status: TestCaseStatus.Failed,
+        testCaseResult: makeTestCaseResult(Date.now(), TestCaseStatus.Failed),
+      });
+      const resolved = makeIncident(
+        testCase,
+        TestCaseResolutionStatusTypes.Resolved
+      );
+      const newIncident = makeIncident(
+        testCase,
+        TestCaseResolutionStatusTypes.New,
+        { id: NEW_INCIDENT_TASK_ID, stateId: NEW_INCIDENT_TASK_ID }
+      );
+      const createdTasks: unknown[] = [];
+      servePersona(ADMIN);
+      const server = serveTestCasePage(testCase, {
+        testDefinition: ROW_COUNT_DEFINITION,
+        incident: resolved,
+      });
+      worker.use(
+        // The status modal lists users for the Assigned status's assignee.
+        http.get('/api/v1/users', () => HttpResponse.json(EMPTY_LIST)),
+        http.post('/api/v1/tasks', async ({ request }) => {
+          createdTasks.push(await request.json());
+
+          return HttpResponse.json(
+            { id: NEW_INCIDENT_TASK_ID, name: 'TASK-00002' },
+            { status: 201 }
+          );
+        }),
+        http.get(
+          '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:stateId',
+          ({ params }) =>
+            params.stateId === NEW_INCIDENT_TASK_ID
+              ? HttpResponse.json({ data: [newIncident], paging: { total: 1 } })
+              : undefined
+        )
+      );
+      await renderApp(
+        `/test-case/${testCase.fullyQualifiedName}/test-case-results`
+      );
+
+      const status = byTestId(`${testCase.name}-status`);
+
+      await expect
+        .element(status, { timeout: scaled(60_000) })
+        .toHaveTextContent('Resolved');
+
+      await userEvent.click(byTestId('edit-resolution-icon'));
+      await userEvent.click(
+        byTestId('test-case-resolution-status-type').getByRole('button')
+      );
+
+      await expect
+        .poll(() =>
+          page
+            .getByRole('option')
+            .elements()
+            .map((option) => option.textContent)
+        )
+        .toEqual(['Resolved', 'New']);
+
+      await userEvent.click(
+        page.getByRole('option', { name: 'New', exact: true })
+      );
+      await userEvent.click(page.getByRole('button', { name: 'Save' }));
+
+      await expect.element(status).toHaveTextContent('New');
+
+      expect(createdTasks).toEqual([
+        {
+          name: `Incident: ${testCase.name}`,
+          category: TaskCategory.Incident,
+          type: TaskEntityType.TestCaseResolution,
+          about: `<#E::testCase::${testCase.fullyQualifiedName}>`,
+        },
+      ]);
+      // The resolved incident's task is left as it was: no transition reopens it.
+      expect(server.transitions).toEqual([]);
+    });
+  }
+);
 
 describe('Test case version history', suiteTimeout(180_000), () => {
   test('rename, description and parameter edits each bump the version and show their diff', async () => {

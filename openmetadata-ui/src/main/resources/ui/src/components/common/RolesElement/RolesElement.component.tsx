@@ -17,7 +17,6 @@ import { isEmpty } from 'lodash';
 import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import './roles-element.styles.less';
 import { RolesElementProps } from './RolesElement.interface';
 
 const RolesElement = ({ userData }: RolesElementProps) => {
@@ -41,7 +40,7 @@ const RolesElement = ({ userData }: RolesElementProps) => {
         </div>
       ))}
       {!userData.isAdmin && isEmpty(userData.roles) && (
-        <span className="roles-no-description">
+        <span className="roles-no-description tw:text-quaternary">
           {t('message.no-roles-assigned')}
         </span>
       )}

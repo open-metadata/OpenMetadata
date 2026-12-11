@@ -29,6 +29,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import io.modelcontextprotocol.common.McpTransportContext;
+import io.modelcontextprotocol.spec.McpSchema;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -56,11 +58,17 @@ import org.apache.jena.rdf.model.RDFNode;
 import org.apache.jena.rdf.model.Resource;
 import org.apache.jena.rdf.model.Statement;
 import org.apache.jena.rdf.model.StmtIterator;
+import org.apache.jena.riot.Lang;
+import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.vocabulary.RDF;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.MockedStatic;
+import org.openmetadata.mcp.AuthEnrichedMcpContextExtractor;
+import org.openmetadata.mcp.McpServer;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.entity.data.MlModel;
@@ -78,6 +86,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
@@ -86,6 +95,8 @@ import org.openmetadata.service.rdf.translator.ReferenceScope;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.CatalogPrincipal;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ImpersonationAuthorizer;
+import org.openmetadata.service.security.JwtFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.ListAccess;
@@ -272,6 +283,189 @@ class SparqlQueryToolPolicyPushdownTest {
       }
     } finally {
       server.stop(0);
+    }
+  }
+
+  private static final String FIXTURE_ROOT = BASE_URI + "entity/table/" + ALLOWED_TABLE_ID;
+  private static final String ALLOWED_FIXTURE = BASE_URI + "entity/table/allowed-fixture";
+  private static final String DENIED_FIXTURE = BASE_URI + "entity/table/denied-fixture";
+  private static final String IMPERSONATING_BOT = "fixture-reader-bot";
+
+  @ParameterizedTest
+  @EnumSource(GraphRead.class)
+  void graphToolsApplyTheDispatchersImpersonationPolicy(GraphRead read) throws Exception {
+    User user =
+        new User().withId(UUID.randomUUID()).withName("rdf-impersonation-" + read.ordinal());
+    Model fixtures = graphReadFixtures();
+    try (var entities = mockStatic(Entity.class);
+        var repositories = mockStatic(RdfRepository.class);
+        var projection = mockStatic(RdfProjectionStateResolver.class);
+        var grants = mockStatic(ImpersonationAuthorizer.class)) {
+      prepareImpersonationPolicy(entities, user);
+      RdfRepository repository = graphReadRepository(fixtures);
+      repositories.when(RdfRepository::getInstanceOrNull).thenReturn(repository);
+      projection
+          .when(() -> RdfProjectionStateResolver.resolveConfiguredForScope(any()))
+          .thenReturn(RdfProjectionState.READY);
+
+      GraphToolServer server = new GraphToolServer(user.getName());
+      JsonNode direct = server.read(read, Map.of("Authorization", "fixture-token"));
+      JsonNode impersonated =
+          server.read(
+              read,
+              Map.of(
+                  "Authorization",
+                  "fixture-token",
+                  AuthEnrichedMcpContextExtractor.IMPERSONATE_USER_HEADER,
+                  user.getName()));
+      for (String field : read.resultFields) {
+        assertFalse(fieldText(direct.path(field)).contains(ALLOWED_FIXTURE));
+        String visible = fieldText(impersonated.path(field));
+        assertTrue(
+            visible.contains(ALLOWED_FIXTURE), () -> field + " did not return the visible fixture");
+        assertFalse(visible.contains(DENIED_FIXTURE));
+      }
+    } finally {
+      SubjectCache.invalidateUser(user.getName());
+      fixtures.close();
+    }
+  }
+
+  private static String fieldText(JsonNode field) {
+    return field.isTextual() ? field.textValue() : field.toString();
+  }
+
+  private static void prepareImpersonationPolicy(MockedStatic<Entity> entities, User user) {
+    var policy =
+        new Policy()
+            .withId(UUID.randomUUID())
+            .withName("GraphFixtures")
+            .withEnabled(true)
+            .withRules(
+                List.of(
+                    policyRule(
+                        Rule.Effect.ALLOW,
+                        "impersonatedBy('"
+                            + IMPERSONATING_BOT
+                            + "') && matchAnyTag('Fixture.Visible')")));
+    var role =
+        new Role()
+            .withId(UUID.randomUUID())
+            .withName("GraphFixtureRole")
+            .withPolicies(
+                List.of(new EntityReference().withId(policy.getId()).withType(Entity.POLICY)));
+    user.withRoles(List.of(new EntityReference().withId(role.getId()).withType(Entity.ROLE)));
+    @SuppressWarnings("unchecked")
+    EntityRepository<Policy> policyRepo = mock(EntityRepository.class);
+    when(policyRepo.getFields("teams")).thenReturn(Fields.EMPTY_FIELDS);
+    when(policyRepo.listAfter(isNull(), any(), any(), anyInt(), isNull()))
+        .thenReturn(new ResultList<>(List.of(), null, null, 0));
+    entities.when(() -> Entity.getEntityRepository(Entity.POLICY)).thenReturn(policyRepo);
+    entities
+        .when(
+            () -> Entity.getEntityByName(anyString(), anyString(), anyString(), any(Include.class)))
+        .thenReturn(user);
+    entities
+        .when(() -> Entity.getEntity(Entity.ROLE, role.getId(), "policies", Include.NON_DELETED))
+        .thenReturn(role);
+    entities
+        .when(() -> Entity.getEntity(Entity.POLICY, policy.getId(), "rules", Include.NON_DELETED))
+        .thenReturn(policy);
+    ListAccess.currentTeamDenies();
+    assertFalse(SubjectCache.getPolicies(user.getName()).isEmpty());
+  }
+
+  private static Model graphReadFixtures() {
+    Model graph = ModelFactory.createDefaultModel();
+    Resource tag =
+        graph
+            .createResource("urn:fixture:shared-tag")
+            .addLiteral(graph.createProperty(OM_NS, "tagFQN"), "Fixture.Shared");
+    Property policyTag = graph.createProperty(OM_NS, "policyTagFQN");
+    Property linked = graph.createProperty("urn:fixture:linked");
+    Resource root = graph.createResource(FIXTURE_ROOT).addLiteral(policyTag, "Fixture.Visible");
+    Resource allowed =
+        graph.createResource(ALLOWED_FIXTURE).addLiteral(policyTag, "Fixture.Visible");
+    Resource denied = graph.createResource(DENIED_FIXTURE).addLiteral(policyTag, "Fixture.Hidden");
+    for (Resource fixture : List.of(allowed, denied)) {
+      fixture
+          .addProperty(RDF.type, graph.createResource(OM_NS + "Table"))
+          .addProperty(graph.createProperty(OM_NS, "hasTag"), tag);
+      root.addProperty(linked, fixture);
+    }
+    return graph;
+  }
+
+  private static RdfRepository graphReadRepository(Model fixtures) {
+    RdfRepository repository = mock(RdfRepository.class);
+    when(repository.isEnabled()).thenReturn(true);
+    when(repository.getBaseUri()).thenReturn(BASE_URI);
+    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
+        .thenAnswer(read -> queryFixtures(fixtures, read.getArgument(0), read.getArgument(2)));
+    return repository;
+  }
+
+  private static String queryFixtures(Model fixtures, String sparql, AccessScope scope)
+      throws IOException {
+    String policy =
+        ListAccess.forFuseki(scope.subjectOrNull(), List.of(MetadataOperation.VIEW_BASIC)).query();
+    Model visible = filterGraphByPolicyAst(fixtures, policy);
+    Dataset dataset = DatasetFactory.create(visible);
+    dataset.addNamedModel(BASE_URI + "graph/knowledge", visible);
+    ByteArrayOutputStream body = new ByteArrayOutputStream();
+    try (QueryExecution query = QueryExecutionFactory.create(sparql, dataset)) {
+      if (query.getQuery().isSelectType()) {
+        ResultSetFormatter.outputAsJSON(body, query.execSelect());
+      } else {
+        Model result =
+            query.getQuery().isDescribeType() ? query.execDescribe() : query.execConstruct();
+        RDFDataMgr.write(body, result, Lang.NTRIPLES);
+      }
+    } finally {
+      dataset.close();
+      visible.close();
+    }
+    return body.toString(StandardCharsets.UTF_8);
+  }
+
+  private enum GraphRead {
+    NEIGHBORHOOD(
+        "entity_neighborhood",
+        Map.of("entityId", ALLOWED_TABLE_ID.toString(), "entityType", "table", "depth", 1),
+        List.of("triples", "edges")),
+    TAG("find_by_tag", Map.of("tagFqn", "Fixture.Shared"), List.of("results")),
+    DESCRIPTION("ontology_describe", Map.of("resource", FIXTURE_ROOT), List.of("body"));
+
+    private final String name;
+    private final Map<String, Object> arguments;
+    private final List<String> resultFields;
+
+    GraphRead(String name, Map<String, Object> arguments, List<String> resultFields) {
+      this.name = name;
+      this.arguments = arguments;
+      this.resultFields = resultFields;
+    }
+  }
+
+  private static final class GraphToolServer extends McpServer {
+    GraphToolServer(String user) {
+      super(new DefaultToolContext(), null);
+      authorizer = mock(Authorizer.class);
+      jwtFilter = mock(JwtFilter.class);
+      when(jwtFilter.getCatalogSecurityContext("fixture-token"))
+          .thenReturn(new CatalogSecurityContext(() -> user, "https", "jwt", Set.of()));
+      when(jwtFilter.getCatalogSecurityContext("fixture-token", null, user))
+          .thenReturn(
+              new CatalogSecurityContext(
+                  () -> user, "https", "jwt", Set.of(), false, IMPERSONATING_BOT));
+    }
+
+    JsonNode read(GraphRead read, Map<String, Object> headers) {
+      var tool = McpSchema.Tool.builder(read.name, Map.of("type", "object")).build();
+      var request = McpSchema.CallToolRequest.builder(read.name).arguments(read.arguments).build();
+      var result = getTool(tool).callHandler().apply(McpTransportContext.create(headers), request);
+      assertFalse(result.isError(), () -> result.content().toString());
+      return MAPPER.valueToTree(result.structuredContent());
     }
   }
 

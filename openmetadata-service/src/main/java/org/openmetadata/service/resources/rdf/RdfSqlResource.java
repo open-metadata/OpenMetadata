@@ -20,6 +20,7 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.rdf.sql2sparql.SqlToSparqlService;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 @Path("/v1/rdf/sql")
 @Tag(name = "RDF SQL", description = "Execute SQL queries over RDF data")
@@ -83,7 +84,6 @@ public class RdfSqlResource {
           @QueryParam("format")
           @DefaultValue("application/sparql-results+json")
           String format) {
-    // Like the SPARQL endpoints, this reads the whole graph with no per-entity filtering.
     authorizer.authorizeAdmin(securityContext);
 
     if (!rdfEnabled) {
@@ -94,7 +94,9 @@ public class RdfSqlResource {
 
     try {
       LOG.debug("Executing SQL query over RDF: {}", sqlQuery);
-      String results = sqlToSparqlService.executeQuery(sqlQuery, format);
+      String results =
+          sqlToSparqlService.executeQuery(
+              sqlQuery, format, AccessScope.forSecurityContext(securityContext));
 
       return Response.ok(results).type(format).build();
 
@@ -124,7 +126,6 @@ public class RdfSqlResource {
       @Context SecurityContext securityContext,
       @Parameter(description = "SQL query to translate", required = true) @NotEmpty
           String sqlQuery) {
-    // Like the SPARQL endpoints, this reads the whole graph with no per-entity filtering.
     authorizer.authorizeAdmin(securityContext);
 
     if (!rdfEnabled) {
