@@ -269,6 +269,28 @@ public class AIApplicationResourceIT {
             .isEmpty());
 
     client.promptTemplates().delete(prompt.getId());
+    final var patched = editDisplayName(app);
+    assertEquals("Edited", patched.getDisplayName());
+    assertEquals(prompt.getId(), patched.getPromptTemplates().getFirst().getId());
+    final var echoed =
+        client
+            .getHttpClient()
+            .execute(
+                HttpMethod.PUT,
+                "/v1/aiApplications",
+                request.withDescription("Retain the unavailable prompt"),
+                AIApplication.class);
+    assertEquals("Retain the unavailable prompt", echoed.getDescription());
+    assertEquals(prompt.getId(), echoed.getPromptTemplates().getFirst().getId());
+    final var newUse =
+        new CreateAIApplication()
+            .withName(ns.prefix("newConsumer"))
+            .withApplicationType(ApplicationType.Agent)
+            .withPromptTemplates(List.of(prompt.getEntityReference()));
+    assertEquals(
+        400,
+        assertThrows(OpenMetadataException.class, () -> client.aiApplications().create(newUse))
+            .getStatusCode());
     client.promptTemplates().restore(prompt.getId());
     assertEquals(
         consumers, ids(client.promptTemplates().get(promptId, "usedByAgents").getUsedByAgents()));
@@ -319,6 +341,35 @@ public class AIApplicationResourceIT {
     assertTrue(
         ids(client.mcpServers().get(serverId, "usedByApplications").getUsedByApplications())
             .isEmpty());
+  }
+
+  @Test
+  void putCanRetainAPermanentlyDeletedPrimaryModel(final TestNamespace ns) {
+    final var client = SdkClients.adminClient();
+    final var model = LLMModelTestFactory.createGPT(ns);
+    final var request =
+        new CreateAIApplication()
+            .withName(ns.prefix("retainedModel"))
+            .withApplicationType(ApplicationType.Agent)
+            .withPrimaryModel(model.getFullyQualifiedName());
+    final var app = ns.trackRoot(Entity.AI_APPLICATION, client.aiApplications().create(request));
+    client.llmModels().delete(model.getId().toString(), Map.of("hardDelete", "true"));
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/aiApplications",
+            request.withDisplayName("Updated"),
+            AIApplication.class);
+    final var saved = client.aiApplications().get(app.getId().toString());
+    assertEquals("Updated", saved.getDisplayName());
+    assertEquals(model.getId(), saved.getPrimaryModel().getId());
+    assertEquals(
+        404,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> client.aiApplications().create(request.withName(ns.prefix("newModelUse"))))
+            .getStatusCode());
   }
 
   @Test

@@ -15,6 +15,7 @@ package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
+import com.google.common.base.Suppliers;
 import jakarta.json.JsonPatch;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,6 +24,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +36,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.resources.ai.AIApplicationResource;
 import org.openmetadata.service.resources.ai.RegistryWriteContract;
@@ -42,6 +45,7 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 @Repository
@@ -84,11 +88,19 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
   protected void validatePatch(AIApplication original, AIApplication updated, JsonPatch patch) {
     super.validatePatch(original, updated, patch);
     RegistryWriteContract.APPLICATION.validatePatch(original, updated, patch);
+    // Retained declarations belong to the application addressed by the request.
+    updated.setFullyQualifiedName(original.getFullyQualifiedName());
   }
 
   @Override
   public void prepare(AIApplication aiApplication, boolean update) {
-    final var models = resolve(Entity.LLM_MODEL, modelReferences(aiApplication));
+    final Supplier<List<EntityReference>> retained =
+        Suppliers.memoize(() -> update ? storedUses(aiApplication) : List.of());
+    final var primary = aiApplication.getPrimaryModel();
+    if (primary != null && primary.getId() == null && primary.getFullyQualifiedName() != null) {
+      aiApplication.setPrimaryModel(resolvePrimaryModel(primary.getFullyQualifiedName(), retained));
+    }
+    final var models = resolve(Entity.LLM_MODEL, modelReferences(aiApplication), retained);
     if (aiApplication.getPrimaryModel() != null) {
       aiApplication.setPrimaryModel(models.get(aiApplication.getPrimaryModel().getId()));
     }
@@ -96,8 +108,9 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
       configuration.setModel(models.get(configuration.getModel().getId()));
     }
     aiApplication.setPromptTemplates(
-        resolveList(Entity.PROMPT_TEMPLATE, aiApplication.getPromptTemplates()));
-    aiApplication.setMcpServers(resolveList(Entity.MCP_SERVER, aiApplication.getMcpServers()));
+        resolveList(Entity.PROMPT_TEMPLATE, aiApplication.getPromptTemplates(), retained));
+    aiApplication.setMcpServers(
+        resolveList(Entity.MCP_SERVER, aiApplication.getMcpServers(), retained));
     AIAssetStatusSync.sync(aiApplication);
   }
 
@@ -138,8 +151,39 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
             .map(configuration -> configuration == null ? null : configuration.getModel()));
   }
 
+  private static EntityReference resolvePrimaryModel(
+      final String fqn, final Supplier<List<EntityReference>> retained) {
+    EntityReference model;
+    try {
+      model = Entity.getEntityReferenceByName(Entity.LLM_MODEL, fqn, Include.ALL);
+    } catch (EntityNotFoundException missing) {
+      // The create/PUT shape identifies the model by name, even when echoing a deleted model.
+      model =
+          retained.get().stream()
+              .filter(
+                  ref ->
+                      Entity.LLM_MODEL.equals(ref.getType())
+                          && fqn.equals(ref.getFullyQualifiedName()))
+              .findFirst()
+              .orElseThrow(() -> missing);
+    }
+    return model;
+  }
+
+  private List<EntityReference> storedUses(final AIApplication app) {
+    final String fqn =
+        app.getFullyQualifiedName() == null
+            ? FullyQualifiedName.quoteName(app.getName())
+            : app.getFullyQualifiedName();
+    return dao.findEntityByNames(List.of(fqn), Include.ALL).stream()
+        .flatMap(AIApplicationRepository::declaredUses)
+        .toList();
+  }
+
   private static Map<UUID, EntityReference> resolve(
-      final String type, final Stream<EntityReference> references) {
+      final String type,
+      final Stream<EntityReference> references,
+      final Supplier<List<EntityReference>> retained) {
     final var ids =
         references
             .map(
@@ -151,16 +195,27 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
                 })
             .distinct()
             .toList();
-    final var resolved = Entity.getEntityReferencesByIds(type, ids, Include.NON_DELETED);
+    final var resolved =
+        Entity.getEntityReferencesByIds(type, ids, Include.NON_DELETED).stream()
+            .collect(Collectors.toMap(EntityReference::getId, Function.identity()));
     if (ids.size() != resolved.size()) {
-      throw new BadRequestException("Unknown or deleted " + type + " reference");
+      // A deleted target can remain on its declaring app until it is restored or unlinked.
+      // Keep its stored reference so an echo cannot change its metadata.
+      retained.get().stream()
+          .filter(ref -> type.equals(ref.getType()))
+          .forEach(ref -> resolved.putIfAbsent(ref.getId(), ref));
+      if (!resolved.keySet().containsAll(ids)) {
+        throw new BadRequestException("Unknown or deleted " + type + " reference");
+      }
     }
-    return resolved.stream().collect(Collectors.toMap(EntityReference::getId, Function.identity()));
+    return resolved;
   }
 
   private static List<EntityReference> resolveList(
-      final String type, final List<EntityReference> references) {
-    final var resolved = resolve(type, listOrEmpty(references).stream());
+      final String type,
+      final List<EntityReference> references,
+      final Supplier<List<EntityReference>> retained) {
+    final var resolved = resolve(type, listOrEmpty(references).stream(), retained);
     return references == null
         ? null
         : references.stream().map(ref -> resolved.get(ref.getId())).toList();
