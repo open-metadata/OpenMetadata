@@ -33,6 +33,8 @@ const AiModeIntroVideoModal = ({ onClose }: AiModeIntroVideoModalProps) => {
     title,
     description: t('message.ai-mode-intro-video-description'),
     badges: [
+      // Not `label.all-users`: Collate defines that key as sentence-case
+      // "All users" for its billing pages, and its locales override OSS ones.
       { label: t('label.all-user-plural'), color: 'blue-light' },
       { label: t('label.whats-new'), color: 'blue' },
     ],
