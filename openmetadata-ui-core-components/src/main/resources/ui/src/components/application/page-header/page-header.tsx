@@ -188,11 +188,13 @@ export const PageHeader = ({
       variant="default">
       <Box direction="col" gap={2}>
         {renderBreadcrumb(breadcrumb)}
-        <Box align="center" direction="row" gap={4}>
+        {/* Wraps so the actions drop below the title on narrow screens
+            instead of squeezing it; the title block keeps a readable width. */}
+        <Box align="center" direction="row" gap={4} wrap="wrap">
           {leadingNode}
           <Box
             className={cx(
-              'tw:min-w-0 tw:flex-1',
+              'tw:min-w-0 tw:flex-1 tw:basis-60',
               hasStats ? 'tw:gap-2' : 'tw:gap-0.5'
             )}
             direction="col">

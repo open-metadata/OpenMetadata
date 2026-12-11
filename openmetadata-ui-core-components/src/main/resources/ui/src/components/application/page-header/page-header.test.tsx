@@ -217,6 +217,24 @@ describe('PageHeader', () => {
     ).toHaveClass('tw:shrink-0');
   });
 
+  it('wraps the actions below a readable-width title on narrow screens', () => {
+    const actionLabel = 'Action';
+    render(
+      <PageHeader actions={<button>{actionLabel}</button>} title="Narrow" />
+    );
+
+    const heading = screen.getByRole('heading', { level: 3, name: 'Narrow' });
+    const titleContent = heading.parentElement?.parentElement?.parentElement;
+    const actions = screen.getByRole('button', {
+      name: actionLabel,
+    }).parentElement;
+
+    expect(titleContent).toHaveClass('tw:basis-60');
+    expect(titleContent?.parentElement).toHaveClass('tw:flex-wrap');
+    // The actions stay on one line; only the whole group moves below the title.
+    expect(actions).not.toHaveClass('tw:flex-wrap');
+  });
+
   it('renders a zero-valued badge', () => {
     render(<PageHeader badge={0} title="Badge count" />);
 
