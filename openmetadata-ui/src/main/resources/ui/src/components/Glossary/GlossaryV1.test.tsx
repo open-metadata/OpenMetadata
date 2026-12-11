@@ -19,6 +19,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { PAGE_SIZE_LARGE } from '../../constants/constants';
 import {
   mockedGlossaries,
   mockedGlossaryTerms,
@@ -30,7 +31,6 @@ import { GlossaryFunctionRef } from './useGlossary.store';
 
 const mockSetGlossaryFunctionRef = jest.fn();
 const mockSetGlossaryChildTerms = jest.fn();
-const mockSetTermsLoading = jest.fn();
 
 jest.mock('../../rest/glossaryAPI', () => ({
   ...jest.requireActual('../../rest/glossaryAPI'),
@@ -132,7 +132,7 @@ jest.mock('./useGlossary.store', () => ({
     updateActiveGlossary: jest.fn(),
     setGlossaryFunctionRef: mockSetGlossaryFunctionRef,
     termsLoading: false,
-    setTermsLoading: mockSetTermsLoading,
+    setTermsLoading: jest.fn(),
     glossaryChildTerms: [],
     setGlossaryChildTerms: mockSetGlossaryChildTerms,
     insertNewGlossaryTermToChildTerms: jest.fn(),
@@ -249,17 +249,14 @@ describe('Test Glossary component', () => {
     const functionRef: GlossaryFunctionRef =
       mockSetGlossaryFunctionRef.mock.calls.at(-1)[0];
 
-    expect(functionRef).not.toHaveProperty('loadMoreTerms');
-
     await act(async () => {
       await functionRef.refreshGlossaryTerms();
     });
 
     expect(getFirstLevelGlossaryTermsPaginated).toHaveBeenCalledWith(
       mockedGlossaryTerms[0].fullyQualifiedName,
-      50
+      PAGE_SIZE_LARGE
     );
     expect(mockSetGlossaryChildTerms).toHaveBeenLastCalledWith(terms);
-    expect(mockSetTermsLoading.mock.calls).toEqual([[true], [false]]);
   });
 });

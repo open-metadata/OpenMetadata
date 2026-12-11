@@ -171,8 +171,7 @@ const GlossaryV1 = ({
     setIsDelete(false);
   };
 
-  // Refreshes the terms table after a change made outside it (owners edit, import, move to root).
-  // The table loads its own rows on mount, so nothing here runs on page load.
+  // Refreshes the terms table after an owners edit, an import or a term move.
   const loadGlossaryTerms = useCallback(async () => {
     setTermsLoading(true);
     try {
@@ -352,8 +351,7 @@ const GlossaryV1 = ({
     }
   };
 
-  // The terms table (GlossaryTermTab) loads its own rows, so the page renders once the permission
-  // is known; nothing else here waits on a terms request.
+  // GlossaryTermTab loads its own rows, so the page waits only for the permission.
   const initializeGlossary = async () => {
     try {
       await initPermissions();
