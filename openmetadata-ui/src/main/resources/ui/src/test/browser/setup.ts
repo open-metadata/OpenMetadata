@@ -18,6 +18,7 @@ import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../hooks/useAppMode';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
+import { useLineageStore } from '../../hooks/useLineageStore';
 import { useSearchStore } from '../../hooks/useSearchStore';
 import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
 import { queryClient } from '../../queryClient';
@@ -36,13 +37,15 @@ if (__BROWSER_IMPACT__) {
 
 const runnerUrl = globalThis.location.href;
 const unhandledApiCalls: string[] = [];
-// App-wide stores pages write (signed-in user, domain, search, app mode).
+// App-wide stores pages write (signed-in user, domain, lineage config, search,
+// app mode).
 // Files run in one page (`isolate: false`), so reset them between tests;
 // otherwise a test inherits e.g. the previous test's currentUser.
 const resetStores = () => {
   useApplicationStore.setState(useApplicationStore.getInitialState(), true);
   usePersistentStorage.setState(usePersistentStorage.getInitialState(), true);
   useDomainStore.setState(useDomainStore.getInitialState(), true);
+  useLineageStore.setState(useLineageStore.getInitialState(), true);
   useSearchStore.setState(useSearchStore.getInitialState(), true);
   useAppModeStore.setState(useAppModeStore.getInitialState(), true);
 };
