@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-10 (initial); v2 2026-12-11 (indexes whose owners are not nested;
-  report charts; defaults 6 and 7 decided)
+  report charts; defaults 6 and 7 decided); v3 2026-12-11 (incomplete owners lookups fail;
+  indexes added by an operator; report chart filters)
 - **Deciders:** Search and access control maintainers
 - **Guard:** `DataInsightSnapshotFieldsTest`, `DataInsightSnapshotPolicyTest`,
   `DataInsightCopyIndexesTest`, `SearchPolicyPushdownSnapshotTest`, `ReadPolicyFactorySnapshotTest`,
@@ -52,13 +53,19 @@ indexes.
   server asks the engine which indexes of the expression map `owners` as something other than
   `nested` (`SearchClient.nonNestedOwnerIndexes`, field capabilities, cached for 30 seconds,
   `SearchRepository.getNonNestedOwnerIndexes`), leaves them out of the read with a `must_not` on
-  `_index`, and marks the policy inexact. A read that needs exact rows (charts, aggregate, count by
-  type) gets 403; a search or export lists rows from the other indexes only, and on OpenSearch
-  also reports the left-out indexes' shards as failed. A read that reaches only such indexes sends
+  `_index`, and marks the policy inexact. A lookup whose answer lists failed indexes, or lists
+  indexes but no type for `owners`, fails the read instead of keeping indexes of unknown type. The
+  snapshot template maps `owners` as nested, so another type appears only through an operator action
+  on the cluster (a restore, or an index created with its own mapping); such an index is left out
+  from the next lookup, at most 30 seconds after it appears. A read that needs exact rows (charts,
+  aggregate, count by type) gets 403; a search lists rows from the other indexes only, and on
+  OpenSearch also reports the left-out indexes' shards as failed, since they reject the owner
+  condition. An export lists the same rows on Elasticsearch; on OpenSearch it is refused, because an
+  export does not return an answer with failed shards. A read that reaches only such indexes sends
   no owner condition and reads no rows. A policy without owner conditions, an admin and a system
-  read are unchanged. Rejected: `ignore_unmapped: false`
-  on the nested owner query, since the data-quality indexes the wildcard reaches through live
-  aliases have no `owners` field at all, so every owner-conditioned read would fail on them.
+  read are unchanged. Rejected: `ignore_unmapped: false` on the nested owner query, since the
+  data-quality indexes the wildcard reaches through live aliases have no `owners` field at all, so
+  every owner-conditioned read would fail on them.
 - The rendering is chosen from the index expression a read names (`DataInsightCopyIndexes`), not
   from the kind of read. A filtered read is accepted only when every part of its expression is a
   name the server manages: an entity index or alias (`SearchRepository.getKnownIndexNames`), or a
@@ -73,7 +80,8 @@ indexes.
   Insights page (`GET /v1/analytics/dataInsights/charts/aggregate`) read the report indexes, which
   the caller's policy cannot filter: the chart types that list entities or users
   (`MostViewedEntities`, `MostActiveUsers`, `UnusedAssets`) get 403 for a caller whose search is
-  filtered, the others (page views and active-user counts) stay catalog-wide, and
+  filtered, the others (page views and active-user counts) stay catalog-wide and keep the
+  request's `queryFilter`, so a count can be narrowed to one asset or user by name, and
   `dataReportIndex` must be a `DataReportIndex` value or the request gets 400
   (`DataInsightReportAccess`).
 - `GET /v1/search/get/{index}/doc/{id}` stays limited to admins and bots; a bot that is not an
@@ -123,8 +131,8 @@ Each is one place in the code, so it can be changed on its own:
   tested entity's attributes on `testCase` rows would count them under default 6. Either changes
   `DataInsightSnapshotFields` and this record.
 - While a snapshot index written before 1.13 exists, an owner-conditioned caller gets 403 on
-  snapshot charts and searches that omit its rows; the next reindex of the copy, or deleting the
-  old backing indexes, ends it.
+  snapshot charts, searches that omit its rows and, on OpenSearch, an error on exports that reach
+  it; the next reindex of the copy, or deleting the old backing indexes, ends it.
 - A filtered caller sees KPI values without group labels, and cannot see the report charts that
   list entities or users.
 - A filtered caller that names an index the server does not manage gets 403 rather than the
