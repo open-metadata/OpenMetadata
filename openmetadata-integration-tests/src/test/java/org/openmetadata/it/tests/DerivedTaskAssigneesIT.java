@@ -65,6 +65,7 @@ import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
@@ -1050,11 +1051,21 @@ public class DerivedTaskAssigneesIT {
     String fqn = term.getFullyQualifiedName();
     WorkflowDefinition review = deployReview(ns, Entity.GLOSSARY_TERM, fqn, REVIEWERS_RULE, 1);
     String description = "held edit of " + term.getName();
-    patch(
-        SdkClients.adminClient(),
-        Entity.GLOSSARY_TERM,
-        term.getId(),
-        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"%s\"}]".formatted(description));
+    // The seeded approval may still be writing the new term's status; its 409 asks to retry.
+    Awaitility.await("the description edit of %s is submitted".formatted(term.getName()))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptionsInstanceOf(ConflictException.class)
+        .until(
+            () -> {
+              patch(
+                  SdkClients.adminClient(),
+                  Entity.GLOSSARY_TERM,
+                  term.getId(),
+                  "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"%s\"}]"
+                      .formatted(description));
+              return true;
+            });
     return new HeldEdit(review, awaitReviewTask(fqn, review.getId(), expected), fqn, description);
   }
 
