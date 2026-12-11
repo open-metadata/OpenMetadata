@@ -11,7 +11,7 @@
 
 # Build stage
 FROM alpine:3 AS build
-ARG RI_VERSION="2.0.11"
+ARG RI_VERSION="2.0.12"
 ENV RELEASE_URL="https://github.com/open-metadata/OpenMetadata/releases/download/${RI_VERSION}-release/openmetadata-${RI_VERSION}.tar.gz"
 
 RUN mkdir -p /opt/openmetadata && \
@@ -47,7 +47,7 @@ RUN jlink \
 # Final stage
 # Pinned to a minor release rather than alpine:3, so the base image only moves deliberately.
 FROM alpine:3.23
-ARG RI_VERSION="2.0.11"
+ARG RI_VERSION="2.0.12"
 ARG BUILD_DATE
 ARG COMMIT_ID
 LABEL maintainer="OpenMetadata"
