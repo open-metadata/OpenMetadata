@@ -16,7 +16,7 @@ Validator for column values to be unique test case
 import logging
 from typing import cast
 
-from sqlalchemy import Column, case, func, inspect, select
+from sqlalchemy import Column, case, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from metadata.data_quality.validations.base_test_handler import (
@@ -210,10 +210,7 @@ class ColumnValuesToBeUniqueValidator(
 
     def filter(self):
         self.runner = cast(QueryRunner, self.runner)  # noqa: TC006
-        col = self.get_column_from_list(
-            self.test_case.entityLink.root,
-            inspect(self.runner.dataset).c,
-        )
+        col = self.get_column()
         filters = [
             (
                 col,

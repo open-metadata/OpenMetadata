@@ -93,8 +93,14 @@ class SQAValidatorMixin:
         Returns:
             Column: Column object
         """
-        table: Table = cast(Table, inspect(cast(QueryRunner, self.runner).dataset))  # noqa: TC006
+        runner = cast("QueryRunner", self.runner)
+        table: Table = cast(Table, inspect(runner.dataset))  # noqa: TC006
         if column_name is None:
+            if runner.test_column_name is not None:
+                for column in table.c:
+                    if column.name == runner.test_column_name:
+                        return column
+                raise ValueError(f"Cannot find column {runner.test_column_name}")
             return SQAValidatorMixin.get_column_from_list(
                 self.test_case.entityLink.root,
                 table.c,

@@ -18,18 +18,28 @@ import pytest
 from databricks.sqlalchemy.base import DatabricksDialect
 from pyathena.sqlalchemy.base import AthenaDialect
 from sqlalchemy import Column as SAColumn
-from sqlalchemy import MetaData, String, select
+from sqlalchemy import Integer, MetaData, String, create_engine, select
 from sqlalchemy import Table as SATable
+from sqlalchemy.orm import Session
 from sqlalchemy_bigquery import BigQueryDialect
 
+from metadata.data_quality.builders.validator_builder import SourceType, ValidatorBuilder
 from metadata.data_quality.interface.sqlalchemy.athena.test_suite_interface import AthenaTestSuiteInterface
 from metadata.data_quality.interface.sqlalchemy.bigquery.test_suite_interface import BigQueryTestSuiteInterface
 from metadata.data_quality.interface.sqlalchemy.databricks.test_suite_interface import DatabricksTestSuiteInterface
 from metadata.data_quality.interface.sqlalchemy.unity_catalog.test_suite_interface import UnityCatalogTestSuiteInterface
+from metadata.data_quality.processor.test_case_runner import TestCaseRunner
+from metadata.data_quality.runner.core import DataTestsRunner
 from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import SQARowSamplerMixin
 from metadata.data_quality.validations.mixins.pandas_validator_mixin import PandasValidatorMixin
 from metadata.data_quality.validations.mixins.sqa_validator_mixin import SQAValidatorMixin
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
+from metadata.generated.schema.tests.basic import TestCaseStatus
+from metadata.generated.schema.tests.testCase import TestCase, TestCaseParameterValue
+from metadata.generated.schema.tests.testDefinition import EntityType, TestDefinition, TestPlatform
+from metadata.generated.schema.type.basic import FullyQualifiedEntityName
+from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.profiler.orm.converter.base import find_om_column, flatten_om_columns
 from metadata.profiler.processor.runner import PandasRunner
 
@@ -79,7 +89,8 @@ def test_nested_statement_compilation(catalog, interface, dialect, reference, sa
     source = select(physical).limit(10).cte("sample") if sampled else physical
     instance = interface.__new__(interface)
     instance.table_entity = catalog
-    dataset = instance._with_nested_columns(source)
+    leaf_definition = flatten_om_columns(catalog.columns[0].children, "address")[0]
+    dataset, _ = instance._with_nested_column(source, leaf_definition)
     leaf = SQAValidatorMixin.get_column_from_list("address.details.select", dataset.c)
     sql = str(select(leaf).compile(dialect=dialect()))
     assert reference in sql
@@ -100,7 +111,8 @@ def test_quoted_path_resolves_projected_leaf(catalog):
     instance = DatabricksTestSuiteInterface.__new__(DatabricksTestSuiteInterface)
     instance.table_entity = catalog
     physical = SATable("users", MetaData(), SAColumn("address", String))
-    dataset = instance._with_nested_columns(physical)
+    leaf_definition = flatten_om_columns(catalog.columns[0].children, "address")[0]
+    dataset, _ = instance._with_nested_column(physical, leaf_definition)
     leaf = SQAValidatorMixin.get_column_from_list('"address"."details"."select"', dataset.c)
     assert leaf.info["om_nested_path"] == "address.details.select"
 
@@ -115,7 +127,8 @@ def test_failed_row_sample_excludes_projected_leaf(catalog):
     instance = BigQueryTestSuiteInterface.__new__(BigQueryTestSuiteInterface)
     instance.table_entity = catalog
     physical = SATable("users", MetaData(), SAColumn("address", String), SAColumn("id", String))
-    dataset = instance._with_nested_columns(physical)
+    leaf_definition = flatten_om_columns(catalog.columns[0].children, "address")[0]
+    dataset, _ = instance._with_nested_column(physical, leaf_definition)
     runner = MagicMock()
     runner.dataset = dataset
     query = runner._select_from_sample.return_value
@@ -131,3 +144,127 @@ def test_failed_row_sample_excludes_projected_leaf(catalog):
     assert columns == ["address", "id"]
     assert rows == [["value", "1"]]
     assert [col.name for col in runner._select_from_sample.call_args.args] == columns
+
+
+@pytest.mark.parametrize(
+    "path,expected,expected_type",
+    [
+        ("address.city", "city", DataType.STRING),
+        ("ADDRESS.city", "city", DataType.STRING),
+        ("address.City", "City", DataType.INT),
+        ('"address.city"', None, DataType.INT),
+    ],
+)
+def test_compatible_column_is_the_one_used_by_sql_validator(path, expected, expected_type):
+    catalog = Table(
+        id=uuid.uuid4(),
+        name="users",
+        serviceType=DatabaseServiceType.Databricks,
+        columns=[
+            Column(name="address.city", dataType=DataType.INT),
+            Column(
+                name="address",
+                dataType=DataType.STRUCT,
+                children=[
+                    Column(name="stale", dataType=DataType.INT),
+                    Column(name="City", dataType=DataType.INT),
+                    Column(name="city", dataType=DataType.STRING),
+                ],
+            ),
+        ],
+    )
+    physical = SATable("users", MetaData(), SAColumn("address", String), SAColumn("address.city", Integer))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="columnValuesToBeNotNull",
+        fullyQualifiedName="columnValuesToBeNotNull",
+        validatorClass="ColumnValuesToBeNotNullValidator",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+        supportedDataTypes=[expected_type],
+    )
+    metadata = MagicMock()
+    metadata.get_by_id.return_value = metadata.get_by_name.return_value = definition
+    test_case = MagicMock()
+    test_case.entityLink.root = f"<#E::table::svc.db.schema.users::columns::{path}>"
+    test_case.testDefinition = EntityReference(
+        id=definition.id.root, type="testDefinition", fullyQualifiedName=definition.fullyQualifiedName.root
+    )
+    processor = TestCaseRunner.__new__(TestCaseRunner)
+    processor.metadata = metadata
+    processor.status = MagicMock()
+    assert processor.filter_incompatible_test_cases(catalog, [test_case]) == [test_case]
+
+    interface = _interface(catalog, physical, metadata, MagicMock())
+    validator = interface._get_validator_builder(test_case, "COLUMN").validator
+    column = validator.get_column()
+    sql = str(select(column).compile(dialect=DatabricksDialect()))
+    assert "stale" not in sql
+    if expected is None:
+        assert column is physical.c["address.city"]
+        assert validator.runner.dataset is physical
+    else:
+        assert column.info["om_nested_path"] == f"address.{expected}"
+        assert f"`address`.`{expected}`" in sql
+    assert interface.runner.dataset is physical
+
+
+def _interface(catalog, physical, metadata, session):
+    interface = DatabricksTestSuiteInterface.__new__(DatabricksTestSuiteInterface)
+    interface.ometa_client = metadata
+    interface.table_entity = catalog
+    interface.source_type = SourceType.SQL
+    interface.validator_builder_class = ValidatorBuilder
+    interface.sampler = MagicMock(
+        execution_source=None,
+        _resolve_sample_config=None,
+        partition_details=None,
+        sample_query=None,
+        applies_sampling=False,
+    )
+    interface.sampler.get_dataset.return_value = interface.sampler.raw_dataset = physical
+    interface.session = session
+    interface.table_partition_config = interface.table_sample_query = None
+    interface._runner = interface._create_runner()
+    return interface
+
+
+def test_table_test_runs_with_a_stale_nested_leaf(catalog):
+    catalog = catalog.model_copy(update={"fullyQualifiedName": FullyQualifiedEntityName("svc.db.schema.users")})
+    catalog.serviceType = DatabaseServiceType.Databricks
+    physical = SATable("users", MetaData(), SAColumn("address", String))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="tableRowCountToEqual",
+        fullyQualifiedName="tableRowCountToEqual",
+        validatorClass="TableRowCountToEqualValidator",
+        entityType=EntityType.TABLE,
+        testPlatforms=[TestPlatform.OpenMetadata],
+    )
+    test_case = TestCase(
+        name="rowCount",
+        fullyQualifiedName="svc.db.schema.users.rowCount",
+        entityLink="<#E::table::svc.db.schema.users>",
+        testDefinition=EntityReference(
+            id=definition.id.root, type="testDefinition", fullyQualifiedName=definition.fullyQualifiedName.root
+        ),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+        parameterValues=[TestCaseParameterValue(name="value", value="1")],
+    )
+    metadata = MagicMock()
+    metadata.get_by_id.return_value = metadata.get_by_name.return_value = definition
+    processor = TestCaseRunner.__new__(TestCaseRunner)
+    processor.metadata = metadata
+    processor.status = MagicMock()
+    assert processor.filter_incompatible_test_cases(catalog, [test_case]) == [test_case]
+
+    engine = create_engine("sqlite://")
+    physical.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.execute(physical.insert().values(address="no structured fields in this source"))
+        interface = _interface(catalog, physical, metadata, session)
+        interface.service_connection_config = None
+        interface.sample_data_config = None
+        result = processor._run_test_case(test_case, DataTestsRunner(interface))
+
+    assert result.testCaseResult.testCaseStatus == TestCaseStatus.Success

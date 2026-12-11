@@ -125,6 +125,7 @@ class QueryRunner:
     ):
         self._session = session
         self._dataset = dataset
+        self.test_column_name: str | None = None
         self.partition_details = partition_details
         self.profile_sample_query = profile_sample_query
         self.raw_dataset = raw_dataset

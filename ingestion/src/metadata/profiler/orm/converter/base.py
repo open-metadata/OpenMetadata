@@ -16,7 +16,7 @@ to an SQLAlchemy ORM class.
 
 import re
 from collections import Counter
-from typing import cast
+from typing import NamedTuple, cast
 
 import sqlalchemy
 from sqlalchemy import MetaData
@@ -123,28 +123,42 @@ def _find_column(columns: list[Column], name: str) -> Column | None:
     return fallback
 
 
-def resolve_column_path(table: Table, column_path: str) -> tuple[Column | None, int]:
-    """Resolve the column path of a test case entityLink against the table's columns.
+class ResolvedColumnPath(NamedTuple):
+    column: Column
+    depth: int
+    nested_projection: str | None = None
 
-    Returns the column and how many child hops the resolution used (0 for a top-level column).
-    Mirrors the server's ColumnUtil.resolveColumnByPath: a quoted-aware segment walk over the
-    nested children, exact-case matches winning, with a whole-name fallback for legacy links
-    that carry a dotted column name unquoted.
-    """
+
+def resolve_om_column(table: Table, column_path: str) -> ResolvedColumnPath | None:
+    """Resolve the catalog column and determine whether its path can be projected."""
     if not column_path:
-        return None, 0
+        return None
     segments = [unquote_name(segment) for segment in split_raw_name(column_path)]
     columns = table.columns or []
     walked = _find_column(columns, segments[0])
+    path = []
+    struct_ancestors = True
     for segment in segments[1:]:
-        next_column = _find_column(walked.children or [], segment) if walked else None
-        if next_column is None:
-            walked = None
+        if walked is None:
             break
-        walked = next_column
+        struct_ancestors &= walked.dataType == DataType.STRUCT
+        path.append(model_str(walked.name))
+        walked = _find_column(walked.children or [], segment)
     if walked is not None:
-        return walked, len(segments) - 1
-    return _find_column(columns, unquote_name(column_path)), 0
+        projection = None
+        if path and struct_ancestors and walked.dataType != DataType.STRUCT:
+            projection = ".".join(quote_name(name) for name in [*path, model_str(walked.name)])
+        return ResolvedColumnPath(walked, len(path), projection)
+
+    # Legacy links can carry whole dotted column names without quoting.
+    fallback = _find_column(columns, unquote_name(column_path))
+    return ResolvedColumnPath(fallback, 0) if fallback is not None else None
+
+
+def resolve_column_path(table: Table, column_path: str) -> tuple[Column | None, int]:
+    """Return the catalog column and the number of child hops in its path."""
+    resolved = resolve_om_column(table, column_path)
+    return (resolved.column, resolved.depth) if resolved is not None else (None, 0)
 
 
 def find_om_column(table: Table, dotted_path: str) -> Column | None:

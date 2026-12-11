@@ -29,7 +29,7 @@ from metadata.data_quality.api.models import (
 from metadata.data_quality.runner.base_test_suite_source import BaseTestSuiteRunner
 from metadata.data_quality.runner.core import DataTestsRunner
 from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseRequest
-from metadata.generated.schema.entity.data.table import DataType, Table
+from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
@@ -51,10 +51,9 @@ from metadata.ingestion.api.step import Step  # noqa: TC001
 from metadata.ingestion.api.steps import Processor
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
-from metadata.profiler.orm.converter.base import flatten_om_columns, resolve_column_path
+from metadata.profiler.orm.converter.base import resolve_om_column
 from metadata.utils import entity_link
 from metadata.utils.entity_reference import require_entity_reference_id
-from metadata.utils.fqn import quote_name
 from metadata.utils.logger import test_suite_logger
 
 logger = test_suite_logger()
@@ -355,9 +354,9 @@ class TestCaseRunner(Processor):
                 result.append(tc)
                 continue
             column_path = entity_link.get_decoded_column(tc.entityLink.root)
-            column, nested_depth = resolve_column_path(table, column_path)
+            resolved = resolve_om_column(table, column_path)
 
-            if column is None:
+            if resolved is None:
                 table_fqn = model_str(table.fullyQualifiedName) if table.fullyQualifiedName else "unknown"
                 self.status.failed(
                     StackTraceError(
@@ -375,20 +374,7 @@ class TestCaseRunner(Processor):
                 DatabaseServiceType.UnityCatalog,
                 DatabaseServiceType.Athena,
             }
-            projected_leaves = (
-                [
-                    leaf
-                    for root in table.columns or []
-                    if root.dataType == DataType.STRUCT
-                    for leaf in flatten_om_columns(root.children, quote_name(model_str(root.name)))
-                ]
-                if nested_depth > 0 and nested_supported
-                else []
-            )
-            projectable = any(
-                resolve_column_path(table, model_str(leaf.name))[0] is column for leaf in projected_leaves
-            )
-            if nested_depth > 0 and (not nested_supported or not projectable):
+            if resolved.depth and (not nested_supported or resolved.nested_projection is None):
                 self.status.failed(
                     StackTraceError(
                         name="Incompatible Column for Test Case",
@@ -399,6 +385,7 @@ class TestCaseRunner(Processor):
                 continue
 
             # An empty supportedDataTypes declares no restriction: every column type is compatible.
+            column = resolved.column
             supported_data_types = test_definition.supportedDataTypes
             is_compatible = not supported_data_types or column.dataType in supported_data_types
 
