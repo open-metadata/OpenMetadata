@@ -222,3 +222,18 @@ def test_filter_checks_nested_leaf_not_struct_type(service):
     kept, _, status = _filter(_make_test_definition([DataType.INT]), table=table, column="address.city")
     assert kept == []
     assert "VARCHAR" in status.failed.call_args[0][0].error
+
+
+@pytest.mark.parametrize("column", ["items.price", "address.details"])
+def test_filter_rejects_nested_paths_without_projection(column):
+    table = _make_nested_table()
+    table.serviceType = DatabaseServiceType.BigQuery
+    table.columns.append(
+        Column(name="items", dataType=DataType.ARRAY, children=[Column(name="price", dataType=DataType.INT)])
+    )
+    table.columns[0].children.append(
+        Column(name="details", dataType=DataType.STRUCT, children=[Column(name="city", dataType=DataType.VARCHAR)])
+    )
+    kept, _, status = _filter(_make_test_definition(None), table=table, column=column)
+    assert kept == []
+    assert "nested column" in status.failed.call_args[0][0].error

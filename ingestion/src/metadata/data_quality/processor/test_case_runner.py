@@ -29,7 +29,7 @@ from metadata.data_quality.api.models import (
 from metadata.data_quality.runner.base_test_suite_source import BaseTestSuiteRunner
 from metadata.data_quality.runner.core import DataTestsRunner
 from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseRequest
-from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.data.table import DataType, Table
 from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
@@ -51,9 +51,10 @@ from metadata.ingestion.api.step import Step  # noqa: TC001
 from metadata.ingestion.api.steps import Processor
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
-from metadata.profiler.orm.converter.base import resolve_column_path
+from metadata.profiler.orm.converter.base import flatten_om_columns, resolve_column_path
 from metadata.utils import entity_link
 from metadata.utils.entity_reference import require_entity_reference_id
+from metadata.utils.fqn import quote_name
 from metadata.utils.logger import test_suite_logger
 
 logger = test_suite_logger()
@@ -368,17 +369,31 @@ class TestCaseRunner(Processor):
                 )
                 continue
 
-            if nested_depth > 0 and table.serviceType not in {
+            nested_supported = table.serviceType in {
                 DatabaseServiceType.BigQuery,
                 DatabaseServiceType.Databricks,
                 DatabaseServiceType.UnityCatalog,
                 DatabaseServiceType.Athena,
-            }:
+            }
+            projected_leaves = (
+                [
+                    leaf
+                    for root in table.columns or []
+                    if root.dataType == DataType.STRUCT
+                    for leaf in flatten_om_columns(root.children, quote_name(model_str(root.name)))
+                ]
+                if nested_depth > 0 and nested_supported
+                else []
+            )
+            projectable = any(
+                resolve_column_path(table, model_str(leaf.name))[0] is column for leaf in projected_leaves
+            )
+            if nested_depth > 0 and (not nested_supported or not projectable):
                 self.status.failed(
                     StackTraceError(
                         name="Incompatible Column for Test Case",
                         error=f"Test case {tc.name.root} of type {test_definition.name.root}"
-                        f" targets nested column {column_path}; nested column tests not supported for {table.serviceType}",
+                        f" targets nested column {column_path}; this nested path is not supported for {table.serviceType}",
                     )
                 )
                 continue

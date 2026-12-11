@@ -11,6 +11,7 @@
 """Nested DQ paths retain types and compile against physical and sampled datasets."""
 
 import uuid
+from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
@@ -25,6 +26,7 @@ from metadata.data_quality.interface.sqlalchemy.athena.test_suite_interface impo
 from metadata.data_quality.interface.sqlalchemy.bigquery.test_suite_interface import BigQueryTestSuiteInterface
 from metadata.data_quality.interface.sqlalchemy.databricks.test_suite_interface import DatabricksTestSuiteInterface
 from metadata.data_quality.interface.sqlalchemy.unity_catalog.test_suite_interface import UnityCatalogTestSuiteInterface
+from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import SQARowSamplerMixin
 from metadata.data_quality.validations.mixins.pandas_validator_mixin import PandasValidatorMixin
 from metadata.data_quality.validations.mixins.sqa_validator_mixin import SQAValidatorMixin
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
@@ -107,3 +109,25 @@ def test_flatten_skips_array_children():
     array = Column(name="items", dataType=DataType.ARRAY, children=[Column(name="price", dataType=DataType.INT)])
     leaves = flatten_om_columns([array], "order")
     assert [leaf.name.root for leaf in leaves] == ["order.items"]
+
+
+def test_failed_row_sample_excludes_projected_leaf(catalog):
+    instance = BigQueryTestSuiteInterface.__new__(BigQueryTestSuiteInterface)
+    instance.table_entity = catalog
+    physical = SATable("users", MetaData(), SAColumn("address", String), SAColumn("id", String))
+    dataset = instance._with_nested_columns(physical)
+    runner = MagicMock()
+    runner.dataset = dataset
+    query = runner._select_from_sample.return_value
+    query.limit.return_value.all.return_value = [("value", "1")]
+
+    class Validator(SQARowSamplerMixin):
+        def filter(self):
+            return {"filters": [], "or_filter": False}
+
+    validator = Validator()
+    validator.runner = runner
+    columns, rows = validator._get_failed_rows_sample()
+    assert columns == ["address", "id"]
+    assert rows == [["value", "1"]]
+    assert [col.name for col in runner._select_from_sample.call_args.args] == columns

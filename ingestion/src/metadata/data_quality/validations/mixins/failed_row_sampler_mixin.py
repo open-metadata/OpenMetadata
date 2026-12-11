@@ -69,7 +69,7 @@ class SQARowSamplerMixin:
     def _get_failed_rows_sample(self) -> tuple[list[str], list[list[Any]]]:
         # pylint: disable=protected-access
         self.runner = cast(QueryRunner, self.runner)  # noqa: TC006
-        cols = list(inspect(self.runner.dataset).c)
+        cols = [col for col in inspect(self.runner.dataset).c if "om_nested_path" not in col.info]
         _filter = self.filter()
         if isinstance(_filter, dict):
             query = self.runner._select_from_sample(*cols, query_filter_=_filter)
