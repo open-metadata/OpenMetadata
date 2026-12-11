@@ -30,7 +30,7 @@ const AiModeIntroVideoModal = ({ onClose }: AiModeIntroVideoModalProps) => {
     title,
     description: t('message.ai-mode-intro-video-description'),
     badges: [
-      { label: t('label.all-users'), color: 'blue-light' },
+      { label: t('label.all-user-plural'), color: 'blue-light' },
       { label: t('label.whats-new'), color: 'blue' },
     ],
     chips: [t('label.home'), t('label.ai-mode'), t('label.navigation')],

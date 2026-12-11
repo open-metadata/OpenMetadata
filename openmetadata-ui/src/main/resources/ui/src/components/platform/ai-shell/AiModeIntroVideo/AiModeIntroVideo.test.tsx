@@ -55,7 +55,7 @@ describe('AiModeIntroVideo', () => {
     expect(dialog).toHaveTextContent('message.ai-mode-intro-video-description');
 
     [
-      'label.all-users',
+      'label.all-user-plural',
       'label.whats-new',
       'label.home',
       'label.ai-mode',
