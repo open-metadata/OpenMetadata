@@ -493,6 +493,67 @@ public interface JobDAO {
       connectionType = POSTGRES)
   Long findActiveOntologyPackInstallJobId(@Bind("ontologyId") String ontologyId);
 
+  /** A CSV job to insert, with the hash of its creator's user row. */
+  record CsvJobInsert(
+      String jobType,
+      String methodName,
+      String jobArgs,
+      String createdBy,
+      String createdByNameHash,
+      String message) {}
+
+  /** The most CSV jobs one user may have queued or running, and the most queued overall. */
+  record CsvJobLimits(List<String> jobTypes, int activePerUser, int queued) {}
+
+  enum CsvJobRefusal {
+    USER_LIMIT,
+    QUEUE_LIMIT
+  }
+
+  /** The inserted job id, or the limit that refused it. */
+  record CsvJobEnqueue(long jobId, CsvJobRefusal refusal) {}
+
+  // Two submissions from one user (another tab, another server) both count "under the limit" and
+  // both insert unless they queue on a row they share. The user's row is that row. The queue limit
+  // is not serialized across users, so concurrent users can pass it by one job each.
+  @Transaction
+  default CsvJobEnqueue enqueueCsvJob(final CsvJobInsert job, final CsvJobLimits limits) {
+    lockUserForCsvJob(job.createdByNameHash());
+    final CsvJobEnqueue enqueued;
+    if (countActiveCsvJobsByUser(job.createdBy(), limits.jobTypes()) >= limits.activePerUser()) {
+      enqueued = new CsvJobEnqueue(0, CsvJobRefusal.USER_LIMIT);
+    } else if (countQueuedCsvJobs(limits.jobTypes()) >= limits.queued()) {
+      enqueued = new CsvJobEnqueue(0, CsvJobRefusal.QUEUE_LIMIT);
+    } else {
+      enqueued =
+          new CsvJobEnqueue(
+              insertTrackedJobInternal(
+                  job.jobType(),
+                  job.methodName(),
+                  job.jobArgs(),
+                  job.createdBy(),
+                  null,
+                  0,
+                  0,
+                  job.message()),
+              null);
+    }
+    return enqueued;
+  }
+
+  @SqlQuery("SELECT id FROM user_entity WHERE nameHash = :nameHash FOR UPDATE")
+  String lockUserForCsvJob(@Bind("nameHash") String nameHash);
+
+  @SqlQuery(
+      "SELECT COUNT(*) FROM background_jobs WHERE createdBy = :createdBy "
+          + "AND jobType IN (<jobTypes>) AND status IN ('PENDING', 'RUNNING')")
+  int countActiveCsvJobsByUser(
+      @Bind("createdBy") String createdBy, @BindList("jobTypes") List<String> jobTypes);
+
+  @SqlQuery(
+      "SELECT COUNT(*) FROM background_jobs WHERE jobType IN (<jobTypes>) AND status = 'PENDING'")
+  int countQueuedCsvJobs(@BindList("jobTypes") List<String> jobTypes);
+
   /** The job that was already active for the ontology, or the id of the one this call inserted. */
   record OntologyPackInstallEnqueue(long jobId, boolean inserted) {}
 

@@ -23,7 +23,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,6 +49,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobArgs;
+import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.csv.CsvExportPayload;
 import org.openmetadata.service.csv.CsvExportSpool;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
@@ -535,6 +540,52 @@ public class CsvAsyncJobResourceIT {
     HttpResponse<String> result =
         request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken());
     assertEquals(200, result.statusCode(), "Lineage export result must download: " + result.body());
+  }
+
+  @Test
+  void test_concurrentSubmissionsPastTheUserCapAreRefused(TestNamespace ns) throws Exception {
+    Metric metric = createMetric(ns, "user-cap");
+    String userName = ("csvjob_cap_" + ns.shortPrefix()).toLowerCase();
+    String userEmail = userName + "@test.openmetadata.org";
+    SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(userName)
+                .withEmail(userEmail)
+                .withDescription("CSV async job cap test user"));
+    String token =
+        JwtAuthProvider.tokenFor(
+            userName, userEmail, new String[] {"DataConsumer"}, TOKEN_TTL_SECONDS);
+    String path = "/v1/metrics/name/" + metric.getFullyQualifiedName() + "/exportAsync";
+    List<Long> inFlight = new ArrayList<>();
+    try {
+      for (int i = 1; i < CsvAsyncJobManager.MAX_ACTIVE_JOBS_PER_USER; i++) {
+        inFlight.add(
+            BackgroundJobRows.insertRunning(
+                BackgroundJobTypes.CSV_EXPORT, "{}", userName, System.currentTimeMillis()));
+      }
+      List<HttpResponse<String>> responses = new ArrayList<>();
+      try (ExecutorService tabs = Executors.newVirtualThreadPerTaskExecutor()) {
+        List<Future<HttpResponse<String>>> sent = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+          sent.add(tabs.submit(() -> request("GET", path, null, token)));
+        }
+        for (Future<HttpResponse<String>> response : sent) {
+          responses.add(response.get());
+        }
+      }
+
+      List<Integer> statuses = responses.stream().map(HttpResponse::statusCode).toList();
+      assertEquals(1, statuses.stream().filter(s -> s == 202).count(), "One job fits: " + statuses);
+      assertEquals(
+          3, statuses.stream().filter(s -> s == 429).count(), "The rest are refused: " + statuses);
+      assertTrue(
+          responses.stream().anyMatch(r -> r.body().contains("already have")),
+          "The refusal explains the limit");
+    } finally {
+      inFlight.forEach(BackgroundJobRows::delete);
+    }
   }
 
   private Metric createMetric(TestNamespace ns, String suffix) {

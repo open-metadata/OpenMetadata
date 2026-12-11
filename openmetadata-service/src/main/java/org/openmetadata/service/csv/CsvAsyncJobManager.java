@@ -16,6 +16,8 @@ package org.openmetadata.service.csv;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -30,12 +32,14 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.type.csv.CsvImportResult;
+import org.openmetadata.schema.utils.EntityInterfaceUtil;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jobs.BackgroundJobLog;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public final class CsvAsyncJobManager {
@@ -55,6 +59,19 @@ public final class CsvAsyncJobManager {
   // imports are rejected up front with a 400 instead of failing mid-job.
   public static final int MAX_IMPORT_CSV_BYTES = 20 * 1024 * 1024;
   public static final int MAX_IMPORT_CSV_ROWS = 100_000;
+  // Each queued import holds its upload in the jobs table until a worker runs it, so the queue is
+  // bounded per user and overall
+  // (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall).
+  public static final int MAX_ACTIVE_JOBS_PER_USER = 5;
+  public static final int MAX_QUEUED_JOBS = 100;
+  private static final JobDAO.CsvJobLimits JOB_LIMITS =
+      new JobDAO.CsvJobLimits(
+          List.of(
+              BackgroundJobTypes.CSV_IMPORT,
+              BackgroundJobTypes.CSV_EXPORT,
+              BackgroundJobTypes.AUDIT_EXPORT),
+          MAX_ACTIVE_JOBS_PER_USER,
+          MAX_QUEUED_JOBS);
   private static final int IMPORT_RESULT_COMPRESS_THRESHOLD_CHARS = 64 * 1024;
   private static final int DEFAULT_LOG_LIMIT = 100;
 
@@ -199,18 +216,30 @@ public final class CsvAsyncJobManager {
 
   private CsvAsyncJob insertJob(
       CsvAsyncJobArgs args, String createdBy, String jobType, String message) {
-    long jobId =
-        dao.insertTrackedJobInternal(
-            jobType,
-            CSV_JOB_HANDLER_NAME,
-            JsonUtils.pojoToJson(args),
-            createdBy,
-            null,
-            0,
-            0,
-            message);
-    addLog(jobId, CsvAsyncJobLog.Level.INFO, message);
-    return findJobOfType(String.valueOf(jobId), jobType);
+    final JobDAO.CsvJobEnqueue enqueued =
+        dao.enqueueCsvJob(
+            new JobDAO.CsvJobInsert(
+                jobType,
+                CSV_JOB_HANDLER_NAME,
+                JsonUtils.pojoToJson(args),
+                createdBy,
+                FullyQualifiedName.buildHash(EntityInterfaceUtil.quoteName(createdBy)),
+                message),
+            JOB_LIMITS);
+    if (enqueued.refusal() != null) {
+      throw new WebApplicationException(
+          refusalMessage(enqueued.refusal()), Response.Status.TOO_MANY_REQUESTS);
+    }
+    addLog(enqueued.jobId(), CsvAsyncJobLog.Level.INFO, message);
+    return findJobOfType(String.valueOf(enqueued.jobId()), jobType);
+  }
+
+  static String refusalMessage(final JobDAO.CsvJobRefusal refusal) {
+    return refusal == JobDAO.CsvJobRefusal.USER_LIMIT
+        ? String.format(
+            "You already have %d CSV jobs queued or running. Wait for one to finish before starting another.",
+            MAX_ACTIVE_JOBS_PER_USER)
+        : "Too many CSV jobs are queued on the server. Try again in a few minutes.";
   }
 
   /**
