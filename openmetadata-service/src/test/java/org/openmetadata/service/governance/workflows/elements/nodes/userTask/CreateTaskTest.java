@@ -906,10 +906,9 @@ class CreateTaskTest {
                 approvalWithPayload(replaced, workflow, "replaced asset"),
                 approvalWithPayload(target, workflow, "current asset")));
 
-    assertEquals(
-        "current asset",
-        CreateTask.findPriorOpenApprovalPayload(
-            repository, target, TaskCategory.Approval, workflow, UUID.randomUUID(), null));
+    List<Task> priors =
+        CreateTask.findPriorOpenApprovals(repository, target, workflow, UUID.randomUUID(), null);
+    assertEquals(List.of("current asset"), priors.stream().map(Task::getPayload).toList());
   }
 
   private static Task approvalWithPayload(EntityReference about, UUID workflow, String payload) {
@@ -1299,19 +1298,20 @@ class CreateTaskTest {
   @Test
   void testPriorOpenApprovalsAreListedOldestFirst() {
     UUID workflowDefinitionId = UUID.randomUUID();
-    Task newer = openApproval(workflowDefinitionId, 2_000L);
-    Task older = openApproval(workflowDefinitionId, 1_000L);
+    EntityReference about =
+        new EntityReference()
+            .withType(Entity.GLOSSARY)
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("glossary");
+    Task newer = openApproval(workflowDefinitionId, 2_000L).withAbout(about);
+    Task older = openApproval(workflowDefinitionId, 1_000L).withAbout(about);
     TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
     when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
         .thenReturn(List.of(newer, older));
 
     List<Task> priors =
         CreateTask.findPriorOpenApprovals(
-            taskRepository,
-            new Glossary().withFullyQualifiedName("glossary"),
-            workflowDefinitionId,
-            UUID.randomUUID(),
-            null);
+            taskRepository, about, workflowDefinitionId, UUID.randomUUID(), null);
 
     assertEquals(List.of(older.getId(), newer.getId()), priors.stream().map(Task::getId).toList());
   }
