@@ -159,6 +159,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.BulkSink;
 import org.openmetadata.service.apps.bundles.searchIndex.ElasticSearchBulkSink;
 import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.clients.llm.LlmConfigHolder;
+import org.openmetadata.service.dataInsight.DataInsightReportAccess;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.handlers.SearchIndexHandler;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
@@ -5655,7 +5656,12 @@ public class SearchRepository {
     return indexes;
   }
 
+  /**
+   * A Data Insights report chart. These reports are not filtered by the caller's search policy, so
+   * {@link DataInsightReportAccess} decides which charts {@code scope} may read.
+   */
   public Response listDataInsightChartResult(
+      AccessScope scope,
       Long startTs,
       Long endTs,
       String tier,
@@ -5666,6 +5672,8 @@ public class SearchRepository {
       String queryFilter,
       String dataReportIndex)
       throws IOException {
+    DataInsightReportAccess.requireReadable(
+        dataInsightChartName, dataReportIndex, getSearchGateway().filtersRows(scope));
     return searchClient.listDataInsightChartResult(
         startTs, endTs, tier, team, dataInsightChartName, size, from, queryFilter, dataReportIndex);
   }

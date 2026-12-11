@@ -4782,7 +4782,7 @@ class SearchRepositoryBehaviorTest {
             25,
             5,
             "{}",
-            "report_index"))
+            "raw_cost_analysis_report_data_index"))
         .thenReturn(response);
     when(searchClient.getSchemaEntityRelationship("svc.db.schema", "{}", "*", 1, 2, 3, 4, false))
         .thenReturn(schemaResult);
@@ -4798,6 +4798,7 @@ class SearchRepositoryBehaviorTest {
     assertSame(
         response,
         repository.listDataInsightChartResult(
+            AccessScope.system(AccessScope.SystemReason.UNIT_TEST),
             10L,
             20L,
             "tier1",
@@ -4806,7 +4807,7 @@ class SearchRepositoryBehaviorTest {
             25,
             5,
             "{}",
-            "report_index"));
+            "raw_cost_analysis_report_data_index"));
     assertSame(
         schemaResult,
         repository.getSchemaEntityRelationship("svc.db.schema", "{}", "*", 1, 2, 3, 4, false));
