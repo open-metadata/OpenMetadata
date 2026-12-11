@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.utils.JsonUtils;
 
 /** Which indexes a read leaves out, from the engines' field capabilities for {@code owners}. */
 class NonNestedOwnerIndexesTest {
@@ -62,5 +63,28 @@ class NonNestedOwnerIndexesTest {
     assertEquals(
         List.of("di-data-assets-*", "-di-data-assets-table"),
         NonNestedOwnerIndexes.expressionParts(" di-data-assets-* , ,-di-data-assets-table"));
+  }
+
+  @Test
+  void aFieldCapabilitiesResponseIsReadPerType() {
+    String response =
+        """
+        {"indices": ["%s", "%s", "%s"],
+         "fields": {"owners": {
+           "nested": {"type": "nested", "indices": ["%s"]},
+           "object": {"type": "object", "indices": ["%s"]},
+           "unmapped": {"type": "unmapped", "indices": ["%s"]}}}}
+        """
+            .formatted(CURRENT, OLDER, LIVE_ALIAS, CURRENT, OLDER, LIVE_ALIAS);
+
+    assertEquals(Set.of(OLDER), NonNestedOwnerIndexes.fromFieldCaps(JsonUtils.readTree(response)));
+    assertEquals(
+        Set.of(CURRENT),
+        NonNestedOwnerIndexes.fromFieldCaps(
+            JsonUtils.readTree(
+                """
+                {"indices": ["%s"], "fields": {"owners": {"object": {"type": "object"}}}}
+                """
+                    .formatted(CURRENT))));
   }
 }

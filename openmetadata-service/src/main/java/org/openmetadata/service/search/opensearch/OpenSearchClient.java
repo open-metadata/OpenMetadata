@@ -9,6 +9,8 @@ import static org.openmetadata.service.util.AwsCredentialsUtil.isAwsIamAuthEnabl
 
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyStoreException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -48,6 +50,7 @@ import org.openmetadata.schema.service.configuration.elasticsearch.AwsConfigurat
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LayerPaging;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
@@ -83,7 +86,6 @@ import os.org.opensearch.client.opensearch._types.query_dsl.Query;
 import os.org.opensearch.client.opensearch.cluster.ClusterStatsResponse;
 import os.org.opensearch.client.opensearch.cluster.GetClusterSettingsResponse;
 import os.org.opensearch.client.opensearch.core.BulkResponse;
-import os.org.opensearch.client.opensearch.core.FieldCapsResponse;
 import os.org.opensearch.client.opensearch.core.SearchResponse;
 import os.org.opensearch.client.opensearch.core.bulk.BulkOperation;
 import os.org.opensearch.client.opensearch.core.search.Hit;
@@ -185,21 +187,33 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public Set<String> nonNestedOwnerIndexes(String indexExpression) throws IOException {
-    FieldCapsResponse response =
-        newClient.fieldCaps(
-            request ->
-                request
-                    .index(NonNestedOwnerIndexes.expressionParts(indexExpression))
-                    .fields(NonNestedOwnerIndexes.FIELD_PATTERN)
-                    .includeUnmapped(true)
-                    .ignoreUnavailable(true)
-                    .allowNoIndices(true));
-    Map<String, List<String>> indexesByType = new HashMap<>();
-    response
-        .fields()
-        .getOrDefault(NonNestedOwnerIndexes.OWNERS_FIELD, Map.of())
-        .forEach((type, capability) -> indexesByType.put(type, capability.indices()));
-    return NonNestedOwnerIndexes.of(response.indices(), indexesByType);
+    // The typed request sends "fields" in a POST body, which OpenSearch does not read for this API.
+    var request =
+        Requests.builder()
+            .method("GET")
+            .endpoint("/" + encodedIndexes(indexExpression) + "/_field_caps")
+            .query(NonNestedOwnerIndexes.FIELD_CAPS_PARAMETERS)
+            .build();
+    try (os.org.opensearch.client.opensearch.generic.Response response =
+        newClient.generic().execute(request)) {
+      String body = response.getBody().map(Body::bodyAsString).orElse("");
+      if (response.getStatus() >= 300) {
+        throw new IOException(
+            "Field capabilities of '"
+                + indexExpression
+                + "' failed with status "
+                + response.getStatus()
+                + ": "
+                + body);
+      }
+      return NonNestedOwnerIndexes.fromFieldCaps(JsonUtils.readTree(body));
+    }
+  }
+
+  private static String encodedIndexes(String indexExpression) {
+    return NonNestedOwnerIndexes.expressionParts(indexExpression).stream()
+        .map(part -> URLEncoder.encode(part, StandardCharsets.UTF_8))
+        .collect(Collectors.joining(","));
   }
 
   private os.org.opensearch.client.opensearch.OpenSearchClient createOpenSearchNewClient(

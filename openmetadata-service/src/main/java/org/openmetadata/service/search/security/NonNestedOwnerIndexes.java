@@ -14,7 +14,10 @@ package org.openmetadata.service.search.security;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,6 +42,14 @@ public final class NonNestedOwnerIndexes {
 
   private static final String INDEX_SEPARATOR = ",";
 
+  /** The query parameters of a field capabilities request that lists the types of {@code owners}. */
+  public static final Map<String, String> FIELD_CAPS_PARAMETERS =
+      Map.of(
+          "fields", FIELD_PATTERN,
+          "include_unmapped", "true",
+          "ignore_unavailable", "true",
+          "allow_no_indices", "true");
+
   private NonNestedOwnerIndexes() {}
 
   /**
@@ -55,6 +66,23 @@ public final class NonNestedOwnerIndexes {
           }
         });
     return Set.copyOf(nonNested);
+  }
+
+  /** The indexes to leave out, read from the body of a field capabilities response. */
+  public static Set<String> fromFieldCaps(JsonNode response) {
+    Map<String, List<String>> indexesByType = new HashMap<>();
+    response
+        .path("fields")
+        .path(OWNERS_FIELD)
+        .properties()
+        .forEach(type -> indexesByType.put(type.getKey(), texts(type.getValue().path("indices"))));
+    return of(texts(response.path("indices")), indexesByType);
+  }
+
+  private static List<String> texts(JsonNode array) {
+    List<String> texts = new ArrayList<>();
+    array.forEach(element -> texts.add(element.asText()));
+    return texts;
   }
 
   /** The names and patterns of a comma-separated index expression, as an engine request takes them. */
