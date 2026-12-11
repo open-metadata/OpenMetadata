@@ -5539,13 +5539,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
     // A consolidated edit can keep its version. Apply both the workflow and user patches
     // to the locked row, even if this request already read the asset before a competing edit.
-    try (var ignored = FreshReadScope.enter()) {
-      final T current = lock.get();
-      try (var cache = EntityCacheBypass.skip()) {
-        hydrateRead(current, patchFields, RelationIncludes.fromInclude(NON_DELETED));
-      }
-      return write.apply(current);
-    }
+    final T current = lock.get();
+    hydrateRead(current, patchFields, RelationIncludes.fromInclude(NON_DELETED));
+    return write.apply(current);
   }
 
   /**
@@ -6990,20 +6986,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         () ->
             daoCollection.inTransaction(
                 ignored ->
-                    TransactionRollbackTracker.runAttempt(
-                        () -> {
-                          scope.reopenForAttempt();
-                          return work.get();
-                        })));
+                    TransactionRollbackTracker.runAttempt(() -> runTransactionWork(scope, work))));
   }
 
   /** Nested boundary: the outermost one owns the retry, so this only joins its transaction. */
   private <R> R joinOpenTransaction(final DeferralScope scope, final Supplier<R> work) {
-    return daoCollection.inTransaction(
-        ignored -> {
-          scope.reopenForAttempt();
-          return work.get();
-        });
+    return daoCollection.inTransaction(ignored -> runTransactionWork(scope, work));
+  }
+
+  private <R> R runTransactionWork(final DeferralScope scope, final Supplier<R> work) {
+    scope.reopenForAttempt();
+    // Reads in a grouped write must see its uncommitted rows. Each retry gets a new request
+    // cache, and no read from the transaction can populate a shared cache before commit.
+    try (var fresh = FreshReadScope.enter();
+        var cache = EntityCacheBypass.skip()) {
+      return work.get();
+    }
   }
 
   /**
@@ -11960,7 +11958,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           });
       if (entityStored) {
         try (var ignored = phase("entityUpdateCacheEvict")) {
-          PostCommitActionQueue.runOrDefer(this::invalidateCachesAfterStore);
+          if (AIAssetApprovalWorkflow.ASSET_TYPES.contains(entityType)) {
+            invalidateRequestCacheAfterStore();
+            PostCommitActionQueue.runOrDefer(this::invalidateCachesAfterStore);
+          } else {
+            invalidateCachesAfterStore();
+          }
         }
       }
     }
@@ -13822,6 +13825,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       entityStored = true;
     }
 
+    private void invalidateRequestCacheAfterStore() {
+      final String fqn = updated.getFullyQualifiedName();
+      RequestEntityCache.invalidate(entityType, updated.getId(), fqn);
+      if (originalFqn != null && !originalFqn.equals(fqn)) {
+        RequestEntityCache.invalidate(entityType, null, originalFqn);
+      }
+    }
+
     /**
      * Cache eviction. MUST run post-commit on the request thread (not inside the flush transaction
      * and not async): {@code GET /entity/{id}} and {@code /name/{fqn}} read the entity cache, so
@@ -13893,7 +13904,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       if (originalFqn != null && !originalFqn.equals(fqn)) {
         CACHE_WITH_NAME.invalidate(cacheNameKey(entityType, originalFqn));
       }
-      RequestEntityCache.invalidate(entityType, id, fqn);
+      invalidateRequestCacheAfterStore();
       deferCacheBundleInvalidation(entityType, id, fqn);
 
       EntityCacheRepair.scheduleRepair(entityType, id, fqn, originalFqn);

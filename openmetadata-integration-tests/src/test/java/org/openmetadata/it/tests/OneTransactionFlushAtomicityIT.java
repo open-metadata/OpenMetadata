@@ -48,6 +48,7 @@ import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -380,6 +381,29 @@ public class OneTransactionFlushAtomicityIT {
         "GET-by-name serves the fresh committed value from L2");
 
     LOG.info("Redis-L2 read-your-write intact for chart {}", created.getId());
+  }
+
+  @Test
+  void nestedChartEditIsVisibleBeforeTheOuterTransactionCommits(TestNamespace ns) {
+    final ChartRepository repository = new ChartRepository();
+    final Chart chart = repository.createInternal(buildChart(ns, "nestedChart", false));
+    final var fields = repository.getFields("");
+    final var include = Include.NON_DELETED;
+    repository.executeInTransaction(
+        () -> {
+          Chart stored = repository.get(null, chart.getId(), fields, include, true);
+          Chart edited = JsonUtils.deepCopy(stored, Chart.class).withDescription("nested edit");
+          repository.update(null, stored, edited, "admin");
+
+          assertEquals(
+              "nested edit",
+              repository.get(null, chart.getId(), fields, include, true).getDescription());
+          return null;
+        });
+
+    assertEquals(
+        "nested edit",
+        SdkClients.adminClient().charts().get(chart.getId().toString()).getDescription());
   }
 
   /**

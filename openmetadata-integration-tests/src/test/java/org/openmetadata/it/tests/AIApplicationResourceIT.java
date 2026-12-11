@@ -47,6 +47,7 @@ import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.entity.services.McpService;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.AIApplications;
@@ -111,6 +112,57 @@ public class AIApplicationResourceIT {
         stored.getUpstreamApplications(),
         "the concurrent display name edit restored the upstream application");
     assertEquals("Edited", stored.getDisplayName());
+  }
+
+  @Test
+  void groupedRegistryEditsSeeTheirOwnWritesAndDiscardRolledBackReads(TestNamespace ns) {
+    final AIApplication app = draftApplication(ns, "transactionCache", List.of());
+    final var repository =
+        (AIApplicationRepository) Entity.getEntityRepository(Entity.AI_APPLICATION);
+    final var fields = repository.getFields("");
+    final String original =
+        repository.get(null, app.getId(), fields, Include.NON_DELETED, true).getDescription();
+
+    final var rollback =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                repository.executeInTransaction(
+                    () -> {
+                      for (String description : List.of("first edit", "second edit")) {
+                        repository.patch(
+                            null,
+                            app.getId(),
+                            "admin",
+                            Json.createPatchBuilder().add("/description", description).build(),
+                            null);
+                        assertEquals(
+                            description,
+                            repository
+                                .getByName(
+                                    null,
+                                    app.getFullyQualifiedName(),
+                                    fields,
+                                    Include.NON_DELETED,
+                                    true)
+                                .getDescription());
+                      }
+                      assertEquals(
+                          original,
+                          CompletableFuture.supplyAsync(
+                                  () ->
+                                      repository
+                                          .get(null, app.getId(), fields, Include.NON_DELETED, true)
+                                          .getDescription())
+                              .orTimeout(10, TimeUnit.SECONDS)
+                              .join());
+                      throw new IllegalStateException("roll back edits");
+                    }));
+
+    assertEquals("roll back edits", rollback.getMessage());
+    assertEquals(
+        original,
+        repository.get(null, app.getId(), fields, Include.NON_DELETED, true).getDescription());
   }
 
   private static AIApplication draftApplication(
