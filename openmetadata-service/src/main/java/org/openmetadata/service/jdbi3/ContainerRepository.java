@@ -30,6 +30,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.EntityInterface;
@@ -677,30 +678,33 @@ public class ContainerRepository extends EntityRepository<Container> {
         (!hasSearch && isCacheableEntityType(CONTAINER))
             ? CacheBundle.getChildrenPageCache()
             : null;
-    if (pageCache != null) {
-      ResultList<Container> cached;
-      try (var ignored = RequestLatencyContext.phase("listChildrenCacheGet")) {
-        cached = pageCache.get(CONTAINER, parentFQN, safeLimit, safeOffset, safeInclude);
-      }
-      if (cached != null) {
-        return cached;
-      }
-    }
+    final Supplier<ResultList<Container>> load =
+        () -> loadChildren(parentFQN, safeLimit, safeOffset, safeInclude, nameLike);
+    return pageCache == null
+        ? load.get()
+        : pageCache.getOrCompute(
+            new ChildrenPageCache.PageRequest(
+                CONTAINER, parentFQN, safeLimit, safeOffset, safeInclude),
+            load);
+  }
 
+  private ResultList<Container> loadChildren(
+      String parentFQN, int limit, int offset, Include include, String nameLike) {
     // Phase markers feed the slow-request log so when a /children call exceeds the
     // latency budget in prod we can tell which step (depth query / count / service
     // restore) was responsible. The parent-lookup phase from the previous
     // entity_relationship-based implementation is gone — the FQN is enough.
     String parentHash = FullyQualifiedName.buildHash(parentFQN);
-    String includeBind = includeToBindString(safeInclude);
+    String includeBind = includeToBindString(include);
     CollectionDAO.ContainerDAO containerDAO = (CollectionDAO.ContainerDAO) dao;
 
+    final ResultList<Container> page;
     try {
       List<Container> children;
       try (var ignored = RequestLatencyContext.phase("listChildrenPage")) {
         children =
             containerDAO.listDirectChildSummariesByParentHash(
-                parentHash, nameLike, includeBind, safeLimit, safeOffset);
+                parentHash, nameLike, includeBind, limit, offset);
       }
 
       int total;
@@ -708,30 +712,20 @@ public class ContainerRepository extends EntityRepository<Container> {
         total = containerDAO.countDirectChildrenByParentHash(parentHash, nameLike, includeBind);
       }
 
-      if (children.isEmpty()) {
-        ResultList<Container> empty = new ResultList<>(new ArrayList<>(), null, null, total);
-        if (pageCache != null) {
-          pageCache.put(CONTAINER, parentFQN, safeLimit, safeOffset, safeInclude, empty);
+      if (!children.isEmpty()) {
+        // Service is stripped from stored JSON. Restore it via a batched relationship lookup.
+        try (var ignored = RequestLatencyContext.phase("listChildrenService")) {
+          fetchAndSetDefaultService(children);
         }
-        return empty;
       }
-
-      // service is stripped from stored JSON; restore via batched relationship lookup.
-      try (var ignored = RequestLatencyContext.phase("listChildrenService")) {
-        fetchAndSetDefaultService(children);
-      }
-
-      ResultList<Container> page = new ResultList<>(children, null, null, total);
-      if (pageCache != null) {
-        pageCache.put(CONTAINER, parentFQN, safeLimit, safeOffset, safeInclude, page);
-      }
-      return page;
+      page = new ResultList<>(children, null, null, total);
     } catch (Exception e) {
       throw new RuntimeException(
           String.format(
               "Failed to fetch children for container [%s]: %s", parentFQN, e.getMessage()),
           e);
     }
+    return page;
   }
 
   /**

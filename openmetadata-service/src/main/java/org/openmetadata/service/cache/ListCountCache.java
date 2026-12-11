@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.IntSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.jdbi3.ListFilter;
@@ -19,35 +20,12 @@ import org.openmetadata.service.util.PostCommitActionQueue;
  * thousands of rows that one count dominates listing latency, especially when the planner
  * falls back to a parallel seq scan (no index-only scan, stale stats).
  *
- * <p>Storage: a single Redis hash per entity type keyed at {@code <ns>:lc:<entityType>}, with
- * one field per distinct {@link ListFilter} variant. The field name is the first 16 hex chars
- * of a SHA-1 over the canonicalized filter (sorted query params + Include enum value, see
- * {@link #hashFilter}). 16 hex chars = 64 bits — birthday collision around 2^32 distinct filter
- * variants per entity type, which is well above any realistic load. Reads are HGET, writes are
- * HSET, and {@link #invalidate(String)} is a single DEL on the hash key — every filter variant
- * is dropped atomically.
- *
- * <p>Lifecycle writes invalidate the count after the outer transaction commits so another
- * reader cannot repopulate it from a row that is about to change.
- *
- * <p><b>TTL semantics — important caveats</b>: {@link CacheProvider#hset} applies {@code EXPIRE}
- * to the entire Redis hash, not per-field. So:
- * <ul>
- *   <li>Any write to any field <em>refreshes</em> the TTL for every other field. On a busy
- *       entity type, the hash effectively never expires via TTL — invalidation hooks
- *       {@link #invalidate(String)} are the sole mechanism that bounds staleness in the steady
- *       state. {@link CacheConfig#listCountTtlSeconds} is the bound only when no other writes
- *       happen during the TTL window.</li>
- *   <li>Field count is unbounded: every distinct {@link ListFilter} variant produces a new
- *       field. For high-cardinality user filters (e.g. {@code nameFilter}, {@code *Regex})
- *       continuously typed in by users, the hash grows over time. In practice OM listings
- *       filter by service / database / domain (low cardinality, dozens to hundreds of
- *       distinct values per tenant), so the working set is bounded — but worth monitoring on
- *       hash size if you see memory pressure on Redis. Eventual fix: a versioned-key strategy
- *       where invalidate bumps a version counter and old hashes age out naturally; deferred
- *       to a follow-up since it adds an extra round trip per read and the in-practice working
- *       set hasn't justified it yet.</li>
- * </ul>
+ * <p>Each entity type's list-count hash holds a generation. Filter counts live in a separate
+ * hash keyed by that generation. A reader uses the same generation for its lookup and fill, so
+ * deleting the generation after commit also invalidates counts still being computed. Keeping
+ * the generation in the original hash lets older servers invalidate it during a rolling upgrade.
+ * Both hashes expire after {@link CacheConfig#listCountTtlSeconds}. Filling a count only refreshes
+ * the data hash, leaving the generation's expiry as a backstop for a missed invalidation.
  *
  * <p>Because invalidation is write-driven, a filter whose row set changes <em>without</em> a write
  * can never be cached safely: see {@link ListFilter#isTimeDependent()}, which {@link #getOrCompute}
@@ -60,6 +38,8 @@ import org.openmetadata.service.util.PostCommitActionQueue;
  */
 @Slf4j
 public final class ListCountCache {
+
+  private static final String VERSION_FIELD = "version";
 
   /** Cached per-thread SHA-1 digester. SHA-1 is mandated by every Java SE provider; instantiate
    * once per thread and reuse via {@link MessageDigest#reset()} to keep the per-call cost out of
@@ -82,29 +62,59 @@ public final class ListCountCache {
    * direct compute — listing must not fail because Redis is down.
    */
   public static int getOrCompute(String entityType, ListFilter filter, IntSupplier supplier) {
-    // A count scoped to the caller reads owners, domains and team membership, and a change to those
-    // invalidates nothing here.
-    if (EntityCacheBypass.isSkipped() || filter.isTimeDependent() || filter.isScopedToCaller()) {
-      return supplier.getAsInt();
-    }
-    CacheProvider provider = CacheBundle.getCacheProvider();
-    CacheConfig config = CacheBundle.getCacheConfig();
-    if (provider == null || !provider.available() || config == null || config.redis == null) {
-      return supplier.getAsInt();
-    }
+    final CacheProvider provider = CacheBundle.getCacheProvider();
+    final CacheConfig config = CacheBundle.getCacheConfig();
+    final boolean cacheable =
+        !EntityCacheBypass.isSkipped()
+            && !filter.isTimeDependent()
+            && !filter.isScopedToCaller()
+            && cacheAvailable(provider, config)
+            && config.listCountTtlSeconds > 0;
+    return cacheable
+        ? readOrFill(provider, config, entityType, filter, supplier)
+        : supplier.getAsInt();
+  }
 
-    String hashKey = buildHashKey(entityType, config);
-    String filterHash = hashFilter(filter);
-
-    Integer cachedCount = readCachedCount(provider, hashKey, filterHash, entityType);
-    if (cachedCount != null) {
-      return cachedCount;
+  private static int readOrFill(
+      CacheProvider provider,
+      CacheConfig config,
+      String entityType,
+      ListFilter filter,
+      IntSupplier supplier) {
+    final Duration ttl = Duration.ofSeconds(config.listCountTtlSeconds);
+    final String hashKey = currentCountHash(provider, buildHashKey(entityType, config), ttl);
+    final String filterHash = hashFilter(filter);
+    final Integer cached =
+        hashKey == null ? null : readCachedCount(provider, hashKey, filterHash, entityType);
+    final int count;
+    if (cached != null) {
+      count = cached;
+    } else {
+      count = supplier.getAsInt();
+      if (hashKey != null) {
+        writeCachedCount(provider, hashKey, filterHash, count, ttl);
+      }
     }
-
-    int count = supplier.getAsInt();
-    writeCachedCount(
-        provider, hashKey, filterHash, count, Duration.ofSeconds(config.listCountTtlSeconds));
     return count;
+  }
+
+  private static String currentCountHash(CacheProvider provider, String key, Duration ttl) {
+    String hashKey = null;
+    try {
+      final Optional<String> current = provider.hget(key, VERSION_FIELD);
+      if (current.isPresent()) {
+        hashKey = key + ":" + current.get();
+      } else {
+        // Concurrent initializers can each fill their own generation. Only the last is reachable.
+        final String version = UUID.randomUUID().toString();
+        if (provider.tryHset(key, Map.of(VERSION_FIELD, version), ttl)) {
+          hashKey = key + ":" + version;
+        }
+      }
+    } catch (RuntimeException e) {
+      LOG.debug("listCount cache version unavailable for {}", key, e);
+    }
+    return hashKey;
   }
 
   /**
@@ -168,20 +178,19 @@ public final class ListCountCache {
   }
 
   private static void invalidateCommittedCount(String entityType) {
-    if (EntityCacheBypass.isSkipped()) {
-      return;
+    final CacheProvider provider = CacheBundle.getCacheProvider();
+    final CacheConfig config = CacheBundle.getCacheConfig();
+    if (!EntityCacheBypass.isSkipped() && cacheAvailable(provider, config)) {
+      try {
+        provider.del(buildHashKey(entityType, config));
+      } catch (RuntimeException e) {
+        LOG.debug("listCount cache invalidate failed for {}: {}", entityType, e.getMessage());
+      }
     }
-    CacheProvider provider = CacheBundle.getCacheProvider();
-    CacheConfig config = CacheBundle.getCacheConfig();
-    if (provider == null || !provider.available() || config == null || config.redis == null) {
-      return;
-    }
-    String hashKey = buildHashKey(entityType, config);
-    try {
-      provider.del(hashKey);
-    } catch (Exception e) {
-      LOG.debug("listCount cache invalidate failed for {}: {}", entityType, e.getMessage());
-    }
+  }
+
+  private static boolean cacheAvailable(CacheProvider provider, CacheConfig config) {
+    return provider != null && provider.available() && config != null && config.redis != null;
   }
 
   private static String buildHashKey(String entityType, CacheConfig config) {

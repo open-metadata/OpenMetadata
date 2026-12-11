@@ -721,9 +721,8 @@ public class ListFilter extends Filter<ListFilter> {
    * announcements cross their start and end times — with no write to invalidate a cached count.
    *
    * <p>{@link org.openmetadata.service.cache.ListCountCache} hashes only {@code queryParams}, so
-   * such a count would be computed once and reused indefinitely; its TTL is refreshed by any write
-   * to the same entity type, and its invalidation hooks only fire on create/delete/restore. These
-   * filters therefore have to skip the cache rather than populate it.
+   * a time window can change while a cached count is still live. These filters therefore bypass
+   * the count cache.
    */
   public boolean isTimeDependent() {
     return queryParams.containsKey("announcementStatus") || queryParams.containsKey("active");
