@@ -14,19 +14,27 @@
 package org.openmetadata.service;
 
 import com.codahale.metrics.health.HealthCheck;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchRepository;
 
 /**
- * Liveness probe target for Dropwizard's admin connector ({@code /healthcheck}).
+ * Liveness probe target, served on Dropwizard's admin connector ({@code /healthcheck}) and by
+ * {@code GET /api/v1/system/health}.
  *
- * <p><b>This is a pure process-aliveness check by design.</b> If the JVM can run this method
- * and return a value, the pod is alive — that is all kubelet liveness needs to know. We
- * intentionally do <b>not</b> probe the database, the search backend, the cache provider,
- * or any other downstream system from here. Coupling the liveness probe to downstream
- * latency causes counterproductive restart loops: a slow but otherwise functional database
- * makes liveness fail, kubelet kills the pod, the new pod cold-starts (cold cache, fresh
- * connection storms, JIT warmup), the restart pressure pushes the database even harder,
- * and the cycle accelerates. Killing the process never speeds up the database.
+ * <p><b>It never probes a downstream system.</b> We intentionally do <b>not</b> check the
+ * database, the search cluster, the cache provider, or anything else over the network from here.
+ * Coupling the liveness probe to downstream latency causes counterproductive restart loops: a slow
+ * but otherwise functional database makes liveness fail, kubelet kills the pod, the new pod
+ * cold-starts (cold cache, fresh connection storms, JIT warmup), the restart pressure pushes the
+ * database even harder, and the cycle accelerates. Killing the process never speeds up the
+ * database.
+ *
+ * <p>It fails only for damage inside this process that a restart repairs and nothing else does:
+ * a search client whose HTTP I/O thread has died, after which every search request fails while the
+ * rest of the server keeps working (ADR:2026-12-11-liveness-fails-when-the-search-client-io-thread-dies).
+ * That state is read from memory, so the check stays as cheap as before.
  *
  * <p>Operators that want database/cache health visibility should:
  * <ul>
@@ -46,9 +54,28 @@ import lombok.extern.slf4j.Slf4j;
  */
 @Slf4j
 public class OpenMetadataServerHealthCheck extends HealthCheck {
+  static final String SEARCH_CLIENT_DEAD =
+      "Search client I/O thread died; search requests fail until the server restarts";
+
+  private final Supplier<SearchRepository> searchRepositorySupplier;
+
+  public OpenMetadataServerHealthCheck() {
+    this(Entity::getSearchRepository);
+  }
+
+  OpenMetadataServerHealthCheck(Supplier<SearchRepository> searchRepositorySupplier) {
+    this.searchRepositorySupplier = searchRepositorySupplier;
+  }
 
   @Override
   protected Result check() {
-    return Result.healthy();
+    return hasDeadSearchClient() ? Result.unhealthy(SEARCH_CLIENT_DEAD) : Result.healthy();
+  }
+
+  private boolean hasDeadSearchClient() {
+    final SearchRepository searchRepository = searchRepositorySupplier.get();
+    final SearchClient searchClient =
+        searchRepository == null ? null : searchRepository.getSearchClient();
+    return searchClient != null && searchClient.hasDeadIoThread();
   }
 }

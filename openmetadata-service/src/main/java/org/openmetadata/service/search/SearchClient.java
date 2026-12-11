@@ -984,6 +984,14 @@ public interface SearchClient
 
   boolean isNewClientAvailable();
 
+  /**
+   * True once one of this client's HTTP I/O threads has died. Unlike {@link #isClientAvailable()}
+   * it does no I/O and never recovers: only a restart replaces the thread.
+   */
+  default boolean hasDeadIoThread() {
+    return false;
+  }
+
   ElasticSearchConfiguration.SearchType getSearchType();
 
   <T> T getHighLevelClient();
