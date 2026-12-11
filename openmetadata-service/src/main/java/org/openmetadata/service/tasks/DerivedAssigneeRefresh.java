@@ -164,9 +164,10 @@ public final class DerivedAssigneeRefresh {
     }
   }
 
-  private static boolean holdsDerived(final Task task, final DerivedAssignees derived) {
-    return !derived.links().isEmpty()
-        && new LinkedHashSet<>(derived.links()).equals(links(task.getAssignees()));
+  // An empty list counts too: a refresh that emptied the row (strategy wait, or only the requester
+  // among the admins) and then failed on the engine is found here and its step brought in line.
+  static boolean holdsDerived(final Task task, final DerivedAssignees derived) {
+    return new LinkedHashSet<>(derived.links()).equals(links(task.getAssignees()));
   }
 
   /**

@@ -122,6 +122,15 @@ class DerivedAssigneesTest {
     assertFalse(DerivedAssigneeRefresh.holdsWhatTheRulePublished(task("alice", "carol"), step));
   }
 
+  @Test
+  void aTaskEmptiedForAnEmptyDerivedListStillHoldsItSoItsStepIsBroughtInLine() {
+    DerivedAssignees nobody =
+        new DerivedAssignees(List.of(), new Votes(1, 1, 0, 0), DerivedAssignees.Outcome.REASSIGN);
+
+    assertTrue(DerivedAssigneeRefresh.holdsDerived(task(), nobody));
+    assertFalse(DerivedAssigneeRefresh.holdsDerived(task("alice"), nobody));
+  }
+
   private static ApprovalStep step(Set<String> published, Set<String> voters) {
     return new ApprovalStep(
         "runtime-task",
