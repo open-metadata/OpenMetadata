@@ -30,7 +30,7 @@ import {
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty, isEqual } from 'lodash';
-import { useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import {
   ButtonProps as AriaButtonProps,
   PressEvent,
@@ -87,7 +87,7 @@ import {
   handleCardContainerKeyDown,
 } from '../ActivityFeedCardNew/ActivityFeedcardNew.utils';
 import { getReplyCountLabel } from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew.utils';
-import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { useActivityFeedActions } from '../ActivityFeedProvider/ActivityFeedProvider';
 import './task-feed-card.less';
 
 const getTaskRowGapClassName = (
@@ -154,7 +154,7 @@ const TaskFeedCardFromTask = ({
 }: TaskFeedCardFromTaskProps) => {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { setActiveTask, showTaskDrawer } = useActivityFeedProvider();
+  const { setActiveTask, showTaskDrawer } = useActivityFeedActions();
   const { currentUser } = useApplicationStore();
   const currentUserIds = useCurrentUserIds();
   const { isAdminUser } = useAuth();
@@ -206,8 +206,10 @@ const TaskFeedCardFromTask = ({
   };
 
   const handleCardClick = useCallback(() => {
-    onTaskClick?.(task);
-  }, [onTaskClick, task]);
+    if (!isActive) {
+      onTaskClick?.(task);
+    }
+  }, [onTaskClick, task, isActive]);
 
   const taskLinkTitleElement = useMemo(
     () =>
@@ -222,9 +224,16 @@ const TaskFeedCardFromTask = ({
               getTaskTypeMessageKey(task) ?? 'label.task'
             )} ${getNameFromFQN(entityFQN)} (${entityType})`}
             onClick={handleTaskLinkClick}>
-            <Typography className="m-r-xss task-details-id">{`#${taskDisplayId} `}</Typography>
+            <Typography
+              className="m-r-xss task-details-id tw:text-link"
+              size="text-sm"
+              weight="regular">{`#${taskDisplayId} `}</Typography>
 
-            <Typography className="m-r-xss  m-r-xss task-details-entity-link">
+            <Typography
+              className="m-r-xss task-details-entity-link"
+              color="secondary"
+              size="text-sm"
+              weight="regular">
               {t(getTaskTypeMessageKey(task) ?? 'label.task')}
             </Typography>
 
@@ -236,7 +245,10 @@ const TaskFeedCardFromTask = ({
               {getNameFromFQN(entityFQN)}
             </Typography>
 
-            <Typography className="p-l-xss text-sm entity-type">{`(${entityType})`}</Typography>
+            <Typography
+              className="p-l-xss entity-type tw:text-link"
+              size="text-sm"
+              weight="semibold">{`(${entityType})`}</Typography>
           </Button>
         </EntityPopOverCard>
       ) : null,
@@ -532,4 +544,4 @@ const TaskFeedCardFromTask = ({
   );
 };
 
-export default TaskFeedCardFromTask;
+export default memo(TaskFeedCardFromTask);

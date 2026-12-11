@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Database01, HomeLine, Plus } from '../icons';
+import { Database, HomeLine, Plus } from '../icons';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import React from 'react';
 import { Avatar } from '../components/base/avatar/avatar';
@@ -129,7 +129,7 @@ export const WithBreadcrumbAndSearch: Story = {
         }
         badge={<Badge color="brand">BETA</Badge>}
         breadcrumb={crumbs}
-        icon={Database01}
+        icon={Database}
         search={{ placeholder: 'Search...', 'aria-label': 'Search' }}
       />
     </Frame>
@@ -215,7 +215,7 @@ export const WithFooterTabs: Story = {
           { id: 'lineage', label: 'Lineage' },
           { id: 'quality', label: 'Data Quality', count: 12 },
         ]}
-        icon={Database01}
+        icon={Database}
       />
     </Frame>
   ),

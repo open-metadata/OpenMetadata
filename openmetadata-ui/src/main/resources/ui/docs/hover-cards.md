@@ -14,6 +14,9 @@ Hovering or keyboard-focusing an entity link (`EntityPopOverCard`) opens a hover
 | Services (13 kinds, one config), database, schema, ingestion pipeline | `src/utils/entity/hover-card/serviceHoverCard.configs.ts` |
 | Governance: domain, data product, glossary, glossary term, classification, tag, data contract, policy, ontology concept | `src/utils/entity/hover-card/governanceHoverCard.configs.ts` |
 | People: user, team, role, persona, bot | `src/utils/entity/hover-card/peopleHoverCard.configs.ts` |
+| Quality: test case, test suite, test definition, incident, KPI, alert, Data Insights chart | `src/utils/entity/hover-card/qualityHoverCard.configs.ts` |
+| AI: LLM model, MCP server, AI application, prompt template, context memory | `src/utils/entity/hover-card/aiHoverCard.configs.ts` |
+| Apps and collaboration: app, task, announcement, knowledge page, learning resource | `src/utils/entity/hover-card/appHoverCard.configs.ts` |
 | The owner hover card (`UserPopOverCard`, for owner chips and avatars): the user or team card with a profile link as its title | `src/components/common/PopOverCard/UserPopOverCard.tsx` |
 | Entity → card mapping, live-fact merging | `src/utils/entity/hover-card/hoverCard.utils.ts` |
 | Family colour per type (read synchronously by `getHoverCardFamily`) | `src/utils/entity/hover-card/hoverCard.constants.ts` |
@@ -44,8 +47,10 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
 
 - `toCard` returns data (`HoverCardView`); the card component draws it, so configs stay free of
   React and are unit-tested as plain functions.
-- View more uses `getEntityLink(entityType, fqn)`; set `viewMoreHref(fqn)` when the page is
-  somewhere else (a column opens its table's schema tab), or return `undefined` for none.
+- View more uses `getEntityLink(entityType, fqn)`; set `viewMoreHref(fqn, entity)` when the page is
+  somewhere else (a column opens its table's schema tab), or return `undefined` for none. The
+  entity is passed once it has loaded, for a link that depends on it (an alert's page depends on
+  its type, a table's test suite opens the table).
 - Set `fetch` only when `entityUtilClassBase.getEntityByFqn` has no handler for the type (a column
   uses `/columns/name/{fqn}`).
 - The family colour (wash and icon tile) is not in the config: add the type to
@@ -78,6 +83,24 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   (v3 amendment). The one exception is an ontology concept's hierarchy: its API has no count
   endpoint, so the card lists `superClasses`/`subClasses`, and re-fetches without them when the
   server refuses a hierarchy past its 10,000-axiom cap. People counts are in the v4 amendment.
+- Quality cards (`getQualityHoverCardView`) set `tintByStatus`: an error, warning or success status
+  tints the header through `ContextCard.Tone`, as on the quality board (a failed test red, a suite
+  with failures amber). `progress` draws a bar in the visual slot, such as a suite's pass rate, or a
+  ring (`shape: 'circle'`), such as a KPI against its target. An incident is opened by its
+  `stateId` (its header reads "Incident" until it loads), and a test definition has no View more (it
+  has no page). A Data Insights chart (`dataInsightCustomChart`) is built from its name alone, with
+  no request: a system chart is badged "Data Insights", any other "Custom" (ADR v5 amendment). A
+  markdown link to a type with no page keeps its hover card but does not navigate.
+- AI and app cards build on the governance view. An LLM model's status is its governance status;
+  an MCP server's and an AI application's is their development stage; a task's is its status, with
+  a badge for a Critical or High priority and a red Due pill once an open task is overdue. An app's
+  status is its last run, a live fact (ADR v6 amendment), and `appName` puts the app's own icon in
+  the tile. The AI types, memory, announcement and learning resource have no page in OpenMetadata:
+  `getRoutedViewMoreHref` gives no View more, and a markdown link to one keeps its card but does
+  not navigate, until a downstream build routes the type through `hasEntityLink`. A task opens its
+  asset's Tasks tab.
+- Shared helpers in `hoverCard.utils.ts`: `toPill` and `getMappedStatus` (a type's status map,
+  `Record<Value, StatusPresentation>`, to the card's status).
 - Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
   array the request asked for is shown even when it is 0; a missing value hides the pill.
 - The card applies the slot limits itself (4 pills, 2 rows, 2 chips then `+N`), so list rows in
