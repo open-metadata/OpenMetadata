@@ -16,6 +16,8 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 )
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.profiler.adaptors.dynamodb import DynamoDB
+from metadata.sampler.nosql.sampler import NoSQLSampler
+from metadata.utils.sqa_like_column import SQALikeColumn
 from metadata.workflow.classification import AutoClassificationWorkflow
 from metadata.workflow.metadata import MetadataWorkflow
 
@@ -149,3 +151,24 @@ def test_scan_projection(localstack_container, db_fqn, metadata, column_names, e
 
     assert len(items) == 1
     assert items[0] in expected_items
+
+
+def test_sampler_projects_selected_columns(db_service, db_fqn, metadata):
+    table = metadata.get_by_name(entity=Table, fqn=f"{db_fqn}.test_table")
+    sampler = NoSQLSampler(
+        service_connection_config=db_service.connection.config,
+        ometa_client=metadata,
+        entity=table,
+    )
+    scan_requests = []
+
+    def capture_scan_request(params, **_):
+        scan_requests.append((params["ProjectionExpression"], params["ExpressionAttributeNames"]))
+
+    sampler.connection.meta.client.meta.events.register("before-parameter-build.dynamodb.Scan", capture_scan_request)
+
+    sample = sampler.fetch_sample_data([SQALikeColumn(name="name", type=DataType.STRING)])
+
+    assert scan_requests == [("#c0", {"#c0": "name"})]
+    assert sample.columns == ["name"]
+    assert sorted(sample.rows) == [["Alice"], ["Bob"]]
