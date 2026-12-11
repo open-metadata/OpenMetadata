@@ -139,8 +139,26 @@ def test_changed_test_and_helper_directory_are_selected(repo):
     ) == {"unit/utils/test_fqn.py", "unit/ingestion/source/database/mysql/test_mysql.py"}
 
 
-def test_deleted_test_file_is_not_selected(repo):
-    assert selected(repo, "ingestion/tests/unit/utils/test_removed.py") == set()
+def test_deleting_an_imported_test_module_selects_its_importers(repo):
+    (repo / "ingestion/tests/unit/ingestion/source/database/postgres/test_postgres.py").unlink()
+    tests = selected(repo, "ingestion/tests/unit/ingestion/source/database/postgres/test_postgres.py")
+    assert "unit/ingestion/source/database/postgres/test_postgres_lineage.py" in tests
+
+
+def test_deleting_a_test_nothing_imports_runs_everything_rather_than_nothing(repo):
+    result = select(repo, ["ingestion/tests/unit/utils/test_removed.py"])
+    assert result.everything
+
+
+def test_a_module_imported_by_name_in_a_string_is_followed(repo):
+    test = repo / "ingestion/tests/unit/utils/test_dynamic.py"
+    test.write_text(
+        "from importlib import import_module\n\n"
+        "def test_it():\n"
+        "    assert import_module('metadata.ingestion.source.dashboard.looker.metadata')\n"
+    )
+    tests = selected(repo, "ingestion/src/metadata/ingestion/source/dashboard/looker/metadata.py")
+    assert "unit/utils/test_dynamic.py" in tests
 
 
 def test_changes_outside_python_select_nothing(repo):

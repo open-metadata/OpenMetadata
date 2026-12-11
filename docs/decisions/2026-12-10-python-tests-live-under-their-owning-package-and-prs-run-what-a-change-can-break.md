@@ -41,13 +41,15 @@ respects.
   setup, shared test data, build inputs, the selector or an unrecognised path runs everything. So does a
   Python change that selects no test: an empty selection never skips the suite. A moved file counts at
   both its old and its new path.
-- **Backstop.** The nightly run executes every test. It catches what static selection cannot see, such as
-  connectors loaded by name at runtime.
+- **Backstop.** Only pull requests select. The merge queue runs every unit test (`select-tests` stays off there),
+  so a miss is caught before main; the nightly run covers what reaches main without the queue, and what
+  static selection cannot see, such as connectors loaded by name at runtime.
 
 ## Consequences
 - **Faster PRs.** A connector change runs that connector's tests instead of the whole suite. Changes to
   shared code still run everything, so the gain depends on how often PRs touch only one connector.
-- **Misses reach main.** A selection miss lands on main and fails the next nightly run.
+- **Misses are caught late, not lost.** A selection miss passes the pull request and fails the merge queue's
+  full run, or the nightly run for a change merged without the queue.
 - **Revisit when** the nightly run regularly fails on changes that selection passed. A runtime-recorded
   map, as the browser tests use, would then be worth its infrastructure.
 - **Downstream distributions** that overlay the `metadata` namespace keep running their own full suites.

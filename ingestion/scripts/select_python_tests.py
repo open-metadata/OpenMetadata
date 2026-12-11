@@ -155,11 +155,15 @@ class ImportGraph:
                     anchor = package.split(".")[: len(package.split(".")) - node.level + 1]
                     base = ".".join([*anchor, base] if base else anchor)
                 names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                # import_module("metadata...") and patch("metadata...") name a module the code depends on
+                names = [node.value] if node.value.startswith("metadata.") and " " not in node.value else []
             for name in names:
                 if name.startswith(("metadata", "ingestion.tests")):
                     parts = name.split(".")
                     found.update(".".join(parts[:i]) for i in range(1, len(parts) + 1))
-        return {name for name in found if name in self.files or any(f.startswith(name + ".") for f in self.files)}
+        # Names of deleted modules stay, so a deletion still reaches the files that import it.
+        return found
 
     def affected(self, modules: set[str]) -> set[str]:
         """The modules and every module that imports one of them, transitively."""
@@ -241,7 +245,8 @@ def classify_test_path(rel: str, tests_root: Path) -> tuple[str, str]:
     elif Path(rel).parent == Path(suite) and name in SUITE_SETUP:
         kind = ("all", f"{suite} suite setup change")
     elif name.startswith("test_") and name.endswith(".py"):
-        kind = ("test", rel) if (tests_root / rel).exists() else ("skip", "")
+        # A deleted test still matters: its importers run, or everything does when none do.
+        kind = ("test", rel) if (tests_root / rel).exists() else ("deleted", rel)
     elif name.endswith(".py") or any(directory.glob("test_*.py")):
         kind = ("helper", Path(rel).parent.as_posix())
     else:
