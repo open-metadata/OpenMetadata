@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-09 (initial)
 - **Deciders:** ShelRoman
-- **Guard:** `TestS3SinkLineage` in `ingestion/tests/unit/topology/pipeline/test_kafkaconnect_s3_sink.py`
+- **Guard:** `TestS3SinkLineage` in `ingestion/tests/unit/ingestion/source/pipeline/kafkaconnect/test_kafkaconnect_s3_sink.py`
 - **Related:** https://github.com/open-metadata/OpenMetadata/issues/40191
 
 ## Context
