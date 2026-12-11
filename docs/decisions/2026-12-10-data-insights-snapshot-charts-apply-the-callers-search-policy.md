@@ -1,12 +1,14 @@
 # Data Insights snapshot charts apply the caller's search policy
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-10 (initial)
+- **Revisions:** v1 2026-12-10 (initial); v2 2026-12-11 (indexes whose owners are not nested;
+  report charts; defaults 6 and 7 decided)
 - **Deciders:** Search and access control maintainers
 - **Guard:** `DataInsightSnapshotFieldsTest`, `DataInsightSnapshotPolicyTest`,
   `DataInsightCopyIndexesTest`, `SearchPolicyPushdownSnapshotTest`, `ReadPolicyFactorySnapshotTest`,
   `SearchGatewayTest`, `ElasticSearchDataInsightChartPolicyTest`,
-  `OpenSearchDataInsightChartPolicyTest`, `DataInsightSnapshotAccessIT`,
+  `OpenSearchDataInsightChartPolicyTest`, `NonNestedOwnerIndexesTest`, `DataInsightReportAccessTest`,
+  `DataInsightChartQueryTest`, `KpiRepositoryTest`, `DataInsightSnapshotAccessIT`,
   `DataInsightCopySearchAccessIT`
 - **Related:** open-metadata/openmetadata-collate#9310;
   ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads (v5 withdraws its "empty when
@@ -42,7 +44,19 @@ indexes.
 - An unknown leaf excludes the rows it reaches and marks the policy inexact. A Data Insights chart
   needs exact rows, live or snapshot, so a policy that reaches an unknown leaf, or that was
   approximated when compiled, gets 403 instead of a count. A filtered chart read whose response
-  reports failed shards gets 403 too.
+  reports failed shards or a time-out gets 403 too, and a chart request must go to the one index
+  its policy was chosen for (`DataInsightChartQuery.requireRequestIndex`).
+- Snapshot indexes written before 1.13 map `owners` as a plain object, where an owner condition
+  cannot be rendered: Elasticsearch answers a nested query on such a path with no match and no
+  error, and OpenSearch fails the shard. When a filtered caller's snapshot policy reads owners, the
+  server asks the engine which indexes of the expression map `owners` as something other than
+  `nested` (`SearchClient.nonNestedOwnerIndexes`, field capabilities, cached for 30 seconds,
+  `SearchRepository.getNonNestedOwnerIndexes`), leaves them out of the read with a `must_not` on
+  `_index`, and marks the policy inexact. A read that needs exact rows (charts, aggregate, count by
+  type) gets 403; a search or export lists rows from the other indexes only. A policy without
+  owner conditions, an admin and a system read are unchanged. Rejected: `ignore_unmapped: false`
+  on the nested owner query, since the data-quality indexes the wildcard reaches through live
+  aliases have no `owners` field at all, so every owner-conditioned read would fail on them.
 - The rendering is chosen from the index expression a read names (`DataInsightCopyIndexes`), not
   from the kind of read. A filtered read is accepted only when every part of its expression is a
   name the server manages: an entity index or alias (`SearchRepository.getKnownIndexNames`), or a
@@ -53,12 +67,23 @@ indexes.
   Search switch off are not filtered and are served as before. Reading a single document by index
   and id stays limited to admins and bots.
 - The Data Insights page, Service Insights and the home-page widgets read through the same path,
-  so their snapshot charts are per caller as well.
+  so their snapshot charts are per caller as well. The web-analytics report charts of the Data
+  Insights page (`GET /v1/analytics/dataInsights/charts/aggregate`) read the report indexes, which
+  the caller's policy cannot filter: the chart types that list entities or users
+  (`MostViewedEntities`, `MostActiveUsers`, `UnusedAssets`) get 403 for a caller whose search is
+  filtered, the others (page views and active-user counts) stay catalog-wide, and
+  `dataReportIndex` must be a `DataReportIndex` value or the request gets 400
+  (`DataInsightReportAccess`).
+- `GET /v1/search/get/{index}/doc/{id}` stays limited to admins and bots; a bot that is not an
+  admin is not filtered on that endpoint, for copy indexes as for live ones.
 
 ### Defaults to confirm
 Each is one place in the code, so it can be changed on its own:
 1. A restricted caller sees their view as of the last snapshot: asset attributes as stored that
-   day, the caller's roles, teams and policies as of now (`ReadPolicyFactory.forSnapshot`).
+   day, the caller's roles, teams and policies as of now (`ReadPolicyFactory.forSnapshot`). Tag and
+   domain conditions match the name stored that day, so after a tag or domain rename the rows of
+   earlier days are judged as having no such tag or domain: a deny on the new tag name does not
+   reach them.
 2. OpenMetadata pages are per caller too and the "empty when scoped" rule is removed
    (`DataInsightSystemChartRepository.listChartData`, `getPreviewData`).
 3. Refusal is strict: any reachable unknown leaf refuses, even when the chart's own filter would
@@ -66,31 +91,40 @@ Each is one place in the code, so it can be changed on its own:
 4. `policyTags` and `reviewers` are not added to the copy yet, so those rules refuse
    (`DataInsightSnapshotFields`).
 5. Saved charts whose rows are stored and shown to other viewers are out of scope.
-6. A condition over all resources refuses every snapshot chart. Every attribute of `testCase` is
-   unknown on the copy (see above), so a rule conditioned on owner, domain, tag or team whose
-   resources are `All` cannot be judged for `testCase` rows, and default 3 refuses the chart even
-   when it counts no test cases. This covers every caller whose roles hold the shipped
-   `DomainOnlyAccessPolicy` (through `DomainOnlyAccessRole`); `TeamOnlyPolicy` when it is attached
-   to a team the caller belongs to, since its `matchTeam()` becomes an owner condition there; and
-   any custom policy of that shape. Domain or team isolation is a common reason to turn on search
-   access control. `ReadPolicyFactorySnapshotTest` pins the domain and owner cases. Options: keep
-   the refusal, or exclude `testCase` rows from snapshot charts for such callers so the rest are
-   counted.
-7. `GET /v1/kpi/{name}/kpiResult` and `GET /v1/kpi/{name}/latestKpiResult` are called by a user
-   with `VIEW_BASIC` on the KPI, and compute the KPI's chart over the whole copy under
-   `AccessScope.system(KPI_EVALUATION)` (`KpiRepository`), as the scheduled KPI evaluation does.
-   Options: keep them catalog-wide, as KPI targets are defined over the catalog, or read them in
-   the caller's scope like any other chart. Not changed here.
+6. **Decided: test case rows a policy cannot judge are left out.** Every attribute of `testCase`
+   is unknown on the copy (see above), so a rule conditioned on owner, domain, tag or team whose
+   resources are `All` cannot be judged for `testCase` rows. Those rows are excluded and the policy
+   stays exact for every other type, so the chart counts the rest
+   (`DataInsightSnapshotFields.LEFT_OUT_WHEN_UNJUDGED`, `DataInsightSnapshotPolicy`). Search reads of
+   the copy leave out the same rows. This covers the shipped `DomainOnlyAccessPolicy`,
+   `TeamOnlyPolicy` attached to a team, and custom policies of that shape. Consequence: such a caller
+   sees no test case rows on the snapshot, an undercount of test cases the caller may in fact view.
+   An admin, a caller the Search switch does not filter, and a policy without such a rule still see
+   them.
+7. **Decided: KPI results stay catalog-wide and drop group labels for filtered callers.**
+   `GET /v1/kpi/{name}/kpiResult` is computed over the whole copy under
+   `AccessScope.system(KPI_EVALUATION)`, as the scheduled evaluation does, so the value matches the
+   KPI target for every viewer. For a caller whose search is filtered each row keeps its day, metric
+   and count and loses `group` and `term`, the labels a grouped chart writes from document values
+   (`KpiRepository.getKpiResults`). `GET /v1/kpi/{name}/latestKpiResult` carries no labels and is
+   unchanged. The shipped KPI charts are not grouped; a KPI whose chart is edited to group by a
+   field is the case this covers.
 
 ## Consequences
 - Two callers can see different totals on the same chart, and a KPI (catalog-wide) can differ from
   a caller's own chart for the same metric.
 - Past days are judged with today's policy against each asset's attributes as stored that day, so
   a change of roles redraws the whole history.
-- A caller whose policy reaches an unknown leaf gets 403 on snapshot charts. Adding `policyTags`
-  and `reviewers` to the copy (and a marker for documents written before) turns the tag and
-  reviewer cases into counts; the all-resources case in default 6 depends on `testCase` instead.
-  Either changes `DataInsightSnapshotFields` and this record.
+- A caller whose policy reaches an unknown leaf gets 403 on snapshot charts, except for the test
+  case rows of default 6, which are left out. Adding `policyTags` and `reviewers` to the copy (and
+  a marker for documents written before) turns the tag and reviewer cases into counts; storing the
+  tested entity's attributes on `testCase` rows would count them under default 6. Either changes
+  `DataInsightSnapshotFields` and this record.
+- While a snapshot index written before 1.13 exists, an owner-conditioned caller gets 403 on
+  snapshot charts and searches that omit its rows; the next reindex of the copy, or deleting the
+  old backing indexes, ends it.
+- A filtered caller sees KPI values without group labels, and cannot see the report charts that
+  list entities or users.
 - A filtered caller that names an index the server does not manage gets 403 rather than the
   engine's "unknown index" answer.
 - The filter is user-specific, so dashboards hit the engine's request cache less.
