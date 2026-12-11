@@ -412,7 +412,7 @@
     },
     {
       "name": "tasks-activity",
-      "smoke": "playwright/e2e/Features/Tasks/TaskCreation.spec.ts",
+      "smoke": "playwright/e2e/Features/Tasks/TaskNavigation.spec.ts",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/tasks/**",
@@ -433,13 +433,11 @@
       ],
       "specs": [
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
-        "playwright/e2e/Features/Tasks.spec.ts",
         "playwright/e2e/Pages/Task*.spec.ts",
         "playwright/e2e/Features/Activity*.spec.ts",
         "playwright/e2e/Features/FeedEditorDuplicateId.spec.ts",
         "playwright/e2e/Features/Markdown.spec.ts",
         "playwright/e2e/Features/BlockEditor*.spec.ts",
-        "playwright/e2e/Features/Announcements/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/EntityActivityFeed.spec.ts",
         "playwright/e2e/Features/AIMode/Inbox*.spec.ts"
       ]
@@ -848,7 +846,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Features/Tasks/TaskCustomFormWorkflow.spec.ts"
       ]
     },
@@ -907,8 +904,7 @@
       "specs": [
         "playwright/e2e/Features/ActivityFeed.spec.ts",
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
-        "playwright/e2e/Pages/TasksUIFlow.spec.ts",
-        "playwright/e2e/Pages/TaskComments.spec.ts"
+        "playwright/e2e/Pages/TasksUIFlow.spec.ts"
       ]
     },
     {
@@ -1216,7 +1212,6 @@
         "playwright/e2e/Flow/LineageSettings.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
-        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts"
       ]
     },
@@ -1294,8 +1289,7 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Pages/DataMarketplace.spec.ts",
-        "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts"
+        "playwright/e2e/Pages/DataMarketplace.spec.ts"
       ]
     },
     {
@@ -1859,53 +1853,16 @@
       ]
     },
     {
-      "_comment": "System announcements: Settings > Notifications > Announcements (list, form, routed pages) and its AI-mode settings-modal section.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/components/platform/settings/announcements/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/platform/settings/SystemAnnouncementsPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/platform/settings/SystemAnnouncementFormPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/hooks/platform/useSystemAnnouncements*",
-        "openmetadata-ui/src/main/resources/ui/src/utils/platform/systemAnnouncements.utils*",
-        "openmetadata-ui/src/main/resources/ui/src/constants/platform/systemAnnouncements.constants.ts",
-        "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/notification/nativeNotificationSections.ts",
-        "openmetadata-ui-core-components/src/main/resources/ui/icons-custom/announcement-colored.svg",
-        "openmetadata-ui-core-components/src/main/resources/ui/src/icons/AnnouncementColored.tsx"
-      ],
-      "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts"
-      ]
-    },
-    {
-      "_comment": "Announcement pieces shared by system announcements and asset announcements: the REST client, the add/edit modal and its date field, and the drawer list with its delete dialog.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/rest/announcementsAPI.ts",
-        "openmetadata-ui/src/main/resources/ui/src/components/Modals/AnnouncementModal/**",
-        "openmetadata-ui/src/main/resources/ui/src/components/Announcement/**",
-        "openmetadata-ui/src/main/resources/ui/src/components/common/AnnouncementsWidget/**",
-        "openmetadata-ui/src/main/resources/ui/src/utils/AnnouncementsUtils.ts"
-      ],
-      "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts",
-        "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts",
-        "playwright/e2e/Features/Announcements/EntityHeaderAnnouncements.spec.ts"
-      ]
-    },
-    {
       "_comment": "The server's announcement repository and resource decide who may write announcements, so a change to them runs every spec that creates one through the server. No projects: each spec runs in the projects it belongs to.",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AnnouncementRepository.java",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/Announcement*.java"
       ],
       "specs": [
-        "playwright/e2e/Features/Announcements/*.spec.ts",
-        "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts",
         "playwright/e2e/Pages/Entity.spec.ts",
         "playwright/e2e/Pages/ServiceEntity.spec.ts",
         "playwright/e2e/Pages/Domains.spec.ts",
-        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts",
-        "playwright/e2e/Features/LandingPageWidgets/LandingPageCriticalAnnouncements.spec.ts"
+        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts"
       ]
     },
     {
@@ -2023,7 +1980,6 @@
         "playwright/e2e/Pages/Policies.spec.ts",
         "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
-        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
       ]
     },
