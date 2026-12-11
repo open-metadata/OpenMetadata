@@ -454,21 +454,25 @@ public class OpenLineageEntityResolver {
     String database = parts.length >= 3 ? parts[parts.length - 3] : null;
     String schema = parts[parts.length - 2];
     String table = parts[parts.length - 1];
+    // A catalog.schema.table name says which database the table is in, so a table with the same
+    // schema and name in another database is a different table. Matching it would point lineage
+    // at the wrong table, or at the input itself, instead of letting the missing one be created.
+    boolean databaseNamed = database != null;
     if (database == null) {
       database = OpenLineageDatasetNameNormalizer.extractGlueCatalogId(namespace);
     }
 
-    String result = resolveViaNamespaceMapping(namespace, database, schema, table);
+    String result = resolveViaNamespaceMapping(namespace, database, schema, table, databaseNamed);
     if (result == null) {
       result = resolveViaDatasource(datasourceName, database, schema, table);
     }
     if (result == null && database != null) {
       result = searchTableByFqnSuffix(database + "." + schema + "." + table);
     }
-    if (result == null && datasourceName != null) {
+    if (result == null && datasourceName != null && !databaseNamed) {
       result = searchTableByFqnPattern(datasourceName + ".%." + schema + "." + table);
     }
-    if (result == null) {
+    if (result == null && !databaseNamed) {
       result = searchTableByFqnSuffix(schema + "." + table);
     }
     return result;
@@ -485,7 +489,7 @@ public class OpenLineageEntityResolver {
   }
 
   private String resolveViaNamespaceMapping(
-      String namespace, String database, String schema, String table) {
+      String namespace, String database, String schema, String table, boolean databaseNamed) {
     String result = null;
     String mappedService = lookupServiceFromNamespace(namespace);
     if (mappedService != null) {
@@ -493,7 +497,7 @@ public class OpenLineageEntityResolver {
         result =
             searchTableByFqnPattern(mappedService + "." + database + "." + schema + "." + table);
       }
-      if (result == null) {
+      if (result == null && !databaseNamed) {
         result = searchTableByFqnPattern(mappedService + ".%.%" + schema + "." + table);
       }
       if (result != null) {

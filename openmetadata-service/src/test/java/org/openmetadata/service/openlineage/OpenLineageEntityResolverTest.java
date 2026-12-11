@@ -2165,6 +2165,93 @@ class OpenLineageEntityResolverTest {
   }
 
   @Test
+  void resolveDataset_threePartOutputInAnotherCatalog_createsItInsteadOfReusingTheInput() {
+    OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
+    OpenLineageEntityResolver resolver =
+        new OpenLineageEntityResolver(
+            true, "openlineage", Map.of("trino://trino:8080", "trino"), creator);
+    OpenLineageOutputDataset dataset =
+        new OpenLineageOutputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("catalog_b.first_schema.table");
+
+    // Only the input exists: same schema and table name, but in catalog_a.
+    String inputFqn = "trino.catalog_a.first_schema.table";
+    List<Table> catalog = List.of(tableWithFqn(inputFqn));
+    EntityReference inputRef =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType("table")
+            .withFullyQualifiedName(inputFqn);
+    EntityReference created =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType("table")
+            .withFullyQualifiedName("trino.catalog_b.first_schema.table");
+    when(creator.createTable(any(), any(), any()))
+        .thenReturn(OpenLineageResolution.resolved(created));
+
+    @SuppressWarnings("unchecked")
+    EntityRepository<Table> mockTableRepo = mock(EntityRepository.class);
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      mockedEntity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(mockTableRepo);
+      when(mockTableRepo.getFields(anyString())).thenReturn(mock(Fields.class));
+      when(mockTableRepo.listAll(any(Fields.class), any()))
+          .thenAnswer(invocation -> matchLike(catalog, invocation.getArgument(1)));
+      mockedEntity
+          .when(
+              () ->
+                  Entity.getEntityReferenceByName(
+                      eq(Entity.TABLE), eq(inputFqn), eq(Include.NON_DELETED)))
+          .thenReturn(inputRef);
+      stubNoContainers(mockedEntity);
+
+      EntityReference result = assertResolved(resolver.resolveDataset(dataset, "test_user"));
+
+      assertEquals(
+          created,
+          result,
+          "catalog_b.first_schema.table must not resolve to the catalog_a table of the same name");
+      verify(creator, times(1))
+          .createTable(
+              new TableLocation("trino", "catalog_b", "first_schema", "table"), null, "test_user");
+    }
+  }
+
+  @Test
+  void resolveTable_threePartNameInAnotherCatalog_doesNotMatchByDatasourceOrSuffix() {
+    OpenLineageEntityResolver resolver = new OpenLineageEntityResolver(false, "openlineage");
+    DatasetFacets facets =
+        new DatasetFacets().withDatasource(new DatasourceFacet().withName("trino"));
+    OpenLineageInputDataset dataset =
+        new OpenLineageInputDataset()
+            .withNamespace("trino://trino:8080")
+            .withName("catalog_b.first_schema.table")
+            .withFacets(facets);
+
+    List<Table> catalog = List.of(tableWithFqn("trino.catalog_a.first_schema.table"));
+
+    @SuppressWarnings("unchecked")
+    EntityRepository<Table> mockTableRepo = mock(EntityRepository.class);
+
+    try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
+      mockedEntity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(mockTableRepo);
+      when(mockTableRepo.getFields(anyString())).thenReturn(mock(Fields.class));
+      when(mockTableRepo.listAll(any(Fields.class), any()))
+          .thenAnswer(invocation -> matchLike(catalog, invocation.getArgument(1)));
+      mockedEntity
+          .when(
+              () ->
+                  Entity.getEntityReferenceByName(
+                      eq(Entity.TABLE), anyString(), eq(Include.NON_DELETED)))
+          .thenReturn(new EntityReference().withId(UUID.randomUUID()).withType("table"));
+
+      assertNull(resolver.resolveTable(dataset));
+    }
+  }
+
+  @Test
   void resolveDataset_twoPartName_leavesTheDatabaseToTheCreator() {
     OpenLineageEntityCreator creator = mock(OpenLineageEntityCreator.class);
     OpenLineageEntityResolver resolver =
