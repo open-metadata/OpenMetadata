@@ -74,7 +74,7 @@ in the PR template for you. You will check the CI and bot items below on the PR 
    trip for both of us.
 
 **Not run on the PR:** the Java integration tests and Playwright run in the **merge queue**, and
-SonarCloud runs on `main` and nightly. If your change touches them, run the impacted ones locally
+the Java and Python SonarCloud analyses run nightly on `main`. If your change touches them, run the impacted ones locally
 (`make java_affected_run`, `make playwright_affected_run`) and paste the results into the PR
 template. That way nothing surprises you after approval.
 

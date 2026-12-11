@@ -12,18 +12,22 @@
  */
 
 jest.mock(
-  '../assets/img/service-icon-clickzetta.svg',
+  '../assets/img/service-icon-clickzetta.webp',
   () => 'clickzetta-icon',
   { virtual: true }
 );
 
-import rill from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-rill.svg';
 import purview from '../assets/img/service-icon-ms-azure.png';
+import rill from '../assets/img/service-icon-rill.webp';
 import { getServiceIcon, getServiceLogoThemeClass } from './ServiceIconUtils';
 
 describe('ServiceIconUtils', () => {
   it('resolves the Clickzetta service icon case-insensitively', () => {
     expect(getServiceIcon('Clickzetta')).toBe('clickzetta-icon');
+  });
+
+  it('should return the Hex service icon', () => {
+    expect(getServiceIcon('Hex')).toBeDefined();
   });
 
   it('should return the Rill service icon', () => {

@@ -12,6 +12,7 @@
  */
 import { APIRequestContext } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { ApiEndpointClass } from '../../support/entity/ApiEndpointClass';
 import { ContainerClass } from '../../support/entity/ContainerClass';
 import { TableClass } from '../../support/entity/TableClass';
@@ -147,448 +148,476 @@ test.describe.serial(
       }
     });
 
-    test('should add and accept a requested table description', async ({
-      page,
-      browser,
-    }) => {
-      const requestedDescription =
-        'Requested description added by the assignee';
+    test(
+      'should add and accept a requested table description',
+      migratedTo.split(
+        'src/test/browser/activity-feed/DescriptionTasks.browser.test.tsx',
+        'TaskEntityTypeResolutionIT#approvedMetadataTaskAppliesToEntity'
+      ),
+      async ({ page, browser }) => {
+        const requestedDescription =
+          'Requested description added by the assignee';
 
-      await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-description',
-          entityType: 'table',
-          fqn: table.entityResponseData.fullyQualifiedName,
-        })
-      );
-
-      const task = await createDescriptionTaskFromForm({
-        page,
-        assigneeName: reviewerUser.responseData.name,
-      });
-      createdTaskIds.push(task.id);
-
-      const reviewerPage = await browser.newPage();
-      try {
-        await reviewerUser.signIn(reviewerPage);
-        await table.visitEntityPage(reviewerPage);
-        await openEntityTasksTab(reviewerPage);
-        await openTaskDetails(reviewerPage, task);
-        await editDescriptionAndAccept(reviewerPage, requestedDescription);
-
-        const { apiContext, afterAction } = await getApiContext(reviewerPage);
-        try {
-          await expect
-            .poll(async () => {
-              const entity = await fetchEntityDetails(
-                apiContext,
-                'table',
-                table.entityResponseData.fullyQualifiedName
-              );
-
-              return getPlainTextDescription(entity.description);
-            })
-            .toBe(requestedDescription);
-        } finally {
-          await afterAction();
-        }
-      } finally {
-        await reviewerPage.close();
-      }
-    });
-
-    test('should edit and accept a suggested table column description', async ({
-      page,
-      browser,
-    }) => {
-      const columnPath = table.entityLinkColumnsName[5];
-      const editedSuggestion =
-        'Edited suggestion accepted for the nested table column';
-
-      await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'update-description',
-          entityType: 'table',
-          fqn: table.entityResponseData.fullyQualifiedName,
-          field: 'columns',
-          value: columnPath,
-        })
-      );
-
-      const task = await createDescriptionTaskFromForm({
-        page,
-        assigneeName: reviewerUser.responseData.name,
-        description: 'Initial suggestion for the nested table column',
-      });
-      createdTaskIds.push(task.id);
-
-      const reviewerPage = await browser.newPage();
-      try {
-        await reviewerUser.signIn(reviewerPage);
-        await table.visitEntityPage(reviewerPage);
-        await openEntityTasksTab(reviewerPage);
-        await openTaskDetails(reviewerPage, task);
-        await editDescriptionAndAccept(reviewerPage, editedSuggestion);
-
-        const { apiContext, afterAction } = await getApiContext(reviewerPage);
-        try {
-          await expect
-            .poll(async () => {
-              const entity = await fetchEntityDetails(
-                apiContext,
-                'table',
-                table.entityResponseData.fullyQualifiedName
-              );
-              const field = findFieldByPath(
-                entity.columns ?? [],
-                columnPath.split('.')
-              );
-
-              return getPlainTextDescription(field?.description);
-            })
-            .toBe(editedSuggestion);
-        } finally {
-          await afterAction();
-        }
-      } finally {
-        await reviewerPage.close();
-      }
-    });
-
-    test('should add and accept a requested topic schema field description', async ({
-      page,
-      browser,
-    }) => {
-      const topicFieldPath = [
-        topic.children[0].name,
-        topic.children[0].children?.[0].name ?? '',
-        'last_name',
-      ].join('.');
-      const addedDescription =
-        'Assignee-added description for the topic schema field';
-
-      await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-description',
-          entityType: 'topic',
-          fqn: topic.entityResponseData.fullyQualifiedName,
-          field: 'messageSchema.schemaFields',
-          value: topicFieldPath,
-        })
-      );
-
-      const task = await createDescriptionTaskFromForm({
-        page,
-        assigneeName: reviewerUser.responseData.name,
-      });
-      createdTaskIds.push(task.id);
-
-      const reviewerPage = await browser.newPage();
-      try {
-        await reviewerUser.signIn(reviewerPage);
-        await topic.visitEntityPage(reviewerPage);
-        await openEntityTasksTab(reviewerPage);
-        await openTaskDetails(reviewerPage, task);
-        await editDescriptionAndAccept(reviewerPage, addedDescription);
-
-        const { apiContext, afterAction } = await getApiContext(reviewerPage);
-        try {
-          await expect
-            .poll(async () => {
-              const entity = await fetchEntityDetails(
-                apiContext,
-                'topic',
-                topic.entityResponseData.fullyQualifiedName
-              );
-              const field = findFieldByPath(
-                entity.messageSchema?.schemaFields ?? [],
-                topicFieldPath.split('.')
-              );
-
-              return getPlainTextDescription(field?.description);
-            })
-            .toBe(addedDescription);
-        } finally {
-          await afterAction();
-        }
-      } finally {
-        await reviewerPage.close();
-      }
-    });
-
-    test('should add and accept a requested api endpoint request schema field description', async ({
-      page,
-      browser,
-    }) => {
-      const requestFieldPath = 'default.name.last_name';
-      const addedDescription =
-        'Assignee-added description for the api request schema field';
-
-      await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-description',
-          entityType: 'apiEndpoint',
-          fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
-          field: 'requestSchema.schemaFields',
-          value: requestFieldPath,
-        })
-      );
-
-      const task = await createDescriptionTaskFromForm({
-        page,
-        assigneeName: reviewerUser.responseData.name,
-      });
-      createdTaskIds.push(task.id);
-
-      const reviewerPage = await browser.newPage();
-      try {
-        await reviewerUser.signIn(reviewerPage);
-        await apiEndpoint.visitEntityPage(reviewerPage);
-        await openEntityTasksTab(reviewerPage);
-        await openTaskDetails(reviewerPage, task);
-        await editDescriptionAndAccept(reviewerPage, addedDescription);
-
-        const { apiContext, afterAction } = await getApiContext(reviewerPage);
-        try {
-          await expect
-            .poll(async () => {
-              const entity = await fetchEntityDetails(
-                apiContext,
-                'apiEndpoint',
-                apiEndpoint.entityResponseData.fullyQualifiedName
-              );
-              const field = findFieldByPath(
-                entity.requestSchema?.schemaFields ?? [],
-                requestFieldPath.split('.')
-              );
-
-              return getPlainTextDescription(field?.description);
-            })
-            .toBe(addedDescription);
-        } finally {
-          await afterAction();
-        }
-      } finally {
-        await reviewerPage.close();
-      }
-    });
-
-    test('should edit and accept a suggested api endpoint response schema field description', async ({
-      page,
-      browser,
-    }) => {
-      test.slow();
-      const responseFieldPath = 'default.name.last_name';
-      const editedSuggestion =
-        'Edited suggestion accepted for the api response schema field';
-
-      await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'update-description',
-          entityType: 'apiEndpoint',
-          fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
-          field: 'responseSchema.schemaFields',
-          value: responseFieldPath,
-        })
-      );
-
-      const task = await createDescriptionTaskFromForm({
-        page,
-        assigneeName: reviewerUser.responseData.name,
-        description: 'Initial suggestion for the api response schema field',
-      });
-      createdTaskIds.push(task.id);
-
-      const reviewerPage = await browser.newPage();
-      try {
-        await reviewerUser.signIn(reviewerPage);
-        await apiEndpoint.visitEntityPage(reviewerPage);
-        await openEntityTasksTab(reviewerPage);
-        await openTaskDetails(reviewerPage, task);
-        await editDescriptionAndAccept(reviewerPage, editedSuggestion);
-
-        const { apiContext, afterAction } = await getApiContext(reviewerPage);
-        try {
-          await expect
-            .poll(async () => {
-              const entity = await fetchEntityDetails(
-                apiContext,
-                'apiEndpoint',
-                apiEndpoint.entityResponseData.fullyQualifiedName
-              );
-              const field = findFieldByPath(
-                entity.responseSchema?.schemaFields ?? [],
-                responseFieldPath.split('.')
-              );
-
-              return getPlainTextDescription(field?.description);
-            })
-            .toBe(editedSuggestion);
-        } finally {
-          await afterAction();
-        }
-      } finally {
-        await reviewerPage.close();
-      }
-    });
-
-    test('should decline a requested api endpoint request schema field description', async ({
-      page,
-      browser,
-    }) => {
-      const requestFieldPath = 'default.club_name';
-      const originalDescription = '';
-
-      await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'request-description',
-          entityType: 'apiEndpoint',
-          fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
-          field: 'requestSchema.schemaFields',
-          value: requestFieldPath,
-        })
-      );
-
-      const task = await createDescriptionTaskFromForm({
-        page,
-        assigneeName: reviewerUser.responseData.name,
-      });
-      createdTaskIds.push(task.id);
-
-      const reviewerPage = await browser.newPage();
-      try {
-        await reviewerUser.signIn(reviewerPage);
-        await apiEndpoint.visitEntityPage(reviewerPage);
-        await openEntityTasksTab(reviewerPage);
-        await openTaskDetails(reviewerPage, task);
-        await addCommentToTask(
-          reviewerPage,
-          'Declining the api request schema field description task.'
+        await requesterUser.signIn(page);
+        await openTaskForm(
+          page,
+          buildTaskRoute({
+            action: 'request-description',
+            entityType: 'table',
+            fqn: table.entityResponseData.fullyQualifiedName,
+          })
         );
-        await closeTaskFromDetails(reviewerPage);
 
-        const { apiContext, afterAction } = await getApiContext(reviewerPage);
+        const task = await createDescriptionTaskFromForm({
+          page,
+          assigneeName: reviewerUser.responseData.name,
+        });
+        createdTaskIds.push(task.id);
+
+        const reviewerPage = await browser.newPage();
         try {
-          await expect
-            .poll(async () => {
-              const taskResponse = await apiContext.get(
-                `/api/v1/tasks/${task.id}`
-              );
-              const taskDetails = await taskResponse.json();
+          await reviewerUser.signIn(reviewerPage);
+          await table.visitEntityPage(reviewerPage);
+          await openEntityTasksTab(reviewerPage);
+          await openTaskDetails(reviewerPage, task);
+          await editDescriptionAndAccept(reviewerPage, requestedDescription);
 
-              return taskDetails.status !== 'Open';
-            })
-            .toBe(true);
+          const { apiContext, afterAction } = await getApiContext(reviewerPage);
+          try {
+            await expect
+              .poll(async () => {
+                const entity = await fetchEntityDetails(
+                  apiContext,
+                  'table',
+                  table.entityResponseData.fullyQualifiedName
+                );
 
-          await expect
-            .poll(async () => {
-              const entity = await fetchEntityDetails(
-                apiContext,
-                'apiEndpoint',
-                apiEndpoint.entityResponseData.fullyQualifiedName
-              );
-              const field = findFieldByPath(
-                entity.requestSchema?.schemaFields ?? [],
-                requestFieldPath.split('.')
-              );
-
-              return getPlainTextDescription(field?.description);
-            })
-            .toBe(originalDescription);
+                return getPlainTextDescription(entity.description);
+              })
+              .toBe(requestedDescription);
+          } finally {
+            await afterAction();
+          }
         } finally {
-          await afterAction();
+          await reviewerPage.close();
         }
-      } finally {
-        await reviewerPage.close();
       }
-    });
+    );
 
-    test('should decline a suggested container column description', async ({
-      page,
-      browser,
-    }) => {
-      const containerColumnName =
-        container.entityResponseData.dataModel?.columns?.[0].name ?? '';
-      const originalDescription = getPlainTextDescription(
-        container.entityResponseData.dataModel?.columns?.[0].description
-      );
+    test(
+      'should edit and accept a suggested table column description',
+      migratedTo.split(
+        'src/test/browser/activity-feed/DescriptionTasks.browser.test.tsx',
+        'TaskResourceIT#testResolveColumnDescriptionUpdateTaskAppliesDescription'
+      ),
+      async ({ page, browser }) => {
+        const columnPath = table.entityLinkColumnsName[5];
+        const editedSuggestion =
+          'Edited suggestion accepted for the nested table column';
 
-      await requesterUser.signIn(page);
-      await openTaskForm(
-        page,
-        buildTaskRoute({
-          action: 'update-description',
-          entityType: 'container',
-          fqn: container.entityResponseData.fullyQualifiedName,
-          field: 'dataModel.columns',
-          value: containerColumnName,
-        })
-      );
-
-      const task = await createDescriptionTaskFromForm({
-        page,
-        assigneeName: reviewerUser.responseData.name,
-        description: 'Suggestion that should be declined for the container',
-      });
-      createdTaskIds.push(task.id);
-
-      const reviewerPage = await browser.newPage();
-      try {
-        await reviewerUser.signIn(reviewerPage);
-        await container.visitEntityPage(reviewerPage);
-        await openEntityTasksTab(reviewerPage);
-        await openTaskDetails(reviewerPage, task);
-        await addCommentToTask(
-          reviewerPage,
-          'Declining the container description task.'
+        await requesterUser.signIn(page);
+        await openTaskForm(
+          page,
+          buildTaskRoute({
+            action: 'update-description',
+            entityType: 'table',
+            fqn: table.entityResponseData.fullyQualifiedName,
+            field: 'columns',
+            value: columnPath,
+          })
         );
-        await closeTaskFromDetails(reviewerPage);
 
-        const { apiContext, afterAction } = await getApiContext(reviewerPage);
+        const task = await createDescriptionTaskFromForm({
+          page,
+          assigneeName: reviewerUser.responseData.name,
+          description: 'Initial suggestion for the nested table column',
+        });
+        createdTaskIds.push(task.id);
+
+        const reviewerPage = await browser.newPage();
         try {
-          await expect
-            .poll(async () => {
-              const taskResponse = await apiContext.get(
-                `/api/v1/tasks/${task.id}`
-              );
-              const taskDetails = await taskResponse.json();
+          await reviewerUser.signIn(reviewerPage);
+          await table.visitEntityPage(reviewerPage);
+          await openEntityTasksTab(reviewerPage);
+          await openTaskDetails(reviewerPage, task);
+          await editDescriptionAndAccept(reviewerPage, editedSuggestion);
 
-              return taskDetails.status !== 'Open';
-            })
-            .toBe(true);
+          const { apiContext, afterAction } = await getApiContext(reviewerPage);
+          try {
+            await expect
+              .poll(async () => {
+                const entity = await fetchEntityDetails(
+                  apiContext,
+                  'table',
+                  table.entityResponseData.fullyQualifiedName
+                );
+                const field = findFieldByPath(
+                  entity.columns ?? [],
+                  columnPath.split('.')
+                );
 
-          await expect
-            .poll(async () => {
-              const entity = await fetchEntityDetails(
-                apiContext,
-                'container',
-                container.entityResponseData.fullyQualifiedName
-              );
-              const field = findFieldByPath(entity.dataModel?.columns ?? [], [
-                containerColumnName,
-              ]);
-
-              return getPlainTextDescription(field?.description);
-            })
-            .toBe(originalDescription);
+                return getPlainTextDescription(field?.description);
+              })
+              .toBe(editedSuggestion);
+          } finally {
+            await afterAction();
+          }
         } finally {
-          await afterAction();
+          await reviewerPage.close();
         }
-      } finally {
-        await reviewerPage.close();
       }
-    });
+    );
+
+    test(
+      'should add and accept a requested topic schema field description',
+      migratedTo.split(
+        'src/test/browser/activity-feed/DescriptionTasks.browser.test.tsx',
+        'TaskNestedFieldResolutionIT#approvedDescriptionTaskWritesTheNestedField'
+      ),
+      async ({ page, browser }) => {
+        const topicFieldPath = [
+          topic.children[0].name,
+          topic.children[0].children?.[0].name ?? '',
+          'last_name',
+        ].join('.');
+        const addedDescription =
+          'Assignee-added description for the topic schema field';
+
+        await requesterUser.signIn(page);
+        await openTaskForm(
+          page,
+          buildTaskRoute({
+            action: 'request-description',
+            entityType: 'topic',
+            fqn: topic.entityResponseData.fullyQualifiedName,
+            field: 'messageSchema.schemaFields',
+            value: topicFieldPath,
+          })
+        );
+
+        const task = await createDescriptionTaskFromForm({
+          page,
+          assigneeName: reviewerUser.responseData.name,
+        });
+        createdTaskIds.push(task.id);
+
+        const reviewerPage = await browser.newPage();
+        try {
+          await reviewerUser.signIn(reviewerPage);
+          await topic.visitEntityPage(reviewerPage);
+          await openEntityTasksTab(reviewerPage);
+          await openTaskDetails(reviewerPage, task);
+          await editDescriptionAndAccept(reviewerPage, addedDescription);
+
+          const { apiContext, afterAction } = await getApiContext(reviewerPage);
+          try {
+            await expect
+              .poll(async () => {
+                const entity = await fetchEntityDetails(
+                  apiContext,
+                  'topic',
+                  topic.entityResponseData.fullyQualifiedName
+                );
+                const field = findFieldByPath(
+                  entity.messageSchema?.schemaFields ?? [],
+                  topicFieldPath.split('.')
+                );
+
+                return getPlainTextDescription(field?.description);
+              })
+              .toBe(addedDescription);
+          } finally {
+            await afterAction();
+          }
+        } finally {
+          await reviewerPage.close();
+        }
+      }
+    );
+
+    test(
+      'should add and accept a requested api endpoint request schema field description',
+      migratedTo.split(
+        'src/test/browser/activity-feed/DescriptionTasks.browser.test.tsx',
+        'TaskNestedFieldResolutionIT#approvedDescriptionTaskWritesTheNestedField'
+      ),
+      async ({ page, browser }) => {
+        const requestFieldPath = 'default.name.last_name';
+        const addedDescription =
+          'Assignee-added description for the api request schema field';
+
+        await requesterUser.signIn(page);
+        await openTaskForm(
+          page,
+          buildTaskRoute({
+            action: 'request-description',
+            entityType: 'apiEndpoint',
+            fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
+            field: 'requestSchema.schemaFields',
+            value: requestFieldPath,
+          })
+        );
+
+        const task = await createDescriptionTaskFromForm({
+          page,
+          assigneeName: reviewerUser.responseData.name,
+        });
+        createdTaskIds.push(task.id);
+
+        const reviewerPage = await browser.newPage();
+        try {
+          await reviewerUser.signIn(reviewerPage);
+          await apiEndpoint.visitEntityPage(reviewerPage);
+          await openEntityTasksTab(reviewerPage);
+          await openTaskDetails(reviewerPage, task);
+          await editDescriptionAndAccept(reviewerPage, addedDescription);
+
+          const { apiContext, afterAction } = await getApiContext(reviewerPage);
+          try {
+            await expect
+              .poll(async () => {
+                const entity = await fetchEntityDetails(
+                  apiContext,
+                  'apiEndpoint',
+                  apiEndpoint.entityResponseData.fullyQualifiedName
+                );
+                const field = findFieldByPath(
+                  entity.requestSchema?.schemaFields ?? [],
+                  requestFieldPath.split('.')
+                );
+
+                return getPlainTextDescription(field?.description);
+              })
+              .toBe(addedDescription);
+          } finally {
+            await afterAction();
+          }
+        } finally {
+          await reviewerPage.close();
+        }
+      }
+    );
+
+    test(
+      'should edit and accept a suggested api endpoint response schema field description',
+      migratedTo.split(
+        'src/test/browser/activity-feed/DescriptionTasks.browser.test.tsx',
+        'TaskNestedFieldResolutionIT#approvedDescriptionTaskWritesTheNestedField'
+      ),
+      async ({ page, browser }) => {
+        test.slow();
+        const responseFieldPath = 'default.name.last_name';
+        const editedSuggestion =
+          'Edited suggestion accepted for the api response schema field';
+
+        await requesterUser.signIn(page);
+        await openTaskForm(
+          page,
+          buildTaskRoute({
+            action: 'update-description',
+            entityType: 'apiEndpoint',
+            fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
+            field: 'responseSchema.schemaFields',
+            value: responseFieldPath,
+          })
+        );
+
+        const task = await createDescriptionTaskFromForm({
+          page,
+          assigneeName: reviewerUser.responseData.name,
+          description: 'Initial suggestion for the api response schema field',
+        });
+        createdTaskIds.push(task.id);
+
+        const reviewerPage = await browser.newPage();
+        try {
+          await reviewerUser.signIn(reviewerPage);
+          await apiEndpoint.visitEntityPage(reviewerPage);
+          await openEntityTasksTab(reviewerPage);
+          await openTaskDetails(reviewerPage, task);
+          await editDescriptionAndAccept(reviewerPage, editedSuggestion);
+
+          const { apiContext, afterAction } = await getApiContext(reviewerPage);
+          try {
+            await expect
+              .poll(async () => {
+                const entity = await fetchEntityDetails(
+                  apiContext,
+                  'apiEndpoint',
+                  apiEndpoint.entityResponseData.fullyQualifiedName
+                );
+                const field = findFieldByPath(
+                  entity.responseSchema?.schemaFields ?? [],
+                  responseFieldPath.split('.')
+                );
+
+                return getPlainTextDescription(field?.description);
+              })
+              .toBe(editedSuggestion);
+          } finally {
+            await afterAction();
+          }
+        } finally {
+          await reviewerPage.close();
+        }
+      }
+    );
+
+    test(
+      'should decline a requested api endpoint request schema field description',
+      migratedTo.split(
+        'src/test/browser/activity-feed/DescriptionTasks.browser.test.tsx',
+        'TaskResourceIT#testCloseEndpointWithComment'
+      ),
+      async ({ page, browser }) => {
+        const requestFieldPath = 'default.club_name';
+        const originalDescription = '';
+
+        await requesterUser.signIn(page);
+        await openTaskForm(
+          page,
+          buildTaskRoute({
+            action: 'request-description',
+            entityType: 'apiEndpoint',
+            fqn: apiEndpoint.entityResponseData.fullyQualifiedName,
+            field: 'requestSchema.schemaFields',
+            value: requestFieldPath,
+          })
+        );
+
+        const task = await createDescriptionTaskFromForm({
+          page,
+          assigneeName: reviewerUser.responseData.name,
+        });
+        createdTaskIds.push(task.id);
+
+        const reviewerPage = await browser.newPage();
+        try {
+          await reviewerUser.signIn(reviewerPage);
+          await apiEndpoint.visitEntityPage(reviewerPage);
+          await openEntityTasksTab(reviewerPage);
+          await openTaskDetails(reviewerPage, task);
+          await addCommentToTask(
+            reviewerPage,
+            'Declining the api request schema field description task.'
+          );
+          await closeTaskFromDetails(reviewerPage);
+
+          const { apiContext, afterAction } = await getApiContext(reviewerPage);
+          try {
+            await expect
+              .poll(async () => {
+                const taskResponse = await apiContext.get(
+                  `/api/v1/tasks/${task.id}`
+                );
+                const taskDetails = await taskResponse.json();
+
+                return taskDetails.status !== 'Open';
+              })
+              .toBe(true);
+
+            await expect
+              .poll(async () => {
+                const entity = await fetchEntityDetails(
+                  apiContext,
+                  'apiEndpoint',
+                  apiEndpoint.entityResponseData.fullyQualifiedName
+                );
+                const field = findFieldByPath(
+                  entity.requestSchema?.schemaFields ?? [],
+                  requestFieldPath.split('.')
+                );
+
+                return getPlainTextDescription(field?.description);
+              })
+              .toBe(originalDescription);
+          } finally {
+            await afterAction();
+          }
+        } finally {
+          await reviewerPage.close();
+        }
+      }
+    );
+
+    test(
+      'should decline a suggested container column description',
+      migratedTo.split(
+        'src/test/browser/activity-feed/DescriptionTasks.browser.test.tsx',
+        'TaskResourceIT#testRejectDescriptionUpdateTaskDoesNotApplyChanges'
+      ),
+      async ({ page, browser }) => {
+        const containerColumnName =
+          container.entityResponseData.dataModel?.columns?.[0].name ?? '';
+        const originalDescription = getPlainTextDescription(
+          container.entityResponseData.dataModel?.columns?.[0].description
+        );
+
+        await requesterUser.signIn(page);
+        await openTaskForm(
+          page,
+          buildTaskRoute({
+            action: 'update-description',
+            entityType: 'container',
+            fqn: container.entityResponseData.fullyQualifiedName,
+            field: 'dataModel.columns',
+            value: containerColumnName,
+          })
+        );
+
+        const task = await createDescriptionTaskFromForm({
+          page,
+          assigneeName: reviewerUser.responseData.name,
+          description: 'Suggestion that should be declined for the container',
+        });
+        createdTaskIds.push(task.id);
+
+        const reviewerPage = await browser.newPage();
+        try {
+          await reviewerUser.signIn(reviewerPage);
+          await container.visitEntityPage(reviewerPage);
+          await openEntityTasksTab(reviewerPage);
+          await openTaskDetails(reviewerPage, task);
+          await addCommentToTask(
+            reviewerPage,
+            'Declining the container description task.'
+          );
+          await closeTaskFromDetails(reviewerPage);
+
+          const { apiContext, afterAction } = await getApiContext(reviewerPage);
+          try {
+            await expect
+              .poll(async () => {
+                const taskResponse = await apiContext.get(
+                  `/api/v1/tasks/${task.id}`
+                );
+                const taskDetails = await taskResponse.json();
+
+                return taskDetails.status !== 'Open';
+              })
+              .toBe(true);
+
+            await expect
+              .poll(async () => {
+                const entity = await fetchEntityDetails(
+                  apiContext,
+                  'container',
+                  container.entityResponseData.fullyQualifiedName
+                );
+                const field = findFieldByPath(entity.dataModel?.columns ?? [], [
+                  containerColumnName,
+                ]);
+
+                return getPlainTextDescription(field?.description);
+              })
+              .toBe(originalDescription);
+          } finally {
+            await afterAction();
+          }
+        } finally {
+          await reviewerPage.close();
+        }
+      }
+    );
   }
 );

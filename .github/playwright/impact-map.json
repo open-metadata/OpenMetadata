@@ -25,10 +25,6 @@
       "specs": ["playwright/e2e/Features/DataAssetRulesDisabled.spec.ts"]
     },
     {
-      "projects": ["DomainIsolation"],
-      "specs": ["playwright/e2e/Features/DomainIsolation/**/*.spec.ts"]
-    },
-    {
       "projects": ["search-nightly"],
       "specs": ["playwright/e2e/Search/SearchRelevance.spec.ts"]
     },
@@ -217,8 +213,6 @@
       "specs": [
         "playwright/e2e/Features/Glossary/**/*.spec.ts",
         "playwright/e2e/Pages/Glossary*.spec.ts",
-        "playwright/e2e/Features/Permissions/GlossaryPermissions.spec.ts",
-        "playwright/e2e/VersionPages/GlossaryVersionPage.spec.ts",
         "playwright/e2e/Pages/Tag*.spec.ts",
         "playwright/e2e/Pages/EditClassification.spec.ts",
         "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts",
@@ -242,13 +236,7 @@
         "openmetadata-ui/src/main/resources/ui/src/pages/CustomizableDataProductPage/**"
       ],
       "specs": [
-        "playwright/e2e/Pages/Domain*.spec.ts",
-        "playwright/e2e/Pages/DataProduct*.spec.ts",
-        "playwright/e2e/Features/DataProduct*.spec.ts",
-        "playwright/e2e/Features/DomainTierCertificationVoting.spec.ts",
-        "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
-        "playwright/e2e/Features/DomainNavFilter/**/*.spec.ts",
-        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts"
+        "playwright/e2e/Pages/Domain*.spec.ts"
       ]
     },
     {
@@ -279,12 +267,9 @@
       "specs": [
         "playwright/e2e/Features/DataQuality/**/*.spec.ts",
         "playwright/e2e/Features/IncidentManager*.spec.ts",
-        "playwright/e2e/Features/FailedTestCaseSampleData.spec.ts",
         "playwright/e2e/Features/CustomMetric.spec.ts",
         "playwright/e2e/Features/TestSuite*.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts",
-        "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
-        "playwright/e2e/VersionPages/TestCaseVersionPage.spec.ts",
         "playwright/e2e/Features/AIMode/Observability*.spec.ts",
         "playwright/e2e/Features/AIMode/IncidentGroups.spec.ts",
         "playwright/e2e/Features/AIMode/TestCase*.spec.ts"
@@ -412,7 +397,7 @@
     },
     {
       "name": "tasks-activity",
-      "smoke": "playwright/e2e/Features/Tasks/TaskCreation.spec.ts",
+      "smoke": "playwright/e2e/Features/Tasks/TaskNavigation.spec.ts",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/tasks/**",
@@ -433,13 +418,11 @@
       ],
       "specs": [
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
-        "playwright/e2e/Features/Tasks.spec.ts",
         "playwright/e2e/Pages/Task*.spec.ts",
         "playwright/e2e/Features/Activity*.spec.ts",
         "playwright/e2e/Features/FeedEditorDuplicateId.spec.ts",
         "playwright/e2e/Features/Markdown.spec.ts",
         "playwright/e2e/Features/BlockEditor*.spec.ts",
-        "playwright/e2e/Features/Announcements/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/EntityActivityFeed.spec.ts",
         "playwright/e2e/Features/AIMode/Inbox*.spec.ts"
       ]
@@ -538,8 +521,6 @@
       "specs": [
         "playwright/e2e/Flow/NotificationAlerts.spec.ts",
         "playwright/e2e/Flow/ObservabilityAlerts.spec.ts",
-        "playwright/e2e/Flow/AlertRecipients.spec.ts",
-        "playwright/e2e/Flow/AlertSeveralSources.spec.ts",
         "playwright/e2e/Features/AIMode/Ai*Alert*.spec.ts"
       ]
     },
@@ -685,8 +666,7 @@
       ],
       "specs": [
         "playwright/e2e/Features/ContextCenter*.spec.ts",
-        "playwright/e2e/Features/ArticleCustomProperties.spec.ts",
-        "playwright/e2e/Features/PersonaAIContext*.spec.ts"
+        "playwright/e2e/Features/ArticleCustomProperties.spec.ts"
       ]
     },
     {
@@ -848,7 +828,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Features/Tasks/TaskCustomFormWorkflow.spec.ts"
       ]
     },
@@ -907,8 +886,7 @@
       "specs": [
         "playwright/e2e/Features/ActivityFeed.spec.ts",
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
-        "playwright/e2e/Pages/TasksUIFlow.spec.ts",
-        "playwright/e2e/Pages/TaskComments.spec.ts"
+        "playwright/e2e/Pages/TasksUIFlow.spec.ts"
       ]
     },
     {
@@ -1025,7 +1003,6 @@
         "playwright/e2e/Features/DataQuality/**/*.spec.ts",
         "playwright/e2e/Features/Table.spec.ts",
         "playwright/e2e/Features/IncidentManager.spec.ts",
-        "playwright/e2e/Features/IncidentManagerPagination.spec.ts",
         "playwright/e2e/Flow/ObservabilityAlerts.spec.ts",
         "playwright/e2e/Flow/NotificationAlerts.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
@@ -1076,9 +1053,6 @@
         "playwright/e2e/Features/AutoPilot.spec.ts",
         "playwright/e2e/Features/DataQuality/AddTestCaseNewFlow.spec.ts",
         "playwright/e2e/Features/DataQuality/DataQuality.spec.ts",
-        "playwright/e2e/Features/DataQuality/Dimensionality.spec.ts",
-        "playwright/e2e/Features/DataQuality/Profiler.spec.ts",
-        "playwright/e2e/Features/DataQuality/ProfilerIngestionForm.spec.ts",
         "playwright/e2e/Features/IncidentManager.spec.ts",
         "playwright/e2e/Features/ServiceAgentsDeploymentSummary.spec.ts",
         "playwright/e2e/Features/ServiceAgentsLiveProgress.spec.ts",
@@ -1160,20 +1134,7 @@
       "projects": ["chromium", "Basic", "ImportExport"],
       "specs": [
         "playwright/e2e/Features/Glossary/**/*.spec.ts",
-        "playwright/e2e/Pages/*Glossary*.spec.ts",
-        "playwright/e2e/VersionPages/GlossaryVersionPage.spec.ts"
-      ]
-    },
-    {
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/components/Settings/GlossaryTermRelation/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/Settings/GlossaryTermRelation/**",
-        "openmetadata-service/src/main/java/org/openmetadata/service/resources/system/**",
-        "openmetadata-spec/src/main/resources/json/schema/configuration/glossaryTermRelationSettings.json"
-      ],
-      "projects": ["chromium", "Basic"],
-      "specs": [
-        "playwright/e2e/Pages/GlossaryTermRelationSettings.spec.ts"
+        "playwright/e2e/Pages/*Glossary*.spec.ts"
       ]
     },
     {
@@ -1188,8 +1149,7 @@
       "projects": ["chromium", "Basic", "DomainIsolation", "Reindex"],
       "specs": [
         "playwright/e2e/**/*Domain*.spec.ts",
-        "playwright/e2e/**/*DataProduct*.spec.ts",
-        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts"
+        "playwright/e2e/**/*DataProduct*.spec.ts"
       ]
     },
     {
@@ -1201,7 +1161,6 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Features/LandingPageWidgets/DomainDataProductsWidgets.spec.ts",
         "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts"
       ]
     },
@@ -1215,8 +1174,6 @@
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
         "playwright/e2e/Flow/LineageSettings.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
-        "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
-        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts"
       ]
     },
@@ -1294,8 +1251,7 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Pages/DataMarketplace.spec.ts",
-        "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts"
+        "playwright/e2e/Pages/DataMarketplace.spec.ts"
       ]
     },
     {
@@ -1308,14 +1264,8 @@
       "projects": ["chromium", "Basic"],
       "specs": [
         "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
-        "playwright/e2e/Features/DataQuality/CertificationFilter.spec.ts",
-        "playwright/e2e/Features/DataQuality/DataObservabilityGovernanceTab.spec.ts",
-        "playwright/e2e/Features/DataQuality/DataQualityDashboard.spec.ts",
-        "playwright/e2e/Features/DataQuality/TestDefinitionFilters.spec.ts",
-        "playwright/e2e/Features/DomainFilterQueryFilter.spec.ts",
         "playwright/e2e/Features/ImpactAnalysis.spec.ts",
         "playwright/e2e/Pages/AuditLogs.spec.ts",
-        "playwright/e2e/Pages/DataProductCertificationFilter.spec.ts",
         "playwright/e2e/Pages/ExploreTree.spec.ts",
         "playwright/e2e/Pages/LearningResources.spec.ts",
         "playwright/e2e/Pages/Lineage/LineageFilters.spec.ts"
@@ -1523,8 +1473,7 @@
         "playwright/e2e/Pages/TagPageRightPanel.spec.ts",
         "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts",
         "playwright/e2e/Features/TagsSuggestion.spec.ts",
-        "playwright/e2e/Features/MutuallyExclusiveColumnTags.spec.ts",
-        "playwright/e2e/Features/ColumnBulkOperationsTagsGlossary.spec.ts"
+        "playwright/e2e/Features/MutuallyExclusiveColumnTags.spec.ts"
       ]
     },
     {
@@ -1646,33 +1595,6 @@
       ]
     },
     {
-      "_comment": "Persona AI Context moved from Persona settings to Context Center. Cover its page, route, API, and shared Playwright navigation so a relocation cannot leave its E2E suites out of targeted CI.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/playwright/utils/personaAIContext.ts",
-        "openmetadata-ui/src/main/resources/ui/src/components/AppRouter/ContextCenterRouter/ContextCenterRouter.tsx",
-        "openmetadata-ui/src/main/resources/ui/src/components/ContextCenter/PersonaAIContext/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/ContextCenterPage/ContextCenterAIContextPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/Persona/PersonaDetailsPage/PersonaDetailsPage.tsx",
-        "openmetadata-ui/src/main/resources/ui/src/rest/PersonaAPI.ts",
-        "openmetadata-ui/src/main/resources/ui/src/utils/ContextCenterClassBase.ts",
-        "openmetadata-ui/src/main/resources/ui/src/utils/PersonaAIContextUtils.ts",
-        "openmetadata-service/src/main/java/org/openmetadata/service/aicontext/**",
-        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/PersonaRepository.java",
-        "openmetadata-service/src/main/java/org/openmetadata/service/resources/teams/PersonaResource.java",
-        "openmetadata-spec/src/main/resources/json/schema/type/personaContext.json",
-        "openmetadata-spec/src/main/resources/json/schema/type/personaContextDefinition.json",
-        "openmetadata-spec/src/main/resources/json/schema/type/personaContextStatus.json"
-      ],
-      "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Features/PersonaAIContextRules.spec.ts",
-        "playwright/e2e/Features/PersonaAIContext.spec.ts",
-        "playwright/e2e/Features/PersonaAIContextRuleCardAndStates.spec.ts",
-        "playwright/e2e/Features/PersonaAIContextPermissions.spec.ts",
-        "playwright/e2e/Features/PersonaAIContextList.spec.ts"
-      ]
-    },
-    {
       "_comment": "Metric page, custom-metric page, bulk-edit grid, and the CSV import/export machinery all funnel through this cluster. MetricBulkImportExportEdit + BulkImport + ClassificationImportExport have been ejecting PRs from the merge queue because none of them named these paths — PR CI skipped them entirely and the queue was the first place they ran. The two playwright helpers are included so a wait/selector fix in importUtils.ts also routes back to the specs that consume it.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/pages/MetricsPage/**",
@@ -1728,7 +1650,6 @@
         "playwright/e2e/Features/CertificationDropdown.spec.ts",
         "playwright/e2e/Features/SystemCertificationTags.spec.ts",
         "playwright/e2e/Pages/Entity.spec.ts",
-        "playwright/e2e/Features/DomainTierCertificationVoting.spec.ts",
         "playwright/e2e/Features/BulkEditEntity.spec.ts",
         "playwright/e2e/Features/BulkImport.spec.ts"
       ]
@@ -1742,8 +1663,7 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
-        "playwright/e2e/Features/ColumnSorting.spec.ts",
-        "playwright/e2e/Features/ColumnBulkOperationsTagsGlossary.spec.ts"
+        "playwright/e2e/Features/ColumnSorting.spec.ts"
       ]
     },
     {
@@ -1789,7 +1709,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Features/Glossary/GlossaryPersonaCustomization.spec.ts",
         "playwright/e2e/Pages/Glossary.spec.ts"
       ]
     },
@@ -1859,53 +1778,16 @@
       ]
     },
     {
-      "_comment": "System announcements: Settings > Notifications > Announcements (list, form, routed pages) and its AI-mode settings-modal section.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/components/platform/settings/announcements/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/platform/settings/SystemAnnouncementsPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/pages/platform/settings/SystemAnnouncementFormPage/**",
-        "openmetadata-ui/src/main/resources/ui/src/hooks/platform/useSystemAnnouncements*",
-        "openmetadata-ui/src/main/resources/ui/src/utils/platform/systemAnnouncements.utils*",
-        "openmetadata-ui/src/main/resources/ui/src/constants/platform/systemAnnouncements.constants.ts",
-        "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/notification/nativeNotificationSections.ts",
-        "openmetadata-ui-core-components/src/main/resources/ui/icons-custom/announcement-colored.svg",
-        "openmetadata-ui-core-components/src/main/resources/ui/src/icons/AnnouncementColored.tsx"
-      ],
-      "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts"
-      ]
-    },
-    {
-      "_comment": "Announcement pieces shared by system announcements and asset announcements: the REST client, the add/edit modal and its date field, and the drawer list with its delete dialog.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/rest/announcementsAPI.ts",
-        "openmetadata-ui/src/main/resources/ui/src/components/Modals/AnnouncementModal/**",
-        "openmetadata-ui/src/main/resources/ui/src/components/Announcement/**",
-        "openmetadata-ui/src/main/resources/ui/src/components/common/AnnouncementsWidget/**",
-        "openmetadata-ui/src/main/resources/ui/src/utils/AnnouncementsUtils.ts"
-      ],
-      "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts",
-        "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts",
-        "playwright/e2e/Features/Announcements/EntityHeaderAnnouncements.spec.ts"
-      ]
-    },
-    {
       "_comment": "The server's announcement repository and resource decide who may write announcements, so a change to them runs every spec that creates one through the server. No projects: each spec runs in the projects it belongs to.",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AnnouncementRepository.java",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/feeds/Announcement*.java"
       ],
       "specs": [
-        "playwright/e2e/Features/Announcements/*.spec.ts",
-        "playwright/e2e/Pages/DataMarketplaceAnnouncements.spec.ts",
         "playwright/e2e/Pages/Entity.spec.ts",
         "playwright/e2e/Pages/ServiceEntity.spec.ts",
         "playwright/e2e/Pages/Domains.spec.ts",
-        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts",
-        "playwright/e2e/Features/LandingPageWidgets/LandingPageCriticalAnnouncements.spec.ts"
+        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts"
       ]
     },
     {
@@ -2002,9 +1884,6 @@
         "playwright/e2e/Features/AutoPilot.spec.ts",
         "playwright/e2e/Features/DataQuality/AddTestCaseNewFlow.spec.ts",
         "playwright/e2e/Features/DataQuality/DataQuality.spec.ts",
-        "playwright/e2e/Features/DataQuality/Dimensionality.spec.ts",
-        "playwright/e2e/Features/DataQuality/Profiler.spec.ts",
-        "playwright/e2e/Features/DataQuality/ProfilerIngestionForm.spec.ts",
         "playwright/e2e/Features/IncidentManager.spec.ts",
         "playwright/e2e/Features/ServiceAgentsDeploymentSummary.spec.ts",
         "playwright/e2e/Features/ServiceAgentsLiveProgress.spec.ts",
@@ -2021,9 +1900,7 @@
         "playwright/e2e/Pages/LogsViewer.spec.ts",
         "playwright/e2e/Pages/OmdURLConfiguration.spec.ts",
         "playwright/e2e/Pages/Policies.spec.ts",
-        "playwright/e2e/Pages/ProfilerConfigurationPage.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
-        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
       ]
     },
@@ -2120,7 +1997,7 @@
       ]
     },
     {
-      "_comment": "ConfirmationModal, its props and unit test. The generated map sends ConfirmationModal.tsx to the first three specs (through its testIds); TestSuiteDetailsPage.spec.ts is added because it asserts the destructive confirm on bulk remove.",
+      "_comment": "ConfirmationModal, its props and unit test. The generated map sends ConfirmationModal.tsx to these specs through its testIds.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/Modals/ConfirmationModal/ConfirmationModal.tsx",
         "openmetadata-ui/src/main/resources/ui/src/components/Modals/ConfirmationModal/ConfirmationModal.interface.ts",
@@ -2129,17 +2006,20 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Features/DataQuality/TestCaseSoftDeleteRestore.spec.ts",
-        "playwright/e2e/Features/TestSuiteMultiPipeline.spec.ts",
-        "playwright/e2e/Pages/TestSuiteDetailsPage.spec.ts"
+        "playwright/e2e/Features/TestSuiteMultiPipeline.spec.ts"
       ]
     },
     {
-      "_comment": "The AI-mode bundle test suite page and its test case search. TestSuiteDetailsPage.spec.ts runs the suite search in Classic and AI mode; the generated map reaches only the shared classic components it renders.",
+      "_comment": "The AI-mode bundle test suite page and its test case search. The AI-mode Observability specs open the suite page and TestSuite.spec.ts opens a bundle suite in Classic mode; the generated map reaches only the shared classic components it renders.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/observability/TestSuiteDetail/**"
       ],
       "projects": ["chromium"],
-      "specs": ["playwright/e2e/Pages/TestSuiteDetailsPage.spec.ts"]
+      "specs": [
+        "playwright/e2e/Features/AIMode/Observability.spec.ts",
+        "playwright/e2e/Features/AIMode/ObservabilityLayout.spec.ts",
+        "playwright/e2e/Pages/TestSuite.spec.ts"
+      ]
     },
     {
       "_comment": "The AI-mode test case Run now / Retry controls. Only the AI-mode detail page and the run execution error banner render them, so the generated map does not reach them.",
@@ -2187,13 +2067,7 @@
         "openmetadata-ui/src/main/resources/ui/src/components/observability/TestLibrary/**"
       ],
       "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Features/AIMode/Observability.spec.ts",
-        "playwright/e2e/Features/DataQuality/TestDefinitionFilters.spec.ts",
-        "playwright/e2e/Features/DataQuality/TestDefinitionPermissions.spec.ts",
-        "playwright/e2e/Features/DataQuality/TestDefinitionSortAndSearch.spec.ts",
-        "playwright/e2e/Features/DataQuality/TestLibrary.spec.ts"
-      ]
+      "specs": ["playwright/e2e/Features/AIMode/Observability.spec.ts"]
     },
     {
       "sources": [
@@ -2386,16 +2260,6 @@
       "specs": ["playwright/e2e/VisualRegression/**/*.spec.ts"]
     },
     {
-      "_comment": "The Lineage section of the entity summary panel (Upstream/Downstream counts). ExplorePageRightPanel.spec.ts opens the panel and navigates from its lineage section; the data product Assets tab renders the same panel.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/components/common/LineageSection/**"
-      ],
-      "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Pages/DataProducts.spec.ts"
-      ]
-    },
-    {
       "_comment": "Service Insights widgets and their empty-state placeholders. Pagination.spec.ts and ServiceEntityPermissions.spec.ts open a service's Insights tab; ConnectionServiceDetails.spec.ts covers it in AI mode.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/utils/ServiceInsightsWidgets.tsx",
@@ -2497,16 +2361,6 @@
         "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/TableCreationTime.spec.ts"
       ]
-    },
-    {
-      "_comment": "The navbar domain scope applied to every request (withDomainFilter, also read by the batched Data Quality report) and the subdomain glyph in the scope picker. The DomainIsolation specs select a domain and check each surface narrows to it.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/src/hoc/withDomainFilter.tsx",
-        "openmetadata-ui/src/main/resources/ui/src/hoc/withDomainFilter.test.tsx",
-        "openmetadata-ui/src/main/resources/ui/src/assets/svg/ic-subdomain.svg"
-      ],
-      "projects": ["DomainIsolation"],
-      "specs": ["playwright/e2e/Features/DomainIsolation/**/*.spec.ts"]
     },
     {
       "_comment": "The Metric backend: hierarchy, restore and governance rules that the Metric specs drive through the API and the metric pages.",

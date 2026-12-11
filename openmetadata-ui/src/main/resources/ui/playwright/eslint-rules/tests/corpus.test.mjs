@@ -84,10 +84,13 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // migrated to browser tests and Java ITs removes 1 more.
     // Deleting the migrated Search, Explore, Permissions and SSO tests removes
     // 6 more.
-    'om-playwright/no-positional-locator': 429,
+    // Deleting the Glossary, Domain and Data Product tests migrated to browser tests and Java ITs (Waves 1, 1b, 2a, 2b) removes 39 more.
+    // Deleting the Persona and Workflow tests migrated to browser tests and Java ITs (Wave 2e) removes 18 more.
+    // Deleting the Task, Activity Feed and Announcement tests migrated to browser tests and Java ITs (Wave 2d) removes 24 more.
+    'om-playwright/no-positional-locator': 336,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
-    'playwright/no-wait-for-selector': 14,
+    'playwright/no-wait-for-selector': 9,
   };
 
   assert.deepStrictEqual(

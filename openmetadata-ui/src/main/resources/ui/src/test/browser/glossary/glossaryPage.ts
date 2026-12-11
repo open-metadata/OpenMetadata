@@ -179,12 +179,12 @@ export const serveGlossaryPage = (
       )
     ),
     http.get('/api/v1/glossaryTerms/byIds', ({ request }) => {
-      const ids = (new URL(request.url).searchParams.get('ids') ?? '').split(
-        ','
+      const ids = new Set(
+        (new URL(request.url).searchParams.get('ids') ?? '').split(',')
       );
 
       // A plain array, unlike the paged listings.
-      return HttpResponse.json(terms.filter((t) => ids.includes(t.id)));
+      return HttpResponse.json(terms.filter((t) => ids.has(t.id)));
     }),
     http.get('/api/v1/glossaryTerms/name/:fqn', ({ params }) =>
       HttpResponse.json(byFqn(String(params.fqn)))

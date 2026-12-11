@@ -99,6 +99,9 @@ const TOPIC_HOVER_CARD_CONFIG: HoverCardConfig<Topic> = {
   `getRoutedViewMoreHref` gives no View more, and a markdown link to one keeps its card but does
   not navigate, until a downstream build routes the type through `hasEntityLink`. A task opens its
   asset's Tasks tab.
+- `entityUtilClassBase.isPagelessEntityType` decides which markdown links keep their card but do not
+  navigate. A downstream build with pageless types of its own adds them by overriding it, and lists
+  them in `getEntityTypes` so their links are parsed at all.
 - Shared helpers in `hoverCard.utils.ts`: `toPill` and `getMappedStatus` (a type's status map,
   `Record<Value, StatusPresentation>`, to the card's status).
 - Pass a timestamp as a `Date` pill value; the card shows it like the status time. A count of an
