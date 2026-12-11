@@ -304,7 +304,7 @@ public class RdfRepository {
       LOG.warn(
           "rdf.inferenceEnabled, defaultInferenceLevel, cacheInferredTriples and "
               + "maxInMemoryInferenceTriples are ignored: OpenMetadata no longer runs reasoners in "
-              + "its own process. Enable materializedInferenceEnabled to query custom rules.");
+              + "its own process. Enable materializedInferenceEnabled to query saved inference graphs in Fuseki.");
     }
   }
 
@@ -1841,8 +1841,8 @@ public class RdfRepository {
   }
 
   /**
-   * Runs a read query against asserted data only. Fuseki's union default graph also holds the
-   * graphs materialized inference writes, so a query that must not see derived triples, such as
+   * Runs a read query against asserted data only. Fuseki's union default graph also holds saved
+   * inference graphs, so a query that must not see derived triples, such as
    * one at inference level {@code none}, is restricted to the other graphs. A query that declares
    * its own dataset with FROM or FROM NAMED runs as written.
    */
@@ -1859,8 +1859,7 @@ public class RdfRepository {
   }
 
   /**
-   * Whether custom inference rules are materialized into named graphs inside the triplestore, the
-   * only form of inference OpenMetadata answers. Static so status reporting needs no repository.
+   * Whether SPARQL queries can read saved custom inference graphs in Fuseki.
    */
   public static boolean supportsMaterializedInference(final RdfConfiguration rdfConfiguration) {
     return Boolean.TRUE.equals(rdfConfiguration.getMaterializedInferenceEnabled())
@@ -1906,9 +1905,8 @@ public class RdfRepository {
   }
 
   /**
-   * Runs a query at an inference level. Only materialized custom rules are available: their
-   * named graphs are part of the store's union graph, so the query runs unchanged. OpenMetadata
-   * never builds an inference model in its own heap; other levels report they are unavailable.
+   * Runs a query at a supported inference level. Custom inference uses the saved per-rule named
+   * graphs in Fuseki's union default graph.
    */
   public InferenceQueryResult executeSparqlQueryWithInferenceResult(
       final String query, final String format, final String inferenceLevel) {

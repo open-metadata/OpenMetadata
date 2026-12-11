@@ -93,13 +93,13 @@ export interface RDFConfiguration {
      */
     gzipRequests?: boolean;
     /**
-     * [DEPRECATED: ignored] OpenMetadata no longer runs reasoners in its own process. Use
-     * materializedInferenceEnabled for rule-based inference inside the RDF store.
+     * [DEPRECATED: ignored] Use materializedInferenceEnabled to read saved inference graphs in
+     * Fuseki.
      */
     inferenceEnabled?: boolean;
     /**
-     * Materialize inference rules into durable per-rule named graphs inside the RDF store, so
-     * SPARQL queries can request 'custom' inference. Requires FUSEKI storage.
+     * Allow SPARQL queries with 'custom' inference to read saved per-rule named graphs in
+     * Fuseki.
      */
     materializedInferenceEnabled?: boolean;
     /**
