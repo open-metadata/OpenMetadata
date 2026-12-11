@@ -10,11 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, render, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { Dashboard } from '../../../generated/entity/data/dashboard';
+import { useTableFilters } from '../../../hooks/useTableFilters';
 import { fetchCharts } from '../../../utils/DashboardDetailsUtils';
 import { ColumnsType } from '../../common/Table/Table.interface';
+import Table from '../../common/Table/TableV2';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { ChartType } from '../DashboardDetails/DashboardDetails.interface';
 import { DashboardChartTable } from './DashboardChartTable';
@@ -45,16 +47,20 @@ jest.mock('../../../hooks/useTableFilters', () => ({
 
 let capturedColumns: ColumnsType<ChartType> = [];
 let capturedLoading: unknown;
+let capturedDataSource: ChartType[] = [];
 
 jest.mock('../../common/Table/TableV2', () =>
   jest
     .fn()
-    .mockImplementation((props: { columns: unknown; loading: unknown }) => {
-      capturedColumns = props.columns as typeof capturedColumns;
-      capturedLoading = props.loading;
+    .mockImplementation(
+      (props: { columns: unknown; loading: unknown; dataSource: unknown }) => {
+        capturedColumns = props.columns as typeof capturedColumns;
+        capturedLoading = props.loading;
+        capturedDataSource = props.dataSource as ChartType[];
 
-      return <div data-testid="dashboard-chart-table" />;
-    })
+        return <div data-testid="dashboard-chart-table" />;
+      }
+    )
 );
 
 const mockChart = {
@@ -191,5 +197,100 @@ describe('DashboardChartTable on the customization page', () => {
     });
 
     expect(fetchCharts).not.toHaveBeenCalled();
+  });
+});
+
+describe('DashboardChartTable chart search', () => {
+  const chartA = {
+    id: 'chart-a',
+    name: 'chart_a',
+    displayName: 'Chart A',
+    fullyQualifiedName: 'test-dashboard.chart_a',
+    description: 'First chart',
+  } as unknown as ChartType;
+  const chartB = {
+    id: 'chart-b',
+    name: 'chart_b',
+    displayName: 'Chart B',
+    fullyQualifiedName: 'test-dashboard.chart_b',
+    description: 'Second chart',
+  } as unknown as ChartType;
+  const setFilters = jest.fn();
+  const lastTableProps = () => (Table as jest.Mock).mock.calls.at(-1)[0];
+
+  const renderWithSearch = (columnSearch?: string) => {
+    (useTableFilters as jest.Mock).mockReturnValue({
+      filters: { showDeletedCharts: false, columnSearch },
+      setFilters,
+    });
+
+    render(<DashboardChartTable />);
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (fetchCharts as jest.Mock).mockResolvedValue([chartA, chartB]);
+    (usePermissionProvider as jest.Mock).mockReturnValue({
+      getEntityPermission: jest.fn().mockResolvedValue({ EditAll: true }),
+    });
+    (useGenericContext as jest.Mock).mockReturnValue({
+      data: {
+        ...mockDashboardDetails,
+        charts: [{ id: 'chart-a' }, { id: 'chart-b' }],
+      },
+      onThreadLinkSelect: jest.fn(),
+    });
+  });
+
+  afterEach(() => {
+    (useTableFilters as jest.Mock).mockReturnValue({
+      filters: { showDeletedCharts: false },
+      setFilters: jest.fn(),
+    });
+  });
+
+  it('shows only the charts that match the search and highlights the match', async () => {
+    renderWithSearch('second');
+
+    await waitFor(() => expect(capturedDataSource).toEqual([chartB]));
+
+    expect(lastTableProps().searchProps.searchValue).toBe('second');
+
+    const descriptionEl = getColumnByKey('description')?.render?.(
+      undefined,
+      chartB,
+      0
+    ) as React.ReactElement;
+
+    expect(descriptionEl.props.columnData.field).toContain(
+      'class="text-highlighter">Second</span> chart'
+    );
+  });
+
+  it('writes the search to the URL filters and clears it when emptied', async () => {
+    renderWithSearch();
+
+    await waitFor(() => expect(capturedDataSource).toHaveLength(2));
+
+    act(() => lastTableProps().searchProps.onSearch('first'));
+
+    expect(setFilters).toHaveBeenLastCalledWith({ columnSearch: 'first' });
+
+    act(() => lastTableProps().searchProps.onSearch(''));
+
+    expect(setFilters).toHaveBeenLastCalledWith({ columnSearch: undefined });
+  });
+
+  it('shows the no-results placeholder when nothing matches', async () => {
+    renderWithSearch('no-such-chart');
+
+    await waitFor(() => expect(fetchCharts).toHaveBeenCalled());
+    await waitFor(() => expect(lastTableProps().loading).toBe(false));
+
+    expect(capturedDataSource).toEqual([]);
+
+    render(lastTableProps().locale.emptyText);
+
+    expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
   });
 });
