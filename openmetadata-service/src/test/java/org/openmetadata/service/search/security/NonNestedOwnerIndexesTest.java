@@ -28,7 +28,7 @@ class NonNestedOwnerIndexesTest {
 
   @Test
   void anIndexWhoseOwnersIsAnObjectIsLeftOut() {
-    Set<String> excluded =
+    NonNestedOwnerIndexes.Found excluded =
         NonNestedOwnerIndexes.of(
             List.of(CURRENT, OLDER, LIVE_ALIAS),
             Map.of(
@@ -36,26 +36,27 @@ class NonNestedOwnerIndexesTest {
                 "object", List.of(OLDER),
                 "unmapped", List.of(LIVE_ALIAS)));
 
-    assertEquals(Set.of(OLDER), excluded);
+    assertEquals(found(false, OLDER), excluded);
   }
 
   @Test
   void whenEveryIndexHasTheSameTypeTheEngineListsNoneAndAllAreMeant() {
     assertEquals(
-        Set.of(CURRENT, OLDER),
+        found(true, CURRENT, OLDER),
         NonNestedOwnerIndexes.of(List.of(CURRENT, OLDER), Map.of("object", List.of())));
     assertEquals(
-        Set.of(), NonNestedOwnerIndexes.of(List.of(CURRENT, OLDER), Map.of("nested", List.of())));
+        NonNestedOwnerIndexes.Found.NONE,
+        NonNestedOwnerIndexes.of(List.of(CURRENT, OLDER), Map.of("nested", List.of())));
   }
 
   @Test
   void nestedOrUnmappedOwnersLeaveNothingOut() {
     assertEquals(
-        Set.of(),
+        NonNestedOwnerIndexes.Found.NONE,
         NonNestedOwnerIndexes.of(
             List.of(CURRENT, LIVE_ALIAS),
             Map.of("nested", List.of(CURRENT), "unmapped", List.of(LIVE_ALIAS))));
-    assertEquals(Set.of(), NonNestedOwnerIndexes.of(List.of(), Map.of()));
+    assertEquals(NonNestedOwnerIndexes.Found.NONE, NonNestedOwnerIndexes.of(List.of(), Map.of()));
   }
 
   @Test
@@ -77,14 +78,19 @@ class NonNestedOwnerIndexesTest {
         """
             .formatted(CURRENT, OLDER, LIVE_ALIAS, CURRENT, OLDER, LIVE_ALIAS);
 
-    assertEquals(Set.of(OLDER), NonNestedOwnerIndexes.fromFieldCaps(JsonUtils.readTree(response)));
     assertEquals(
-        Set.of(CURRENT),
+        found(false, OLDER), NonNestedOwnerIndexes.fromFieldCaps(JsonUtils.readTree(response)));
+    assertEquals(
+        found(true, CURRENT),
         NonNestedOwnerIndexes.fromFieldCaps(
             JsonUtils.readTree(
                 """
                 {"indices": ["%s"], "fields": {"owners": {"object": {"type": "object"}}}}
                 """
                     .formatted(CURRENT))));
+  }
+
+  private static NonNestedOwnerIndexes.Found found(boolean everyIndex, String... indexes) {
+    return new NonNestedOwnerIndexes.Found(Set.of(indexes), everyIndex);
   }
 }

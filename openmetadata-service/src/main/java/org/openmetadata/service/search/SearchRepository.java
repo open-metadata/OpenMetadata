@@ -227,7 +227,7 @@ public class SearchRepository {
           .build();
   // An index whose owners field is not nested predates 1.13, so none can appear while this server
   // runs; the expiry only lets one deleted by retention stop counting.
-  private final Cache<String, Set<String>> nonNestedOwnerIndexCache =
+  private final Cache<String, NonNestedOwnerIndexes.Found> nonNestedOwnerIndexCache =
       Caffeine.newBuilder()
           .maximumSize(NON_NESTED_OWNER_CACHE_MAX_SIZE)
           .expireAfterWrite(NON_NESTED_OWNER_CACHE_TTL)
@@ -5642,12 +5642,12 @@ public class SearchRepository {
    * ({@link NonNestedOwnerIndexes}). The expression is resolved with the cluster prefix, as the read
    * that names it is.
    */
-  public Set<String> getNonNestedOwnerIndexes(String indexExpression) {
+  public NonNestedOwnerIndexes.Found getNonNestedOwnerIndexes(String indexExpression) {
     return nonNestedOwnerIndexCache.get(indexExpression, this::lookUpNonNestedOwnerIndexes);
   }
 
-  private Set<String> lookUpNonNestedOwnerIndexes(String indexExpression) {
-    Set<String> indexes;
+  private NonNestedOwnerIndexes.Found lookUpNonNestedOwnerIndexes(String indexExpression) {
+    NonNestedOwnerIndexes.Found indexes;
     try {
       indexes = getSearchClient().nonNestedOwnerIndexes(getIndexOrAliasName(indexExpression));
     } catch (IOException e) {

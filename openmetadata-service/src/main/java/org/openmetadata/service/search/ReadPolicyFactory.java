@@ -27,6 +27,7 @@ import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
 import org.openmetadata.service.search.security.DataInsightCopyIndexes;
 import org.openmetadata.service.search.security.DataInsightSnapshotPolicy;
 import org.openmetadata.service.search.security.FieldVisibility;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -49,7 +50,7 @@ public final class ReadPolicyFactory {
   private final RBACConditionEvaluator rbacConditionEvaluator;
   private final FieldVisibility fieldVisibility;
   private final BooleanSupplier accessControlEnabled;
-  private final Function<String, Set<String>> nonNestedOwnerIndexes;
+  private final Function<String, NonNestedOwnerIndexes.Found> nonNestedOwnerIndexes;
 
   public ReadPolicyFactory(
       RBACConditionEvaluator rbacConditionEvaluator, FieldVisibility fieldVisibility) {
@@ -75,7 +76,7 @@ public final class ReadPolicyFactory {
       RBACConditionEvaluator rbacConditionEvaluator,
       FieldVisibility fieldVisibility,
       BooleanSupplier accessControlEnabled,
-      Function<String, Set<String>> nonNestedOwnerIndexes) {
+      Function<String, NonNestedOwnerIndexes.Found> nonNestedOwnerIndexes) {
     this.rbacConditionEvaluator = rbacConditionEvaluator;
     this.fieldVisibility = Objects.requireNonNull(fieldVisibility, "fieldVisibility");
     this.accessControlEnabled =
@@ -84,9 +85,11 @@ public final class ReadPolicyFactory {
         Objects.requireNonNull(nonNestedOwnerIndexes, "nonNestedOwnerIndexes");
   }
 
-  private static Set<String> lookUpNonNestedOwnerIndexes(String index) {
+  private static NonNestedOwnerIndexes.Found lookUpNonNestedOwnerIndexes(String index) {
     SearchRepository searchRepository = Entity.getSearchRepository();
-    return searchRepository == null ? Set.of() : searchRepository.getNonNestedOwnerIndexes(index);
+    return searchRepository == null
+        ? NonNestedOwnerIndexes.Found.NONE
+        : searchRepository.getNonNestedOwnerIndexes(index);
   }
 
   /** A factory over the default {@link FieldVisibility} rules, for managers outside the gateway. */
@@ -144,12 +147,21 @@ public final class ReadPolicyFactory {
    * Owner conditions are nested queries, which an index whose {@code owners} is a plain object
    * answers wrongly on one engine and with a failed shard on the other. Rather than depend on
    * either, a rewrite that reads owners leaves such indexes out and is no longer exact, so reads
-   * that need exact rows are refused.
+   * that need exact rows are refused. When they are every index the read reaches, it reads no rows.
    */
   private DataInsightSnapshotPolicy.Rewrite withoutNonNestedOwners(
       DataInsightSnapshotPolicy.Rewrite rewrite, String index) {
-    Set<String> excluded = rewrite.readsOwners() ? nonNestedOwnerIndexes.apply(index) : Set.of();
-    return excluded.isEmpty() ? rewrite : rewrite.excluding(excluded);
+    NonNestedOwnerIndexes.Found found =
+        rewrite.readsOwners()
+            ? nonNestedOwnerIndexes.apply(index)
+            : NonNestedOwnerIndexes.Found.NONE;
+    DataInsightSnapshotPolicy.Rewrite result = rewrite;
+    if (found.everyIndex()) {
+      result = DataInsightSnapshotPolicy.Rewrite.NO_ROWS.excluding(found.indexes());
+    } else if (!found.indexes().isEmpty()) {
+      result = rewrite.excluding(found.indexes());
+    }
+    return result;
   }
 
   private static ReadPolicy requireUnfiltered(boolean filtered, ReadPolicy policy, String refusal) {

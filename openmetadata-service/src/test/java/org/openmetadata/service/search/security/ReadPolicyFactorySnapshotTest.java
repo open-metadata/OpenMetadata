@@ -256,7 +256,7 @@ class ReadPolicyFactorySnapshotTest {
             () -> true,
             index -> {
               asked.add(index);
-              return Set.of(".ds-di-data-assets-table-old");
+              return new NonNestedOwnerIndexes.Found(Set.of(".ds-di-data-assets-table-old"), false);
             });
 
     ReadPolicy chart = factory.forRead(scope, snapshotChart());
@@ -264,6 +264,25 @@ class ReadPolicyFactorySnapshotTest {
     assertEquals(Set.of(".ds-di-data-assets-table-old"), chart.snapshot().excludedIndexes());
     assertFalse(chart.exact(), "rows of the excluded index are missing from a count");
     assertEquals(List.of(snapshotChart().index()), asked);
+  }
+
+  @Test
+  void anOwnerPolicyReadsNoRowsWhenEveryIndexItReachesHasOwnersThatAreNotNested() {
+    AccessScope scope = AccessScope.forUser(subject(allowAll(), denyUnowned(Entity.TABLE)));
+    Set<String> legacy = Set.of(".ds-di-data-assets-table-old");
+    ReadPolicyFactory factory =
+        new ReadPolicyFactory(
+            evaluator,
+            FieldVisibility.defaults(),
+            () -> true,
+            index -> new NonNestedOwnerIndexes.Found(legacy, true));
+
+    ReadPolicy chart = factory.forRead(scope, snapshotChart());
+
+    assertTrue(chart.snapshot().partitions().isEmpty(), "no owner condition is sent");
+    assertFalse(chart.snapshot().unrestricted());
+    assertEquals(legacy, chart.snapshot().excludedIndexes());
+    assertFalse(chart.exact());
   }
 
   @Test
@@ -279,7 +298,7 @@ class ReadPolicyFactorySnapshotTest {
             () -> true,
             index -> {
               asked.add(index);
-              return Set.of(".ds-di-data-assets-table-old");
+              return new NonNestedOwnerIndexes.Found(Set.of(".ds-di-data-assets-table-old"), false);
             });
 
     ReadPolicy restricted = factory.forRead(typeDenied, snapshotChart());
@@ -364,7 +383,11 @@ class ReadPolicyFactorySnapshotTest {
   }
 
   private ReadPolicyFactory factory(boolean searchSwitch) {
-    return new ReadPolicyFactory(evaluator, FieldVisibility.defaults(), () -> searchSwitch);
+    return new ReadPolicyFactory(
+        evaluator,
+        FieldVisibility.defaults(),
+        () -> searchSwitch,
+        index -> NonNestedOwnerIndexes.Found.NONE);
   }
 
   private static ReadOperation.DataInsightChart snapshotChart() {

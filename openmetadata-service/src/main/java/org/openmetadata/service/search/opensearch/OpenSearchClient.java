@@ -186,7 +186,8 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
-  public Set<String> nonNestedOwnerIndexes(String indexExpression) throws IOException {
+  public NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression)
+      throws IOException {
     // The typed request sends "fields" in a POST body, which OpenSearch does not read for this API.
     var request =
         Requests.builder()

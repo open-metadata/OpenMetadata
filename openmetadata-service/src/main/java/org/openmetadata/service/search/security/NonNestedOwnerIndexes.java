@@ -53,11 +53,24 @@ public final class NonNestedOwnerIndexes {
   private NonNestedOwnerIndexes() {}
 
   /**
+   * The indexes a read leaves out. {@code everyIndex} says they are all the indexes it reaches, so
+   * the read has no row left and sends no owner condition, which an index whose {@code owners} is
+   * not nested cannot parse on OpenSearch.
+   */
+  public record Found(Set<String> indexes, boolean everyIndex) {
+    public static final Found NONE = new Found(Set.of(), false);
+
+    public Found {
+      indexes = Set.copyOf(indexes);
+    }
+  }
+
+  /**
    * The indexes to leave out. {@code indexesByType} holds, for each type the engine reports for
    * {@code owners}, the indexes with that type; an empty list stands for all of {@code
    * allIndexes}, which is how the engines answer when every index has the same type.
    */
-  public static Set<String> of(List<String> allIndexes, Map<String, List<String>> indexesByType) {
+  public static Found of(List<String> allIndexes, Map<String, List<String>> indexesByType) {
     Set<String> nonNested = new TreeSet<>();
     indexesByType.forEach(
         (type, indexes) -> {
@@ -65,11 +78,11 @@ public final class NonNestedOwnerIndexes {
             nonNested.addAll(nullOrEmpty(indexes) ? allIndexes : indexes);
           }
         });
-    return Set.copyOf(nonNested);
+    return new Found(nonNested, !nonNested.isEmpty() && nonNested.containsAll(allIndexes));
   }
 
   /** The indexes to leave out, read from the body of a field capabilities response. */
-  public static Set<String> fromFieldCaps(JsonNode response) {
+  public static Found fromFieldCaps(JsonNode response) {
     Map<String, List<String>> indexesByType = new HashMap<>();
     response
         .path("fields")

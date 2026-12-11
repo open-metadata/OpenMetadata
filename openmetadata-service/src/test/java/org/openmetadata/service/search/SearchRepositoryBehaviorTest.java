@@ -133,6 +133,7 @@ import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.vector.ContextMemoryBodyTextContributor;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
@@ -510,12 +511,11 @@ class SearchRepositoryBehaviorTest {
   @Test
   void theOwnersMappingIsLookedUpOnTheIndexesAReadReaches() throws IOException {
     SearchRepository prod = newRepository(Map.of(), "prod");
-    when(searchClient.nonNestedOwnerIndexes("prod-di-data-assets-legacy"))
-        .thenReturn(Set.of("prod-di-data-assets-legacy-000001"));
+    NonNestedOwnerIndexes.Found legacy =
+        new NonNestedOwnerIndexes.Found(Set.of("prod-di-data-assets-legacy-000001"), true);
+    when(searchClient.nonNestedOwnerIndexes("prod-di-data-assets-legacy")).thenReturn(legacy);
 
-    assertEquals(
-        Set.of("prod-di-data-assets-legacy-000001"),
-        prod.getNonNestedOwnerIndexes("di-data-assets-legacy"));
+    assertEquals(legacy, prod.getNonNestedOwnerIndexes("di-data-assets-legacy"));
   }
 
   @Test

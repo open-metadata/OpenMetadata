@@ -984,7 +984,7 @@ public interface SearchClient
    * The concrete indexes {@code indexExpression} reaches whose {@code owners} field is mapped but
    * not nested ({@link NonNestedOwnerIndexes}).
    */
-  Set<String> nonNestedOwnerIndexes(String indexExpression) throws IOException;
+  NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression) throws IOException;
 
   boolean isClientAvailable();
 

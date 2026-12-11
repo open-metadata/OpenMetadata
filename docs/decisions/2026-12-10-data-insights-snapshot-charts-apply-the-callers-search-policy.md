@@ -53,8 +53,10 @@ indexes.
   `nested` (`SearchClient.nonNestedOwnerIndexes`, field capabilities, cached for 30 seconds,
   `SearchRepository.getNonNestedOwnerIndexes`), leaves them out of the read with a `must_not` on
   `_index`, and marks the policy inexact. A read that needs exact rows (charts, aggregate, count by
-  type) gets 403; a search or export lists rows from the other indexes only. A policy without
-  owner conditions, an admin and a system read are unchanged. Rejected: `ignore_unmapped: false`
+  type) gets 403; a search or export lists rows from the other indexes only, and on OpenSearch
+  also reports the left-out indexes' shards as failed. A read that reaches only such indexes sends
+  no owner condition and reads no rows. A policy without owner conditions, an admin and a system
+  read are unchanged. Rejected: `ignore_unmapped: false`
   on the nested owner query, since the data-quality indexes the wildcard reaches through live
   aliases have no `owners` field at all, so every owner-conditioned read would fail on them.
 - The rendering is chosen from the index expression a read names (`DataInsightCopyIndexes`), not

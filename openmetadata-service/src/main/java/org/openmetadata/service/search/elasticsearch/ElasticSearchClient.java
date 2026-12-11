@@ -193,7 +193,8 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
-  public Set<String> nonNestedOwnerIndexes(String indexExpression) throws IOException {
+  public NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression)
+      throws IOException {
     FieldCapsResponse response =
         newClient.fieldCaps(
             request ->
