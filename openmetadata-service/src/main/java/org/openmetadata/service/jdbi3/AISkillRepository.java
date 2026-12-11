@@ -39,6 +39,7 @@ import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.resources.ai.AISkillResource;
+import org.openmetadata.service.resources.ai.AISkillVisibility;
 import org.openmetadata.service.resources.ai.RegistryWriteContract;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.ChangeActor;
@@ -192,16 +193,28 @@ public class AISkillRepository extends EntityRepository<AISkill> {
   }
 
   @Override
+  protected void authorizePatch(
+      final AISkill original, final JsonPatch patch, final ChangeActor actor) {
+    if (AISkillVisibility.requiresPackageRead(patch) && !actor.system()) {
+      authorizePackageRead(original, actor);
+    }
+  }
+
+  private static void authorizePackageRead(final AISkill original, final ChangeActor actor) {
+    authorizeAuthor(
+        actor,
+        new OperationContext(Entity.AI_SKILL, MetadataOperation.VIEW_ALL),
+        new ResourceContext<>(Entity.AI_SKILL, original.getId(), null, Include.ALL));
+  }
+
+  @Override
   protected void authorizeWrite(AISkill original, AISkill updated, ChangeActor actor, Edit edit) {
     if (edit != null
         && edit.kind() == Edit.Kind.PUT
         && MASKED_VALUE.equals(updated.getInstructions())) {
       try {
         // The same literal is valid package content for a caller who can read the Skill body.
-        authorizeAuthor(
-            actor,
-            new OperationContext(Entity.AI_SKILL, MetadataOperation.VIEW_ALL),
-            new ResourceContext<>(Entity.AI_SKILL, original.getId(), null, Include.ALL));
+        authorizePackageRead(original, actor);
       } catch (AuthorizationException denied) {
         updated.setInstructions(original.getInstructions());
         if (nullOrEmpty(updated.getFiles())) {

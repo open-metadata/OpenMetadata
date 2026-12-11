@@ -2937,6 +2937,12 @@ om:allowDelete a rdf:Property ;
     schema:domainIncludes om:Policy, om:Role ;
     rdfs:range xsd:boolean .
 
+om:allowedTools a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "allowed tools" ;
+    rdfs:comment "JSON array of tool names declared by an AI skill." ;
+    rdfs:range xsd:string .
+
 om:allowEdit a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "allowEdit" ;
@@ -6210,6 +6216,12 @@ om:transportType a rdf:Property ;
     rdfs:label "transportType" ;
     rdfs:comment "Transport protocol used by the MCP server. Set on om:McpServer. One of: Stdio, SSE, StreamableHTTP." ;
     rdfs:domain om:McpServer ;
+    rdfs:range xsd:string .
+
+om:trigger a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "trigger" ;
+    rdfs:comment "Description of when an agent should load an AI skill." ;
     rdfs:range xsd:string .
 
 om:triggeredBy a rdf:Property ;

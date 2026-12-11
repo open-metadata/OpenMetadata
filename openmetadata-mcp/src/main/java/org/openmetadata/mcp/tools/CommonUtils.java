@@ -117,15 +117,9 @@ public class CommonUtils {
       EntityInterface<?> entity, Authorizer authorizer, SecurityContext securityContext) {
     EntityInterface<?> visible = entity;
     if (entity instanceof AISkill skill) {
-      final AISkill metadata =
-          AISkillVisibility.visibleCopy(
+      visible =
+          AISkillVisibility.metadataCopy(
               skill, new ViewPermissionFilter(authorizer), securityContext);
-      // Generic responses describe the working copy. Only explicit package reads resolve a release.
-      metadata.setInstructions(null);
-      metadata.setFiles(null);
-      metadata.setChangeDescription(null);
-      metadata.setIncrementalChangeDescription(null);
-      visible = metadata;
     } else if (entity instanceof LLMModel model) {
       visible =
           visibleConsumers(

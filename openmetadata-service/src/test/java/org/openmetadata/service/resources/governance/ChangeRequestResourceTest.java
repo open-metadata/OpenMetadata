@@ -13,12 +13,32 @@
 
 package org.openmetadata.service.resources.governance;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.core.SecurityContext;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.governance.changeRequest.ChangeConflict;
+import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
+import org.openmetadata.schema.governance.changeRequest.ChangeRequestPreview;
+import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
+import org.openmetadata.schema.governance.changeRequest.MutationOp;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.resources.ai.AISkillApprovalVisibility;
+import org.openmetadata.service.security.ViewPermissionFilter;
 
 /**
  * Unit tests for the {@code statusGroup} query param parsing in {@link ChangeRequestResource}. The
@@ -27,6 +47,59 @@ import org.junit.jupiter.api.Test;
  * result.
  */
 class ChangeRequestResourceTest {
+
+  @Test
+  void skillApprovalMetadataUsesCurrentPackageAccessForEachAsset() {
+    final var caller = mock(SecurityContext.class);
+    final var permissions = mock(ViewPermissionFilter.class);
+    final var projected = new AISkillApprovalVisibility(permissions);
+    final var hidden = UUID.randomUUID();
+    final var visible = UUID.randomUUID();
+    when(permissions.viewableIds(eq(caller), eq(MetadataOperation.VIEW_ALL), anyList()))
+        .thenReturn(Set.of(visible));
+    final List<MutationOp> ops =
+        List.of(
+            new MutationOp()
+                .withField("instructions")
+                .withBaseValue("old-body")
+                .withValue("new-body"),
+            new MutationOp().withField("files").withValue("package-file"),
+            new MutationOp().withField("description").withValue("catalog metadata"));
+    final var revision = new ChangeRevision().withOps(ops);
+    final var request =
+        new ChangeRequest()
+            .withEntityId(hidden)
+            .withEntityType(Entity.AI_SKILL)
+            .withActiveRevision(revision)
+            .withConflicts(
+                List.of(
+                    new ChangeConflict()
+                        .withField("files")
+                        .withBaseValue("base-file")
+                        .withCurrentValue("current-file")));
+    final var permitted = JsonUtils.deepCopy(request, ChangeRequest.class).withEntityId(visible);
+    final var requests = projected.requests(caller, List.of(request, permitted));
+    final var preview =
+        projected.preview(
+            caller,
+            new ChangeRequestPreview()
+                .withEntityId(hidden)
+                .withEntityType(Entity.AI_SKILL)
+                .withOps(ops));
+    final var revisions = projected.revisions(caller, request, List.of(revision));
+    for (final var document : List.of(requests.getFirst(), preview, revisions)) {
+      final String json = JsonUtils.pojoToJson(document);
+      assertTrue(json.contains("catalog metadata"), json);
+      for (String value :
+          List.of("old-body", "new-body", "package-file", "base-file", "current-file")) {
+        assertFalse(json.contains(value), json);
+      }
+    }
+    assertSame(permitted, requests.getLast());
+    assertEquals(ops, request.getActiveRevision().getOps());
+    assertEquals(
+        ops, projected.revisions(caller, permitted, List.of(revision)).getFirst().getOps());
+  }
 
   @Test
   void nullParamYieldsNoFilter() {

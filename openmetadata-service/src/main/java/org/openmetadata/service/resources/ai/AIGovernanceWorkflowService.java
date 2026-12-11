@@ -53,6 +53,7 @@ import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityFieldUtils;
+import org.openmetadata.service.util.JsonPatchUtils;
 import org.openmetadata.service.util.RestUtil.PatchResponse;
 
 @Slf4j
@@ -282,10 +283,11 @@ final class AIGovernanceWorkflowService {
 
   private void authorizePatch(
       SecurityContext securityContext, String entityType, UUID id, JsonPatch patch) {
-    authorizer.authorize(
+    JsonPatchUtils.authorize(
+        authorizer,
         securityContext,
-        new OperationContext(entityType, patch),
-        new ResourceContext<>(entityType, id, null, ResourceContextInterface.Operation.PATCH));
+        new ResourceContext<>(entityType, id, null, ResourceContextInterface.Operation.PATCH),
+        patch);
   }
 
   private JsonPatch transitionPatch(

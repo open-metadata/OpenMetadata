@@ -1,9 +1,9 @@
 # Agents receive the package revision approved by the registry workflow
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial)
+- **Revisions:** v1 2026-12-03 (initial), v2 2026-12-11 (package visibility in patches, approvals and RDF)
 - **Deciders:** AI registry implementation team
-- **Guard:** `McpIntegrationIT`, `ChangeRequestAdmissionIT`, `AIRegistryApprovalIT`
+- **Guard:** `McpIntegrationIT`, `ChangeRequestAdmissionIT`, `AIRegistryApprovalIT`, `JsonLdTranslatorTest`, `RdfEntityWritePlannerTest`
 - **Related:** ADR:2026-12-03-mcp-reads-ai-skill-instructions-through-catalog-permissions
 
 ## Context
@@ -29,3 +29,11 @@ Agents read the release by skill ID. API clients use `GET /v1/aiSkills/{id}/publ
 ## Consequences
 
 Storage adds at most two bounded packages per skill. Immutable submission and publication captures survive catalog history maintenance. The server can accept retried and superseded workflow decisions without promoting whichever bytes happen to be current. Acceptance by another workflow of an individual metadata edit leaves the registry release in place.
+
+A JSON Patch that reads instructions or files through `copy`, `move` or `test` requires `ViewAll` before the service evaluates it. The service rejects reads from the document root, stored reference lists and change history because they can include targets with separate access policies. Approval previews and revisions use the caller’s current package permission. Shared review tasks and compact MCP confirmations carry metadata.
+
+## RDF export and upgrades from registry previews
+
+The knowledge graph and entity RDF exports carry discovery metadata. Package instructions, supporting files and both change descriptions stay in the catalog. The relationship writer projects skill links as edges. Inline copies of the reference lists could disclose targets to readers of the skill.
+
+Sites that enabled RDF on an earlier registry preview must restrict access to the graph during upgrade. After all writers are upgraded and earlier writes have drained, run the RDF Indexing application to reconcile AI skills, or run a full graph rebuild. Restore access after the run succeeds. A live update also removes old package literals for the skill it rewrites. Sites upgrading from a release without registry skills have no skill literals to remove.
