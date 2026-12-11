@@ -178,6 +178,26 @@ describe('HoverCard', () => {
       expect(screen.getByText('Jane')).toHaveFocus();
     });
 
+    it('keeps the Tab it takes from a grid around the trigger', () => {
+      const onGridKeyDown = vi.fn();
+      render(
+        <div onKeyDown={onGridKeyDown}>
+          <HoverCard
+            isTabbableContent
+            content={<a href="/team">Team</a>}
+            openDelay={0}>
+            <a href="/user">Jane</a>
+          </HoverCard>
+        </div>
+      );
+      focusTrigger();
+
+      fireEvent.keyDown(screen.getByText('Jane'), { key: 'Tab' });
+
+      expect(screen.getByText('Team')).toHaveFocus();
+      expect(onGridKeyDown).not.toHaveBeenCalled();
+    });
+
     it('skips a control taken out of the Tab order', () => {
       renderInPage(
         <>

@@ -243,7 +243,9 @@ export const HoverCard = ({
         ? focusables(cardRef.current)[0]
         : undefined;
     if (first) {
+      // Taken: a grid around the trigger would otherwise move focus on Tab too.
       event.preventDefault();
+      event.stopPropagation();
       first.focus();
     }
   };
