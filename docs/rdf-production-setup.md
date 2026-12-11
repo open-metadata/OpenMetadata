@@ -649,14 +649,12 @@ credentials, and network reachability before increasing retries.
 
 ## Inference
 
-OpenMetadata 2.1.2 retires scheduled and on-demand RDF inference runs. Upgrades preserve existing
-per-rule named graphs in Fuseki. With `RDF_MATERIALIZED_INFERENCE_ENABLED=true`, SPARQL queries can
-read those graphs using `inferenceLevel=custom`. The inference status APIs report dirty state, the
-last materialization time, triple count, and errors. Changes to source facts or rules can leave
-previously computed facts stale.
-
-Deleting a custom rule clears its graph. Retry a delete that returns HTTP `409` when another
-operation holds the inference lock.
+OpenMetadata 2.1.2 retires scheduled and on-demand inference runs and the `/v1/rdf/rules` admin API.
+Upgrades preserve the per-rule named graphs in Fuseki and their stored rule records. With
+`RDF_MATERIALIZED_INFERENCE_ENABLED=true`, SPARQL queries can read existing graphs using
+`inferenceLevel=custom`. The Ontology Explorer uses the stored records to explain previously
+inferred facts. Those facts reflect the last materialization and can become stale as source facts
+change.
 
 `inferenceLevel=none`, the default, reads asserted data only. Fuseki's union default graph also holds the rule graphs (`<baseUri>graph/inferred/<rule>`), so while materialized inference is enabled OpenMetadata runs such a query with every other named graph as its dataset (`FROM` and `FROM NAMED`). The complete-lineage endpoint, the RDF insights and the agent SPARQL endpoint read asserted data the same way. A query that declares its own `FROM` or `FROM NAMED` runs as written. Each server reads the graph list from Fuseki and relists after its own write names a graph the list lacks, or after a blue/green promotion; a background refresh every two minutes picks up graphs created by another server or written to Fuseki directly, so those can be missing from `none` results until then. Inferred graphs are never included (ADR:2026-10-11-asserted-only-rdf-reads-name-every-non-inferred-graph). Jena evaluates a query over several `FROM` graphs through a read-only union view rather than TDB2's native union default graph, so expect `none` queries over large datasets to cost more than `custom` ones. Disabling materialized inference does not empty the rule graphs: clear `graph/inferred/*` first, or `none` queries include them again.
 

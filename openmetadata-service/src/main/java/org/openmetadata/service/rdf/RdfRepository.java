@@ -163,7 +163,6 @@ public class RdfRepository {
   private final RdfDatasetManager datasetManager;
   private final RdfStorageInterface storageService;
   private final AtomicLong appendBudgetOverrideBytes = new AtomicLong(0);
-  private final RdfStorageInterface materializationStorageService;
   private final JsonLdTranslator translator;
   // Renders an entity as stored for the REST API, references to deleted entities included; the
   // graph translator leaves those out.
@@ -221,12 +220,10 @@ public class RdfRepository {
       this.delivery = RdfWriteDelivery.DIRECT;
       this.inferenceRuleRepository =
           new InferenceRuleRepository(
-              Entity.getCollectionDAO().rdfInferenceRuleDAO(),
-              Clock.systemUTC(),
-              config.getBaseUri().toString());
-      this.materializationStorageService = datasetManager.routedStorage(delivery);
+              Entity.getCollectionDAO().rdfInferenceRuleDAO(), config.getBaseUri().toString());
       this.storageService =
-          servingChain(materializationStorageService, inferenceRuleRepository, assertedOnlyQueries);
+          servingChain(
+              datasetManager.routedStorage(delivery), inferenceRuleRepository, assertedOnlyQueries);
       this.translator =
           new JsonLdTranslator(JsonUtils.getObjectMapper(), config.getBaseUri().toString());
       this.documentTranslator =
@@ -244,7 +241,6 @@ public class RdfRepository {
       this.delivery = RdfWriteDelivery.DIRECT;
       this.inferenceRuleRepository = null;
       this.storageService = null;
-      this.materializationStorageService = null;
       this.translator = null;
       this.documentTranslator = null;
       LOG.info("RDF Repository disabled");
@@ -264,14 +260,14 @@ public class RdfRepository {
     this.inferenceRuleRepository = base.inferenceRuleRepository;
     if (datasetManager == null) {
       // Without dataset routing there is no pause to meet; only who owns a failure changes.
-      this.materializationStorageService = base.materializationStorageService;
       this.storageService = base.storageService;
     } else {
-      this.materializationStorageService = datasetManager.routedStorage(delivery);
       // Graph tracking is shared, so a graph the view creates is known to every query.
       this.storageService =
           servingChain(
-              materializationStorageService, inferenceRuleRepository, base.assertedOnlyQueries);
+              datasetManager.routedStorage(delivery),
+              inferenceRuleRepository,
+              base.assertedOnlyQueries);
     }
   }
 
@@ -342,7 +338,6 @@ public class RdfRepository {
     this.delivery = RdfWriteDelivery.DIRECT;
     this.inferenceRuleRepository = null;
     this.storageService = storageService;
-    this.materializationStorageService = storageService;
     this.translator = translator;
     this.documentTranslator = translator;
     this.relationshipTypeResolverSupplier = relationshipTypeResolverSupplier;
@@ -3992,20 +3987,6 @@ public class RdfRepository {
     }
 
     storageService.executeSparqlUpdate(update);
-  }
-
-  public void executeInferenceMaterializationUpdate(final String update) {
-    if (!isEnabled()) {
-      throw new IllegalStateException("RDF not enabled");
-    }
-    materializationStorageService.executeSparqlUpdate(update);
-  }
-
-  public long getGraphTripleCount(final String graphUri) {
-    if (!isEnabled()) {
-      throw new IllegalStateException("RDF not enabled");
-    }
-    return materializationStorageService.getTripleCount(graphUri);
   }
 
   /** Total triples across all graphs in this repository's dataset. */

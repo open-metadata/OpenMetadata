@@ -45,9 +45,6 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.configuration.rdf.CustomOntology;
-import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
-import org.openmetadata.schema.api.configuration.rdf.InferenceRuleList;
-import org.openmetadata.schema.api.configuration.rdf.InferenceRuleStatus;
 import org.openmetadata.schema.api.data.RdfEntityDiff;
 import org.openmetadata.schema.api.rdf.AgentSparqlError;
 import org.openmetadata.schema.api.rdf.AgentSparqlQuery;
@@ -86,8 +83,6 @@ import org.openmetadata.service.rdf.agent.AgentSparqlService;
 import org.openmetadata.service.rdf.extension.CustomOntologyRepository;
 import org.openmetadata.service.rdf.extension.CustomOntologyValidator;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
-import org.openmetadata.service.rdf.inference.InferenceRuleService;
-import org.openmetadata.service.rdf.inference.InferenceRuleValidator;
 import org.openmetadata.service.rdf.insights.RdfInsightsService;
 import org.openmetadata.service.rdf.semantic.SemanticSearchEngine;
 import org.openmetadata.service.resources.Collection;
@@ -111,7 +106,6 @@ public class RdfResource {
   private static final SparqlQueryExecutionGuard SPARQL_EXECUTION_GUARD =
       SparqlQueryExecutionGuard.shared();
   private volatile SavedSparqlQueryStore savedSparqlQueryStore;
-  private volatile InferenceRuleService inferenceRuleService;
   private volatile CustomOntologyRepository customOntologyRepository;
   private volatile OntologyBindingGraphLinks bindingGraphLinks;
   private final Authorizer authorizer;
@@ -141,46 +135,26 @@ public class RdfResource {
         authorizer,
         RdfRepository::getInstanceOrNull,
         null,
-        null,
         RdfProjectionStateResolver::resolveConfigured);
   }
 
   RdfResource(Authorizer authorizer, Supplier<RdfRepository> repositorySupplier) {
-    this(authorizer, repositorySupplier, null, null, () -> RdfProjectionState.READY);
+    this(authorizer, repositorySupplier, null, () -> RdfProjectionState.READY);
   }
 
   RdfResource(
       Authorizer authorizer,
       Supplier<RdfRepository> repositorySupplier,
       RdfEntityDiffService entityDiffService) {
-    this(authorizer, repositorySupplier, entityDiffService, null, () -> RdfProjectionState.READY);
+    this(authorizer, repositorySupplier, entityDiffService, () -> RdfProjectionState.READY);
   }
 
   RdfResource(
       final Authorizer authorizer,
       final Supplier<RdfRepository> repositorySupplier,
       final RdfEntityDiffService entityDiffService,
-      final InferenceRuleService inferenceRuleService) {
-    this(
-        authorizer,
-        repositorySupplier,
-        entityDiffService,
-        inferenceRuleService,
-        () -> RdfProjectionState.READY);
-  }
-
-  RdfResource(
-      final Authorizer authorizer,
-      final Supplier<RdfRepository> repositorySupplier,
-      final RdfEntityDiffService entityDiffService,
-      final InferenceRuleService inferenceRuleService,
       final CustomOntologyRepository customOntologyRepository) {
-    this(
-        authorizer,
-        repositorySupplier,
-        entityDiffService,
-        inferenceRuleService,
-        () -> RdfProjectionState.READY);
+    this(authorizer, repositorySupplier, entityDiffService, () -> RdfProjectionState.READY);
     this.customOntologyRepository = Objects.requireNonNull(customOntologyRepository);
   }
 
@@ -188,12 +162,10 @@ public class RdfResource {
       final Authorizer authorizer,
       final Supplier<RdfRepository> repositorySupplier,
       final RdfEntityDiffService entityDiffService,
-      final InferenceRuleService inferenceRuleService,
       final Supplier<RdfProjectionState> projectionStateSupplier) {
     this.authorizer = Objects.requireNonNull(authorizer);
     this.repositorySupplier = Objects.requireNonNull(repositorySupplier);
     this.entityDiffService = entityDiffService;
-    this.inferenceRuleService = inferenceRuleService;
     this.projectionStateSupplier = Objects.requireNonNull(projectionStateSupplier);
     this.agentSparqlService =
         AgentSparqlService.forRepository(this::requireRdfRepository, projectionStateSupplier);
@@ -248,25 +220,6 @@ public class RdfResource {
 
   private SavedSparqlQueryService savedSparqlQueryService() {
     return new SavedSparqlQueryService(getSavedSparqlQueryStore());
-  }
-
-  private InferenceRuleService inferenceRuleService() {
-    InferenceRuleService local = inferenceRuleService;
-    if (local == null) {
-      synchronized (this) {
-        local = inferenceRuleService;
-        if (local == null) {
-          local = createInferenceRuleService();
-          inferenceRuleService = local;
-        }
-      }
-    }
-    return local;
-  }
-
-  private InferenceRuleService createInferenceRuleService() {
-    return InferenceRuleService.forRepository(
-        requireRdfRepository(), Entity.getCollectionDAO(), Clock.systemUTC());
   }
 
   private CustomOntologyRepository customOntologyRepository() {
@@ -415,84 +368,6 @@ public class RdfResource {
         .type(result.mediaType())
         .header("OM-SHACL-Conforms", String.valueOf(result.conforms()))
         .build();
-  }
-
-  @GET
-  @Path("/rules")
-  @Produces(MediaType.APPLICATION_JSON)
-  @Operation(
-      operationId = "listInferenceRules",
-      summary = "List durable inference rules and materialization state",
-      description =
-          "Returns the shipped starter pack and custom rules with their durable dirty state, inferred graph URI, last materialization result, and execution order.",
-      responses = {
-        @ApiResponse(responseCode = "200", description = "List of inference rules"),
-        @ApiResponse(responseCode = "403", description = "Forbidden")
-      })
-  public Response listInferenceRules(@Context SecurityContext securityContext) {
-    authorizer.authorizeAdmin(securityContext);
-    return Response.ok(new InferenceRuleList().withRules(inferenceRuleService().list())).build();
-  }
-
-  @GET
-  @Path("/rules/{name}")
-  @Produces(MediaType.APPLICATION_JSON)
-  @Operation(
-      operationId = "getInferenceRule",
-      summary = "Get a single inference rule by name",
-      responses = {
-        @ApiResponse(responseCode = "200", description = "The rule"),
-        @ApiResponse(responseCode = "403", description = "Forbidden"),
-        @ApiResponse(responseCode = "404", description = "Rule not found")
-      })
-  public Response getInferenceRule(
-      @Context SecurityContext securityContext, @PathParam("name") String name) {
-    authorizer.authorizeAdmin(securityContext);
-    return Response.ok(inferenceRuleService().get(name)).build();
-  }
-
-  @PUT
-  @Path("/rules/{name}")
-  @Produces(MediaType.APPLICATION_JSON)
-  @Operation(
-      operationId = "upsertInferenceRule",
-      summary = "Create or update an inference rule",
-      responses = {
-        @ApiResponse(responseCode = "200", description = "Rule saved and marked dirty"),
-        @ApiResponse(responseCode = "400", description = "Invalid rule"),
-        @ApiResponse(responseCode = "403", description = "Forbidden")
-      })
-  public Response upsertInferenceRule(
-      @Context final SecurityContext securityContext,
-      @PathParam("name") final String name,
-      @Valid final InferenceRule rule) {
-    authorizer.authorizeAdmin(securityContext);
-    final InferenceRuleStatus status = inferenceRuleService().upsert(name, rule);
-    return Response.ok(status).build();
-  }
-
-  @DELETE
-  @Path("/rules/{name}")
-  @Operation(
-      operationId = "deleteInferenceRule",
-      summary = "Delete a custom inference rule and its materialized graph",
-      description =
-          "Marks the remaining rules dirty, since they may have read the deleted rule's "
-              + "conclusions.",
-      responses = {
-        @ApiResponse(responseCode = "204", description = "Rule deleted"),
-        @ApiResponse(responseCode = "400", description = "System rules cannot be deleted"),
-        @ApiResponse(responseCode = "403", description = "Forbidden"),
-        @ApiResponse(
-            responseCode = "409",
-            description = "The inference lock is in use, retry the deletion"),
-        @ApiResponse(responseCode = "503", description = "Materialized inference is disabled")
-      })
-  public Response deleteInferenceRule(
-      @Context final SecurityContext securityContext, @PathParam("name") final String name) {
-    authorizer.authorizeAdmin(securityContext);
-    inferenceRuleService().delete(name);
-    return Response.noContent().build();
   }
 
   @GET
@@ -858,25 +733,6 @@ public class RdfResource {
       @Context SecurityContext securityContext, CustomOntology candidate) {
     authorizer.authorizeAdmin(securityContext);
     List<String> errors = CustomOntologyValidator.validate(candidate);
-    return Response.ok(DefinitionValidationResult.from(errors)).build();
-  }
-
-  @POST
-  @Path("/rules/validate")
-  @Produces(MediaType.APPLICATION_JSON)
-  @Operation(
-      operationId = "validateInferenceRule",
-      summary = "Validate a candidate inference rule without persisting it",
-      description =
-          "Runs the same validator used by durable writes. Materializable rules must be CONSTRUCT queries without SERVICE, dataset clauses, result modifiers, or unsupported grouping constructs.",
-      responses = {
-        @ApiResponse(responseCode = "200", description = "Validation result"),
-        @ApiResponse(responseCode = "403", description = "Forbidden")
-      })
-  public Response validateInferenceRule(
-      @Context SecurityContext securityContext, InferenceRule candidate) {
-    authorizer.authorizeAdmin(securityContext);
-    List<String> errors = InferenceRuleValidator.validate(candidate);
     return Response.ok(DefinitionValidationResult.from(errors)).build();
   }
 

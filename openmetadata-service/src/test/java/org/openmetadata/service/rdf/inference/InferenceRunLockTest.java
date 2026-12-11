@@ -21,7 +21,8 @@ import org.openmetadata.service.jdbi3.InMemoryRdfReindexLockDAO;
 
 class InferenceRunLockTest {
   private final InMemoryRdfReindexLockDAO locks = new InMemoryRdfReindexLockDAO();
-  private final InferenceRunLock runLock = InferenceRunLock.forCluster(locks);
+  private final InferenceRunLock runLock =
+      InferenceRunLock.forCluster(locks, InferenceRunLock.MATERIALIZATION_LOCK_KEY, "test-server");
 
   @Test
   void aSecondRunCannotStartWhileTheFirstHoldsTheLock() {
