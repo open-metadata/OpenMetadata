@@ -13,12 +13,21 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import {
+    ContractExecutionStatus,
+    DataContract,
+    EntityStatus
+} from '../../../generated/entity/data/dataContract';
 import { Table } from '../../../generated/entity/data/table';
 import {
-  entityConfig,
-  mountEntityPage,
+    entityConfig,
+    mountEntityPage
 } from '../../../test/browser/entity-matrix/entityMatrix';
 import { UNTOUCHED } from '../../../test/browser/fixtures/dataAssets';
+import {
+    CONTRACT_ID,
+    serveDataContracts
+} from '../../../test/browser/fixtures/dataContracts';
 import { ADMIN } from '../../../test/browser/fixtures/personas';
 import { makeTable, TABLE_FQN } from '../../../test/browser/fixtures/table';
 import { EMPTY_LIST, worker } from '../../../test/browser/msw';
@@ -82,8 +91,28 @@ const serveHealth = () => {
   return { summaries, incidents };
 };
 
-const mountTable = async (make: () => Table) => {
+const TABLE_REF = {
+  id: makeTable().id,
+  type: 'table',
+  fullyQualifiedName: TABLE_FQN,
+};
+
+/** A contract on the table, as an inherited one arrives before it has run: no latestResult. */
+const unrunContract = (): DataContract =>
+  ({
+    id: CONTRACT_ID,
+    name: 'schema_contract',
+    fullyQualifiedName: `${TABLE_FQN}.dataContract_schema_contract`,
+    entity: TABLE_REF,
+    entityStatus: EntityStatus.Approved,
+    inherited: true,
+  } as DataContract);
+
+const mountTable = async (make: () => Table, contract?: DataContract) => {
   const reads = serveHealth();
+  if (contract) {
+    serveDataContracts(TABLE_REF, contract);
+  }
   const config = entityConfig('Table');
   await mountEntityPage(
     {
@@ -169,6 +198,37 @@ describe('Table page › Asset health widget', suiteTimeout(150_000), () => {
 
     expect(summaries[0].searchParams.get('testSuiteId')).toBe(TEST_SUITE_ID);
     expect(incidents[0].searchParams.get('originEntityFQN')).toBe(TABLE_FQN);
+  });
+
+  test('a contract that has not run yet shows Not run yet, not Create', async () => {
+    await mountTable(emptyTable, unrunContract());
+
+    await expect
+      .element(page.getByTestId('asset-health-row-contract'))
+      .toHaveTextContent('Not run yet');
+    await expect
+      .element(page.getByTestId('asset-health-row-contract'))
+      .not.toHaveTextContent('No contract');
+    await expect
+      .element(page.getByTestId('asset-health-cta-contract'))
+      .not.toBeInTheDocument();
+  });
+
+  test('a contract that has run shows its result', async () => {
+    await mountTable(emptyTable, {
+      ...unrunContract(),
+      latestResult: {
+        status: ContractExecutionStatus.Success,
+        timestamp: 1_767_225_600_000,
+      },
+    });
+
+    await expect
+      .element(page.getByTestId('asset-health-row-contract'))
+      .toHaveTextContent('Passing');
+    await expect
+      .element(page.getByTestId('asset-health-cta-contract'))
+      .not.toBeInTheDocument();
   });
 
   for (const cta of [
