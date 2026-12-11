@@ -17,17 +17,28 @@ import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
+import org.jdbi.v3.sqlobject.config.KeyColumn;
+import org.jdbi.v3.sqlobject.config.ValueColumn;
 import org.jdbi.v3.sqlobject.customizer.Bind;
+import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
+import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.util.jdbi.BindFQN;
 import org.openmetadata.service.util.jdbi.BindJson;
+import org.openmetadata.service.util.jdbi.BindUUID;
 
 public interface AiGovernanceDAOs {
   @CreateSqlObject
   AIApplicationDAO aiApplicationDAO();
+
+  @CreateSqlObject
+  AISkillDAO aiSkillDAO();
 
   @CreateSqlObject
   LLMModelDAO llmModelDAO();
@@ -202,6 +213,57 @@ public interface AiGovernanceDAOs {
     @Override
     default Class<org.openmetadata.schema.entity.ai.AIApplication> getEntityClass() {
       return org.openmetadata.schema.entity.ai.AIApplication.class;
+    }
+
+    @Override
+    default String getNameHashColumn() {
+      return "fqnHash";
+    }
+  }
+
+  interface AISkillDAO extends EntityDAO<AISkill> {
+    String LIVE_PACKAGE =
+        " FROM entity_extension e JOIN ai_skill_entity s ON s.id = e.id "
+            + "WHERE e.id = :id AND e.extension = :extension AND s.deleted = FALSE";
+
+    @SqlQuery("SELECT e.json" + LIVE_PACKAGE)
+    String getLivePackage(@BindUUID("id") UUID id, @Bind("extension") String extension);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT EXISTS(SELECT 1"
+                + LIVE_PACKAGE
+                + " AND :version BETWEEN CAST(e.json->>'$.version' AS DECIMAL(30,1))"
+                + " AND CAST(s.json->>'$.version' AS DECIMAL(30,1)))",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT EXISTS(SELECT 1"
+                + LIVE_PACKAGE
+                + " AND :version BETWEEN (e.json->>'version')::numeric AND (s.json->>'version')::numeric)",
+        connectionType = POSTGRES)
+    boolean includesReviewVersion(
+        @BindUUID("id") UUID id,
+        @Bind("extension") String extension,
+        @Bind("version") double version);
+
+    @KeyColumn("id")
+    @ValueColumn("fqn_hash")
+    @SqlQuery(
+        "SELECT s.id, s.fqnHash AS fqn_hash FROM ai_skill_entity s "
+            + "JOIN entity_extension e ON e.id = s.id AND e.extension = :extension "
+            + "WHERE s.id IN (<ids>) AND s.deleted = FALSE")
+    Map<String, String> getLivePackageNameHashes(
+        @BindList("ids") List<String> ids, @Bind("extension") String extension);
+
+    @Override
+    default String getTableName() {
+      return "ai_skill_entity";
+    }
+
+    @Override
+    default Class<AISkill> getEntityClass() {
+      return AISkill.class;
     }
 
     @Override

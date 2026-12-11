@@ -59,6 +59,10 @@
       },
       "default": null
     },
+    "reviewers": {
+      "description": "Users or teams responsible for reviewing this asset.",
+      "$ref": "../../type/entityReferenceList.json"
+    },
     "owners": {
       "description": "Owners of this Prompt Template",
       "$ref": "../../type/entityReferenceList.json",

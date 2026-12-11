@@ -14,6 +14,11 @@
 import { SearchIndex } from '../../enums/search.enum';
 
 export type ExploreSearchIndex =
+  | SearchIndex.AI_APPLICATION
+  | SearchIndex.LLM_MODEL
+  | SearchIndex.MCP_SERVER
+  | SearchIndex.PROMPT_TEMPLATE
+  | SearchIndex.AI_SKILL
   | SearchIndex.DATA_PRODUCT
   | SearchIndex.TABLE
   | SearchIndex.COLUMN

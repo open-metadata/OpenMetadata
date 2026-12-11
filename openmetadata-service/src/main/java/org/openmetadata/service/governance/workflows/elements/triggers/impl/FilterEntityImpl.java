@@ -26,6 +26,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
@@ -94,7 +95,9 @@ public class FilterEntityImpl implements JavaDelegate {
       // include/exclude/filter; only that workflow runs it and every other hook workflow on the
       // entity type ignores it.
       passesFilter = mainWorkflowName(execution).equals(changeRequest.workflowName());
-    } else if (!listsBotThatMadeTheChange(varHandler, execution)) {
+    } else if (!listsBotThatMadeTheChange(varHandler, execution)
+        || !AIAssetApprovalWorkflow.acceptsEvent(
+            mainWorkflowName(execution), entityType, varHandler)) {
       passesFilter = false;
     } else {
       passesFilter =

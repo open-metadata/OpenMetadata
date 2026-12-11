@@ -200,6 +200,7 @@ public class ListFilter extends Filter<ListFilter> {
     conditions.add(getTaskFormTypeCondition(tableName));
     conditions.add(getTaskFormCategoryCondition(tableName));
     conditions.add(getTaskTypeCondition(tableName));
+    conditions.add(getTaskWorkflowDefinitionCondition(tableName));
     conditions.add(getTaskPriorityCondition(tableName));
     conditions.add(getTaskApproverCondition());
     conditions.add(getTaskAboutServiceCondition());
@@ -2165,6 +2166,23 @@ public class ListFilter extends Filter<ListFilter> {
           String.format("(aboutFqnHash = :%s OR aboutFqnHash LIKE :%s)", hashKey, prefixKey));
     }
     return clauses.size() == 1 ? clauses.get(0) : "(" + String.join(" OR ", clauses) + ")";
+  }
+
+  private String getTaskWorkflowDefinitionCondition(String tableName) {
+    final String fqn = queryParams.get("taskWorkflowDefinitionName");
+    String condition = "";
+    if (fqn != null) {
+      queryParams.put("taskWorkflowDefinitionHash", FullyQualifiedName.buildHash(fqn));
+      final String json = qualifyColumn(tableName, "json");
+      final String workflowId =
+          Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())
+              ? "JSON_UNQUOTE(JSON_EXTRACT(%s, '$.workflowDefinitionId'))".formatted(json)
+              : json + "->>'workflowDefinitionId'";
+      condition =
+          workflowId
+              + " = (SELECT id FROM workflow_definition_entity WHERE fqnHash = :taskWorkflowDefinitionHash)";
+    }
+    return condition;
   }
 
   private String getTaskTypeCondition(String tableName) {

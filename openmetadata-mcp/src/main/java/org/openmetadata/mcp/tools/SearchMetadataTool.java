@@ -25,6 +25,7 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.mcp.AiSkillResource;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.mcp.util.PageCursor;
@@ -32,12 +33,14 @@ import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.AISkillRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class SearchMetadataTool implements McpTool {
@@ -75,7 +78,7 @@ public class SearchMetadataTool implements McpTool {
 
   /** AI governance types the dataAsset alias leaves out; the default search adds them back. */
   private static final List<String> AI_GOVERNANCE_TYPES =
-      List.of(Entity.LLM_MODEL, Entity.MCP_SERVER, Entity.AI_APPLICATION);
+      List.of(Entity.LLM_MODEL, Entity.MCP_SERVER, Entity.AI_APPLICATION, Entity.AI_SKILL);
 
   private final PersonaSearchScope.Provider personaSearchScopeProvider;
 
@@ -458,6 +461,7 @@ public class SearchMetadataTool implements McpTool {
     int totalResults = totalHitCount(topHits);
     if (hits != null && !hits.isEmpty()) {
       boolean scoresVary = scoresDiscriminate(hits);
+      List<SkillHit> skills = new ArrayList<>();
       for (Object hitObj : hits) {
         Map<String, Object> hit = safeGetMap(hitObj);
         if (hit == null) continue;
@@ -466,6 +470,12 @@ public class SearchMetadataTool implements McpTool {
         if (source == null) continue;
 
         Map<String, Object> cleanedSource = cleanSearchResult(source, requestedFields);
+        if (Entity.AI_SKILL.equals(source.get("entityType"))
+            && !Boolean.TRUE.equals(source.get("deleted"))
+            && source.get("id") instanceof String id
+            && source.get(FQN_KEY) instanceof String fqn) {
+          skills.add(new SkillHit(id, fqn, cleanedSource));
+        }
         // A pure queryFilter lookup runs no scoring query, so every hit carries the same constant
         // _score. Publishing that as "similarityScore" presents a filter match as a ranking, so
         // emit it only when the scores actually differ.
@@ -474,6 +484,7 @@ public class SearchMetadataTool implements McpTool {
         }
         cleanedResults.add(cleanedSource);
       }
+      addPublishedSkillLinks(skills);
     }
 
     Map<String, Object> result = new HashMap<>();
@@ -609,6 +620,24 @@ public class SearchMetadataTool implements McpTool {
     return overhead;
   }
 
+  private record SkillHit(String id, String fqn, Map<String, Object> summary) {}
+
+  private static void addPublishedSkillLinks(List<SkillHit> skills) {
+    if (!skills.isEmpty()) {
+      var repository = (AISkillRepository) Entity.getEntityRepository(Entity.AI_SKILL);
+      var published =
+          repository.getPublishedSkillNameHashes(
+              skills.stream().map(SkillHit::id).distinct().toList());
+      for (SkillHit skill : skills) {
+        // A stale search document can still carry an old FQN after a rename.
+        if (FullyQualifiedName.buildHash(skill.fqn()).equals(published.get(skill.id()))) {
+          skill.summary().put("instructionsUri", AiSkillResource.INSTRUCTIONS.uriFor(skill.fqn()));
+          skill.summary().put("manifestUri", AiSkillResource.MANIFEST.uriFor(skill.fqn(), 0));
+        }
+      }
+    }
+  }
+
   public static Map<String, Object> cleanSearchResult(
       Map<String, Object> source, List<String> requestedFields) {
     Map<String, Object> result = new HashMap<>();
@@ -628,6 +657,12 @@ public class SearchMetadataTool implements McpTool {
       }
     }
 
+    if (Entity.AI_SKILL.equals(source.get("entityType"))) {
+      result.remove("instructions");
+      result.remove("files");
+      result.remove("instructionsUri");
+      result.remove("manifestUri");
+    }
     addSlimTestCaseResult(source, result);
 
     // Truncate long descriptions, and say so. A silent cut is worse than a short field: the caller

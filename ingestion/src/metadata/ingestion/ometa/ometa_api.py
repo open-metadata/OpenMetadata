@@ -469,6 +469,7 @@ class OpenMetadata(
             .replace("mcpserver", "mcpServer")
             .replace("llmmodel", "llmModel")
             .replace("aiapplication", "aiApplication")
+            .replace("aiskill", "aiSkill")
         )
         class_path = ".".join(
             filter(

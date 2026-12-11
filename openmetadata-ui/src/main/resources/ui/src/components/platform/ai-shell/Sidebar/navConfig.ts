@@ -113,6 +113,24 @@ export const buildSubNavs = (
 const isPathMatch = (path: string, pathname: string): boolean =>
   pathname === path || pathname.startsWith(`${path}/`);
 
+// An item path may carry a query (e.g. a filtered listing); it then matches
+// only while every one of its params holds the same value in `search`.
+const isNavTargetMatch = (
+  target: string,
+  pathname: string,
+  search: string
+): boolean => {
+  const [path, query = ''] = target.split('?');
+  const current = new URLSearchParams(search);
+
+  return (
+    isPathMatch(path, pathname) &&
+    [...new URLSearchParams(query)].every(
+      ([key, value]) => current.get(key) === value
+    )
+  );
+};
+
 interface BreadcrumbLocationState {
   breadcrumbData?: Array<{ url?: unknown }>;
 }
@@ -131,15 +149,17 @@ const getNavigationPathname = (
 
 /**
  * Resolves which `SubNavItem.key` (across all sections) should render as
- * active for the given `pathname`, checking each item's `path` and
- * `activePaths`. When multiple items match, the longest matching path wins
- * so a more specific item beats a broader one. Shared by `SubPanel`
- * (expanded) and the collapsed sub-rail so both surfaces stay in lockstep.
+ * active for the given `pathname` and `search`, checking each item's `path`
+ * and `activePaths`. When multiple items match, the longest matching target
+ * wins so a more specific item (including one narrowed by a query) beats a
+ * broader one. Shared by `SubPanel` (expanded) and the collapsed sub-rail so
+ * both surfaces stay in lockstep.
  */
 export const resolveActiveSubNavKey = (
   sections: SubNavConfig['sections'],
   pathname: string,
-  locationState?: unknown
+  locationState?: unknown,
+  search = ''
 ): string | undefined => {
   const navigationPathname = getNavigationPathname(pathname, locationState);
   let activeKey: string | undefined;
@@ -153,7 +173,7 @@ export const resolveActiveSubNavKey = (
 
       candidatePaths.forEach((path) => {
         if (
-          isPathMatch(path, navigationPathname) &&
+          isNavTargetMatch(path, navigationPathname, search) &&
           path.length > bestPathLength
         ) {
           activeKey = item.key;
@@ -183,3 +203,10 @@ export const handleNavItemClick = ({
 }: HandleNavItemClickArgs): void => {
   navigate(item.action.path);
 };
+
+export const resolveSubNavHref = (
+  config: SubNavConfig,
+  path: string,
+  pathname: string,
+  search: string
+) => config.resolveHref?.(path, pathname, search) ?? path;

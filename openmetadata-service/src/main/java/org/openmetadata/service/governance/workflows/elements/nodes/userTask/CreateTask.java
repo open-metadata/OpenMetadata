@@ -55,6 +55,7 @@ import org.flowable.common.engine.impl.cfg.TransactionState;
 import org.flowable.common.engine.impl.context.Context;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.delegate.BpmnError;
+import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.TaskListener;
 import org.flowable.engine.runtime.Execution;
 import org.flowable.identitylink.api.IdentityLink;
@@ -66,6 +67,7 @@ import org.openmetadata.schema.governance.changeRequest.ReviewPolicy;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.LifecycleMove;
+import org.openmetadata.schema.governance.workflows.elements.triggers.EventBasedEntityTriggerDefinition;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.DataAccessRequestPayload;
@@ -87,7 +89,12 @@ import org.openmetadata.service.context.center.MemoryDerivations;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.approval.ChangeRequestTasks;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
+import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
+import org.openmetadata.service.governance.workflows.Workflow;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
@@ -111,7 +118,9 @@ import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStar
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
 import org.openmetadata.service.util.DurationUtil;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FreshReadScope;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.WebsocketNotificationHandler;
 
 /**
@@ -591,7 +600,7 @@ public class CreateTask implements TaskListener {
         existingTask == null && taskCategory == TaskCategory.Approval
             ? findPriorOpenApprovals(
                 taskRepository,
-                entity,
+                aboutRef,
                 resolvedWorkflowDefinitionId,
                 workflowInstanceId,
                 reviewsChangeRequest(delegateTask) ? updatedBy : null)
@@ -789,9 +798,43 @@ public class CreateTask implements TaskListener {
               new com.fasterxml.jackson.core.type.TypeReference<List<TagLabel>>() {}));
     }
 
-    // Use the repository to create (handles taskId generation, FQN, relationships)
-    task = taskRepository.create(null, task);
+    final String workflow = inferWorkflowDefinitionRef(delegateTask);
+    final boolean registryReview =
+        AIAssetApprovalWorkflow.isRegistryTask(workflow, task)
+            && !reviewsChangeRequest(delegateTask);
+    if (registryReview && Entity.AI_SKILL.equals(aboutRef.getType())) {
+      task.setUseEntityOwnerFallback(false);
+    }
+    final Supplier<Task> create =
+        () -> persistNewTask(delegateTask, entity, taskRepository, task, workflow);
+    Task created;
+    if (registryReview) {
+      created = AIAssetApprovalWorkflow.createTaskIfCurrent(task, create);
+      if (created == null) {
+        registerPostCommitPersist(
+            () ->
+                AsyncService.getInstance()
+                    .execute(
+                        () ->
+                            WorkflowHandler.getInstance()
+                                .terminateWorkflowInstance(
+                                    workflowInstanceId, workflow, SUPERSEDED_BY_NEWER_RUN)));
+      }
+    } else {
+      created = create.get();
+    }
+    return created;
+  }
 
+  private Task persistNewTask(
+      DelegateTask delegateTask,
+      EntityInterface<?> entity,
+      TaskRepository taskRepository,
+      Task proposed,
+      String workflow) {
+    RegistryReviewNotes.attach(
+        proposed, entity, workflow, new WorkflowVariableHandler(delegateTask));
+    final Task task = taskRepository.create(null, proposed);
     // Create and publish ChangeEvent for notification system
     ChangeEvent changeEvent =
         new ChangeEvent()
@@ -800,107 +843,86 @@ public class CreateTask implements TaskListener {
             .withEntityId(task.getId())
             .withEntityType(Entity.TASK)
             .withEntityFullyQualifiedName(task.getFullyQualifiedName())
-            .withUserName(updatedBy)
+            .withUserName(task.getUpdatedBy())
             .withTimestamp(task.getUpdatedAt())
             .withEntity(task);
 
     Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToMaskedJson(changeEvent));
 
     // Send WebSocket Notification
-    WebsocketNotificationHandler.handleTaskNotification(task);
+    PostCommitActionQueue.runOrDefer(
+        () -> WebsocketNotificationHandler.handleTaskNotification(task));
 
     // Supersede any approval task still open from an earlier run of the same workflow, AFTER the
     // new
     // task has been created, so a rollback of the new-task transaction can't leave the prior run's
     // Flowable process terminated behind a still-open OM task. One live approval per (entity,
     // workflow) is the invariant.
-    supersedePriorApprovalTask(
-        delegateTask,
-        taskRepository,
-        entity,
-        taskCategory,
-        resolvedWorkflowDefinitionId,
-        workflowInstanceId,
-        updatedBy);
+    supersedePriorApprovalTask(delegateTask, taskRepository, task);
 
     return task;
   }
 
   void supersedePriorApprovalTask(
-      DelegateTask delegateTask,
-      TaskRepository taskRepository,
-      EntityInterface<?> entity,
-      TaskCategory taskCategory,
-      UUID currentWorkflowDefinitionId,
-      UUID currentWorkflowInstanceId,
-      String updatedBy) {
+      DelegateTask delegateTask, TaskRepository taskRepository, Task current) {
     // Best-effort cleanup: failing to supersede a prior task must never abort creation of the new
     // approval task, so all exceptions are contained here instead of bubbling up as a BpmnError.
-    if (taskCategory == TaskCategory.Approval) {
+    if (current.getCategory() == TaskCategory.Approval) {
       try {
-        // A change request's review keeps one live approval per (entity, workflow, requester): a
-        // new held edit supersedes only the same requester's prior review, so other requesters'
-        // reviews survive. Every other run keeps the entity-level supersede (requesterToMatch =
-        // null).
-        String requesterToMatch = reviewsChangeRequest(delegateTask) ? updatedBy : null;
-        List<Task> priors =
-            reviewsStaleRevision(delegateTask)
-                ? List.of()
-                : taskRepository.listNonTerminalTasksByEntityAndCategory(
-                    entity.getFullyQualifiedName(), taskCategory);
-        priors.stream()
-            .filter(
-                prior ->
-                    isSupersedablePriorApprovalTask(
-                        prior,
-                        currentWorkflowDefinitionId,
-                        currentWorkflowInstanceId,
-                        requesterToMatch))
-            .forEach(
-                prior ->
-                    cancelAndTerminatePriorApproval(
-                        delegateTask, taskRepository, prior, updatedBy));
+        if (!reviewsStaleRevision(delegateTask)) {
+          // Held edits supersede only the same requester's prior review.
+          final String updatedBy = current.getUpdatedBy();
+          final String requesterToMatch = reviewsChangeRequest(delegateTask) ? updatedBy : null;
+          priorOpenApprovals(
+                  taskRepository,
+                  current.getAbout(),
+                  current.getWorkflowDefinitionId(),
+                  current.getWorkflowInstanceId(),
+                  requesterToMatch)
+              .forEach(
+                  prior ->
+                      cancelAndTerminatePriorApproval(
+                          inferWorkflowDefinitionRef(delegateTask),
+                          taskRepository,
+                          prior,
+                          updatedBy));
+        }
       } catch (Exception e) {
         LOG.warn(
-            "[CreateTask] Failed to supersede prior approval task(s) for entity '{}': {}",
-            entity.getFullyQualifiedName(),
+            "[CreateTask] Failed to supersede prior approvals for task '{}': {}",
+            current.getId(),
             e.getMessage());
       }
     }
   }
 
   /**
-   * The open approvals that earlier runs of the same workflow opened on the entity, oldest first.
+   * The open approvals that earlier runs of the same workflow opened on the asset, oldest first.
    * The new task continues their approval cycle and {@link #supersedePriorApprovalTask} closes them
    * once it exists. Empty when there are none or they cannot be read.
    */
   static List<Task> findPriorOpenApprovals(
       TaskRepository taskRepository,
-      EntityInterface<?> entity,
+      EntityReference about,
       UUID currentWorkflowDefinitionId,
       UUID currentWorkflowInstanceId,
       String requesterToMatch) {
     List<Task> priors = List.of();
-    if (entity != null) {
+    if (about != null) {
       try {
         priors =
-            taskRepository
-                .listNonTerminalTasksByEntityAndCategory(
-                    entity.getFullyQualifiedName(), TaskCategory.Approval)
-                .stream()
-                .filter(
-                    prior ->
-                        isSupersedablePriorApprovalTask(
-                            prior,
-                            currentWorkflowDefinitionId,
-                            currentWorkflowInstanceId,
-                            requesterToMatch))
+            priorOpenApprovals(
+                    taskRepository,
+                    about,
+                    currentWorkflowDefinitionId,
+                    currentWorkflowInstanceId,
+                    requesterToMatch)
                 .sorted(OLDEST_FIRST)
                 .toList();
       } catch (Exception e) {
         LOG.warn(
             "[CreateTask] Failed to lookup prior approval tasks for entity '{}': {}",
-            entity.getFullyQualifiedName(),
+            about.getFullyQualifiedName(),
             e.getMessage());
       }
     }
@@ -909,6 +931,85 @@ public class CreateTask implements TaskListener {
 
   private static Object oldestPayload(List<Task> priors) {
     return priors.stream().map(Task::getPayload).filter(Objects::nonNull).findFirst().orElse(null);
+  }
+
+  /** Only an entity event supersedes prior reviews. A held edit belongs to its requester. */
+  public static void supersedePriorEventApprovals(
+      DelegateExecution execution, EntityReference about) {
+    final String runId = execution.getProcessInstanceBusinessKey();
+    if (runId != null && ChangeRequestRun.from(new WorkflowVariableHandler(execution)).isEmpty()) {
+      try {
+        supersedePriorEventApprovals(
+            about,
+            UUID.fromString(runId),
+            getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()));
+      } catch (RuntimeException e) {
+        LOG.warn("Could not supersede earlier reviews of {} in run {}", about.getId(), runId, e);
+      }
+    }
+  }
+
+  private static void supersedePriorEventApprovals(
+      EntityReference about, UUID runId, String workflow) {
+    final var runs =
+        (WorkflowInstanceRepository) Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE);
+    final WorkflowInstance current = runs.getById(runId);
+    final WorkflowDefinition definition =
+        Entity.findByNameOrNull(Entity.WORKFLOW_DEFINITION, workflow, Include.NON_DELETED);
+    if (current != null
+        && definition != null
+        && definition.getTrigger() instanceof EventBasedEntityTriggerDefinition
+        && definition.getId().equals(current.getWorkflowDefinitionId())
+        && about
+            .getId()
+            .toString()
+            .equals(eventVariable(current, Workflow.RELATED_ENTITY_ID_VARIABLE))) {
+      final TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+      priorOpenApprovals(tasks, about, definition.getId(), runId, null)
+          .filter(prior -> !ChangeRequestTasks.reviewsChangeRequest(prior))
+          .filter(prior -> isEarlierEvent(runs.getById(prior.getWorkflowInstanceId()), current))
+          .forEach(
+              prior ->
+                  cancelAndTerminatePriorApproval(
+                      workflow, tasks, prior, WorkflowEventConsumer.GOVERNANCE_BOT));
+    }
+  }
+
+  private static Object eventVariable(WorkflowInstance run, String name) {
+    return run.getVariables() == null
+        ? null
+        : run.getVariables().get(getNamespacedVariableName(GLOBAL_NAMESPACE, name));
+  }
+
+  private static boolean isEarlierEvent(WorkflowInstance prior, WorkflowInstance current) {
+    return prior != null
+        && prior.getStartedAt() != null
+        && current.getStartedAt() != null
+        && prior.getStartedAt() < current.getStartedAt()
+        && eventVariable(current, TRIGGERING_VERSION_VARIABLE) instanceof Number currentVersion
+        && (!(eventVariable(prior, TRIGGERING_VERSION_VARIABLE) instanceof Number priorVersion)
+            || priorVersion.doubleValue() <= currentVersion.doubleValue());
+  }
+
+  private static Stream<Task> priorOpenApprovals(
+      TaskRepository taskRepository,
+      EntityReference about,
+      UUID workflowDefinitionId,
+      UUID workflowInstanceId,
+      String requesterToMatch) {
+    return taskRepository
+        .listNonTerminalTasksByEntityAndCategory(
+            about.getFullyQualifiedName(), TaskCategory.Approval)
+        .stream()
+        .filter(
+            prior ->
+                prior != null
+                    && prior.getAbout() != null
+                    && EntityUtil.entityReferenceMatch.test(about, prior.getAbout()))
+        .filter(
+            prior ->
+                isSupersedablePriorApprovalTask(
+                    prior, workflowDefinitionId, workflowInstanceId, requesterToMatch));
   }
 
   static boolean isSupersedablePriorApprovalTask(
@@ -949,18 +1050,20 @@ public class CreateTask implements TaskListener {
     return definitionId;
   }
 
-  private void cancelAndTerminatePriorApproval(
-      DelegateTask delegateTask, TaskRepository taskRepository, Task prior, String updatedBy) {
+  private static void cancelAndTerminatePriorApproval(
+      String workflow, TaskRepository taskRepository, Task prior, String updatedBy) {
     LOG.info(
         "[CreateTask] Superseding prior approval task '{}' (workflowInstance '{}') with a newer run",
         prior.getId(),
         prior.getWorkflowInstanceId());
     taskRepository.closeTask(prior, updatedBy, SUPERSEDED_BY_NEWER_RUN);
-    dispatchPriorInstanceTermination(
-        inferWorkflowDefinitionRef(delegateTask), prior.getId(), prior.getWorkflowInstanceId());
+    PostCommitActionQueue.runOrDefer(
+        () ->
+            dispatchPriorInstanceTermination(
+                workflow, prior.getId(), prior.getWorkflowInstanceId()));
   }
 
-  private void dispatchPriorInstanceTermination(
+  private static void dispatchPriorInstanceTermination(
       String mainWorkflowName, UUID priorTaskId, UUID priorInstanceId) {
     // Run on the shared async executor in its own transaction so deleting the superseded Flowable
     // process can never poison the current task-creation transaction. Flowable runs as a standalone
@@ -986,7 +1089,7 @@ public class CreateTask implements TaskListener {
             });
   }
 
-  private void terminateSupersededInstance(
+  private static void terminateSupersededInstance(
       String mainWorkflowName, UUID priorTaskId, UUID priorInstanceId) {
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     Task prior = taskRepository.findCommittedTask(priorTaskId);

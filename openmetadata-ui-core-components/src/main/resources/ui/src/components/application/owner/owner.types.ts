@@ -12,7 +12,7 @@
  */
 import type { ReactNode } from 'react';
 import type { AvatarSize, OwnerEntityReference } from '../../../types';
-import type { OwnerDetails } from './owner-utils';
+import type { OwnerAvatarVariant, OwnerDetails } from './owner-utils';
 
 export type RenderOwnerContent = (
   owner: OwnerEntityReference,
@@ -20,6 +20,7 @@ export type RenderOwnerContent = (
 ) => ReactNode;
 
 export interface OwnerChipProps {
+  variant?: OwnerAvatarVariant;
   owner: OwnerEntityReference;
   avatarSize?: AvatarSize;
   isCompactView?: boolean;
@@ -34,6 +35,8 @@ export interface OwnerChipProps {
 }
 
 export interface OwnerAvatarStackProps {
+  /** Subtle shows name initials on a uniform tint for dense asset lists. */
+  variant?: OwnerAvatarVariant;
   owners: OwnerEntityReference[];
   avatarSize?: AvatarSize;
   maxVisibleOwners?: number;

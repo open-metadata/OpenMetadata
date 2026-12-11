@@ -90,3 +90,21 @@ ALTER TABLE task_entity
 
 CREATE INDEX IF NOT EXISTS idx_task_test_case_class
   ON task_entity (testcaseclassid) WHERE testcaseclassid IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS ai_skill_entity (
+    id VARCHAR(36) GENERATED ALWAYS AS (json->>'id') STORED NOT NULL,
+    name VARCHAR(256) GENERATED ALWAYS AS (json->>'name') STORED NOT NULL,
+    fqnHash VARCHAR(768) NOT NULL,
+    json JSONB NOT NULL,
+    updatedAt BIGINT GENERATED ALWAYS AS ((json->>'updatedAt')::bigint) STORED NOT NULL,
+    updatedBy VARCHAR(256) GENERATED ALWAYS AS (json->>'updatedBy') STORED NOT NULL,
+    impersonatedBy VARCHAR(256) GENERATED ALWAYS AS (json->>'impersonatedBy') STORED,
+    deleted BOOLEAN GENERATED ALWAYS AS ((json->>'deleted')::boolean) STORED,
+    PRIMARY KEY (id),
+    UNIQUE (fqnHash)
+);
+
+CREATE INDEX IF NOT EXISTS ai_skill_name_index ON ai_skill_entity(name);
+CREATE INDEX IF NOT EXISTS ai_skill_deleted_index ON ai_skill_entity(deleted);
+
+COMMENT ON TABLE ai_skill_entity IS 'AI Skill entities';

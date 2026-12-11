@@ -12,6 +12,7 @@
  */
 
 import { PageLayout } from '@openmetadata/ui-core-components';
+import classNames from 'classnames';
 import React, { PropsWithChildren, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAnalytics } from 'use-analytics';
@@ -79,9 +80,9 @@ export const AppShell = ({ children }: PropsWithChildren) => {
   return (
     <>
       <PageLayout
-        className={`assistant-layout tw:p-0!${
-          isPersonaFullscreen ? ' tw:hidden!' : ''
-        }`}
+        className={classNames('assistant-layout tw:p-0!', {
+          'tw:hidden!': isPersonaFullscreen,
+        })}
         data-testid="app-shell">
         <PageLayout.LeftPanel
           bordered={false}

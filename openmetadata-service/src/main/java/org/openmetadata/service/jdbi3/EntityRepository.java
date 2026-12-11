@@ -58,7 +58,6 @@ import static org.openmetadata.service.exception.CatalogExceptionMessage.csvNotS
 import static org.openmetadata.service.exception.CatalogExceptionMessage.entityNotFound;
 import static org.openmetadata.service.exception.CatalogExceptionMessage.entityStatusMoveNotInLifecycle;
 import static org.openmetadata.service.exception.CatalogExceptionMessage.entityStatusNotInLifecycle;
-import static org.openmetadata.service.exception.CatalogExceptionMessage.entityStatusOwnedByWorkflow;
 import static org.openmetadata.service.exception.CatalogExceptionMessage.notReviewer;
 import static org.openmetadata.service.monitoring.RequestLatencyContext.phase;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTags;
@@ -265,6 +264,7 @@ import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.governance.approval.ApprovedApplication;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.StagedChange;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.governance.workflows.StageOwnership;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
@@ -1634,19 +1634,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return entity.getEntityStatus() != null
         && workflowsOwnEntityStatus
         && !EntityStatusWorkflows.isWorkflowChange(entity)
-        && stageOwnership.owningStageOf(entityType, entity).isPresent();
+        && !stageOwnership.owningStageOf(entityType, entity).isEmpty();
   }
 
   /** Active workflows that own this entity type's lifecycle stage, sorted; empty when none can. */
   public List<String> getStageWorkflows() {
-    return supportsEntityStatus && workflowsOwnEntityStatus
+    return supportsEntityStatus && canWorkflowOwnStageChanges()
         ? stageOwnership.owningStageOf(entityType)
         : List.of();
   }
 
-  private void validateEntityStatusChange(T current, T change, String from, String to) {
+  private void validateEntityStatusChange(
+      T current, T change, String from, String to, String permittedStageOwner) {
     requireMoveInLifecycle(from, to);
-    checkEntityStatusNotOwnedByWorkflow(current, change);
+    checkEntityStatusNotOwnedByWorkflow(current, change, permittedStageOwner);
     checkReviewerLeavesReview(current, change, from, to);
     checkStageDecision(current, change, from, to);
   }
@@ -1683,7 +1684,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       if (!Objects.equals(from, to)) {
         updated.setUpdatedBy(importedBy);
         loadReviewersForStageCheck(original, from);
-        validateEntityStatusChange(original, updated, from, to);
+        validateEntityStatusChange(original, updated, from, to, null);
       }
     }
   }
@@ -1699,16 +1700,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  private void checkEntityStatusNotOwnedByWorkflow(T current, T change) {
-    if (workflowsOwnEntityStatus && !EntityStatusWorkflows.isWorkflowChange(change)) {
-      stageOwnership
-          .owningStageOf(entityType, current)
-          .ifPresent(
-              workflow -> {
-                throw new AuthorizationException(
-                    entityStatusOwnedByWorkflow(
-                        entityType, current.getFullyQualifiedName(), workflow));
-              });
+  private boolean canWorkflowOwnStageChanges() {
+    // Discovered AI assets have type-specific initial stages. A workflow still owns subsequent
+    // decisions.
+    return workflowsOwnEntityStatus || AIAssetApprovalWorkflow.ASSET_TYPES.contains(entityType);
+  }
+
+  private void checkEntityStatusNotOwnedByWorkflow(
+      T current, T change, String permittedStageOwner) {
+    if (canWorkflowOwnStageChanges() && !EntityStatusWorkflows.isWorkflowChange(change)) {
+      stageOwnership.requireAvailableStage(entityType, current, permittedStageOwner);
     }
   }
 
@@ -1786,6 +1787,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  /** Whether a workflow stage write supersedes prior reviews of this entity's stage. */
+  public boolean endsStatusReview(Enum<?> before, Enum<?> after) {
+    return approvalTaskReviewsEntityStatus
+        && approvalTaskClosingComment(entityType, before, after).isPresent();
+  }
+
   static Optional<String> approvalTaskClosingComment(
       String entityType, Enum<?> fromStatus, Enum<?> toStatus) {
     String from = fromStatus == null ? null : fromStatus.toString();
@@ -1806,8 +1813,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   private void closeApprovalTask(T entity, String comment) {
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-    taskRepository.closeApprovalTaskForEntity(
-        entity.getFullyQualifiedName(), entity.getUpdatedBy(), comment);
+    taskRepository.closeUnmanagedStatusApproval(
+        entity.getEntityReference(), entity.getUpdatedBy(), comment);
   }
 
   /**
@@ -5391,6 +5398,23 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final JsonPatch patch,
       final ChangeSource changeSource,
       final String ifMatchHeader) {
+    return patchById(uriInfo, id, actor, patch, changeSource, ifMatchHeader, false);
+  }
+
+  /** Requests the registry workflow's review stage through the regular, version-guarded PATCH path. */
+  public final PatchResponse<T> submitForRegistryReview(
+      UUID id, ChangeActor actor, JsonPatch patch, String ifMatchHeader) {
+    return patchById(null, id, actor, patch, null, ifMatchHeader, true);
+  }
+
+  private PatchResponse<T> patchById(
+      UriInfo uriInfo,
+      UUID id,
+      ChangeActor actor,
+      JsonPatch patch,
+      ChangeSource changeSource,
+      String ifMatchHeader,
+      boolean requestsRegistryReview) {
     final Set<String> patchedFieldNames = JsonUtils.extractPatchedFields(patch);
 
     // Get only the fields relevant to this patch operation
@@ -5421,7 +5445,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             uriInfo,
             changeSource,
             useOptimisticLocking,
-            null));
+            null,
+            requestsRegistryReview));
   }
 
   /**
@@ -5508,7 +5533,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             uriInfo,
             changeSource,
             useOptimisticLocking,
-            null));
+            null,
+            false));
   }
 
   /**
@@ -5535,7 +5561,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       UriInfo uriInfo,
       ChangeSource changeSource,
       boolean useOptimisticLocking,
-      ApprovedApplication approval) {
+      ApprovedApplication approval,
+      boolean requestsRegistryReview) {
     // An approved change was checked when it was requested, as admitOrVerify does below.
     if (approval == null) {
       authorizePatchBeforeApply(original, patch, actor);
@@ -5554,7 +5581,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                     uriInfo,
                     changeSource,
                     useOptimisticLocking,
-                    approval != null));
+                    approval != null,
+                    requestsRegistryReview
+                        ? AIAssetApprovalWorkflow.permittedStageOwner(entityType, updated)
+                        : null));
   }
 
   /**
@@ -5565,7 +5595,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   final PatchResponse<T> patch(T original, JsonPatch patch, ChangeActor actor) {
     return patchCommonWithOptimisticLocking(
-        original, patch, JsonUtils.extractPatchedFields(patch), actor, null, null, false, null);
+        original,
+        patch,
+        JsonUtils.extractPatchedFields(patch),
+        actor,
+        null,
+        null,
+        false,
+        null,
+        false);
   }
 
   /**
@@ -5780,7 +5818,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             null,
             null,
             false,
-            approval);
+            approval,
+            false);
     createAndInsertChangeEvent(
         original,
         response.entity(),
@@ -5796,19 +5835,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       UriInfo uriInfo,
       ChangeSource changeSource,
       boolean useOptimisticLocking,
-      boolean approvedChange) {
+      boolean approvedChange,
+      String permittedStageOwner) {
     // Update the attributes and relationships of an entity
     EntityUpdater entityUpdater;
     try (var ignored = phase("patchEntityUpdate")) {
+      entityUpdater =
+          getUpdater(original, updated, Operation.PATCH, changeSource, useOptimisticLocking);
+      entityUpdater.setPatchedFields(patchedFieldNames);
+      entityUpdater.setApprovedChange(approvedChange);
+      entityUpdater.permittedStageOwner = permittedStageOwner;
       if (useOptimisticLocking) {
-        entityUpdater = getUpdater(original, updated, Operation.PATCH, changeSource, true);
-        entityUpdater.setPatchedFields(patchedFieldNames);
-        entityUpdater.setApprovedChange(approvedChange);
         entityUpdater.updateWithOptimisticLocking();
       } else {
-        entityUpdater = getUpdater(original, updated, Operation.PATCH, changeSource);
-        entityUpdater.setPatchedFields(patchedFieldNames);
-        entityUpdater.setApprovedChange(approvedChange);
         entityUpdater.update();
       }
     }
@@ -11668,6 +11707,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // Set when the update applies a change request a reviewer approved: its stage change was
     // decided by the review, so only the lifecycle's moves still apply to it.
     @Setter private boolean approvedChange;
+    private String permittedStageOwner;
 
     // When set (bulk path with overrideMetadata=true), bot updates are allowed to overwrite
     // user-curated metadata that PUT-as-bot would otherwise preserve (description, displayName).
@@ -12537,7 +12577,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       if (approvedChange) {
         requireMoveInLifecycle(from, to);
       } else {
-        EntityRepository.this.validateEntityStatusChange(original, updated, from, to);
+        EntityRepository.this.validateEntityStatusChange(
+            original, updated, from, to, permittedStageOwner);
       }
     }
 
@@ -15698,34 +15739,43 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   protected Map<UUID, List<EntityReference>> batchFetchToIdsOneToMany(
       List<T> entities, Relationship relationship, String fromEntityType) {
-    var resultMap = new HashMap<UUID, List<EntityReference>>();
-    if (entities == null || entities.isEmpty()) {
-      return resultMap;
+    return batchFetchToIdsOneToMany(entities, relationship, fromEntityType, ALL, ALL);
+  }
+
+  protected Map<UUID, List<EntityReference>> batchFetchToIdsOneToMany(
+      List<T> entities,
+      Relationship relationship,
+      String fromEntityType,
+      Include edgeInclude,
+      Include referenceInclude) {
+    final var resultMap = new HashMap<UUID, List<EntityReference>>();
+    if (!nullOrEmpty(entities)) {
+      var records =
+          daoCollection
+              .relationshipDAO()
+              .findFromBatch(
+                  entityListToStrings(entities),
+                  relationship.ordinal(),
+                  fromEntityType,
+                  edgeInclude);
+
+      var idReferenceMap =
+          Entity.getEntityReferencesByIds(
+                  fromEntityType,
+                  records.stream().map(e -> UUID.fromString(e.getFromId())).distinct().toList(),
+                  referenceInclude)
+              .stream()
+              .collect(Collectors.toMap(e -> e.getId().toString(), Function.identity()));
+
+      records.forEach(
+          record -> {
+            var entityId = UUID.fromString(record.getToId());
+            var relatedRef = idReferenceMap.get(record.getFromId());
+            if (relatedRef != null) {
+              resultMap.computeIfAbsent(entityId, k -> new ArrayList<>()).add(relatedRef);
+            }
+          });
     }
-
-    // Use Include.ALL to get all relationships including those for soft-deleted entities
-    var records =
-        daoCollection
-            .relationshipDAO()
-            .findFromBatch(
-                entityListToStrings(entities), relationship.ordinal(), fromEntityType, ALL);
-
-    var idReferenceMap =
-        Entity.getEntityReferencesByIds(
-                fromEntityType,
-                records.stream().map(e -> UUID.fromString(e.getFromId())).distinct().toList(),
-                ALL)
-            .stream()
-            .collect(Collectors.toMap(e -> e.getId().toString(), Function.identity()));
-
-    records.forEach(
-        record -> {
-          var entityId = UUID.fromString(record.getToId());
-          var relatedRef = idReferenceMap.get(record.getFromId());
-          if (relatedRef != null) {
-            resultMap.computeIfAbsent(entityId, k -> new ArrayList<>()).add(relatedRef);
-          }
-        });
 
     return resultMap;
   }

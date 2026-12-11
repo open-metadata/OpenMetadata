@@ -20,6 +20,10 @@ import {
   getOwnerRenderer,
   resolveOwnerHref,
 } from '../../application/owner/owner-renderer';
+import {
+  getSubtleOwnerAvatarProps,
+  type OwnerAvatarVariant,
+} from '../../application/owner/owner-utils';
 import { OwnerInheritedBadge } from '../../application/owner/owner-inherited-badge';
 import { OwnerOverflowPopoverContent } from '../../application/owner/owner-overflow-popover-content';
 import type { AvatarSize, OwnerEntityReference } from '../../../types';
@@ -43,6 +47,7 @@ const groupAvatarSizeMap: Record<number, AvatarProps['size']> = {
 };
 
 export interface AvatarGroupProps {
+  variant?: OwnerAvatarVariant;
   owners: OwnerEntityReference[];
   /** Max avatars shown before collapsing to +N. Default 3. */
   maxCount?: number;
@@ -63,6 +68,7 @@ export interface AvatarGroupProps {
 }
 
 export const AvatarGroup = ({
+  variant,
   owners,
   maxCount = 3,
   avatarSize = 24,
@@ -110,6 +116,11 @@ export const AvatarGroup = ({
         }
         placeholderIcon={isTeam ? TeamIcon ?? TeamsIcon : undefined}
         size={resolvedSize}
+        {...(variant === 'subtle' &&
+          !isTeam && {
+            ...getSubtleOwnerAvatarProps(nameStr, avatarSize),
+            src: owner.profileUrl,
+          })}
       />
     );
 

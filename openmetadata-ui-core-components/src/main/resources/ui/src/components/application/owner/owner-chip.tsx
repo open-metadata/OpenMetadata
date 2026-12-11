@@ -19,6 +19,7 @@ import { Avatar } from '../../base/avatar/avatar';
 import type { AvatarProps } from '../../base/avatar/avatar';
 import { OwnerInheritedBadge } from './owner-inherited-badge';
 import { getOwnerRenderer, resolveOwnerHref } from './owner-renderer';
+import { getSubtleOwnerAvatarProps } from './owner-utils';
 import type { OwnerChipProps } from './owner.types';
 
 /** Hash a display name to a stable hue in [0, 360). */
@@ -55,6 +56,7 @@ const avatarSizeMap: Record<number, AvatarProps['size']> = {
 
 export const OwnerChip = ({
   owner,
+  variant,
   avatarSize = 24,
   isCompactView = true,
   ownerDisplayName,
@@ -67,6 +69,15 @@ export const OwnerChip = ({
     owner.displayName ??
     owner.name ??
     owner.id;
+  const subtle = variant === 'subtle';
+  const nameClass = subtle
+    ? cx(
+        'tw:font-medium',
+        avatarSize <= 20
+          ? 'tw:text-xs tw:text-tertiary'
+          : 'tw:text-[13px] tw:text-secondary'
+      )
+    : 'tw:text-sm tw:text-primary';
   const isTeam = owner.type === 'team';
   const PlaceholderIcon = owner.icon ?? (isTeam ? TeamsIcon : OwnersIcon);
   const nameStr =
@@ -99,6 +110,7 @@ export const OwnerChip = ({
       size={resolvedSize}
       src={owner.profileUrl}
       style={avatarStyle}
+      {...(subtle && !isTeam && getSubtleOwnerAvatarProps(nameStr, avatarSize))}
     />
   );
 
@@ -128,6 +140,7 @@ export const OwnerChip = ({
       <span
         className={cx(
           'tw:flex tw:items-center tw:gap-1.5 tw:min-w-0',
+          subtle && 'tw:gap-2',
           className
         )}>
         {avatar}
@@ -136,14 +149,14 @@ export const OwnerChip = ({
             stay native. */}
         {href ? (
           <AriaLink
-            className="tw:truncate tw:text-sm tw:text-primary tw:hover:underline"
+            className={cx('tw:truncate tw:hover:underline', nameClass)}
             data-testid="owner-link"
             href={href}>
             {nameNode}
           </AriaLink>
         ) : (
           <span
-            className="tw:truncate tw:text-sm tw:text-primary"
+            className={cx('tw:truncate', nameClass)}
             data-testid="owner-link">
             {nameNode}
           </span>

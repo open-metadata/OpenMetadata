@@ -12,7 +12,7 @@
  */
 
 import classNames from 'classnames';
-import React, { useCallback, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
@@ -26,6 +26,7 @@ import {
   buildMainNavItems,
   buildSubNavs,
   resolveActiveSubNavKey,
+  resolveSubNavHref,
 } from './navConfig';
 import Rail, { RailItem } from './Rail';
 import './sidebar.less';
@@ -44,10 +45,10 @@ import { useMainCollapse, useSubCollapse } from './useSidebarState';
 // static nav items.
 const CONTEXT_CENTER_SUBNAV_KEY = 'context-center';
 
-const Sidebar: React.FC = () => {
+const Sidebar = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { pathname, state } = useLocation();
+  const { pathname, search, state } = useLocation();
   const modules = useAllAppModules();
 
   const mainNavItems = useMemo(() => buildMainNavItems(modules), [modules]);
@@ -166,7 +167,8 @@ const Sidebar: React.FC = () => {
     const activeKey = resolveActiveSubNavKey(
       activeSubNav.sections,
       pathname,
-      state
+      state,
+      search
     );
 
     return activeSubNav.sections
@@ -199,14 +201,24 @@ const Sidebar: React.FC = () => {
           icon,
           activeIcon: item.railActiveIcon ?? item.activeIcon,
           label: t(item.railLabelKey ?? item.labelKey),
-          href: item.path,
+          href:
+            item.path &&
+            resolveSubNavHref(activeSubNav, item.path, pathname, search),
           onClick: () => handleSubRailItemClick(item),
           isActive: activeKey === item.key,
         };
 
         return [railItem];
       });
-  }, [activeSubNav, pathname, state, handleSubRailItemClick, permissions, t]);
+  }, [
+    activeSubNav,
+    pathname,
+    search,
+    state,
+    handleSubRailItemClick,
+    permissions,
+    t,
+  ]);
 
   return (
     <div

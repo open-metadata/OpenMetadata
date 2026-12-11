@@ -886,6 +886,41 @@ class CreateTaskTest {
     assertNull(CreateTask.parseMillisFromIso8601Duration("garbage", null));
   }
 
+  @Test
+  void priorApprovalPayloadBelongsToTheExactAsset() {
+    final var repository = Mockito.mock(TaskRepository.class);
+    final UUID workflow = UUID.randomUUID();
+    final var target =
+        new EntityReference()
+            .withType(Entity.PROMPT_TEMPLATE)
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("shared");
+    final var replaced =
+        new EntityReference().withType(Entity.PROMPT_TEMPLATE).withId(UUID.randomUUID());
+    final var differentType =
+        new EntityReference().withType(Entity.AI_SKILL).withId(target.getId());
+    when(repository.listNonTerminalTasksByEntityAndCategory("shared", TaskCategory.Approval))
+        .thenReturn(
+            List.of(
+                approvalWithPayload(differentType, workflow, "other type"),
+                approvalWithPayload(replaced, workflow, "replaced asset"),
+                approvalWithPayload(target, workflow, "current asset")));
+
+    assertEquals(
+        "current asset",
+        CreateTask.findPriorOpenApprovalPayload(
+            repository, target, TaskCategory.Approval, workflow, UUID.randomUUID(), null));
+  }
+
+  private static Task approvalWithPayload(EntityReference about, UUID workflow, String payload) {
+    return new Task()
+        .withAbout(about)
+        .withWorkflowDefinitionId(workflow)
+        .withWorkflowInstanceId(UUID.randomUUID())
+        .withStatus(TaskEntityStatus.Open)
+        .withPayload(payload);
+  }
+
   // ---- isSupersedablePriorApprovalTask ----
 
   @Test
@@ -1135,11 +1170,16 @@ class CreateTaskTest {
         .supersedePriorApprovalTask(
             delegateTask,
             taskRepository,
-            new Glossary().withFullyQualifiedName("glossary"),
-            TaskCategory.Approval,
-            UUID.randomUUID(),
-            UUID.randomUUID(),
-            "karan");
+            new Task()
+                .withAbout(
+                    new EntityReference()
+                        .withType(Entity.GLOSSARY)
+                        .withId(UUID.randomUUID())
+                        .withFullyQualifiedName("glossary"))
+                .withCategory(TaskCategory.Approval)
+                .withWorkflowDefinitionId(UUID.randomUUID())
+                .withWorkflowInstanceId(UUID.randomUUID())
+                .withUpdatedBy("karan"));
   }
 
   @Test

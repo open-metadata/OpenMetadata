@@ -73,6 +73,7 @@ import org.openmetadata.service.governance.approval.ApprovalDecisionService;
 import org.openmetadata.service.governance.approval.ApprovalDecisionService.ReviewOutcome;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestTasks;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.OntologyWorkflowDecision;
@@ -337,11 +338,12 @@ public class TaskWorkflowHandler {
       OntologyApprovalWorkflow.validateRuntime(task);
     }
 
+    Map<String, Object> variables = new HashMap<>();
+    AIAssetApprovalWorkflow.recordSkillReview(task, user, variables);
     if (payloadAssignees != null && !payloadAssignees.isEmpty()) {
       task = persistWorkflowAssignees(taskRepository, task, payloadAssignees, user);
     }
 
-    Map<String, Object> variables = new HashMap<>();
     variables.put(RESULT_VARIABLE, resolveWorkflowResult(task, transitionId, resolutionType));
     variables.put(UPDATED_BY_VARIABLE, user);
     if (transitionId != null) {

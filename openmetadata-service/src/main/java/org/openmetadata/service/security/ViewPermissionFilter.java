@@ -56,7 +56,15 @@ public class ViewPermissionFilter {
 
   /** Ids of the {@code references} the caller may view. Never throws. */
   public Set<UUID> viewableIds(SecurityContext securityContext, List<EntityReference> references) {
-    return viewableIds(requestCheck(securityContext, MetadataOperation.VIEW_BASIC), references);
+    return viewableIds(securityContext, MetadataOperation.VIEW_BASIC, references);
+  }
+
+  /** Batch-checks one operation on the current entities named by the references. */
+  public Set<UUID> viewableIds(
+      SecurityContext securityContext,
+      MetadataOperation operation,
+      List<EntityReference> references) {
+    return viewableIds(requestCheck(securityContext, operation), references);
   }
 
   /** Ids of the {@code references} the caller may perform {@code operation} on. Never throws. */

@@ -65,11 +65,17 @@ public final class EntityStatusWorkflows implements StageOwnership {
   }
 
   @Override
-  public Optional<String> owningStageOf(String entityType, EntityInterface<?> entity) {
+  public List<String> owningStageOf(String entityType, EntityInterface<?> entity) {
     return ACTIVE_STAGE_WORKFLOWS.get().stream()
         .filter(workflow -> appliesTo(workflow, entityType, entity))
         .map(WorkflowDefinition::getName)
         .sorted()
+        .toList();
+  }
+
+  static Optional<WorkflowDefinition> activeStageWorkflow(String name) {
+    return ACTIVE_STAGE_WORKFLOWS.get().stream()
+        .filter(workflow -> name.equals(workflow.getName()))
         .findFirst();
   }
 

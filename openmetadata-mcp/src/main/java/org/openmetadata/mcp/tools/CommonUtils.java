@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.teams.Team;
@@ -25,12 +26,14 @@ import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
+import org.openmetadata.service.resources.ai.AISkillVisibility;
 import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
 import org.openmetadata.service.resources.feeds.AnnouncementVisibility;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -72,8 +75,9 @@ public class CommonUtils {
       final Authorizer authorizer,
       final SecurityContext securityContext,
       final ResourceContextInterface resourceContext) {
+    final Include include = Entity.AI_SKILL.equals(entityType) ? Include.NON_DELETED : null;
     final EntityInterface<?> entity =
-        readVisibleEntity(entityType, fqn, "*", null, securityContext);
+        readVisibleEntity(entityType, fqn, "*", include, securityContext);
     return McpResponseUtils.maskSecretsForCaller(
         entity, authorizer, securityContext, resourceContext);
   }
@@ -97,23 +101,37 @@ public class CommonUtils {
    * caller cannot view keep only their id and type, as in every REST memory response ({@link
    * ContextMemoryEvidenceAccess}); the operations of an ontology change set keep only the evidence
    * about tables the caller may view, as in every REST change set response ({@link
-   * OntologyChangeEvidenceView}); a metric's or metric group's relations keep only the entities
+   * OntologyChangeEvidenceView}); a Skill supplies discovery metadata and authorized asset
+   * references; a metric's or metric group's relations keep only the entities
    * the caller may view ({@link MetricRelationVisibility}); every other entity type is returned as
    * is. Applied where a tool answers with the entity, not on reads it only checks.
    */
   public static EntityInterface<?> withVisibleEvidence(
       EntityInterface<?> entity, Authorizer authorizer, SecurityContext securityContext) {
-    if (entity instanceof ContextMemory memory) {
+    EntityInterface<?> visible = entity;
+    if (entity instanceof AISkill skill) {
+      final AISkill metadata =
+          AISkillVisibility.visibleCopy(
+              skill, new ViewPermissionFilter(authorizer), securityContext);
+      // Generic responses describe the working copy. Only explicit package reads resolve a release.
+      metadata.setInstructions(null);
+      metadata.setFiles(null);
+      metadata.setChangeDescription(null);
+      metadata.setIncrementalChangeDescription(null);
+      visible = metadata;
+    } else if (entity instanceof ContextMemory memory) {
       ContextMemory copy =
           ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
       ContextMemoryDocumentAccess.redactDocuments(List.of(copy), securityContext);
-      return copy;
+      visible = copy;
+    } else if (entity instanceof OntologyChangeSet changeSet) {
+      visible =
+          OntologyChangeEvidenceView.of(authorizer, new Access(null, securityContext))
+              .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
+    } else {
+      visible = MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
     }
-    if (entity instanceof OntologyChangeSet changeSet) {
-      return OntologyChangeEvidenceView.of(authorizer, new Access(null, securityContext))
-          .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
-    }
-    return MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
+    return visible;
   }
 
   /**

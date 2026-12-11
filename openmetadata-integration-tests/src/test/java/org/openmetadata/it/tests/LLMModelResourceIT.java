@@ -23,6 +23,7 @@ import org.openmetadata.schema.type.AIDetection;
 import org.openmetadata.schema.type.AIDetectionSource;
 import org.openmetadata.schema.type.AIEvidence;
 import org.openmetadata.schema.type.EntityHistory;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.RemediationAction;
 import org.openmetadata.schema.type.RemediationStatus;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -163,6 +164,21 @@ public class LLMModelResourceIT extends BaseEntityIT<LLMModel, CreateLLMModel> {
   @Override
   protected LLMModel getVersion(UUID id, Double version) {
     return SdkClients.adminClient().llmModels().getVersion(id.toString(), version);
+  }
+
+  @Test
+  void registryDraftIsPersisted(TestNamespace ns) {
+    final var http = SdkClients.adminClient().getHttpClient();
+    final LLMModel created =
+        http.execute(
+            HttpMethod.POST,
+            "/v1/llmModels?asDraft=true",
+            createMinimalRequest(ns),
+            LLMModel.class);
+    assertEquals(EntityStatus.DRAFT, created.getEntityStatus());
+    final LLMModel stored =
+        http.execute(HttpMethod.GET, "/v1/llmModels/" + created.getId(), null, LLMModel.class);
+    assertEquals(EntityStatus.DRAFT, stored.getEntityStatus());
   }
 
   @Test

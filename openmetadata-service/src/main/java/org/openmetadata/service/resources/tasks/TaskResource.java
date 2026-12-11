@@ -269,6 +269,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
                   "Comma-separated entity UUIDs; matches those entities exactly, excluding descendants")
           @QueryParam("aboutEntityIds")
           String aboutEntityIds,
+      @Parameter(description = "Filter by the FQN of the workflow definition bound to the task")
+          @QueryParam("workflowDefinitionName")
+          String workflowDefinitionName,
       @Parameter(description = "Filter by parent service FQN of the entity the task is about")
           @QueryParam("aboutService")
           String aboutService,
@@ -365,6 +368,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
               .map(UUID::fromString)
               .map(UUID::toString)
               .collect(Collectors.joining(",")));
+    }
+    if (workflowDefinitionName != null) {
+      filter.addQueryParam("taskWorkflowDefinitionName", workflowDefinitionName);
     }
     if (aboutService != null) {
       filter.addQueryParam("aboutService", aboutService);

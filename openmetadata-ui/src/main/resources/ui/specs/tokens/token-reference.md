@@ -4,9 +4,9 @@
 
 Master map of every **project (`--om-*`) token** — the tokens components reference. Each references the matching upstream `globals.css` token (or holds a raw value) and resolves to the value shown. Full layering: [../README.md](../README.md).
 
-Total project tokens: **792**.
+Total project tokens: **739**.
 
-## Spacing (50)
+## Spacing (41)
 
 padding / margin / gap. See foundations/spacing.md.
 
@@ -19,7 +19,6 @@ padding / margin / gap. See foundations/spacing.md.
 | `--om-space-3` | `3px` |
 | `--om-space-3_2` | `3.2px` |
 | `--om-space-4` | `4px` |
-| `--om-space-4_8` | `4.8px` |
 | `--om-space-5` | `5px` |
 | `--om-space-6` | `6px` |
 | `--om-space-7` | `7px` |
@@ -31,11 +30,9 @@ padding / margin / gap. See foundations/spacing.md.
 | `--om-space-15` | `15px` |
 | `--om-space-16` | `16px` |
 | `--om-space-18` | `18px` |
-| `--om-space-19` | `19px` |
 | `--om-space-20` | `20px` |
 | `--om-space-22` | `22px` |
 | `--om-space-24` | `24px` |
-| `--om-space-26` | `26px` |
 | `--om-space-28` | `28px` |
 | `--om-space-30` | `30px` |
 | `--om-space-32` | `32px` |
@@ -43,7 +40,6 @@ padding / margin / gap. See foundations/spacing.md.
 | `--om-space-40` | `40px` |
 | `--om-space-42` | `42px` |
 | `--om-space-44` | `44px` |
-| `--om-space-45` | `45px` |
 | `--om-space-46` | `46px` |
 | `--om-space-48` | `48px` |
 | `--om-space-50` | `50px` |
@@ -52,14 +48,9 @@ padding / margin / gap. See foundations/spacing.md.
 | `--om-space-64` | `64px` |
 | `--om-space-75` | `75px` |
 | `--om-space-80` | `80px` |
-| `--om-space-84` | `84px` |
 | `--om-space-96` | `96px` |
 | `--om-space-100` | `100px` |
 | `--om-space-120` | `120px` |
-| `--om-space-144` | `144px` |
-| `--om-space-154` | `154px` |
-| `--om-space-176` | `176px` |
-| `--om-space-192` | `192px` |
 | `--om-space-208` | `208px` |
 | `--om-space-290` | `290px` |
 
@@ -101,22 +92,19 @@ border-radius. See foundations/radius.md.
 | `--om-radius-xl` | `12px` |
 | `--om-radius-xs` | `2px` |
 
-## Font size (21)
+## Font size (18)
 
 font-size. See foundations/typography.md.
 
 | Token | Value |
 | --- | --- |
-| `--om-font-size-9` | `9px` |
 | `--om-font-size-10` | `10px` |
 | `--om-font-size-11` | `11px` |
 | `--om-font-size-11_5` | `11.5px` |
 | `--om-font-size-12_5` | `12.5px` |
 | `--om-font-size-13` | `13px` |
 | `--om-font-size-15` | `15px` |
-| `--om-font-size-15_2` | `15.2px` |
 | `--om-font-size-32` | `32px` |
-| `--om-font-size-55` | `55px` |
 | `--om-font-size-display-2xl` | `72px` |
 | `--om-font-size-display-lg` | `48px` |
 | `--om-font-size-display-md` | `36px` |
@@ -180,7 +168,7 @@ box-shadow. See foundations/elevation.md.
     0px 8px 8px -4px rgba(10, 13, 18, 0.03)` |
 | `--om-shadow-xs` | `0px 1px 2px rgba(10, 13, 18, 0.05)` |
 
-## z-index (25)
+## z-index (24)
 
 stacking. Prefer the semantic ladder for new work.
 
@@ -195,7 +183,6 @@ stacking. Prefer the semantic ladder for new work.
 | `--om-z-10` | `10` |
 | `--om-z-20` | `20` |
 | `--om-z-50` | `50` |
-| `--om-z-400` | `400` |
 | `--om-z-999` | `999` |
 | `--om-z-1001` | `1001` |
 | `--om-z-9001` | `9001` |
@@ -212,22 +199,19 @@ stacking. Prefer the semantic ladder for new work.
 | `--om-z-sticky` | `100` |
 | `--om-z-toast` | `9000` |
 
-## Motion (25)
+## Motion (22)
 
 transition / animation. See foundations/motion.md.
 
 | Token | Value |
 | --- | --- |
-| `--om-duration-100` | `100ms` |
 | `--om-duration-120` | `120ms` |
 | `--om-duration-150` | `150ms` |
 | `--om-duration-160` | `160ms` |
 | `--om-duration-200` | `200ms` |
 | `--om-duration-220` | `220ms` |
 | `--om-duration-240` | `240ms` |
-| `--om-duration-250` | `250ms` |
 | `--om-duration-300` | `300ms` |
-| `--om-duration-450` | `450ms` |
 | `--om-duration-500` | `500ms` |
 | `--om-duration-1000` | `1000ms` |
 | `--om-duration-1400` | `1400ms` |
@@ -687,11 +671,11 @@ Fixed swatches; do NOT adapt to dark mode. Prefer semantic tokens.
 
 </details>
 
-## Legacy colors (168)
+## Legacy colors (131)
 
 Exact migrated one-offs (migration debt). Do not use in new code; re-express with a semantic token.
 
-<details><summary>Show all 168</summary>
+<details><summary>Show all 131</summary>
 
 | Token | Value |
 | --- | --- |
@@ -703,21 +687,14 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-0-0-0-0-5` | `rgba(0, 0, 0, 0.5)` |
 | `--om-legacy-color-0-0-0-0-06` | `rgba(0, 0, 0, 0.06)` |
 | `--om-legacy-color-0-0-0-0-8` | `rgba(0, 0, 0, 0.8)` |
-| `--om-legacy-color-0-0-0-0-9` | `rgba(0, 0, 0, 0.9)` |
-| `--om-legacy-color-0-0-0-0-12` | `rgba(0, 0, 0, 0.12)` |
 | `--om-legacy-color-0-0-0-0-15` | `rgba(0, 0, 0, 0.15)` |
 | `--om-legacy-color-0c5460` | `#0c5460` |
-| `--om-legacy-color-1f67e9` | `#1f67e9` |
 | `--om-legacy-color-1f242f` | `#1f242f` |
 | `--om-legacy-color-2eaadc` | `#2eaadc` |
-| `--om-legacy-color-2f74eb` | `#2f74eb` |
 | `--om-legacy-color-3b307f` | `#3b307f` |
 | `--om-legacy-color-3e4456` | `#3e4456` |
-| `--om-legacy-color-4a4a4a` | `#4a4a4a` |
-| `--om-legacy-color-5b8def` | `#5b8def` |
 | `--om-legacy-color-5e5c58` | `#5e5c58` |
 | `--om-legacy-color-06a4a4` | `#06a4a4` |
-| `--om-legacy-color-6b7a99` | `#6b7a99` |
 | `--om-legacy-color-6b7280` | `#6b7280` |
 | `--om-legacy-color-7f56d9` | `#7f56d9` |
 | `--om-legacy-color-008a00` | `#008a00` |
@@ -725,30 +702,20 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-9-80-197-0-05` | `rgba(9, 80, 197, 0.05)` |
 | `--om-legacy-color-10-13-18-0-05` | `rgba(10, 13, 18, 0.05)` |
 | `--om-legacy-color-10-13-18-0-08` | `rgba(10, 13, 18, 0.08)` |
-| `--om-legacy-color-13c2c2` | `#13c2c2` |
 | `--om-legacy-color-15-15-15-0-1` | `rgba(15, 15, 15, 0.1)` |
-| `--om-legacy-color-15-23-42-0-06` | `rgba(15, 23, 42, 0.06)` |
 | `--om-legacy-color-16-24-40-0-12` | `rgba(16, 24, 40, 0.12)` |
 | `--om-legacy-color-0017e4` | `#0017e4` |
 | `--om-legacy-color-23aa66` | `#23aa66` |
 | `--om-legacy-color-24-144-255-0-1` | `rgba(24, 144, 255, 0.1)` |
-| `--om-legacy-color-027a48` | `#027a48` |
 | `--om-legacy-color-28a745` | `#28a745` |
 | `--om-legacy-color-30-30-30-0-08` | `rgb(30 30 30 / 8%)` |
-| `--om-legacy-color-37-99-235-0-12` | `rgba(37, 99, 235, 0.12)` |
 | `--om-legacy-color-38-24-90-0-12` | `rgba(38, 24, 90, 0.12)` |
 | `--om-legacy-color-40-167-69-0-059` | `#28a7450f` |
 | `--om-legacy-color-40-167-69-0-302` | `#28a7454d` |
-| `--om-legacy-color-41-41-41-0-1` | `rgba(41, 41, 41, 0.1)` |
 | `--om-legacy-color-46-170-220-0-15` | `rgba(46, 170, 220, 0.15)` |
-| `--om-legacy-color-48-98-212-0-15` | `rgba(48, 98, 212, 0.15)` |
-| `--om-legacy-color-52c41a` | `#52c41a` |
 | `--om-legacy-color-0056b3` | `#0056b3` |
 | `--om-legacy-color-0066cc` | `#06c` |
-| `--om-legacy-color-85-155-238-0-2` | `rgba(85, 155, 238, 0.2)` |
 | `--om-legacy-color-86-54-205-0-38` | `rgba(86, 54, 205, 0.38)` |
-| `--om-legacy-color-96-167-251-0-2` | `rgba(96, 167, 251, 0.2)` |
-| `--om-legacy-color-102a72` | `#102a72` |
 | `--om-legacy-color-107-114-128-0-15` | `rgba(107, 114, 128, 0.15)` |
 | `--om-legacy-color-113-71-232-0-6` | `#7147e899` |
 | `--om-legacy-color-113-71-232-0-102` | `#7147e81a` |
@@ -759,43 +726,35 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-221-227-234-0-2` | `#dde3ea33` |
 | `--om-legacy-color-239-244-250-0-25` | `rgba(239, 244, 250, 0.25)` |
 | `--om-legacy-color-240-175-44-0-051` | `#f0af2c0d` |
-| `--om-legacy-color-245-245-245-0-2` | `rgba(245, 245, 245, 0.2)` |
 | `--om-legacy-color-248-215-218-0-867` | `#f8d7dadd` |
 | `--om-legacy-color-255-76-59-0-102` | `#ff4c3b1a` |
 | `--om-legacy-color-255-190-14-0-149` | `#ffbe0e26` |
 | `--om-legacy-color-255-193-67-0-15` | `rgba(255, 193, 67, 0.15)` |
 | `--om-legacy-color-255-243-205-0-867` | `#fff3cddd` |
 | `--om-legacy-color-255-255-255-0` | `rgba(255, 255, 255, 0)` |
-| `--om-legacy-color-255-255-255-0-1` | `rgba(255, 255, 255, 0.1)` |
 | `--om-legacy-color-255-255-255-0-4` | `rgba(255, 255, 255, 0.4)` |
 | `--om-legacy-color-255-255-255-0-8` | `rgba(255, 255, 255, 0.8)` |
 | `--om-legacy-color-255-255-255-0-302` | `#ffffff4d` |
-| `--om-legacy-color-349dea` | `#349dea` |
 | `--om-legacy-color-356fe7` | `rgb(53, 111, 231)` |
 | `--om-legacy-color-373e44` | `#373e44` |
 | `--om-legacy-color-721c24` | `#721c24` |
 | `--om-legacy-color-754ddb` | `#754ddb` |
 | `--om-legacy-color-1890ff` | `#1890ff` |
-| `--om-legacy-color-2563eb` | `#2563eb` |
 | `--om-legacy-color-3793ff` | `#3793ff` |
 | `--om-legacy-color-07152b` | `#07152b` |
 | `--om-legacy-color-7558c1` | `#7558c1` |
 | `--om-legacy-color-9933ff` | `#93f` |
 | `--om-legacy-color-37352f` | `#37352f` |
 | `--om-legacy-color-52525b` | `#52525b` |
-| `--om-legacy-color-52607a` | `#52607a` |
 | `--om-legacy-color-76746f` | `#76746f` |
 | `--om-legacy-color-155724` | `#155724` |
-| `--om-legacy-color-515151` | `#515151` |
 | `--om-legacy-color-666666` | `#666666` |
 | `--om-legacy-color-757575` | `#757575` |
 | `--om-legacy-color-777777` | `#777` |
 | `--om-legacy-color-856404` | `#856404` |
-| `--om-legacy-color-a9efc5` | `#a9efc5` |
 | `--om-legacy-color-afafc1` | `#afafc1` |
 | `--om-legacy-color-b0e7d4` | `#b0e7d4` |
 | `--om-legacy-color-b4d5ff` | `#b4d5ff` |
-| `--om-legacy-color-b1271c` | `#b1271c` |
 | `--om-legacy-color-b93815` | `#b93815` |
 | `--om-legacy-color-bee5eb` | `#bee5eb` |
 | `--om-legacy-color-c3e6cb` | `#c3e6cb` |
@@ -806,23 +765,17 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-d4d4d8` | `#d4d4d8` |
 | `--om-legacy-color-d5d6d9` | `#d5d6d9` |
 | `--om-legacy-color-d9ceee` | `#d9ceee` |
-| `--om-legacy-color-d93025` | `#d93025` |
 | `--om-legacy-color-d99600` | `#d99600` |
 | `--om-legacy-color-dadada` | `#dadada` |
-| `--om-legacy-color-dbe4ff` | `#dbe4ff` |
 | `--om-legacy-color-dce3ec` | `rgb(220, 227, 236)` |
 | `--om-legacy-color-dddddd` | `#ddd` |
 | `--om-legacy-color-e1e4e8` | `#e1e4e8` |
 | `--om-legacy-color-e2dfd4` | `#e2dfd4` |
 | `--om-legacy-color-e3d9f8` | `#e3d9f8` |
 | `--om-legacy-color-e4e4e4` | `#e4e4e4` |
-| `--om-legacy-color-e5ebff` | `#e5ebff` |
 | `--om-legacy-color-e6f1fe` | `#e6f1fe` |
-| `--om-legacy-color-e6f7ff` | `#e6f7ff` |
-| `--om-legacy-color-e6fffb` | `#e6fffb` |
 | `--om-legacy-color-e8e8e8` | `#e8e8e8` |
 | `--om-legacy-color-e8e8e9` | `#e8e8e9` |
-| `--om-legacy-color-e8ecf5` | `#e8ecf5` |
 | `--om-legacy-color-e60000` | `#e60000` |
 | `--om-legacy-color-ebeef1` | `#ebeef1` |
 | `--om-legacy-color-ece5fb` | `#ece5fb` |
@@ -832,14 +785,10 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-efbdc1` | `#efbdc1` |
 | `--om-legacy-color-f0f0f0` | `#f0f0f0` |
 | `--om-legacy-color-f1f1f1` | `#f1f1f1` |
-| `--om-legacy-color-f1f5ff` | `#f1f5ff` |
 | `--om-legacy-color-f2f1f5` | `#f2f1f5` |
 | `--om-legacy-color-f3effc` | `#f3effc` |
-| `--om-legacy-color-f3f7fd` | `#f3f7fd` |
 | `--om-legacy-color-f4f7f9` | `#f4f7f9` |
-| `--om-legacy-color-f4f7ff` | `#f4f7ff` |
 | `--om-legacy-color-f5c6cb` | `#f5c6cb` |
-| `--om-legacy-color-f5f7fb` | `#f5f7fb` |
 | `--om-legacy-color-f5f8fa` | `#f5f8fa` |
 | `--om-legacy-color-f6f6f6` | `#f6f6f6` |
 | `--om-legacy-color-f6ffed` | `#f6ffed` |
@@ -847,13 +796,11 @@ Exact migrated one-offs (migration debt). Do not use in new code; re-express wit
 | `--om-legacy-color-f7fbf9` | `#f7fbf9` |
 | `--om-legacy-color-f8f7fc` | `#f8f7fc` |
 | `--om-legacy-color-f8f8f8` | `#f8f8f8` |
-| `--om-legacy-color-f8faff` | `#f8faff` |
 | `--om-legacy-color-f9dbaf` | `#f9dbaf` |
 | `--om-legacy-color-f9816c` | `#f9816c` |
 | `--om-legacy-color-f44336` | `#f44336` |
 | `--om-legacy-color-fbf8f8` | `#fbf8f8` |
 | `--om-legacy-color-fbfaf9` | `#fbfaf9` |
-| `--om-legacy-color-fbfcff` | `#fbfcff` |
 | `--om-legacy-color-fec0ac` | `#fec0ac` |
 | `--om-legacy-color-fee39c` | `#fee39c` |
 | `--om-legacy-color-fef6ee` | `#fef6ee` |

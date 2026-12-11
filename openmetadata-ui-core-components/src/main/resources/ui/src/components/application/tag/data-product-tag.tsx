@@ -30,7 +30,10 @@ import { EntityTagProps } from './tag.types';
  * left-accent/text/close-icon) are computed in CSS via color-mix() off the
  * --tag-color custom property — see styles/globals.css.
  */
-export const DataProductTag: FC<EntityTagProps> = ({
+export const DataProductTag: FC<
+  EntityTagProps & { variant?: 'accent' | 'neutral' }
+> = ({
+  variant = 'accent',
   label,
   color,
   icon,
@@ -45,6 +48,8 @@ export const DataProductTag: FC<EntityTagProps> = ({
   ...otherProps
 }) => {
   const { t } = useCoreTranslation();
+  const neutral = variant === 'neutral';
+  const iconSize = neutral && size === 'sm' ? 11 : ICON_PX[size];
   const resolvedColor = color ?? DEFAULT_TAG_COLOR;
   const tagColorStyle = { '--tag-color': resolvedColor } as CSSProperties;
 
@@ -52,16 +57,17 @@ export const DataProductTag: FC<EntityTagProps> = ({
     <TagChipContent
       defaultIcon={
         <Package
-          className="tag-color-text"
-          height={ICON_PX[size]}
-          width={ICON_PX[size]}
+          className={neutral ? 'tw:text-fg-tertiary' : 'tag-color-text'}
+          height={iconSize}
+          width={iconSize}
         />
       }
+      gap={neutral ? 'wide' : undefined}
       icon={icon}
-      iconSize={ICON_PX[size]}
+      iconSize={iconSize}
       iconTestId="data-product-icon"
       label={label}
-      labelClassName={cx('tag-color-text')}
+      labelClassName={neutral ? 'tw:text-secondary' : 'tag-color-text'}
       maxWidth={maxWidth}
     />
   );
@@ -69,10 +75,14 @@ export const DataProductTag: FC<EntityTagProps> = ({
   const sharedProps = {
     ...otherProps,
     className: cx(
-      'tag-accent',
+      neutral
+        ? 'tw:rounded-md tw:border tw:border-secondary tw:bg-utility-gray-100 tw:px-2 tw:py-px tw:font-medium tw:shadow-none'
+        : 'tag-accent',
+      neutral && size === 'sm' && 'tw:text-xs tw:leading-[15px]',
       disabled && 'tw:cursor-not-allowed tw:opacity-50',
       className
     ),
+    bordered: !neutral,
     color: 'gray' as const,
     size,
     tooltip,
@@ -85,9 +95,12 @@ export const DataProductTag: FC<EntityTagProps> = ({
         {...sharedProps}
         buttonLabel={t('label.remove-entity', { entity: label })}
         buttonTestId={closeButtonTestId}
-        className={cx(sharedProps.className, 'tag-accent__close-icon')}
+        className={cx(
+          sharedProps.className,
+          !neutral && 'tag-accent__close-icon'
+        )}
         isDisabled={disabled}
-        style={tagColorStyle}
+        style={neutral ? undefined : tagColorStyle}
         onButtonClick={(e: MouseEvent<HTMLButtonElement>) => {
           e.stopPropagation();
           onDelete(e.nativeEvent);
@@ -101,7 +114,7 @@ export const DataProductTag: FC<EntityTagProps> = ({
     <Badge
       {...sharedProps}
       href={disabled ? undefined : href}
-      style={tagColorStyle}>
+      style={neutral ? undefined : tagColorStyle}>
       {content}
     </Badge>
   );

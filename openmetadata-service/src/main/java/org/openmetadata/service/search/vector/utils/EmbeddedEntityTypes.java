@@ -62,6 +62,7 @@ public final class EmbeddedEntityTypes {
           // parent, not things a user searches for by name.
           "llmModel",
           "aiApplication",
+          "aiSkill",
           "promptTemplate",
           "mcpServer",
           "aiGovernancePolicy",

@@ -38,6 +38,7 @@ import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.ResultList;
@@ -250,8 +251,15 @@ public class LLMModelResource extends EntityResource<LLMModel, LLMModelRepositor
   public Response create(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
+      @Parameter(description = "Start this registration in the Draft lifecycle stage")
+          @DefaultValue("false")
+          @QueryParam("asDraft")
+          boolean asDraft,
       @Valid CreateLLMModel create) {
     LLMModel llmModel = mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
+    if (asDraft) {
+      llmModel.setEntityStatus(EntityStatus.DRAFT);
+    }
     return create(uriInfo, securityContext, llmModel);
   }
 

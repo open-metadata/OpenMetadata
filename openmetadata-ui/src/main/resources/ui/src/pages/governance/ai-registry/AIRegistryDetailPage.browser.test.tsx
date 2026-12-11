@@ -1,0 +1,583 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+import { http, HttpResponse } from 'msw';
+import { expect, it } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { AI_APP_MODE } from '../../../constants/appMode.constants';
+import { Operation } from '../../../generated/entity/policies/policy';
+import { useAppModeStore } from '../../../hooks/useAppMode';
+import { named } from '../../../test/browser/fixtures/entities';
+import { serveSearch } from '../../../test/browser/fixtures/paging';
+import {
+  DATA_CONSUMER,
+  servePersona,
+} from '../../../test/browser/fixtures/personas';
+import { worker } from '../../../test/browser/msw';
+import { renderApp } from '../../../test/browser/renderWithApp';
+
+it('titles an AI-mode asset once in its own header, without the Classic registry top bar, and returns to the registry', async () => {
+  const skill = { ...named('forecast', 1, 'estate'), entityType: 'aiSkill' };
+  useAppModeStore.getState().setMode(AI_APP_MODE);
+  serveSearch('aiSkill', [skill]);
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', () => HttpResponse.json(skill))
+  );
+  await renderApp(`/ai-registry/aiSkill/${skill.fullyQualifiedName}`);
+
+  const assetTitle = page.getByRole('heading', { level: 1 });
+
+  await expect.element(assetTitle).toHaveTextContent(skill.displayName);
+  expect(assetTitle.elements()).toHaveLength(1);
+  await expect
+    .element(page.getByRole('heading', { name: 'AI Registry', exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(
+      page.getByRole('combobox', {
+        name: 'Search AI assets, skills, agents, models…',
+      })
+    )
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole('tab', { name: 'Skill Definition' }))
+    .toBeVisible();
+
+  for (const name of ['Description', 'Data Products']) {
+    await expect
+      .element(page.getByRole('heading', { level: 2, name, exact: true }))
+      .toBeVisible();
+  }
+
+  const searchLabel = 'Search AI assets, skills, agents, models…';
+  await page.getByRole('button', { name: searchLabel }).click();
+
+  await expect
+    .element(page.getByRole('combobox', { name: searchLabel }))
+    .toHaveFocus();
+
+  await userEvent.keyboard('{Escape}');
+
+  const breadcrumb = page.getByTestId('breadcrumb');
+
+  await expect.element(breadcrumb.getByText(skill.displayName)).toBeVisible();
+  await expect.element(breadcrumb.getByText('estate')).toBeVisible();
+  await expect
+    .element(breadcrumb.getByRole('link', { name: 'estate' }))
+    .not.toBeInTheDocument();
+
+  await breadcrumb.getByRole('link', { name: 'AI Registry' }).click();
+
+  await expect
+    .element(page.getByTestId('__location'))
+    .toHaveTextContent(/^\/ai-registry$/);
+});
+
+const basicReader = {
+  user: DATA_CONSUMER.user,
+  allowed: [Operation.ViewBasic],
+};
+
+const forbidden = () =>
+  HttpResponse.json(
+    { code: 403, message: 'Permission denied' },
+    { status: 403 }
+  );
+
+it('opens a discoverable skill after a wildcard 403 without exposing its package', async () => {
+  servePersona(basicReader);
+  const skill = {
+    ...named('forecast', 28),
+    description: 'Forecast using published sales data.',
+    instructions: '********',
+    version: 0.2,
+  };
+  const table = { ...named('revenue', 29, 'sales'), type: 'table' };
+  const agent = { ...named('analyst', 30), type: 'aiApplication' };
+  const reads: string[][] = [];
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', ({ request }) => {
+      const fields = (
+        new URL(request.url).searchParams.get('fields') ?? ''
+      ).split(',');
+      reads.push(fields);
+
+      return fields.some((field) =>
+        ['*', 'files', 'instructions'].includes(field)
+      )
+        ? forbidden()
+        : HttpResponse.json({
+            ...skill,
+            dataSources: fields.includes('dataSources') ? [table] : undefined,
+            usedByAgents: fields.includes('usedByAgents') ? [agent] : undefined,
+          });
+    }),
+    http.get('/api/v1/aiSkills/:id/versions', () =>
+      HttpResponse.json({
+        entityType: 'aiSkill',
+        versions: [
+          JSON.stringify(skill),
+          JSON.stringify({ ...skill, version: 0.1 }),
+        ],
+      })
+    ),
+    http.get('/api/v1/aiSkills/:id/versions/0.1', () =>
+      HttpResponse.json({
+        ...skill,
+        description: 'Earlier forecast.',
+        version: 0.1,
+      })
+    )
+  );
+  await renderApp(
+    `/ai-registry/aiSkill/${skill.fullyQualifiedName}/files`,
+    basicReader.user
+  );
+
+  await expect
+    .element(page.getByRole('heading', { name: skill.displayName }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole('link', { name: table.fullyQualifiedName }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole('link', { name: agent.displayName }))
+    .toBeVisible();
+  expect(reads).toEqual([
+    ['*'],
+    expect.arrayContaining(['usedByAgents', 'dataSources']),
+  ]);
+  await expect
+    .element(page.getByText('Instructions', { exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByText('Files', { exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByText(skill.instructions, { exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole('button', { name: /edit |submit for review/i }))
+    .not.toBeInTheDocument();
+
+  await page.getByRole('button', { name: 'Actions', exact: true }).click();
+
+  await expect
+    .element(page.getByRole('menuitem', { name: 'Version History' }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole('menuitem', { name: /edit|delete/i }))
+    .not.toBeInTheDocument();
+
+  await page.getByRole('menuitem', { name: 'Version History' }).click();
+  await page.getByTestId('version-entry-v0.1').click();
+
+  await expect.element(page.getByText('Earlier forecast.')).toBeVisible();
+  await expect
+    .element(page.getByText('Instructions', { exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByText('Files', { exact: true }))
+    .not.toBeInTheDocument();
+});
+
+it('shows access denied when the basic registry read is also forbidden', async () => {
+  const reads: string[] = [];
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', ({ request }) => {
+      reads.push(new URL(request.url).searchParams.get('fields') ?? '');
+
+      return forbidden();
+    })
+  );
+  await renderApp('/ai-registry/aiSkill/private-skill');
+
+  await expect
+    .element(page.getByText('Access Denied', { exact: true }))
+    .toBeVisible();
+  expect(reads).toEqual(['*', expect.stringContaining('dataSources')]);
+});
+
+it('keeps permitted catalog edits available without opening the masked skill package', async () => {
+  servePersona({
+    ...basicReader,
+    allowed: [Operation.ViewBasic, Operation.EditDisplayName],
+  });
+  let skill = {
+    ...named('forecast', 31),
+    instructions: '********',
+    version: 0.2,
+  };
+  const writes: unknown[] = [];
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', ({ request }) =>
+      new URL(request.url).searchParams.get('fields') === '*'
+        ? forbidden()
+        : HttpResponse.json(skill)
+    ),
+    http.patch('/api/v1/aiSkills/:id', async ({ request }) => {
+      writes.push(await request.json());
+      skill = { ...skill, displayName: 'Seasonal forecast', version: 0.3 };
+
+      return HttpResponse.json(skill);
+    })
+  );
+  await renderApp(
+    `/ai-registry/aiSkill/${skill.fullyQualifiedName}`,
+    basicReader.user
+  );
+  await page.getByRole('button', { name: 'Actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog
+    .getByRole('textbox', { name: 'Display Name' })
+    .fill('Seasonal forecast');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+
+  await expect.element(dialog.getByText('Seasonal forecast')).toBeVisible();
+  await expect
+    .element(dialog.getByText(skill.instructions, { exact: true }))
+    .not.toBeInTheDocument();
+
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+
+  await expect
+    .element(page.getByRole('heading', { name: 'Seasonal forecast', level: 1 }))
+    .toBeVisible();
+  expect(writes).toEqual([
+    [{ op: 'replace', path: '/displayName', value: 'Seasonal forecast' }],
+  ]);
+  await expect
+    .element(page.getByText(skill.instructions, { exact: true }))
+    .not.toBeInTheDocument();
+});
+
+it('opens the catalog metadata of a restricted application from its runs deep link', async () => {
+  servePersona(basicReader);
+  const app = {
+    ...named('assistant', 32),
+    applicationType: 'Agent',
+    description: 'Sales assistant',
+  };
+  worker.use(
+    http.get('/api/v1/aiApplications/name/:fqn', ({ request }) =>
+      new URL(request.url).searchParams.get('fields') === '*'
+        ? forbidden()
+        : HttpResponse.json(app)
+    )
+  );
+  await renderApp(
+    `/ai-registry/aiApplication/${app.fullyQualifiedName}/runs`,
+    basicReader.user
+  );
+
+  await expect.element(page.getByText(app.description)).toBeVisible();
+  await expect
+    .element(page.getByRole('tab', { name: 'Overview' }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole('tab', { name: 'Runs' }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole('tab', { name: 'Performance' }))
+    .not.toBeInTheDocument();
+});
+
+it('shows only the skill relationships returned for the reader and selected revision', async () => {
+  servePersona(DATA_CONSUMER);
+  const agent = {
+    id: 'agent',
+    name: 'Analyst',
+    fullyQualifiedName: 'estate.Analyst',
+    type: 'aiApplication',
+  };
+  const table = {
+    id: 'table',
+    name: 'warehouse.sales.Revenue',
+    fullyQualifiedName: 'warehouse.sales.Revenue',
+    type: 'table',
+  };
+  const latest = {
+    ...named('forecast', 1),
+    instructions: 'Current instructions',
+    files: [{ path: 'queries/report.sql', kind: 'Script' }],
+    source: {
+      type: 'Git',
+      repo: 'https://github.com/acme/skills',
+      path: 'forecast/',
+      ref: 'release-2',
+      license: 'Internal',
+    },
+    usedByAgents: [agent],
+    dataSources: [table],
+    version: 0.2,
+  };
+  const old = {
+    ...latest,
+    instructions: 'Old instructions',
+    source: { type: 'Managed' },
+    usedByAgents: null,
+    dataSources: null,
+    files: null,
+    version: 0.1,
+  };
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', () => HttpResponse.json(latest)),
+    http.get('/api/v1/aiSkills/:id/versions', () =>
+      HttpResponse.json({
+        entityType: 'aiSkill',
+        versions: [latest, old].map((v) => JSON.stringify(v)),
+      })
+    ),
+    http.get('/api/v1/aiSkills/:id/versions/0.1', () => HttpResponse.json(old))
+  );
+  await renderApp('/ai-registry/aiSkill/forecast', DATA_CONSUMER.user);
+
+  await expect
+    .element(page.getByRole('link', { name: 'warehouse.sales.Revenue' }))
+    .toHaveAttribute('href', '/table/warehouse.sales.Revenue');
+
+  await expect
+    .element(
+      page.getByText(
+        'What the skill is, when agents load it, and what it can touch'
+      )
+    )
+    .toBeVisible();
+  await expect
+    .element(page.getByText('https://github.com/acme/skills/forecast/'))
+    .toBeVisible();
+  expect(
+    page
+      .getByRole('link', { name: 'https://github.com/acme/skills/forecast/' })
+      .query()
+  ).toBeNull();
+  await expect
+    .element(page.getByText('release-2', { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText(/2 files · entry SKILL.md/i))
+    .toBeVisible();
+
+  await page.getByRole('tab', { name: /^Files/i }).click();
+
+  await expect
+    .element(page.getByRole('heading', { name: 'SKILL.md' }))
+    .toBeVisible();
+  await expect.element(page.getByText(latest.instructions)).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Skill Definition' }).click();
+
+  const consumer = page.getByRole('link', { name: 'Analyst' });
+
+  await expect
+    .element(consumer)
+    .toHaveAttribute('href', '/ai-registry/aiApplication/estate.Analyst');
+
+  await page.getByRole('tab', { name: /Used by/i }).click();
+
+  await expect.element(consumer).toBeVisible();
+  await expect
+    .element(
+      page.getByRole('gridcell', { name: 'AI Application', exact: true })
+    )
+    .toBeVisible();
+
+  await page.getByRole('button', { name: 'Version history' }).click();
+  await page.getByTestId('version-entry-v0.1').click();
+
+  await expect
+    .element(page.getByText('Read-only', { exact: true }))
+    .toBeVisible();
+  await expect.element(consumer).not.toBeInTheDocument();
+
+  await page.getByRole('tab', { name: 'Skill Definition' }).click();
+
+  await expect.element(page.getByText(old.instructions)).toBeVisible();
+  expect(
+    page.getByText('Source', { exact: true }).element().closest('dt')
+      ?.nextElementSibling?.textContent
+  ).toBe('AI Registry');
+  await expect
+    .element(page.getByRole('link', { name: 'warehouse.sales.Revenue' }))
+    .not.toBeInTheDocument();
+
+  await page.getByRole('button', { name: 'Back to latest' }).click();
+
+  await expect.element(consumer).toBeVisible();
+});
+
+it('patches just the description with the version opened in the editor', async () => {
+  const skill = {
+    ...named('forecast', 1),
+    fullyQualifiedName: 'forecast',
+    instructions: 'Use the warehouse.',
+    description: 'Previous description',
+    version: 1.2,
+  };
+  let saved = skill;
+  const writes: Array<{ version: string | null; body: unknown }> = [];
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', () => HttpResponse.json(saved)),
+    http.patch('/api/v1/aiSkills/:id', async ({ request }) => {
+      writes.push({
+        version: request.headers.get('If-Match'),
+        body: await request.json(),
+      });
+      saved = { ...skill, description: 'Revised forecast', version: 1.3 };
+
+      return HttpResponse.json(saved);
+    })
+  );
+  await renderApp('/ai-registry/aiSkill/forecast');
+  await page
+    .getByRole('button', { name: 'Edit Description', exact: true })
+    .click();
+  await page
+    .getByRole('textbox', { name: 'Description' })
+    .fill('Revised forecast');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+  await expect
+    .element(page.getByText('Revised forecast', { exact: true }))
+    .toBeVisible();
+  await expect
+    .poll(() => writes)
+    .toEqual([
+      {
+        version: 'W/"1.2"',
+        body: [
+          { op: 'replace', path: '/description', value: 'Revised forecast' },
+        ],
+      },
+    ]);
+});
+
+it('opens the selected run’s data and checks, performance and current contract', async () => {
+  const app = {
+    ...named('copilot', 1),
+    applicationType: 'Copilot',
+    modelConfigurations: [],
+    performanceMetrics: { totalExecutions: 128 },
+  };
+  const runs = ['first', 'second'].map((id, index) => ({
+    id,
+    agentId: app.id,
+    timestamp: 1700000000000 + index,
+    status: 'Success',
+    dataAccessed: [
+      {
+        accessType: 'Read',
+        dataSource: {
+          id: 'table',
+          type: 'table',
+          name: id + '-orders',
+          fullyQualifiedName: 'sales.' + id + '-orders',
+        },
+      },
+    ],
+    complianceChecks: [{ checkName: id + ' audit', passed: true }],
+  }));
+  worker.use(
+    http.get('/api/v1/aiApplications/name/:fqn', () => HttpResponse.json(app)),
+    http.get('/api/v1/agentExecutions', ({ request }) =>
+      HttpResponse.json({
+        data:
+          new URL(request.url).searchParams.get('agentId') === app.id
+            ? runs
+            : [],
+      })
+    ),
+    http.get('/api/v1/dataContracts/entity', () =>
+      HttpResponse.json({
+        ...named('retention', 2),
+        displayName: 'Retention agreement',
+      })
+    )
+  );
+  await renderApp('/ai-registry/aiApplication/copilot/runs');
+  await page.getByRole('button', { name: 'Actions', exact: true }).click();
+
+  await expect
+    .element(
+      page.getByRole('menuitem', { name: 'Compliance in AI Governance' })
+    )
+    .not.toBeInTheDocument();
+
+  await userEvent.keyboard('{Escape}');
+
+  await expect
+    .element(page.getByRole('link', { name: 'first-orders' }))
+    .toBeVisible();
+
+  await page.getByRole('button', { name: 'second', exact: true }).click();
+
+  await expect
+    .element(page.getByRole('link', { name: 'second-orders' }))
+    .toHaveAttribute('href', '/table/sales.second-orders');
+  await expect.element(page.getByText('second audit')).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Performance' }).click();
+
+  await expect.element(page.getByText('128', { exact: true })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Contract' }).click();
+
+  await expect.element(page.getByText('Retention agreement')).toBeVisible();
+});
+
+it('follows a skill and soft deletes it only after confirmation', async () => {
+  const skill = {
+    ...named('forecast', 1),
+    instructions: 'Review the forecast',
+  };
+  let followers: Array<{ id: string; type: string }> = [];
+  const deletes: string[] = [];
+  serveSearch('aiSkill', []);
+  worker.use(
+    http.get('/api/v1/aiSkills/name/:fqn', () =>
+      HttpResponse.json({ ...skill, followers })
+    ),
+    http.put('/api/v1/aiSkills/:id/followers', async ({ request }) => {
+      const id = await request.json();
+      followers = [{ id: String(id), type: 'user' }];
+
+      return HttpResponse.json({});
+    }),
+    http.delete('/api/v1/aiSkills/:id', ({ request }) => {
+      deletes.push(new URL(request.url).search);
+
+      return HttpResponse.json({ version: 1.3 });
+    })
+  );
+  await renderApp('/ai-registry/aiSkill/forecast');
+  await page.getByRole('button', { name: 'Follow', exact: true }).click();
+
+  await expect
+    .element(page.getByRole('button', { pressed: true, name: /un.?follow/i }))
+    .toBeVisible();
+
+  await page.getByRole('button', { name: 'Actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+
+  await expect.element(page.getByTestId('delete-modal')).toBeVisible();
+  expect(deletes).toHaveLength(0);
+
+  await page.getByTestId('confirm-button').click();
+
+  await expect.poll(() => deletes.length).toBe(1);
+  expect(new URLSearchParams(deletes[0]).get('hardDelete')).toBe('false');
+  await expect
+    .element(page.getByTestId('__location'))
+    .toHaveTextContent(/^\/ai-registry$/);
+});

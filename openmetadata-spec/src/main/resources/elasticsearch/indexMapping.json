@@ -578,21 +578,28 @@
     "indexName": "ai_application_search_index",
     "indexMappingFile": "/elasticsearch/%s/ai_application_index_mapping.json",
     "alias": "aiApplication",
-    "parentAliases": ["all", "dataAssetEmbeddings"],
+    "parentAliases": ["all", "dataAsset", "dataAssetEmbeddings"],
     "childAliases": []
   },
   "llmModel": {
     "indexName": "llm_model_search_index",
     "indexMappingFile": "/elasticsearch/%s/llm_model_index_mapping.json",
     "alias": "llmModel",
-    "parentAliases": ["llmService", "all", "dataAssetEmbeddings"],
+    "parentAliases": ["llmService", "all", "dataAsset", "dataAssetEmbeddings"],
+    "childAliases": []
+  },
+  "aiSkill": {
+    "indexName": "ai_skill_search_index",
+    "indexMappingFile": "/elasticsearch/%s/ai_skill_index_mapping.json",
+    "alias": "aiSkill",
+    "parentAliases": ["all", "dataAsset", "dataAssetEmbeddings"],
     "childAliases": []
   },
   "promptTemplate": {
     "indexName": "prompt_template_search_index",
     "indexMappingFile": "/elasticsearch/%s/prompt_template_index_mapping.json",
     "alias": "promptTemplate",
-    "parentAliases": ["all", "dataAssetEmbeddings"],
+    "parentAliases": ["all", "dataAsset", "dataAssetEmbeddings"],
     "childAliases": []
   },
   "aiGovernancePolicy": {
@@ -648,7 +655,7 @@
     "parentAliases": [
       "mcpService",
       "all",
-      "dataAssetEmbeddings"
+      "dataAsset", "dataAssetEmbeddings"
     ],
     "childAliases": [
       "mcpExecution"

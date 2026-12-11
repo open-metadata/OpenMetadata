@@ -1,0 +1,349 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+.registry-intake-overlay {
+  align-items: center;
+  padding: calc(var(--tw-spacing) * 6);
+  backdrop-filter: blur(calc(var(--tw-spacing) / 2));
+}
+
+.registry-intake-panel > :first-child {
+  display: flex;
+  flex-direction: column;
+  max-height: min(92dvh, calc(100dvh - var(--tw-spacing) * 12));
+}
+
+.registry-intake-header {
+  flex: none;
+  padding: calc(var(--tw-spacing) * 4.5) calc(var(--tw-spacing) * 14)
+    calc(var(--tw-spacing) * 4.5) calc(var(--tw-spacing) * 5.5);
+}
+
+.registry-intake-header h2,
+.registry-intake-body h3,
+.registry-intake-body h4 {
+  margin: 0;
+  font-size: var(--tw-text-md);
+  line-height: 1.3;
+}
+.registry-intake-shield {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--tw-spacing) * 9);
+  height: calc(var(--tw-spacing) * 9);
+  border-radius: var(--tw-radius-lg);
+  background: linear-gradient(
+    var(--tw-color-utility-blue-light-500),
+    var(--tw-background-color-brand-solid)
+  );
+  color: var(--tw-color-fg-white);
+}
+.registry-intake-shield svg {
+  width: calc(var(--tw-spacing) * 4.5);
+}
+
+.registry-intake-steps {
+  flex: none;
+  margin: 0;
+  padding: calc(var(--tw-spacing) * 3) calc(var(--tw-spacing) * 5.5);
+  background: var(--tw-background-color-secondary);
+  border-block: 1px solid var(--tw-border-color-secondary);
+}
+.registry-intake-steps > li:not(:last-child) {
+  flex: auto;
+}
+.registry-intake-steps > li > span {
+  flex: 1;
+  width: auto;
+  margin-inline: calc(var(--tw-spacing) * 2);
+  height: calc(var(--tw-spacing) / 2);
+}
+.registry-intake-steps > li > div {
+  padding: calc(var(--tw-spacing) * 1.5) calc(var(--tw-spacing) * 2.5);
+  border: 1px solid transparent;
+  border-radius: var(--tw-radius-lg);
+}
+.registry-intake-steps > li[aria-current] > div {
+  border-color: var(--tw-border-color-brand);
+  background: var(--tw-background-color-overlay-surface);
+}
+.registry-intake-steps > li > div > div:last-child span {
+  font-size: var(--tw-text-xs);
+  color: var(--tw-text-color-secondary);
+}
+.registry-intake-steps > li[aria-current] > div > div:last-child span {
+  color: var(--tw-text-color-brand-secondary);
+}
+
+.registry-intake-body {
+  min-height: 0;
+  max-height: none;
+  padding: calc(var(--tw-spacing) * 5.5) calc(var(--tw-spacing) * 6.5);
+  overscroll-behavior: contain;
+}
+.registry-intake-footer {
+  margin: 0;
+  flex: none;
+}
+.registry-intake-footer > div {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--tw-spacing) * 2.5);
+  padding: calc(var(--tw-spacing) * 4) calc(var(--tw-spacing) * 5.5);
+}
+
+.registry-intake-fields,
+.registry-intake-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(var(--tw-spacing) * 3);
+}
+.registry-intake-fields > div {
+  min-width: 0;
+}
+.registry-intake-fields > [data-kind='paragraph'],
+.registry-intake-fields > [data-kind='lines'],
+.registry-intake-fields > [data-kind='tools'],
+.registry-intake-fields > [data-kind='files'],
+.registry-intake-fields > [data-field='source.type'],
+.registry-intake-fields > [data-field='dataProducts']:last-child,
+.registry-intake-fields > [data-field='displayName']:nth-child(3) {
+  grid-column: 1 / -1;
+}
+.registry-intake-fields textarea {
+  height: calc(var(--tw-spacing) * 21);
+  min-height: calc(var(--tw-spacing) * 14);
+  resize: vertical;
+}
+.registry-intake-fields [data-field='trigger'] textarea {
+  height: calc(var(--tw-spacing) * 14);
+}
+.registry-intake-fields [data-field='instructions'] textarea,
+.registry-intake-fields [data-field='templateContent'] textarea {
+  min-height: calc(var(--tw-spacing) * 35);
+  font-family: var(--tw-font-mono);
+}
+.registry-intake-source-hint {
+  padding: calc(var(--tw-spacing) * 2.5) calc(var(--tw-spacing) * 3);
+  margin: 0;
+  border: 1px solid var(--tw-color-utility-blue-200);
+  border-radius: var(--tw-radius-lg);
+  background: var(--tw-color-utility-blue-50);
+  color: var(--tw-color-utility-blue-700);
+  font-size: var(--tw-text-sm);
+}
+
+.registry-intake-source {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--tw-border-color-secondary);
+  padding: var(--tw-spacing);
+  border-radius: var(--tw-radius-lg);
+  background: var(--tw-background-color-secondary);
+}
+.registry-intake-source label {
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--tw-spacing) * 1.5);
+  border-radius: var(--tw-radius-md);
+  cursor: pointer;
+}
+.registry-intake-source label[data-selected] {
+  background: var(--tw-background-color-overlay-surface);
+  box-shadow: var(--tw-shadow-xs);
+}
+.registry-intake-summary {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+}
+.registry-intake-review-fields {
+  display: grid;
+  align-items: start;
+  gap: calc(var(--tw-spacing) * 3);
+}
+@media (min-width: 48rem) {
+  .registry-intake-review-fields:has(> :nth-child(2)) {
+    grid-template-columns: minmax(0, 1fr) minmax(14rem, 25%);
+  }
+}
+.registry-intake-note {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  column-gap: calc(var(--tw-spacing) * 2);
+}
+.registry-intake-note label {
+  grid-area: 1 / 1;
+  font-size: var(--tw-text-xs);
+  font-weight: var(--tw-font-weight-semibold);
+}
+.registry-intake-note [slot='description'] {
+  grid-area: 1 / 2;
+  font-size: var(--tw-text-xs);
+}
+.registry-intake-note textarea {
+  grid-area: 2 / 1 / auto / -1;
+  min-height: calc(var(--tw-spacing) * 16);
+  resize: vertical;
+}
+.registry-intake-summary dt {
+  color: var(--tw-text-color-tertiary);
+  font-size: var(--tw-text-xs);
+  font-weight: var(--tw-font-weight-medium);
+  text-transform: uppercase;
+}
+.registry-intake-summary dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--tw-text-color-primary);
+  font-size: var(--tw-text-sm);
+  font-weight: var(--tw-font-weight-semibold);
+}
+
+.registry-skill-review-card .registry-intake-summary dt {
+  font-size: calc(var(--tw-spacing) * 2.75);
+  line-height: calc(var(--tw-spacing) * 3.5);
+  font-weight: var(--tw-font-weight-semibold);
+  letter-spacing: 0.04em;
+}
+.registry-skill-review-card .registry-intake-summary dd {
+  margin-top: var(--tw-spacing);
+  font-size: calc(var(--tw-spacing) * 3.25);
+  line-height: calc(var(--tw-spacing) * 4);
+}
+
+@media (min-width: 48rem) {
+  .registry-intake-panel:has(.registry-skill-review-card) {
+    .registry-intake-header {
+      padding-block-end: calc(var(--tw-spacing) * 4.25);
+    }
+    .registry-intake-header h2,
+    .registry-intake-body h3 {
+      line-height: calc(var(--tw-spacing) * 5);
+    }
+    .registry-intake-steps {
+      min-height: calc(var(--tw-spacing) * 16.25);
+    }
+    .registry-intake-body {
+      gap: calc(var(--tw-spacing) * 2.5);
+    }
+    .registry-intake-note :is(label, [slot='description']) {
+      line-height: calc(var(--tw-spacing) * 3.75);
+    }
+  }
+}
+@media (min-width: 48rem) and (min-height: 42rem) {
+  .registry-intake-body:has(.registry-skill-review-card) {
+    min-height: calc(var(--tw-spacing) * 98);
+  }
+}
+
+@media (max-width: 48rem) {
+  .registry-intake-panel > :first-child {
+    max-height: 92dvh;
+  }
+  .registry-intake-steps {
+    padding: calc(var(--tw-spacing) * 2) calc(var(--tw-spacing) * 3);
+  }
+  .registry-intake-steps > li > span {
+    margin-inline: var(--tw-spacing);
+  }
+  .registry-intake-steps > li > div {
+    padding: var(--tw-spacing);
+  }
+  .registry-intake-steps:has(> li:nth-child(4))
+    > li:not([aria-current])
+    > div
+    > div:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .registry-intake-body {
+    padding: calc(var(--tw-spacing) * 4);
+  }
+}
+@media (max-width: 40rem) {
+  .registry-intake-note {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .registry-intake-note [slot='description'] {
+    grid-area: 2 / 1;
+  }
+  .registry-intake-note textarea {
+    grid-row: 3;
+  }
+  .registry-intake-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .registry-intake-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .registry-intake-footer > div {
+    gap: calc(var(--tw-spacing) * 2);
+    padding: calc(var(--tw-spacing) * 3);
+  }
+  .registry-intake-footer > div:has(> :nth-child(4)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.registry-source-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--tw-spacing) * 1.5);
+  text-align: center;
+  line-height: 1.3;
+}
+.registry-source-option svg {
+  width: calc(var(--tw-spacing) * 3.5);
+  height: calc(var(--tw-spacing) * 3.5);
+  flex: none;
+}
+.registry-intake-source label[data-focus-visible],
+.registry-package-drop[data-focus-visible],
+.registry-package-drop[data-drop-target] {
+  outline: 2px solid var(--tw-border-color-brand);
+}
+.registry-git-location {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: calc(var(--tw-spacing) * 3);
+}
+.registry-package-drop {
+  padding: calc(var(--tw-spacing) * 5.5);
+  border: 1px dashed var(--tw-border-color-primary);
+  border-radius: var(--tw-radius-lg);
+  background: var(--tw-background-color-secondary);
+  text-align: center;
+}
+.registry-package-path {
+  border: 1px solid var(--tw-border-color-secondary);
+  border-radius: var(--tw-radius-md);
+  padding: var(--tw-spacing) calc(var(--tw-spacing) * 2);
+  font-size: var(--tw-text-xs);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 40rem) {
+  .registry-git-location {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .registry-source-option {
+    flex-direction: column;
+  }
+}

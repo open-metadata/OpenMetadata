@@ -1305,6 +1305,10 @@ public class TaskRepository extends EntityRepository<Task> {
       listNonTerminalTasksByEntityAndCategory(
               closed.getAbout().getFullyQualifiedName(), closed.getCategory())
           .stream()
+          .filter(
+              task ->
+                  task.getAbout() != null
+                      && EntityUtil.entityReferenceMatch.test(closed.getAbout(), task.getAbout()))
           .filter(task -> closed.getWorkflowInstanceId().equals(task.getWorkflowInstanceId()))
           .filter(task -> !closed.getId().equals(task.getId()))
           .forEach(task -> closeTask(task, user, comment));
@@ -1945,40 +1949,6 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   /**
-   * Close any open approval task for the given entity. Silently does nothing if no open task exists.
-   * This is the replacement for feedRepository.getTask() + feedRepository.closeTask() pattern
-   * used by entity repositories when an entity's approval status changes.
-   *
-   * @param entityFqn Fully qualified name of the target entity
-   * @param taskType The type of approval task (e.g., GlossaryApproval, RequestApproval)
-   * @param user The user closing the task
-   * @param comment Optional comment explaining why the task was closed
-   */
-  public void closeApprovalTaskForEntity(
-      String entityFqn, TaskEntityType taskType, String user, String comment) {
-    closeUnlessResolving(findOpenTaskByEntityAndType(entityFqn, taskType), user, comment);
-  }
-
-  /**
-   * Find an open task for the given entity by category (e.g., Approval).
-   *
-   * @param entityFqn Fully qualified name of the target entity
-   * @param category The category of task to find
-   * @return The task if found, or null
-   */
-  public Task findOpenTaskByEntityAndCategory(String entityFqn, TaskCategory category) {
-    String json =
-        daoCollection
-            .taskDAO()
-            .findByAboutAndCategoryAndStatus(
-                entityFqn, category.value(), TaskEntityStatus.Open.value());
-    if (json == null) {
-      return null;
-    }
-    return hydrateStoredTask(JsonUtils.readValue(json, Task.class));
-  }
-
-  /**
    * Reads the task straight from the database (bypassing the entity cache) so callers observe the
    * latest committed state rather than a possibly-stale cached snapshot. Returns null if the task
    * does not exist.
@@ -2019,18 +1989,20 @@ public class TaskRepository extends EntityRepository<Task> {
         getFields("assignees,reviewers,watchers,about,domains,createdBy,payload,resolution"));
   }
 
-  /**
-   * Close any open approval-category task for the given entity.
-   * Searches by category=Approval which covers GlossaryApproval, RequestApproval, and any
-   * future approval types. Silently does nothing if no open task exists.
-   *
-   * @param entityFqn Fully qualified name of the target entity
-   * @param user The user closing the task
-   * @param comment Optional comment explaining why the task was closed
-   */
-  public void closeApprovalTaskForEntity(String entityFqn, String user, String comment) {
-    closeUnlessResolving(
-        findOpenTaskByEntityAndCategory(entityFqn, TaskCategory.Approval), user, comment);
+  /** A direct stage change can retire a stranded legacy status review. Runs own their own tasks. */
+  public void closeUnmanagedStatusApproval(EntityReference about, String user, String comment) {
+    listNonTerminalTasksByEntityAndCategory(about.getFullyQualifiedName(), TaskCategory.Approval)
+        .stream()
+        .filter(
+            task ->
+                task.getAbout() != null
+                    && EntityUtil.entityReferenceMatch.test(about, task.getAbout()))
+        .filter(
+            task ->
+                task.getType() == TaskEntityType.GlossaryApproval
+                    && task.getWorkflowDefinitionId() == null
+                    && task.getWorkflowInstanceId() == null)
+        .forEach(task -> closeUnlessResolving(task, user, comment));
   }
 
   /**
@@ -2050,7 +2022,7 @@ public class TaskRepository extends EntityRepository<Task> {
   /**
    * Re-reads the task and closes it only while it is still open, so an outcome recorded since it
    * was looked up is never overwritten. Approved counts as non-terminal for the access-request
-   * lifecycle, so "still open" is the open statuses the close looks the task up by.
+   * lifecycle, so "still open" is the open statuses, not every non-terminal one.
    */
   private void closeIfStillOpen(UUID taskId, String user, String comment) {
     Task current = findCommittedTask(taskId);

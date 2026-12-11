@@ -310,16 +310,6 @@ public interface FeedDAOs {
 
     @SqlQuery(
         "SELECT json FROM task_entity "
-            + "WHERE aboutFqnHash = :aboutFqnHash AND category = :category AND status = :status "
-            + "AND (deleted = false OR deleted IS NULL) "
-            + "LIMIT 1")
-    String findByAboutAndCategoryAndStatus(
-        @BindFQN("aboutFqnHash") String aboutFqn,
-        @Bind("category") String category,
-        @Bind("status") String status);
-
-    @SqlQuery(
-        "SELECT json FROM task_entity "
             + "WHERE aboutFqnHash = :aboutFqnHash AND category = :category "
             + "AND status IN (<statuses>) "
             + "AND (deleted = false OR deleted IS NULL) "

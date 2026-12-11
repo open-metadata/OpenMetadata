@@ -22,6 +22,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
+import org.openmetadata.service.governance.workflows.elements.nodes.userTask.CreateTask;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
@@ -47,9 +48,10 @@ public class SetGlossaryTermStatusImpl implements JavaDelegate {
       BatchEntities.applyAction(
           new BatchEntities.NodeExecution(
               batchExecutionExpr, execution, varHandler, inputNamespaces),
-          entityLink -> setStatus(entityLink, user, status),
+          entityLink -> setStatus(execution, entityLink, user, status),
           () ->
               setStatus(
+                  execution,
                   (String)
                       varHandler.getNamespacedVariable(
                           inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE),
@@ -68,15 +70,18 @@ public class SetGlossaryTermStatusImpl implements JavaDelegate {
     }
   }
 
-  private void setStatus(String entityLinkValue, String user, String status) {
+  private void setStatus(
+      DelegateExecution execution, String entityLinkValue, String user, String status) {
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkValue);
     GlossaryTerm glossaryTerm = Entity.getEntity(entityLink, "", Include.ALL);
-    setStatus(glossaryTerm, user, status);
+    setStatus(execution, glossaryTerm, user, status);
   }
 
-  private void setStatus(GlossaryTerm glossaryTerm, String user, String status) {
+  private void setStatus(
+      DelegateExecution execution, GlossaryTerm glossaryTerm, String user, String status) {
     EntityStatus newStatus = EntityStatus.fromValue(status);
-    if (newStatus != glossaryTerm.getEntityStatus()) {
+    final EntityStatus previousStatus = glossaryTerm.getEntityStatus();
+    if (newStatus != previousStatus) {
       String originalJson = JsonUtils.pojoToJson(glossaryTerm);
 
       glossaryTerm.setEntityStatus(newStatus);
@@ -88,6 +93,9 @@ public class SetGlossaryTermStatusImpl implements JavaDelegate {
           (GlossaryTermRepository) Entity.getEntityRepository(Entity.GLOSSARY_TERM);
       entityRepository.patch(
           null, glossaryTerm.getId(), user, patch, null, WorkflowEventConsumer.GOVERNANCE_BOT);
+      if (entityRepository.endsStatusReview(previousStatus, newStatus)) {
+        CreateTask.supersedePriorEventApprovals(execution, glossaryTerm.getEntityReference());
+      }
     }
   }
 }

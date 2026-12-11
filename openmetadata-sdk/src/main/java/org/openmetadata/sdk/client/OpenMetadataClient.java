@@ -9,6 +9,7 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.OpenMetadataHttpClient;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.sdk.services.ai.AIApplicationService;
+import org.openmetadata.sdk.services.ai.AISkillService;
 import org.openmetadata.sdk.services.ai.LLMModelService;
 import org.openmetadata.sdk.services.ai.McpServerService;
 import org.openmetadata.sdk.services.ai.PromptTemplateService;
@@ -237,6 +238,7 @@ public class OpenMetadataClient {
   private final AIApplicationService aiApplications;
   private final McpServerService mcpServers;
   private final PromptTemplateService promptTemplates;
+  private final AISkillService aiSkills;
 
   // Tasks
   private final TaskService tasks;
@@ -381,6 +383,7 @@ public class OpenMetadataClient {
     this.aiApplications = new AIApplicationService(httpClient);
     this.mcpServers = new McpServerService(httpClient);
     this.promptTemplates = new PromptTemplateService(httpClient);
+    this.aiSkills = new AISkillService(httpClient);
 
     // Initialize task services
     this.tasks = new TaskService(httpClient);
@@ -764,6 +767,10 @@ public class OpenMetadataClient {
 
   public PromptTemplateService promptTemplates() {
     return promptTemplates;
+  }
+
+  public AISkillService aiSkills() {
+    return aiSkills;
   }
 
   // Task Service Getter

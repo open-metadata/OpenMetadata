@@ -16,6 +16,7 @@ import { exploreModule } from '../components/discovery/explore/explore.module';
 import { homeModule } from '../components/discovery/home/home.module';
 import { lineageModule } from '../components/discovery/lineage/lineage.module';
 import { personalSpaceModule } from '../components/discovery/personal-space/personalSpace.module';
+import { aiRegistryModule } from '../components/governance/ai-registry/aiRegistry.module';
 import { governModule } from '../components/governance/govern/govern.module';
 import { marketplaceModule } from '../components/governance/marketplace/marketplace.module';
 import { connectionsModule } from '../components/integration/connections.module';
@@ -40,6 +41,7 @@ const APP_MODE_MODULES: Array<AppModule> = [
   entityModule,
   connectionsModule,
   observabilityModule,
+  aiRegistryModule,
   governModule,
   contextCenterModule,
   marketplaceModule,

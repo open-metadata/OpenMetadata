@@ -53,6 +53,7 @@ import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.ResultList;
@@ -271,9 +272,16 @@ public class McpServerResource extends EntityResource<McpServer, McpServerReposi
   public Response create(
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
+      @Parameter(description = "Start this registration in the Draft lifecycle stage")
+          @DefaultValue("false")
+          @QueryParam("asDraft")
+          boolean asDraft,
       @Valid CreateMcpServer create) {
     McpServer mcpServer =
         mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
+    if (asDraft) {
+      mcpServer.setEntityStatus(EntityStatus.DRAFT);
+    }
     return create(uriInfo, securityContext, mcpServer);
   }
 

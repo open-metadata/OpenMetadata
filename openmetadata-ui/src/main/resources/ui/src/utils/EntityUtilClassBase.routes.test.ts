@@ -12,6 +12,7 @@
  */
 
 import { EntityType } from '../enums/entity.enum';
+import APIClient from '../rest/axiosClient';
 import { EntityUtilClassBase } from './EntityUtilClassBase';
 
 /**
@@ -89,3 +90,71 @@ describe('EntityUtilClassBase Context Center file routes', () => {
     ).toBe('/context-center/documents');
   });
 });
+
+describe('AI registry detail links', () => {
+  it.each([
+    'aiApplication',
+    'llmModel',
+    'mcpServer',
+    'promptTemplate',
+    'aiSkill',
+  ])('opens a %s from its catalog reference', (type) => {
+    const entityUtil = new EntityUtilClassBase();
+
+    expect(entityUtil.getEntityLink(type, 'service.Model/2')).toBe(
+      `/ai-registry/${type}/service.Model%2F2`
+    );
+    expect(entityUtil.hasEntityLink(type)).toBe(true);
+    expect(
+      entityUtil.getAIRegistryComplianceLink(type, 'service.Model/2')
+    ).toBeUndefined();
+    expect(
+      entityUtil.getEntityLink(type, 'service.Model', 'activity_feed', 'tasks')
+    ).toBe(`/ai-registry/${type}/service.Model/activity_feed/tasks`);
+  });
+});
+
+it.each([
+  ['aiApplication', 'aiApplications'],
+  ['llmModel', 'llmModels'],
+  ['mcpServer', 'mcpServers'],
+  ['promptTemplate', 'promptTemplates'],
+  ['aiSkill', 'aiSkills'],
+])(
+  'reads and updates data products on a %s through its registry endpoint',
+  async (type, collection) => {
+    const util = new EntityUtilClassBase();
+    const dataProducts = [{ id: 'product-id', type: 'dataProduct' }];
+    const get = jest
+      .spyOn(APIClient, 'get')
+      .mockResolvedValue({ data: { dataProducts } });
+    const patch = jest
+      .spyOn(APIClient, 'patch')
+      .mockResolvedValue({ data: { dataProducts: [] } });
+
+    try {
+      await expect(
+        util.getEntityByFqn(type, 'agent/a', 'dataProducts')
+      ).resolves.toEqual({ dataProducts });
+      expect(get).toHaveBeenCalledWith(
+        `/${collection}/name/agent%2Fa`,
+        expect.objectContaining({ params: { fields: 'dataProducts' } })
+      );
+
+      const changes = [
+        { op: 'replace' as const, path: '/dataProducts', value: [] },
+      ];
+
+      await expect(
+        util.getEntityPatchAPI(type as EntityType)('asset-id', changes)
+      ).resolves.toEqual({ dataProducts: [] });
+      expect(patch.mock.calls[0].slice(0, 2)).toEqual([
+        `/${collection}/asset-id`,
+        changes,
+      ]);
+    } finally {
+      get.mockRestore();
+      patch.mockRestore();
+    }
+  }
+);

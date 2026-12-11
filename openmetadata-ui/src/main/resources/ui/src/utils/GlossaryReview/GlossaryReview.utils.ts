@@ -40,7 +40,10 @@ export const PENDING_REVIEW_STATUSES = [
 
 /** Every open approval request matching the filter, across all pages. */
 export const listOpenApprovalTasks = async (
-  filter: Pick<ListTasksParams, 'aboutEntity' | 'aboutEntityIds' | 'fields'>
+  filter: Pick<
+    ListTasksParams,
+    'aboutEntity' | 'aboutEntityIds' | 'fields' | 'workflowDefinitionName'
+  >
 ): Promise<Task[]> => {
   const tasks: Task[] = [];
   let after: string | undefined;

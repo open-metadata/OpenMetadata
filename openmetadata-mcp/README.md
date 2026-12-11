@@ -41,6 +41,15 @@ This module implements a complete OAuth 2.0 Authorization Code Flow with PKCE fo
 - **HTTP Timeout Configuration** - Configurable connection and read timeouts for SSO provider metadata fetching
 
 ### MCP Integration
+
+Find an AI Skill with `search_metadata` and `entityType="aiSkill"`. Search returns `instructionsUri` and `manifestUri` when the skill has a published release. These addresses resolve the latest approved release. To read a consistent package, start with `resources/read` on the manifest. Save its `revision` and follow the returned `manifestUri`, `instructionsUri`, file `uri` and `nextUri` links verbatim. Each identifies the approved snapshot. A superseded link returns resource-not-found (`-32002`). Discard that partial package and start again from search. Each read checks the caller’s current catalog permissions.
+
+For instructions and files, inspect `contents[0].mimeType`. A Markdown or plain-text response contains the complete file. Its result-level `_meta["org.openmetadata/skill"]` includes that revision’s manifest link, digest and byte length. An `application/json` response contains a page with `text`. Append each page’s `text` exactly and follow `nextUri` until absent. Verify the assembled UTF-8 byte length and `sha256:` digest against the manifest’s `instructionsSizeBytes` and `instructionsDigest`, or the file entry’s `sizeBytes` and `digest`.
+
+Default and batch skill details return working catalog metadata and the asset references the caller may view. Authors and reviewers can read the draft package through the catalog REST API.
+
+Tools-only clients call `get_entity_details` with `entityType="aiSkill"`, the FQN and `include=["skillPackage"]`. Pass `skillRevision` from the manifest’s `revision` on subsequent calls. For the next manifest page use its `nextOffset` as `skillFileOffset`. For text, pass `skillFilePath` (including `SKILL.md` for instructions) and follow `nextOffset` as `skillTextOffset`. Read the response from `structuredContent`. The existing `include=["content"]` instruction read returns `content.content` when it fits and a pinned `content.nextUri` and `content.revision` for larger instructions. [AI Skill delivery design and client contract](../docs/decisions/2026-12-03-mcp-reads-ai-skill-instructions-through-catalog-permissions.md)
+
 - **Claude Desktop Support** - First-class integration with Claude Desktop MCP client
 - **OAuth Discovery Endpoints** - Standard .well-known endpoints for client configuration
 - **Dynamic Client Registration** - RFC 7591 compliant client registration

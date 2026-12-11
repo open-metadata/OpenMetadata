@@ -33,7 +33,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.factories.AIRegistryAssetTestFactory;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.util.EntityRulesUtil;
@@ -92,6 +95,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 
 /**
  * Integration tests for DataProduct entity operations.
@@ -522,6 +526,74 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     } finally {
       EntityRulesUtil.toggleRule(SdkClients.adminClient(), domainValidationRule, true);
     }
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "aiApplication, aiApplications, Copilot",
+    "aiApplication, aiApplications, Agent",
+    "llmModel, llmModels,",
+    "mcpServer, mcpServers,",
+    "promptTemplate, promptTemplates,",
+    "aiSkill, aiSkills,"
+  })
+  void registryAssetAppearsInExploreAndCanJoinAndLeaveDataProduct(
+      String type, String collection, String applicationType, TestNamespace ns) throws Exception {
+    final String domain =
+        ns.trackRoot(Entity.DOMAIN, createTestDomain(ns, ns.shortPrefix("domain")))
+            .getFullyQualifiedName();
+    final DataProduct product =
+        ns.trackRoot(
+            Entity.DATA_PRODUCT,
+            createEntity(
+                new CreateDataProduct()
+                    .withName(ns.shortPrefix("product"))
+                    .withDescription("Data product containing a registry asset")
+                    .withDomains(List.of(domain))));
+    final String name = "registry" + ns.shortPrefix();
+    final var request = AIRegistryAssetTestFactory.createRequest(type, name, ns);
+    request.put("domains", List.of(domain));
+    if (applicationType != null) {
+      request.put("applicationType", applicationType);
+    }
+    final var client = SdkClients.adminClient();
+    final String path = "/v1/" + collection;
+    final JsonNode created =
+        client.getHttpClient().execute(HttpMethod.POST, path, request, JsonNode.class);
+    final UUID id = UUID.fromString(created.path("id").asText());
+    ns.trackRoot(type, id);
+    final var asset = new EntityReference().withType(type).withId(id);
+    final BulkAssets selection = new BulkAssets().withAssets(List.of(asset));
+    for (String index : List.of("all", "dataAsset")) {
+      Awaitility.await("registry asset in " + index)
+          .atMost(Duration.ofSeconds(45))
+          .untilAsserted(
+              () -> {
+                String response = client.search().query(name).index(index).execute();
+                JsonNode hits = JsonUtils.readTree(response).path("hits").path("hits");
+                assertTrue(
+                    hits.valueStream()
+                        .anyMatch(
+                            hit -> id.toString().equals(hit.path("_source").path("id").asText())));
+              });
+    }
+
+    final String membershipPath = path + "/" + id + "?fields=dataProducts";
+    bulkAddAssets(product.getFullyQualifiedName(), selection);
+    awaitOnlyAsset(product.getId(), id);
+    JsonNode added =
+        client.getHttpClient().execute(HttpMethod.GET, membershipPath, null, JsonNode.class);
+    assertEquals(
+        List.of(product.getId().toString()), added.path("dataProducts").findValuesAsText("id"));
+
+    bulkRemoveAssets(product.getFullyQualifiedName(), selection);
+    Awaitility.await("registry asset removed from data product")
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(
+            () -> assertEquals(0, getAssets(product.getId(), 10, 0).getPaging().getTotal()));
+    JsonNode removed =
+        client.getHttpClient().execute(HttpMethod.GET, membershipPath, null, JsonNode.class);
+    assertTrue(removed.path("dataProducts").findValuesAsText("id").isEmpty());
   }
 
   @Test

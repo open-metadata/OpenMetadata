@@ -20,7 +20,12 @@ import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
 import { emitIntent } from '../useIntent';
-import { resolveActiveSubNavKey, SubNavConfig, SubNavItem } from './navConfig';
+import {
+  resolveActiveSubNavKey,
+  resolveSubNavHref,
+  SubNavConfig,
+  SubNavItem,
+} from './navConfig';
 
 export interface SubPanelProps {
   config: SubNavConfig;
@@ -42,13 +47,13 @@ const SubPanel: React.FC<SubPanelProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { pathname, state } = useLocation();
+  const { pathname, search, state } = useLocation();
 
   const { permissions } = usePermissionProvider();
 
   const activeKey = useMemo(
-    () => resolveActiveSubNavKey(config.sections, pathname, state),
-    [config, pathname, state]
+    () => resolveActiveSubNavKey(config.sections, pathname, state, search),
+    [config, pathname, search, state]
   );
 
   // Drop items the user isn't allowed to act on, and any section left without
@@ -169,7 +174,12 @@ const SubPanel: React.FC<SubPanelProps> = ({
                       aria-label={label}
                       className={itemClassName}
                       data-testid={`ask-sub-panel-item-${item.key}`}
-                      to={item.path}>
+                      to={resolveSubNavHref(
+                        config,
+                        item.path,
+                        pathname,
+                        search
+                      )}>
                       {inner}
                     </Link>
                   ) : (

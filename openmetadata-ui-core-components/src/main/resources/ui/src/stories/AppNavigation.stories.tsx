@@ -27,6 +27,7 @@ import {
 } from '../icons';
 import { ButtonUtility } from '../components/base/buttons/button-utility';
 import { NavAccountCard } from '../components/application/app-navigation/base-components/nav-account-card';
+import { NavItemBase } from '../components/application/app-navigation/base-components/nav-item';
 import { NavItemButton } from '../components/application/app-navigation/base-components/nav-item-button';
 import { NavList } from '../components/application/app-navigation/base-components/nav-list';
 
@@ -327,5 +328,30 @@ export const NavItemButtonSizes: Story = {
         </div>
       ))}
     </div>
+  ),
+};
+
+export const CompactSidebar: Story = {
+  parameters: { theme: 'both' },
+  render: () => (
+    <nav className="tw:flex tw:w-58 tw:flex-col tw:gap-0.5 tw:bg-canvas tw:p-2.5">
+      <NavItemBase
+        href="/home"
+        icon={Home01}
+        size="compact"
+        type="link"
+        variant="subtle">
+        Home
+      </NavItemBase>
+      <NavItemBase
+        current
+        href="/explore"
+        icon={Grid01}
+        size="compact"
+        type="link"
+        variant="subtle">
+        Explore
+      </NavItemBase>
+    </nav>
   ),
 };

@@ -49,6 +49,24 @@ public class AIApplicationResourceIT {
   }
 
   @Test
+  void registryDraftIsPersisted(TestNamespace ns) {
+    final var http = SdkClients.adminClient().getHttpClient();
+    final AIApplication created =
+        http.execute(
+            HttpMethod.POST,
+            "/v1/aiApplications?asDraft=true",
+            new CreateAIApplication()
+                .withName(ns.prefix("registryDraft"))
+                .withApplicationType(ApplicationType.Agent),
+            AIApplication.class);
+    assertEquals(EntityStatus.DRAFT, created.getEntityStatus());
+    final AIApplication stored =
+        http.execute(
+            HttpMethod.GET, "/v1/aiApplications/" + created.getId(), null, AIApplication.class);
+    assertEquals(EntityStatus.DRAFT, stored.getEntityStatus());
+  }
+
+  @Test
   void test_newAIApplicationStartsUnprocessed(TestNamespace ns) {
     AIApplication app =
         AIApplications.create()

@@ -244,7 +244,7 @@ class McpServerResourceTest {
           .create(any(UriInfo.class), any(SecurityContext.class), any(McpServer.class));
 
       CreateMcpServer createRequest = new CreateMcpServer().withName("srv");
-      Response result = resource.create(uriInfo, securityContext, createRequest);
+      Response result = resource.create(uriInfo, securityContext, false, createRequest);
 
       assertNotNull(result);
     }

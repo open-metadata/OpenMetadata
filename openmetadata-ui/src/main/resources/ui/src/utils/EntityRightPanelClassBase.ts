@@ -13,7 +13,8 @@
 import { lazy, type FC } from 'react';
 import withSuspenseFallback from '../components/AppRouter/withSuspenseFallback';
 
-interface KnowledgeArticlesProps {
+import type { KnowledgePagesProps } from '../components/KnowledgeCenter/KnowledgePages/KnowledgePages';
+interface KnowledgeArticlesProps extends KnowledgePagesProps {
   entityId: string;
   entityType: string;
 }

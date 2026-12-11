@@ -331,7 +331,7 @@ class SearchMetadataToolTest {
       assertEquals("Tier.Tier1", filters.get(0).at("/term/tier.tagFQN").asText());
       assertEquals(
           JsonUtils.valueToTree(
-              List.of("dashboard", "table", "llmModel", "mcpServer", "aiApplication")),
+              List.of("dashboard", "table", "llmModel", "mcpServer", "aiApplication", "aiSkill")),
           filters.get(1).at("/terms/entityType"));
     }
   }

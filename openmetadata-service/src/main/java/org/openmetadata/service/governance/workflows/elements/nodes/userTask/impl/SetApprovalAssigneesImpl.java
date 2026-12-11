@@ -38,6 +38,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -245,7 +246,10 @@ public class SetApprovalAssigneesImpl implements JavaDelegate {
       // An explicit admin fallback must never turn into implicit approval when no eligible
       // admin remains (for example, the requester is the sole admin). Keep an open task.
       boolean hasAssignees =
-          workflowManagedTask || emptyAssigneeStrategy != NONE || !assigneeList.isEmpty();
+          workflowManagedTask
+              || emptyAssigneeStrategy != NONE
+              || !assigneeList.isEmpty()
+              || AIAssetApprovalWorkflow.requiresSkillReview(execution, entityLink.getEntityType());
       execution.setVariable("hasAssignees", hasAssignees);
 
       LOG.debug(

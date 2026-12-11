@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.ai.PromptTemplate;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.ai.PromptTemplateResource;
@@ -38,6 +39,7 @@ public class PromptTemplateRepository extends EntityRepository<PromptTemplate> {
         TEMPLATE_PATCH_FIELDS,
         TEMPLATE_UPDATE_FIELDS);
     supportsSearch = true;
+    defaultEntityStatus = EntityStatus.DRAFT;
   }
 
   @Override

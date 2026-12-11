@@ -71,6 +71,8 @@ public final class NamespaceCleanup {
           Map.entry(Entity.WORKFLOW_DEFINITION, "governance/workflowDefinitions"),
           Map.entry(Entity.CLASSIFICATION, "classifications"),
           Map.entry(Entity.DOMAIN, "domains"),
+          Map.entry(Entity.AI_SKILL, "aiSkills"),
+          Map.entry(Entity.AI_APPLICATION, "aiApplications"),
           Map.entry(Entity.DATA_PRODUCT, "dataProducts"),
           Map.entry(Entity.TEAM, "teams"),
           Map.entry(Entity.USER, "users"),
@@ -90,6 +92,7 @@ public final class NamespaceCleanup {
   private static final Set<String> DIRECT_DELETE_TYPES =
       Set.of(
           Entity.CONTEXT_MEMORY,
+          Entity.AI_SKILL,
           Entity.CONTEXT_FILE,
           Entity.ONTOLOGY_CHANGE_SET,
           Entity.METRIC_GROUP);

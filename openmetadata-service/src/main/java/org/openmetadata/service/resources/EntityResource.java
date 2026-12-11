@@ -414,7 +414,15 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   public record ReferenceListField<E>(
       String name,
       Function<E, List<EntityReference>> getter,
-      BiConsumer<E, List<EntityReference>> setter) {}
+      BiConsumer<E, List<EntityReference>> setter,
+      boolean keepsStoredValueWhenOmitted) {
+    public ReferenceListField(
+        String name,
+        Function<E, List<EntityReference>> getter,
+        BiConsumer<E, List<EntityReference>> setter) {
+      this(name, getter, setter, false);
+    }
+  }
 
   /**
    * Reference-list fields whose targets the caller may not be allowed to view, such as the assets a
@@ -563,7 +571,12 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view).
    */
   private void keepHiddenReferences(SecurityContext securityContext, T entity, T stored) {
-    List<ReferenceListField<T>> lists = writtenReferenceLists(repository.getPutFields());
+    List<ReferenceListField<T>> lists =
+        writtenReferenceLists(repository.getPutFields()).stream()
+            .filter(
+                field ->
+                    !field.keepsStoredValueWhenOmitted() || field.getter().apply(entity) != null)
+            .toList();
     if (lists.isEmpty() || getSubjectContext(securityContext).isAdmin()) {
       return;
     }
