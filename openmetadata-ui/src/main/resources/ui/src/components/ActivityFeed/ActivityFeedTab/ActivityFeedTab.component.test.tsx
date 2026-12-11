@@ -18,11 +18,19 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { Settings } from 'luxon';
 import { MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../enums/entity.enum';
 import { ConversationFilterType } from '../../../generated/type/conversationFilterType';
 import { getEntityActivityByFqn } from '../../../rest/activityAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
+import {
+  getInboxDateRange,
+  INBOX_DATE_RANGE_OPTIONS,
+} from '../../discovery/personal-space/InboxPage/inbox.utils';
+import ActivityFeedListV1New from '../ActivityFeedList/ActivityFeedListV1New.component';
+import TaskListV1 from '../ActivityFeedList/TaskListV1.component';
+import { ACTIVITY_PAGE_SIZE } from '../ActivityFeedProvider/useFeedLists';
 import { ActivityFeedTab } from './ActivityFeedTab.component';
 import {
   ActivityFeedLayoutType,
@@ -36,8 +44,9 @@ const mockTaskRefetch = jest.fn();
 const mockGetTaskCounts = jest.fn();
 const mockListConversations = jest.fn();
 const mockUseRequiredParams = jest.fn();
-const mockFetchEntityActivity = jest.fn();
-const mockFetchUserActivity = jest.fn();
+const mockUseFeedActivity = jest.fn();
+const mockActivityLoadMore = jest.fn();
+const mockConversationLoadMore = jest.fn();
 const mockSetActiveThread = jest.fn();
 const mockSetActiveTask = jest.fn();
 const mockSetActiveActivity = jest.fn();
@@ -52,7 +61,9 @@ let mockTaskListState: {
 } = {};
 let mockConversationsLoading = false;
 let mockTasks: { id: string }[] = [];
-let mockIsInView = false;
+let mockActivityHasMore = false;
+let mockConversations: { id: string; updatedAt: number }[] = [];
+let mockConversationsHasMore = false;
 let mockIsAiMode = false;
 let mockLocation: { pathname: string; key: string; state: unknown } = {
   pathname: '/',
@@ -101,22 +112,18 @@ jest.mock('../../../utils/useRequiredParams', () => ({
   useRequiredParams: () => mockUseRequiredParams(),
 }));
 
-jest.mock('../../../hooks/useElementInView', () => ({
-  useElementInView: () => [{ current: null }, mockIsInView],
-}));
+const mockSelection: Record<string, { id: string } | null> = {
+  selectedThread: null,
+  selectedTask: null,
+  selectedActivity: null,
+};
 
 jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
   useActivityFeedProvider: () => ({
-    selectedThread: null,
+    ...mockSelection,
     setActiveThread: mockSetActiveThread,
-    selectedTask: null,
     setActiveTask: mockSetActiveTask,
-    activityEvents: mockActivityEvents,
-    isActivityLoading: false,
-    fetchEntityActivity: mockFetchEntityActivity,
-    fetchUserActivity: mockFetchUserActivity,
     userId: '',
-    selectedActivity: null,
     setActiveActivity: mockSetActiveActivity,
   }),
 }));
@@ -157,12 +164,28 @@ jest.mock('../ActivityFeedProvider/useFeedLists', () => ({
         )
       : buildFeedList([], {});
   },
+  useFeedActivity: (scope: { enabled?: boolean }) => {
+    mockUseFeedActivity(scope);
+
+    return scope.enabled
+      ? buildFeedList(
+          mockActivityEvents,
+          { hasMore: mockActivityHasMore },
+          mockActivityLoadMore
+        )
+      : buildFeedList([], {});
+  },
   useFeedConversations: (params: unknown, options: { enabled?: boolean }) => {
     mockUseFeedConversations(params, options);
 
-    return buildFeedList([], {
-      isLoading: Boolean(options.enabled) && mockConversationsLoading,
-    });
+    return buildFeedList(
+      options.enabled ? mockConversations : [],
+      {
+        isLoading: Boolean(options.enabled) && mockConversationsLoading,
+        hasMore: Boolean(options.enabled) && mockConversationsHasMore,
+      },
+      mockConversationLoadMore
+    );
   },
 }));
 
@@ -205,8 +228,12 @@ jest.mock('../../../utils/EntityUtilClassBase', () => ({
 jest.mock('../ActivityFeedList/ActivityFeedListV1New.component', () =>
   jest
     .fn()
-    .mockImplementation(({ isLoading }) => (
-      <div data-loading={String(isLoading)} data-testid="feed-list" />
+    .mockImplementation(({ isLoading, activityList }) => (
+      <div
+        data-activity-count={activityList?.length ?? 0}
+        data-loading={String(isLoading)}
+        data-testid="feed-list"
+      />
     ))
 );
 
@@ -270,15 +297,27 @@ const renderUserComponent = (subTab = ActivityFeedTabs.TASKS) => {
 };
 
 describe('ActivityFeedTab', () => {
+  const realNow = Settings.now;
+
+  beforeAll(() => {
+    Settings.now = () => new Date(2026, 5, 15, 12).getTime();
+  });
+
+  afterAll(() => {
+    Settings.now = realNow;
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
     mockActivityEvents = [];
+    mockConversations = [];
+    mockConversationsHasMore = false;
     mockConversationCount = 0;
     mockActivityCount = 0;
     mockTaskListState = {};
     mockConversationsLoading = false;
     mockTasks = [];
-    mockIsInView = false;
+    mockActivityHasMore = false;
     mockIsAiMode = false;
     mockLocation = { pathname: '/', key: 'initial', state: null };
     mockGetTaskCounts.mockResolvedValue({
@@ -381,7 +420,7 @@ describe('ActivityFeedTab', () => {
   });
 
   describe('Activity fetch is gated by tab', () => {
-    it('does NOT fetch entity activity on the Tasks tab', async () => {
+    it('does NOT read entity activity on the Tasks tab', async () => {
       renderComponent(ActivityFeedTabs.TASKS);
 
       await waitFor(() =>
@@ -390,15 +429,24 @@ describe('ActivityFeedTab', () => {
         )
       );
 
-      expect(mockFetchEntityActivity).not.toHaveBeenCalled();
+      expect(mockUseFeedActivity).not.toHaveBeenCalledWith(
+        expect.objectContaining({ enabled: true })
+      );
     });
 
-    it('fetches entity activity on the All tab', async () => {
+    it('reads the entity activity in the default 30-day window on the All tab', async () => {
       renderComponent(ActivityFeedTabs.ALL);
 
-      await waitFor(() => {
-        expect(mockFetchEntityActivity).toHaveBeenCalled();
-      });
+      await waitFor(() =>
+        expect(mockUseFeedActivity).toHaveBeenCalledWith(
+          expect.objectContaining({
+            enabled: true,
+            entityType: EntityType.TABLE,
+            startTs: getInboxDateRange(INBOX_DATE_RANGE_OPTIONS.last30days.days)
+              .startTs,
+          })
+        )
+      );
     });
   });
 
@@ -461,6 +509,8 @@ describe('ActivityFeedTab', () => {
             includeFields: true,
             filterType: undefined,
             userId: undefined,
+            startTs: expect.any(Number),
+            limit: ACTIVITY_PAGE_SIZE,
           },
           expect.objectContaining({ enabled: true })
         )
@@ -516,24 +566,32 @@ describe('ActivityFeedTab', () => {
       );
     });
 
-    it('keeps the rows and loads the next page once the list end is in view', async () => {
+    it('keeps the rows and loads the next page from Load more', async () => {
       mockTasks = [{ id: 'loaded-task' }];
       mockTaskListState = { hasMore: true };
-      mockIsInView = true;
       renderComponent(ActivityFeedTabs.TASKS);
 
-      await waitFor(() => expect(mockTaskLoadMore).toHaveBeenCalledTimes(1));
+      fireEvent.click(await screen.findByTestId('load-more'));
 
+      expect(mockTaskLoadMore).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('task-list')).toHaveAttribute(
         'data-loading',
         'false'
       );
     });
 
+    it('offers no Load more once the list is whole', async () => {
+      mockTasks = [{ id: 'loaded-task' }];
+      renderComponent(ActivityFeedTabs.TASKS);
+
+      await screen.findByTestId('task-list');
+
+      expect(screen.queryByTestId('load-more')).not.toBeInTheDocument();
+    });
+
     it('shows the loader below the rows, not in the list, while the next page loads', async () => {
       mockTasks = [{ id: 'loaded-task' }];
       mockTaskListState = { isFetchingMore: true, hasMore: true };
-      mockIsInView = true;
       renderComponent(ActivityFeedTabs.TASKS);
 
       expect(await screen.findByTestId('task-list')).toHaveAttribute(
@@ -541,8 +599,17 @@ describe('ActivityFeedTab', () => {
         'false'
       );
       expect(screen.getAllByTestId('loader').length).toBeGreaterThan(0);
-      expect(screen.queryByTestId('observer-element')).not.toBeInTheDocument();
-      expect(mockTaskLoadMore).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('load-more')).not.toBeInTheDocument();
+    });
+
+    it('loads in the list while a next page is read with no rows shown yet', async () => {
+      mockTaskListState = { isFetchingMore: true, hasMore: true };
+      renderComponent(ActivityFeedTabs.TASKS);
+
+      expect(await screen.findByTestId('task-list')).toHaveAttribute(
+        'data-loading',
+        'true'
+      );
     });
 
     it('rereads the tasks when a task closes', async () => {
@@ -600,6 +667,24 @@ describe('ActivityFeedTab', () => {
   });
 
   // A failed list fetch leaves the list empty; it must not read as "no tasks".
+  it('offers Load more with no rows once the list stops reading on by itself', async () => {
+    mockActivityHasMore = true;
+    renderComponent(ActivityFeedTabs.ALL);
+
+    fireEvent.click(await screen.findByTestId('load-more'));
+
+    expect(mockActivityLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no Load more under a failed list with no rows', async () => {
+    mockTaskListState = { error: { response: { status: 500 } }, hasMore: true };
+    renderComponent(ActivityFeedTabs.TASKS);
+
+    await screen.findByText('message.something-went-wrong');
+
+    expect(screen.queryByTestId('load-more')).not.toBeInTheDocument();
+  });
+
   describe('a failed list fetch is not an empty list', () => {
     it('shows an error with a retry instead of the no-open-tasks message', async () => {
       mockTaskListState = { error: { response: { status: 500 } } };
@@ -773,4 +858,114 @@ describe('ActivityFeedTab', () => {
       ).not.toBeInTheDocument();
     });
   });
+
+  describe('Date window and Load more', () => {
+    const renderAt = (url: string, subTab: ActivityFeedTabs) => {
+      mockUseRequiredParams.mockReturnValue({ tab: 'activity_feed', subTab });
+
+      return render(
+        <MemoryRouter initialEntries={[url]}>
+          <ActivityFeedTab {...defaultProps} />
+        </MemoryRouter>
+      );
+    };
+
+    it('offers the date window on All and Mentions, not on Tasks', async () => {
+      const { unmount } = renderAt('/', ActivityFeedTabs.ALL);
+
+      expect(
+        await screen.findByTestId('activity-date-filter')
+      ).toBeInTheDocument();
+
+      unmount();
+      renderAt('/', ActivityFeedTabs.TASKS);
+      await screen.findByTestId('task-list');
+
+      expect(
+        screen.queryByTestId('activity-date-filter')
+      ).not.toBeInTheDocument();
+    });
+
+    it('reads the activity and conversations in the window the URL names', async () => {
+      const { startTs } = getInboxDateRange(
+        INBOX_DATE_RANGE_OPTIONS.last7days.days
+      );
+      renderAt('/?activityDate=last7days', ActivityFeedTabs.ALL);
+
+      await waitFor(() =>
+        expect(mockUseFeedActivity).toHaveBeenCalledWith(
+          expect.objectContaining({ enabled: true, startTs })
+        )
+      );
+
+      expect(mockUseFeedConversations).toHaveBeenCalledWith(
+        expect.objectContaining({ startTs }),
+        expect.anything()
+      );
+    });
+
+    it('extends the activity list from Load more on All', async () => {
+      mockActivityEvents = [{ id: 'a1', timestamp: 5 }];
+      mockActivityHasMore = true;
+      renderAt('/', ActivityFeedTabs.ALL);
+
+      fireEvent.click(await screen.findByTestId('load-more'));
+
+      expect(mockActivityLoadMore).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('feed-list')).toHaveAttribute(
+        'data-activity-count',
+        '1'
+      );
+    });
+
+    it('reads more of only the list that cuts the merged feed on All', async () => {
+      mockActivityEvents = [{ id: 'a1', timestamp: 5 }];
+      mockActivityHasMore = true;
+      mockConversations = [{ id: 'c1', updatedAt: 50 }];
+      mockConversationsHasMore = true;
+      renderAt('/', ActivityFeedTabs.ALL);
+
+      fireEvent.click(await screen.findByTestId('load-more'));
+
+      expect(mockConversationLoadMore).toHaveBeenCalledTimes(1);
+      expect(mockActivityLoadMore).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('ActivityFeedTab list handlers', () => {
+  afterEach(() => {
+    mockSelection.selectedThread = null;
+    mockSelection.selectedTask = null;
+  });
+
+  it.each([
+    [
+      ActivityFeedTabs.ALL,
+      ActivityFeedListV1New,
+      ['onFeedClick', 'onActivityClick'],
+    ],
+    [ActivityFeedTabs.TASKS, TaskListV1, ['onTaskClick', 'onAfterClose']],
+  ])(
+    'keeps the list click handlers when the selection changes on %s',
+    (subTab, list, handlers) => {
+      const { rerender } = renderComponent(subTab);
+      const before = (list as jest.Mock).mock.lastCall[0];
+
+      mockSelection.selectedThread = { id: 'thread-2' };
+      mockSelection.selectedTask = { id: 'task-2' };
+      rerender(
+        <MemoryRouter>
+          <ActivityFeedTab {...defaultProps} />
+        </MemoryRouter>
+      );
+      const after = (list as jest.Mock).mock.lastCall[0];
+
+      expect(after.activeFeedId).not.toBe(before.activeFeedId);
+
+      handlers.forEach((handler) =>
+        expect(after[handler]).toBe(before[handler])
+      );
+    }
+  );
 });

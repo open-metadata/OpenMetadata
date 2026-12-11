@@ -303,7 +303,8 @@ class SparqlQueryToolAgentProfileTest {
   @Test
   void administratorsKeepConstructGraphAndInferenceOnTheExistingPath() throws IOException {
     final RdfRepository repository = enabledRepository();
-    when(repository.executeAssertedSparqlQuery(anyString(), anyString())).thenReturn("{}");
+    when(repository.executeAssertedSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
+        .thenReturn("{}");
     final Authorizer administrator = grantedAuthorizer();
     RdfToolAuthorization.resolveCallersAs(subjects, true);
 
