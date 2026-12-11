@@ -38,6 +38,12 @@ public final class LineageFilterClassifier {
           "domain.displayName",
           "serviceType",
           "serviceType.keyword",
+          "database",
+          "databaseSchema",
+          "columns",
+          "ownerDisplayName",
+          "dataProducts",
+          "glossaryTags",
           "fullyQualifiedName");
 
   private LineageFilterClassifier() {}

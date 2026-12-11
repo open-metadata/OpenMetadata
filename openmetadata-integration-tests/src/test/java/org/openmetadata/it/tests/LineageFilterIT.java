@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.openmetadata.it.util.UriTestUtils.assertHttpStatusFor;
 import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
@@ -58,8 +59,9 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 
 /**
- * The lineage page filters that are node-level on this branch (Service, Service Type) and the Impact
- * Analysis counts, run against the two endpoints the UI calls.
+ * The lineage page filters (Service, Service Type, Database, Schema, Column, Domains, Owner, Tag,
+ * Tier, Data Product, Glossary Term) and the Impact Analysis counts, run against the two endpoints
+ * the UI calls.
  *
  * <p>The canvas calls {@code /getLineage}, which keeps the root and every node on the path to a
  * match (preserve_paths defaults to true). Impact Analysis calls {@code getLineageByEntityCount},
@@ -399,6 +401,44 @@ public class LineageFilterIT {
   }
 
   @Test
+  void getLineage_hierarchyFilters_matchIntermediateNode() {
+    Set<String> expected = fqns(root, mid);
+    assertEquals(
+        expected,
+        canvasNodes(termFilter("database.displayName.keyword", mid.getDatabase().getName())),
+        "Database filter");
+    assertEquals(
+        expected,
+        canvasNodes(
+            termFilter("databaseSchema.displayName.keyword", mid.getDatabaseSchema().getName())),
+        "Schema filter");
+    assertEquals(
+        expected,
+        canvasNodes(termFilter("columns.name.keyword", MID_ONLY_COLUMN)),
+        "Column filter");
+  }
+
+  @Test
+  void getLineage_leafOnlyFilters_keepPathToLeafBehindNonMatchingMid() {
+    Set<String> expected = fqns(root, mid, snowLeaf);
+    assertAll(
+        leafOnlyFilters().entrySet().stream()
+            .map(f -> () -> assertEquals(expected, canvasNodes(f.getValue()), f.getKey())));
+  }
+
+  @Test
+  void impactAnalysis_leafOnlyFilters_returnLeafBehindNonMatchingMid() {
+    Set<String> expected = fqns(snowLeaf);
+    assertAll(
+        leafOnlyFilters().entrySet().stream()
+            .map(
+                f ->
+                    () ->
+                        assertEquals(
+                            expected, impactAnalysisNodes(root, f.getValue()), f.getKey())));
+  }
+
+  @Test
   void impactAnalysis_serviceFilter_returnsOnlyMatches() {
     String filter = termFilter("service.displayName.keyword", snowLeaf.getService().getName());
     assertEquals(fqns(snowLeaf), impactAnalysisNodes(root, filter));
@@ -419,14 +459,60 @@ public class LineageFilterIT {
     assertEquals(Map.of(), depthCounts(topicLeaf, DOWNSTREAM));
   }
 
+  @Test
+  void getLineage_metadataFilters_keepsPathToMatch() {
+    Set<String> expected = fqns(root, mid, snowLeaf);
+    assertAll(
+        metadataFilters().entrySet().stream()
+            .map(f -> () -> assertEquals(expected, canvasNodes(f.getValue()), f.getKey())));
+  }
+
+  @Test
+  void impactAnalysis_metadataFilters_returnOnlyMatches() {
+    Set<String> expected = fqns(snowLeaf);
+    assertAll(
+        metadataFilters().entrySet().stream()
+            .map(
+                f ->
+                    () ->
+                        assertEquals(
+                            expected, impactAnalysisNodes(root, f.getValue()), f.getKey())));
+  }
+
   /**
    * The lineage page's Domains, Owners, Tag and Tier filters (the "Verify metadata filters" group),
    * each matching snowLeaf and nothing on the path to it, keyed by the UI's filter label.
    */
+  private Map<String, String> metadataFilters() {
+    return Map.of(
+        "Domains filter",
+        termFilter("domains.displayName.keyword", snowDomain.getDisplayName()),
+        "Owners filter",
+        termFilter("ownerDisplayName", displayNameOrName(snowOwner)),
+        "Tag filter",
+        termFilter("tags.tagFQN", SNOW_TAG),
+        "Tier filter",
+        termFilter("tier.tagFQN", SNOW_TIER));
+  }
+
   /**
    * The lineage page's Database, Schema, Column, Data Product and Glossary Term filters,
    * each matching snowLeaf and nothing on the path to it, keyed by the UI's filter label.
    */
+  private Map<String, String> leafOnlyFilters() {
+    return Map.of(
+        "Database filter",
+        termFilter("database.displayName.keyword", snowLeaf.getDatabase().getName()),
+        "Schema filter",
+        termFilter("databaseSchema.displayName.keyword", snowLeaf.getDatabaseSchema().getName()),
+        "Column filter",
+        termFilter("columns.name.keyword", SNOW_ONLY_COLUMN),
+        "Data Product filter",
+        termFilter("dataProducts.displayName.keyword", snowProduct.getDisplayName()),
+        "Glossary Term filter",
+        termFilter("glossaryTags", snowTerm.getFullyQualifiedName()));
+  }
+
   private Domain createDomain(TestNamespace ns) {
     return client
         .domains()
@@ -450,6 +536,11 @@ public class LineageFilterIT {
   }
 
   /** The index falls back to the owner's name when it has no display name. */
+  private static String displayNameOrName(User user) {
+    String displayName = user.getDisplayName();
+    return displayName == null || displayName.isBlank() ? user.getName() : displayName;
+  }
+
   private static TagLabel glossaryLabel(GlossaryTerm term) {
     return new TagLabel()
         .withTagFQN(term.getFullyQualifiedName())
