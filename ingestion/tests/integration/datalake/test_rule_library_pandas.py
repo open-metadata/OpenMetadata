@@ -168,7 +168,6 @@ class TestRuleLibraryPandas:
                 "name": "rule_library_age_greater_than_100",
                 "testDefinitionName": "columnRuleLibrarySqlExpressionValidator",
                 "columnName": "age",
-                "computePassedFailedRowCount": True,
                 "parameterValues": [{"name": "minValue", "value": "100"}],
             },
         ]
@@ -179,12 +178,12 @@ class TestRuleLibraryPandas:
         ingestion_workflow.stop()
 
     @pytest.mark.parametrize(
-        "test_case_name,expected_status,expected_sample_rows",
+        "test_case_name,expected_status",
         [
-            # age > 35 matches 2 rows (40, 39) -> Failed (rows found), and they are the sample
-            ("rule_library_age_greater_than_35", TestCaseStatus.Failed, 2),
+            # age > 35 matches 2 rows (40, 39) -> Failed (rows found)
+            ("rule_library_age_greater_than_35", TestCaseStatus.Failed),
             # age > 100 matches 0 rows -> Success (no violations)
-            ("rule_library_age_greater_than_100", TestCaseStatus.Success, None),
+            ("rule_library_age_greater_than_100", TestCaseStatus.Success),
         ],
     )
     def test_rule_library_pandas_expression(
@@ -194,7 +193,6 @@ class TestRuleLibraryPandas:
         datalake_service_name,
         test_case_name,
         expected_status,
-        expected_sample_rows,
     ):
         """Test the Rule Library Pandas Expression validator.
 
@@ -215,14 +213,19 @@ class TestRuleLibraryPandas:
         assert test_case.testCaseResult.testCaseStatus == expected_status, (
             f"Expected {expected_status}, got {test_case.testCaseResult.testCaseStatus}"
         )
-        # A pandas expression is not SQL, so there is no inspection query to show
-        assert test_case.inspectionQuery is None
+
+    def test_failing_rule_stores_failed_rows_sample(self, run_rule_library_test_suite, metadata, datalake_service_name):
+        table_fqn = f'{datalake_service_name}.default.{BUCKET_NAME}."users/users.csv"'
+        test_case: TestCase = metadata.get_by_name(
+            TestCase,
+            f"{table_fqn}.age.rule_library_age_greater_than_35",
+            fields=["*"],
+            nullable=False,
+        )
 
         failed_rows_sample = metadata.get_failed_rows_sample(test_case)
-        if expected_sample_rows is None:
-            assert failed_rows_sample is None
-            return
+
         assert failed_rows_sample is not None
-        assert len(failed_rows_sample.rows) == expected_sample_rows
         age = [column.root for column in failed_rows_sample.columns].index("age")
+        # Only the two rows the expression matched (40, 39), not the rest of the file
         assert sorted(row[age] for row in failed_rows_sample.rows) == [39, 40]

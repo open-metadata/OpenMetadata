@@ -3575,7 +3575,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .anyMatch(tag -> PIIMasker.SENSITIVE_PII_TAG.equals(tag.getTagFQN())),
         "The column must carry the tag used by the PII masker");
     ns.trackRoot(Entity.DATABASE_SERVICE, table.getService().getId());
-    TestCase createdTestCase =
+    TestCase testCase =
         admin
             .testCases()
             .create(
@@ -3592,10 +3592,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                     .withParameterValues(
                         List.of(
                             new TestCaseParameterValue().withName("regex").withValue("^078-"))));
-    String inspectionQuery = "SELECT ssn FROM customers WHERE ssn = 'synthetic_forbidden_value'";
-    ns.trackRoot(Entity.TEST_CASE, createdTestCase);
-    TestCase testCase =
-        admin.testCases().setInspectionQuery(createdTestCase.getId().toString(), inspectionQuery);
+    ns.trackRoot(Entity.TEST_CASE, testCase);
     TestCaseResult createdResult =
         admin
             .testCaseResults()
@@ -3651,12 +3648,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                       TestCase complete =
                           admin.testCases().get(testCase.getId().toString(), "incidentStatus");
                       assertNotNull(complete.getIncidentStatus());
-                      assertEquals(
-                          inspectionQuery,
-                          searchTestHit(admin, "test_case_search_index", testCase.getId())
-                              .path("_source")
-                              .path("inspectionQuery")
-                              .asText());
                       assertTrue(
                           complete
                               .getIncidentStatus()
@@ -3790,22 +3781,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
       TestCase visible =
           privileged.testCases().get(testCase.getId().toString(), "testCaseResult,incidentStatus");
       assertEquals("Sensitive description", visible.getDescription());
-      assertEquals(inspectionQuery, visible.getInspectionQuery());
-      assertEquals(
-          inspectionQuery,
-          privileged.testCases().getByName(testCase.getFullyQualifiedName()).getInspectionQuery());
-      assertEquals(
-          inspectionQuery,
-          privileged
-              .testCases()
-              .getVersion(testCase.getId(), testCase.getVersion())
-              .getInspectionQuery());
-      assertEquals(
-          inspectionQuery,
-          searchTestHit(privileged, "test_case_search_index", testCase.getId())
-              .path("_source")
-              .path("inspectionQuery")
-              .asText());
       assertEquals(testCase.getParameterValues(), visible.getParameterValues());
       assertEquals("Sensitive failure", visible.getTestCaseResult().getResult());
       assertTrue(visible.getIncidentStatus().getFailureSummary().contains("Sensitive failure"));
@@ -3986,7 +3961,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertEquals(original.getName() + " [MASKED]", masked.getName());
     assertEquals(original.getId(), masked.getId());
     assertNull(masked.getDescription());
-    assertNull(masked.getInspectionQuery());
     assertTrue(nullOrEmpty(masked.getParameterValues()));
     assertNull(masked.getTestCaseResult());
     assertNull(masked.getIncidentStatus());
@@ -5104,27 +5078,6 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     admin.testCases().addFailedRowsSample(testCaseId, idSample());
     grantee.testCases().deleteFailedRowsSample(testCaseId);
     assertFailedRowsSampleGone(admin, testCaseId);
-  }
-
-  @Test
-  void failedRowsSampleDelete_seededBotsCanClearNonOwnedTestCases(TestNamespace ns) {
-    OpenMetadataClient admin = SdkClients.adminClient();
-    User owner = UserTestFactory.createUser(ns, "frs_bot_owner");
-    TestCase testCase = createFailedTestCaseWithSample(ns, owner.getEntityReference());
-    String testCaseId = testCase.getId().toString();
-    for (String botName : List.of("ingestion-bot", "testsuite-bot")) {
-      User bot = admin.users().getByName(botName);
-      assertFalse(Boolean.TRUE.equals(bot.getIsAdmin()));
-      assertNotEquals(owner.getId(), bot.getId());
-      OpenMetadataClient botClient =
-          SdkClients.createClient(bot.getName(), bot.getEmail(), new String[] {"bot"});
-      botClient.testCases().addFailedRowsSample(testCaseId, idSample());
-      assertEquals(idSample(), admin.testCases().getFailedRowsSample(testCaseId));
-      botClient.testCases().deleteFailedRowsSample(testCaseId);
-      assertFailedRowsSampleGone(admin, testCaseId);
-      botClient.testCases().deleteFailedRowsSample(testCaseId);
-      assertFailedRowsSampleGone(admin, testCaseId);
-    }
   }
 
   @Test

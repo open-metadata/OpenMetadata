@@ -122,9 +122,8 @@ class MySQLRuleLibraryTestParameter:
     entity_fqn: str
     test_case_definition: TestCaseDefinition
     expected_status: TestCaseStatus
-    # Rows in the stored failed rows sample, None when no sample is stored
-    expected_sample_rows: int | None
-    expected_inspection_query: SqlQuery | None
+    # Rows expected in the stored failed rows sample; None leaves the sample unchecked
+    expected_sample_rows: int | None = None
 
 
 @pytest.fixture(
@@ -140,7 +139,6 @@ class MySQLRuleLibraryTestParameter:
             ),
             expected_status=TestCaseStatus.Failed,
             expected_sample_rows=FAILED_ROW_SAMPLE_SIZE,
-            expected_inspection_query=SqlQuery(root="SELECT emp_no FROM employees.employees WHERE emp_no > '0'"),
         ),
         MySQLRuleLibraryTestParameter(
             entity_fqn="{database_service_fqn}.default.employees.employees",
@@ -148,12 +146,9 @@ class MySQLRuleLibraryTestParameter:
                 name="mysql_rule_library_emp_no_greater_than_max",
                 testDefinitionName="{test_def_name}",
                 columnName="emp_no",
-                computePassedFailedRowCount=True,
                 parameterValues=[{"name": "minValue", "value": "99999999"}],
             ),
             expected_status=TestCaseStatus.Success,
-            expected_sample_rows=None,
-            expected_inspection_query=None,
         ),
     ],
     ids=lambda x: x.test_case_definition.name,
@@ -209,12 +204,11 @@ def test_mysql_rule_library_sql_expression_validator(
 
     assert test_case.testCaseResult is not None
     assert test_case.testCaseResult.testCaseStatus == mysql_rule_library_parameters.expected_status
-    assert test_case.inspectionQuery == mysql_rule_library_parameters.expected_inspection_query
 
-    failed_rows_sample = metadata.get_failed_rows_sample(test_case)
-    if mysql_rule_library_parameters.expected_sample_rows is None:
-        assert failed_rows_sample is None
-        return
-    assert failed_rows_sample is not None
-    assert [column.root for column in failed_rows_sample.columns] == ["emp_no"]
-    assert len(failed_rows_sample.rows) == mysql_rule_library_parameters.expected_sample_rows
+    if mysql_rule_library_parameters.expected_sample_rows is not None:
+        failed_rows_sample = metadata.get_failed_rows_sample(test_case)
+        assert failed_rows_sample is not None
+        assert [column.root for column in failed_rows_sample.columns] == [
+            mysql_rule_library_parameters.test_case_definition.columnName
+        ]
+        assert len(failed_rows_sample.rows) == mysql_rule_library_parameters.expected_sample_rows

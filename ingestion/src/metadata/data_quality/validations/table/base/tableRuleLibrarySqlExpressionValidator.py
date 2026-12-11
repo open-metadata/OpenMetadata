@@ -13,12 +13,8 @@
 Validator for table rule library SQL expression
 """
 
-from collections.abc import Sequence
 from typing import Any
 
-from metadata.data_quality.validations.mixins.failed_sample_validator_mixin import (
-    FailedSampleValidatorMixin,
-)
 from metadata.data_quality.validations.mixins.rule_library_threshold_mixin import (
     RuleLibraryThresholdMixin,
 )
@@ -32,7 +28,6 @@ from metadata.data_quality.validations.utils import (
     get_test_definition_param_types,
     render_sql_expression,
 )
-from metadata.generated.schema.entity.data.table import ColumnName, TableData
 from metadata.generated.schema.entity.services.databaseService import (
     DatabaseServiceType,
 )
@@ -54,17 +49,13 @@ DATABASES_WITHOUT_DATABASE_CONCEPT = {
 }
 
 
-class TableRuleLibrarySqlExpressionValidator(FailedSampleValidatorMixin, RuleLibraryThresholdMixin):
+class TableRuleLibrarySqlExpressionValidator(RuleLibraryThresholdMixin):
     """Validator for table-level SQL Expression based rules in the Rule Library."""
 
     # The rule's SQL is executed as written, so the sampler never sees it.
     BYPASSES_SAMPLER = True
 
     runtime_params: RuleLibrarySqlExpressionRuntimeParameters
-
-    # Columns and first rows of what the rule returned, kept by `_run_results` so the failed rows
-    # sample costs no second query. None when the rule returned nothing that can be stored.
-    _failed_rows: tuple[list[str], Sequence[Any]] | None = None
 
     def _get_parameter_types(self) -> dict[str, TestDataType]:
         """Map declared parameter names to their TestDataType from the test definition."""
@@ -113,12 +104,6 @@ class TableRuleLibrarySqlExpressionValidator(FailedSampleValidatorMixin, RuleLib
 
     def _run_results(self, sql_expression) -> int:
         raise NotImplementedError
-
-    def fetch_failed_rows_sample(self) -> TableData | None:
-        if self._failed_rows is None:
-            return None
-        columns, rows = self._failed_rows
-        return TableData.model_validate({"columns": [ColumnName(column) for column in columns], "rows": rows})
 
     def get_table_name(self) -> str:
         """Get the full table path from the test case entity link for SQL execution."""
