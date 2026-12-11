@@ -354,8 +354,8 @@ class TestResolverRegistry:
         assert isinstance(get_resolver(""), DefaultResolver)
 
     def test_fqcn_is_reduced_to_simple_name(self):
-        resolver = get_resolver("io.confluent.connect.s3.S3SinkConnector")
-        assert isinstance(resolver, DefaultResolver)
+        resolver = get_resolver("com.snowflake.kafka.connector.SnowflakeSinkConnector")
+        assert isinstance(resolver, SnowflakeSinkResolver)
 
 
 class TestDefaultResolverUnchanged:

@@ -3718,7 +3718,7 @@ def _specs(selection):
         (
             "ingestion/src/metadata/profiler/api/models.py",
             "data-quality-observability",
-            "playwright/e2e/Features/DataQuality/Profiler.spec.ts",
+            "playwright/e2e/Features/DataQuality/RunTestCase.spec.ts",
         ),
         (
             "openmetadata-ui/src/main/resources/ui/src/components/Lineage/Lineage.component.tsx",

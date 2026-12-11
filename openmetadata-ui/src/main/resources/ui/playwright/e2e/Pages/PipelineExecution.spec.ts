@@ -27,11 +27,12 @@ import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
-const pipeline = new PipelineClass();
-
 test.describe('Pipeline Execution Tab', () => {
+  let pipeline: PipelineClass;
+
   test.beforeAll('Setup pipeline with executions', async ({ browser }) => {
     const { apiContext, afterAction } = await createNewPage(browser);
+    pipeline = new PipelineClass();
     await pipeline.create(apiContext);
 
     const fqn = pipeline.entityResponseData?.fullyQualifiedName;
@@ -57,6 +58,12 @@ test.describe('Pipeline Execution Tab', () => {
       });
     }
 
+    await afterAction();
+  });
+
+  test.afterAll('Delete the pipeline', async ({ browser }) => {
+    const { apiContext, afterAction } = await createNewPage(browser);
+    await pipeline.delete(apiContext);
     await afterAction();
   });
 
@@ -131,8 +138,8 @@ test.describe('Pipeline Execution Tab', () => {
 test.describe('Pipeline Execution list paging', () => {
   const PAGE_SIZE = 15;
   const RUN_COUNT = 35;
-  const pagedPipeline = new PipelineClass();
-  const failingTask = pagedPipeline.children[pagedPipeline.children.length - 1];
+  let pagedPipeline: PipelineClass;
+  let failingTask: PipelineClass['children'][number];
 
   const statusPage = (page: Page, cursor: 'after' | 'before' | 'taskStatus') =>
     waitForResponseWithStatus(
@@ -154,6 +161,8 @@ test.describe('Pipeline Execution list paging', () => {
 
   test.beforeAll('Seed more runs than one page holds', async ({ browser }) => {
     const { apiContext, afterAction } = await createNewPage(browser);
+    pagedPipeline = new PipelineClass();
+    failingTask = pagedPipeline.children[pagedPipeline.children.length - 1];
     await pagedPipeline.create(apiContext);
     const now = Date.now();
     const runs = Array.from({ length: RUN_COUNT }, (_, index) => ({
