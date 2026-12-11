@@ -12,6 +12,7 @@
       "default": "Purview"
     },
     "assetMapping": {
+      "title": "Asset Mapping",
       "type": "object",
       "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
       "properties": {
@@ -230,8 +231,10 @@
       "default": "Purview"
     },
     "assetMappings": {
+      "title": "Asset Mappings",
       "type": "array",
       "items": {
+        "title": "Asset Mapping",
         "type": "object",
         "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
         "properties": {

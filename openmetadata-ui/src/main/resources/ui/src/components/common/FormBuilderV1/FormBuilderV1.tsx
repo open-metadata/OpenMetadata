@@ -13,9 +13,8 @@
 
 import { Box, Button } from '@openmetadata/ui-core-components';
 import Form, { getDefaultRegistry, IChangeEvent } from '@rjsf/core';
-import { FieldProps, RJSFSchema } from '@rjsf/utils';
+import { FieldProps } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
-import { isArray, isObject } from 'lodash';
 import { forwardRef, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { transformErrors } from '../../../utils/formPureUtils';
@@ -27,6 +26,7 @@ import CoreOneOfField from './fields/CoreOneOfField';
 import LayoutGridField from './fields/LayoutGridField';
 import { FormBuilderV1Props } from './FormBuilderV1.interface';
 import { CoreArrayFieldTemplate } from './templates/CoreArrayFieldTemplate';
+import { hasObjectItems } from './templates/CoreArrayFieldTemplate.utils';
 import { CoreFieldErrorTemplate } from './templates/CoreFieldErrorTemplate';
 import {
   CoreFieldTemplate,
@@ -46,22 +46,20 @@ const RjsfArrayField = getDefaultRegistry().fields.ArrayField;
 // CoreArrayField edits a list of strings as chips. A list of objects (such as
 // a connection's mapping rules) needs RJSF's own field, which renders a form
 // per item; as chips, each object would be rendered as a React child and crash.
-const hasObjectItems = ({ schema, registry }: FieldProps) => {
-  if (!isObject(schema.items) || isArray(schema.items)) {
-    return false;
-  }
-  const items = registry.schemaUtils.retrieveSchema(schema.items as RJSFSchema);
-
-  return items.type === 'object' || isObject(items.properties);
-};
+// CoreArrayFieldTemplate titles each item itself, so the item's own object
+// title and description are blanked rather than repeated on every item.
+const withUntitledItems = (uiSchema: FieldProps['uiSchema']) => ({
+  ...uiSchema,
+  items: { 'ui:title': '', 'ui:description': '', ...uiSchema?.items },
+});
 
 const ArrayField = (props: FieldProps) => {
   if (props.schema.uiFieldType === 'treeSelect') {
     return <CoreEnumMultiSelectField {...props} />;
   }
 
-  return hasObjectItems(props) ? (
-    <RjsfArrayField {...props} />
+  return hasObjectItems(props.schema, props.registry) ? (
+    <RjsfArrayField {...props} uiSchema={withUntitledItems(props.uiSchema)} />
   ) : (
     <CoreArrayField {...props} />
   );

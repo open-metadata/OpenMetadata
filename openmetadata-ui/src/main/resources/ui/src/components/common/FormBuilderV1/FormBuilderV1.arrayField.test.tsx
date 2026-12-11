@@ -23,7 +23,9 @@ const schema: RJSFSchema = {
   type: 'object',
   definitions: {
     mapping: {
+      title: 'Mapping',
       type: 'object',
+      description: 'Matches one source asset to a service.',
       properties: {
         sourceType: { type: 'string' },
         targetService: { type: 'string' },
@@ -32,7 +34,11 @@ const schema: RJSFSchema = {
   },
   properties: {
     tags: { type: 'array', items: { type: 'string' } },
-    mappings: { type: 'array', items: { $ref: '#/definitions/mapping' } },
+    mappings: {
+      title: 'Mappings',
+      type: 'array',
+      items: { $ref: '#/definitions/mapping' },
+    },
   },
 };
 
@@ -53,5 +59,46 @@ describe('FormBuilderV1 array fields', () => {
     expect(screen.getByDisplayValue('sql_table')).toBeInTheDocument();
     expect(screen.getByDisplayValue('warehouse')).toBeInTheDocument();
     expect(screen.getByText('pii')).toBeInTheDocument();
+  });
+
+  it('titles a list of objects once and each item by its number, with its own remove button', () => {
+    render(
+      <FormBuilderV1
+        hideFooter
+        formData={{
+          mappings: [
+            { sourceType: 'sql_table', targetService: 'warehouse' },
+            { sourceType: 'redshift_table', targetService: 'lake' },
+          ],
+        }}
+        idSeparator="/"
+        schema={schema}
+      />
+    );
+
+    expect(screen.getByText('Mappings')).toBeInTheDocument();
+    expect(screen.getByText('Mapping 1')).toBeInTheDocument();
+    expect(screen.getByText('Mapping 2')).toBeInTheDocument();
+    // The item description is shown once, for the list, not repeated on every item.
+    expect(
+      screen.getAllByText('Matches one source asset to a service.')
+    ).toHaveLength(1);
+    expect(screen.getByTestId('remove-item-0')).toBeInTheDocument();
+    expect(screen.getByTestId('remove-item-1')).toBeInTheDocument();
+    expect(screen.getByTestId('add-item-Mappings')).toBeInTheDocument();
+  });
+
+  it('says so when a list of objects is empty', () => {
+    render(
+      <FormBuilderV1
+        hideFooter
+        formData={{ mappings: [] }}
+        idSeparator="/"
+        schema={schema}
+      />
+    );
+
+    expect(screen.getByText('label.no-entity-added')).toBeInTheDocument();
+    expect(screen.queryByTestId('array-item-0')).not.toBeInTheDocument();
   });
 });
