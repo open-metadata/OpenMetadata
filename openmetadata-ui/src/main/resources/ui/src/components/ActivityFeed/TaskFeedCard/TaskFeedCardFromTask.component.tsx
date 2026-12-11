@@ -30,7 +30,7 @@ import {
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isEmpty, isEqual } from 'lodash';
-import { useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import {
   ButtonProps as AriaButtonProps,
   PressEvent,
@@ -87,7 +87,7 @@ import {
   handleCardContainerKeyDown,
 } from '../ActivityFeedCardNew/ActivityFeedcardNew.utils';
 import { getReplyCountLabel } from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew.utils';
-import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import { useActivityFeedActions } from '../ActivityFeedProvider/ActivityFeedProvider';
 import './task-feed-card.less';
 
 const getTaskRowGapClassName = (
@@ -154,7 +154,7 @@ const TaskFeedCardFromTask = ({
 }: TaskFeedCardFromTaskProps) => {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { setActiveTask, showTaskDrawer } = useActivityFeedProvider();
+  const { setActiveTask, showTaskDrawer } = useActivityFeedActions();
   const { currentUser } = useApplicationStore();
   const currentUserIds = useCurrentUserIds();
   const { isAdminUser } = useAuth();
@@ -206,8 +206,10 @@ const TaskFeedCardFromTask = ({
   };
 
   const handleCardClick = useCallback(() => {
-    onTaskClick?.(task);
-  }, [onTaskClick, task]);
+    if (!isActive) {
+      onTaskClick?.(task);
+    }
+  }, [onTaskClick, task, isActive]);
 
   const taskLinkTitleElement = useMemo(
     () =>
@@ -542,4 +544,4 @@ const TaskFeedCardFromTask = ({
   );
 };
 
-export default TaskFeedCardFromTask;
+export default memo(TaskFeedCardFromTask);

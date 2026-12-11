@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Operation } from 'fast-json-patch';
+import { Dispatch, SetStateAction } from 'react';
 import { ReactionOperation } from '../../../enums/reactions.enum';
 import { ActivityEvent } from '../../../generated/entity/activity/activityEvent';
 import {
@@ -20,22 +21,37 @@ import {
 import { ReactionType } from '../../../generated/type/reaction';
 import { Task } from '../../../rest/tasksAPI';
 
-export interface ActivityFeedProviderContextType {
-  isActivityLoading?: boolean;
-  isPostsLoading?: boolean;
-  // For activity events (entity changes)
-  activityEvents: ActivityEvent[];
+/** The classic feed's selection and drawer; replies and lists live in React Query. */
+export interface ActivityFeedSelection {
   selectedActivity: ActivityEvent | undefined;
-  activityReplies: ConversationReply[];
   selectedThread: Conversation | undefined;
-  // For tasks - using Task type directly
   selectedTask: Task | undefined;
   isDrawerOpen: boolean;
+  // Bumped each time a conversation or activity is opened, so its replies are read afresh.
+  threadVersion: number;
+  userId: string;
+}
+
+/** Stable for the provider's life: reading only these never re-renders on a selection. */
+export interface ActivityFeedDrawerActions {
   setActiveThread: (thread?: Conversation) => void;
   setActiveTask: (task?: Task) => void;
   setActiveActivity: (activity?: ActivityEvent) => void;
+  // Replace the selection without reading its replies again; for write actions.
+  updateSelectedThread: Dispatch<SetStateAction<Conversation | undefined>>;
+  updateSelectedTask: Dispatch<SetStateAction<Task | undefined>>;
+  updateSelectedActivity: Dispatch<SetStateAction<ActivityEvent | undefined>>;
+  showDrawer: (thread: Conversation) => void;
+  showTaskDrawer: (task: Task) => void;
+  showActivityDrawer: (activity: ActivityEvent) => void;
+  hideDrawer: () => void;
+}
+
+export type ActivityFeedProviderContextType = ActivityFeedSelection &
+  ActivityFeedDrawerActions;
+
+export interface FeedActions {
   updateTask: (task: Task) => void;
-  userId: string;
   deleteFeed: (
     threadId: string,
     postId: string,
@@ -46,33 +62,19 @@ export interface ActivityFeedProviderContextType {
     message: string,
     activity: ActivityEvent
   ) => Promise<void>;
-  fetchUpdatedThread: (id: string, isTask?: boolean) => Promise<void>;
+  fetchUpdatedTask: (id: string) => Promise<void>;
   updateFeed: (
     threadId: string,
     postId: string,
     isThread: boolean,
     data: Operation[]
-  ) => void;
-  showDrawer: (thread: Conversation) => void;
-  showTaskDrawer: (task: Task) => void;
-  showActivityDrawer: (activity: ActivityEvent) => void;
-  hideDrawer: () => void;
+  ) => Promise<void>;
   updateReactions: (
     post: Conversation | ConversationReply,
     feedId: string,
     isThread: boolean,
     reactionType: ReactionType,
     reactionOperation: ReactionOperation
-  ) => Promise<void>;
-  // Activity events methods
-  fetchEntityActivity: (
-    entityType: string,
-    fqn: string,
-    params?: { days?: number; limit?: number }
-  ) => Promise<void>;
-  fetchUserActivity: (
-    userId: string,
-    params?: { days?: number; limit?: number }
   ) => Promise<void>;
   updateActivityReaction: (
     activityId: string,

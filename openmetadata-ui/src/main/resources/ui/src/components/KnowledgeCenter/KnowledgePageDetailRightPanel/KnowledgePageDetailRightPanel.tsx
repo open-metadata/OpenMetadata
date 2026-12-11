@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Card, Typography } from '@openmetadata/ui-core-components';
+import { Box, Card, Typography } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { EntityTags } from 'Models';
 import { FC, useCallback, useMemo } from 'react';
@@ -103,83 +103,90 @@ const KnowledgePageDetailRightPanel: FC<KnowledgePageDetailRightPanelProps> = ({
     <Card
       className="tw:h-full tw:p-5 tw:overflow-auto"
       data-testid="knowledge-page-right-panel">
-      <Card.Content className="tw:p-0 tw:flex tw:flex-col tw:gap-6">
-        <div data-testid="KnowledgePanel.DataProducts">
-          <DataProductsContainer
-            newLook
-            activeDomains={data?.domains ?? []}
-            dataProducts={data?.dataProducts ?? []}
-            hasPermission={canEditAll}
-            multiple={isRulesLoaded && entityRules?.canAddMultipleDataProducts}
-            requireDomainForDataProduct={
-              !isRulesLoaded || entityRules?.requireDomainForDataProduct
-            }
-            onSave={handleDataProductsSave}
-          />
-        </div>
-        <ReviewerLabelV2 />
-
-        <TagsContainerV2
-          newLook
-          displayType={DisplayType.POPOVER}
-          permission={canEditTags}
-          selectedTags={tags}
-          showTaskHandler={false}
-          tagType={TagSource.Classification}
-          onSelectionChange={updatePageTag}
-        />
-
-        <TagsContainerV2
-          newLook
-          displayType={DisplayType.POPOVER}
-          permission={canEditTags}
-          selectedTags={tags}
-          showTaskHandler={false}
-          tagType={TagSource.Glossary}
-          onSelectionChange={updatePageTag}
-        />
-
-        <RelatedDataAssets
-          hasPermission={canEditAll}
-          relatedDataAssets={knowledgePage?.['relatedEntities']}
-          onRelatedDataAssetsUpdate={handleRelatedEntitiesUpdate}
-        />
-
-        <AttachmentWidget entityFqn={knowledgePage?.fullyQualifiedName} />
-
-        {knowledgePage?.id && (
-          <div>
-            {(knowledgePage.processingStatus ||
-              knowledgePage.neverExtracted) && (
-              <div className="tw:flex tw:items-center tw:justify-between tw:mb-3">
-                <Typography className="tw:text-quaternary">
-                  {t('label.memory-extraction')}
-                </Typography>
-                <div className="tw:flex tw:items-center tw:gap-2">
-                  <ArticleStatusBadge page={knowledgePage} />
-                  <MemoryExtractionButton<KnowledgePage>
-                    action={getArticleExtractionAction(knowledgePage)}
-                    documentId={knowledgePage.id}
-                    owners={knowledgePage.owners}
-                    reload={() =>
-                      getKnowledgePageByFqn(knowledgePage.fullyQualifiedName, {
-                        fields: KNOWLEDGE_PAGE_FIELDS.NEVER_EXTRACTED,
-                      })
-                    }
-                    request={() => extractPageMemories(knowledgePage.id)}
-                    onUpdate={onExtractionStateChange}
-                  />
-                </div>
-              </div>
-            )}
-            <ExtractedMemoriesCard
-              collapsible
-              sourceId={knowledgePage.id}
-              sourceOwners={knowledgePage.owners}
-              sourceType={EntityType.KNOWLEDGE_PAGE}
+      <Card.Content className="tw:p-0">
+        <Box direction="col" gap={6}>
+          <div data-testid="KnowledgePanel.DataProducts">
+            <DataProductsContainer
+              newLook
+              activeDomains={data?.domains ?? []}
+              dataProducts={data?.dataProducts ?? []}
+              hasPermission={canEditAll}
+              multiple={
+                isRulesLoaded && entityRules?.canAddMultipleDataProducts
+              }
+              requireDomainForDataProduct={
+                !isRulesLoaded || entityRules?.requireDomainForDataProduct
+              }
+              onSave={handleDataProductsSave}
             />
           </div>
-        )}
+          <ReviewerLabelV2 />
+
+          <TagsContainerV2
+            newLook
+            displayType={DisplayType.POPOVER}
+            permission={canEditTags}
+            selectedTags={tags}
+            showTaskHandler={false}
+            tagType={TagSource.Classification}
+            onSelectionChange={updatePageTag}
+          />
+
+          <TagsContainerV2
+            newLook
+            displayType={DisplayType.POPOVER}
+            permission={canEditTags}
+            selectedTags={tags}
+            showTaskHandler={false}
+            tagType={TagSource.Glossary}
+            onSelectionChange={updatePageTag}
+          />
+
+          <RelatedDataAssets
+            hasPermission={canEditAll}
+            relatedDataAssets={knowledgePage?.['relatedEntities']}
+            onRelatedDataAssetsUpdate={handleRelatedEntitiesUpdate}
+          />
+
+          <AttachmentWidget entityFqn={knowledgePage?.fullyQualifiedName} />
+
+          {knowledgePage?.id && (
+            <div>
+              {(knowledgePage.processingStatus ||
+                knowledgePage.neverExtracted) && (
+                <div className="tw:flex tw:items-center tw:justify-between tw:mb-3">
+                  <Typography className="tw:text-quaternary">
+                    {t('label.memory-extraction')}
+                  </Typography>
+                  <div className="tw:flex tw:items-center tw:gap-2">
+                    <ArticleStatusBadge page={knowledgePage} />
+                    <MemoryExtractionButton<KnowledgePage>
+                      action={getArticleExtractionAction(knowledgePage)}
+                      documentId={knowledgePage.id}
+                      owners={knowledgePage.owners}
+                      reload={() =>
+                        getKnowledgePageByFqn(
+                          knowledgePage.fullyQualifiedName,
+                          {
+                            fields: KNOWLEDGE_PAGE_FIELDS.NEVER_EXTRACTED,
+                          }
+                        )
+                      }
+                      request={() => extractPageMemories(knowledgePage.id)}
+                      onUpdate={onExtractionStateChange}
+                    />
+                  </div>
+                </div>
+              )}
+              <ExtractedMemoriesCard
+                collapsible
+                sourceId={knowledgePage.id}
+                sourceOwners={knowledgePage.owners}
+                sourceType={EntityType.KNOWLEDGE_PAGE}
+              />
+            </div>
+          )}
+        </Box>
       </Card.Content>
     </Card>
   );
