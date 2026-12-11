@@ -14,8 +14,8 @@
 import { Box, Button } from '@openmetadata/ui-core-components';
 import Form, { getDefaultRegistry, IChangeEvent } from '@rjsf/core';
 import { FieldProps, RJSFSchema } from '@rjsf/utils';
-import { isArray, isObject } from 'lodash';
 import validator from '@rjsf/validator-ajv8';
+import { isArray, isObject } from 'lodash';
 import { forwardRef, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { transformErrors } from '../../../utils/formPureUtils';
