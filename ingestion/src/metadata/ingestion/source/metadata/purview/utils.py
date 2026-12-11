@@ -16,10 +16,8 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from typing import Any
-
-from bs4 import BeautifulSoup, Comment, Tag
-from bs4.element import NavigableString
 
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.tagLabel import LabelType, State, TagFQN, TagLabel, TagSource
@@ -70,24 +68,105 @@ CLASSIC_RELATION_TYPES = (
 )
 
 
+# Elements that never hold content: the parser closes them at once, as browsers do.
+VOID_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "basefont",
+        "bgsound",
+        "br",
+        "col",
+        "command",
+        "embed",
+        "frame",
+        "hr",
+        "image",
+        "img",
+        "input",
+        "isindex",
+        "keygen",
+        "link",
+        "menuitem",
+        "meta",
+        "nextid",
+        "param",
+        "source",
+        "spacer",
+        "track",
+        "wbr",
+    }
+)
+
+
+@dataclass
+class _Element:
+    """One HTML element of a Purview rich-text description; text children are plain strings."""
+
+    name: str
+    attrs: dict[str, str]
+    children: "list[_Element | str]"
+
+
+class _RichTextParser(HTMLParser):
+    """Builds an element tree from rich text with the standard library parser.
+
+    Purview rich text is small, trusted-shape HTML, so the tree follows the markup literally: an end tag
+    closes the nearest open element of its name and anything opened inside it, a stray end tag is ignored,
+    and comments, declarations and processing instructions are dropped.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.root = _Element(name="", attrs={}, children=[])
+        self._open: list[_Element] = [self.root]
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        element = _Element(name=tag, attrs={key: value or "" for key, value in attrs}, children=[])
+        self._open[-1].children.append(element)
+        if tag not in VOID_TAGS:
+            self._open.append(element)
+
+    def handle_endtag(self, tag: str) -> None:
+        for index in range(len(self._open) - 1, 0, -1):
+            if self._open[index].name == tag:
+                del self._open[index:]
+                return
+
+    def handle_data(self, data: str) -> None:
+        children = self._open[-1].children
+        if children and isinstance(children[-1], str):
+            children[-1] += data
+        else:
+            children.append(data)
+
+
 def rich_text_to_markdown(value: str | None) -> str | None:
     if not value or not value.strip():
         return None
-    soup = BeautifulSoup(value, "html.parser")
-    rendered = "".join(_render_node(node, 0) for node in soup.contents)
+    parser = _RichTextParser()
+    parser.feed(value)
+    parser.close()
+    rendered = "".join(_render_node(node, 0) for node in parser.root.children)
     return re.sub(r"\n{3,}", "\n\n", rendered).strip() or None
 
 
-def _render_node(node: Any, depth: int) -> str:
-    if isinstance(node, Comment):
-        return ""
-    if isinstance(node, NavigableString):
-        return re.sub(r"\s+", " ", str(node))
-    if not isinstance(node, Tag) or node.name in {"script", "style"}:
+def _child_elements(node: _Element, names: set[str]) -> list[_Element]:
+    return [child for child in node.children if isinstance(child, _Element) and child.name in names]
+
+
+def _render_children(node: _Element, depth: int) -> str:
+    return "".join(_render_node(child, depth) for child in node.children)
+
+
+def _render_node(node: "_Element | str", depth: int) -> str:
+    if isinstance(node, str):
+        return re.sub(r"\s+", " ", node)
+    if node.name in {"script", "style"}:
         return ""
     if node.name == "br":
         return "  \n"
-    raw_content = "".join(_render_node(child, depth) for child in node.children)
+    raw_content = _render_children(node, depth)
     content = raw_content.strip()
     if not content:
         return raw_content
@@ -96,17 +175,17 @@ def _render_node(node: Any, depth: int) -> str:
     if node.name in {"em", "i"}:
         return _wrap_inline(raw_content, content, "_")
     if node.name == "a":
-        href = node.attrs.get("href")
-        linked = (
-            f"[{content}]({href})" if isinstance(href, str) and href.startswith(("https://", "http://")) else content
-        )
+        href = node.attrs.get("href", "")
+        linked = f"[{content}]({href})" if href.startswith(("https://", "http://")) else content
         return _wrap_inline(raw_content, linked, "")
     if node.name in HEADING_TAGS:
         return f"\n\n{'#' * min(6, int(node.name[1]) + 1)} {content}\n\n"
     if node.name in BLOCK_TAGS:
         return f"\n\n{content}\n\n"
     if node.name in {"ul", "ol"}:
-        return f"\n{''.join(_render_list_item(child, depth, index) for index, child in enumerate(node.find_all('li', recursive=False), 1))}\n"
+        items = _child_elements(node, {"li"})
+        rendered = "".join(_render_list_item(item, depth, index, node.name) for index, item in enumerate(items, 1))
+        return f"\n{rendered}\n"
     if node.name == "blockquote":
         return f"\n\n> {content.replace(chr(10), chr(10) + '> ')}\n\n"
     if node.name in {"table", "thead", "tbody", "tfoot", "tr"}:
@@ -114,19 +193,30 @@ def _render_node(node: Any, depth: int) -> str:
     return raw_content
 
 
-def _render_table_part(node: Tag, depth: int) -> str:
+def _render_table_part(node: _Element, depth: int) -> str:
     """A whole table, or a row or row group found outside one."""
     if node.name == "table":
         return _render_table(node, depth)
     if node.name == "tr":
         return _table_row(_table_cells(node, depth))
-    return f"\n{''.join(_render_node(child, depth) for child in node.children)}\n"
+    return f"\n{_render_children(node, depth)}\n"
 
 
-def _render_table(node: Tag, depth: int) -> str:
+def _table_rows(node: _Element) -> list[_Element]:
+    """The rows of this table in document order, leaving out the rows of tables nested in its cells."""
+    rows: list[_Element] = []
+    for child in node.children:
+        if not isinstance(child, _Element) or child.name == "table":
+            continue
+        if child.name == "tr":
+            rows.append(child)
+        rows.extend(_table_rows(child))
+    return rows
+
+
+def _render_table(node: _Element, depth: int) -> str:
     """A GFM table: its first row is the header, followed by the separator GFM requires."""
-    rows = [_table_cells(row, depth) for row in node.find_all("tr") if row.find_parent("table") is node]
-    rows = [row for row in rows if row]
+    rows = [cells for cells in (_table_cells(row, depth) for row in _table_rows(node)) if cells]
     if not rows:
         return ""
     width = max(len(row) for row in rows)
@@ -135,11 +225,11 @@ def _render_table(node: Tag, depth: int) -> str:
     return f"\n\n{''.join(lines)}\n"
 
 
-def _table_cells(row: Tag, depth: int) -> list[str]:
+def _table_cells(row: _Element, depth: int) -> list[str]:
     """A row's cells on one line each: a pipe or line break inside a cell would end the row."""
     cells = []
-    for cell in row.find_all(["th", "td"], recursive=False):
-        text = "".join(_render_node(child, depth) for child in cell.children).strip()
+    for cell in _child_elements(row, {"th", "td"}):
+        text = _render_children(cell, depth).strip()
         cells.append(re.sub(r"\s*\n\s*", " ", text).replace("|", "\\|"))
     return cells
 
@@ -154,10 +244,8 @@ def _wrap_inline(raw: str, content: str, marker: str) -> str:
     return f"{leading}{marker}{content}{marker}{trailing}"
 
 
-def _render_list_item(node: Tag, depth: int, index: int) -> str:
-    if not isinstance(node, Tag):
-        return ""
-    marker = "-" if node.parent is not None and node.parent.name == "ul" else f"{index}."
+def _render_list_item(node: _Element, depth: int, index: int, list_tag: str) -> str:
+    marker = "-" if list_tag == "ul" else f"{index}."
     content = "".join(_render_node(child, depth + 1) for child in node.children).strip()
     return f"{'  ' * depth}{marker} {content}\n"
 

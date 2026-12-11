@@ -409,3 +409,25 @@ def test_table_cells_keep_their_row_and_short_rows_are_padded():
     )
 
     assert rich_text_to_markdown(value) == "| Field | Rule |\n| --- | --- |\n| a\\|b | one two |\n| short |  |"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("<b>unclosed bold", "**unclosed bold**"),
+        ("text</i> stray end", "text stray end"),
+        ("<b><i>x</b>y", "**_x_**y"),
+        ("a<br>b<br/>c</br>d", "a  \nb  \ncd"),
+        ("<ul><li>one<ol><li>a</li><li>b</li></ol></li><li>two</li></ul>", "- one\n  1. a\n  2. b\n- two"),
+        ("a&nbsp;b &amp; c &lt;d&gt;", "a b & c <d>"),
+        ("x <!-- c --> y<script>alert(1)</script>z", "x yz"),
+        ("<!DOCTYPE html><p>doc</p>", "doc"),
+        ("<?xml version='1.0'?><p>pi</p>", "pi"),
+        ("<B>Upper</B>", "**Upper**"),
+        ("<p>a</p>tail text", "a\n\ntail text"),
+        ("<img src=x>after", "after"),
+    ],
+)
+def test_rich_text_follows_the_markup_as_written(value, expected):
+    """Unclosed and stray tags, void elements, entities and markup that is not content, such as comments."""
+    assert rich_text_to_markdown(value) == expected

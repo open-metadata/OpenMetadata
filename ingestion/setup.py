@@ -456,7 +456,7 @@ plugins: dict[str, set[str]] = {
     },
     "prefect": {},  # uses requests
     "qliksense": {"websocket-client~=1.6.1"},
-    "purview": {VERSIONS["msal"], "beautifulsoup4~=4.12"},
+    "purview": {VERSIONS["msal"]},
     "presto": {*COMMONS["hive"], DATA_DIFF["presto"]},
     "pymssql": {"pymssql~=2.3.9"},
     "questdb": {"psycopg2-binary"},
