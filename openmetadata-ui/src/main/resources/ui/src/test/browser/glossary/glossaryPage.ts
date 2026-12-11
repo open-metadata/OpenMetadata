@@ -189,6 +189,10 @@ export const serveGlossaryPage = (
     http.get('/api/v1/glossaryTerms/name/:fqn', ({ params }) =>
       HttpResponse.json(byFqn(String(params.fqn)))
     ),
+    // A move is allowed unless a test serves problems for it.
+    http.post('/api/v1/glossaryTerms/:id/moveCheck', () =>
+      HttpResponse.json({ problems: [], total: 0 })
+    ),
     http.post('/api/v1/glossaryTerms', async ({ request }) => {
       const body = (await request.json()) as CreateGlossaryTerm;
       requests.push({ kind: 'create', params: {}, body });

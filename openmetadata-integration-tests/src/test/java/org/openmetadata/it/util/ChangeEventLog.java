@@ -58,6 +58,25 @@ public final class ChangeEventLog {
             authors -> authors.size() >= count);
   }
 
+  /**
+   * The {@code entityUpdated} events recorded for {@code entityId} since {@code since} that changed
+   * {@code field}, whole and in the order they were recorded, waiting until there are {@code
+   * count}.
+   */
+  public static List<JsonNode> awaitUpdates(
+      String entityType, UUID entityId, String field, long since, int count) {
+    return Awaitility.await(count + " update events of " + entityId + " changing " + field)
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofMillis(500))
+        .until(
+            () ->
+                events(UPDATED, entityType, since).stream()
+                    .filter(event -> entityId.toString().equals(event.path("entityId").asText()))
+                    .filter(event -> changes(event, field))
+                    .toList(),
+            updates -> updates.size() >= count);
+  }
+
   /** The author of the hard delete of {@code entityId} since {@code since}, once it is recorded. */
   public static EventAuthor awaitHardDeleteAuthor(String entityType, UUID entityId, long since) {
     return Awaitility.await("the hard delete event of " + entityId)

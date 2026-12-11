@@ -89,6 +89,7 @@ const GLOSSARY_LIST_FIELDS = [
   TabSpecificField.VOTES,
   TabSpecificField.DOMAINS,
   TabSpecificField.TERM_COUNT,
+  TabSpecificField.PROPERTY_DEFINITIONS,
 ];
 
 const GlossaryPage = () => {

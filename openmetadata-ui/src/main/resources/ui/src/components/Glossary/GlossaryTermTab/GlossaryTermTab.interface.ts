@@ -18,7 +18,6 @@ import {
   GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
 import { TagLabel } from '../../../generated/type/tagLabel';
-import { ModifiedGlossary } from '../useGlossary.store';
 
 export interface GlossaryTermTabProps {
   isGlossary: boolean;
@@ -32,7 +31,6 @@ export interface GlossaryTermMoveConfirmationModalProps {
   confirmCheckboxChecked: boolean;
   onConfirmCheckboxChange: (checked: boolean) => void;
   movedGlossaryTerm?: MoveGlossaryTermType;
-  activeGlossary?: ModifiedGlossary;
   onDragConfirmationModalClose: () => void;
   onChangeGlossaryTerm: () => void;
   t: ReturnType<typeof useTranslation>['t'];

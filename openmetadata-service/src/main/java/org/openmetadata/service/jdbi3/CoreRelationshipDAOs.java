@@ -527,6 +527,22 @@ public interface CoreRelationshipDAOs {
           : EntityDAO.queryInChunks(columnKeys, chunk -> findColumnsInternal(holderId, chunk));
     }
 
+    @SqlQuery(
+        "SELECT "
+            + COLUMNS
+            + " FROM custom_property_reference WHERE id IN (<ids>) AND columnKey = :columnKey "
+            + "ORDER BY id, propertyName, position")
+    @RegisterRowMapper(ReferenceRowMapper.class)
+    List<ReferenceRow> findByColumnKeyInternal(
+        @BindList("ids") List<String> ids, @Bind("columnKey") String columnKey);
+
+    /** The rows of holders under one column key, such as the marker of glossary term properties. */
+    default List<ReferenceRow> findByColumnKey(List<String> holderIds, String columnKey) {
+      return nullOrEmpty(holderIds)
+          ? List.of()
+          : EntityDAO.queryInChunks(holderIds, chunk -> findByColumnKeyInternal(chunk, columnKey));
+    }
+
     @SqlQuery("SELECT " + COLUMNS + " FROM custom_property_reference WHERE targetId IN (<ids>)")
     @RegisterRowMapper(ReferenceRowMapper.class)
     List<ReferenceRow> findByTargetsInternal(@BindList("ids") List<String> ids);

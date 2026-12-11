@@ -292,7 +292,8 @@
       "lifeCycle"
     ],
     "glossary": [
-      "mutuallyExclusive"
+      "mutuallyExclusive",
+      "propertyDefinitions"
     ],
     "glossaryTerm": [
       "style",
@@ -303,7 +304,9 @@
       "relatedTerms",
       "references",
       "conceptMappings",
-      "mutuallyExclusive"
+      "mutuallyExclusive",
+      "propertyDefinitions",
+      "propertyValues"
     ],
     "classification": [
       "disabled",
