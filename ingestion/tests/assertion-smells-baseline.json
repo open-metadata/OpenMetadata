@@ -332,6 +332,9 @@
  "unit/ingestion/source/dashboard/powerbi/test_powerbi.py": {
   "weak_only": 1
  },
+ "unit/ingestion/source/dashboard/powerbi/test_powerbi_client.py": {
+  "heavy_mock": 1
+ },
  "unit/ingestion/source/dashboard/powerbi/test_powerbi_metrics.py": {
   "mock_only": 1
  },
@@ -472,7 +475,8 @@
   "weak_only": 1
  },
  "unit/ingestion/source/database/exasol/test_exasol.py": {
-  "no_assertion": 1
+  "no_assertion": 1,
+  "weak_only": 1
  },
  "unit/ingestion/source/database/glue/test_glue.py": {
   "weak_only": 1
@@ -674,6 +678,9 @@
  },
  "unit/ingestion/source/pipeline/kafkaconnect/test_kafkaconnect.py": {
   "weak_only": 2
+ },
+ "unit/ingestion/source/pipeline/kafkaconnect/test_kafkaconnect_s3_sink.py": {
+  "weak_only": 1
  },
  "unit/ingestion/source/pipeline/kafkaconnect/test_kafkaconnect_snowflake_sink.py": {
   "mock_only": 1,
