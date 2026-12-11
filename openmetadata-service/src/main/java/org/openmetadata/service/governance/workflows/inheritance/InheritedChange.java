@@ -35,12 +35,14 @@ import org.openmetadata.service.util.FreshReadScope;
  * in place of the entity's own stored change, which the parent's edit never touched.
  */
 public record InheritedChange(String parentType, UUID parentId, List<String> fields) {
-  // An asset whose review ended: the workflow that owns its status decided it.
-  private static final Set<String> DECIDED =
+  // Stages an asset is still moving through; every other stage, including one added later, is a
+  // review that ended (Approved, Archived, Deprecated, Rejected), which a parent's edit never
+  // reopens.
+  private static final Set<String> IN_PROGRESS =
       Set.of(
-          EntityStatus.APPROVED.value(),
-          EntityStatus.REJECTED.value(),
-          EntityStatus.DEPRECATED.value());
+          EntityStatus.DRAFT.value(),
+          EntityStatus.IN_REVIEW.value(),
+          EntityStatus.UNPROCESSED.value());
   private static final String STATUS_FIELD = "entityStatus";
 
   public String toVariable() {
@@ -86,14 +88,18 @@ public record InheritedChange(String parentType, UUID parentId, List<String> fie
 
   /**
    * Whether a run of {@code workflow} that a parent's change starts leaves {@code child} alone: the
-   * workflow owns the child's status, and the child's review already ended (Approved, Rejected or
-   * Deprecated). A parent's edit never re-decides it with nobody acting on the asset; a workflow
+   * workflow owns the child's status, and the child's review already ended: its stage is set and is
+   * not one it is still moving through (Draft, In Review, Unprocessed). A parent's edit never re-decides it with nobody acting on the asset; a workflow
    * that does not set the status, such as a sink, still starts.
    */
   public static boolean leavesDecided(
       final WorkflowDefinition workflow, final EntityInterface<?> child) {
     return EntityStatusWorkflows.ownsStage(workflow)
-        && DECIDED.contains(JsonUtils.valueToTree(child).path(STATUS_FIELD).asText(""));
+        && isDecided(JsonUtils.valueToTree(child).path(STATUS_FIELD).asText(""));
+  }
+
+  private static boolean isDecided(final String stage) {
+    return !stage.isEmpty() && !IN_PROGRESS.contains(stage);
   }
 
   // What the child now holds, as a change records a new value, so a node's value rules match it.

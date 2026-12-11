@@ -47,7 +47,11 @@ class InheritedChangeTest {
     WorkflowDefinition approval = workflow(STATUS_NODE);
 
     for (EntityStatus decided :
-        List.of(EntityStatus.APPROVED, EntityStatus.REJECTED, EntityStatus.DEPRECATED)) {
+        List.of(
+            EntityStatus.APPROVED,
+            EntityStatus.REJECTED,
+            EntityStatus.DEPRECATED,
+            EntityStatus.ARCHIVED)) {
       assertTrue(InheritedChange.leavesDecided(approval, term(decided)), decided.value());
     }
   }
@@ -60,6 +64,11 @@ class InheritedChangeTest {
         List.of(EntityStatus.DRAFT, EntityStatus.IN_REVIEW, EntityStatus.UNPROCESSED)) {
       assertFalse(InheritedChange.leavesDecided(approval, term(open)), open.value());
     }
+  }
+
+  @Test
+  void anAssetWithNoStageYetStillRuns() {
+    assertFalse(InheritedChange.leavesDecided(workflow(STATUS_NODE), term(null)));
   }
 
   @Test

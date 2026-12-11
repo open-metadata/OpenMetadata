@@ -83,7 +83,7 @@ have left.
    v2 made this an opt-in start-node option; v3 removes the option.
    - **Decided assets stay decided.** An inherited change never starts a workflow that owns an
      asset's status (one that sets it, such as the seeded glossary-term approval or a Lifecycle
-     playbook) for an asset whose review already ended (Approved, Rejected or Deprecated): that
+     playbook) for an asset whose review already ended (Approved, Rejected, Deprecated or Archived): that
      workflow decided it, and a run started by a parent's edit would re-decide it with nobody acting
      on the asset (a cleared reviewer list would otherwise turn a rejection into an approval).
      Workflows that do not set the status, such as a sink, still start. Open approvals of such an
@@ -136,6 +136,6 @@ Because every Default workflow listening to updates now starts on inherited chan
 change reaches every child workflow still in progress on upgrade: a glossary's owner, reviewer or
 domain change starts the seeded glossary-term approval again for each term in Draft or In Review,
 and an open approval is closed and replaced by the new run's task, so votes already cast on it are
-lost and its assignees are notified again. Approved, Rejected and Deprecated terms are left alone. A
+lost and its assignees are notified again. Approved, Rejected, Deprecated and Archived terms are left alone. A
 service's domain or tag change restarts the approval of the AI assets under it that are still in
 review, and a Lifecycle playbook runs again for each child still moving through its stages.
