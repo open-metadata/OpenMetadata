@@ -28,7 +28,13 @@ import {
 } from '../../../generated/entity/data/dataContract';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { queryClient } from '../../../queryClient';
-import { CONTRACT_ID } from '../fixtures/dataContracts';
+import {
+  entityConfig,
+  header,
+  servePickers,
+} from '../entity-matrix/entityMatrix';
+import { CONTRACT_ID, serveDataContracts } from '../fixtures/dataContracts';
+import { serveEntity } from '../fixtures/entityPage';
 import {
   ADMIN,
   DATA_CONSUMER,
@@ -325,11 +331,24 @@ describe('Data contract version page', () => {
       expect(currentUrl()).toBe(versionUrl('0.2'));
       expect(requests.versions).toBe(1);
 
+      // Close opens the table's contract tab; serve that page and wait for it,
+      // so its requests finish inside this test.
+      const table = entityConfig('Table');
+      servePickers();
+      table.serveExtras(
+        serveEntity(table.endpoint, table.make(), {
+          ...ADMIN.user,
+          type: 'user',
+        })
+      );
+      serveDataContracts(V3.entity, V3);
+
       await userEvent.click(timeline.getByRole('button', { name: 'Close' }));
 
       await expect
         .poll(currentUrl, { timeout: scaled(10_000) })
         .toBe(`/table/${TABLE_FQN}/contract`);
+      await expect.element(header(), { timeout: scaled(30_000) }).toBeVisible();
     }
   );
 

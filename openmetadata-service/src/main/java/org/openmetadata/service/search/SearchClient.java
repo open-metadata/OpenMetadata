@@ -22,6 +22,7 @@ import org.openmetadata.service.search.queries.SearchQueryDsl;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 public interface SearchClient
     extends IndexManagementClient,
@@ -1023,6 +1024,14 @@ public interface SearchClient
 
   default ExecutorService getAsyncExecutor() {
     return asyncExecutor;
+  }
+
+  /**
+   * Runs a task on the shared async pool. Its thread never serves HTTP, so each task starts and ends
+   * with a clean per-request context (e.g. no entity cached on the thread by an earlier task).
+   */
+  default void submitAsync(Runnable task) {
+    getAsyncExecutor().submit(() -> PerRequestContextCleaner.runInCleanContext(task));
   }
 
   SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException;

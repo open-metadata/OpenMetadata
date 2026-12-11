@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
@@ -322,5 +322,49 @@ describe('Test MlModel feature list', () => {
     const descriptions = await screen.findAllByTestId('table-description');
 
     expect(descriptions[0]).toHaveTextContent('readonly');
+  });
+});
+
+describe('MlModel feature search', () => {
+  const searchFor = (value: string) =>
+    fireEvent.change(screen.getByTestId('searchbar'), { target: { value } });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUseGenericContextResult.data = mockData;
+    mockUseGenericContextResult.permissions = ENTITY_PERMISSIONS;
+  });
+
+  it('shows only the features that match and highlights the match', async () => {
+    render(<MlModelFeaturesList />, { wrapper: MemoryRouter });
+
+    expect(screen.getByTestId('feature-card-sales')).toBeInTheDocument();
+
+    searchFor('categ');
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('feature-card-sales')).not.toBeInTheDocument()
+    );
+
+    const personaCard = screen.getByTestId('feature-card-persona');
+
+    expect(personaCard.querySelector('.text-highlighter')).toHaveTextContent(
+      'categ'
+    );
+    expect(
+      mockUseGenericContextResult.setDisplayedColumns
+    ).toHaveBeenLastCalledWith([expect.objectContaining({ name: 'persona' })]);
+  });
+
+  it('shows the no-results placeholder and keeps the search when nothing matches', async () => {
+    render(<MlModelFeaturesList />, { wrapper: MemoryRouter });
+
+    searchFor('no-such-feature');
+
+    expect(
+      await screen.findByTestId('search-error-placeholder')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('feature-card-sales')).not.toBeInTheDocument();
+    expect(screen.getByTestId('searchbar')).toHaveValue('no-such-feature');
   });
 });
