@@ -108,7 +108,8 @@ export const HoverCard = ({
   const triggerRef = useRef<HTMLSpanElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
-  // Apart from `timer`, which a focus change clears, and a click focuses.
+  // Separate from `timer`: pressing a link focuses it, and a focus change
+  // clears `timer`.
   const linkPressTimer = useRef<ReturnType<typeof setTimeout>>();
   const dismissed = useRef(false);
   const hasExternalAnchor = useRef(false);

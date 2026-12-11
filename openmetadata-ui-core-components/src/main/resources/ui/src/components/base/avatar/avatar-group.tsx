@@ -144,7 +144,7 @@ export const AvatarGroup = ({
         aria-label={
           owner.inherited ? `${nameStr}, ${t('label.inherited')}` : nameStr
         }
-        className="tw:block"
+        className="tw:block tw:rounded-full tw:outline-focus-ring tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2"
         data-testid="owner-link"
         href={href}
         key={owner.id}>

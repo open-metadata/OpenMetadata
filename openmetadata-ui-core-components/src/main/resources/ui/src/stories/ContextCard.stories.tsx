@@ -872,8 +872,6 @@ export const SeveralResults: Story = {
   render: () => <SeveralResultsCard />,
 };
 
-// Callers may pass chips and visuals that link or carry tooltips; inside the
-// card none of them reacts to the pointer. Only View more and the pager do.
 // What names an entity links to its page (a tag, a domain, the tier); plain
 // facts such as a data type or a count stay static.
 export const LinkedChips: Story = {
