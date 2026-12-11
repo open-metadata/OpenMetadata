@@ -37,6 +37,10 @@ export interface UseLogStreamParams {
   // can be tailed; `getIngestionLogStreamUrl` builds the ingestion one.
   streamUrl: string;
   enabled: boolean;
+  // Open at the newest N lines instead of the start of the log. Sent on the first
+  // connection only: reconnects resume from the last `after` cursor, and the
+  // server rejects `tail` and `after` together.
+  tail?: number;
 }
 
 export interface UseLogStreamResult {
@@ -50,6 +54,9 @@ export interface UseLogStreamResult {
   truncated: boolean;
   error: string | null;
   health: StreamHealth;
+  // Cursor for the lines older than a `tail` window, from its first event.
+  // Undefined until then, and when there is no older history.
+  before?: string;
 }
 
 /**
@@ -74,6 +81,18 @@ export const withLogStreamCursor = (base: string, after?: string): string =>
         after
       )}`
     : base;
+
+const withLogStreamStart = (
+  base: string,
+  after?: string,
+  tail?: number
+): string => {
+  const separator = base.includes('?') ? '&' : '?';
+
+  return after || !tail
+    ? withLogStreamCursor(base, after)
+    : `${base}${separator}tail=${tail}`;
+};
 
 /**
  * Stream URL for one ingestion run's logs.
@@ -106,6 +125,7 @@ export const getIngestionLogStreamUrl = (fqn: string, runId: string): string =>
 export const useLogStream = ({
   streamUrl,
   enabled,
+  tail,
 }: UseLogStreamParams): UseLogStreamResult => {
   const [logs, setLogs] = useState('');
   const [loading, setLoading] = useState(false);
@@ -114,6 +134,7 @@ export const useLogStream = ({
   const [truncated, setTruncated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [health, setHealth] = useState<StreamHealth>('connecting');
+  const [before, setBefore] = useState<string>();
 
   useEffect(() => {
     if (!enabled || !streamUrl) {
@@ -137,6 +158,7 @@ export const useLogStream = ({
     setTruncated(false);
     setError(null);
     setHealth('connecting');
+    setBefore(undefined);
 
     const update = (apply: () => void) => {
       if (!signal.aborted) {
@@ -147,6 +169,11 @@ export const useLogStream = ({
     const handleLogs = (event: LogStreamEvent) => {
       if (event.truncated) {
         update(() => setTruncated(true));
+      }
+
+      if (event.before) {
+        const older = event.before;
+        update(() => setBefore(older));
       }
 
       if (event.logs) {
@@ -221,7 +248,7 @@ export const useLogStream = ({
     const connectOnce = async () => {
       const token = await getOidcToken();
       await fetchEventSource(
-        withLogStreamCursor(streamUrl, cursorRef.current),
+        withLogStreamStart(streamUrl, cursorRef.current, tail),
         {
           signal,
           headers: { Authorization: `Bearer ${token}` },
@@ -278,7 +305,7 @@ export const useLogStream = ({
     return () => {
       controller.abort();
     };
-  }, [streamUrl, enabled]);
+  }, [streamUrl, enabled, tail]);
 
   return {
     logs,
@@ -288,5 +315,6 @@ export const useLogStream = ({
     truncated,
     error,
     health,
+    before,
   };
 };
