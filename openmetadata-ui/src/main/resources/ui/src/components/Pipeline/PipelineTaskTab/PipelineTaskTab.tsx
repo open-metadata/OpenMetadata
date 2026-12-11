@@ -30,7 +30,10 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
+import {
+  INITIAL_PAGING_VALUE,
+  NO_DATA_PLACEHOLDER,
+} from '../../../constants/constants';
 import { PIPELINE_TASK_TABS } from '../../../constants/pipeline.constants';
 import {
   SEGMENT_TOGGLE_GROUP_CLASS,
@@ -49,10 +52,15 @@ import {
 } from '../../../generated/entity/data/pipeline';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
 import { usePaging } from '../../../hooks/paging/usePaging';
+import { useColumnSearch } from '../../../hooks/useColumnSearch';
 import { useFqn } from '../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
 import { useTreeTagFilter } from '../../../hooks/useTreeTagFilter';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  highlightSearchText,
+  renderHighlightedText,
+} from '../../../utils/EntitySearchUtils';
 import { getColumnSorter } from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getSafeHttpUrl } from '../../../utils/StringUtils';
@@ -63,6 +71,7 @@ import {
 import { getAllTags } from '../../../utils/TableTags/TableTags.utils';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import NoSearchResultsPlaceholder from '../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
 import { ColumnsType } from '../../common/Table/Table.interface';
@@ -131,11 +140,6 @@ export const PipelineTaskTab = () => {
     selectedColumn: selectedColumn as Task | null,
   });
 
-  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
-  useEffect(() => {
-    setDisplayedColumns(pipelineDetails.tasks ?? []);
-  }, [pipelineDetails.tasks, setDisplayedColumns]);
-
   // Named-flag derivation (Task 8 Batch 9): `permissions` is the raw OperationPermission
   // read off useGenericContext(), owned by whichever page renders this tab (rule 2 —
   // DocumentationTab.component.tsx precedent). Ungated: `deleted` is threaded to
@@ -162,20 +166,41 @@ export const PipelineTaskTab = () => {
 
   const { tagFilterState, filteredData, handleTableChange } =
     useTreeTagFilter(allTasksInternal);
+  const { searchText, searchedData, searchProps } =
+    useColumnSearch(filteredData);
+
+  // Sync displayed columns with GenericProvider for ColumnDetailPanel navigation
+  useEffect(() => {
+    setDisplayedColumns(searchedData);
+  }, [searchedData, setDisplayedColumns]);
 
   useEffect(() => {
-    handlePagingChange({ total: filteredData.length });
-    const maxPage = Math.max(1, Math.ceil(filteredData.length / pageSize));
+    handlePagingChange({ total: searchedData.length });
+    const maxPage = Math.max(1, Math.ceil(searchedData.length / pageSize));
     if (currentPage > maxPage) {
       handlePageChange(maxPage, { cursorType: null, cursorValue: undefined });
     }
-  }, [filteredData.length, pageSize]);
+  }, [searchedData.length, pageSize]);
 
   const tasksInternal = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
 
-    return filteredData.slice(start, start + pageSize);
-  }, [filteredData, currentPage, pageSize]);
+    return searchedData.slice(start, start + pageSize);
+  }, [searchedData, currentPage, pageSize]);
+
+  const taskSearchProps = useMemo(
+    () => ({
+      ...searchProps,
+      onSearch: (value: string) => {
+        searchProps.onSearch(value);
+        handlePageChange(INITIAL_PAGING_VALUE, {
+          cursorType: null,
+          cursorValue: undefined,
+        });
+      },
+    }),
+    [searchProps, handlePageChange]
+  );
 
   const handleTasksPageChange = useCallback(
     ({ currentPage: page }: PagingHandlerParams) => {
@@ -311,13 +336,21 @@ export const PipelineTaskTab = () => {
               target="_blank"
               to={sourceUrl}>
               <div className="d-flex items-center">
-                <span className="break-all">{getEntityName(record)}</span>
+                <span className="break-all">
+                  {renderHighlightedText(
+                    highlightSearchText(getEntityName(record), searchText)
+                  )}
+                </span>
 
                 <LinkExternal01 className="tw:ml-2 tw:shrink-0" size={14} />
               </div>
             </Link>
           ) : (
-            <span className="text-link-color">{getEntityName(record)}</span>
+            <span className="text-link-color">
+              {renderHighlightedText(
+                highlightSearchText(getEntityName(record), searchText)
+              )}
+            </span>
           );
         },
       },
@@ -341,7 +374,7 @@ export const PipelineTaskTab = () => {
           <TableDescription
             columnData={{
               fqn: record.fullyQualifiedName ?? '',
-              field: record.description,
+              field: highlightSearchText(record.description, searchText),
             }}
             entityFqn={pipelineFQN}
             entityType={EntityType.PIPELINE}
@@ -407,6 +440,7 @@ export const PipelineTaskTab = () => {
       editGlossaryTermsPermission,
       handleTableTagSelection,
       editDescriptionPermission,
+      searchText,
       tagFilterState,
     ]
   );
@@ -451,9 +485,21 @@ export const PipelineTaskTab = () => {
           data-testid="task-table"
           dataSource={tasksInternal}
           defaultVisibleColumns={DEFAULT_PIPELINE_VISIBLE_COLUMNS}
+          locale={
+            searchText
+              ? {
+                  emptyText: (
+                    <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+                      <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+                    </div>
+                  ),
+                }
+              : undefined
+          }
           pagination={false}
           rowKey="name"
           scroll={{ x: 1200 }}
+          searchProps={taskSearchProps}
           size="small"
           staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
           onChange={handleTableChange}
