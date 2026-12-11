@@ -12,14 +12,14 @@
  */
 
 import { Registry, RJSFSchema } from '@rjsf/utils';
-import { isArray, isObject } from 'lodash';
+import { isObject } from 'lodash';
 
 /** The schema of an array's items once any $ref is resolved, or undefined for a tuple or no items. */
 export const getArrayItemSchema = (
   schema: RJSFSchema,
   registry: Registry
 ): RJSFSchema | undefined => {
-  if (!isObject(schema.items) || isArray(schema.items)) {
+  if (!isObject(schema.items) || Array.isArray(schema.items)) {
     return undefined;
   }
 
