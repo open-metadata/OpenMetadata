@@ -60,6 +60,12 @@ export interface ToastProviderProps {
   position?: ToastPosition;
 }
 
+/**
+ * **What it is:** a transient notification (`showToast` / `toast`, one `ToastProvider` per app).
+ *
+ * **Use for** confirming that something finished (saved, copied, run started). **Don't use** for
+ * errors that need action — use `Alert` or an inline hint.
+ */
 export const ToastProvider = ({
   position = 'bottom-center',
 }: ToastProviderProps) => {

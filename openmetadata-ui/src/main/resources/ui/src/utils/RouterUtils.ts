@@ -653,7 +653,9 @@ export const getNotificationAlertDetailsPath = (fqn: string, tab?: string) => {
 export const getTagsDetailsPath = (entityFQN: string) => {
   let path = ROUTES.TAG_DETAILS;
   const classification = getPartialNameFromFQN(entityFQN, ['service']);
-  path = path.replace(PLACEHOLDER_ROUTE_FQN, classification);
+  path = path.replace(PLACEHOLDER_ROUTE_FQN, () =>
+    getEncodedFqn(classification)
+  );
 
   return path;
 };
@@ -675,6 +677,12 @@ export const getVersionPath = (
 
   return path;
 };
+
+export const getDataContractVersionPath = (fqn: string, version: string) =>
+  ROUTES.DATA_CONTRACT_VERSION.replace(
+    PLACEHOLDER_ROUTE_FQN,
+    getEncodedFqn(fqn)
+  ).replace(PLACEHOLDER_ROUTE_VERSION, version);
 
 export const getServiceDetailsPath = (
   serviceFQN: string,

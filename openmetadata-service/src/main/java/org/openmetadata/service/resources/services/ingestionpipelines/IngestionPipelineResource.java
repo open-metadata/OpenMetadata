@@ -958,13 +958,7 @@ public class IngestionPipelineResource
     IngestionPipeline ingestionPipeline =
         getInternal(uriInfo, securityContext, id, FIELDS, Include.NON_DELETED);
     decryptOrNullify(securityContext, ingestionPipeline, true);
-    if (pipelineServiceClient == null) {
-      return new PipelineServiceClientResponse()
-          .withCode(200)
-          .withReason("Pipeline Client Disabled");
-    }
-    repository.assertOwnsRunnerName(ingestionPipeline);
-    return pipelineServiceClient.killIngestion(ingestionPipeline);
+    return repository.killIngestionPipeline(uriInfo, ingestionPipeline);
   }
 
   @GET

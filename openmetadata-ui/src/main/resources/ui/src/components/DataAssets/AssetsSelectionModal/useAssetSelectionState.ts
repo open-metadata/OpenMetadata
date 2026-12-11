@@ -336,6 +336,10 @@ export const useAssetSelectionState = ({
   useEffect(() => {
     if (open) {
       fetchCurrentEntity().catch((err) => showErrorToast(err as AxiosError));
+    } else {
+      // A drawer stays mounted while closed, so a selection left from the last
+      // save or cancel would be sent again with the next one.
+      setSelectedItems(undefined);
     }
   }, [open, fetchCurrentEntity]);
 

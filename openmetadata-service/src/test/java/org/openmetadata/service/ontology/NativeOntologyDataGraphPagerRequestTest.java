@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.macasaet.fernet.Key;
@@ -21,8 +22,10 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -55,6 +58,7 @@ import org.openmetadata.service.jdbi3.OntologyReferenceDAO.AxiomPosition;
 import org.openmetadata.service.jdbi3.OntologyReferenceDAO.EdgeAxiomRow;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphPager.Cursor;
 import org.openmetadata.service.ontology.NativeOntologyDataGraphService.Cluster;
+import org.openmetadata.service.ontology.NativeOntologyDataGraphService.Link;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 
 class NativeOntologyDataGraphPagerRequestTest {
@@ -120,6 +124,56 @@ class NativeOntologyDataGraphPagerRequestTest {
   }
 
   @Test
+  void declaredPropertyEdgesAreReturnedOnceWhileLineageStillHasPages() {
+    final var loaded = List.of(prefix(1, new UUID(0, 999)));
+    givenVisible(1, 1);
+    givenLineageInTwoBatches(
+        edge(new UUID(0, 11), new UUID(0, 12)), edge(new UUID(0, 13), new UUID(0, 14)));
+    givenPropertyLinks(1);
+    final var pager = pager();
+    final var first = pager.page(READER, ONTOLOGY, request(loaded, clusters(0, 12)));
+    final var second =
+        pager.page(
+            READER, ONTOLOGY, request(first.getLoaded(), topology(first.getTopology().getAfter())));
+    assertEquals(1, first.getTopology().getEdges().size());
+    assertEquals(0, second.getTopology().getEdges().size());
+    assertNull(second.getTopology().getAfter());
+  }
+
+  @Test
+  void declaredPropertyEdgesPastOnePageContinueOnTheNextPage() {
+    final var loaded = List.of(prefix(1, new UUID(0, 999)));
+    givenVisible(1, 1);
+    givenPropertyLinks(501);
+    final var pager = pager();
+    final var first = pager.page(READER, ONTOLOGY, request(loaded, clusters(0, 12)));
+    final var second =
+        pager.page(
+            READER, ONTOLOGY, request(first.getLoaded(), topology(first.getTopology().getAfter())));
+    assertEquals(500, first.getTopology().getEdges().size());
+    assertEquals(1, second.getTopology().getEdges().size());
+    assertEquals(
+        URI.create("urn:property:500"),
+        second.getTopology().getEdges().getFirst().getPropertyIri());
+    assertNull(second.getTopology().getAfter());
+  }
+
+  @Test
+  void aPropertyEditBetweenPagesAsksForARefreshInsteadOfSkippingEdges() {
+    final var loaded = List.of(prefix(1, new UUID(0, 999)));
+    givenVisible(1, 1);
+    givenPropertyLinks(501);
+    final var pager = pager();
+    final var first = pager.page(READER, ONTOLOGY, request(loaded, clusters(0, 12)));
+    givenPropertyLinks(502);
+    final var next = request(first.getLoaded(), topology(first.getTopology().getAfter()));
+    assertEquals(
+        "The loaded graph changed. Refresh the graph.",
+        assertThrows(PreconditionFailedException.class, () -> pager.page(READER, ONTOLOGY, next))
+            .getMessage());
+  }
+
+  @Test
   void aRefusedCursorIsAnsweredBeforeAnyRead() {
     final var pager = unreadPager(CODEC);
     final var loaded = List.of(prefix(1, null));
@@ -173,6 +227,22 @@ class NativeOntologyDataGraphPagerRequestTest {
     assertEquals(53, page.getNextClusterOffset());
   }
 
+  @Test
+  void profileFactsAreComputedOnlyForTheClustersNotAlreadyLoaded() {
+    final var loaded = List.of(prefix(1, null));
+    givenVisible(1, 2);
+    final var ranked = List.of(new ConceptAssetCount(id(1), 1), new ConceptAssetCount(id(2), 1));
+    when(store.boundConcepts(ONTOLOGY, 2, 0)).thenReturn(ranked);
+    when(store.countBoundConcepts(ONTOLOGY)).thenReturn(2);
+    final var repeated = cluster(concept(1));
+    final var fresh = cluster(concept(2));
+    when(graph.clusters(any(), eq(ranked), eq(4))).thenReturn(List.of(repeated, fresh));
+    final NativeOntologyDataGraphPage page =
+        pager().page(READER, ONTOLOGY, request(loaded, clusters(0, 2)));
+    assertEquals(1, page.getClusters().size());
+    verify(graph).addProfileFacts(any(), eq(List.of(fresh)));
+  }
+
   private NativeOntologyDataGraphPager pager() {
     return pager(CODEC);
   }
@@ -190,6 +260,14 @@ class NativeOntologyDataGraphPagerRequestTest {
         unread(OntologyConceptBindingStore.class),
         unread(OntologyConceptBindingService.class),
         codec);
+  }
+
+  private void givenPropertyLinks(final int count) {
+    final Set<Link> links =
+        IntStream.range(0, count)
+            .mapToObj(index -> new Link(id(1), id(1), URI.create("urn:property:" + index)))
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+    when(graph.propertyLinks(any(), any(), anyMap())).thenReturn(links);
   }
 
   private void givenVisible(final int first, final int last) {
@@ -274,12 +352,20 @@ class NativeOntologyDataGraphPagerRequestTest {
 
   private static Cursor semanticAt(final String digest, final UUID axiom) {
     return new Cursor(
-        1, digest, new AxiomPosition("", axiom.toString()), 0, LineagePosition.FIRST, false, true);
+        1,
+        digest,
+        new AxiomPosition("", axiom.toString()),
+        0,
+        LineagePosition.FIRST,
+        false,
+        true,
+        0,
+        "");
   }
 
   private static Cursor lineageOnly(final List<NativeOntologyLoadedPrefix> loaded) {
     return new Cursor(
-        1, digest(loaded), AxiomPosition.FIRST, 0, LineagePosition.FIRST, true, false);
+        1, digest(loaded), AxiomPosition.FIRST, 0, LineagePosition.FIRST, true, false, 0, "");
   }
 
   private static String digest(final List<NativeOntologyLoadedPrefix> loaded) {

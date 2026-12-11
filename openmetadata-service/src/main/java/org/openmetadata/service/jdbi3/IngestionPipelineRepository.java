@@ -105,10 +105,12 @@ import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManager.SecretInventory;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
+import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.TimezoneUtil;
@@ -1160,6 +1162,86 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     }
   }
 
+  /**
+   * A deployed agent keeps the bot token of its last deploy (e.g. in a CronWorkflow or a ConfigMap),
+   * so a token issued to its bot reaches it only through a redeploy. Runs after the token is
+   * committed and off the request thread (ADR:2026-12-07-a-new-bot-token-redeploys-the-bots-agents).
+   */
+  public void redeployPipelinesOfBotUser(UUID botUserId) {
+    if (pipelineServiceClient != null) {
+      PostCommitActionQueue.runOrDefer(
+          () ->
+              AsyncService.getInstance()
+                  .executeDatabaseTask(
+                      AsyncService.DatabaseOperation.PIPELINE_REDEPLOY,
+                      botUserId.toString(),
+                      () -> redeployDeployedPipelinesOfBotUser(botUserId)));
+    }
+  }
+
+  void redeployDeployedPipelinesOfBotUser(UUID botUserId) {
+    try {
+      findFrom(botUserId, Entity.USER, Relationship.CONTAINS, Entity.BOT, Include.ALL).stream()
+          .findFirst()
+          .ifPresent(bot -> redeployDeployedPipelinesOf(bot.getName()));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not redeploy the agents of bot user {} with its new token: {} ({})",
+          botUserId,
+          extractErrorContext(e.getMessage()),
+          e.getClass().getSimpleName());
+    }
+  }
+
+  void redeployDeployedPipelinesOf(String botName) {
+    Set<String> bots = listBotNames();
+    listAll(new Fields(Set.of(Entity.FIELD_SERVICE)), new ListFilter(Include.NON_DELETED)).stream()
+        .filter(pipeline -> Boolean.TRUE.equals(pipeline.getDeployed()))
+        .filter(pipeline -> botName.equals(botOf(pipeline, bots)))
+        .map(pipeline -> stillDeployed(pipeline.getId()))
+        .flatMap(Optional::stream)
+        .forEach(this::redeployWithCurrentToken);
+  }
+
+  // Re-read just before deploying: an agent deleted, undeployed or edited since the list was taken
+  // must not get its old state back on the runner
+  private static Optional<IngestionPipeline> stillDeployed(UUID pipelineId) {
+    IngestionPipeline current =
+        Entity.getEntityOrNull(
+            Entity.INGESTION_PIPELINE, pipelineId, Entity.FIELD_SERVICE, Include.NON_DELETED);
+    return Optional.ofNullable(current)
+        .filter(pipeline -> Boolean.TRUE.equals(pipeline.getDeployed()));
+  }
+
+  private static Set<String> listBotNames() {
+    return Entity.getEntityRepository(Entity.BOT)
+        .listAll(Fields.EMPTY_FIELDS, new ListFilter(Include.NON_DELETED))
+        .stream()
+        .map(EntityInterface::getName)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  // As OpenMetadataConnectionBuilder does, a pipeline type without a bot of its own runs as the
+  // ingestion bot
+  private static String botOf(IngestionPipeline pipeline, Set<String> bots) {
+    String typeBot = OpenMetadataConnectionBuilder.getBotFromPipeline(pipeline);
+    return bots.contains(typeBot) ? typeBot : Entity.INGESTION_BOT_NAME;
+  }
+
+  // One agent's failure must not keep the others on the old token. The reason is cut down by
+  // extractErrorContext, so a runner echoing the config cannot put the token in the log.
+  private void redeployWithCurrentToken(IngestionPipeline pipeline) {
+    try {
+      deployPipelineBeforeUpdate(pipeline);
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not redeploy '{}' with the new token of its bot; redeploy it by hand: {} ({})",
+          pipeline.getFullyQualifiedName(),
+          extractErrorContext(e.getMessage()),
+          e.getClass().getSimpleName());
+    }
+  }
+
   private void deletePipelineStatuses(IngestionPipeline entity) {
     daoCollection
         .entityExtensionTimeSeriesDao()
@@ -2193,6 +2275,54 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     recordQueuedPipelineStatus(
         uriInfo, ingestionPipeline.getFullyQualifiedName(), response.getRunId());
     return response;
+  }
+
+  /**
+   * A killed workflow usually dies before it can report its end, so the server records the kill
+   * itself or the run shows as running forever. ADR:2026-12-03-a-killed-ingestion-run-ends-failed
+   */
+  public PipelineServiceClientResponse killIngestionPipeline(
+      UriInfo uriInfo, IngestionPipeline ingestionPipeline) {
+    PipelineServiceClientResponse response;
+    if (pipelineServiceClient == null) {
+      response =
+          new PipelineServiceClientResponse().withCode(200).withReason("Pipeline Client Disabled");
+    } else {
+      assertOwnsRunnerName(ingestionPipeline);
+      response = pipelineServiceClient.killIngestion(ingestionPipeline);
+      if (isSuccessful(response)) {
+        failRunsInProgress(uriInfo, ingestionPipeline.getFullyQualifiedName());
+      }
+    }
+    return response;
+  }
+
+  private static boolean isSuccessful(PipelineServiceClientResponse response) {
+    return response != null && response.getCode() >= 200 && response.getCode() < 300;
+  }
+
+  private void failRunsInProgress(UriInfo uriInfo, String pipelineFqn) {
+    long killedAt = System.currentTimeMillis();
+    getRecentPipelineStatuses(pipelineFqn).stream()
+        .filter(run -> isRunGoing(run) && !nullOrEmpty(run.getRunId()))
+        .forEach(run -> failKilledRun(uriInfo, pipelineFqn, run, killedAt));
+  }
+
+  // The kill already succeeded, so a failed write must not turn the response into an error.
+  private void failKilledRun(
+      UriInfo uriInfo, String pipelineFqn, PipelineStatus run, long killedAt) {
+    try {
+      addPipelineStatus(
+          uriInfo,
+          pipelineFqn,
+          run.withPipelineState(PipelineStatusType.FAILED).withEndDate(killedAt));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Failed to record killed run [{}] of pipeline [{}] as failed: {}",
+          run.getRunId(),
+          pipelineFqn,
+          e.getMessage());
+    }
   }
 
   // Single deploy-time hook for enableStreamableLogs, shared by every deploy path.

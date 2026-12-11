@@ -14,7 +14,6 @@
 import {
   Box,
   Button,
-  Card,
   Toggle,
   Typography,
 } from '@openmetadata/ui-core-components';
@@ -30,31 +29,32 @@ import {
   Fragment,
   lazy,
   RefObject,
-  useCallback,
   useEffect,
-  useRef,
+  useMemo,
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { observerOptions } from '../../../constants/Mydata.constants';
 import { EntityType } from '../../../enums/entity.enum';
-import { FeedFilter } from '../../../enums/mydata.enum';
-import { Paging } from '../../../generated/type/paging';
+import { Conversation } from '../../../generated/entity/feed/conversation';
 import { useCloseOnNavigation } from '../../../hooks/useCloseOnNavigation';
 import { useElementInView } from '../../../hooks/useElementInView';
-import {
-  createConversation,
-  listConversations,
-} from '../../../rest/conversationsAPI';
+import { createConversation } from '../../../rest/conversationsAPI';
 import { TaskStatusGroup } from '../../../rest/tasksAPI';
 import { getEntityFQN, getEntityType } from '../../../utils/FeedUtilsPure';
+import { getTaskEntityType } from '../../../utils/TaskUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
-import ActivityFeedCardNew from '../ActivityFeedCardNew/ActivityFeedcardNew.component';
+import FeedItemDetail from '../ActivityFeedPanel/FeedItemDetail';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import {
+  useFeedConversations,
+  useFeedTasks,
+  useLoadMoreWhenInView,
+} from '../ActivityFeedProvider/useFeedLists';
 import { ActivityThreadPanelBodyProp } from './ActivityThreadPanel.interface';
 
 const TaskTabNew = withSuspenseFallback(
@@ -81,82 +81,46 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   threadLink,
   onCancel,
   className,
-  showHeader = true,
   view,
 }) => {
   const { t } = useTranslation();
   const {
-    entityThread: conversations,
-    entityPaging,
-    getTaskData,
-    loading,
-    refreshActivityFeed,
     selectedTask,
     selectedThread: selectedConversation,
     setActiveTask,
     setActiveThread: setActiveConversation,
-    tasks,
   } = useActivityFeedProvider();
   const [showNewConversation, setShowNewConversation] = useState(false);
-  const [paging, setPaging] = useState<Paging>({} as Paging);
-  const [isConversationLoading, setIsConversationLoading] = useState(false);
   const [taskStatusGroup, setTaskStatusGroup] = useState<TaskStatusGroup>(
     TaskStatusGroup.Open
   );
   const [elementRef, isInView] = useElementInView(observerOptions);
   useCloseOnNavigation(onCancel);
-  const conversationsRef = useRef(conversations);
 
   const isTaskType = view === 'tasks';
   const isConversationType = view === 'conversations';
   const isTaskClosed = taskStatusGroup === TaskStatusGroup.Closed;
 
-  const getPanelData = useCallback(
-    async (after?: string) => {
-      if (isTaskType) {
-        await getTaskData?.(
-          FeedFilter.ALL,
-          after,
-          (threadLink ? getEntityType(threadLink) : undefined) as EntityType,
-          threadLink ? getEntityFQN(threadLink) : undefined,
-          taskStatusGroup
-        );
-
-        return;
-      }
-
-      setIsConversationLoading(true);
-      try {
-        const response = await listConversations({
-          after,
-          entityLink: threadLink,
-        });
-        refreshActivityFeed(
-          after
-            ? [...conversationsRef.current, ...response.data]
-            : response.data
-        );
-        setPaging(response.paging);
-      } catch (error) {
-        showErrorToast(
-          error as AxiosError,
-          t('server.entity-fetch-error', {
-            entity: t('label.conversation-plural-lowercase'),
-          })
-        );
-      } finally {
-        setIsConversationLoading(false);
-      }
-    },
-    [
-      getTaskData,
-      isTaskType,
-      refreshActivityFeed,
-      taskStatusGroup,
-      threadLink,
-      t,
-    ]
+  const taskList = useFeedTasks({
+    entityType: (threadLink ? getEntityType(threadLink) : undefined) as
+      | EntityType
+      | undefined,
+    fqn: threadLink ? getEntityFQN(threadLink) : undefined,
+    taskStatusGroup,
+    enabled: isTaskType,
+  });
+  const conversationParams = useMemo(
+    () => ({ entityLink: threadLink }),
+    [threadLink]
   );
+  const conversationList = useFeedConversations(conversationParams, {
+    enabled: !isTaskType,
+    entityLabel: t('label.conversation-plural-lowercase'),
+  });
+  const { items: tasks } = taskList;
+  const { items: conversations } = conversationList;
+  const activeList = isTaskType ? taskList : conversationList;
+  const isListLoading = activeList.isBusy;
 
   const onPostConversation = async (message: string) => {
     try {
@@ -164,7 +128,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
         about: threadLink,
         message,
       });
-      refreshActivityFeed([conversation, ...conversations]);
+      conversationList.prepend(conversation);
       setShowNewConversation(false);
     } catch (error) {
       showErrorToast(
@@ -182,10 +146,6 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   };
 
   useEffect(() => {
-    conversationsRef.current = conversations;
-  }, [conversations]);
-
-  useEffect(() => {
     const escapeKeyHandler = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onCancel?.();
@@ -198,27 +158,11 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
 
   useEffect(() => {
     setActiveConversation(undefined);
-    getPanelData();
-  }, [getPanelData, setActiveConversation]);
+  }, [isTaskType, taskStatusGroup, threadLink, setActiveConversation]);
 
-  useEffect(() => {
-    const currentPaging = isTaskType ? entityPaging : paging;
-    const currentLoading = isTaskType ? loading : isConversationLoading;
-    if (isInView && currentPaging?.after && !currentLoading) {
-      getPanelData(currentPaging.after);
-    }
-  }, [
-    entityPaging,
-    getPanelData,
-    isConversationLoading,
-    isInView,
-    isTaskType,
-    loading,
-    paging,
-  ]);
+  useLoadMoreWhenInView(activeList, isInView);
 
-  const hasNoConversations =
-    conversations.length === 0 && !isConversationLoading;
+  const hasNoConversations = conversations.length === 0 && !isListLoading;
 
   const newConversationHandler =
     conversations.length > 0 && isUndefined(selectedConversation)
@@ -240,9 +184,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
           {t('label.back')}
         </Button>
         <TaskTabNew
-          entityType={
-            (selectedTask.about?.type as EntityType) ?? EntityType.TABLE
-          }
+          entityType={getTaskEntityType(selectedTask) ?? EntityType.TABLE}
           hasGlossaryReviewer={false}
           owners={[]}
           task={selectedTask}
@@ -251,7 +193,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
     );
   };
 
-  const renderActiveConversationView = () => (
+  const renderActiveConversationView = (conversation: Conversation) => (
     <Fragment>
       <Button
         className="tw:mb-3"
@@ -262,23 +204,12 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
         onClick={onBack}>
         {t('label.back')}
       </Button>
-      {/* Framed like the list's cards, so the open thread reads as the same
-          conversation. Overflow stays visible: the reply composer's mention
-          list opens below the frame. */}
-      <Card className="tw:overflow-visible">
-        <ActivityFeedCardNew
-          isForFeedTab
-          isOpenInDrawer
-          isThreadPanel
-          showThread
-          feed={selectedConversation}
-        />
-      </Card>
+      <FeedItemDetail feed={conversation} />
     </Fragment>
   );
 
   const renderTaskList = () =>
-    tasks.length === 0 && !loading ? (
+    tasks.length === 0 && !isListLoading ? (
       <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
         <NoDataPlaceholder
           data-testid="no-data-placeholder"
@@ -298,7 +229,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
             isActive={selectedTask?.id === task.id}
             key={task.id}
             task={task}
-            onAfterClose={() => getPanelData()}
+            onAfterClose={taskList.refetch}
             onTaskClick={setActiveTask}
           />
         ))}
@@ -322,8 +253,6 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   );
 
   const renderListView = () => {
-    const isListLoading = isTaskType ? loading : isConversationLoading;
-
     return (
       <Fragment>
         {(showNewConversation || hasNoConversations) && isConversationType && (
@@ -365,7 +294,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
     }
     // A conversation picked for this panel shows only on its own tab.
     if (isConversationType && !isUndefined(selectedConversation)) {
-      return renderActiveConversationView();
+      return renderActiveConversationView(selectedConversation);
     }
 
     return renderListView();
@@ -374,7 +303,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   return (
     <Fragment>
       <div id="thread-panel-body">
-        {showHeader && isConversationType && (
+        {isConversationType && (
           <FeedPanelHeader
             hideCloseIcon
             onCancel={() => onCancel?.()}

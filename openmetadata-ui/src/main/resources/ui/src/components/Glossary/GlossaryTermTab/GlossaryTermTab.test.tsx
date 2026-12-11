@@ -23,7 +23,6 @@ import {
 import { omit } from 'lodash';
 import { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { PAGE_SIZE_LARGE } from '../../../constants/constants';
 import { EntityType } from '../../../enums/entity.enum';
 import {
   EntityStatus,
@@ -46,10 +45,12 @@ const mockSetGlossaryChildTerms = jest.fn();
 const mockGetFirstLevelGlossaryTermsPaginated = jest.fn();
 const mockGetGlossaryTermChildrenLazy = jest.fn();
 const mockSearchGlossaryTermsPaginated = jest.fn();
-const mockListTasks = jest.fn();
 const mockResolveTask = jest.fn();
 const mockPermissionForApproveOrReject = jest.fn();
 const mockShowSuccessToast = jest.fn();
+
+const mockGetGlossaryTermsByIds = jest.fn();
+const mockInvalidateQueries = jest.fn();
 
 jest.mock('../../../rest/glossaryAPI', () => ({
   getGlossaryTerms: jest
@@ -67,25 +68,58 @@ jest.mock('../../../rest/glossaryAPI', () => ({
   searchGlossaryTermsPaginated: jest
     .fn()
     .mockImplementation((...args) => mockSearchGlossaryTermsPaginated(...args)),
+  getGlossaryTermsByIds: jest
+    .fn()
+    .mockImplementation((...args) => mockGetGlossaryTermsByIds(...args)),
 }));
 
+let mockApprovalTasks: Record<string, unknown>[] = [];
+let mockApprovalTasksError: Error | null = null;
+let mockIsFetchingApprovalTasks = false;
+const mockUseTermApprovalTasks = jest.fn();
+const mockSetQueriesData = jest.fn();
+
 jest.mock('../../../hooks/governance/glossary/useGlossaryProposals', () => ({
+  APPROVAL_TASKS_QUERY_KEY: [
+    'governance',
+    'glossaryProposals',
+    'approvalTasks',
+  ],
   GLOSSARY_PROPOSALS_QUERY_KEY: ['governance', 'glossaryProposals'],
+  isApprovalTasksQuery: jest.requireActual(
+    '../../../hooks/governance/glossary/useGlossaryProposals'
+  ).isApprovalTasksQuery,
   useTermDerivations: jest.fn(() => []),
+  useTermApprovalTasks: jest.fn((pages: string[][]) => {
+    mockUseTermApprovalTasks(pages);
+
+    return {
+      tasks: mockApprovalTasks,
+      error: mockApprovalTasksError,
+      isPlaceholderData: false,
+      isFetching: mockIsFetchingApprovalTasks,
+    };
+  }),
 }));
 
 jest.mock('@tanstack/react-query', () => ({
   ...jest.requireActual('@tanstack/react-query'),
-  useQueryClient: jest.fn(() => ({ invalidateQueries: jest.fn() })),
+  useQueryClient: jest.fn(() => ({
+    invalidateQueries: mockInvalidateQueries,
+    setQueriesData: mockSetQueriesData,
+  })),
 }));
 
 jest.mock('../../../rest/tasksAPI', () => ({
-  listTasks: jest.fn().mockImplementation((...args) => mockListTasks(...args)),
   resolveTask: jest
     .fn()
     .mockImplementation((...args) => mockResolveTask(...args)),
   TaskCategory: { Approval: 'Approval' },
-  TaskEntityStatus: { Open: 'Open' },
+  TaskEntityStatus: {
+    Open: 'Open',
+    Approved: 'Approved',
+    Rejected: 'Rejected',
+  },
   TaskEntityType: {
     GlossaryApproval: 'GlossaryApproval',
     RequestApproval: 'RequestApproval',
@@ -402,7 +436,10 @@ describe('Test GlossaryTermTab component', () => {
         },
       ],
     });
-    mockListTasks.mockResolvedValue({ data: [] });
+    mockApprovalTasks = [];
+    mockApprovalTasksError = null;
+    mockIsFetchingApprovalTasks = false;
+    mockGetGlossaryTermsByIds.mockResolvedValue([]);
     mockResolveTask.mockResolvedValue({});
     mockPermissionForApproveOrReject.mockReturnValue({
       permission: false,
@@ -560,7 +597,7 @@ describe('Test GlossaryTermTab component', () => {
         within(screen.getByTestId('glossary-row-0')).getByTestId(
           'proposal-status-badge'
         )
-      ).toHaveTextContent('label.proposed-by-ai');
+      ).toHaveTextContent('label.ai-agent');
       expect(
         within(screen.getByTestId('glossary-row-0')).queryByTestId(
           `${aiDraft.fullyQualifiedName}-status`
@@ -584,12 +621,12 @@ describe('Test GlossaryTermTab component', () => {
       expect(proposedRow).toHaveClass('glossary-person-proposal-row');
 
       const workflowTrigger = within(proposedRow).getByRole('button', {
-        name: /label.proposed-by-name/,
+        name: /label\.proposed-by-proposer/,
       });
 
       expect(
         within(workflowTrigger).getByTestId('proposal-status-badge')
-      ).toHaveTextContent('label.proposed-by-name');
+      ).toHaveTextContent('label.proposed-by-proposer');
       expect(
         within(proposedRow).queryByText('Draft', { exact: true })
       ).not.toBeInTheDocument();
@@ -988,146 +1025,64 @@ describe('Test GlossaryTermTab component', () => {
     });
   });
 
-  describe('Glossary vs Glossary Term Context', () => {
-    it('should fetch tasks when isGlossary is true', async () => {
-      render(<GlossaryTermTab isGlossary />, {
-        wrapper: MemoryRouter,
-      });
-
-      await waitFor(() => {
-        expect(mockListTasks).toHaveBeenCalledWith(
-          expect.objectContaining({
-            status: 'Open',
-            category: 'Approval',
-            type: 'RequestApproval',
-            aboutEntity: mockedGlossaryTerms[0].fullyQualifiedName,
-            limit: PAGE_SIZE_LARGE,
-            fields: 'about,assignees,createdBy',
-          })
-        );
-      });
-    });
-
-    it('should fetch tasks when isGlossary is false', async () => {
-      render(<GlossaryTermTab isGlossary={false} />, {
-        wrapper: MemoryRouter,
-      });
-
-      await waitFor(() => {
-        expect(mockListTasks).toHaveBeenCalledWith(
-          expect.objectContaining({
-            status: 'Open',
-            category: 'Approval',
-            type: 'RequestApproval',
-            aboutEntity: mockedGlossaryTerms[0].fullyQualifiedName,
-            limit: PAGE_SIZE_LARGE,
-            fields: 'about,assignees,createdBy',
-          })
-        );
-      });
-    });
-  });
-
-  describe('Task Pagination (more than one page of open approval tasks)', () => {
-    it('follows the response cursor to load every open approval task', async () => {
-      const firstPage = Array.from({ length: PAGE_SIZE_LARGE }, (_, i) => ({
-        id: `task-${i}`,
-        about: {
-          type: EntityType.GLOSSARY_TERM,
-          fullyQualifiedName: `Business Glossary.Term${i}`,
-        },
-      }));
-      const secondPage = [
+  describe('Approval requests of the loaded rows', () => {
+    it('asks only for the terms awaiting review, nested ones included', async () => {
+      const [first, second] = mockedGlossaryTerms;
+      const third = {
+        ...first,
+        id: 'approved-term-id',
+        name: 'ApprovedTerm',
+        fullyQualifiedName: 'Business Glossary.ApprovedTerm',
+        children: undefined,
+      };
+      mockUseGlossaryStore.glossaryChildTerms = [
         {
-          id: `task-${PAGE_SIZE_LARGE}`,
-          about: {
-            type: EntityType.GLOSSARY_TERM,
-            fullyQualifiedName: 'Business Glossary.OldestPending',
-          },
+          ...first,
+          entityStatus: EntityStatus.InReview,
+          children: [
+            { ...second, entityStatus: EntityStatus.Draft, children: [] },
+          ],
         },
-      ];
-      mockListTasks
-        .mockResolvedValueOnce({
-          data: firstPage,
-          paging: { after: 'cursor-2' },
-        })
-        .mockResolvedValueOnce({ data: secondPage, paging: { after: null } });
+        { ...third, entityStatus: EntityStatus.Approved },
+      ] as ModifiedGlossaryTerm[];
 
       render(<GlossaryTermTab isGlossary />, { wrapper: MemoryRouter });
 
-      await waitFor(() => expect(mockListTasks).toHaveBeenCalledTimes(2));
-
-      expect(mockListTasks.mock.calls[0][0]).toEqual(
-        expect.objectContaining({ after: undefined })
-      );
-      expect(mockListTasks.mock.calls[1][0]).toEqual(
-        expect.objectContaining({ after: 'cursor-2' })
+      await waitFor(() =>
+        expect(mockUseTermApprovalTasks).toHaveBeenLastCalledWith([
+          [first.id],
+          [second.id],
+        ])
       );
     });
 
-    it('stops paging once the cursor is exhausted', async () => {
-      mockListTasks.mockResolvedValueOnce({
-        data: [
-          {
-            id: 'only-task',
-            about: {
-              type: EntityType.GLOSSARY_TERM,
-              fullyQualifiedName: 'Business Glossary.Only',
-            },
-          },
-        ],
-        paging: { after: undefined },
-      });
-
-      render(<GlossaryTermTab isGlossary />, { wrapper: MemoryRouter });
-
-      await waitFor(() => expect(mockListTasks).toHaveBeenCalledTimes(1));
-    });
-
-    it('keeps the oldest pending proposal decidable when its task lands on a later page', async () => {
-      const oldestFqn = 'Business Glossary.OldestPending';
+    it('offers approve and reject on a term whose approval request arrives', async () => {
       const term = {
         ...mockedGlossaryTerms[0],
         name: 'OldestPending',
         displayName: 'OldestPending',
-        fullyQualifiedName: oldestFqn,
+        fullyQualifiedName: 'Business Glossary.OldestPending',
         entityStatus: EntityStatus.InReview,
         childrenCount: 0,
         children: undefined,
       };
       mockUseGlossaryStore.glossaryChildTerms = [term as ModifiedGlossaryTerm];
-
-      mockListTasks
-        .mockResolvedValueOnce({
-          data: Array.from({ length: PAGE_SIZE_LARGE }, (_, i) => ({
-            id: `newer-task-${i}`,
-            about: {
-              type: EntityType.GLOSSARY_TERM,
-              fullyQualifiedName: `Business Glossary.Newer${i}`,
-            },
-          })),
-          paging: { after: 'cursor-2' },
-        })
-        .mockResolvedValueOnce({
-          data: [
-            {
-              id: 'task-50',
-              about: {
-                type: EntityType.GLOSSARY_TERM,
-                fullyQualifiedName: oldestFqn,
-              },
-              assignees: [{ id: 'user-1' }],
-            },
-          ],
-          paging: { after: null },
-        });
-
+      mockApprovalTasks = [
+        {
+          id: 'task-50',
+          about: {
+            type: EntityType.GLOSSARY_TERM,
+            fullyQualifiedName: term.fullyQualifiedName,
+          },
+          assignees: [{ id: 'user-1' }],
+        },
+      ];
       mockPermissionForApproveOrReject.mockImplementation(
         (record, _user, threads) => {
-          const entityLink = getGlossaryEntityLink(
-            record.fullyQualifiedName ?? ''
-          );
-          const task = threads[entityLink]?.[0];
+          const task =
+            threads[
+              getGlossaryEntityLink(record.fullyQualifiedName ?? '')
+            ]?.[0];
 
           return { permission: Boolean(task), taskId: task?.id ?? '' };
         }
@@ -1135,19 +1090,142 @@ describe('Test GlossaryTermTab component', () => {
 
       render(<GlossaryTermTab isGlossary={false} />, { wrapper: MemoryRouter });
 
-      await waitFor(() => expect(mockListTasks).toHaveBeenCalledTimes(2));
-      await waitFor(() => {
-        expect(
-          screen.getByTestId('OldestPending-approve-btn')
-        ).toBeInTheDocument();
-        expect(
-          screen.getByTestId('OldestPending-reject-btn')
-        ).toBeInTheDocument();
+      expect(
+        await screen.findByTestId('OldestPending-approve-btn')
+      ).toBeInTheDocument();
+      expect(
+        screen.getByTestId('OldestPending-reject-btn')
+      ).toBeInTheDocument();
+    });
+
+    it('drops a decided request from the cached list', async () => {
+      const term = {
+        ...mockedGlossaryTerms[0],
+        entityStatus: EntityStatus.InReview,
+      };
+      mockUseGlossaryStore.glossaryChildTerms = [term];
+      mockApprovalTasks = [
+        {
+          id: 'task-1',
+          about: {
+            type: EntityType.GLOSSARY_TERM,
+            fullyQualifiedName: term.fullyQualifiedName,
+          },
+        },
+      ];
+      mockPermissionForApproveOrReject.mockReturnValue({
+        permission: true,
+        taskId: 'task-1',
       });
+      mockResolveTask.mockResolvedValue({ id: 'task-1', status: 'Approved' });
+
+      render(<GlossaryTermTab isGlossary={false} />, { wrapper: MemoryRouter });
+
+      fireEvent.click(await screen.findByTestId(`${term.name}-approve-btn`));
+
+      await waitFor(() => expect(mockSetQueriesData).toHaveBeenCalled());
+      const update = mockSetQueriesData.mock.calls.at(-1)?.[1];
+
+      expect(
+        update([{ id: 'task-1' }, { id: 'task-2' }, { id: 'task-3' }])
+      ).toEqual([{ id: 'task-2' }, { id: 'task-3' }]);
+
+      const { predicate } = mockInvalidateQueries.mock.calls.at(-1)?.[0] ?? {};
+
+      expect(
+        predicate({
+          queryKey: ['governance', 'glossaryProposals', 'approvalTasks', ['x']],
+        })
+      ).toBe(false);
+      expect(
+        predicate({
+          queryKey: ['governance', 'glossaryProposals', 'proposal', 'x'],
+        })
+      ).toBe(true);
+    });
+
+    it('re-reads the status of a row whose request was decided elsewhere', async () => {
+      const term = {
+        ...mockedGlossaryTerms[0],
+        entityStatus: EntityStatus.InReview,
+      };
+      mockUseGlossaryStore.glossaryChildTerms = [term];
+      mockApprovalTasks = [
+        {
+          id: 'task-1',
+          about: {
+            type: EntityType.GLOSSARY_TERM,
+            fullyQualifiedName: term.fullyQualifiedName,
+          },
+        },
+      ];
+      mockGetGlossaryTermsByIds.mockResolvedValue([
+        { ...term, entityStatus: EntityStatus.Approved },
+      ]);
+      const { rerender } = render(<GlossaryTermTab isGlossary={false} />, {
+        wrapper: MemoryRouter,
+      });
+      await waitFor(() => expect(mockUseTermApprovalTasks).toHaveBeenCalled());
+
+      expect(mockGetGlossaryTermsByIds).not.toHaveBeenCalled();
+
+      mockApprovalTasks = [];
+      rerender(<GlossaryTermTab isGlossary={false} />);
+
+      await waitFor(() =>
+        expect(mockGetGlossaryTermsByIds).toHaveBeenCalledWith([term.id])
+      );
+      await waitFor(() =>
+        expect(mockSetGlossaryChildTerms).toHaveBeenCalledWith([
+          expect.objectContaining({
+            fullyQualifiedName: term.fullyQualifiedName,
+            entityStatus: EntityStatus.Approved,
+          }),
+        ])
+      );
     });
   });
 
   describe('Error Handling', () => {
+    it('shows a failing read once, not again on every failed refetch', async () => {
+      const { showErrorToast } = jest.requireMock('../../../utils/ToastUtils');
+      mockApprovalTasksError = new Error('Tasks error');
+      const { rerender } = render(<GlossaryTermTab isGlossary={false} />, {
+        wrapper: MemoryRouter,
+      });
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledTimes(1));
+
+      // A refocus refetch of a query that never had data clears its error while it runs.
+      for (let refocus = 0; refocus < 2; refocus += 1) {
+        mockApprovalTasksError = null;
+        mockIsFetchingApprovalTasks = true;
+        rerender(<GlossaryTermTab isGlossary={false} />);
+        mockApprovalTasksError = new Error('Tasks error');
+        mockIsFetchingApprovalTasks = false;
+        rerender(<GlossaryTermTab isGlossary={false} />);
+      }
+
+      expect(showErrorToast).toHaveBeenCalledTimes(1);
+
+      mockApprovalTasksError = null;
+      rerender(<GlossaryTermTab isGlossary={false} />);
+      mockApprovalTasksError = new Error('Tasks error again');
+      rerender(<GlossaryTermTab isGlossary={false} />);
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledTimes(2));
+    });
+
+    it('tells the user when the approval requests cannot be loaded', async () => {
+      const { showErrorToast } = jest.requireMock('../../../utils/ToastUtils');
+      mockApprovalTasksError = new Error('Tasks error');
+
+      render(<GlossaryTermTab isGlossary={false} />, { wrapper: MemoryRouter });
+
+      await waitFor(() =>
+        expect(showErrorToast).toHaveBeenCalledWith(mockApprovalTasksError)
+      );
+    });
+
     it('should handle API errors gracefully when fetching terms', async () => {
       mockGetFirstLevelGlossaryTermsPaginated.mockRejectedValue(
         new Error('API Error')
@@ -1188,18 +1266,6 @@ describe('Test GlossaryTermTab component', () => {
         expect(mockGetGlossaryTermChildrenLazy).toHaveBeenCalled();
       });
     });
-
-    it('should handle errors when fetching tasks', async () => {
-      mockListTasks.mockRejectedValue(new Error('Tasks error'));
-
-      render(<GlossaryTermTab isGlossary={false} />, {
-        wrapper: MemoryRouter,
-      });
-
-      await waitFor(() => {
-        expect(mockListTasks).toHaveBeenCalled();
-      });
-    });
   });
 
   describe('Task Management and Status Actions', () => {
@@ -1233,17 +1299,15 @@ describe('Test GlossaryTermTab component', () => {
       };
 
       mockUseGlossaryStore.glossaryChildTerms = [term];
-      mockListTasks.mockResolvedValue({
-        data: [
-          {
-            id: 'task-1',
-            about: {
-              fullyQualifiedName: term.fullyQualifiedName,
-            },
-            assignees: [{ id: 'user-1' }],
+      mockApprovalTasks = [
+        {
+          id: 'task-1',
+          about: {
+            fullyQualifiedName: term.fullyQualifiedName,
           },
-        ],
-      });
+          assignees: [{ id: 'user-1' }],
+        },
+      ];
       mockPermissionForApproveOrReject.mockReturnValue({
         permission: true,
         taskId: 'task-1',
@@ -1279,8 +1343,17 @@ describe('Test GlossaryTermTab component', () => {
         );
       });
 
-      expect(mockShowSuccessToast).toHaveBeenCalledWith('Vote recorded.');
+      expect(mockShowSuccessToast).toHaveBeenCalledWith(
+        'message.vote-recorded'
+      );
       expect(mockSetGlossaryChildTerms).not.toHaveBeenCalled();
+
+      const update = mockSetQueriesData.mock.calls.at(-1)?.[1];
+
+      expect(update([{ id: 'task-1' }, { id: 'task-2' }])).toEqual([
+        { id: 'task-1', status: 'Open', assignees: [{ id: 'user-2' }] },
+        { id: 'task-2' },
+      ]);
     });
 
     it('should require and submit a comment when rejecting from the glossary list', async () => {
@@ -1289,15 +1362,13 @@ describe('Test GlossaryTermTab component', () => {
         entityStatus: EntityStatus.InReview,
       };
       mockUseGlossaryStore.glossaryChildTerms = [term];
-      mockListTasks.mockResolvedValue({
-        data: [
-          {
-            id: 'task-1',
-            about: { fullyQualifiedName: term.fullyQualifiedName },
-            assignees: [{ id: 'user-1' }],
-          },
-        ],
-      });
+      mockApprovalTasks = [
+        {
+          id: 'task-1',
+          about: { fullyQualifiedName: term.fullyQualifiedName },
+          assignees: [{ id: 'user-1' }],
+        },
+      ];
       mockPermissionForApproveOrReject.mockReturnValue({
         permission: true,
         taskId: 'task-1',

@@ -215,10 +215,13 @@ jest.mock('../../utils/EntityDisplayPureUtils', () => ({
 jest.mock('../../utils/RecentActivityUtils', () => ({
   addToRecentViewed: jest.fn(),
 }));
-jest.mock('../../utils/FeedUtilsPure', () => ({
-  fetchEntityActivityCountInto: jest.fn(),
-  fetchEntityTaskCountsInto: jest.fn(),
-  getFeedCounts: jest.fn().mockReturnValue(0),
+jest.mock('../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 jest.mock('../../utils/TagsUtils', () => ({
   sortTagsCaseInsensitive: jest.fn().mockImplementation((tags) => tags),

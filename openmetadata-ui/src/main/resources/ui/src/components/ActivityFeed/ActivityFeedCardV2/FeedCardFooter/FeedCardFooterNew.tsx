@@ -16,7 +16,6 @@ import {
   Box,
   ButtonUtility,
 } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
 import { noop } from 'lodash';
 import { MouseEvent, useCallback, useMemo } from 'react';
 import {
@@ -25,14 +24,12 @@ import {
 } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { FEED_FOOTER_AVATAR_SIZE } from '../../../../constants/Feeds.constants';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../../enums/reactions.enum';
 import { ReactionType } from '../../../../generated/type/reaction';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
-import { useActivityFeedProvider } from '../../ActivityFeedProvider/ActivityFeedProvider';
+import { useActivityFeedActions } from '../../ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../../ActivityFeedProvider/useFeedActions';
 import Reactions from '../../Reactions/Reactions';
 import FeedCardReplyButton from '../FeedCardReplyButton/FeedCardReplyButton';
 import { FeedCardFooterProps } from './FeedCardFooter.interface';
@@ -43,14 +40,13 @@ const MAX_VISIBLE_AVATARS = 3;
 function FeedCardFooterNew({
   conversation,
   conversationId,
-  reply,
-  isReply = false,
   componentsVisibility,
   onReplyPress,
   showReplyCount = false,
 }: Readonly<FeedCardFooterProps>) {
   const { t } = useTranslation();
-  const { showDrawer, updateReactions } = useActivityFeedProvider();
+  const { showDrawer } = useActivityFeedActions();
+  const { updateReactions } = useFeedActions();
 
   const postLength = useMemo(
     () => conversation?.replyCount ?? 0,
@@ -69,20 +65,18 @@ function FeedCardFooterNew({
 
   const onReactionUpdate = useCallback(
     async (reaction: ReactionType, operation: ReactionOperation) => {
-      const target = reply ?? conversation;
-
-      if (!target) {
+      if (!conversation) {
         return;
       }
       await updateReactions(
-        target,
+        conversation,
         conversationId,
-        !isReply,
+        true,
         reaction,
         operation
       );
     },
-    [updateReactions, reply, conversation, conversationId, isReply]
+    [updateReactions, conversation, conversationId]
   );
 
   const showReplies = useCallback(() => {
@@ -123,11 +117,11 @@ function FeedCardFooterNew({
   };
 
   return (
-    <Box align="start" className={classNames({ 'm-y-md': isReply })}>
+    <Box align="start">
       <Box className="tw:w-full" data-testid="feed-card-footer" direction="col">
         <div>
           <Box align="center" className="w-full rounded-8" gap={1}>
-            {postLength > 0 && !isReply && !showReplyCount && (
+            {postLength > 0 && !showReplyCount && (
               <AvatarStack
                 avatarSize={FEED_FOOTER_AVATAR_SIZE}
                 // The avatar fills its button while the icons sit inside padding, so the
@@ -153,7 +147,7 @@ function FeedCardFooterNew({
               />
             )}
 
-            {isReplyButtonShown(isReply, componentsVisibility) && (
+            {isReplyButtonShown(componentsVisibility) && (
               <FeedCardReplyButton
                 count={postLength}
                 pressProps={repliesPressProps}
@@ -161,8 +155,7 @@ function FeedCardFooterNew({
               />
             )}
             <Reactions
-              reactions={(reply ?? conversation)?.reactions ?? []}
-              variant={ReactionsVariant.Pill}
+              reactions={conversation?.reactions ?? []}
               onReactionSelect={onReactionUpdate ?? noop}
             />
           </Box>

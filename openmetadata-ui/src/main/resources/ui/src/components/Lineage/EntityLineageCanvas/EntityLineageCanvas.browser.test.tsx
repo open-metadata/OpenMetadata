@@ -21,6 +21,7 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
+import { COLUMN_NODE_HEIGHT } from '../../../constants/Lineage.constants';
 import {
   entityConfig,
   EntityLabel,
@@ -802,6 +803,32 @@ describe('Lineage canvas', () => {
         expect(calls.puts.at(-1)?.edge.lineageDetails?.columnsLineage).toEqual(
           []
         );
+      },
+      scaled(90_000)
+    );
+
+    test(
+      'editable column rows keep the height column edges are placed at',
+      async () => {
+        await openCanvas({
+          downstream: [
+            { doc: tableWithColumns(43, 'orders_rows', ['id']), depth: 1 },
+          ],
+        });
+        await turnOnColumnLayer();
+        await userEvent.click(node(ROOT).getByTestId('lineage-filter-button'));
+        const column = page.getByTestId(`column-${ROOT_COLUMN}`);
+
+        await expect
+          .element(column.getByTestId('lineage-column-menu'))
+          .toBeInTheDocument();
+
+        // offsetHeight ignores the canvas zoom transform.
+        expect(
+          Math.abs(
+            (column.element() as HTMLElement).offsetHeight - COLUMN_NODE_HEIGHT
+          )
+        ).toBeLessThan(1.5);
       },
       scaled(90_000)
     );

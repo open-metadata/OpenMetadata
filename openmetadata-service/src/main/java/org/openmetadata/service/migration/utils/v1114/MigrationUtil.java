@@ -207,6 +207,10 @@ public class MigrationUtil {
    * Restores bot user role relationships that were deleted by the Flyway migration issue. The v004
    * migration deletes entity_relationship records where toEntity='role', which includes bot user
    * role assignments.
+   *
+   * <p>The data loss leaves a bot user with no role at all, so only a bot user that holds no role
+   * gets its default role back. A bot user that holds any role was not affected by the loss, and its
+   * roles may have been changed on purpose, so it is left as it is.
    */
   public static void restoreBotUserRolesIfMissing(Handle handle, ConnectionType connectionType) {
     try {
@@ -231,8 +235,8 @@ public class MigrationUtil {
           continue;
         }
 
-        if (hasUserRoleRelationship(handle, userId, roleId)) {
-          LOG.debug("Bot user {} already has role {}", bot.getName(), roleName);
+        if (hasAnyUserRoleRelationship(handle, userId)) {
+          LOG.debug("Bot user {} already has a role, skipping", bot.getName());
           continue;
         }
 
@@ -381,18 +385,17 @@ public class MigrationUtil {
     return results.isEmpty() ? null : results.get(0).get("id").toString();
   }
 
-  private static boolean hasUserRoleRelationship(Handle handle, String userId, String roleId) {
+  private static boolean hasAnyUserRoleRelationship(Handle handle, String userId) {
     String query =
         """
         SELECT COUNT(*) as cnt FROM entity_relationship
-        WHERE fromId = :userId AND toId = :roleId
+        WHERE fromId = :userId
         AND fromEntity = 'user' AND toEntity = 'role' AND relation = :relation
         """;
     Integer count =
         handle
             .createQuery(query)
             .bind("userId", userId)
-            .bind("roleId", roleId)
             .bind("relation", HAS_RELATIONSHIP)
             .mapTo(Integer.class)
             .one();

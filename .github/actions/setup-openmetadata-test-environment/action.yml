@@ -52,6 +52,9 @@ runs:
       with:
         java-version: '21'
         distribution: 'temurin'
+    - name: Use the CI Maven settings
+      if: ${{ inputs.fast-mode != 'true' }}
+      uses: ./.github/actions/maven-ci-settings
     - name: Configure Test Session Limit
       run: |
         if [ -z "${AUTHENTICATION_MAX_ACTIVE_SESSIONS_PER_USER:-}" ]; then
@@ -64,7 +67,7 @@ runs:
       uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
       env:
         INGESTION_DEPENDENCY: ${{ inputs.ingestion_dependency }}
-        MAVEN_ARGS: ${{ inputs.maven-args }}
+        MAVEN_ARGS: ${{ env.MAVEN_ARGS }} ${{ inputs.maven-args }}
         # Container startup must not synchronize the caller's host Python environment.
         VIRTUAL_ENV: ""
       with:

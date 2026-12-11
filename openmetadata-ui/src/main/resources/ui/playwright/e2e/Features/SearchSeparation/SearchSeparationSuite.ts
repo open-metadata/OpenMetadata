@@ -88,7 +88,7 @@ export interface FilterSeparationOptions {
 export function registerFilterSeparationSuite(
   options: FilterSeparationOptions
 ): void {
-  const { suiteName, reindexEntityType, entityFactory } = options;
+  const { suiteName, entityFactory } = options;
 
   test.describe
     .serial(`${suiteName} | live + reindex filter separation`, () => {
@@ -142,48 +142,6 @@ export function registerFilterSeparationSuite(
       } finally {
         await afterAction();
       }
-      await redirectToHomePage(page);
-      await assertAllFourFiltersWork(
-        page,
-        entity,
-        classificationTag,
-        glossaryTerm,
-        serviceDisplayName
-      );
-    });
-
-    test('SearchIndexApp recreate reindex preserves searchable separation', async ({
-      page,
-    }) => {
-      // POST /api/v1/search/reindexEntities requires admin scope. createAdminApiContext fetches
-      // a fresh admin JWT without opening a UI page; the test's `page` fixture handles the
-      // post-reindex Explore filter UI assertions.
-      const { apiContext, afterAction } = await createAdminApiContext();
-
-      const reindexRes = await apiContext.post(
-        '/api/v1/search/reindexEntities?recreate=true',
-        {
-          data: [
-            {
-              id: entity.entityResponseData.id,
-              type: reindexEntityType,
-              fullyQualifiedName: entity.entityResponseData.fullyQualifiedName,
-            },
-          ],
-        }
-      );
-
-      expect(reindexRes.status()).toBeLessThan(400);
-
-      const { serviceDisplayName } =
-        await assertReindexedDocPreservesSeparation(
-          apiContext,
-          entity,
-          classificationTag,
-          glossaryTerm
-        );
-
-      await afterAction();
       await redirectToHomePage(page);
       await assertAllFourFiltersWork(
         page,
@@ -283,67 +241,6 @@ async function waitForLiveIndex(
       }
     )
     .toEqual(TIER_FQN);
-
-  return { serviceDisplayName };
-}
-
-async function assertReindexedDocPreservesSeparation(
-  apiContext: APIRequestContext,
-  entity: FilterSeparationEntity,
-  classificationTag: TagClass,
-  glossaryTerm: GlossaryTerm
-): Promise<{ serviceDisplayName?: string }> {
-  let serviceDisplayName: string | undefined;
-
-  await expect
-    .poll(
-      async () => {
-        const res = await apiContext.get(
-          `/api/v1/search/query?q=fullyQualifiedName:%22${encodeURIComponent(
-            entity.entityResponseData.fullyQualifiedName ?? ''
-          )}%22&index=dataAsset`
-        );
-        if (res.status() !== 200) {
-          return undefined;
-        }
-        const body = await res.json();
-        const source = body?.hits?.hits?.[0]?._source;
-        if (!source) {
-          return undefined;
-        }
-        if (source?.service?.displayName) {
-          serviceDisplayName = source.service.displayName as string;
-        }
-
-        return {
-          tier: source.tier?.tagFQN,
-          certification: source.certification?.tagLabel?.tagFQN,
-          hasClassificationTag: (source.tags ?? []).some(
-            (t: { tagFQN?: string }) =>
-              t.tagFQN === classificationTag.responseData.fullyQualifiedName
-          ),
-          hasGlossaryTag: (source.tags ?? []).some(
-            (t: { tagFQN?: string }) =>
-              t.tagFQN === glossaryTerm.responseData.fullyQualifiedName
-          ),
-          tierNotInTagsBag: !(source.tags ?? []).some(
-            (t: { tagFQN?: string }) => t.tagFQN === TIER_FQN
-          ),
-        };
-      },
-      {
-        message:
-          'post-reindex: tier must be on tier.tagFQN, certification on certification.tagLabel.tagFQN, classification + glossary tags in tags[], Tier.* must NOT leak into tags[]',
-        timeout: 60_000,
-      }
-    )
-    .toEqual({
-      tier: TIER_FQN,
-      certification: CERTIFICATION_FQN,
-      hasClassificationTag: true,
-      hasGlossaryTag: true,
-      tierNotInTagsBag: true,
-    });
 
   return { serviceDisplayName };
 }

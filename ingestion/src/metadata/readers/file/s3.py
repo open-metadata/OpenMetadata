@@ -19,7 +19,7 @@ from typing import Any
 from metadata.generated.schema.entity.services.connections.database.datalake.s3Config import (
     S3Config,
 )
-from metadata.readers.file.base import Reader, ReadException
+from metadata.readers.file.base import FileMissingException, Reader, ReadException
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
@@ -66,7 +66,10 @@ class S3Reader(Reader):
         except Exception as err:
             if verbose:
                 logger.debug(traceback.format_exc())
-            raise ReadException(f"Error fetching file [{path}] from S3: {err}")  # noqa: B904
+            response = getattr(err, "response", None)
+            error_code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
+            error_class = FileMissingException if error_code in ("NoSuchKey", "404") else ReadException
+            raise error_class(f"Error fetching file [{path}] from S3: {err}")  # noqa: B904
 
     def _get_tree(self) -> list[str]:
         """

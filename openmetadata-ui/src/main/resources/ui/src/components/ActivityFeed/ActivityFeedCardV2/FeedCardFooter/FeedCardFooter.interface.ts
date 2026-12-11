@@ -11,16 +11,11 @@
  *  limitations under the License.
  */
 
-import {
-  Conversation,
-  ConversationReply,
-} from '../../../../generated/entity/feed/conversation';
+import { Conversation } from '../../../../generated/entity/feed/conversation';
 
 export interface FeedCardFooterProps {
   conversation?: Conversation;
   conversationId: string;
-  reply?: ConversationReply;
-  isReply?: boolean;
   componentsVisibility?: {
     showThreadIcon?: boolean;
     showRepliesContainer?: boolean;

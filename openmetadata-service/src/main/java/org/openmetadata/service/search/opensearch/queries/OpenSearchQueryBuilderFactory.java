@@ -27,6 +27,11 @@ public class OpenSearchQueryBuilderFactory implements QueryBuilderFactory {
   }
 
   @Override
+  public OMQueryBuilder termQuery(String field, boolean value) {
+    return new OpenSearchQueryBuilder().termQuery(field, value);
+  }
+
+  @Override
   public OMQueryBuilder termsQuery(String field, List<String> values) {
     return new OpenSearchQueryBuilder().termsQuery(field, values);
   }

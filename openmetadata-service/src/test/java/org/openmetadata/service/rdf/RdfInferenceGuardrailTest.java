@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -32,6 +33,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.service.rdf.RdfRepository.InferenceQueryResult;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /** OpenMetadata never pulls the RDF store into its own heap to answer an inference request. */
 class RdfInferenceGuardrailTest {
@@ -39,6 +41,8 @@ class RdfInferenceGuardrailTest {
       "ASK { <http://example.com/a> <http://example.com/p> <http://example.com/b> }";
   private static final String DIRECT_RESULT = "{\"head\":{},\"boolean\":true}";
   private static final String JSON_LD = "application/ld+json";
+  private static final AccessScope SCOPE =
+      AccessScope.system(AccessScope.SystemReason.RDF_INTERNAL_READ);
   private static final String TRIPLE_TERM_CONSTRUCT =
       "CONSTRUCT { <http://example.com/r> <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> "
           + "<<( <http://example.com/a> <http://example.com/p> <http://example.com/b> )>> } WHERE {}";
@@ -46,7 +50,7 @@ class RdfInferenceGuardrailTest {
   @ParameterizedTest
   @ValueSource(strings = {"rdfs", "owl", "RDFS"})
   void inferenceLevelsWithoutARemoteReasonerAreUnavailable(final String inferenceLevel) {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     final RdfRepository repository = repository(storage, materializedInference());
 
     final ServiceUnavailableException exception =
@@ -54,7 +58,7 @@ class RdfInferenceGuardrailTest {
             ServiceUnavailableException.class,
             () ->
                 repository.executeSparqlQueryWithInferenceResult(
-                    ASK_QUERY, "json", inferenceLevel));
+                    ASK_QUERY, "json", inferenceLevel, SCOPE));
 
     assertTrue(exception.getMessage().contains(inferenceLevel.toLowerCase(Locale.ROOT)));
     verifyNoInteractions(storage);
@@ -62,23 +66,23 @@ class RdfInferenceGuardrailTest {
 
   @Test
   void customInferenceIsUnavailableWithoutMaterializedRules() {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     final RdfRepository repository = repository(storage, new RdfConfiguration().withEnabled(true));
 
     assertThrows(
         ServiceUnavailableException.class,
-        () -> repository.executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "custom"));
+        () -> repository.executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "custom", SCOPE));
     verifyNoInteractions(storage);
   }
 
   @Test
   void customInferenceReadsTheMaterializedRuleGraphs() {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     when(storage.executeSparqlQuery(ASK_QUERY, "json")).thenReturn(DIRECT_RESULT);
 
     final InferenceQueryResult result =
         repository(storage, materializedInference())
-            .executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "custom");
+            .executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "custom", SCOPE);
 
     assertEquals(DIRECT_RESULT, result.results());
     assertNull(result.warning());
@@ -87,7 +91,7 @@ class RdfInferenceGuardrailTest {
 
   @Test
   void configuredDefaultInferenceNoLongerChangesPlainQueries() {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     when(storage.executeSparqlQuery(ASK_QUERY, "json")).thenReturn(DIRECT_RESULT);
     final RdfConfiguration config =
         new RdfConfiguration()
@@ -103,7 +107,7 @@ class RdfInferenceGuardrailTest {
   @ParameterizedTest
   @ValueSource(strings = {"none", "custom"})
   void passesTheStorageJsonLdRejectionThroughTheInferenceWrapper(final String inferenceLevel) {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     when(storage.executeSparqlQuery(TRIPLE_TERM_CONSTRUCT, JSON_LD))
         .thenThrow(new UnsupportedRdfSerializationException(RdfSerializationFormat.JSON_LD));
     final RdfRepository repository = repository(storage, materializedInference());
@@ -112,23 +116,31 @@ class RdfInferenceGuardrailTest {
         UnsupportedRdfSerializationException.class,
         () ->
             repository.executeSparqlQueryWithInferenceResult(
-                TRIPLE_TERM_CONSTRUCT, JSON_LD, inferenceLevel));
+                TRIPLE_TERM_CONSTRUCT, JSON_LD, inferenceLevel, SCOPE));
   }
 
   @Test
   void stillReportsOtherInferenceFailuresAsServerErrors() {
-    final RdfStorageInterface storage = mock(RdfStorageInterface.class);
+    final RdfStorageInterface storage = storage();
     when(storage.executeSparqlQuery(ASK_QUERY, "json"))
         .thenThrow(new RuntimeException("Fuseki unavailable"));
     final RdfRepository repository = repository(storage, new RdfConfiguration().withEnabled(true));
 
     assertThrows(
         IllegalStateException.class,
-        () -> repository.executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "none"));
+        () -> repository.executeSparqlQueryWithInferenceResult(ASK_QUERY, "json", "none", SCOPE));
   }
 
   private static RdfConfiguration materializedInference() {
     return new RdfConfiguration().withEnabled(true).withMaterializedInferenceEnabled(true);
+  }
+
+  /**
+   * Keeps the interface's default scoped overload, which forwards system reads to the unscoped
+   * method these tests stub.
+   */
+  private static RdfStorageInterface storage() {
+    return mock(RdfStorageInterface.class, CALLS_REAL_METHODS);
   }
 
   private static RdfRepository repository(

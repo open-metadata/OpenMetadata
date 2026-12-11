@@ -10,10 +10,17 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { Pipeline, Task } from '../../../generated/entity/data/pipeline';
+import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import { PipelineTaskTab } from './PipelineTaskTab';
 
@@ -83,6 +90,18 @@ jest.mock('../../Database/TableTags/TableTags.component', () =>
     </div>
   ))
 );
+jest.mock(
+  '../../Modals/ModalWithMarkdownEditor/ModalWithMarkdownEditor',
+  () => ({
+    ModalWithMarkdownEditor: jest.fn(({ onSave }) => (
+      <button
+        data-testid="save-description"
+        onClick={() => onSave('Edited description')}>
+        Save
+      </button>
+    )),
+  })
+);
 jest.mock('../../common/Table/TableV2', () =>
   jest.fn(({ columns, dataSource }) => (
     <div data-testid="task-table">
@@ -116,6 +135,27 @@ const mockTasks: Task[] = [
     name: 'load',
     fullyQualifiedName: 'svc.pipeline.load',
     description: 'Load task',
+    tags: [],
+  },
+];
+
+const pipelineTasks: Task[] = [
+  {
+    name: 'task_1_extract',
+    fullyQualifiedName: 'svc.pipeline.task_1_extract',
+    description: 'Extracts orders',
+    tags: [],
+  },
+  {
+    name: 'task_2_transform',
+    fullyQualifiedName: 'svc.pipeline.task_2_transform',
+    description: 'Cleans and joins orders',
+    tags: [],
+  },
+  {
+    name: 'task_3_load',
+    fullyQualifiedName: 'svc.pipeline.task_3_load',
+    description: 'Loads orders into the warehouse',
     tags: [],
   },
 ];
@@ -245,5 +285,76 @@ describe('PipelineTaskTab', () => {
     expect(getRenderedProps('glossary', mockTasks[0]).hasTagEditAccess).toBe(
       false
     );
+  });
+
+  it('saves a description to the edited task when sorting moves it to another row', async () => {
+    renderPipelineTaskTab({ tasks: pipelineTasks });
+
+    // A descending Name sort shows task_3_load in the first row (index 0).
+    act(() => {
+      getRenderedProps('description', pipelineTasks[2]).onClick();
+    });
+    fireEvent.click(await screen.findByTestId('save-description'));
+
+    await waitFor(() =>
+      expect(mockUseGenericContextResult.onUpdate).toHaveBeenCalledWith({
+        ...mockPipelineDetails,
+        tasks: [
+          pipelineTasks[0],
+          pipelineTasks[1],
+          { ...pipelineTasks[2], description: 'Edited description' },
+        ],
+      })
+    );
+  });
+
+  // A tag filter rebuilds each matched row as `{ ...task, children: [] }`, and
+  // the API rejects `children` on a task, so saves must not carry it over.
+  it('saves a description without the row-only children field when a tag filter is on', async () => {
+    const filteredRow = { ...pipelineTasks[2], children: [] };
+    renderPipelineTaskTab({ tasks: pipelineTasks });
+
+    act(() => {
+      getRenderedProps('description', filteredRow).onClick();
+    });
+    fireEvent.click(await screen.findByTestId('save-description'));
+
+    await waitFor(() =>
+      expect(mockUseGenericContextResult.onUpdate).toHaveBeenCalledWith({
+        ...mockPipelineDetails,
+        tasks: [
+          pipelineTasks[0],
+          pipelineTasks[1],
+          { ...pipelineTasks[2], description: 'Edited description' },
+        ],
+      })
+    );
+  });
+
+  it('saves tags without the row-only children field when a tag filter is on', async () => {
+    const filteredRow = { ...pipelineTasks[2], children: [] };
+    const selectedTag = {
+      tagFQN: 'PII.Sensitive',
+      source: TagSource.Classification,
+      labelType: LabelType.Manual,
+      state: State.Confirmed,
+    };
+    renderPipelineTaskTab({ tasks: pipelineTasks });
+
+    await act(async () => {
+      await getRenderedProps('tags', filteredRow).handleTagSelection(
+        [selectedTag],
+        filteredRow
+      );
+    });
+
+    expect(mockUseGenericContextResult.onUpdate).toHaveBeenCalledWith({
+      ...mockPipelineDetails,
+      tasks: [
+        pipelineTasks[0],
+        pipelineTasks[1],
+        { ...pipelineTasks[2], tags: [selectedTag] },
+      ],
+    });
   });
 });

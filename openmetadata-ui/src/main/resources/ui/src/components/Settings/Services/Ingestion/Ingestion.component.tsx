@@ -39,12 +39,12 @@ import AirflowMessageBanner from '../../../common/AirflowMessageBanner/AirflowMe
 import DeploymentSummaryCard from '../../../ServiceAgents/components/DeploymentSummaryCard.component';
 import MetadataAgentsView from '../../../ServiceAgents/components/MetadataAgentsView.component';
 import { IngestionProps } from './ingestion.interface';
-import './ingestion.less';
 
 const Ingestion: React.FC<IngestionProps> = ({
   agents,
   serviceDetails,
   ingestionPipelineList,
+  ingestionPagingInfo,
   airflowInformation,
   isLoading,
   isCollateAgentLoading,
@@ -174,7 +174,9 @@ const Ingestion: React.FC<IngestionProps> = ({
   }, [agentCounts, t]);
 
   return (
-    <div className="agents-tab" data-testid="ingestion-details-container">
+    <div
+      className="agents-tab tw:flex tw:flex-col tw:gap-4 tw:rounded-xl tw:border tw:border-utility-gray-blue-100 tw:bg-surface tw:p-5"
+      data-testid="ingestion-details-container">
       {/* Carries the reason the pipeline service cannot be reached, or that there is no pipeline
           service at all. It is the one place that explains why the agent controls below are
           disabled — and, when the client is switched off, why the ones that are still offered do
@@ -190,7 +192,7 @@ const Ingestion: React.FC<IngestionProps> = ({
         )}
       />
 
-      {/* `agents` is one page of the list; the Metadata badge count is the service's real total.
+      {/* `agents` is the service's whole list, read across every page, plus stream-discovered agents.
           Held back until that list is real — its counts read as "0 agents" otherwise. */}
       {!isAgentsLoading && (
         <DeploymentSummaryCard
@@ -226,6 +228,7 @@ const Ingestion: React.FC<IngestionProps> = ({
           ingestionPipelineList={ingestionPipelineList}
           isLoading={isAgentsLoading}
           isRefreshing={isLoading}
+          pagingInfo={ingestionPagingInfo}
           serviceCategory={serviceCategory}
           serviceDetails={serviceDetails}
           serviceName={decodedServiceFQN}

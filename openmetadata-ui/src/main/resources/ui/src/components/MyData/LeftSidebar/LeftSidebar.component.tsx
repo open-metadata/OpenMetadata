@@ -43,7 +43,7 @@ import {
 import AppModeSwitcher from '../../AppModeSwitcher/AppModeSwitcher';
 import { useAuthProvider } from '../../Auth/AuthProviders/AuthProvider';
 import BrandImage from '../../common/BrandImage/BrandImage';
-import './left-sidebar.less';
+import { HIDDEN_SCROLL_Y_CLASS } from './LeftSidebar.constants';
 
 const LeftSidebar = () => {
   const location = useCustomLocation();
@@ -261,16 +261,21 @@ const LeftSidebar = () => {
 
   return (
     <aside
-      className={classNames('app-sidebar', {
-        'sidebar-collapsed': isSidebarCollapsed,
-        'left-sidebar-col-rtl': isDirectionRTL,
-        'sidebar-open': !isSidebarCollapsed,
-        'tw:w-18 tw:min-w-18 tw:max-w-18': isSidebarCollapsed,
-        'tw:w-57 tw:min-w-57 tw:max-w-57': !isSidebarCollapsed,
-      })}
+      className={classNames(
+        'app-sidebar',
+        HIDDEN_SCROLL_Y_CLASS,
+        'tw:h-screen',
+        {
+          'sidebar-collapsed': isSidebarCollapsed,
+          'left-sidebar-col-rtl': isDirectionRTL,
+          'sidebar-open': !isSidebarCollapsed,
+          'tw:w-18 tw:min-w-18 tw:max-w-18': isSidebarCollapsed,
+          'tw:w-57 tw:min-w-57 tw:max-w-57': !isSidebarCollapsed,
+        }
+      )}
       data-testid="left-sidebar"
       dir={getLanguageDirection(i18n)}>
-      <div className="logo-container">
+      <div className="logo-container tw:my-5 tw:h-10 tw:px-7 tw:text-left">
         <Link className="flex-shrink-0" id="openmetadata_logo" to="/">
           <BrandImage
             className="vertical-middle h-full"
@@ -281,9 +286,11 @@ const LeftSidebar = () => {
           />
         </Link>
       </div>
-      <div className="left-sidebar-layout">
-        <Box className="menu-container" direction="col">
-          <nav aria-label={t('label.navigation')} className="top-menu">
+      <div className="left-sidebar-layout tw:h-[calc(100vh-80px)]">
+        <Box
+          className={`menu-container tw:h-full ${HIDDEN_SCROLL_Y_CLASS}`}
+          direction="col">
+          <nav aria-label={t('label.navigation')} className="top-menu tw:grow">
             <ul
               // Collapsed and expanded share one inset, so the 56px items keep their place.
               className="left-sidebar-menu tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:py-0 tw:ps-4 tw:pe-0">
@@ -296,7 +303,7 @@ const LeftSidebar = () => {
           </nav>
           <nav
             aria-label={t('label.setting-plural')}
-            className="bottom-menu tw:ps-4">
+            className="bottom-menu tw:shrink-0 tw:ps-4">
             <Divider className="tw:mt-4 tw:mb-2" />
             <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
               {[SETTING_ITEM, LOGOUT_ITEM].map((item) => (

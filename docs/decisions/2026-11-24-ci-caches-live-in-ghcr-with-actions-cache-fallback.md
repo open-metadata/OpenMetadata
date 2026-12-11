@@ -1,7 +1,7 @@
 # CI dependency caches live in GHCR with Actions-cache fallback
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-12-03 (the image carries failsafe's provider)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `test_ghcr_cache_pulls_authenticate_with_github_token` in `.github/scripts/tests/test_ci_speed_java_and_cache.py` and `test_ci_m2_cache_disables_attestations_so_untagged_prune_is_safe` in `.github/scripts/tests/test_prune_ghcr_package.py`
 - **Related:** PR #38624, ADR:2026-11-11-pull-request-jobs-restore-caches-but-never-save-them
@@ -19,3 +19,12 @@ Heavy CI dependency caches that do not depend on per-PR diffs live in GHCR under
 
 ## Consequences
 Moving `~/.m2` hydration and Playwright's ~1.3 GB ingestion images to GHCR keeps ~3.4 GB out of the 10 GB Actions cache budget and avoids Docker-in-Docker mount mismatches on Testcontainers runners (which stay on the host VM and copy `/m2/repository` from the `scratch` image). New callers of `hydrate-maven-cache` or `reusable-playwright-e2e.yml` must declare `packages: read` in their job/workflow permissions. Revisit only if GitHub raises the repository Actions cache quota enough to hold all caches comfortably without LRU eviction.
+
+## Amendment: the image carries failsafe's provider (2026-12-03)
+
+`dependency:go-offline` stays best effort, but the image now also fetches the failsafe plugin and
+its `surefire-junit-platform` provider at the version the integration-test module pins, and its
+build fails if either is missing. It downloads through `.github/maven/ci-settings.xml` (Google's
+mirror of Central first, Central as the fallback, backoff on 429). The integration-test lanes no
+longer restore this cache; it now serves the build jobs
+(ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle).

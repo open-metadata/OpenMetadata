@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
@@ -18,7 +20,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -34,12 +40,14 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.api.configuration.LogStorageConfiguration;
+import org.openmetadata.schema.entity.Bot;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
@@ -51,6 +59,7 @@ import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline
 import org.openmetadata.schema.metadataIngestion.LogLevels;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
 import org.openmetadata.schema.metadataIngestion.TestSuitePipeline;
+import org.openmetadata.schema.security.client.OpenMetadataJWTClientConfig;
 import org.openmetadata.schema.security.secrets.SecretsManagerConfiguration;
 import org.openmetadata.schema.security.secrets.SecretsManagerProvider;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
@@ -59,6 +68,7 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
 import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
@@ -68,7 +78,9 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
+import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
+import org.slf4j.LoggerFactory;
 
 class IngestionPipelineRepositoryTest {
 
@@ -653,6 +665,220 @@ class IngestionPipelineRepositoryTest {
 
       deploy.run();
     }
+  }
+
+  // A deployed agent keeps the token of its last deploy, so a new bot token must be redeployed
+  @Test
+  void aNewBotTokenRedeploysTheDeployedAgentsOfThatBot() {
+    List<String> redeployed = new ArrayList<>();
+    IngestionPipelineRepository agents =
+        repositoryWithAgents(recordingRedeploys(redeployed), agentsOfSeveralBots());
+
+    redeployWithBotToken(agents, Entity.INGESTION_BOT_NAME, CURRENT_BOT_TOKEN);
+
+    assertEquals(
+        List.of("metadata-agent=" + CURRENT_BOT_TOKEN, "insights-agent=" + CURRENT_BOT_TOKEN),
+        redeployed);
+  }
+
+  @Test
+  void aNewTokenOfABotWithItsOwnPipelineTypeRedeploysOnlyThatType() {
+    List<String> redeployed = new ArrayList<>();
+    IngestionPipelineRepository agents =
+        repositoryWithAgents(recordingRedeploys(redeployed), agentsOfSeveralBots());
+
+    redeployWithBotToken(agents, USAGE_BOT_NAME, CURRENT_BOT_TOKEN);
+
+    assertEquals(List.of("usage-agent=" + CURRENT_BOT_TOKEN), redeployed);
+  }
+
+  @Test
+  void aFailedRedeployLogsNoTokenAndStillRedeploysTheOtherAgents() {
+    List<String> redeployed = new ArrayList<>();
+    PipelineServiceClientInterface client = recordingRedeploys(redeployed);
+    doThrow(new PipelineServiceClientException("rejected workflow, config: " + SENTINEL_TOKEN))
+        .when(client)
+        .deployPipeline(argThat(pipeline -> "metadata-agent".equals(pipeline.getName())), any());
+    IngestionPipelineRepository agents = repositoryWithAgents(client, agentsOfSeveralBots());
+    ListAppender<ILoggingEvent> logs = captureLogs();
+
+    try {
+      redeployWithBotToken(agents, Entity.INGESTION_BOT_NAME, SENTINEL_TOKEN);
+    } finally {
+      repositoryLogger().detachAppender(logs);
+    }
+
+    assertEquals(List.of("insights-agent=" + SENTINEL_TOKEN), redeployed);
+    assertTrue(
+        logs.list.stream().anyMatch(event -> event.getFormattedMessage().contains("metadata")));
+    assertTrue(
+        logs.list.stream()
+            .noneMatch(event -> event.getFormattedMessage().contains(SENTINEL_TOKEN)));
+  }
+
+  // The list is minutes old by its last agent on a large install
+  @Test
+  void anAgentDeletedOrUndeployedAfterTheListIsNotRedeployed() {
+    List<String> redeployed = new ArrayList<>();
+    List<IngestionPipeline> listed = agentsOfSeveralBots();
+    IngestionPipelineRepository agents =
+        repositoryWithAgents(recordingRedeploys(redeployed), listed);
+    IngestionPipeline insights = listed.get(3);
+    List<IngestionPipeline> current =
+        List.of(
+            agent(insights.getName(), insights.getPipelineType(), false).withId(insights.getId()));
+
+    withBotToken(
+        CURRENT_BOT_TOKEN,
+        current,
+        () -> agents.redeployDeployedPipelinesOf(Entity.INGESTION_BOT_NAME));
+
+    assertEquals(List.of(), redeployed);
+  }
+
+  @Test
+  void aNewTokenForABotUserRedeploysTheAgentsOfItsBot() {
+    List<String> redeployed = new ArrayList<>();
+    List<IngestionPipeline> listed = agentsOfSeveralBots();
+    IngestionPipelineRepository agents =
+        repositoryWithAgents(recordingRedeploys(redeployed), listed);
+    UUID usageBotUser = UUID.randomUUID();
+    doReturn(List.of(new EntityReference().withType(Entity.BOT).withName(USAGE_BOT_NAME)))
+        .when(agents)
+        .findFrom(usageBotUser, Entity.USER, Relationship.CONTAINS, Entity.BOT, Include.ALL);
+
+    withBotToken(
+        CURRENT_BOT_TOKEN, listed, () -> agents.redeployDeployedPipelinesOfBotUser(usageBotUser));
+
+    assertEquals(List.of("usage-agent=" + CURRENT_BOT_TOKEN), redeployed);
+  }
+
+  // Counted like every other bounded async DB task, so a long fan-out shows in the metrics
+  @Test
+  void theRedeployOfABotsAgentsRunsAsACountedDatabaseTask() {
+    IngestionPipelineRepository agents =
+        repositoryWithClient(mock(PipelineServiceClientInterface.class));
+    AsyncService async = mock(AsyncService.class);
+    UUID botUser = UUID.randomUUID();
+
+    try (MockedStatic<AsyncService> asyncService = Mockito.mockStatic(AsyncService.class)) {
+      asyncService.when(AsyncService::getInstance).thenReturn(async);
+      agents.redeployPipelinesOfBotUser(botUser);
+    }
+
+    verify(async)
+        .executeDatabaseTask(
+            eq(AsyncService.DatabaseOperation.PIPELINE_REDEPLOY),
+            eq(botUser.toString()),
+            any(Runnable.class));
+  }
+
+  private static final String USAGE_BOT_NAME = "usage-bot";
+  private static final String CURRENT_BOT_TOKEN = "eyJhbGciOiJSUzI1NiJ9.current-bot-token.sig";
+  private static final String SENTINEL_TOKEN =
+      "eyJhbGciOiJSUzI1NiJ9.sentinel-token-that-must-never-be-logged.sig";
+
+  /** Deployed agents of the ingestion and usage bots, one never deployed, one with no bot. */
+  private static List<IngestionPipeline> agentsOfSeveralBots() {
+    return List.of(
+        agent("metadata-agent", PipelineType.METADATA, true),
+        agent("never-deployed-agent", PipelineType.METADATA, false),
+        agent("usage-agent", PipelineType.USAGE, true),
+        agent("insights-agent", PipelineType.DATA_INSIGHT, true));
+  }
+
+  private static IngestionPipeline agent(String name, PipelineType type, boolean deployed) {
+    return deployedPipelineScheduledAt("0 * * * *")
+        .withId(UUID.randomUUID())
+        .withName(name)
+        .withFullyQualifiedName("test-service." + name)
+        .withPipelineType(type)
+        .withDeployed(deployed);
+  }
+
+  private static PipelineServiceClientInterface recordingRedeploys(List<String> redeployed) {
+    PipelineServiceClientInterface client = mock(PipelineServiceClientInterface.class);
+    when(client.deployPipeline(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              IngestionPipeline pipeline = invocation.getArgument(0);
+              redeployed.add(
+                  pipeline.getName()
+                      + "="
+                      + pipeline
+                          .getOpenMetadataServerConnection()
+                          .getSecurityConfig()
+                          .getJwtToken());
+              return new PipelineServiceClientResponse().withCode(200);
+            });
+    return client;
+  }
+
+  private IngestionPipelineRepository repositoryWithAgents(
+      PipelineServiceClientInterface client, List<IngestionPipeline> agents) {
+    IngestionPipelineRepository agentRepository = repositoryWithClient(client);
+    doReturn(agents).when(agentRepository).listAll(any(), any());
+    return agentRepository;
+  }
+
+  /** The bot's token as the connection builder reads it when an agent is redeployed. */
+  private static void redeployWithBotToken(
+      IngestionPipelineRepository agents, String botName, String token) {
+    withBotToken(
+        token, agents.listAll(null, null), () -> agents.redeployDeployedPipelinesOf(botName));
+  }
+
+  /** Runs the redeploy with {@code current} as what each agent reads back as just before it. */
+  private static void withBotToken(
+      String token, List<IngestionPipeline> current, Runnable redeploy) {
+    BotRepository bots = mock(BotRepository.class);
+    doReturn(
+            List.of(
+                new Bot().withName(Entity.INGESTION_BOT_NAME), new Bot().withName(USAGE_BOT_NAME)))
+        .when(bots)
+        .listAll(any(), any());
+    try (MockedConstruction<OpenMetadataConnectionBuilder> connectionBuilder =
+            Mockito.mockConstruction(
+                OpenMetadataConnectionBuilder.class,
+                (builder, context) ->
+                    when(builder.build())
+                        .thenReturn(
+                            new OpenMetadataConnection()
+                                .withSecurityConfig(
+                                    new OpenMetadataJWTClientConfig().withJwtToken(token))));
+        MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.BOT)).thenReturn(bots);
+      entity
+          .when(() -> Entity.getEntity(any(EntityReference.class), any(), any(Include.class)))
+          .thenReturn(mock(ServiceEntityInterface.class));
+      entity
+          .when(
+              () ->
+                  Entity.getEntityOrNull(
+                      eq(Entity.INGESTION_PIPELINE),
+                      any(UUID.class),
+                      eq(Entity.FIELD_SERVICE),
+                      eq(Include.NON_DELETED)))
+          .thenAnswer(
+              invocation ->
+                  current.stream()
+                      .filter(agent -> agent.getId().equals(invocation.getArgument(1)))
+                      .findFirst()
+                      .orElse(null));
+
+      redeploy.run();
+    }
+  }
+
+  private static Logger repositoryLogger() {
+    return (Logger) LoggerFactory.getLogger(IngestionPipelineRepository.class);
+  }
+
+  private static ListAppender<ILoggingEvent> captureLogs() {
+    ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    logs.start();
+    repositoryLogger().addAppender(logs);
+    return logs;
   }
 
   @Test
@@ -1279,6 +1505,67 @@ class IngestionPipelineRepositoryTest {
     pipeline.setService(serviceRef);
 
     return pipeline;
+  }
+
+  private static final String KILLED_PIPELINE_FQN = "warehouse.killed-agent";
+
+  private IngestionPipelineRepository repositoryKillingWith(int killResponseCode) {
+    PipelineServiceClientInterface pipelineServiceClient =
+        mock(PipelineServiceClientInterface.class);
+    when(pipelineServiceClient.killIngestion(any()))
+        .thenReturn(new PipelineServiceClientResponse().withCode(killResponseCode));
+    IngestionPipelineRepository killRepository = repositoryWithClient(pipelineServiceClient);
+    doReturn(
+            List.of(
+                new PipelineStatus()
+                    .withRunId("killed-run")
+                    .withPipelineState(PipelineStatusType.RUNNING),
+                new PipelineStatus()
+                    .withRunId("finished-run")
+                    .withPipelineState(PipelineStatusType.SUCCESS)))
+        .when(killRepository)
+        .getRecentPipelineStatuses(KILLED_PIPELINE_FQN);
+    doReturn(null).when(killRepository).addPipelineStatus(any(), any(), any());
+    return killRepository;
+  }
+
+  // #34148: a killed workflow never reports its end, so the kill must end the run.
+  @Test
+  void killRecordsTheRunStillGoingAsFailed() {
+    IngestionPipelineRepository killRepository = repositoryKillingWith(200);
+
+    killRepository.killIngestionPipeline(
+        null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+
+    ArgumentCaptor<PipelineStatus> written = ArgumentCaptor.forClass(PipelineStatus.class);
+    verify(killRepository).addPipelineStatus(any(), eq(KILLED_PIPELINE_FQN), written.capture());
+    assertEquals("killed-run", written.getValue().getRunId());
+    assertEquals(PipelineStatusType.FAILED, written.getValue().getPipelineState());
+    assertNotNull(written.getValue().getEndDate());
+  }
+
+  @Test
+  void failedKillLeavesTheRunGoing() {
+    IngestionPipelineRepository killRepository = repositoryKillingWith(500);
+
+    killRepository.killIngestionPipeline(
+        null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+
+    verify(killRepository, never()).addPipelineStatus(any(), any(), any());
+  }
+
+  @Test
+  void killStillSucceedsWhenRecordingARunFails() {
+    IngestionPipelineRepository killRepository = repositoryKillingWith(200);
+    doThrow(new IllegalStateException("index down"))
+        .when(killRepository)
+        .addPipelineStatus(any(), any(), any());
+
+    PipelineServiceClientResponse response =
+        killRepository.killIngestionPipeline(
+            null, pipelineWithConfig(Map.of()).withFullyQualifiedName(KILLED_PIPELINE_FQN));
+
+    assertEquals(200, response.getCode());
   }
 
   private static IngestionPipeline pipelineWithConfig(Object config) {

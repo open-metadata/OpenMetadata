@@ -227,9 +227,11 @@ public class EventSubscriptionScheduler {
   // Quartz counts a repeating trigger's next slot from the slot before it, so a run that outlasts
   // its interval leaves the trigger behind: it would fire once per missed slot, and one behind by
   // more than the misfire threshold would drop out of acquisition. A poller behind is restarted
-  // from the end of its run, one interval later.
+  // from the end of its run, one interval later. A trigger that never fired has no slot before
+  // it: one written by a save while the run was going is due at once, and waits only for that run.
   static boolean behind(Trigger stored, long now) {
     return stored != null
+        && stored.getPreviousFireTime() != null
         && stored.getNextFireTime() != null
         && stored.getNextFireTime().getTime() < now;
   }

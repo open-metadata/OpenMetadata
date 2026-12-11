@@ -1,8 +1,18 @@
 name: Build the Java integration test runtime
-description: Build the Java integration test runtime.
+description: >
+  Build the Java integration test runtime and bundle the complete Maven repository the lanes need,
+  so the lanes run offline. This is the only integration-test job that reaches a Maven repository
+  (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle).
+inputs:
+  profiles:
+    description: >
+      JSON list of the Maven database profiles the caller's integration-test jobs run (their
+      maven_profile values). Each one is resolved and checked offline against the bundle.
+    required: true
 runs:
   using: composite
   steps:
+    # Hydrating also points every later mvn call at the CI Maven settings (maven-ci-settings).
     - name: Hydrate Maven dependencies
       uses: ./.github/actions/hydrate-maven-cache
 
@@ -12,10 +22,26 @@ runs:
         java-version: '21'
         distribution: 'temurin'
 
-    - name: Build and Bundle Integration Test Runtime
+    - name: Configure the integration-test runtime build
+      env:
+        PROFILES_JSON: ${{ inputs.profiles }}
+      shell: bash
+      run: |
+        profiles="$(jq -r '.[]' <<< "$PROFILES_JSON")"
+        if [[ -z "$profiles" ]]; then
+          echo "No integration-test profiles were given."
+          exit 1
+        fi
+        {
+          echo "IT_PROFILES<<EOF"
+          echo "$profiles"
+          echo "EOF"
+          echo "IT_BUNDLE=$RUNNER_TEMP/java-it-build"
+        } >> "$GITHUB_ENV"
+
+    - name: Build the integration-test runtime
       env:
         GITHUB_TOKEN: ${{ github.token }}
-        SOURCE_SHA: ${{ github.sha }}
       shell: bash
       run: |
         project_version="$(mvn --quiet --non-recursive help:evaluate \
@@ -24,6 +50,7 @@ runs:
           echo "Invalid Maven project version: $project_version"
           exit 1
         fi
+        echo "IT_PROJECT_VERSION=$project_version" >> "$GITHUB_ENV"
 
         project_repository="$HOME/.m2/repository/org/open-metadata"
         if [[ -d "$project_repository" ]]; then
@@ -34,32 +61,70 @@ runs:
         mvn -B -T 1C -DskipTests -DskipITs -DskipBootJar=true \
           clean install -pl :openmetadata-integration-tests -am
 
-        staging="$RUNNER_TEMP/java-it-reactor-repository"
-        bundle="$RUNNER_TEMP/java-it-build"
-        mkdir -p "$staging/org/open-metadata" "$bundle"
-        version_directory_count=0
-        while IFS= read -r -d '' version_directory; do
-          artifact_id="$(basename "$(dirname "$version_directory")")"
-          mkdir -p "$staging/org/open-metadata/$artifact_id"
-          cp -a "$version_directory" "$staging/org/open-metadata/$artifact_id/"
-          version_directory_count=$((version_directory_count + 1))
-        done < <(find "$project_repository" -mindepth 2 -maxdepth 2 -type d \
-          -name "$project_version" -print0)
-
-        if (( version_directory_count == 0 )); then
+        if ! find "$project_repository" -mindepth 2 -maxdepth 2 -type d \
+          -name "$project_version" | grep -q .; then
           echo "The Maven build did not install any reactor artifacts."
           exit 1
         fi
 
-        find "$staging" -type f -name '*-boot.jar' -delete
-        tar -C "$staging" -czf "$bundle/reactor-repository.tar.gz" org
+    # The build already ran every plugin of the lanes' lifecycle except failsafe's test launch, so
+    # the only thing missing is the JUnit provider failsafe fetches when it launches tests. Running
+    # just that goal, with no test selected, fetches it without replaying the lifecycle (13s for
+    # three profiles instead of 82s). One lane per profile is enough: the lane profiles
+    # (integrationTests.lane) change only which test classes run and a few properties, never a
+    # plugin or a dependency, so every lane needs the same artifacts.
+    - name: Resolve what the lanes need
+      shell: bash
+      run: |
+        while read -r profile; do
+          mvn -B failsafe:integration-test@parallel-tests -pl :openmetadata-integration-tests \
+            "-P$profile" -DintegrationTests.lane=parallel '-Dit.test=TableResourceIT#__resolve_only' \
+            -Dfailsafe.failIfNoSpecifiedTests=false -Dskip.embedded.bootstrap=true
+        done <<< "$IT_PROFILES"
+
+    - name: Bundle the Maven repository
+      env:
+        SOURCE_SHA: ${{ github.sha }}
+      shell: bash
+      run: |
+        repository="$HOME/.m2/repository"
+        mkdir -p "$IT_BUNDLE"
+        find "$repository" -type f \( -name '*-boot.jar' -o -name '*.lastUpdated' \
+          -o -name 'resolver-status.properties' \) -delete
+        # zstd packs this about three times faster than gzip at the same size.
+        tar -C "$repository" -I 'zstd -T0 -3' -cf "$IT_BUNDLE/maven-repository.tar.zst" .
         (
-          cd "$bundle"
-          sha256sum reactor-repository.tar.gz > reactor-repository.sha256
+          cd "$IT_BUNDLE"
+          sha256sum maven-repository.tar.zst > maven-repository.sha256
         )
-        printf '%s\n' "$project_version" > "$bundle/project-version.txt"
-        printf '%s\n' "$SOURCE_SHA" > "$bundle/source-sha.txt"
-        du -h "$bundle/reactor-repository.tar.gz" | tee -a "$GITHUB_STEP_SUMMARY"
+        printf '%s\n' "$IT_PROJECT_VERSION" > "$IT_BUNDLE/project-version.txt"
+        printf '%s\n' "$SOURCE_SHA" > "$IT_BUNDLE/source-sha.txt"
+        echo "- Integration-test bundle: $(du -h "$IT_BUNDLE/maven-repository.tar.zst" | cut -f1)" \
+          | tee -a "$GITHUB_STEP_SUMMARY"
+
+    # The lanes run offline from this bundle alone, so prove that here, where a gap is one clear
+    # failure instead of fourteen. This runs the lanes' whole lifecycle up to the test launch, not
+    # just the failsafe goal, so it also proves every other plugin they use is in the bundle.
+    - name: Check each profile runs offline from the bundle
+      shell: bash
+      run: |
+        offline_repository="$RUNNER_TEMP/java-it-offline-check"
+        rm -rf "$offline_repository"
+        mkdir -p "$offline_repository"
+        tar -C "$offline_repository" -I zstd -xf "$IT_BUNDLE/maven-repository.tar.zst"
+        while read -r profile; do
+          log="$RUNNER_TEMP/offline-check-$profile.log"
+          if ! mvn -B --offline integration-test -pl :openmetadata-integration-tests "-P$profile" \
+            -DintegrationTests.lane=parallel '-Dit.test=TableResourceIT#__resolve_only' \
+            -Dfailsafe.failIfNoSpecifiedTests=false -Dskip.embedded.bootstrap=true \
+            "-Dmaven.repo.local=$offline_repository" > "$log" 2>&1; then
+            echo "::error title=Integration test bundle incomplete::The $profile lanes cannot run offline from the bundle."
+            grep -E '^\[ERROR\]' "$log" | head -40
+            exit 1
+          fi
+          echo "$profile runs offline"
+        done <<< "$IT_PROFILES"
+        rm -rf "$offline_repository"
 
     - name: Upload Integration Test Runtime
       id: upload-runtime

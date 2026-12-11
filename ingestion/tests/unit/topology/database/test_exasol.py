@@ -18,6 +18,9 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from metadata.generated.schema.entity.services.connections.database.exasolConnection import (
+    ExasolConnection,
+)
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
@@ -93,3 +96,10 @@ class ExasolUsageTest(TestCase):
         assert "LIMIT 250" in sql
         assert "CONVERT_TZ(TO_TIMESTAMP('2025-01-01 00:00:00'), 'UTC', DBTIMEZONE)" in sql
         assert "CONVERT_TZ(TO_TIMESTAMP('2025-01-02 00:00:00'), 'UTC', DBTIMEZONE)" in sql
+
+
+def test_exasol_connection_supports_profiler():
+    """The profiler workflow rejects a connection without supportsProfiler, and Exasol ships a profiler."""
+    connection = ExasolConnection(username="username", password="password", hostPort="localhost:8563")
+
+    assert connection.supportsProfiler

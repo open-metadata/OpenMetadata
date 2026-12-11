@@ -22,9 +22,17 @@ import { useActiveModuleStore } from '../state/useActiveModule';
 import { emitIntent } from '../useIntent';
 import ContextCenterSubNavSections from './ContextCenterSubNavSections';
 import MainPanel from './MainPanel';
-import { buildMainNavItems, resolveActiveSubNavKey } from './navConfig';
+import {
+  buildMainNavItems,
+  buildSubNavs,
+  resolveActiveSubNavKey,
+} from './navConfig';
 import Rail, { RailItem } from './Rail';
 import './sidebar.less';
+import {
+  applySubNavVisibility,
+  filterSubNavConfig,
+} from './sidebarCustomization';
 import SubPanel from './SubPanel';
 import SubRail from './SubRail';
 import { useContextCenterBadges } from './useContextCenterBadges';
@@ -46,7 +54,13 @@ const Sidebar: React.FC = () => {
 
   // Apply the selected persona's sidebar customization (order + visibility +
   // top-level/More split) to the module-derived nav items.
-  const { nodes: mainNavNodes } = useCustomizedMainNav(mainNavItems);
+  const { nodes: customizedNodes, hiddenSubNavIds } =
+    useCustomizedMainNav(mainNavItems);
+  const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
+  const mainNavNodes = useMemo(
+    () => applySubNavVisibility(customizedNodes, subNavs, hiddenSubNavIds),
+    [customizedNodes, subNavs, hiddenSubNavIds]
+  );
 
   // Derive the sub-nav from the STICKY active module (kept in sync with the URL
   // by `useSyncActiveModule`), not the raw pathname: module-less shared pages
@@ -59,23 +73,22 @@ const Sidebar: React.FC = () => {
       ? modules.find((m) => m.id === activeModuleId)
       : undefined;
 
-    return activeModule?.subNav ?? null;
-  }, [activeModuleId, modules]);
+    return activeModule?.subNav
+      ? filterSubNavConfig(activeModule.subNav, hiddenSubNavIds)
+      : null;
+  }, [activeModuleId, modules, hiddenSubNavIds]);
 
   const inSubMode = activeSubNav !== null;
 
-  // Main nav collapse. Top level: starts from the compact preference; a manual
-  // toggle is transient and never changes the preference.
-  // Inside a sub-context: always the icon rail — the persisted preference does
-  // NOT keep it expanded, and any expand there is transient, re-railing when the
-  // active sub-context (`activeModuleId`) changes or on reload.
+  // Main nav collapse. Top level: the user's collapse is saved. Inside a
+  // sub-context: always the icon rail; an expand there is transient, re-railing
+  // when the active sub-context (`activeModuleId`) changes or on reload.
   const [collapsed, toggleCollapsed, setCollapsed] = useMainCollapse(
     inSubMode,
     activeModuleId
   );
 
-  // Submenu: opens per the compact-sidebar preference (railed when compact,
-  // expanded otherwise); user toggles are transient. See `useSubCollapse`.
+  // Submenu: always opens expanded; a collapse is transient. See `useSubCollapse`.
   const [subCollapsed, setSubCollapsed, toggleSubCollapsed] =
     useSubCollapse(activeModuleId);
 

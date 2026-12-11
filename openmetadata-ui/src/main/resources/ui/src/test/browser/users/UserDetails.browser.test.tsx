@@ -395,11 +395,15 @@ describe('User profile › My Data', suiteTimeout(150_000), () => {
     await userEvent.fill(search, 'nonexistent-asset-name-xyz-123');
 
     await expect.element(page.getByText('No records found')).toBeVisible();
+    // Regression #25041: an empty result used to hide the search bar.
+    await expect.element(search).toBeVisible();
     await expect
       .element(page.getByTestId(`table-data-card_${owned.fullyQualifiedName}`))
       .not.toBeInTheDocument();
-    expect(
-      page.getByTestId('entity-summary-panel-container').query()
-    ).toBeNull();
+    // The summary panel closes a render after the empty state appears, so wait
+    // for it rather than reading the DOM once.
+    await expect
+      .element(page.getByTestId('entity-summary-panel-container'))
+      .not.toBeInTheDocument();
   });
 });

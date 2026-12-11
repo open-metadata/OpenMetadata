@@ -12,7 +12,11 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EntityType } from '../../../enums/entity.enum';
-import { DataType, ModelType } from '../../../generated/entity/data/table';
+import {
+  DataType,
+  ModelType,
+  TableType,
+} from '../../../generated/entity/data/table';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { LineageNodeType } from '../../../interface/lineage.interface';
 import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
@@ -37,6 +41,10 @@ jest.mock('react-i18next', () => ({
     t: (key: string) => {
       if (key === 'message.only-show-columns-with-lineage') {
         return 'Only show columns with Lineage';
+      }
+
+      if (key === 'label.view') {
+        return 'View';
       }
 
       return key;
@@ -321,8 +329,8 @@ describe('LineageNodeLabelV1', () => {
 
     describe('lineageMapChildrenCount precedence', () => {
       it('should prefer the scene full count over the truncated local count', () => {
-        // Simulates a Field-band scene node: the backend ships a 10-item
-        // (server-trimmed to FIELD_ENDPOINTS_PER_NODE) columns array while the
+        // Simulates a Field-band scene node: the backend ships a trimmed
+        // columns array (only the columns with visible edges) while the
         // scene graph supplies the true total via lineageMapChildrenCount.
         const truncatedNode = {
           ...mockBasicNode,
@@ -414,6 +422,23 @@ describe('LineageNodeLabelV1', () => {
 
       expect(screen.getByText('Table')).toBeInTheDocument();
       expect(screen.getByText('EntityIcon')).toBeInTheDocument();
+    });
+
+    it.each([
+      TableType.View,
+      TableType.SecureView,
+      TableType.MaterializedView,
+      TableType.SemanticView,
+    ])('should render View for a table with type %s', (tableType) => {
+      render(
+        <LineageNodeLabelV1
+          isChildrenListExpanded={false}
+          node={{ ...mockBasicNode, tableType }}
+        />
+      );
+
+      expect(screen.getByText('View')).toBeInTheDocument();
+      expect(screen.queryByText('Table')).not.toBeInTheDocument();
     });
 
     it('should label the entity type chip with its display name', () => {

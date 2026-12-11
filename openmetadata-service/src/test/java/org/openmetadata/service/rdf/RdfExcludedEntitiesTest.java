@@ -38,6 +38,11 @@ class RdfExcludedEntitiesTest {
   }
 
   @Test
+  void aChangeSetNeverEntersTheProjectionOrItsRelationshipEdges() {
+    assertTrue(RdfExcludedEntities.isExcluded(Entity.ONTOLOGY_CHANGE_SET));
+  }
+
+  @Test
   @DisplayName("aiChart is excluded from RDF")
   void aiChartIsExcluded() {
     assertTrue(RdfExcludedEntities.isExcluded("aiChart"));

@@ -373,8 +373,7 @@ public final class TaskWorkflowLifecycleResolver {
 
     try {
       WorkflowDefinition workflowDefinition =
-          Entity.getEntity(
-              Entity.WORKFLOW_DEFINITION, workflowDefinitionId, "nodes", Include.NON_DELETED);
+          Entity.getEntity(Entity.WORKFLOW_DEFINITION, workflowDefinitionId, "nodes", Include.ALL);
       return resolveTransitionsForStage(workflowDefinition, workflowStageId);
     } catch (Exception e) {
       LOG.debug(
@@ -497,8 +496,7 @@ public final class TaskWorkflowLifecycleResolver {
   }
 
   private static WorkflowDefinition loadWorkflowDefinitionByName(String workflowDefinitionName) {
-    return Entity.findByNameOrNull(
-        Entity.WORKFLOW_DEFINITION, workflowDefinitionName, Include.NON_DELETED);
+    return Entity.findByNameOrNull(Entity.WORKFLOW_DEFINITION, workflowDefinitionName, Include.ALL);
   }
 
   /** An entity-event workflow whose own nodes write the entity's stage. */
@@ -522,7 +520,7 @@ public final class TaskWorkflowLifecycleResolver {
       try {
         workflowDefinition =
             Entity.getEntity(
-                Entity.WORKFLOW_DEFINITION, workflowDefinitionId, "nodes", Include.NON_DELETED);
+                Entity.WORKFLOW_DEFINITION, workflowDefinitionId, "nodes", Include.ALL);
       } catch (Exception e) {
         LOG.debug(
             "Failed to load workflow definition '{}': {}", workflowDefinitionId, e.getMessage());

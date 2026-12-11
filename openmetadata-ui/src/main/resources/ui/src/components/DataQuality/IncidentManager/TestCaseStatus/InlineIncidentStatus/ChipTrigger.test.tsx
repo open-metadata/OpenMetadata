@@ -10,7 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { ChipTrigger } from './ChipTrigger.component';
 
@@ -20,10 +21,11 @@ jest.mock('@openmetadata/ui-core-components/icons', () => ({
 }));
 
 // jsdom does no layout, so the visual truncation itself is covered by
-// playwright/e2e/Features/IncidentManagerLocaleLayout.spec.ts. What is
-// verifiable here is the contract truncation depends on: the untruncated label
-// must stay in the DOM (accessible name) and be exposed on hover (issue #30522),
-// and an unbounded chip must not advertise a tooltip it cannot need.
+// src/test/browser/data-quality/incident-manager/IncidentManagerLocaleLayout.browser.test.tsx.
+// What is verifiable here is the contract truncation depends on: the
+// untruncated label must stay in the DOM (accessible name) and be exposed on
+// hover (issue #30522), and an unbounded chip must not advertise a tooltip it
+// cannot need.
 const LONG_LABEL = 'Серьёзность отсутствует';
 
 const renderChip = ({
@@ -55,7 +57,7 @@ describe('ChipTrigger', () => {
     // The full label is surfaced via the Tooltip on hover (a react-aria overlay
     // that jsdom does not lay out); what is verifiable here is that the whole
     // label stays in the DOM as the trigger's content. Hover rendering is
-    // covered by IncidentManagerLocaleLayout.spec.ts.
+    // covered by IncidentManagerLocaleLayout.browser.test.tsx.
     expect(screen.getByTestId('severity-chip-label')).toHaveTextContent(
       LONG_LABEL
     );
@@ -85,5 +87,33 @@ describe('ChipTrigger', () => {
 
     expect(label).not.toHaveClass('tw:truncate');
     expect(screen.getByTestId('severity-chip')).toHaveTextContent(LONG_LABEL);
+  });
+
+  it('opens the full-label tooltip from the chip button, which can announce it', async () => {
+    jest.useFakeTimers();
+    const warn = jest.spyOn(console, 'warn');
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    const advance = (ms: number) =>
+      act(async () => {
+        jest.advanceTimersByTime(ms);
+      });
+    renderChip({ maxChipWidth: 'tw:max-w-44' });
+    const chip = screen.getByTestId('severity-chip');
+
+    // react-aria needs one warm-up hover before the delayed open.
+    await user.hover(chip);
+    await advance(1000);
+    await user.unhover(chip);
+    await user.hover(chip);
+    await advance(1000);
+
+    expect(screen.getByRole('tooltip')).toHaveTextContent(LONG_LABEL);
+    expect(chip).toHaveAttribute('aria-describedby');
+    expect(warn.mock.calls.flat().map(String).join('\n')).not.toContain(
+      'Focusable'
+    );
+
+    warn.mockRestore();
+    jest.useRealTimers();
   });
 });

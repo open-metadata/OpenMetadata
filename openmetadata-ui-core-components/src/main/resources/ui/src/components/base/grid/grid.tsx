@@ -132,4 +132,13 @@ export const GridItem = ({
 
 GridItem.displayName = 'Grid.Item';
 
+/**
+ * **What it is:** a 24-column grid; `Grid.Item span` sets the width.
+ *
+ * **Use for** card grids and column splits. **Don't use** for a single row of items — that is a
+ * `Box`.
+ *
+ * **In AI mode:** `Grid gap="4"` > `Grid.Item span={8}` is the three-across card grid and the `StatCard`
+ * row. Detail pages split `span={17}` main / `span={7}` right rail.
+ */
 export const Grid = Object.assign(GridRoot, { Item: GridItem });
