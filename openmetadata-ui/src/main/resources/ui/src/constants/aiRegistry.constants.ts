@@ -17,30 +17,35 @@ import { SearchIndex } from '../enums/search.enum';
 export const AI_REGISTRY_ASSETS_BY_INDEX = {
   [SearchIndex.AI_APPLICATION]: {
     entityType: EntityType.AI_APPLICATION,
+    settingsPath: 'aiApplications',
     searchIndex: SearchIndex.AI_APPLICATION,
     labelKey: 'label.ai-application',
     tab: ExplorePageTabs.AI_APPLICATION,
   },
   [SearchIndex.LLM_MODEL]: {
     entityType: EntityType.LLM_MODEL,
+    settingsPath: 'llmModels',
     searchIndex: SearchIndex.LLM_MODEL,
     labelKey: 'label.llm-model',
     tab: ExplorePageTabs.LLM_MODEL,
   },
   [SearchIndex.MCP_SERVER]: {
     entityType: EntityType.MCP_SERVER,
+    settingsPath: 'mcpServers',
     searchIndex: SearchIndex.MCP_SERVER,
     labelKey: 'label.mcp-server',
     tab: ExplorePageTabs.MCP_SERVER,
   },
   [SearchIndex.PROMPT_TEMPLATE]: {
     entityType: EntityType.PROMPT_TEMPLATE,
+    settingsPath: 'promptTemplates',
     searchIndex: SearchIndex.PROMPT_TEMPLATE,
     labelKey: 'label.prompt-template',
     tab: ExplorePageTabs.PROMPT_TEMPLATE,
   },
   [SearchIndex.AI_SKILL]: {
     entityType: EntityType.AI_SKILL,
+    settingsPath: 'aiSkills',
     searchIndex: SearchIndex.AI_SKILL,
     labelKey: 'label.ai-skill',
     tab: ExplorePageTabs.AI_SKILL,

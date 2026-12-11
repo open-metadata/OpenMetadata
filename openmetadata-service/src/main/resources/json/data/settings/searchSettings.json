@@ -2476,6 +2476,122 @@
         "phraseMatchMultiplier": 1.5,
         "fuzzyMatchMultiplier": 1.0
       }
+    },
+    {
+      "assetType": "aiApplication",
+      "searchFields": [
+        { "field": "displayName.keyword", "boost": 20.0, "matchType": "exact" },
+        { "field": "name.keyword", "boost": 20.0, "matchType": "exact" },
+        { "field": "name", "boost": 10.0, "matchType": "phrase" },
+        { "field": "name.ngram", "boost": 1.0, "matchType": "fuzzy" },
+        { "field": "displayName", "boost": 10.0, "matchType": "phrase" },
+        { "field": "displayName.ngram", "boost": 1.0, "matchType": "fuzzy" },
+        { "field": "description", "boost": 2.0, "matchType": "standard" },
+        { "field": "fullyQualifiedName", "boost": 5.0, "matchType": "standard" },
+        { "field": "fqnParts", "boost": 5.0, "matchType": "standard" }
+      ],
+      "aggregations": [],
+      "scoreMode": "sum",
+      "boostMode": "multiply",
+      "highlightFields": ["name", "displayName", "description"],
+      "matchTypeBoostMultipliers": {
+        "exactMatchMultiplier": 2.0,
+        "phraseMatchMultiplier": 1.5,
+        "fuzzyMatchMultiplier": 1.0
+      }
+    },
+    {
+      "assetType": "llmModel",
+      "searchFields": [
+        { "field": "displayName.keyword", "boost": 20.0, "matchType": "exact" },
+        { "field": "name.keyword", "boost": 20.0, "matchType": "exact" },
+        { "field": "name", "boost": 10.0, "matchType": "phrase" },
+        { "field": "name.ngram", "boost": 1.0, "matchType": "fuzzy" },
+        { "field": "displayName", "boost": 10.0, "matchType": "phrase" },
+        { "field": "displayName.ngram", "boost": 1.0, "matchType": "fuzzy" },
+        { "field": "description", "boost": 2.0, "matchType": "standard" },
+        { "field": "fullyQualifiedName", "boost": 5.0, "matchType": "standard" },
+        { "field": "fqnParts", "boost": 5.0, "matchType": "standard" }
+      ],
+      "aggregations": [],
+      "scoreMode": "sum",
+      "boostMode": "multiply",
+      "highlightFields": ["name", "displayName", "description"],
+      "matchTypeBoostMultipliers": {
+        "exactMatchMultiplier": 2.0,
+        "phraseMatchMultiplier": 1.5,
+        "fuzzyMatchMultiplier": 1.0
+      }
+    },
+    {
+      "assetType": "mcpServer",
+      "searchFields": [
+        { "field": "displayName.keyword", "boost": 20.0, "matchType": "exact" },
+        { "field": "name.keyword", "boost": 20.0, "matchType": "exact" },
+        { "field": "name", "boost": 10.0, "matchType": "phrase" },
+        { "field": "name.ngram", "boost": 1.0, "matchType": "fuzzy" },
+        { "field": "displayName", "boost": 10.0, "matchType": "phrase" },
+        { "field": "displayName.ngram", "boost": 1.0, "matchType": "fuzzy" },
+        { "field": "description", "boost": 2.0, "matchType": "standard" },
+        { "field": "fullyQualifiedName", "boost": 5.0, "matchType": "standard" },
+        { "field": "fqnParts", "boost": 5.0, "matchType": "standard" }
+      ],
+      "aggregations": [],
+      "scoreMode": "sum",
+      "boostMode": "multiply",
+      "highlightFields": ["name", "displayName", "description"],
+      "matchTypeBoostMultipliers": {
+        "exactMatchMultiplier": 2.0,
+        "phraseMatchMultiplier": 1.5,
+        "fuzzyMatchMultiplier": 1.0
+      }
+    },
+    {
+      "assetType": "promptTemplate",
+      "searchFields": [
+        { "field": "displayName.keyword", "boost": 20.0, "matchType": "exact" },
+        { "field": "name.keyword", "boost": 20.0, "matchType": "exact" },
+        { "field": "name", "boost": 10.0, "matchType": "phrase" },
+        { "field": "name.ngram", "boost": 1.0, "matchType": "fuzzy" },
+        { "field": "displayName", "boost": 10.0, "matchType": "phrase" },
+        { "field": "displayName.ngram", "boost": 1.0, "matchType": "fuzzy" },
+        { "field": "description", "boost": 2.0, "matchType": "standard" },
+        { "field": "fullyQualifiedName", "boost": 5.0, "matchType": "standard" },
+        { "field": "fqnParts", "boost": 5.0, "matchType": "standard" }
+      ],
+      "aggregations": [],
+      "scoreMode": "sum",
+      "boostMode": "multiply",
+      "highlightFields": ["name", "displayName", "description"],
+      "matchTypeBoostMultipliers": {
+        "exactMatchMultiplier": 2.0,
+        "phraseMatchMultiplier": 1.5,
+        "fuzzyMatchMultiplier": 1.0
+      }
+    },
+    {
+      "assetType": "aiSkill",
+      "searchFields": [
+        { "field": "displayName.keyword", "boost": 20.0, "matchType": "exact" },
+        { "field": "name.keyword", "boost": 20.0, "matchType": "exact" },
+        { "field": "name", "boost": 10.0, "matchType": "phrase" },
+        { "field": "name.ngram", "boost": 1.0, "matchType": "fuzzy" },
+        { "field": "displayName", "boost": 10.0, "matchType": "phrase" },
+        { "field": "displayName.ngram", "boost": 1.0, "matchType": "fuzzy" },
+        { "field": "description", "boost": 2.0, "matchType": "standard" },
+        { "field": "fullyQualifiedName", "boost": 5.0, "matchType": "standard" },
+        { "field": "fqnParts", "boost": 5.0, "matchType": "standard" },
+        { "field": "trigger", "boost": 2.0, "matchType": "standard" }
+      ],
+      "aggregations": [],
+      "scoreMode": "sum",
+      "boostMode": "multiply",
+      "highlightFields": ["name", "displayName", "description"],
+      "matchTypeBoostMultipliers": {
+        "exactMatchMultiplier": 2.0,
+        "phraseMatchMultiplier": 1.5,
+        "fuzzyMatchMultiplier": 1.0
+      }
     }
   ],
   "defaultConfiguration": {
@@ -4745,6 +4861,120 @@
           "name": "dataProducts.displayName.keyword",
           "description": "Exact match on dataProducts associated with knowledge page."
         }
+      ]
+    },
+    {
+      "entityType": "aiApplication",
+      "fields": [
+        {"name": "displayName.keyword", "description": "Exact match on the display name."},
+        {"name": "name.keyword", "description": "Exact match on entity name for precise lookups. This field is useful when you need to find exact matches of entity names."},
+        {"name": "name", "description": "Standard text analysis on entity name with tokenization and stemming. This provides more flexible matching than keyword searches."},
+        {"name": "name.ngram", "description": "Partial matching on entity name using n-grams. This helps users find entities when they only remember part of the name."},
+        {"name": "displayName", "description": "Standard text analysis on the human-readable entity name. This searches the user-friendly names assigned to entities."},
+        {"name": "displayName.ngram", "description": "Partial matching on display name for more flexible searching with incomplete terms."},
+        {"name": "description", "description": "Full-text search on entity descriptions to find by purpose, content or other documented details."},
+        {"name": "fullyQualifiedName", "description": "Search on the complete hierarchical name of the entity including all parent components."},
+        {"name": "fqnParts", "description": "Search on individual parts of the fully qualified name, allowing more flexible matching on hierarchy components."},
+        {"name": "name.compound", "description": "Matches words within a compound asset name."},
+        {"name": "displayName.compound", "description": "Matches words within a compound display name."},
+        {"name": "domains.displayName", "description": "Display names of assigned domains."},
+        {"name": "dataProducts.displayName", "description": "Display names of data products containing the asset."},
+        {"name": "tags.tagFQN", "description": "Fully qualified names of assigned tags."},
+        {"name": "ownerDisplayName", "description": "Display name of the asset owner."},
+        {"name": "aiGovernance.assetSubtype", "description": "Registry asset subtype."},
+        {"name": "aiGovernance.riskLevel", "description": "Recorded governance risk level."},
+        {"name": "aiGovernance.regions", "description": "Recorded deployment regions."}
+      ]
+    },
+    {
+      "entityType": "llmModel",
+      "fields": [
+        {"name": "displayName.keyword", "description": "Exact match on the display name."},
+        {"name": "name.keyword", "description": "Exact match on entity name for precise lookups. This field is useful when you need to find exact matches of entity names."},
+        {"name": "name", "description": "Standard text analysis on entity name with tokenization and stemming. This provides more flexible matching than keyword searches."},
+        {"name": "name.ngram", "description": "Partial matching on entity name using n-grams. This helps users find entities when they only remember part of the name."},
+        {"name": "displayName", "description": "Standard text analysis on the human-readable entity name. This searches the user-friendly names assigned to entities."},
+        {"name": "displayName.ngram", "description": "Partial matching on display name for more flexible searching with incomplete terms."},
+        {"name": "description", "description": "Full-text search on entity descriptions to find by purpose, content or other documented details."},
+        {"name": "fullyQualifiedName", "description": "Search on the complete hierarchical name of the entity including all parent components."},
+        {"name": "fqnParts", "description": "Search on individual parts of the fully qualified name, allowing more flexible matching on hierarchy components."},
+        {"name": "name.compound", "description": "Matches words within a compound asset name."},
+        {"name": "displayName.compound", "description": "Matches words within a compound display name."},
+        {"name": "domains.displayName", "description": "Display names of assigned domains."},
+        {"name": "dataProducts.displayName", "description": "Display names of data products containing the asset."},
+        {"name": "tags.tagFQN", "description": "Fully qualified names of assigned tags."},
+        {"name": "ownerDisplayName", "description": "Display name of the asset owner."},
+        {"name": "aiGovernance.assetSubtype", "description": "Registry asset subtype."},
+        {"name": "aiGovernance.riskLevel", "description": "Recorded governance risk level."},
+        {"name": "aiGovernance.regions", "description": "Recorded deployment regions."}
+      ]
+    },
+    {
+      "entityType": "mcpServer",
+      "fields": [
+        {"name": "displayName.keyword", "description": "Exact match on the display name."},
+        {"name": "name.keyword", "description": "Exact match on entity name for precise lookups. This field is useful when you need to find exact matches of entity names."},
+        {"name": "name", "description": "Standard text analysis on entity name with tokenization and stemming. This provides more flexible matching than keyword searches."},
+        {"name": "name.ngram", "description": "Partial matching on entity name using n-grams. This helps users find entities when they only remember part of the name."},
+        {"name": "displayName", "description": "Standard text analysis on the human-readable entity name. This searches the user-friendly names assigned to entities."},
+        {"name": "displayName.ngram", "description": "Partial matching on display name for more flexible searching with incomplete terms."},
+        {"name": "description", "description": "Full-text search on entity descriptions to find by purpose, content or other documented details."},
+        {"name": "fullyQualifiedName", "description": "Search on the complete hierarchical name of the entity including all parent components."},
+        {"name": "fqnParts", "description": "Search on individual parts of the fully qualified name, allowing more flexible matching on hierarchy components."},
+        {"name": "name.compound", "description": "Matches words within a compound asset name."},
+        {"name": "displayName.compound", "description": "Matches words within a compound display name."},
+        {"name": "domains.displayName", "description": "Display names of assigned domains."},
+        {"name": "dataProducts.displayName", "description": "Display names of data products containing the asset."},
+        {"name": "tags.tagFQN", "description": "Fully qualified names of assigned tags."},
+        {"name": "ownerDisplayName", "description": "Display name of the asset owner."},
+        {"name": "aiGovernance.assetSubtype", "description": "Registry asset subtype."},
+        {"name": "aiGovernance.riskLevel", "description": "Recorded governance risk level."},
+        {"name": "aiGovernance.regions", "description": "Recorded deployment regions."}
+      ]
+    },
+    {
+      "entityType": "promptTemplate",
+      "fields": [
+        {"name": "displayName.keyword", "description": "Exact match on the display name."},
+        {"name": "name.keyword", "description": "Exact match on entity name for precise lookups. This field is useful when you need to find exact matches of entity names."},
+        {"name": "name", "description": "Standard text analysis on entity name with tokenization and stemming. This provides more flexible matching than keyword searches."},
+        {"name": "name.ngram", "description": "Partial matching on entity name using n-grams. This helps users find entities when they only remember part of the name."},
+        {"name": "displayName", "description": "Standard text analysis on the human-readable entity name. This searches the user-friendly names assigned to entities."},
+        {"name": "displayName.ngram", "description": "Partial matching on display name for more flexible searching with incomplete terms."},
+        {"name": "description", "description": "Full-text search on entity descriptions to find by purpose, content or other documented details."},
+        {"name": "fullyQualifiedName", "description": "Search on the complete hierarchical name of the entity including all parent components."},
+        {"name": "fqnParts", "description": "Search on individual parts of the fully qualified name, allowing more flexible matching on hierarchy components."},
+        {"name": "name.compound", "description": "Matches words within a compound asset name."},
+        {"name": "displayName.compound", "description": "Matches words within a compound display name."},
+        {"name": "domains.displayName", "description": "Display names of assigned domains."},
+        {"name": "dataProducts.displayName", "description": "Display names of data products containing the asset."},
+        {"name": "tags.tagFQN", "description": "Fully qualified names of assigned tags."},
+        {"name": "ownerDisplayName", "description": "Display name of the asset owner."}
+      ]
+    },
+    {
+      "entityType": "aiSkill",
+      "fields": [
+        {"name": "displayName.keyword", "description": "Exact match on the display name."},
+        {"name": "name.keyword", "description": "Exact match on entity name for precise lookups. This field is useful when you need to find exact matches of entity names."},
+        {"name": "name", "description": "Standard text analysis on entity name with tokenization and stemming. This provides more flexible matching than keyword searches."},
+        {"name": "name.ngram", "description": "Partial matching on entity name using n-grams. This helps users find entities when they only remember part of the name."},
+        {"name": "displayName", "description": "Standard text analysis on the human-readable entity name. This searches the user-friendly names assigned to entities."},
+        {"name": "displayName.ngram", "description": "Partial matching on display name for more flexible searching with incomplete terms."},
+        {"name": "description", "description": "Full-text search on entity descriptions to find by purpose, content or other documented details."},
+        {"name": "fullyQualifiedName", "description": "Search on the complete hierarchical name of the entity including all parent components."},
+        {"name": "fqnParts", "description": "Search on individual parts of the fully qualified name, allowing more flexible matching on hierarchy components."},
+        {"name": "trigger", "description": "Description of when to use the skill."},
+        {"name": "name.compound", "description": "Matches words within a compound asset name."},
+        {"name": "displayName.compound", "description": "Matches words within a compound display name."},
+        {"name": "domains.displayName", "description": "Display names of assigned domains."},
+        {"name": "dataProducts.displayName", "description": "Display names of data products containing the asset."},
+        {"name": "tags.tagFQN", "description": "Fully qualified names of assigned tags."},
+        {"name": "ownerDisplayName", "description": "Display name of the asset owner."},
+        {"name": "runtime", "description": "Runtime recorded for the skill."},
+        {"name": "allowedTools", "description": "Names of tools the skill may use."},
+        {"name": "source.type", "description": "Source type of the skill package."},
+        {"name": "source.license", "description": "License recorded for the skill package."}
       ]
     },
     {
