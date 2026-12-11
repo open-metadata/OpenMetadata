@@ -18,7 +18,7 @@ reuses one frozen token for every pooled connection and cannot refresh it.
 The MySQL connector now works around this at the connector level (it builds the
 engine without a token in the URL and attaches a ``do_connect`` listener that
 injects a fresh token per connection) — see
-``tests/unit/source/database/test_mysql_iam.py``.
+``tests/unit/ingestion/source/database/mysql/test_mysql_iam.py``.
 
 These tests pin the behaviour of the SHARED helper, which is still token-frozen
 and is the remaining gap for the other RDS connectors that go through it

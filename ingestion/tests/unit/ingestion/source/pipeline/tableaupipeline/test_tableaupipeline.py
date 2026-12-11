@@ -12,7 +12,7 @@
 Pytest-style tests for the Tableau pipeline connector.
 
 Lineage edges are exercised against an in-memory catalog in
-tests/unit/topology/pipeline/tableaupipeline.
+tests/unit/ingestion/source/pipeline/tableaupipeline.
 """
 
 import logging

@@ -10,7 +10,7 @@
 #  limitations under the License.
 """Unit tests for the BigTable BaseConnection wiring (non-Engine: MultiProjectClient).
 
-The end-to-end behaviour is exercised by tests/unit/topology/database/test_bigtable.py.
+The end-to-end behaviour is exercised by tests/unit/ingestion/source/database/bigtable/test_bigtable.py.
 """
 
 from unittest.mock import call, patch
