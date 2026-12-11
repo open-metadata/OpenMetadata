@@ -17,8 +17,10 @@ discarded it; no response carries it.
 
 ## Decision
 - The upload is read only by the worker running the job, through its own query on the full row.
-- Every other read of a job row selects `jobArgs` without it (`JobDAO.MYSQL_JOB_ARGS_WITHOUT_CSV`,
-  `JobDAO.POSTGRES_JOB_ARGS_WITHOUT_CSV`).
+- Every list or status read of a CSV or ontology bulk job row selects `jobArgs` without it
+  (`JobDAO.MYSQL_JOB_ARGS_WITHOUT_CSV`, `JobDAO.POSTGRES_JOB_ARGS_WITHOUT_CSV`). Reads of other job
+  types, and the generic `getJob` / `fetchJobById`, still select the full `jobArgs`; no upload is
+  held on those paths.
 - A job drops the upload from its row when it ends: completed, failed, cancelled, or marked failed
   by the stale-job sweep. Nothing reads it afterwards; a failed job is never retried.
 - Rows written before this change are not rewritten. Reads already leave their upload out, and

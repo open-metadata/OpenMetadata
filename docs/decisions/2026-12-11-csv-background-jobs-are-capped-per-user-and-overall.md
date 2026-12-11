@@ -13,6 +13,8 @@ CSV imports and exports run as rows in `background_jobs`, picked up by a fixed p
 each server. A queued import holds its upload in its row until a worker runs it, so the number of
 queued jobs decides how much the jobs table holds and how long the queue takes to drain. Nothing
 bounded how many jobs a user could queue, from one tab or several, or how many were queued in all.
+Exports store no upload, but they share the same workers and queue, so they count too: the limit
+bounds how many jobs one user can have in flight, not only how many uploads are stored.
 
 ## Decision
 - A user may have at most `backgroundJobLimits.maxActiveJobsPerUser` (default 5,
