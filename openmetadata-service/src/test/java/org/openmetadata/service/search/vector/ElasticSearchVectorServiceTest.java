@@ -33,6 +33,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Response;
 import es.co.elastic.clients.transport.rest5_client.low_level.ResponseException;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -586,6 +587,29 @@ class ElasticSearchVectorServiceTest {
     assertEquals(
         "Elasticsearch request failed with status 503: {\"error\":\"unavailable\"}",
         failure.getCause().getMessage());
+  }
+
+  @Test
+  void strictPassageSearchReportsMemoryLookupFailure() throws Exception {
+    String parent = UUID.randomUUID().toString();
+    String hits =
+        """
+        {"hits":{"hits":[{"_source":{"entityType":"contextMemory","parentId":"%s",
+        "textToLLMContext":"sample"}}]}}
+        """
+            .formatted(parent);
+    answerByEndpointSuffix(Map.of("/_search", response(200, hits)));
+    var outage = new IllegalStateException("memory store unavailable");
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entities.when(() -> Entity.getEntityRepository(Entity.CONTEXT_MEMORY)).thenThrow(outage);
+      var failure =
+          assertThrows(
+              IOException.class,
+              () -> vectorService.requireChunkHitsByParent(parent, "sample", 2, null));
+      assertSame(outage, failure.getCause());
+      assertEquals(List.of(), vectorService.searchChunkHitsByParent(parent, "sample", 2, null));
+    }
   }
 
   @Test

@@ -55,7 +55,8 @@ class VectorSearchMemoryAccessTest {
         """);
     assertEquals(
         List.of(hits.get(1)),
-        VectorMemoryAdmission.retain(hits, request(READER, Map.of()), Set.of()));
+        new VectorMemoryAdmission()
+            .retainAvailable(hits.valueStream().toList(), request(READER, Map.of()), Set.of()));
   }
 
   @Test

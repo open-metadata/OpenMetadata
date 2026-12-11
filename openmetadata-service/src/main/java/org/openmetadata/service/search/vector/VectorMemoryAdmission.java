@@ -1,10 +1,12 @@
 package org.openmetadata.service.search.vector;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.context.ContextMemory;
@@ -17,12 +19,34 @@ import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 /** Rechecks the current memory rows for one page of ranked vector candidates. */
 @Slf4j
 final class VectorMemoryAdmission {
-  private VectorMemoryAdmission() {}
+  private final Function<List<UUID>, List<ContextMemory>> loadMemories;
 
-  static List<JsonNode> retain(
-      JsonNode hits, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
-    final Set<UUID> permitted = permittedMemoryIds(hits, parameters, readableAnchorIds);
-    return hits.valueStream()
+  VectorMemoryAdmission() {
+    this(VectorMemoryAdmission::readMemories);
+  }
+
+  VectorMemoryAdmission(Function<List<UUID>, List<ContextMemory>> loadMemories) {
+    this.loadMemories = loadMemories;
+  }
+
+  List<JsonNode> retainAvailable(
+      List<JsonNode> hits, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
+    List<JsonNode> available;
+    try {
+      available = retain(hits, parameters, readableAnchorIds);
+    } catch (IOException failure) {
+      LOG.warn("Could not establish current access for vector memory candidates", failure);
+      available = hits.stream().filter(hit -> !isMemory(hit)).toList();
+    }
+    return available;
+  }
+
+  List<JsonNode> retain(
+      List<JsonNode> hits, VectorSearchParameters parameters, Set<String> readableAnchorIds)
+      throws IOException {
+    final Set<UUID> permitted =
+        permittedMemoryIds(memoryParents(hits), parameters, readableAnchorIds);
+    return hits.stream()
         .filter(hit -> !isMemory(hit) || isPermittedMemory(hit, permitted))
         .toList();
   }
@@ -32,32 +56,33 @@ final class VectorMemoryAdmission {
     return parent != null && permitted.contains(parent);
   }
 
-  private static Set<UUID> permittedMemoryIds(
-      JsonNode hits, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
-    final List<UUID> ids =
-        hits.valueStream()
-            .filter(VectorMemoryAdmission::isMemory)
-            .map(VectorMemoryAdmission::parentId)
-            .filter(Objects::nonNull)
-            .distinct()
-            .toList();
-    Set<UUID> permitted = Set.of();
-    if (!ids.isEmpty()) {
-      try {
-        permitted =
-            readMemories(ids).stream()
-                .filter(
-                    memory ->
-                        VectorSearchMemoryAccess.permitsCurrentMemory(
-                            memory, parameters, readableAnchorIds))
-                .map(ContextMemory::getId)
-                .collect(Collectors.toSet());
-      } catch (RuntimeException failure) {
-        LOG.warn(
-            "Could not establish current access for {} vector memory candidates",
-            ids.size(),
-            failure);
-      }
+  private static List<UUID> memoryParents(List<JsonNode> hits) {
+    return hits.stream()
+        .filter(VectorMemoryAdmission::isMemory)
+        .map(VectorMemoryAdmission::parentId)
+        .filter(Objects::nonNull)
+        .distinct()
+        .toList();
+  }
+
+  private Set<UUID> permittedMemoryIds(
+      List<UUID> ids, VectorSearchParameters parameters, Set<String> readableAnchorIds)
+      throws IOException {
+    final Set<UUID> permitted;
+    try {
+      permitted =
+          ids.isEmpty()
+              ? Set.of()
+              : loadMemories.apply(ids).stream()
+                  .filter(
+                      memory ->
+                          VectorSearchMemoryAccess.permitsCurrentMemory(
+                              memory, parameters, readableAnchorIds))
+                  .map(ContextMemory::getId)
+                  .collect(Collectors.toSet());
+    } catch (RuntimeException failure) {
+      throw new IOException(
+          "Could not establish current access for vector memory candidates", failure);
     }
     return permitted;
   }

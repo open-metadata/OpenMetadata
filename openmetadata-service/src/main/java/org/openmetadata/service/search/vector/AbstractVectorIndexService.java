@@ -82,6 +82,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   @Getter private final EmbeddingClient embeddingClient;
   private final Function<VectorSearchParameters, Set<String>> readableAnchors;
   private final Function<VectorSearchParameters, String> rbacFilter;
+  private final VectorMemoryAdmission memoryAdmission = new VectorMemoryAdmission();
   private final Clock clock;
   private final ChunkIndexCleanup cleanup;
   private final AtomicBoolean cleanupWatched = new AtomicBoolean();
@@ -737,7 +738,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
     final List<ChunkHit> passages = new ArrayList<>();
     final JsonNode hits = MAPPER.readTree(response).path("hits").path("hits");
-    for (JsonNode hit : VectorMemoryAdmission.retain(hits, parameters, Set.of())) {
+    for (JsonNode hit : memoryAdmission.retain(hits.valueStream().toList(), parameters, Set.of())) {
       final JsonNode source = hit.path("_source");
       final String text = source.path("textToLLMContext").asText(null);
       if (text != null && !text.isBlank()) {
@@ -2041,10 +2042,14 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           JsonNode hitsNode = root.path("hits").path("hits");
           totalHits = extractTotalHits(root);
 
+          // k-bounded retrieval can return lower-scoring neighbors to fill k.
+          List<JsonNode> scoredHits =
+              hitsNode
+                  .valueStream()
+                  .filter(hit -> !(hit.path("_score").asDouble(0.0) < threshold))
+                  .toList();
           collectSearchHits(
-              VectorMemoryAdmission.retain(hitsNode, parameters, readableAnchorIds),
-              threshold,
-              byParent);
+              memoryAdmission.retainAvailable(scoredHits, parameters, readableAnchorIds), byParent);
           // Refill from the next engine hit even when current memory access rejected this page.
           int pageHitCount = hitsNode.size();
           if (pageHitCount == 0) {
@@ -2123,17 +2128,9 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   }
 
   private static void collectSearchHits(
-      List<JsonNode> hits,
-      double threshold,
-      LinkedHashMap<String, List<Map<String, Object>>> byParent) {
+      List<JsonNode> hits, LinkedHashMap<String, List<Map<String, Object>>> byParent) {
     for (JsonNode hit : hits) {
       double score = hit.path("_score").asDouble(0.0);
-      // OpenSearch applies a positive threshold as min_score in the query. Elasticsearch's kNN
-      // has no such option, and k-based retrieval on either engine returns low-scoring
-      // neighbors to fill the k count, so the threshold is enforced here as well.
-      if (score < threshold) {
-        continue;
-      }
 
       Map<String, Object> hitMap = MAPPER.convertValue(hit.path("_source"), Map.class);
       hitMap.put("_score", score);

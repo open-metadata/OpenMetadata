@@ -371,7 +371,7 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
       var page = memoryVectorService().search(parameters);
       assertEquals(
           List.of(laterId), page.getHits().stream().map(hit -> hit.get(PARENT_ID)).toList());
-      assertEquals(6L, page.getTotalHits());
+      assertEquals(6L, page.getTotalHits(), "total reports the index's matched chunk count");
       assertFalse(page.getHasMore());
     } finally {
       removeMemoryPassages(earlierId, 5);
