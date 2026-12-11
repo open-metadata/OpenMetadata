@@ -3,6 +3,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.AdditionalAnswers.delegatesTo;
@@ -299,6 +300,7 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
 
   private enum MemoryChange {
     SHARING,
+    SHARE_RECIPIENT,
     STATUS,
     OWNER
   }
@@ -310,9 +312,13 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
         memory(
             ContextMemoryStatus.APPROVED,
             ContextMemoryScope.USER_GLOBAL,
-            change == MemoryChange.OWNER ? MemoryVisibility.PRIVATE : MemoryVisibility.ENTITY,
-            reader,
-            null);
+            switch (change) {
+              case OWNER -> MemoryVisibility.PRIVATE;
+              case SHARE_RECIPIENT -> MemoryVisibility.SHARED;
+              default -> MemoryVisibility.ENTITY;
+            },
+            change == MemoryChange.SHARE_RECIPIENT ? owner : reader,
+            change == MemoryChange.SHARE_RECIPIENT ? reader.getEntityReference() : null);
     if (change == MemoryChange.OWNER) {
       memory.withOwners(List.of(reader.getEntityReference(), stranger.getEntityReference()));
     }
@@ -320,8 +326,11 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
     String parentId = memory.getId().toString();
     writeMemoryPassages(memory, 1, VECTOR);
     try {
-      updateMemoryAccess(memory, change);
       VectorIndexService vectors = memoryVectorService();
+      if (change == MemoryChange.SHARE_RECIPIENT) {
+        assertVectorReads(vectors, parentId, reader, true);
+      }
+      updateMemoryAccess(memory, change);
       assertAll(
           () -> assertVectorReads(vectors, parentId, reader, change == MemoryChange.SHARING),
           () -> assertVectorReads(vectors, parentId, stranger, change == MemoryChange.OWNER),
@@ -371,7 +380,7 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
       var page = memoryVectorService().search(parameters);
       assertEquals(
           List.of(laterId), page.getHits().stream().map(hit -> hit.get(PARENT_ID)).toList());
-      assertEquals(6L, page.getTotalHits(), "total reports the index's matched chunk count");
+      assertNull(page.getTotalHits(), "the current chunk count is unknown after admission");
       assertFalse(page.getHasMore());
     } finally {
       removeMemoryPassages(earlierId, 5);
@@ -397,6 +406,10 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
       }
       case SHARING -> {
         memory.withShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE));
+        repository.storeEntity(memory, true);
+      }
+      case SHARE_RECIPIENT -> {
+        memory.getShareConfig().withSharedWith(List.of());
         repository.storeEntity(memory, true);
       }
     }

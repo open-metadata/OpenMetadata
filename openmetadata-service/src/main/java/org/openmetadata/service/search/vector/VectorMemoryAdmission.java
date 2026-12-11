@@ -29,18 +29,6 @@ final class VectorMemoryAdmission {
     this.loadMemories = loadMemories;
   }
 
-  List<JsonNode> retainAvailable(
-      List<JsonNode> hits, VectorSearchParameters parameters, Set<String> readableAnchorIds) {
-    List<JsonNode> available;
-    try {
-      available = retain(hits, parameters, readableAnchorIds);
-    } catch (IOException failure) {
-      LOG.warn("Could not establish current access for vector memory candidates", failure);
-      available = hits.stream().filter(hit -> !isMemory(hit)).toList();
-    }
-    return available;
-  }
-
   List<JsonNode> retain(
       List<JsonNode> hits, VectorSearchParameters parameters, Set<String> readableAnchorIds)
       throws IOException {
@@ -107,8 +95,8 @@ final class VectorMemoryAdmission {
               hit.path("_source")
                   .path(ContextMemoryIndex.FIELD_PARENT_ID)
                   .asText(hit.path("_id").asText()));
-    } catch (IllegalArgumentException ignored) {
-      // An unidentifiable memory has no current row to authorize.
+    } catch (IllegalArgumentException e) {
+      LOG.debug("Skipping a vector memory candidate without a valid parent ID");
     }
     return parent;
   }

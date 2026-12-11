@@ -590,6 +590,8 @@ public class VectorSearchQueryBuilder {
 
   private static void appendFilterMustClauses(
       StringBuilder sb, Map<String, List<String>> filters, String queryFilter) {
+    // Keep Context Memory request filters in sync with
+    // VectorSearchMemoryAccess.matchesMemoryFilters.
     sb.append("{\"term\":{\"deleted\":false}}");
     Map<String, List<String>> safeFilters = filters == null ? Map.of() : filters;
     for (var e : safeFilters.entrySet()) {

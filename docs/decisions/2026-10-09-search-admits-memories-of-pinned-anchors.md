@@ -106,6 +106,6 @@ The vector index selects and ranks candidates. Vector search and parent-passage 
 the corresponding memory rows and their current owners and anchors before returning passages.
 Apply the current sharing, lifecycle and memory filters using the request's existing anchor scope.
 Apply that check before grouping and paging, and advance over the raw engine hits when filling a
-page. As a compatibility exception to the post-filter total rule in `REVIEW.md`, vector search
-reports the index's matched chunk count. The current-memory check determines the results and
+page. Leave the chunk total unknown if the current-memory check rejects any inspected candidate,
+since a filled page can leave candidates unchecked. The admitted parents determine the results and
 `hasMore`. `ContextMemorySearchMatrixIT` covers the read-time rule (OpenMetadata#40427).

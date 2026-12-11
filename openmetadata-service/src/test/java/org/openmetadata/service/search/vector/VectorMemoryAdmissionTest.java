@@ -1,9 +1,12 @@
 package org.openmetadata.service.search.vector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,17 +25,21 @@ class VectorMemoryAdmissionTest {
       new VectorSearchParameters("sample", Map.of(), 3, 0, 3, 0.0, null, null, null);
 
   @Test
-  void unavailableMemoryStoreKeepsOtherEntityHits() {
+  void unavailableMemoryStoreFailsAdmission() {
+    var outage = new IllegalStateException("memory store unavailable");
     var admission =
         new VectorMemoryAdmission(
             ids -> {
-              throw new IllegalStateException("memory store unavailable");
+              throw outage;
             });
     JsonNode memory = hit(Entity.CONTEXT_MEMORY, UUID.randomUUID(), 0);
     JsonNode table = hit(Entity.TABLE, UUID.randomUUID(), 0);
 
-    assertEquals(
-        List.of(table), admission.retainAvailable(List.of(memory, table), PARAMETERS, Set.of()));
+    var failure =
+        assertThrows(
+            IOException.class,
+            () -> admission.retain(List.of(memory, table), PARAMETERS, Set.of()));
+    assertSame(outage, failure.getCause());
   }
 
   @Test

@@ -613,6 +613,47 @@ class ElasticSearchVectorServiceTest {
   }
 
   @Test
+  void vectorSearchReportsMemoryLookupFailure() throws Exception {
+    String hits =
+        """
+        {"hits":{"total":{"value":2},"hits":[{"_source":{"entityType":"contextMemory",
+        "parentId":"%s"}}]}}
+        """
+            .formatted(UUID.randomUUID());
+    answerByEndpointSuffix(Map.of("/_search", response(200, hits)));
+    var outage = new IllegalStateException("memory store unavailable");
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entities.when(() -> Entity.getEntityRepository(Entity.CONTEXT_MEMORY)).thenThrow(outage);
+      var failure =
+          assertThrows(
+              RuntimeException.class, () -> vectorService.search("sample", Map.of(), 1, 0, 10, 0));
+      assertEquals("Vector search failed", failure.getMessage());
+      assertSame(outage, failure.getCause().getCause());
+    }
+    verify(mockRestClient, times(1)).performRequest(any(Request.class));
+  }
+
+  @Test
+  void vectorSearchOmitsTheTotalAndKeepsHasMoreAfterRefilling() throws Exception {
+    mockRestClientResponseSequence(
+        """
+        {"hits":{"total":{"value":3},"hits":[{"_source":{"entityType":"contextMemory",
+        "parentId":"unknown"}}]}}
+        """,
+        """
+        {"hits":{"total":{"value":3},"hits":[{"_source":{"parentId":"first"}},
+        {"_source":{"parentId":"second"}}]}}
+        """);
+
+    var page = vectorService.search("sample", Map.of(), 1, 0, 10, 0);
+
+    assertEquals("first", page.hits.getFirst().get("parentId"));
+    assertTrue(page.hasMore);
+    assertNull(page.totalHits);
+  }
+
+  @Test
   void strictPassageSearchPropagatesEmbeddingFailure() throws Exception {
     answerByEndpointSuffix(Map.of());
     final var failure = new EmbeddingUnavailableException("embedding circuit is open");

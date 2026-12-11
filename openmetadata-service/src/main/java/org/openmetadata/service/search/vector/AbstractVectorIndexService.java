@@ -733,6 +733,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
       String query, VectorSearchParameters parameters, String rbacFilterJson) throws IOException {
     ensureChunkIndex();
     final float[] vector = embedChunkQuery(query);
+    // The strict passage caller uses Context Files. Parent passage queries and admission both
+    // pass an empty readable-anchor set, including when a generic caller supplies a memory parent.
     final String queryJson = buildKnnSearch(vector, parameters, Set.of(), rbacFilterJson);
     final String response =
         executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
@@ -2008,6 +2010,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         LinkedHashMap<String, List<Map<String, Object>>> byParent = new LinkedHashMap<>();
         int rawOffset = 0;
         long totalHits = -1L;
+        boolean rejectedMemoryCandidates = false;
         boolean exhausted = false;
         int requestedParents = from + size + 1; // Fetch one extra parent so hasMore is accurate.
         int overFetchSize =
@@ -2042,14 +2045,17 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           JsonNode hitsNode = root.path("hits").path("hits");
           totalHits = extractTotalHits(root);
 
-          // k-bounded retrieval can return lower-scoring neighbors to fill k.
+          // OpenSearch supports min_score. Elasticsearch has no kNN min_score, and k-bounded
+          // retrieval can return lower-scoring neighbors, so enforce the threshold here too.
           List<JsonNode> scoredHits =
               hitsNode
                   .valueStream()
                   .filter(hit -> !(hit.path("_score").asDouble(0.0) < threshold))
                   .toList();
-          collectSearchHits(
-              memoryAdmission.retainAvailable(scoredHits, parameters, readableAnchorIds), byParent);
+          List<JsonNode> admittedHits =
+              memoryAdmission.retain(scoredHits, parameters, readableAnchorIds);
+          rejectedMemoryCandidates |= admittedHits.size() < scoredHits.size();
+          collectSearchHits(admittedHits, byParent);
           // Refill from the next engine hit even when current memory access rejected this page.
           int pageHitCount = hitsNode.size();
           if (pageHitCount == 0) {
@@ -2078,9 +2084,9 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
 
         boolean hasMore = byParent.size() > (from + parentCount);
         long tookMillis = System.currentTimeMillis() - start;
-        searchResponse =
-            new VectorSearchResponse(
-                tookMillis, results, totalHits >= 0 ? totalHits : null, hasMore);
+        // A filled page can leave unchecked candidates behind, so the exact total is unknown.
+        Long currentTotal = totalHits >= 0 && !rejectedMemoryCandidates ? totalHits : null;
+        searchResponse = new VectorSearchResponse(tookMillis, results, currentTotal, hasMore);
       }
       return searchResponse;
     } catch (Exception e) {
