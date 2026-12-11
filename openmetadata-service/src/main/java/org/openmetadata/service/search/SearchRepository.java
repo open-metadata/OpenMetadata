@@ -225,8 +225,10 @@ public class SearchRepository {
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
           .expireAfterWrite(MAPPED_FIELD_CACHE_TTL)
           .build();
-  // An index whose owners field is not nested predates 1.13, so none can appear while this server
-  // runs; the expiry only lets one deleted by retention stop counting.
+  // The snapshot template maps owners as nested, so an index with another owners type appears only
+  // through an operator action on the cluster (a restore, or an index created with its own
+  // mapping); such an index counts from the next lookup, at most this expiry later. The expiry
+  // also lets an index deleted by retention stop counting.
   private final Cache<String, NonNestedOwnerIndexes.Found> nonNestedOwnerIndexCache =
       Caffeine.newBuilder()
           .maximumSize(NON_NESTED_OWNER_CACHE_MAX_SIZE)

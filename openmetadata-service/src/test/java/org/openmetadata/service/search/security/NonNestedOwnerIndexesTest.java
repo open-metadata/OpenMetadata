@@ -13,7 +13,9 @@
 package org.openmetadata.service.search.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,6 +27,7 @@ class NonNestedOwnerIndexesTest {
   private static final String CURRENT = ".ds-di-data-assets-table-2026.12.01-000002";
   private static final String OLDER = ".ds-di-data-assets-table-2026.06.01-000001";
   private static final String LIVE_ALIAS = "test_case_result_search_index";
+  private static final String EXPRESSION = "di-data-assets-*";
 
   @Test
   void anIndexWhoseOwnersIsAnObjectIsLeftOut() {
@@ -67,7 +70,7 @@ class NonNestedOwnerIndexesTest {
   }
 
   @Test
-  void aFieldCapabilitiesResponseIsReadPerType() {
+  void aFieldCapabilitiesResponseIsReadPerType() throws IOException {
     String response =
         """
         {"indices": ["%s", "%s", "%s"],
@@ -79,15 +82,68 @@ class NonNestedOwnerIndexesTest {
             .formatted(CURRENT, OLDER, LIVE_ALIAS, CURRENT, OLDER, LIVE_ALIAS);
 
     assertEquals(
-        found(false, OLDER), NonNestedOwnerIndexes.fromFieldCaps(JsonUtils.readTree(response)));
+        found(false, OLDER),
+        NonNestedOwnerIndexes.fromFieldCaps(EXPRESSION, JsonUtils.readTree(response)));
     assertEquals(
         found(true, CURRENT),
         NonNestedOwnerIndexes.fromFieldCaps(
+            EXPRESSION,
             JsonUtils.readTree(
                 """
                 {"indices": ["%s"], "fields": {"owners": {"object": {"type": "object"}}}}
                 """
                     .formatted(CURRENT))));
+  }
+
+  @Test
+  void anAnswerWithFailedIndexesIsAnError() {
+    String response =
+        """
+        {"indices": ["%s"],
+         "fields": {"owners": {"nested": {"type": "nested"}}},
+         "failed_indices": 1,
+         "failures": [{"indices": ["%s"], "failure": {"type": "illegal_state_exception"}}]}
+        """
+            .formatted(CURRENT, OLDER);
+
+    assertThrows(
+        IOException.class,
+        () -> NonNestedOwnerIndexes.fromFieldCaps(EXPRESSION, JsonUtils.readTree(response)));
+  }
+
+  @Test
+  void anAnswerThatListsIndexesButNoOwnersTypeIsAnError() {
+    String response =
+        """
+        {"indices": ["%s", "%s"], "fields": {}}
+        """.formatted(CURRENT, OLDER);
+
+    assertThrows(
+        IOException.class,
+        () -> NonNestedOwnerIndexes.fromFieldCaps(EXPRESSION, JsonUtils.readTree(response)));
+  }
+
+  @Test
+  void anExpressionThatReachesNoIndexLeavesNothingOut() throws IOException {
+    assertEquals(
+        NonNestedOwnerIndexes.Found.NONE,
+        NonNestedOwnerIndexes.fromFieldCaps(
+            EXPRESSION, JsonUtils.readTree("{\"indices\": [], \"fields\": {}}")));
+  }
+
+  @Test
+  void aFailedRequestIsAnError() {
+    assertThrows(
+        IOException.class,
+        () -> NonNestedOwnerIndexes.fromFieldCapsResponse(EXPRESSION, 403, "{}"));
+  }
+
+  @Test
+  void theRequestNamesEachPartAndAsksForEveryOwnersType() {
+    assertEquals(
+        "/di-data-assets-*,-di-data-assets-table/_field_caps"
+            + "?allow_no_indices=true&fields=owners*&ignore_unavailable=true&include_unmapped=true",
+        NonNestedOwnerIndexes.fieldCapsEndpoint("di-data-assets-*, -di-data-assets-table"));
   }
 
   private static NonNestedOwnerIndexes.Found found(boolean everyIndex, String... indexes) {

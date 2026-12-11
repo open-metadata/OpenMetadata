@@ -17,7 +17,6 @@ import es.co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import es.co.elastic.clients.elasticsearch.cluster.ClusterStatsResponse;
 import es.co.elastic.clients.elasticsearch.cluster.GetClusterSettingsResponse;
 import es.co.elastic.clients.elasticsearch.core.BulkResponse;
-import es.co.elastic.clients.elasticsearch.core.FieldCapsResponse;
 import es.co.elastic.clients.elasticsearch.core.SearchResponse;
 import es.co.elastic.clients.elasticsearch.core.bulk.BulkOperation;
 import es.co.elastic.clients.elasticsearch.core.search.Hit;
@@ -195,21 +194,11 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression)
       throws IOException {
-    FieldCapsResponse response =
-        newClient.fieldCaps(
-            request ->
-                request
-                    .index(NonNestedOwnerIndexes.expressionParts(indexExpression))
-                    .fields(NonNestedOwnerIndexes.FIELD_PATTERN)
-                    .includeUnmapped(true)
-                    .ignoreUnavailable(true)
-                    .allowNoIndices(true));
-    Map<String, List<String>> indexesByType = new HashMap<>();
-    response
-        .fields()
-        .getOrDefault(NonNestedOwnerIndexes.OWNERS_FIELD, Map.of())
-        .forEach((type, capability) -> indexesByType.put(type, capability.indices()));
-    return NonNestedOwnerIndexes.of(response.indices(), indexesByType);
+    // The typed response drops the per-index failures, which decide whether the answer is usable.
+    RawSearchResponse response =
+        rawSearchRequest("GET", NonNestedOwnerIndexes.fieldCapsEndpoint(indexExpression), null);
+    return NonNestedOwnerIndexes.fromFieldCapsResponse(
+        indexExpression, response.statusCode(), response.body());
   }
 
   private ElasticsearchClient createElasticSearchNewClient(Rest5Client lowLevelClient) {

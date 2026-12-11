@@ -15,6 +15,9 @@ package org.openmetadata.service.search.security;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -22,6 +25,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
+import org.openmetadata.schema.utils.JsonUtils;
 
 /**
  * The indexes of a read whose {@code owners} field is mapped, but not as {@code nested}. Snapshot
@@ -41,14 +46,22 @@ public final class NonNestedOwnerIndexes {
   private static final Set<String> CONSISTENT_TYPES = Set.of("nested", "unmapped");
 
   private static final String INDEX_SEPARATOR = ",";
+  private static final String FIELD_CAPS_API = "/_field_caps";
+  private static final String FIELDS = "fields";
+  private static final String INDICES = "indices";
+  private static final String FAILURES = "failures";
 
   /** The query parameters of a field capabilities request that lists the types of {@code owners}. */
   public static final Map<String, String> FIELD_CAPS_PARAMETERS =
       Map.of(
-          "fields", FIELD_PATTERN,
-          "include_unmapped", "true",
-          "ignore_unavailable", "true",
-          "allow_no_indices", "true");
+          FIELDS,
+          FIELD_PATTERN,
+          "include_unmapped",
+          "true",
+          "ignore_unavailable",
+          "true",
+          "allow_no_indices",
+          "true");
 
   private NonNestedOwnerIndexes() {}
 
@@ -81,15 +94,72 @@ public final class NonNestedOwnerIndexes {
     return new Found(nonNested, !nonNested.isEmpty() && nonNested.containsAll(allIndexes));
   }
 
+  /**
+   * The indexes to leave out, read from a field capabilities response. An answer that cannot be
+   * trusted to list every index's {@code owners} type is an error, so the read fails rather than
+   * keeping an index whose type is unknown.
+   */
+  public static Found fromFieldCapsResponse(String indexExpression, int status, String body)
+      throws IOException {
+    if (status >= 300) {
+      throw new IOException(
+          "Field capabilities of '"
+              + indexExpression
+              + "' failed with status "
+              + status
+              + ": "
+              + body);
+    }
+    return fromFieldCaps(indexExpression, JsonUtils.readTree(body));
+  }
+
   /** The indexes to leave out, read from the body of a field capabilities response. */
-  public static Found fromFieldCaps(JsonNode response) {
+  public static Found fromFieldCaps(String indexExpression, JsonNode response) throws IOException {
+    requireEveryIndexAnswered(indexExpression, response);
     Map<String, List<String>> indexesByType = new HashMap<>();
     response
-        .path("fields")
+        .path(FIELDS)
         .path(OWNERS_FIELD)
         .properties()
-        .forEach(type -> indexesByType.put(type.getKey(), texts(type.getValue().path("indices"))));
-    return of(texts(response.path("indices")), indexesByType);
+        .forEach(type -> indexesByType.put(type.getKey(), texts(type.getValue().path(INDICES))));
+    return of(texts(response.path(INDICES)), indexesByType);
+  }
+
+  /**
+   * Refuses an answer with failed indexes, which it leaves out of {@code indices}, and one that
+   * lists indexes but no type for {@code owners}, which {@code include_unmapped} rules out.
+   */
+  private static void requireEveryIndexAnswered(String indexExpression, JsonNode response)
+      throws IOException {
+    boolean failed = !response.path(FAILURES).isEmpty();
+    boolean ownersMissing =
+        !response.path(INDICES).isEmpty() && response.path(FIELDS).path(OWNERS_FIELD).isEmpty();
+    if (failed || ownersMissing) {
+      throw new IOException(
+          "Field capabilities of '"
+              + indexExpression
+              + "' do not give the owners type of every index: "
+              + response);
+    }
+  }
+
+  /** The path of a field capabilities request on the indexes of {@code indexExpression}. */
+  public static String fieldCapsPath(String indexExpression) {
+    return "/"
+        + expressionParts(indexExpression).stream()
+            .map(part -> URLEncoder.encode(part, StandardCharsets.UTF_8))
+            .collect(Collectors.joining(INDEX_SEPARATOR))
+        + FIELD_CAPS_API;
+  }
+
+  /** {@link #fieldCapsPath} with {@link #FIELD_CAPS_PARAMETERS} as its query string. */
+  public static String fieldCapsEndpoint(String indexExpression) {
+    return fieldCapsPath(indexExpression)
+        + "?"
+        + new TreeSet<>(FIELD_CAPS_PARAMETERS.keySet())
+            .stream()
+                .map(name -> name + "=" + FIELD_CAPS_PARAMETERS.get(name))
+                .collect(Collectors.joining("&"));
   }
 
   private static List<String> texts(JsonNode array) {

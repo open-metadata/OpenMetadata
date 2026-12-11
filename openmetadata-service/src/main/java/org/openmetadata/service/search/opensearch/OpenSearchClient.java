@@ -9,8 +9,6 @@ import static org.openmetadata.service.util.AwsCredentialsUtil.isAwsIamAuthEnabl
 
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.security.KeyStoreException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -50,7 +48,6 @@ import org.openmetadata.schema.service.configuration.elasticsearch.AwsConfigurat
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LayerPaging;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
@@ -192,29 +189,16 @@ public class OpenSearchClient implements SearchClient {
     var request =
         Requests.builder()
             .method("GET")
-            .endpoint("/" + encodedIndexes(indexExpression) + "/_field_caps")
+            .endpoint(NonNestedOwnerIndexes.fieldCapsPath(indexExpression))
             .query(NonNestedOwnerIndexes.FIELD_CAPS_PARAMETERS)
             .build();
     try (os.org.opensearch.client.opensearch.generic.Response response =
         newClient.generic().execute(request)) {
-      String body = response.getBody().map(Body::bodyAsString).orElse("");
-      if (response.getStatus() >= 300) {
-        throw new IOException(
-            "Field capabilities of '"
-                + indexExpression
-                + "' failed with status "
-                + response.getStatus()
-                + ": "
-                + body);
-      }
-      return NonNestedOwnerIndexes.fromFieldCaps(JsonUtils.readTree(body));
+      return NonNestedOwnerIndexes.fromFieldCapsResponse(
+          indexExpression,
+          response.getStatus(),
+          response.getBody().map(Body::bodyAsString).orElse(""));
     }
-  }
-
-  private static String encodedIndexes(String indexExpression) {
-    return NonNestedOwnerIndexes.expressionParts(indexExpression).stream()
-        .map(part -> URLEncoder.encode(part, StandardCharsets.UTF_8))
-        .collect(Collectors.joining(","));
   }
 
   private os.org.opensearch.client.opensearch.OpenSearchClient createOpenSearchNewClient(
