@@ -82,13 +82,17 @@ WHERE (SCHED_NAME, JOB_NAME, JOB_GROUP) IN (
     WHERE CAST(JOB_CLASS_NAME AS BINARY) = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
 DELETE FROM QRTZ_JOB_DETAILS
 WHERE CAST(JOB_CLASS_NAME AS BINARY) = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';
-DELETE FROM entity_relationship
-WHERE fromId IN (
+DELETE er
+FROM (
     SELECT id FROM installed_apps WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
-    UNION ALL SELECT id FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp');
-DELETE FROM entity_relationship
-WHERE toId IN (
+    UNION ALL SELECT id FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+) AS retired_apps
+JOIN entity_relationship er ON er.fromId = retired_apps.id;
+DELETE er
+FROM (
     SELECT id FROM installed_apps WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
-    UNION ALL SELECT id FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp');
+    UNION ALL SELECT id FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+) AS retired_apps
+JOIN entity_relationship er ON er.toId = retired_apps.id;
 DELETE FROM installed_apps WHERE CAST(name AS BINARY) = 'RdfInferenceApp';
 DELETE FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp';
