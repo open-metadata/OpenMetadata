@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -25,6 +26,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +43,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
@@ -48,23 +51,33 @@ import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.dataInsight.kpi.CreateKpiRequest;
+import org.openmetadata.schema.api.dataInsight.kpi.KpiDataInsightChart;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChart;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChartResult;
 import org.openmetadata.schema.dataInsight.custom.DataInsightCustomChartResultList;
+import org.openmetadata.schema.dataInsight.custom.LineChart;
+import org.openmetadata.schema.dataInsight.kpi.Kpi;
+import org.openmetadata.schema.dataInsight.type.KpiTargetType;
 import org.openmetadata.schema.entity.applications.configuration.internal.DataAssetsConfig;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
+import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
@@ -76,6 +89,7 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.services.kpi.KpiService;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.insights.DataInsightsApp;
 import org.openmetadata.service.apps.bundles.insights.search.DataInsightsSearchInterface;
@@ -84,6 +98,7 @@ import org.openmetadata.service.apps.bundles.insights.search.opensearch.OpenSear
 import org.openmetadata.service.apps.bundles.insights.utils.TimestampUtils;
 import org.openmetadata.service.apps.bundles.insights.workflows.dataAssets.DataAssetsWorkflow;
 import org.openmetadata.service.jdbi3.DataInsightSystemChartRepository;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -110,19 +125,30 @@ class DataInsightSnapshotAccessIT {
       "/v1/analytics/dataInsights/system/charts/listChartData";
   private static final String LIVE_TABLES = "table_search_index";
   private static final String COPY_TABLES = "di-data-assets-table";
+  private static final String COPY_TEST_CASES = "di-data-assets-testcase";
+  private static final String ENTITY_VIEW_REPORT = "web_analytic_entity_view_report_data_index";
+  private static final String DOMAIN_ONLY_ROLE = "DomainOnlyAccessRole";
+  private static final String ENTITY_TYPE_FIELD = "entityType.keyword";
+  private static final KpiDataInsightChart KPI_CHART =
+      KpiDataInsightChart.NUMBER_OF_DATA_ASSET_WITH_OWNER_KPI;
   private static final String PII = "PII.Sensitive";
   private static final int OWNED_BY_CALLER = 3;
   private static final int OWNED_BY_ADMIN = 2;
   private static final int UNOWNED = 2;
   private static final int ALL_TABLES = OWNED_BY_CALLER + OWNED_BY_ADMIN + UNOWNED;
 
+  /** The caller's domain holds the caller's tables, another domain the admin's. */
+  private static final int VISIBLE_IN_DOMAIN = ALL_TABLES - OWNED_BY_ADMIN;
+
   private final TestNamespace ns = new TestNamespace("DataInsightSnapshotAccessIT");
   private final Deque<Runnable> cleanup = new ArrayDeque<>();
   private final SearchRepository repository = Entity.getSearchRepository();
   private final SearchClient search = repository.getSearchClient();
   private final OpenMetadataClient admin = SdkClients.adminClient();
+  private String lastTableFqn;
 
   private Set<String> tableIds;
+  private String testCaseId;
   private long day;
   private OpenMetadataClient typeDenied;
   private OpenMetadataClient ownerLimited;
@@ -131,6 +157,7 @@ class DataInsightSnapshotAccessIT {
   private OpenMetadataClient botAsOwnerLimited;
   private OpenMetadataClient tagRuleOnTables;
   private OpenMetadataClient ownerRuleReachingTestCases;
+  private OpenMetadataClient domainOnly;
 
   @BeforeAll
   void seed() throws Exception {
@@ -138,6 +165,8 @@ class DataInsightSnapshotAccessIT {
         !OssTestServer.isExternalMode(),
         "Signs the callers' tokens with the harness key, which a deployed cluster rejects");
     String prefix = ns.shortPrefix();
+    String domain = domain(prefix + "_dom");
+    String otherDomain = domain(prefix + "_dom_other");
     User ownerLimitedUser = user(prefix + "_own", role(prefix + "_own", deny("!isOwner()")));
     typeDenied = clientFor(user(prefix + "_type", role(prefix + "_type", deny(null))));
     ownerLimited = clientFor(ownerLimitedUser);
@@ -153,7 +182,9 @@ class DataInsightSnapshotAccessIT {
                     deny("!isOwner()").withResources(List.of(Entity.TABLE, Entity.TEST_CASE)))));
     bot = botClient(prefix + "_bot", role(prefix + "_bot", deny(null)), null);
     botAsOwnerLimited = botClient(prefix + "_imp", null, ownerLimitedUser);
-    tableIds = seedTables(ownerLimitedUser.getEntityReference());
+    domainOnly = clientFor(domainOnlyUser(prefix + "_do", domain));
+    tableIds = seedTables(ownerLimitedUser.getEntityReference(), domain, otherDomain);
+    testCaseId = testCase(prefix + "_tc_case");
     day = TimestampUtils.getStartOfDayTimestamp(System.currentTimeMillis());
     snapshotTables();
     cleanup.push(
@@ -196,12 +227,58 @@ class DataInsightSnapshotAccessIT {
   void aCallerWhosePolicyTheSnapshotCannotJudgeIsRefused() {
     assertAll(
         () -> assertEquals(403, chartStatus(tagRuleOnTables), "a tag rule on tables"),
+        () -> assertEquals(200, chartStatus(ownerLimited), "an owner rule on tables"));
+  }
+
+  /**
+   * Every attribute of a test case row is unknown on the snapshot, so a rule that reaches test
+   * cases leaves their rows out and the chart counts every other row (default 6). Rows with no
+   * domain are open to a domain-only caller.
+   */
+  @Test
+  void aRuleThatReachesTestCasesLeavesTheirRowsOutAndCountsTheRest() {
+    assertAll(
+        () -> assertEquals(200, chartStatus(ownerRuleReachingTestCases), "owner rule: chart"),
+        () -> assertEquals(VISIBLE_IN_DOMAIN, tableCount(chart(domainOnly)), "domain-only: chart"),
+        () -> assertEquals(0, copyRows(domainOnly, COPY_TEST_CASES), "domain-only: test cases"),
         () ->
             assertEquals(
-                403,
-                chartStatus(ownerRuleReachingTestCases),
-                "an owner rule that reaches test cases"),
-        () -> assertEquals(200, chartStatus(ownerLimited), "an owner rule on tables"));
+                0, copyRows(ownerRuleReachingTestCases, COPY_TEST_CASES), "owner rule: test cases"),
+        () -> assertEquals(VISIBLE_IN_DOMAIN, copyRows(domainOnly, COPY_TABLES), "domain-only"),
+        () -> assertEquals(1, copyRows(admin, COPY_TEST_CASES), "admin: test cases"),
+        () -> assertEquals(1, copyRows(noRole, COPY_TEST_CASES), "unrestricted: test cases"));
+  }
+
+  /**
+   * A KPI result is computed over the whole catalog for every caller; a caller whose search is
+   * filtered gets the same values without the group labels (default 7).
+   */
+  @Test
+  void aKpiResultIsCatalogWideAndHasNoGroupLabelsForAFilteredCaller() throws Exception {
+    DataInsightCustomChart kpiChart =
+        Entity.getEntityByName(
+            Entity.DATA_INSIGHT_CUSTOM_CHART, KPI_CHART.value(), "", Include.NON_DELETED);
+    Object originalDetails = kpiChart.getChartDetails();
+    KpiService kpis = new KpiService(admin.getHttpClient());
+    Kpi kpi = null;
+    try {
+      storeChartDetails(kpiChart, groupedByEntityType(originalDetails));
+      kpi = kpis.create(kpiRequest(ns.prefix("grouped_kpi")));
+      List<DataInsightCustomChartResult> asAdmin = kpiRows(admin, kpi.getName());
+      List<DataInsightCustomChartResult> asFiltered = kpiRows(typeDenied, kpi.getName());
+
+      assertFalse(asAdmin.isEmpty(), "the KPI has rows for the snapshot day");
+      assertTrue(asAdmin.stream().allMatch(row -> row.getGroup() != null), "admin: labels");
+      assertTrue(
+          asFiltered.stream().allMatch(row -> row.getGroup() == null && row.getTerm() == null),
+          "filtered caller: no labels");
+      assertEquals(counts(asAdmin), counts(asFiltered), "the same values for both");
+    } finally {
+      if (kpi != null) {
+        kpis.delete(kpi.getId().toString(), Map.of("hardDelete", "true"));
+      }
+      storeChartDetails(kpiChart, originalDetails);
+    }
   }
 
   @Test
@@ -311,6 +388,101 @@ class DataInsightSnapshotAccessIT {
             charts.path(TOTAL_DATA_ASSETS).toString(), DataInsightCustomChartResultList.class));
   }
 
+  /**
+   * The report charts are not filtered by the caller's policy, so the ones that list entities are
+   * refused to a caller whose search is filtered, and a report index outside the enum is rejected.
+   */
+  @Test
+  void aReportChartThatListsEntitiesIsRefusedToAFilteredCaller() {
+    String mostViewed = reportPath("MostViewedEntities", ENTITY_VIEW_REPORT);
+    assertAll(
+        () -> assertEquals(403, status(typeDenied, mostViewed), "filtered caller"),
+        () -> assertNotEquals(403, status(admin, mostViewed), "admin"),
+        () ->
+            assertEquals(
+                400, status(admin, reportPath("PageViewsByEntities", LIVE_TABLES)), "bad index"));
+  }
+
+  private String reportPath(String chart, String reportIndex) {
+    return "/v1/analytics/dataInsights/charts/aggregate?dataInsightChartName="
+        + chart
+        + "&dataReportIndex="
+        + reportIndex
+        + "&startTs="
+        + day
+        + "&endTs="
+        + endOfDay();
+  }
+
+  private static int status(OpenMetadataClient caller, String path) {
+    int status = 200;
+    try {
+      caller.getHttpClient().executeForString(HttpMethod.GET, path, null);
+    } catch (OpenMetadataException e) {
+      status = e.getStatusCode();
+    }
+    return status;
+  }
+
+  private DataInsightCustomChartResultList chart(OpenMetadataClient caller) throws Exception {
+    String body =
+        caller.getHttpClient().executeForString(HttpMethod.GET, chartPath(TOTAL_DATA_ASSETS), null);
+    return JsonUtils.readValue(body, DataInsightCustomChartResultList.class);
+  }
+
+  private int copyRows(OpenMetadataClient caller, String index) throws Exception {
+    JsonNode rows =
+        MAPPER.readTree(
+            caller
+                .search()
+                .query("*")
+                .index(index)
+                .queryFilter(idsFilter())
+                .size(100)
+                .includeAggregations(false)
+                .execute());
+    return rows.path("hits").path("hits").size();
+  }
+
+  private List<DataInsightCustomChartResult> kpiRows(OpenMetadataClient caller, String kpi)
+      throws Exception {
+    String path = "/v1/kpi/" + kpi + "/kpiResult?startTs=" + day + "&endTs=" + endOfDay();
+    String body = caller.getHttpClient().executeForString(HttpMethod.GET, path, null);
+    return JsonUtils.readValue(body, DataInsightCustomChartResultList.class).getResults();
+  }
+
+  private static List<Double> counts(List<DataInsightCustomChartResult> rows) {
+    return rows.stream().map(DataInsightCustomChartResult::getCount).toList();
+  }
+
+  private CreateKpiRequest kpiRequest(String name) {
+    return new CreateKpiRequest()
+        .withName(name)
+        .withDescription("Data Insights snapshot access fixture")
+        .withDataInsightChart(KPI_CHART)
+        .withMetricType(KpiTargetType.NUMBER)
+        .withTargetValue(1.0)
+        .withStartDate(day)
+        .withEndDate(endOfDay() + 30 * 86_400_000L);
+  }
+
+  /** The KPI chart grouped by entity type, so its rows carry group labels. */
+  private static Object groupedByEntityType(Object details) {
+    LineChart lineChart = JsonUtils.convertValue(details, LineChart.class);
+    return JsonUtils.getMap(lineChart.withGroupBy(ENTITY_TYPE_FIELD));
+  }
+
+  private static void storeChartDetails(DataInsightCustomChart chart, Object details) {
+    DataInsightSystemChartRepository charts =
+        (DataInsightSystemChartRepository)
+            Entity.getEntityRepository(Entity.DATA_INSIGHT_CUSTOM_CHART);
+    chart.setChartDetails(details);
+    charts.prepareInternal(chart, false);
+    charts.getDao().update(chart);
+    EntityRepository.invalidateCacheForEntity(
+        Entity.DATA_INSIGHT_CUSTOM_CHART, chart.getId(), chart.getFullyQualifiedName());
+  }
+
   private int chartStatus(OpenMetadataClient caller) {
     int status = 200;
     try {
@@ -381,8 +553,12 @@ class DataInsightSnapshotAccessIT {
   }
 
   private String idsFilter() {
+    Set<String> ids = new TreeSet<>(tableIds);
+    if (testCaseId != null) {
+      ids.add(testCaseId);
+    }
     return JsonUtils.pojoToJson(
-        Map.of("query", Map.of("terms", Map.of("id.keyword", List.copyOf(tableIds)))));
+        Map.of("query", Map.of("terms", Map.of("id.keyword", List.copyOf(ids)))));
   }
 
   private long endOfDay() {
@@ -395,18 +571,22 @@ class DataInsightSnapshotAccessIT {
 
   // ───────────────────────────── fixtures ─────────────────────────────
 
-  private Set<String> seedTables(EntityReference ownerLimitedUser) {
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+  private Set<String> seedTables(
+      EntityReference ownerLimitedUser, String domain, String otherDomain) {
+    DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("disvc"), ns);
+    DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimpleWithName("sc" + ns.shortPrefix(), ns, service);
     EntityReference adminRef = admin.users().getByName("admin").getEntityReference();
     Set<String> ids = new TreeSet<>();
     for (int i = 0; i < OWNED_BY_CALLER; i++) {
-      ids.add(table(schema, "mine_" + i, ownerLimitedUser, false));
+      ids.add(table(schema, "mine_" + i, ownerLimitedUser, false, domain));
     }
     for (int i = 0; i < OWNED_BY_ADMIN; i++) {
-      ids.add(table(schema, "admins_" + i, adminRef, false));
+      ids.add(table(schema, "admins_" + i, adminRef, false, otherDomain));
     }
-    ids.add(table(schema, "nobody_0", null, false));
-    ids.add(table(schema, "nobody_pii", null, true));
+    ids.add(table(schema, "nobody_0", null, false, null));
+    ids.add(table(schema, "nobody_pii", null, true, null));
     Awaitility.await("seeded tables are in the live index")
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofSeconds(2))
@@ -419,12 +599,14 @@ class DataInsightSnapshotAccessIT {
     return listedByLiveSearch(admin);
   }
 
-  private String table(DatabaseSchema schema, String name, EntityReference owner, boolean pii) {
+  private String table(
+      DatabaseSchema schema, String name, EntityReference owner, boolean pii, String domain) {
     CreateTable create =
         new CreateTable()
             .withName(ns.shortPrefix(name))
             .withDatabaseSchema(schema.getFullyQualifiedName())
             .withOwners(owner == null ? null : List.of(owner))
+            .withDomains(domain == null ? null : List.of(domain))
             .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.INT)));
     if (pii) {
       create.withTags(
@@ -436,15 +618,61 @@ class DataInsightSnapshotAccessIT {
                   .withState(TagLabel.State.CONFIRMED)));
     }
     Table table = admin.tables().create(create);
+    lastTableFqn = table.getFullyQualifiedName();
     return table.getId().toString();
   }
 
+  /** A test case on the last seeded table, which has no domain. */
+  private String testCase(String name) {
+    TestCase created =
+        admin
+            .testCases()
+            .create(
+                new CreateTestCase()
+                    .withName(name)
+                    .withEntityLink("<#E::table::" + lastTableFqn + "::columns::id>")
+                    .withTestDefinition("columnValuesToBeNotNull"));
+    cleanup.push(
+        () -> admin.testCases().delete(created.getId().toString(), Map.of("hardDelete", "true")));
+    return created.getId().toString();
+  }
+
+  private String domain(String name) {
+    Domain created =
+        admin
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(name)
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription("Data Insights snapshot access fixture"));
+    cleanup.push(
+        () -> admin.domains().delete(created.getId().toString(), Map.of("hardDelete", "true")));
+    return created.getFullyQualifiedName();
+  }
+
+  /** A user holding the shipped {@code DomainOnlyAccessRole}, in {@code domain}. */
+  private User domainOnlyUser(String name, String domain) {
+    Role domainOnlyRole = admin.roles().getByName(DOMAIN_ONLY_ROLE);
+    return created(
+        new CreateUser()
+            .withName(name)
+            .withEmail(name + "@test.openmetadata.org")
+            .withDomains(List.of(domain))
+            .withRoles(List.of(domainOnlyRole.getId())));
+  }
+
+  /** Snapshots tables and, with them, test cases. */
   private void snapshotTables() throws Exception {
     DataInsightsSearchInterface insights = searchInterface();
-    String stream = DataInsightsApp.getDataStreamName(repository.getClusterAlias(), Entity.TABLE);
-    if (!insights.dataAssetDataStreamExists(stream)) {
-      insights.createDataAssetsDataStream(
-          stream, Entity.TABLE, repository.getIndexMapping(Entity.TABLE), "en", 90);
+    List<String> streams = new ArrayList<>();
+    for (String entityType : List.of(Entity.TABLE, Entity.TEST_CASE)) {
+      String stream = DataInsightsApp.getDataStreamName(repository.getClusterAlias(), entityType);
+      if (!insights.dataAssetDataStreamExists(stream)) {
+        insights.createDataAssetsDataStream(
+            stream, entityType, repository.getIndexMapping(entityType), "en", 90);
+      }
+      streams.add(stream);
     }
     DataAssetsWorkflow workflow =
         new DataAssetsWorkflow(
@@ -452,16 +680,18 @@ class DataInsightSnapshotAccessIT {
             day + 1000,
             100,
             Optional.empty(),
-            Set.of(Entity.TABLE),
+            Set.of(Entity.TABLE, Entity.TEST_CASE),
             Entity.getCollectionDAO(),
             repository,
             insights);
     workflow.process();
     assertFalse(
         workflow.getWorkflowStats().hasFailed(), JsonUtils.pojoToJson(workflow.getWorkflowStats()));
-    SearchClient.RawSearchResponse refreshed =
-        search.rawSearchRequest("POST", "/" + stream + "/_refresh", null);
-    assertTrue(refreshed.statusCode() < 300, refreshed.body());
+    for (String stream : streams) {
+      SearchClient.RawSearchResponse refreshed =
+          search.rawSearchRequest("POST", "/" + stream + "/_refresh", null);
+      assertTrue(refreshed.statusCode() < 300, refreshed.body());
+    }
   }
 
   private DataInsightsSearchInterface searchInterface() {

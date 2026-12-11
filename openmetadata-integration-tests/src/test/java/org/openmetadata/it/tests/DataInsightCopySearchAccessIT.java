@@ -7,17 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import org.awaitility.Awaitility;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -55,6 +58,7 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.insights.DataInsightsApp;
@@ -81,6 +85,9 @@ class DataInsightCopySearchAccessIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String LIVE_INDEX = "table_search_index";
   private static final String COPY_INDEX = "di-data-assets-table";
+  private static final String COPY_PREFIX = "di-data-assets";
+  private static final List<String> MAPPING_SETTINGS =
+      List.of("analysis", "max_ngram_diff", "max_shingle_diff", "mapping");
   private static final String NAME_FIELD = "name.keyword";
   private static final int OWNED_BY_CALLER = 3;
   private static final int OWNED_BY_ADMIN = 2;
@@ -203,6 +210,202 @@ class DataInsightCopySearchAccessIT {
     } finally {
       drain(cleanup);
     }
+  }
+
+  /**
+   * A snapshot index written before 1.13 maps {@code owners} as a plain object. A filtered read
+   * whose policy reads owners leaves such an index out: a search of it lists none of its rows, and
+   * reads that need exact rows (aggregations and charts) are refused. A policy without owner
+   * conditions and an admin read it as before.
+   */
+  @Test
+  void anIndexWhoseOwnersAreNotNestedIsLeftOutOfAFilteredRead(TestNamespace ns) throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<Runnable> cleanup = new ArrayDeque<>();
+    OpenMetadataClient caller = null;
+    String flatIndex = null;
+    try {
+      final Fixture fixture = seed(ns, admin, cleanup, "flat", "!noOwner() && !isOwner()");
+      caller = fixture.callerClient();
+      final OpenMetadataClient typeDenied =
+          clientFor(deniedUserEntity(admin, ns.shortPrefix() + "_flat_type", null, cleanup));
+      final String suffix = ns.shortPrefix().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+      flatIndex = "probe_flat_owners_" + suffix;
+      final String flatCopy = COPY_PREFIX + "-flatowners" + suffix;
+      createFlatOwnersCopy(flatIndex, flatCopy, fixture.allIds());
+      final Set<String> ids = fixture.allIds();
+      final OpenMetadataClient restricted = caller;
+
+      assertEquals(ids, seen(admin, flatCopy, ids).queryIds(), "an admin reads every row");
+      assertAll(
+          () ->
+              assertEquals(
+                  Set.of(),
+                  queryIds(restricted, flatCopy, ids),
+                  "a search lists no row of the index"),
+          () -> assertEquals(403, aggregateStatus(restricted, flatCopy), "an aggregation"),
+          () ->
+              assertEquals(
+                  200, aggregateStatus(typeDenied, flatCopy), "a policy without owner conditions"),
+          () ->
+              assertEquals(
+                  200, aggregateStatus(restricted, COPY_INDEX), "the indexes with nested owners"),
+          () ->
+              Awaitility.await("a chart over every snapshot index is refused")
+                  .atMost(Duration.ofSeconds(90))
+                  .pollInterval(Duration.ofSeconds(3))
+                  .until(() -> chartStatus(restricted) == 403));
+    } finally {
+      if (flatIndex != null) {
+        search.rawSearchRequest("DELETE", "/" + flatIndex, null);
+      }
+      if (caller != null) {
+        awaitChartsServedAgain(caller);
+      }
+      drain(cleanup);
+    }
+  }
+
+  /**
+   * A plain index holding the snapshot rows of {@code ids} with the table stream's mapping, except
+   * that {@code owners} is an object, reached through {@code alias} under the snapshot prefix.
+   */
+  private void createFlatOwnersCopy(String index, String alias, Set<String> ids) throws Exception {
+    final String stream =
+        DataInsightsApp.getDataStreamName(repository.getClusterAlias(), Entity.TABLE);
+    final ObjectNode mappings = streamMappings(stream);
+    final ObjectNode owners = (ObjectNode) mappings.path("properties").path("owners");
+    owners.remove("type");
+    final ObjectNode body = MAPPER.createObjectNode();
+    body.putObject("settings").setAll(streamIndexSettings(stream));
+    body.set("mappings", mappings);
+    body.putObject("aliases").putObject(prefixed(alias));
+    assertSucceeded(search.rawSearchRequest("PUT", "/" + index, body.toString()));
+    final String reindex =
+        MAPPER.writeValueAsString(
+            Map.of(
+                "source",
+                Map.of(
+                    "index",
+                    stream,
+                    "query",
+                    Map.of("terms", Map.of("id.keyword", List.copyOf(ids)))),
+                "dest",
+                Map.of("index", index)));
+    assertSucceeded(search.rawSearchRequest("POST", "/_reindex?refresh=true", reindex));
+  }
+
+  /**
+   * The settings of the stream's newest backing index that its mapping needs: the analyzers, and
+   * the limits they and the field count rely on.
+   */
+  private ObjectNode streamIndexSettings(String stream) throws Exception {
+    final SearchClient.RawSearchResponse response =
+        search.rawSearchRequest("GET", "/" + stream + "/_settings", null);
+    assertSucceeded(response);
+    final JsonNode byIndex = MAPPER.readTree(response.body());
+    final JsonNode index = byIndex.path(newest(byIndex)).path("settings").path("index");
+    final ObjectNode settings = MAPPER.createObjectNode();
+    for (String name : MAPPING_SETTINGS) {
+      if (index.has(name)) {
+        settings.set(name, index.get(name));
+      }
+    }
+    return settings;
+  }
+
+  private static String newest(JsonNode byIndex) {
+    final TreeSet<String> backingIndexes = new TreeSet<>();
+    byIndex.fieldNames().forEachRemaining(backingIndexes::add);
+    return backingIndexes.last();
+  }
+
+  /** The mapping of the stream's newest backing index, without its data-stream metadata. */
+  private ObjectNode streamMappings(String stream) throws Exception {
+    final SearchClient.RawSearchResponse response =
+        search.rawSearchRequest("GET", "/" + stream + "/_mapping", null);
+    assertSucceeded(response);
+    final JsonNode byIndex = MAPPER.readTree(response.body());
+    final ObjectNode mappings =
+        (ObjectNode) byIndex.path(newest(byIndex)).path("mappings").deepCopy();
+    mappings.remove("_data_stream_timestamp");
+    return mappings;
+  }
+
+  private String prefixed(String alias) {
+    final String clusterAlias = repository.getClusterAlias();
+    return clusterAlias == null || clusterAlias.isEmpty() ? alias : clusterAlias + "-" + alias;
+  }
+
+  private static void assertSucceeded(SearchClient.RawSearchResponse response) {
+    assertTrue(response.statusCode() < 300, response.body());
+  }
+
+  /** Waits until the owners mapping lookup no longer lists the deleted index. */
+  private void awaitChartsServedAgain(OpenMetadataClient caller) {
+    try {
+      Awaitility.await("charts are served again once the index is gone")
+          .atMost(Duration.ofSeconds(90))
+          .pollInterval(Duration.ofSeconds(3))
+          .until(() -> chartStatus(caller) == 200);
+    } catch (ConditionTimeoutException e) {
+      System.out.printf("DI-COPY|charts still refused after cleanup: %s%n", e.getMessage());
+    }
+  }
+
+  private Set<String> queryIds(OpenMetadataClient client, String index, Set<String> ids)
+      throws Exception {
+    final String filter =
+        MAPPER.writeValueAsString(
+            Map.of("query", Map.of("terms", Map.of("id.keyword", List.copyOf(ids)))));
+    final JsonNode rows =
+        MAPPER.readTree(
+            client
+                .search()
+                .query("*")
+                .index(index)
+                .queryFilter(filter)
+                .size(100)
+                .includeAggregations(false)
+                .execute());
+    final Set<String> queryIds = new TreeSet<>();
+    for (JsonNode hit : rows.path("hits").path("hits")) {
+      queryIds.add(hit.path("_source").path("id").asText());
+    }
+    return queryIds;
+  }
+
+  private int aggregateStatus(OpenMetadataClient client, String index) {
+    int status = 200;
+    try {
+      aggregateBuckets(
+          client, index, MAPPER.writeValueAsString(Map.of("query", Map.of("match_all", Map.of()))));
+    } catch (OpenMetadataException e) {
+      status = e.getStatusCode();
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+    return status;
+  }
+
+  private int chartStatus(OpenMetadataClient client) {
+    final long day = TimestampUtils.getStartOfDayTimestamp(System.currentTimeMillis());
+    int status = 200;
+    try {
+      client
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.GET,
+              "/v1/analytics/dataInsights/system/charts/name/total_data_assets/data?start="
+                  + day
+                  + "&end="
+                  + TimestampUtils.getEndOfDayTimestamp(day),
+              null);
+    } catch (OpenMetadataException e) {
+      status = e.getStatusCode();
+    }
+    return status;
   }
 
   private Executable sameAs(Seen reference, Seen copy) {
