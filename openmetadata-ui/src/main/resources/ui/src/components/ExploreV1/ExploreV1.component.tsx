@@ -43,7 +43,6 @@ import { isEmpty, isString, isUndefined, lowerCase, noop, omit } from 'lodash';
 import Qs from 'qs';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { useAdvanceSearch } from '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.component';
 import AppliedFilterText from '../../components/Explore/AppliedFilterText/AppliedFilterText';
 import ExploreQueryFilterChips from '../../components/Explore/ExploreQueryFilterChips/ExploreQueryFilterChips.component';
@@ -645,6 +644,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
   sortValue,
   onChangeSort,
   onChangeShowDeleted,
+  onChangeCustomPropertyFilter,
   onChangeSearchIndex,
   showDeleted,
   onChangePage = noop,
@@ -707,7 +707,6 @@ const ExploreV1: React.FC<ExploreProps> = ({
     [currentPage, totalPages]
   );
 
-  const navigate = useNavigate();
   const {
     config,
     toggleModal,
@@ -737,18 +736,6 @@ const ExploreV1: React.FC<ExploreProps> = ({
   const customPropertyFilterText = useMemo(
     () => getCustomPropertyFilterText(customPropertyFilter, config),
     [customPropertyFilter, config]
-  );
-  const applyCustomPropertyFilter = useCallback(
-    (value: string) =>
-      navigate({
-        pathname: location.pathname,
-        search: Qs.stringify({
-          ...parsedSearch,
-          currentPage: '1',
-          customPropertyFilter: value || undefined,
-        }),
-      }),
-    [navigate, location.pathname, parsedSearch]
   );
   // The browse tree counts within everything the results are filtered by.
   const treeQueryFilter = useMemo(
@@ -1322,7 +1309,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
                 <CustomPropertyQuickFilter
                   isOpen={isCustomPropertyFilterOpen}
                   value={customPropertyFilter}
-                  onApply={applyCustomPropertyFilter}
+                  onApply={onChangeCustomPropertyFilter}
                   onOpenChange={setIsCustomPropertyFilterOpen}
                 />
               }
@@ -1432,7 +1419,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
             shouldShowQueryFilterChips={shouldShowQueryFilterChips}
             sqlQuery={sqlQuery}
             t={t}
-            onClearCustomPropertyFilter={() => applyCustomPropertyFilter('')}
+            onClearCustomPropertyFilter={() => onChangeCustomPropertyFilter('')}
             onEditCustomPropertyFilter={() =>
               setIsCustomPropertyFilterOpen(true)
             }

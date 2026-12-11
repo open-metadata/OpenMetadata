@@ -80,7 +80,7 @@ export const toFieldNodes = (
   );
 
 /**
- * The i18n key naming a row's field control: Criteria › Asset Type › Property. Custom properties are
+ * The i18n key naming a row's field control: Criteria › Asset Type › Custom Property. Custom properties are
  * the only fields that drill past the first level (Custom Properties › asset type › property).
  */
 export const getFieldCellLabelKey = (
@@ -102,7 +102,7 @@ export const getFieldCellLabelKey = (
     return 'label.criteria';
   }
 
-  return isAssetTypeLevel ? 'label.asset-type' : 'label.property';
+  return isAssetTypeLevel ? 'label.asset-type' : 'label.custom-property';
 };
 
 // The `!struct` a dotted field sits under, with the subfields below it.

@@ -365,7 +365,7 @@ describe('getFieldCellLabelKey', () => {
 
   it('is Property for the level that lists properties', () => {
     expect(getFieldCellLabelKey('extension.table', { strCP: property })).toBe(
-      'label.property'
+      'label.custom-property'
     );
     // A builder scoped to one entity type lists its properties straight under Custom Properties.
     expect(
@@ -373,9 +373,9 @@ describe('getFieldCellLabelKey', () => {
         strCP: property,
         tableCP: tableProperty,
       })
-    ).toBe('label.property');
+    ).toBe('label.custom-property');
     expect(getFieldCellLabelKey('extension', { tableCP: tableProperty })).toBe(
-      'label.property'
+      'label.custom-property'
     );
   });
 });

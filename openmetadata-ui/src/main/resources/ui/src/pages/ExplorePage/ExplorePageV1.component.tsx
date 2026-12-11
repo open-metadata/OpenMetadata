@@ -285,6 +285,18 @@ const ExplorePageV1: FC<unknown> = () => {
     [parsedSearch, tab]
   );
 
+  const handleCustomPropertyFilterChange: ExploreProps['onChangeCustomPropertyFilter'] =
+    (customPropertyFilter) => {
+      navigate({
+        pathname: tab ? getExploreTabPath(tab) : ROUTES.EXPLORE,
+        search: Qs.stringify({
+          ...parsedSearch,
+          currentPage: 1,
+          customPropertyFilter: customPropertyFilter || undefined,
+        }),
+      });
+    };
+
   const handleShowDeletedChange: ExploreProps['onChangeShowDeleted'] = (
     showDeleted
   ) => {
@@ -763,6 +775,7 @@ const ExplorePageV1: FC<unknown> = () => {
       sortValue={effectiveSortValue}
       tabItems={tabItems}
       onChangeAdvancedSearchQuickFilters={handleAdvanceSearchQuickFiltersChange}
+      onChangeCustomPropertyFilter={handleCustomPropertyFilterChange}
       onChangePage={handlePageChange}
       onChangePageSize={handlePageSizeChange}
       onChangeSearchIndex={handleSearchIndexChange}

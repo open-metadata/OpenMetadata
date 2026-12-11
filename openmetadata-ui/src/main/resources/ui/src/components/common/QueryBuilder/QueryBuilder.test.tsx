@@ -998,7 +998,7 @@ describe('QueryBuilder – a count left over from a cleared filter', () => {
       expect(screen.getByDisplayValue('Custom Properties')).toBeInTheDocument();
     });
 
-    it('names each custom property level: Criteria, Asset Type, Property', () => {
+    it('names each custom property level: Criteria, Asset Type, Custom Property', () => {
       renderBuilder({
         entityType: EntityType.ALL,
         fields,
@@ -1009,7 +1009,22 @@ describe('QueryBuilder – a count left over from a cleared filter', () => {
 
       expect(within(grid).getByText('label.criteria')).toBeInTheDocument();
       expect(within(grid).getByText('label.asset-type')).toBeInTheDocument();
-      expect(within(grid).getByText('label.property')).toBeInTheDocument();
+      expect(
+        within(grid).getByText('label.custom-property')
+      ).toBeInTheDocument();
+      // The accessible name matches the visible label, so no combobox falls back to "Field".
+      expect(
+        within(grid).getByRole('combobox', { name: 'label.criteria' })
+      ).toBeInTheDocument();
+      expect(
+        within(grid).getByRole('combobox', { name: 'label.asset-type' })
+      ).toBeInTheDocument();
+      expect(
+        within(grid).getByRole('combobox', { name: 'label.custom-property' })
+      ).toBeInTheDocument();
+      expect(
+        within(grid).queryByRole('combobox', { name: 'label.field' })
+      ).toBeNull();
     });
 
     it('drops the Criteria label with the hidden root level', () => {
@@ -1024,7 +1039,9 @@ describe('QueryBuilder – a count left over from a cleared filter', () => {
 
       expect(within(grid).queryByText('label.criteria')).toBeNull();
       expect(within(grid).getByText('label.asset-type')).toBeInTheDocument();
-      expect(within(grid).getByText('label.property')).toBeInTheDocument();
+      expect(
+        within(grid).getByText('label.custom-property')
+      ).toBeInTheDocument();
     });
   });
 

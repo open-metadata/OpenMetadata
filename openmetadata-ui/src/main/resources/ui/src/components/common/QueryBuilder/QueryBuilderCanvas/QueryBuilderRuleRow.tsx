@@ -181,6 +181,7 @@ const QueryBuilderRuleRow: FC<QueryBuilderRuleRowProps> = ({
                 ...(control.dataTestId
                   ? { dataTestId: control.dataTestId }
                   : {}),
+                ariaLabel: t(control.labelKey),
                 items: control.items,
                 placeholder: t(control.labelKey),
                 readonly,

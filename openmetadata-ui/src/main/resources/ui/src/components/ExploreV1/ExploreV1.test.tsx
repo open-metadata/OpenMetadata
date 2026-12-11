@@ -462,6 +462,7 @@ const props = {
   sortValue: '',
   onChangeSort: onChangeSort,
   onChangeShowDeleted: onChangeShowDeleted,
+  onChangeCustomPropertyFilter: jest.fn(),
   showDeleted: false,
   onChangePage: onChangePage,
   onChangePageSize: onChangePageSize,
