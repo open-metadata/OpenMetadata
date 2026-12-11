@@ -11,14 +11,5 @@
  *  limitations under the License.
  */
 
-import { MetricClass } from '../../../support/entity/MetricClass';
-import { test } from '../../../support/fixtures/base';
-import { registerFilterSeparationSuite } from './SearchSeparationSuite';
-
-test.use({ storageState: 'playwright/.auth/admin.json' });
-
-registerFilterSeparationSuite({
-  suiteName: 'Metric',
-  reindexEntityType: 'metric',
-  entityFactory: () => new MetricClass(),
-});
+export const HIDDEN_SCROLL_Y_CLASS =
+  'tw:overflow-y-auto tw:[scrollbar-width:none] tw:[&::-webkit-scrollbar]:hidden';

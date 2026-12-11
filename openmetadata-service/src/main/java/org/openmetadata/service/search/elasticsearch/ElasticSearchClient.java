@@ -292,6 +292,11 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public void refreshIndex(final String indexName) throws IOException {
+    indexManager.refreshIndex(indexName);
+  }
+
+  @Override
   public boolean indexExists(String indexName) {
     return indexManager.indexExists(indexName);
   }
