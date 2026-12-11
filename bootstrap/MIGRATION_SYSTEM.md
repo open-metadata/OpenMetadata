@@ -167,6 +167,53 @@ If migrations fail:
 3. Fix underlying issues and restart migration process
 4. Use `--force` flag only if absolutely necessary
 
+### Roll back an early OSS AI registry skill table rename
+
+Early OSS registry builds stored skills in `ai_skill_entity` with a unique `fqnHash`.
+Collate Studio uses that table name with a unique `nameHash`. The 2.2.0 registry
+migration moves the OSS table to `ai_registry_skill_entity`. On Collate it creates
+the registry table alongside Studio.
+
+1. Stop all application instances and other writers. Take a restorable catalog
+   database backup. Check the columns in the application's schema. Use
+   `DATABASE()` for MySQL or replace it with `current_schema()` for PostgreSQL.
+
+   ```sql
+   SELECT table_name,
+          MAX(CASE WHEN LOWER(column_name) = 'fqnhash' THEN 1 ELSE 0 END) AS has_fqn_hash,
+          MAX(CASE WHEN LOWER(column_name) = 'namehash' THEN 1 ELSE 0 END) AS has_name_hash
+   FROM information_schema.columns
+   WHERE table_schema = DATABASE()
+     AND table_name IN ('ai_skill_entity', 'ai_registry_skill_entity')
+   GROUP BY table_name
+   ORDER BY table_name;
+   ```
+
+2. If you are returning to the early OSS registry binary, confirm from the backup
+   that `ai_skill_entity` previously held registry skills. Proceed only if the
+   query returns one row for `ai_registry_skill_entity` with `has_fqn_hash = 1`
+   and `has_name_hash = 0`. Record the registry row count before the rename
+   and verify it under the old name.
+
+   ```sql
+   ALTER TABLE ai_registry_skill_entity RENAME TO ai_skill_entity;
+   ```
+
+3. Before upgrading that OSS catalog again, stop writers and rename the table
+   forward. This preserves writes made during rollback. The migration runner
+   skips a rename it has already recorded.
+
+   ```sql
+   ALTER TABLE ai_skill_entity RENAME TO ai_registry_skill_entity;
+   ```
+
+If `ai_skill_entity` has a name hash, keep both tables in place. A Collate
+binary that sends registry operations to Studio's table is incompatible with
+this layout. For a full downgrade, restore the matching pre-upgrade database
+and application together. If both tables have an FQN hash or either table has
+an unexpected layout, stop the rollout and reconcile the copies from backup
+before restarting writers. Preserve the migration history throughout recovery.
+
 ## Configuration
 
 Migration paths are configured in `MigrationConfiguration`:
