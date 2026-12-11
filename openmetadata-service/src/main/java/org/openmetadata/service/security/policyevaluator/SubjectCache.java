@@ -143,7 +143,8 @@ public class SubjectCache {
       (type, id, fqn) -> {
         if (Entity.TEAM.equals(type) || Entity.ROLE.equals(type) || Entity.POLICY.equals(type)) {
           invalidateAll();
-        } else if (Entity.PERSONA.equals(type)) {
+        } else if (Entity.PERSONA.equals(type)
+            || CacheInvalidationPubSub.TYPE_USER_CONTEXTS.equals(type)) {
           invalidateAllUserContexts();
         } else if (Entity.USER.equals(type) && fqn != null) {
           invalidateUserByFqn(fqn);
@@ -223,6 +224,15 @@ public class SubjectCache {
       userNames.add(user.getName());
     }
     userNames.forEach(SubjectCache::invalidateUserContext);
+  }
+
+  /** Drops every user context on this pod and, through Redis pub/sub, on its peers. */
+  public static void invalidateAllUserContextsEverywhere() {
+    invalidateAllUserContexts();
+    CacheInvalidationPubSub pubsub = CacheBundle.getCacheInvalidationPubSub();
+    if (pubsub != null) {
+      pubsub.publish(CacheInvalidationPubSub.TYPE_USER_CONTEXTS, null, null, "invalidate");
+    }
   }
 
   public static void invalidateAllUserContexts() {
@@ -327,7 +337,8 @@ public class SubjectCache {
   private static User loadUserContextFresh(String userName) {
     try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
       LOG.debug("Loading user context from database for user: {}", userName);
-      return Entity.getEntityByName(Entity.USER, userName, USER_CONTEXT_FIELDS, NON_DELETED);
+      return TeamHierarchyResolver.walkingOnce(
+          () -> Entity.getEntityByName(Entity.USER, userName, USER_CONTEXT_FIELDS, NON_DELETED));
     }
   }
 
