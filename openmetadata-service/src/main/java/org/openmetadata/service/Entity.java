@@ -1016,16 +1016,12 @@ public final class Entity {
   public static <T extends FieldInterface> void populateEntityFieldTags(
       String entityType, List<T> fields, String fqnPrefix, boolean setTags) {
     EntityRepository<?> repository = Entity.getEntityRepository(entityType);
-    // Get Flattened Fields
-    List<T> flattenedFields = getFlattenedEntityField(fields);
-
     // Fetch all tags belonging to the prefix. "%" rather than ".%" so the parent's own row arrives
     // in the same query: fields inherit its glossary terms below. The DAO returns null for an
     // entity type that does not support tags.
     Map<String, List<TagLabel>> prefixTags = repository.getTagsByPrefix(fqnPrefix, "%");
     Map<String, List<TagLabel>> allTags = prefixTags == null ? Map.of() : prefixTags;
     String parentHash = FullyQualifiedName.buildHash(fqnPrefix);
-    List<TagLabel> inheritedTerms = inheritedParentTerms(allTags.get(parentHash));
     // Prefetched once for the whole entity, so derived tags cost one query rather than one per
     // field.
     Map<String, List<TagLabel>> derivedTags =
@@ -1034,6 +1030,19 @@ public final class Entity {
                 .filter(entry -> !entry.getKey().equals(parentHash))
                 .flatMap(entry -> entry.getValue().stream())
                 .collect(Collectors.toList()));
+    populateEntityFieldTags(fields, fqnPrefix, setTags, allTags, derivedTags);
+  }
+
+  /** Hydrate with caller-resolved derived evidence, including strict private policy reads. */
+  public static <T extends FieldInterface> void populateEntityFieldTags(
+      List<T> fields,
+      String fqnPrefix,
+      boolean setTags,
+      Map<String, List<TagLabel>> allTags,
+      Map<String, List<TagLabel>> derivedTags) {
+    List<T> flattenedFields = getFlattenedEntityField(fields);
+    List<TagLabel> inheritedTerms =
+        inheritedParentTerms(allTags.get(FullyQualifiedName.buildHash(fqnPrefix)));
     for (T c : listOrEmpty(flattenedFields)) {
       if (setTags) {
         setFieldTags(c, allTags, inheritedTerms, derivedTags);

@@ -24,9 +24,7 @@ import static org.openmetadata.service.Entity.TEST_CASE_RESULT;
 import static org.openmetadata.service.Entity.TEST_DEFINITION;
 import static org.openmetadata.service.Entity.TEST_SUITE;
 import static org.openmetadata.service.Entity.getEntityTimeSeriesRepository;
-import static org.openmetadata.service.Entity.populateEntityFieldTags;
 import static org.openmetadata.service.exception.CatalogExceptionMessage.entityNotFound;
-import static org.openmetadata.service.security.mask.PIIMasker.maskSampleData;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceMatch;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -56,6 +54,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.jetbrains.annotations.NotNull;
 import org.openmetadata.csv.CsvExportProgressCallback;
@@ -83,6 +82,7 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.TagLabel;
@@ -103,6 +103,7 @@ import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.EntityUpdateContext;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.exception.EntityRelationshipNotFoundException;
 import org.openmetadata.service.exception.UnhandledServerException;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.resources.dqtests.TestCaseResource;
@@ -118,6 +119,7 @@ import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.vector.TestCaseBodyTextContributor;
 import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.security.mask.FailedRowsSamplePolicy;
 import org.openmetadata.service.security.policyevaluator.DomainAccessFilter;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.AsyncService;
@@ -2300,26 +2302,80 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   }
 
   public TableData getSampleData(TestCase testCase, boolean authorizePII) {
-    Table table = Entity.getEntity(EntityLink.parse(testCase.getEntityLink()), FIELD_OWNERS, ALL);
-    // Validate the request content
-    TableData sampleData =
-        JsonUtils.readValue(
-            daoCollection
-                .entityExtensionDAO()
-                .getExtension(testCase.getId(), FAILED_ROWS_SAMPLE_EXTENSION),
-            TableData.class);
-    if (sampleData == null) {
-      throw new EntityNotFoundException(
-          entityNotFound(FAILED_ROWS_SAMPLE_EXTENSION, testCase.getId()));
+    return authorizePII
+        ? readFailedRowsSample(testCase.getId())
+        : readRestrictedSample(testCase.getId());
+  }
+
+  private TableData readRestrictedSample(UUID testCaseId) {
+    return daoCollection.withHandle(
+        handle -> {
+          TableData result;
+          if (handle.isInTransaction()) {
+            TransactionIsolationLevel isolation = handle.getTransactionIsolationLevel();
+            TableData sample = readFailedRowsSample(testCaseId);
+            result =
+                isolation == TransactionIsolationLevel.REPEATABLE_READ
+                        || isolation == TransactionIsolationLevel.SERIALIZABLE
+                    ? maskFailedRowsSample(testCaseId, sample)
+                    : FailedRowsSamplePolicy.mask(sample, null);
+          } else {
+            // Column JSON and its separately stored tags must describe the same catalog state.
+            result =
+                daoCollection.inTransaction(
+                    TransactionIsolationLevel.REPEATABLE_READ,
+                    ignored -> maskFailedRowsSample(testCaseId, readFailedRowsSample(testCaseId)));
+          }
+          return result;
+        });
+  }
+
+  private TableData readFailedRowsSample(UUID testCaseId) {
+    String json =
+        daoCollection.entityExtensionDAO().getExtension(testCaseId, FAILED_ROWS_SAMPLE_EXTENSION);
+    if (json == null) {
+      throw new EntityNotFoundException(entityNotFound(FAILED_ROWS_SAMPLE_EXTENSION, testCaseId));
     }
-    // Set the column tags. Will be used to mask the sample data
-    if (!authorizePII) {
-      populateEntityFieldTags(TABLE, table.getColumns(), table.getFullyQualifiedName(), true);
-      List<TagLabel> tags = daoCollection.tagUsageDAO().getTags(table.getFullyQualifiedName());
-      table.setTags(tags);
-      return maskSampleData(sampleData, table, table.getColumns());
+    return FailedRowsSamplePolicy.decode(json);
+  }
+
+  private TableData maskFailedRowsSample(UUID testCaseId, TableData sample) {
+    TableData result;
+    try {
+      TestCase current =
+          daoCollection.testCaseDAO().findEntityById(testCaseId, Include.NON_DELETED);
+      FailedRowsSampleStore store = new FailedRowsSampleStore(daoCollection);
+      Table table = store.readTable(EntityLink.parse(current.getEntityLink()).getEntityFQN());
+      EntityReference definitionRef = getTestDefinition(current);
+      TestDefinition definition =
+          definitionRef == null
+              ? null
+              : daoCollection
+                  .testDefinitionDAO()
+                  .findEntityById(definitionRef.getId(), Include.NON_DELETED);
+      if (definition == null) {
+        result = FailedRowsSamplePolicy.mask(sample, null);
+      } else if ("tableDiff".equals(definition.getName())
+          && definition.getProvider() == ProviderType.SYSTEM) {
+        result = maskComparisonSample(current, sample, table, store);
+      } else {
+        result = FailedRowsSamplePolicy.mask(sample, table);
+      }
+    } catch (EntityNotFoundException
+        | EntityRelationshipNotFoundException
+        | IllegalArgumentException failure) {
+      LOG.debug("Failed-row source metadata is unavailable for {}", testCaseId, failure);
+      result = FailedRowsSamplePolicy.mask(sample, null);
     }
-    return sampleData;
+    return result;
+  }
+
+  private TableData maskComparisonSample(
+      TestCase testCase, TableData sample, Table table, FailedRowsSampleStore store) {
+    FailedRowsSamplePolicy.TableDiffSettings settings =
+        FailedRowsSamplePolicy.TableDiffSettings.fromParameters(testCase.getParameterValues());
+    Table comparison = settings.tableFqn() == null ? null : store.readTable(settings.tableFqn());
+    return FailedRowsSamplePolicy.maskComparison(sample, table, comparison, settings);
   }
 
   private void validateParameterRule(TestCaseParameter parameter, Map<String, Object> values) {
