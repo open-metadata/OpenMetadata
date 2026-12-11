@@ -289,7 +289,14 @@ describe('EntityPopOverCard', () => {
 
   test('a tag chip in the card opens its tag page and the card closes', async () => {
     serveTable();
-    renderCard(EntityType.TABLE, TABLE_FQN);
+    // Mounted on every route, so the card must close by itself, not by its
+    // trigger leaving the page.
+    renderWithApp(
+      <EntityPopOverCard entityFQN={TABLE_FQN} entityType={EntityType.TABLE}>
+        <a href="#entity">{TABLE_FQN}</a>
+      </EntityPopOverCard>,
+      { url: '/', path: '*' }
+    );
     await openByHover(TABLE_FQN);
 
     await userEvent.click(page.getByRole('link', { name: 'PII.Sensitive' }));

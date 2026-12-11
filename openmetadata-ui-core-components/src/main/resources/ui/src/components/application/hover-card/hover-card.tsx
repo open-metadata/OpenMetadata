@@ -30,10 +30,18 @@ import { cx } from '@/utils/cx';
 export const HOVER_CARD_CLOSE_DELAY = 200;
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]';
+
+/** What Tab can reach: not taken out by `tabindex="-1"`, hidden or inert. */
+const isTabbable = (element: HTMLElement) =>
+  element.tabIndex >= 0 &&
+  !element.closest('[inert], [hidden]') &&
+  (element.checkVisibility?.({ visibilityProperty: true }) ?? true);
 
 const focusables = (root: ParentNode | null | undefined) =>
-  Array.from(root?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
+  Array.from(root?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter(
+    isTabbable
+  );
 
 /** The first control after `node` in the page, outside `skip`. */
 const nextFocusableAfter = (node: Node, skip: Node | null) =>
@@ -73,6 +81,13 @@ export interface HoverCardProps {
   unstyled?: boolean;
   /** Classes for the card surface. */
   className?: string;
+  /**
+   * Put the card's controls in the Tab order right after the trigger: Tab
+   * from the trigger enters the card, Tab past its last control moves on,
+   * Shift+Tab from its first control and Escape return to the trigger.
+   * @default false
+   */
+  isTabbableContent?: boolean;
 }
 
 export const HoverCard = ({
@@ -88,10 +103,13 @@ export const HoverCard = ({
   arrow = false,
   unstyled = false,
   className,
+  isTabbableContent = false,
 }: HoverCardProps) => {
   const triggerRef = useRef<HTMLSpanElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  // Apart from `timer`, which a focus change clears, and a click focuses.
+  const linkPressTimer = useRef<ReturnType<typeof setTimeout>>();
   const dismissed = useRef(false);
   const hasExternalAnchor = useRef(false);
   const onCloseCompleteRef = useRef(onCloseComplete);
@@ -155,6 +173,8 @@ export const HoverCard = ({
     shouldStayOpen,
   ]);
 
+  useEffect(() => () => clearTimeout(linkPressTimer.current), []);
+
   const dismiss = useCallback(() => {
     clearTimeout(timer.current);
     dismissed.current = true;
@@ -165,7 +185,7 @@ export const HoverCard = ({
   // the popover's own focus scope, which would send Shift+Tab from the card to
   // the control before the trigger instead of the trigger.
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || !isTabbableContent) {
       return;
     }
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -197,7 +217,7 @@ export const HoverCard = ({
     window.addEventListener('keydown', onKeyDown, true);
 
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen]);
+  }, [isOpen, isTabbableContent]);
 
   // Focus may still be outside the card when a keyboard dismissal is needed.
   useEffect(() => {
@@ -219,7 +239,7 @@ export const HoverCard = ({
   // enters it, and the listener above takes Tab and Shift+Tab back out.
   const onTriggerKeyDown = (event: KeyboardEvent) => {
     const first =
-      isOpen && event.key === 'Tab' && !event.shiftKey
+      isTabbableContent && isOpen && event.key === 'Tab' && !event.shiftKey
         ? focusables(cardRef.current)[0]
         : undefined;
     if (first) {
@@ -228,10 +248,14 @@ export const HoverCard = ({
     }
   };
 
-  // A link in the card navigates away, so the card goes with it.
+  // A link in the card navigates away, so the card goes with it. Seen in the
+  // capture phase, as a react-aria link stops its click from bubbling; closed
+  // a task later, as closing at once would unmount the link before it routes
+  // the click, and the browser would follow the raw href.
   const onCardClick = (event: MouseEvent) => {
     if ((event.target as Element).closest('a[href]')) {
-      dismiss();
+      clearTimeout(linkPressTimer.current);
+      linkPressTimer.current = setTimeout(dismiss);
     }
   };
 
@@ -291,7 +315,7 @@ export const HoverCard = ({
         )}
         <div
           {...mergeProps(cardHoverProps, cardFocusWithinProps, {
-            onClick: onCardClick,
+            onClickCapture: onCardClick,
           })}
           className={cx(
             'tw:dark:text-primary',

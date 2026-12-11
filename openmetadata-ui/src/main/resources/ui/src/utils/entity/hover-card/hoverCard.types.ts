@@ -106,7 +106,8 @@ export interface HoverCardLinkTarget {
   fqn: string;
 }
 
-export interface HoverCardPill extends ContextCardPill {
+/** A pill links through `linksTo` only; the card builds the `href` itself. */
+export interface HoverCardPill extends Omit<ContextCardPill, 'href'> {
   linksTo?: HoverCardLinkTarget;
 }
 

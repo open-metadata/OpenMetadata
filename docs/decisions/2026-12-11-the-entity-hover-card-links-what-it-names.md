@@ -27,14 +27,18 @@ owner hover card, a tooltip) opening over the card, not to stop navigation.
   pill. Static: data type, constraint and method badges, counts, sizes, dates, schedule, status,
   path, title, and a `visualTags` chip (the card's own subject). A deleted entity's card links
   nothing.
-- `HoverCard`: Tab from the trigger enters the card (it renders in a portal at the end of the
-  page); Tab past its last control moves to the control after the trigger; Shift+Tab from its first
-  control returns to the trigger; Escape returns focus to the trigger; pressing a link closes it.
-  A linked badge or tag chip shows the focus ring on keyboard focus.
+- `HoverCard isTabbableContent`, which `ContextHoverCard` sets and other hover cards leave off:
+  Tab from the trigger enters the card (it renders in a portal at the end of the page); Tab past
+  its last control moves to the control after the trigger; Shift+Tab from its first control returns
+  to the trigger; Escape returns focus to the trigger. In every hover card, pressing a link closes
+  it. A linked badge or tag chip shows the focus ring on keyboard focus.
 
 ## Consequences
 
-A card can take the user one step further without a second card ever opening over it. A new row
+A card can take the user one step further without a second card ever opening over it. The card
+opens 300 ms after its trigger takes focus, so a keyboard user who pauses on a trigger Tabs through
+the card's links before the next trigger, and one who Tabs on at once skips the card; in a table
+of assets that adds Tab stops only where the user stops to read. A new row
 kind that names an entity must pass its target through `EntityHoverCardDetails` to get a link; one
 that does not stays static by default. A control that is not a link (a button, a toggle) still has
 to carry `data-card-control` and be added deliberately. Revisit if the card must offer an action

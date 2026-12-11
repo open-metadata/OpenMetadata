@@ -11,7 +11,9 @@
  *  limitations under the License.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { RouterProvider } from 'react-aria-components';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Badge } from '../../base/badges/badges';
 import { HOVER_CARD_CLOSE_DELAY, HoverCard } from './hover-card';
 
 const card = (props: Partial<Parameters<typeof HoverCard>[0]> = {}) => (
@@ -117,12 +119,16 @@ describe('HoverCard', () => {
           <a href="/team">Team</a>
           <a href="/profile">Profile</a>
         </>
-      )
+      ),
+      isTabbableContent = true
     ) =>
       render(
         <>
           <button type="button">Before</button>
-          <HoverCard content={content} openDelay={0}>
+          <HoverCard
+            content={content}
+            isTabbableContent={isTabbableContent}
+            openDelay={0}>
             <a href="/user">Jane</a>
           </HoverCard>
           <button type="button">After</button>
@@ -172,6 +178,32 @@ describe('HoverCard', () => {
       expect(screen.getByText('Jane')).toHaveFocus();
     });
 
+    it('skips a control taken out of the Tab order', () => {
+      renderInPage(
+        <>
+          <a href="/skipped" tabIndex={-1}>
+            Skipped
+          </a>
+          <a href="/team">Team</a>
+        </>
+      );
+      focusTrigger();
+
+      fireEvent.keyDown(screen.getByText('Jane'), { key: 'Tab' });
+
+      expect(screen.getByText('Team')).toHaveFocus();
+    });
+
+    it('leaves Tab to the browser unless the card opts in', () => {
+      renderInPage(undefined, false);
+      focusTrigger();
+
+      const tab = fireEvent.keyDown(screen.getByText('Jane'), { key: 'Tab' });
+
+      expect(tab).toBe(true);
+      expect(screen.getByText('Jane')).toHaveFocus();
+    });
+
     it('leaves Tab alone when the card has nothing to focus', () => {
       renderInPage(<span>Static</span>);
       focusTrigger();
@@ -194,15 +226,29 @@ describe('HoverCard', () => {
     });
   });
 
-  it('closes when a link in the card is pressed', () => {
-    renderCard({ openDelay: 0 });
+  it('closes when a link in the card is pressed, though the trigger stays', () => {
+    // A react-aria link, as every link the app puts in a card is: it stops its
+    // click from bubbling, and client-side routing keeps the trigger mounted.
+    const navigate = vi.fn();
+    render(
+      <RouterProvider navigate={navigate}>
+        <HoverCard
+          content={<Badge href="/tag/PII.Sensitive">PII.Sensitive</Badge>}
+          openDelay={0}>
+          <a href="/user">Jane</a>
+        </HoverCard>
+      </RouterProvider>
+    );
     const trigger = screen.getByText('Jane').parentElement as HTMLElement;
     fireEvent.mouseEnter(trigger, { pointerType: 'mouse' });
     advance(0);
 
-    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(screen.getByText('PII.Sensitive'));
+    advance(0);
 
-    expect(screen.queryByText('Profile')).toBeNull();
+    expect(navigate).toHaveBeenCalledWith('/tag/PII.Sensitive', undefined);
+    expect(screen.getByText('Jane')).toBeInTheDocument();
+    expect(screen.queryByText('PII.Sensitive')).toBeNull();
   });
 
   it('opens from an external hover and closes after pointer and focus leave', () => {
