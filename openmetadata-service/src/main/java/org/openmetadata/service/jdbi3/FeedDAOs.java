@@ -190,10 +190,10 @@ public interface FeedDAOs {
             "UPDATE task_entity SET json = JSON_SET(json, '$.aboutFqnHash', "
                 + "CONCAT(:newFqnHash, SUBSTRING(aboutFqnHash, CHAR_LENGTH(:oldFqnHash) + 1))) "
                 + "WHERE (aboutFqnHash = :oldFqnHash AND EXISTS ("
-                + TASK_ABOUT_FROM
+                + MYSQL_TASK_ABOUT_FROM
                 + "= :entityType)) "
                 + "OR (aboutFqnHash LIKE CONCAT(:oldFqnHash, '.%') AND EXISTS ("
-                + TASK_ABOUT_FROM
+                + MYSQL_TASK_ABOUT_FROM
                 + "IN (<nestedTypes>)))",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
@@ -216,10 +216,14 @@ public interface FeedDAOs {
         @BindList(value = "nestedTypes", onEmpty = BindList.EmptyHandling.NULL_STRING)
             List<String> nestedTypes);
 
-    /** Opens the {@code about} relationship check; the caller appends the entity-type predicate. */
-    String TASK_ABOUT_FROM =
-        "SELECT 1 FROM entity_relationship er WHERE er.toId = task_entity.id "
-            + "AND er.toEntity = 'task' AND er.relation = :relation AND er.fromEntity ";
+    String TASK_ABOUT_RELATIONSHIP =
+        "SELECT 1 FROM entity_relationship er WHERE er.toEntity = 'task' "
+            + "AND er.relation = :relation AND er.toId = ";
+    String TASK_ABOUT_FROM = TASK_ABOUT_RELATIONSHIP + "task_entity.id AND er.fromEntity ";
+    // UUIDs are ASCII. Converting the outer value lets the indexed relationship column use its
+    // own collation, including on catalogs created before task_entity used utf8mb4_0900_ai_ci.
+    String MYSQL_TASK_ABOUT_FROM =
+        TASK_ABOUT_RELATIONSHIP + "CONVERT(task_entity.id USING ascii) AND er.fromEntity ";
 
     @Override
     default void update(UUID id, String fqn, String json) {

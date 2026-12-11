@@ -30,6 +30,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.tasks.ResolveTask;
@@ -197,6 +198,39 @@ class AIRegistryApprovalIT {
         reviewComments(registration).getFirst().getId(),
         reviewComments(updated).getFirst().getId());
     assertTrue(reviewComments(discovery).isEmpty());
+  }
+
+  @Test
+  void renamingASameNamedGlossaryKeepsPromptApprovalAttached(TestNamespace ns) throws Exception {
+    final String name = ns.shortPrefix("sharedFqn");
+    final Task review = submitForReview(Entity.PROMPT_TEMPLATE, "promptTemplates", name, ns);
+    final var admin = SdkClients.adminClient();
+    final var glossary =
+        ns.trackRoot(
+            Entity.GLOSSARY,
+            admin
+                .glossaries()
+                .create(
+                    new CreateGlossary()
+                        .withName(name)
+                        .withDescription("Namesake of a prompt awaiting review")));
+    final String newName = ns.shortPrefix("renamedGlossary");
+    final var renamed =
+        admin
+            .glossaries()
+            .patch(
+                glossary.getId().toString(),
+                JsonUtils.valueToTree(
+                    List.of(Map.of("op", "replace", "path", "/name", "value", newName))));
+
+    assertEquals(newName, renamed.getFullyQualifiedName());
+    final var openTasks =
+        admin
+            .tasks()
+            .listWithFilters(Map.of("aboutEntity", name, "status", "Open", "fields", "about"))
+            .getData();
+    assertEquals(List.of(review.getId()), openTasks.stream().map(Task::getId).toList());
+    assertEquals(review.getAbout().getId(), openTasks.getFirst().getAbout().getId());
   }
 
   @Test
