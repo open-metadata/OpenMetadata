@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -120,20 +121,25 @@ public class AIContextFinder {
    * embedded text changes, so a count kept there would go stale when a variant is added. Only the
    * find_context tool calls this: ai-platform parses the REST find response strictly, so an older
    * ai-platform would drop every item carrying a field its spec does not know.
+   *
+   * @param visibleToCaller the metrics as the caller may read them: a parent the caller may not
+   *     view is dropped and only the variants they may view are counted
+   *     (ADR:2026-10-31-metric-and-metric-group-responses-hide-relations-the-viewer-cannot-see).
    */
-  public static void attachMetricHierarchy(List<KnowledgeItem> items) {
+  public static void attachMetricHierarchy(
+      List<KnowledgeItem> items, UnaryOperator<List<Metric>> visibleToCaller) {
     List<KnowledgeItem> metrics =
         items.stream().filter(item -> item.getType() == KnowledgeItem.Type.METRIC).toList();
     if (!metrics.isEmpty()) {
       MetricRepository repository = (MetricRepository) Entity.getEntityRepository(Entity.METRIC);
+      List<Metric> stored =
+          repository.getByNames(
+              null,
+              metrics.stream().map(KnowledgeItem::getFullyQualifiedName).toList(),
+              repository.getFields(METRIC_HIERARCHY_FIELDS),
+              Include.NON_DELETED);
       Map<String, Metric> byName =
-          repository
-              .getByNames(
-                  null,
-                  metrics.stream().map(KnowledgeItem::getFullyQualifiedName).toList(),
-                  repository.getFields(METRIC_HIERARCHY_FIELDS),
-                  Include.NON_DELETED)
-              .stream()
+          visibleToCaller.apply(stored).stream()
               .collect(Collectors.toMap(Metric::getFullyQualifiedName, Function.identity()));
       metrics.forEach(item -> withHierarchy(item, byName.get(item.getFullyQualifiedName())));
     }

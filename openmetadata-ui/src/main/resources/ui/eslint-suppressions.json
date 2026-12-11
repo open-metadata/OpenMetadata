@@ -49,11 +49,6 @@
       "count": 6
     }
   },
-  "playwright/e2e/Features/ColumnBulkOperationsTagsGlossary.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
   "playwright/e2e/Features/Container.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -107,31 +102,6 @@
       "count": 4
     }
   },
-  "playwright/e2e/Features/Glossary/GlossaryAdvancedOperations.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
-    }
-  },
-  "playwright/e2e/Features/Glossary/GlossaryAssets.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 6
-    }
-  },
-  "playwright/e2e/Features/Glossary/GlossaryMiscOperations.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    }
-  },
-  "playwright/e2e/Features/Glossary/GlossaryP3Tests.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 5
-    }
-  },
-  "playwright/e2e/Features/Glossary/GlossaryTermDetails.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
   "playwright/e2e/Features/Glossary/GlossaryWorkflow.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -165,11 +135,6 @@
   "playwright/e2e/Features/OnlineUsers.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
-    }
-  },
-  "playwright/e2e/Features/Permissions/GlossaryPermissions.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
     }
   },
   "playwright/e2e/Features/RestoreEntityInheritedFields.spec.ts": {
@@ -315,32 +280,9 @@
       "count": 1
     }
   },
-  "playwright/e2e/Pages/DataProductAndSubdomains.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
-  "playwright/e2e/Pages/DataProducts.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    }
-  },
-  "playwright/e2e/Pages/DomainAdvanced.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
-    }
-  },
-  "playwright/e2e/Pages/DomainUIInteractions.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 4
-    }
-  },
   "playwright/e2e/Pages/Domains.spec.ts": {
     "om-playwright/justified-rule-disable": {
       "count": 1
-    },
-    "om-playwright/no-positional-locator": {
-      "count": 3
     }
   },
   "playwright/e2e/Pages/Entity.spec.ts": {
@@ -361,11 +303,6 @@
   "playwright/e2e/Pages/GlossaryImportExport.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 2
-    }
-  },
-  "playwright/e2e/Pages/GlossaryTermRelationSettings.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
     }
   },
   "playwright/e2e/Pages/IntakeForm.spec.ts": {
@@ -534,7 +471,7 @@
   },
   "playwright/utils/glossary.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 7
+      "count": 6
     },
     "playwright/no-wait-for-selector": {
       "count": 1
