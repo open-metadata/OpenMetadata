@@ -12,9 +12,8 @@
 ## Context
 A CSV import stores its upload (up to 20 MB) in `background_jobs.jobArgs.csv`, and an ontology
 bulk job in `jobArgs.request.csv`, so any server's worker can run it. The jobs list and status
-reads selected the whole `jobArgs`, so each read loaded the upload of every listed job into the
-heap and discarded it; no response carries it. The jobs tray lists up to 50 jobs on every import
-progress message, so a user running many large imports filled the heap with copies of old uploads.
+reads selected the whole `jobArgs`, so each read loaded the upload of every listed job and
+discarded it; no response carries it.
 
 ## Decision
 - The upload is read only by the worker running the job, through its own query on the full row.
