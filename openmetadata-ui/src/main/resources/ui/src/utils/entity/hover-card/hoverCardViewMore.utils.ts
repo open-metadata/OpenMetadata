@@ -40,6 +40,18 @@ export const getHoverCardViewMoreHref = (
 };
 
 /**
+ * The page of an entity the card names (a tag chip, an owner's team), or none
+ * when its type has no route, rather than the Table fallback route.
+ */
+export const getEntityPageHref = (
+  entityType: string | undefined,
+  fqn: string | undefined
+): string | undefined =>
+  entityType && fqn && entityUtilClassBase.hasEntityLink(entityType)
+    ? entityUtilClassBase.getEntityLink(entityType, fqn)
+    : undefined;
+
+/**
  * View more for a type OpenMetadata has no page for: none, rather than the
  * Table fallback route, unless a downstream build routes the type
  * (`hasEntityLink`), as Collate does for its AI asset pages.
@@ -47,6 +59,4 @@ export const getHoverCardViewMoreHref = (
 export const getRoutedViewMoreHref =
   (entityType: string) =>
   (fqn: string): string | undefined =>
-    entityUtilClassBase.hasEntityLink(entityType)
-      ? entityUtilClassBase.getEntityLink(entityType, fqn)
-      : undefined;
+    getEntityPageHref(entityType, fqn);

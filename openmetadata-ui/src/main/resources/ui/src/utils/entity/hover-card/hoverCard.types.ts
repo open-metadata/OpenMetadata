@@ -98,6 +98,19 @@ export type HoverCardRow =
     };
 
 /**
+ * The entity a pill's value names. The card turns it into a link to that
+ * entity's page, so configs need neither React nor the app's routes.
+ */
+export interface HoverCardLinkTarget {
+  type: string;
+  fqn: string;
+}
+
+export interface HoverCardPill extends ContextCardPill {
+  linksTo?: HoverCardLinkTarget;
+}
+
+/**
  * What one card shows, as data. A config builds it from the entity; the card
  * component turns it into `ContextCard` slots, so configs stay free of React.
  */
@@ -131,7 +144,7 @@ export interface HoverCardView {
   /** A one-line code preview, such as a query's SQL. */
   code?: string;
   progress?: HoverCardProgress;
-  pills: ContextCardPill[];
+  pills: HoverCardPill[];
   rows: HoverCardRow[];
   strip?: HoverCardStrip;
 }
