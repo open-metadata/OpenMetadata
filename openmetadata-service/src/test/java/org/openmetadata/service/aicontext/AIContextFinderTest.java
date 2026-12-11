@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.Metric;
@@ -312,7 +313,8 @@ class AIContextFinderTest {
 
     try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
       entity.when(() -> Entity.getEntityRepository(Entity.METRIC)).thenReturn(repository);
-      AIContextFinder.attachMetricHierarchy(List.of(parent, variant, term));
+      AIContextFinder.attachMetricHierarchy(
+          List.of(parent, variant, term), UnaryOperator.identity());
     }
 
     assertEquals(1, parent.getChildrenCount());
@@ -324,6 +326,42 @@ class AIContextFinderTest {
     assertTrue(markdown.contains("childrenCount: 1"), "missing the parent's variant count");
     assertTrue(markdown.contains("parent: \"Revenue\""), "missing the variant's parent");
     assertFalse(markdown.contains("childrenCount: 0"), "a metric with no variants adds no line");
+  }
+
+  @Test
+  void attachMetricHierarchy_showsOnlyWhatTheCallerMayView() {
+    MetricRepository repository = mock(MetricRepository.class);
+    Fields hierarchyFields = new Fields(Set.of("parent", "childrenCount"));
+    when(repository.getFields("parent,childrenCount")).thenReturn(hierarchyFields);
+    when(repository.getByNames(
+            isNull(), eq(List.of("RevenueEU")), eq(hierarchyFields), eq(Include.NON_DELETED)))
+        .thenReturn(
+            List.of(
+                new Metric()
+                    .withFullyQualifiedName("RevenueEU")
+                    .withParent(
+                        new EntityReference()
+                            .withType(Entity.METRIC)
+                            .withFullyQualifiedName("Revenue"))
+                    .withChildrenCount(2)));
+    KnowledgeItem owned = metricItem("RevenueEU");
+    UnaryOperator<List<Metric>> callerView =
+        metrics ->
+            metrics.stream()
+                .map(
+                    metric ->
+                        new Metric()
+                            .withFullyQualifiedName(metric.getFullyQualifiedName())
+                            .withChildrenCount(1))
+                .toList();
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.METRIC)).thenReturn(repository);
+      AIContextFinder.attachMetricHierarchy(List.of(owned), callerView);
+    }
+
+    assertNull(owned.getParent(), "a parent the caller may not view is not named");
+    assertEquals(1, owned.getChildrenCount(), "only the variants the caller may view count");
   }
 
   private static KnowledgeItem metricItem(String name) {
