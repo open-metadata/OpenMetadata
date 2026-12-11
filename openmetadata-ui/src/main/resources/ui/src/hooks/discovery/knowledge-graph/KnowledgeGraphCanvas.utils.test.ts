@@ -228,13 +228,15 @@ describe('KnowledgeGraphCanvas.utils', () => {
     it('drops a pending focus when a newer node is focused', async () => {
       const container = document.createElement('div');
       document.body.appendChild(container);
-      const later = await mountCard(container, 'b');
+      // Both picks wait for their cards, so only the newer pick cancelling the
+      // older one keeps the older card from taking focus when it mounts first.
       focusNodeCard(container, 'a');
       focusNodeCard(container, 'b');
+      const older = await mountCard(container, 'a');
 
-      expect(document.activeElement).toBe(later);
+      expect(document.activeElement).not.toBe(older);
 
-      await mountCard(container, 'a');
+      const later = await mountCard(container, 'b');
 
       expect(document.activeElement).toBe(later);
 
