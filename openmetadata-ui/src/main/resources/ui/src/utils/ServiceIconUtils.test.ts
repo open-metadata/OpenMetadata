@@ -18,6 +18,7 @@ jest.mock(
 );
 
 import rill from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-rill.svg';
+import purview from '../assets/img/service-icon-ms-azure.png';
 import { getServiceIcon, getServiceLogoThemeClass } from './ServiceIconUtils';
 
 describe('ServiceIconUtils', () => {
@@ -27,6 +28,10 @@ describe('ServiceIconUtils', () => {
 
   it('should return the Rill service icon', () => {
     expect(getServiceIcon('Rill')).toBe(rill);
+  });
+
+  it('gives Purview the Microsoft Azure icon', () => {
+    expect(getServiceIcon('Purview')).toBe(purview);
   });
 });
 

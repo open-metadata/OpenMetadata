@@ -131,6 +131,7 @@ import gcs from '../assets/img/service-icon-gcs.webp';
 import alationsink from '../assets/img/service-icon-alation-sink.webp';
 import amundsen from '../assets/img/service-icon-amundsen.webp';
 import atlas from '../assets/img/service-icon-atlas.svg';
+import purview from '../assets/img/service-icon-ms-azure.png';
 
 // Drive services
 
@@ -262,6 +263,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   atlas: atlas,
   alationsink: alationsink,
   openmetadata: openMetadataLogo,
+  purview: purview,
 
   // Drive services
   googledrive: googledrive,
