@@ -95,10 +95,10 @@ const serveCuratedSearch = () => {
       searches.push(url);
       // Other cards exclude column documents with an `entityType` clause of
       // their own; only the Curated Assets card names asset types.
-      const types = entityTypesIn(filter).filter(
-        (type) => type !== EntityType.TABLE_COLUMN
+      const types = new Set(
+        entityTypesIn(filter).filter((type) => type !== EntityType.TABLE_COLUMN)
       );
-      const hits = ASSETS.filter((asset) => types.includes(asset.entityType));
+      const hits = ASSETS.filter((asset) => types.has(asset.entityType));
 
       return HttpResponse.json({
         hits: {
