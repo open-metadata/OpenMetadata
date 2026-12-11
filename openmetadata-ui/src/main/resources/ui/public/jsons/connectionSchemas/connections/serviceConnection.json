@@ -21546,6 +21546,12 @@
                       "description": "Supports Lineage Extraction.",
                       "type": "boolean",
                       "default": true
+                    },
+                    "supportsProfiler": {
+                      "title": "Supports Profiler",
+                      "description": "Supports Profiler",
+                      "type": "boolean",
+                      "default": true
                     }
                   },
                   "additionalProperties": false,
@@ -60472,6 +60478,12 @@
                     },
                     "supportsLineageExtraction": {
                       "description": "Supports Lineage Extraction.",
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "supportsProfiler": {
+                      "title": "Supports Profiler",
+                      "description": "Supports Profiler",
                       "type": "boolean",
                       "default": true
                     }
