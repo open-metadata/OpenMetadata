@@ -26,4 +26,4 @@ type rather than a per-`pageType` filter.
 
 ## Amendment: Guard moves to the replacement tests (2026-12-11)
 
-`ArticleCustomProperties.spec.ts` were migrated in Governance wave 2c and deleted under #39985. The Guard now names the tests that replaced them. The rule is unchanged.
+`ArticleCustomProperties.spec.ts` was migrated in Governance wave 2c and deleted under #39985. The Guard now names the test that replaced it. The rule is unchanged.
