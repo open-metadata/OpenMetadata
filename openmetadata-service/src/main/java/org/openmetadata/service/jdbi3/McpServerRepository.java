@@ -37,7 +37,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 @Repository
-public class McpServerRepository extends EntityRepository<McpServer> {
+public class McpServerRepository extends AIApplicationConsumerRepository<McpServer> {
   private static final String SERVER_UPDATE_FIELDS =
       "tools,resources,prompts,governanceMetadata,reviewers";
   private static final String SERVER_PATCH_FIELDS =
@@ -50,7 +50,8 @@ public class McpServerRepository extends EntityRepository<McpServer> {
         McpServer.class,
         Entity.getCollectionDAO().mcpServerDAO(),
         SERVER_PATCH_FIELDS,
-        SERVER_UPDATE_FIELDS);
+        SERVER_UPDATE_FIELDS,
+        McpServerResource.CONSUMERS);
     supportsSearch = true;
     // Registration drives an AI asset's stage: AIAssetStatusSync derives it from the registration
     // status when there is one, and the AI governance endpoints move it. Without one the asset
@@ -72,11 +73,9 @@ public class McpServerRepository extends EntityRepository<McpServer> {
 
   @Override
   public void setFields(McpServer mcpServer, Fields fields, RelationIncludes relationIncludes) {
+    super.setFields(mcpServer, fields, relationIncludes);
     mcpServer.setService(getContainer(mcpServer.getId()));
   }
-
-  @Override
-  public void clearFields(McpServer mcpServer, Fields fields) {}
 
   @Override
   public void restorePatchAttributes(McpServer original, McpServer updated) {
@@ -100,7 +99,7 @@ public class McpServerRepository extends EntityRepository<McpServer> {
 
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
-    return List.of("service");
+    return List.of("service", McpServerResource.CONSUMERS.name());
   }
 
   @Override
@@ -205,11 +204,6 @@ public class McpServerRepository extends EntityRepository<McpServer> {
       recordChange("usageMetrics", original.getUsageMetrics(), updated.getUsageMetrics(), true);
       recordChange(
           "securityMetrics", original.getSecurityMetrics(), updated.getSecurityMetrics(), true);
-      recordChange(
-          "usedByApplications",
-          original.getUsedByApplications(),
-          updated.getUsedByApplications(),
-          true);
       recordChange("sourceCode", original.getSourceCode(), updated.getSourceCode());
       recordChange("deploymentUrl", original.getDeploymentUrl(), updated.getDeploymentUrl());
       recordChange("documentation", original.getDocumentation(), updated.getDocumentation());

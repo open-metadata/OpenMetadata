@@ -68,6 +68,14 @@ export const getRegistryAsset = async <T extends RegistryAssetType>(
 const basicRegistryFields =
   'owners,reviewers,domains,dataProducts,tags,extension,followers,votes';
 
+const basicDetailFields: Record<RegistryAssetType, string> = {
+  aiApplication: basicRegistryFields,
+  aiSkill: `${basicRegistryFields},usedByAgents,dataSources,trigger,runtime,allowedTools,source`,
+  llmModel: `${basicRegistryFields},usedByAgents`,
+  mcpServer: `${basicRegistryFields},usedByApplications`,
+  promptTemplate: `${basicRegistryFields},usedByAgents`,
+};
+
 export const getRegistryAssetDetail = async (
   type: RegistryAssetType,
   fqn: string,
@@ -82,11 +90,12 @@ export const getRegistryAssetDetail = async (
       throw error;
     }
 
-    const fields =
-      type === 'aiSkill'
-        ? `${basicRegistryFields},usedByAgents,dataSources,trigger,runtime,allowedTools,source`
-        : basicRegistryFields;
-    const asset = await getRegistryAsset(type, fqn, fields, signal);
+    const asset = await getRegistryAsset(
+      type,
+      fqn,
+      basicDetailFields[type],
+      signal
+    );
 
     return { asset, metadataOnly: true };
   }

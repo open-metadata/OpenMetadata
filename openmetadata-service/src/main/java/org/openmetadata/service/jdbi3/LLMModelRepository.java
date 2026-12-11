@@ -40,7 +40,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 @Repository
-public class LLMModelRepository extends EntityRepository<LLMModel> {
+public class LLMModelRepository extends AIApplicationConsumerRepository<LLMModel> {
   private static final String FIELD_CAPABILITIES = "capabilities";
   private static final String FIELD_CERTIFICATIONS = "certifications";
   private static final String FIELD_DETECTION = "detection";
@@ -49,8 +49,8 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
   private static final String FIELD_PROVIDER_MODEL_ID = "providerModelId";
   private static final String FIELD_REGULATORY_COMPLIANCE = "regulatoryCompliance";
   private static final String FIELD_REMEDIATION_ACTIONS = "remediationActions";
-  private static final String MODEL_UPDATE_FIELDS = "usedByAgents,reviewers";
-  private static final String MODEL_PATCH_FIELDS = "usedByAgents,reviewers";
+  private static final String MODEL_UPDATE_FIELDS = "reviewers";
+  private static final String MODEL_PATCH_FIELDS = "reviewers";
 
   public LLMModelRepository() {
     super(
@@ -59,7 +59,8 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
         LLMModel.class,
         Entity.getCollectionDAO().llmModelDAO(),
         MODEL_PATCH_FIELDS,
-        MODEL_UPDATE_FIELDS);
+        MODEL_UPDATE_FIELDS,
+        LLMModelResource.CONSUMERS);
     supportsSearch = true;
     // Registration drives an AI asset's stage: AIAssetStatusSync derives it from the registration
     // status when there is one, and the AI governance endpoints move it. Without one the asset
@@ -81,6 +82,7 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
 
   @Override
   public void setFields(LLMModel llmModel, Fields fields, RelationIncludes relationIncludes) {
+    super.setFields(llmModel, fields, relationIncludes);
     llmModel.setService(getContainer(llmModel.getId()));
   }
 
@@ -132,11 +134,6 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
   }
 
   @Override
-  public void clearFields(LLMModel llmModel, Fields fields) {
-    // No additional fields to clear
-  }
-
-  @Override
   public void restorePatchAttributes(LLMModel original, LLMModel updated) {
     super.restorePatchAttributes(original, updated);
     updated.withService(original.getService());
@@ -172,7 +169,7 @@ public class LLMModelRepository extends EntityRepository<LLMModel> {
 
   @Override
   protected List<String> getFieldsStrippedFromStorageJson() {
-    return List.of("service");
+    return List.of("service", LLMModelResource.CONSUMERS.name());
   }
 
   @Override

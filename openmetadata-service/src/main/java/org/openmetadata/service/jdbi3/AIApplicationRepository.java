@@ -13,13 +13,33 @@
 
 package org.openmetadata.service.jdbi3;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+
 import jakarta.json.JsonPatch;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.ai.AIApplication;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
 import org.openmetadata.service.resources.ai.AIApplicationResource;
 import org.openmetadata.service.resources.ai.RegistryWriteContract;
+import org.openmetadata.service.security.ChangeActor;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
@@ -68,9 +88,82 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
 
   @Override
   public void prepare(AIApplication aiApplication, boolean update) {
-    // Entity references in modelConfigurations are stored as-is without validation
-    // as they may reference external LLM models
+    final var models = resolve(Entity.LLM_MODEL, modelReferences(aiApplication));
+    if (aiApplication.getPrimaryModel() != null) {
+      aiApplication.setPrimaryModel(models.get(aiApplication.getPrimaryModel().getId()));
+    }
+    for (final var configuration : listOrEmpty(aiApplication.getModelConfigurations())) {
+      configuration.setModel(models.get(configuration.getModel().getId()));
+    }
+    aiApplication.setPromptTemplates(
+        resolveList(Entity.PROMPT_TEMPLATE, aiApplication.getPromptTemplates()));
+    aiApplication.setMcpServers(resolveList(Entity.MCP_SERVER, aiApplication.getMcpServers()));
     AIAssetStatusSync.sync(aiApplication);
+  }
+
+  @Override
+  protected void authorizeWrite(
+      final AIApplication original,
+      final AIApplication updated,
+      final ChangeActor actor,
+      final Edit edit) {
+    final Set<UUID> retained =
+        original == null
+            ? Set.of()
+            : declaredUses(original).map(EntityReference::getId).collect(Collectors.toSet());
+    declaredUses(updated)
+        .filter(ref -> !retained.contains(ref.getId()))
+        .distinct()
+        .forEach(
+            ref ->
+                authorizeAuthor(
+                    actor,
+                    new OperationContext(ref.getType(), MetadataOperation.VIEW_BASIC),
+                    new ResourceContext<>(ref.getType(), ref.getId(), null, Include.NON_DELETED)));
+  }
+
+  private static Stream<EntityReference> declaredUses(final AIApplication app) {
+    return Stream.of(
+            modelReferences(app),
+            listOrEmpty(app.getPromptTemplates()).stream(),
+            listOrEmpty(app.getMcpServers()).stream())
+        .flatMap(Function.identity())
+        .filter(Objects::nonNull);
+  }
+
+  private static Stream<EntityReference> modelReferences(final AIApplication app) {
+    return Stream.concat(
+        Stream.ofNullable(app.getPrimaryModel()),
+        listOrEmpty(app.getModelConfigurations()).stream()
+            .map(configuration -> configuration == null ? null : configuration.getModel()));
+  }
+
+  private static Map<UUID, EntityReference> resolve(
+      final String type, final Stream<EntityReference> references) {
+    final var ids =
+        references
+            .map(
+                ref -> {
+                  if (ref == null || ref.getId() == null || !type.equals(ref.getType())) {
+                    throw new BadRequestException("Expected a " + type + " reference with an id");
+                  }
+                  return ref.getId();
+                })
+            .distinct()
+            .toList();
+    final var resolved = Entity.getEntityReferencesByIds(type, ids, Include.NON_DELETED);
+    if (ids.size() != resolved.size()) {
+      throw new BadRequestException("Unknown or deleted " + type + " reference");
+    }
+    return resolved.stream().collect(Collectors.toMap(EntityReference::getId, Function.identity()));
+  }
+
+  private static List<EntityReference> resolveList(
+      final String type, final List<EntityReference> references) {
+    final var resolved = resolve(type, listOrEmpty(references).stream());
+    return references == null
+        ? null
+        : references.stream().map(ref -> resolved.get(ref.getId())).toList();
   }
 
   @Override
@@ -80,8 +173,98 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
 
   @Override
   public void storeRelationships(AIApplication aiApplication) {
-    // Relationships are stored as part of the JSON entity
-    // No additional relationship tables needed for this entity
+    // Application uses are indexed in the same transaction as their source row.
+  }
+
+  @Override
+  protected void store(
+      final AIApplication app, final boolean update, final Double expectedVersion) {
+    writeApplications(List.of(app), () -> super.store(app, update, expectedVersion));
+  }
+
+  @Override
+  protected void storeMany(final List<AIApplication> apps) {
+    writeApplications(apps, () -> super.storeMany(apps));
+  }
+
+  @Override
+  protected void updateMany(final List<AIApplication> apps) {
+    writeApplications(apps, () -> super.updateMany(apps));
+  }
+
+  private void writeApplications(final List<AIApplication> apps, final Runnable writeRows) {
+    if (!apps.isEmpty()) {
+      executeInTransaction(
+          () -> {
+            writeRows.run();
+            // Bulk upserts can submit several versions of an ID. Read the winner under its row
+            // lock.
+            final var ids = apps.stream().map(AIApplication::getId).distinct().toList();
+            final var stored = dao.findEntitiesByIds(ids, Include.ALL);
+            // Target deletion locks the entity before its edges. Writers must take the same order.
+            final var edges = new ArrayList<CollectionDAO.EntityRelationshipObject>();
+            edges.addAll(
+                lockUseTargets(stored, Entity.LLM_MODEL, AIApplicationRepository::modelReferences));
+            edges.addAll(
+                lockUseTargets(
+                    stored, Entity.MCP_SERVER, app -> listOrEmpty(app.getMcpServers()).stream()));
+            edges.addAll(
+                lockUseTargets(
+                    stored,
+                    Entity.PROMPT_TEMPLATE,
+                    app -> listOrEmpty(app.getPromptTemplates()).stream()));
+            EntityDAO.updateInChunks(
+                ids.stream().map(UUID::toString).toList(),
+                batch ->
+                    daoCollection
+                        .aiApplicationDAO()
+                        .clearApplicationUses(batch, Relationship.USES.ordinal()));
+            bulkInsertRelationships(edges);
+            return null;
+          });
+    }
+  }
+
+  private List<CollectionDAO.EntityRelationshipObject> lockUseTargets(
+      final List<AIApplication> apps,
+      final String type,
+      final Function<AIApplication, Stream<EntityReference>> references) {
+    final var edges = new ArrayList<CollectionDAO.EntityRelationshipObject>();
+    for (final var app : apps) {
+      references
+          .apply(app)
+          .filter(Objects::nonNull)
+          .filter(ref -> type.equals(ref.getType()))
+          .map(EntityReference::getId)
+          .filter(Objects::nonNull)
+          .distinct()
+          .map(
+              id ->
+                  newRelationship(app.getId(), id, Entity.AI_APPLICATION, type, Relationship.USES))
+          .forEach(edges::add);
+    }
+    if (!edges.isEmpty()) {
+      final var targetDao = Entity.getEntityRepository(type).getDao();
+      final var ids =
+          edges.stream()
+              .map(CollectionDAO.EntityRelationshipObject::getToId)
+              .distinct()
+              .sorted()
+              .toList();
+      final var existing =
+          Set.copyOf(
+              EntityDAO.queryInChunks(
+                  ids, batch -> targetDao.lockExistingIds(targetDao.getTableName(), batch)));
+      // A restore can carry an old configuration whose target has since been permanently deleted.
+      edges.removeIf(edge -> !existing.contains(edge.getToId()));
+    }
+    return edges;
+  }
+
+  @Override
+  protected void lockRowsForDelete(final List<AIApplication> apps) {
+    EntityDAO.queryInChunks(
+        entityListToStrings(apps), batch -> dao.lockIdsForUpdate(dao.getTableName(), batch));
   }
 
   @Override

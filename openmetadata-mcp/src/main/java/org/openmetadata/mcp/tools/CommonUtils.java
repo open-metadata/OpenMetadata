@@ -11,6 +11,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.ai.LLMModel;
+import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.teams.Team;
@@ -26,7 +29,11 @@ import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
+import org.openmetadata.service.resources.EntityResource.ReferenceListField;
 import org.openmetadata.service.resources.ai.AISkillVisibility;
+import org.openmetadata.service.resources.ai.LLMModelResource;
+import org.openmetadata.service.resources.ai.McpServerResource;
+import org.openmetadata.service.resources.ai.PromptTemplateResource;
 import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
@@ -119,6 +126,22 @@ public class CommonUtils {
       metadata.setChangeDescription(null);
       metadata.setIncrementalChangeDescription(null);
       visible = metadata;
+    } else if (entity instanceof LLMModel model) {
+      visible =
+          visibleConsumers(
+              model, LLMModel.class, LLMModelResource.CONSUMERS, authorizer, securityContext);
+    } else if (entity instanceof PromptTemplate prompt) {
+      visible =
+          visibleConsumers(
+              prompt,
+              PromptTemplate.class,
+              PromptTemplateResource.CONSUMERS,
+              authorizer,
+              securityContext);
+    } else if (entity instanceof McpServer server) {
+      visible =
+          visibleConsumers(
+              server, McpServer.class, McpServerResource.CONSUMERS, authorizer, securityContext);
     } else if (entity instanceof ContextMemory memory) {
       ContextMemory copy =
           ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
@@ -130,6 +153,26 @@ public class CommonUtils {
               .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
     } else {
       visible = MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
+    }
+    return visible;
+  }
+
+  private static <T> T visibleConsumers(
+      final T entity,
+      final Class<T> type,
+      final ReferenceListField<T> consumers,
+      final Authorizer authorizer,
+      final SecurityContext caller) {
+    T visible = entity;
+    final var refs = consumers.getter().apply(entity);
+    if (refs != null && !refs.isEmpty()) {
+      final var allowed = new ViewPermissionFilter(authorizer).viewableIds(caller, refs);
+      if (allowed.size() < refs.size()) {
+        visible = JsonUtils.deepCopy(entity, type);
+        consumers
+            .setter()
+            .accept(visible, refs.stream().filter(ref -> allowed.contains(ref.getId())).toList());
+      }
     }
     return visible;
   }
