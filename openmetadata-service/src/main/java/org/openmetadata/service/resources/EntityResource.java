@@ -106,6 +106,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.jdbi3.AssetEditService;
 import org.openmetadata.service.jdbi3.ChildFieldPageReader;
+import org.openmetadata.service.jdbi3.EntityPermissionFilteredPage;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
@@ -124,6 +125,7 @@ import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.ViewOperations;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.listaccess.CallerScope;
+import org.openmetadata.service.security.listaccess.ListAccess;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
 import org.openmetadata.service.security.policyevaluator.CreateResourceContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -311,9 +313,22 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   /** The rows the scope selects, each checked after the query when the scope is not exact. */
   private ResultList<T> readScopedPage(
       UriInfo uriInfo, SecurityContext securityContext, CursorPage page) {
-    return page.scope().exact()
-        ? readPage(uriInfo, page, page.before(), page.after())
-        : readableRowsPage(uriInfo, securityContext, page);
+    ResultList<T> result;
+    if (page.scope().exact()) {
+      result = readPage(uriInfo, page, page.before(), page.after());
+    } else if (ListAccess.isRegistryListing(entityType)) {
+      final var operations = rowAuthorization(page.fields()).operations();
+      final var reader =
+          new EntityPermissionFilteredPage<>(
+              repository,
+              page.filter(),
+              page.limit(),
+              refs -> viewPermissionFilter.viewableIds(securityContext, operations, refs));
+      result = reader.read(uriInfo, page.fields(), page.before(), page.after());
+    } else {
+      result = readableRowsPage(uriInfo, securityContext, page);
+    }
+    return result;
   }
 
   /**

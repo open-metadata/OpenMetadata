@@ -33,6 +33,7 @@ import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.BindMap;
+import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.BatchChunkSize;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
@@ -973,6 +974,32 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Bind("offset") int offset);
 
   record CursorRow(String name, String id) {}
+
+  record PermissionKey(String name, String id, boolean inPageRange) {}
+
+  record PermissionScan(String pivotName, String pivotId, boolean backwards, int batchSize) {}
+
+  class PermissionKeyMapper implements RowMapper<PermissionKey> {
+    @Override
+    public PermissionKey map(ResultSet rs, StatementContext ctx) throws SQLException {
+      return new PermissionKey(
+          rs.getString("name"), rs.getString("id"), rs.getBoolean("inPageRange"));
+    }
+  }
+
+  /** The database compares the original page cursor using the same collation as the keyset scan. */
+  @SqlQuery(
+      "SELECT name, id, CASE WHEN :scan.backwards THEN (name, id) < (:scan.pivotName, :scan.pivotId) "
+          + "ELSE (name, id) > (:scan.pivotName, :scan.pivotId) END AS inPageRange "
+          + "FROM <table> <cond> AND (name > :last.name OR (name = :last.name AND id > :last.id)) "
+          + "ORDER BY name, id LIMIT :scan.batchSize")
+  @RegisterRowMapper(PermissionKeyMapper.class)
+  List<PermissionKey> listPermissionKeys(
+      @Define("table") String table,
+      @Define("cond") String condition,
+      @BindMap Map<String, ?> params,
+      @BindMethods("scan") PermissionScan scan,
+      @BindMethods("last") PermissionKey last);
 
   class CursorRowMapper implements RowMapper<CursorRow> {
     @Override

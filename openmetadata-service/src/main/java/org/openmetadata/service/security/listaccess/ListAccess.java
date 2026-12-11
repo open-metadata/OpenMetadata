@@ -5,6 +5,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.security.listaccess.PolicyPushdown.Bound;
 import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
 import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
@@ -28,6 +29,12 @@ public final class ListAccess {
     return RowStorages.coveredTypes();
   }
 
+  public static boolean isRegistryListing(String type) {
+    return AIAssetApprovalWorkflow.ASSET_TYPES.contains(type)
+        || Entity.LLM_SERVICE.equals(type)
+        || Entity.MCP_SERVICE.equals(type);
+  }
+
   public static CallerScope forCaller(
       SubjectContext subject, String listedType, List<MetadataOperation> operations) {
     CallerScope scope;
@@ -35,27 +42,32 @@ public final class ListAccess {
       scope = CallerScope.allRows();
     } else if (!PolicyEnforcement.isEnforced(PolicyEnforcement.Surface.LIST_APIS)) {
       // ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface
+      boolean checkRows = RowDecisionGate.mayDiffer(subject, listedType, operations);
       scope =
-          RowDecisionGate.mayDiffer(subject, listedType, operations)
-              ? CallerScope.eachRowChecked()
-              : CallerScope.allRows();
+          checkRows && isRegistryListing(listedType)
+              ? compiledScope(subject, listedType, operations).withoutSql()
+              : checkRows ? CallerScope.eachRowChecked() : CallerScope.allRows();
     } else if (Entity.AUDIT_REPORT.equals(listedType)) {
       // AuditReportAccess restricts saved audit packs to their requester outside policy rules, so
       // keep non-admin listings on per-row authorization until that restriction is compiled.
       scope = CallerScope.eachRowChecked();
     } else {
-      String cacheScope = "sql:" + listedType + ":" + operationsKey(operations);
-      scope =
-          PolicyPushdownCache.getForSql(
-              cacheScope,
-              subject,
-              () -> {
-                RowStorage storage = RowStorages.of(listedType);
-                RowFilter rows = compile(subject, listedType, operations, storage);
-                return CallerScope.compiled(storage, rows, operations);
-              });
+      scope = compiledScope(subject, listedType, operations);
     }
     return scope;
+  }
+
+  private static CallerScope compiledScope(
+      SubjectContext subject, String listedType, List<MetadataOperation> operations) {
+    String key = "sql:" + listedType + ":" + operationsKey(operations);
+    return PolicyPushdownCache.getForSql(
+        key,
+        subject,
+        () -> {
+          RowStorage storage = RowStorages.of(listedType);
+          return CallerScope.compiled(
+              storage, compile(subject, listedType, operations, storage), operations);
+        });
   }
 
   /**

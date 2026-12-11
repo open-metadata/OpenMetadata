@@ -5,21 +5,26 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.classification.CreateClassification;
@@ -526,6 +531,11 @@ public class ListRowAuthorizationIT {
                     .withDescription("Role viewing all of untagged files only")
                     .withPolicies(List.of(policy.getFullyQualifiedName())));
     ns.trackRoot(Entity.ROLE, role);
+    return botWithOnlyRole(ns, role);
+  }
+
+  private static OpenMetadataClient botWithOnlyRole(TestNamespace ns, Role role) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
     String name = "lra_bot_" + UUID.randomUUID().toString().substring(0, 8);
     String email = name + "@test.openmetadata.org";
     User bot =
@@ -554,6 +564,117 @@ public class ListRowAuthorizationIT {
                 + "\",\"type\":\"role\"}]}]",
             RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
     return SdkClients.createClient(email, email, new String[] {});
+  }
+
+  @Test
+  @ResourceLock(SharedResourceLocks.RBAC_LIST_APIS)
+  void tagConditionalRegistryGrantCountsOnlyReadableSkillsInBothDirections(TestNamespace ns)
+      throws Exception {
+    final var admin = SdkClients.adminClient();
+    final String allowedTag = secretTag(ns, "registry");
+    final var rule =
+        new Rule()
+            .withName("viewTaggedSkills")
+            .withResources(List.of(Entity.AI_SKILL))
+            .withOperations(List.of(MetadataOperation.VIEW_BASIC))
+            .withEffect(Rule.Effect.ALLOW)
+            .withCondition("matchAnyTag('" + allowedTag + "')");
+    final var readSource =
+        new Rule()
+            .withName("viewSource")
+            .withResources(List.of(Entity.TABLE))
+            .withOperations(List.of(MetadataOperation.VIEW_BASIC))
+            .withEffect(Rule.Effect.ALLOW);
+    final var schema = DatabaseSchemaTestFactory.createSimple(ns);
+    final var source = createTable(admin, schema, ns.shortPrefix("source"), List.of(), List.of());
+    final Policy policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.prefix("tagPolicy"))
+                        .withRules(List.of(rule, readSource))));
+    final Role role =
+        ns.trackRoot(
+            Entity.ROLE,
+            admin
+                .roles()
+                .create(
+                    new CreateRole()
+                        .withName(ns.prefix("tagRole"))
+                        .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    final var reader = botWithOnlyRole(ns, role);
+    final List<String> visible = new ArrayList<>();
+    final String prefix = ns.shortPrefix("skill");
+    for (int i = 0; i < 5; i++) {
+      final String name = prefix + i;
+      final var request =
+          Map.of(
+              "name",
+              name,
+              "instructions",
+              "metadata readers cannot read this",
+              "dataSources",
+              List.of(source.getEntityReference()),
+              "tags",
+              i % 2 == 1 ? List.of(tag(allowedTag)) : List.of());
+      final JsonNode skill =
+          admin.getHttpClient().execute(HttpMethod.POST, "/v1/aiSkills", request, JsonNode.class);
+      final String path = "/v1/aiSkills/" + skill.get("id").asText();
+      ns.trackRoot(Entity.AI_SKILL, UUID.fromString(skill.get("id").asText()));
+      if (i % 2 == 1) {
+        assertEquals(name, registryGet(reader, path).get("name").asText());
+        visible.add(name);
+      } else {
+        assertThrows(ForbiddenException.class, () -> registryGet(reader, path));
+      }
+    }
+    admin.tables().delete(source.getId().toString());
+    final var surface = RbacPreferencesFixture.Surface.LIST_APIS;
+    final boolean original = RbacPreferencesFixture.isEnforced(admin, surface);
+    try {
+      for (boolean enabled : List.of(false, true)) {
+        RbacPreferencesFixture.enforce(admin, surface, enabled);
+        assertEquals(2, registryGet(reader, "/v1/aiSkills?limit=0").at("/paging/total").asInt(-1));
+        final String list = "/v1/aiSkills?limit=1";
+        final String withSources = list + "&fields=dataSources";
+        assertEquals(0, registryGet(reader, withSources).at("/data/0/dataSources").size());
+        final var deletedSource =
+            registryGet(reader, withSources + "&include=all").at("/data/0/dataSources/0");
+        assertEquals(source.getId().toString(), deletedSource.path("id").asText());
+        assertTrue(deletedSource.path("deleted").asBoolean());
+        final var first = registryGet(reader, list);
+        assertEquals(List.of(visible.getFirst()), names(first));
+        assertEquals(2, first.at("/paging/total").asInt(-1));
+        final var last =
+            registryGet(
+                reader,
+                list
+                    + "&after="
+                    + URLEncoder.encode(
+                        first.at("/paging/after").textValue(), StandardCharsets.UTF_8));
+        assertEquals(List.of(visible.getLast()), names(last));
+        assertNull(last.at("/paging/after").textValue());
+        final var back =
+            registryGet(
+                reader,
+                list
+                    + "&before="
+                    + URLEncoder.encode(
+                        last.at("/paging/before").textValue(), StandardCharsets.UTF_8));
+        assertEquals(List.of(visible.getFirst()), names(back));
+        assertNull(back.at("/paging/before").textValue());
+        assertThrows(ForbiddenException.class, () -> registryGet(reader, list + "&fields=files"));
+      }
+    } finally {
+      RbacPreferencesFixture.enforce(admin, surface, original);
+    }
+  }
+
+  private static JsonNode registryGet(OpenMetadataClient client, String path) {
+    return client.getHttpClient().execute(HttpMethod.GET, path, null, JsonNode.class);
   }
 
   private static Rule fileRule(String name, MetadataOperation operation, String condition) {

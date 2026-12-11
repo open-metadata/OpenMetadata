@@ -3,6 +3,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -18,22 +19,30 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.AIRegistryAssetTestFactory;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
+import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.tasks.ResolveTask;
+import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.governance.workflows.elements.triggers.Config;
 import org.openmetadata.schema.governance.workflows.elements.triggers.Event;
@@ -41,10 +50,13 @@ import org.openmetadata.schema.governance.workflows.elements.triggers.EventBased
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TaskComment;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
@@ -416,6 +428,171 @@ class AIRegistryApprovalIT {
                       id.toString(),
                       http(HttpMethod.GET, path + "/published", null).path("id").asText()));
     }
+  }
+
+  @Test
+  @ResourceLock(SharedResourceLocks.SEARCH_SETTINGS)
+  void assignedTeamMemberReadsOnlyTheirActiveRegistrationTask(TestNamespace ns) {
+    final var admin = SdkClients.adminClient();
+    final var policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.prefix("registry"))
+                        .withRules(
+                            List.of(
+                                new Rule()
+                                    .withName("restrictedAsset")
+                                    .withResources(List.of(Entity.AI_SKILL))
+                                    .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                                    .withEffect(Rule.Effect.DENY)))));
+    final var role =
+        ns.trackRoot(
+            Entity.ROLE,
+            admin
+                .roles()
+                .create(
+                    new CreateRole()
+                        .withName(ns.prefix("restricted"))
+                        .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    final var team =
+        ns.trackRoot(
+            Entity.TEAM,
+            admin
+                .teams()
+                .create(
+                    new CreateTeam()
+                        .withName(ns.prefix("reviewTeam"))
+                        .withTeamType(CreateTeam.TeamType.GROUP)));
+    final var reviewer = restrictedReader(ns, role, team);
+    final var outsider = restrictedReader(ns, role, null);
+    final String name = ns.shortPrefix("skill");
+    final var request = AIRegistryAssetTestFactory.createRequest(Entity.AI_SKILL, name, ns);
+    request.put("reviewers", List.of(team.getEntityReference()));
+    final var skill = http(HttpMethod.POST, "/v1/aiSkills", request);
+    final UUID id = UUID.fromString(skill.get("id").asText());
+    ns.trackRoot(Entity.AI_SKILL, id);
+    final String asset = "/v1/aiSkills/" + id;
+    final var other =
+        http(
+            HttpMethod.POST,
+            "/v1/tasks",
+            Map.of(
+                "category",
+                "Custom",
+                "type",
+                "CustomTask",
+                "about",
+                new MessageParser.EntityLink(Entity.AI_SKILL, name).getLinkString(),
+                "assignees",
+                List.of(team.getFullyQualifiedName())));
+    ns.trackRoot(Entity.TASK, UUID.fromString(other.get("id").asText()));
+    http(HttpMethod.POST, "/v1/aiGovernance/aiSkill/" + id + "/submitForReview", null);
+    final var task =
+        Awaitility.await()
+            .atMost(Duration.ofMinutes(2))
+            .until(
+                () ->
+                    admin
+                        .tasks()
+                        .listWithFilters(
+                            Map.of(
+                                "aboutEntityIds",
+                                id.toString(),
+                                "status",
+                                "Open",
+                                "fields",
+                                "about,assignees"))
+                        .getData()
+                        .stream()
+                        .filter(t -> !other.get("id").asText().equals(t.getId().toString()))
+                        .findFirst()
+                        .orElse(null),
+                Objects::nonNull);
+    final String taskId = task.getId().toString();
+    assertThrows(
+        ForbiddenException.class,
+        () -> reviewer.getHttpClient().execute(HttpMethod.GET, asset, null, JsonNode.class));
+    assertThrows(ForbiddenException.class, () -> reviewer.tasks().get(other.get("id").asText()));
+    assertThrows(ForbiddenException.class, () -> outsider.tasks().get(taskId));
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            reviewer
+                .getHttpClient()
+                .execute(HttpMethod.GET, asset + "?fields=files", null, JsonNode.class));
+    assertHiddenFromCatalogSearch(admin, reviewer, id);
+    final String fields = "assignees,about,payload,comments,availableTransitions";
+    final var detail = reviewer.tasks().get(taskId, fields);
+    assertEquals(id, detail.getAbout().getId());
+    assertNull(detail.getPayload());
+    assertNull(detail.getChangeDescription());
+    assertEquals(task.getId(), reviewer.tasks().getByName(task.getName(), fields).getId());
+    assertTrue(
+        reviewer
+            .tasks()
+            .listAssigned(TaskEntityStatus.Open, null, null, fields, 1000)
+            .getData()
+            .stream()
+            .anyMatch(t -> task.getId().equals(t.getId())));
+    assertEquals(
+        List.of(task.getId()),
+        reviewer
+            .tasks()
+            .listWithFilters(Map.of("aboutEntityIds", id.toString(), "fields", fields))
+            .getData()
+            .stream()
+            .map(Task::getId)
+            .toList());
+    final var approve =
+        new ResolveTask()
+            .withTransitionId("approve")
+            .withResolutionType(TaskResolutionType.Approved);
+    assertThrows(ForbiddenException.class, () -> outsider.tasks().resolve(taskId, approve));
+    assertNull(reviewer.tasks().resolve(taskId, approve).getPayload());
+    assertThrows(ForbiddenException.class, () -> reviewer.tasks().get(taskId));
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            reviewer
+                .getHttpClient()
+                .execute(HttpMethod.GET, asset + "/published", null, JsonNode.class));
+  }
+
+  private void assertHiddenFromCatalogSearch(
+      OpenMetadataClient admin, OpenMetadataClient reviewer, UUID assetId) {
+    final Runnable restore =
+        RbacPreferencesFixture.enforceUntilRestored(admin, RbacPreferencesFixture.Surface.SEARCH);
+    final String query = "/v1/search/query?index=ai_skill_search_index&q=id:" + assetId + "&size=1";
+    try {
+      Awaitility.await()
+          .atMost(Duration.ofMinutes(1))
+          .until(() -> http(HttpMethod.GET, query, null).at("/hits/hits").size() == 1);
+      assertEquals(
+          0,
+          reviewer
+              .getHttpClient()
+              .execute(HttpMethod.GET, query, null, JsonNode.class)
+              .at("/hits/total/value")
+              .asInt(-1));
+    } finally {
+      restore.run();
+    }
+  }
+
+  private OpenMetadataClient restrictedReader(TestNamespace ns, Role role, Team team) {
+    final String name = ns.shortPrefix(team == null ? "outsider" : "member");
+    final String email = name + "@example.test";
+    final var request =
+        new CreateUser().withName(name).withEmail(email).withRoles(List.of(role.getId()));
+    if (team != null) {
+      request.withTeams(List.of(team.getId()));
+    }
+    ns.trackRoot(Entity.USER, SdkClients.adminClient().users().create(request));
+    return SdkClients.createClient(email, email, new String[] {});
   }
 
   private Task submitForReview(String type, String collection, String name, TestNamespace ns) {
