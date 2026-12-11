@@ -13,6 +13,7 @@ import jakarta.json.Json;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -35,7 +36,10 @@ import org.openmetadata.schema.api.ai.CreateAIApplication;
 import org.openmetadata.schema.api.ai.CreateAISkill;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.ai.CreatePromptTemplate;
+import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.services.CreateMcpService;
+import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.AgentExecution;
 import org.openmetadata.schema.entity.ai.ApplicationType;
@@ -46,11 +50,15 @@ import org.openmetadata.schema.entity.ai.McpServerType;
 import org.openmetadata.schema.entity.ai.ModelConfiguration;
 import org.openmetadata.schema.entity.ai.ModelPurpose;
 import org.openmetadata.schema.entity.ai.PromptTemplate;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.McpService;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.AIApplications;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -104,7 +112,7 @@ public class AIApplicationResourceIT {
               assertNull(removed.entity().getUpstreamApplications());
               // The competing PATCH reaches the database while this removal is still uncommitted.
               final var pending = CompletableFuture.supplyAsync(() -> editDisplayName(app));
-              awaitPatchBlockedByRemoval(app.getId(), pending);
+              awaitBlockedWriters(List.of(pending));
               return pending;
             });
     assertEquals("Edited", secondPatch.get(60, TimeUnit.SECONDS).getDisplayName());
@@ -195,39 +203,51 @@ public class AIApplicationResourceIT {
             AIApplication.class);
   }
 
-  private static void awaitPatchBlockedByRemoval(final UUID id, final CompletableFuture<?> patch) {
+  private static void awaitBlockedWriters(List<? extends CompletableFuture<?>> writers) {
     final boolean mysql = TestSuiteBootstrap.getConnectionType() == ConnectionType.MYSQL;
     final var database = TestSuiteBootstrap.getDatabaseContainer();
     final Jdbi observer =
         mysql
             ? Jdbi.create(database.getJdbcUrl(), "root", database.getPassword())
             : TestSuiteBootstrap.getJdbi();
+    final long holder =
+        Entity.getCollectionDAO()
+            .withHandle(
+                h ->
+                    h.createQuery(mysql ? "SELECT CONNECTION_ID()" : "SELECT pg_backend_pid()")
+                        .mapTo(Long.class)
+                        .one());
+    // PostgreSQL queues a second row-lock waiter behind the first one.
     final String blocked =
         mysql
             ? """
-        SELECT EXISTS (SELECT 1 FROM performance_schema.data_lock_waits w
-        JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
-        WHERE l.OBJECT_NAME IN ('ai_application_entity', 'entity_extension')
-        AND LOCATE(:id, l.LOCK_DATA) > 0)
+        SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID)
+        FROM performance_schema.data_lock_waits w JOIN information_schema.innodb_trx t
+          ON t.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID
+        WHERE t.trx_mysql_thread_id = :holder
         """
             : """
-        SELECT EXISTS (SELECT 1 FROM pg_locks l
-        JOIN ai_application_entity a ON a.xmax = l.transactionid
-        WHERE a.id = :id AND NOT l.granted)
+        WITH RECURSIVE waiting(pid) AS (
+          SELECT CAST(:holder AS integer)
+          UNION
+          SELECT a.pid FROM pg_stat_activity a JOIN waiting w ON w.pid = ANY(pg_blocking_pids(a.pid))
+        )
+        SELECT count(*) - 1 FROM waiting
         """;
     Awaitility.await()
         .pollInterval(Duration.ofMillis(25))
         .atMost(Duration.ofSeconds(30))
         .until(
             () ->
-                patch.isDone()
+                writers.stream().anyMatch(CompletableFuture::isDone)
                     || observer.withHandle(
                         h ->
-                            h.createQuery(blocked)
-                                .bind("id", id.toString())
-                                .mapTo(Boolean.class)
-                                .one()));
-    assertFalse(patch.isDone(), "the second PATCH must be waiting on this entity's writer");
+                            h.createQuery(blocked).bind("holder", holder).mapTo(Integer.class).one()
+                                >= writers.size()));
+    writers.stream().filter(CompletableFuture::isDone).forEach(CompletableFuture::join);
+    assertTrue(
+        writers.stream().noneMatch(CompletableFuture::isDone),
+        "writers must be waiting on the held lock");
   }
 
   @Test
@@ -500,6 +520,132 @@ public class AIApplicationResourceIT {
     assertTrue(ids(servers.get(serverId, "usedByApplications").getUsedByApplications()).isEmpty());
   }
 
+  @Test
+  void concurrentRestrictedConsumerAppendsKeepBothVisibleAdditions(TestNamespace ns)
+      throws Exception {
+    final var admin = SdkClients.adminClient();
+    final var hidden = draftApplication(ns, "hidden", List.of());
+    admin
+        .aiApplications()
+        .patch(
+            hidden.getId(), setField("tags", List.of(new TagLabel().withTagFQN("PII.Sensitive"))));
+    final var visible = draftApplication(ns, "visible", List.of());
+    final var first = draftApplication(ns, "first", List.of());
+    final var second = draftApplication(ns, "second", List.of());
+    final var model = LLMModelTestFactory.createGPT(ns);
+    ns.trackRoot(Entity.LLM_SERVICE, model.getService().getId());
+    final String id = model.getId().toString();
+    admin
+        .llmModels()
+        .patch(
+            id,
+            setField(
+                "usedByAgents",
+                List.of(hidden.getEntityReference(), visible.getEntityReference())));
+    final var editors = consumerEditors(ns);
+    for (var editor : editors) {
+      assertEquals(
+          List.of(visible.getId()),
+          ids(editor.llmModels().get(id, "usedByAgents").getUsedByAgents()));
+    }
+    final var repository = Entity.getEntityRepository(Entity.LLM_MODEL);
+    final var appends =
+        repository.executeInTransaction(
+            () -> {
+              repository.getDao().findJsonByIdForUpdate(model.getId(), Include.NON_DELETED);
+              final var byId =
+                  CompletableFuture.supplyAsync(
+                      () ->
+                          editors
+                              .getFirst()
+                              .llmModels()
+                              .patch(id, setField("usedByAgents/-", first.getEntityReference())));
+              final var byName =
+                  CompletableFuture.supplyAsync(
+                      () ->
+                          editors
+                              .getLast()
+                              .getHttpClient()
+                              .execute(
+                                  HttpMethod.PATCH,
+                                  "/v1/llmModels/name/" + model.getFullyQualifiedName(),
+                                  setField("usedByAgents/-", second.getEntityReference()),
+                                  LLMModel.class));
+              final var writes = List.of(byId, byName);
+              awaitBlockedWriters(writes);
+              return writes;
+            });
+    for (var append : appends) {
+      assertFalse(ids(append.get(60, TimeUnit.SECONDS).getUsedByAgents()).contains(hidden.getId()));
+    }
+    assertEquals(
+        Set.of(first.getId(), second.getId(), hidden.getId(), visible.getId()),
+        Set.copyOf(ids(admin.llmModels().get(id, "usedByAgents").getUsedByAgents())));
+    final var models = editors.getFirst().llmModels();
+    assertEquals(
+        List.of(first.getId(), second.getId(), visible.getId()),
+        ids(models.get(id, "usedByAgents").getUsedByAgents()));
+    models.patch(
+        id, JsonUtils.readTree("""
+        [{"op":"remove","path":"/usedByAgents/1"}]
+        """));
+    assertEquals(
+        Set.of(first.getId(), hidden.getId(), visible.getId()),
+        Set.copyOf(ids(admin.llmModels().get(id, "usedByAgents").getUsedByAgents())));
+  }
+
+  private static List<OpenMetadataClient> consumerEditors(TestNamespace ns) {
+    final var admin = SdkClients.adminClient();
+    final var editModel =
+        new Rule()
+            .withName("editModel")
+            .withResources(List.of(Entity.LLM_MODEL))
+            .withOperations(List.of(MetadataOperation.EDIT_ALL))
+            .withEffect(Rule.Effect.ALLOW);
+    final var hideSensitive =
+        new Rule()
+            .withName("hideSensitiveApps")
+            .withResources(List.of(Entity.AI_APPLICATION))
+            .withOperations(List.of(MetadataOperation.VIEW_ALL, MetadataOperation.VIEW_BASIC))
+            .withCondition("matchAnyTag('PII.Sensitive')")
+            .withEffect(Rule.Effect.DENY);
+    final var policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.shortPrefix("consumerPolicy"))
+                        .withRules(List.of(editModel, hideSensitive))));
+    final var role =
+        ns.trackRoot(
+            Entity.ROLE,
+            admin
+                .roles()
+                .create(
+                    new CreateRole()
+                        .withName(ns.shortPrefix("consumerRole"))
+                        .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    return List.of("firstEditor", "secondEditor").stream()
+        .map(ns::shortPrefix)
+        .map(
+            name -> {
+              final var user =
+                  ns.trackRoot(
+                      Entity.USER,
+                      admin
+                          .users()
+                          .create(
+                              new CreateUser()
+                                  .withName(name)
+                                  .withEmail(name + "@test.org")
+                                  .withRoles(List.of(role.getId()))));
+              return SdkClients.createClient(user.getName(), user.getEmail(), new String[] {});
+            })
+        .toList();
+  }
+
   private static JsonNode setField(final String field, final Object value) {
     return JsonUtils.valueToTree(List.of(Map.of("op", "add", "path", "/" + field, "value", value)));
   }
@@ -553,6 +699,53 @@ public class AIApplicationResourceIT {
         apps.patch(app.getId(), setField("modelConfigurations/0/model/type", Entity.LLM_MODEL));
     assertEquals(model.getId(), corrected.getModelConfigurations().getFirst().getModel().getId());
     assertEquals(List.of(app.getId()), ids(models.get(modelId, "usedByAgents").getUsedByAgents()));
+  }
+
+  @Test
+  void stalePutCannotRestoreRemovedExternalModelConfiguration(TestNamespace ns) throws Exception {
+    final var admin = SdkClients.adminClient();
+    final var app = draftApplication(ns, "legacyEcho", List.of());
+    final var external =
+        new ModelConfiguration()
+            .withModel(new EntityReference().withId(UUID.randomUUID()).withType("externalModel"))
+            .withPurpose(ModelPurpose.Reasoning);
+    final var request =
+        new CreateAIApplication()
+            .withName(app.getName())
+            .withApplicationType(ApplicationType.Agent)
+            .withDescription("Old echo")
+            .withModelConfigurations(List.of(external));
+    final var repository =
+        (AIApplicationRepository) Entity.getEntityRepository(Entity.AI_APPLICATION);
+    repository.getDao().update(app.withModelConfigurations(List.of(external)));
+    final var stale =
+        repository.executeInTransaction(
+            () -> {
+              repository.patch(
+                  null,
+                  app.getId(),
+                  "admin",
+                  Json.createPatchBuilder().remove("/modelConfigurations").build(),
+                  null);
+              final var pending =
+                  CompletableFuture.supplyAsync(
+                      () ->
+                          assertBadRequest(
+                              () ->
+                                  admin
+                                      .getHttpClient()
+                                      .execute(
+                                          HttpMethod.PUT,
+                                          "/v1/aiApplications",
+                                          request,
+                                          AIApplication.class),
+                              "A stale PUT cannot reintroduce a removed external model"));
+              awaitBlockedWriters(List.of(pending));
+              return pending;
+            });
+    assertTrue(stale.get(60, TimeUnit.SECONDS).getMessage().contains(Entity.LLM_MODEL));
+    assertEquals(
+        List.of(), admin.aiApplications().get(app.getId().toString()).getModelConfigurations());
   }
 
   @Test

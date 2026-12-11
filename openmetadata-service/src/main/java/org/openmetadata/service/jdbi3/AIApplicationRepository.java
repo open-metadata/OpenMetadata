@@ -266,7 +266,20 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
   @Override
   protected void store(
       final AIApplication app, final boolean update, final Double expectedVersion) {
-    writeApplications(List.of(app), () -> super.store(app, update, expectedVersion));
+    writeApplications(
+        List.of(app),
+        () -> {
+          // A concurrent writer may have removed a legacy declaration since preparation.
+          // The locking read is needed only when the submitted app retains one.
+          validateModelConfigurations(
+              app,
+              () ->
+                  update
+                      ? dao.jsonToEntity(
+                          dao.findJsonByIdForUpdate(app.getId(), Include.ALL), app.getId())
+                      : null);
+          super.store(app, update, expectedVersion);
+        });
   }
 
   @Override

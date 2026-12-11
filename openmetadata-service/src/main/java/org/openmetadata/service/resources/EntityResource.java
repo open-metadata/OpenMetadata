@@ -62,7 +62,6 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -119,6 +118,7 @@ import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.PagePermissionsResolver;
 import org.openmetadata.service.security.PatchRequester;
@@ -563,21 +563,20 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view). Any other patch is
    * written as it was sent.
    */
-  private JsonPatch patchAsShown(
-      SecurityContext securityContext, JsonPatch patch, Supplier<T> storedEntity) {
+  private JsonPatch patchAsShown(SecurityContext securityContext, JsonPatch patch, T stored) {
     Set<String> patched = JsonUtils.extractPatchedFields(patch);
     List<ReferenceListField<T>> lists =
         writtenReferenceLists(repository.getPatchFields()).stream()
             .filter(list -> patched.contains(list.name()))
             .toList();
-    if (lists.isEmpty() || getSubjectContext(securityContext).isAdmin()) {
-      return patch;
+    JsonPatch result = patch;
+    if (!lists.isEmpty() && !getSubjectContext(securityContext).isAdmin()) {
+      Set<UUID> hidden = hiddenReferences(securityContext, lists, List.of(stored));
+      if (!hidden.isEmpty()) {
+        result = ShownReferenceLists.patchOfShown(stored, patch, lists, hidden, entityClass);
+      }
     }
-    T stored = storedEntity.get();
-    Set<UUID> hidden = hiddenReferences(securityContext, lists, List.of(stored));
-    return hidden.isEmpty()
-        ? patch
-        : ShownReferenceLists.patchOfShown(stored, patch, lists, hidden, entityClass);
+    return result;
   }
 
   /**
@@ -1609,20 +1608,16 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     PatchResponse<T> response =
-        repository.patch(
+        repository.patchWithProjection(
             uriInfo,
             id,
-            securityContext.getUserPrincipal().getName(),
-            patchAsShown(securityContext, patch, () -> storedForPatch(id)),
+            ChangeActor.recorded(securityContext.getUserPrincipal().getName(), impersonatedBy),
+            patch,
             changeSource,
             ifMatchHeader,
-            impersonatedBy);
+            current -> patchAsShown(securityContext, patch, current));
     addHref(uriInfo, response.entity());
     return withViewableReferences(securityContext, response.toResponse());
-  }
-
-  private T storedForPatch(UUID id) {
-    return repository.get(null, id, repository.getPatchFields(), Include.NON_DELETED, false);
   }
 
   /**
@@ -1643,14 +1638,14 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         org.openmetadata.service.resources.filters.ETagRequestFilter.getIfMatchHeader();
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
     PatchResponse<T> response =
-        repository.patch(
+        repository.patchWithProjection(
             uriInfo,
             id,
-            securityContext.getUserPrincipal().getName(),
-            patchAsShown(securityContext, patch, () -> storedForPatch(id)),
+            ChangeActor.recorded(securityContext.getUserPrincipal().getName(), impersonatedBy),
+            patch,
             null,
             ifMatchHeader,
-            impersonatedBy);
+            current -> patchAsShown(securityContext, patch, current));
     addHref(uriInfo, response.entity());
     return withViewableReferences(securityContext, response.toResponse());
   }
@@ -1685,19 +1680,15 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         operationContext,
         getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH));
     String impersonatedBy = ImpersonationContext.getImpersonatedBy();
-    Supplier<T> stored =
-        () ->
-            repository.getByName(
-                null, fqn, repository.getPatchFields(), Include.NON_DELETED, false);
     PatchResponse<T> response =
-        repository.patch(
+        repository.patchWithProjection(
             uriInfo,
             fqn,
-            securityContext.getUserPrincipal().getName(),
-            patchAsShown(securityContext, patch, stored),
+            ChangeActor.recorded(securityContext.getUserPrincipal().getName(), impersonatedBy),
+            patch,
             changeSource,
             ifMatchHeader,
-            impersonatedBy);
+            current -> patchAsShown(securityContext, patch, current));
     addHref(uriInfo, response.entity());
     return withViewableReferences(securityContext, response.toResponse());
   }
