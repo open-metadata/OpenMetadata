@@ -21,13 +21,25 @@ import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.ai.CreateAIApplication;
+import org.openmetadata.schema.api.ai.CreateAISkill;
+import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.search.AllowedSearchFields;
+import org.openmetadata.schema.api.search.AssetTypeConfiguration;
+import org.openmetadata.schema.api.search.FieldBoost;
 import org.openmetadata.schema.api.search.SearchSettings;
+import org.openmetadata.schema.entity.ai.ApplicationType;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.OpenMetadataApplicationConfigHolder;
+import org.openmetadata.service.resources.settings.SettingsCache;
 
 /**
  * Exercises the real Settings &gt; Search save path end to end: PUT a changed SearchSettings,
- * confirm the next {@code /v1/search/query} observes the new ranking, then reset to defaults. This
+ * confirm the next {@code /v1/search/query} observes the new ranking, then restore the original. This
  * is the literal "change search relevancy in the UI, then search" flow, complementing the
  * inline-preview matrix in {@link SearchRelevancyPreviewIT} (which proves the bidirectional flip).
  *
@@ -38,6 +50,13 @@ import org.openmetadata.schema.entity.data.Table;
 @ExtendWith(TestNamespaceExtension.class)
 class LiveSearchSettingsChangeIT {
 
+  private static final List<String> REGISTRY_TYPES =
+      List.of(
+          Entity.AI_APPLICATION,
+          Entity.LLM_MODEL,
+          Entity.MCP_SERVER,
+          Entity.PROMPT_TEMPLATE,
+          Entity.AI_SKILL);
   private static final String TABLE_INDEX = "table";
   private static final String TIER_FIELD = "tier.tagFQN";
   private static final String TIER_1 = "Tier.Tier1";
@@ -68,17 +87,168 @@ class LiveSearchSettingsChangeIT {
     RelevancyFixtures.createTable(schema, marker + "b", marker, TIER_2);
     RelevancyFixtures.awaitTablesIndexed(indices, search, marker, 2, TIMEOUT);
 
+    final SearchSettings original = SearchSettingsTestHelper.currentSettings(server);
     try {
-      final SearchSettings settings =
-          SearchSettingsTestHelper.copyOf(SearchSettingsTestHelper.currentSettings(server));
+      final SearchSettings settings = SearchSettingsTestHelper.copyOf(original);
       SearchSettingsTestHelper.clearBoosts(settings, TABLE_INDEX);
       SearchSettingsTestHelper.addGlobalTermBoost(settings, TIER_FIELD, TIER_1, STRONG_BOOST);
       SearchSettingsTestHelper.putSettings(server, settings);
 
       awaitLiveTopHit(marker, tier1Table.getId().toString());
     } finally {
-      SearchSettingsTestHelper.resetSettings(server);
+      SearchSettingsTestHelper.putSettings(server, original);
     }
+  }
+
+  @Test
+  void startupAddsRegistrySearchSettingsToAPreviouslyTunedCatalog() {
+    Assumptions.assumeFalse(server.isExternal());
+    final var dao = Entity.getCollectionDAO().systemDAO();
+    final String key = SettingsType.SEARCH_SETTINGS.value();
+    final String original = dao.getConfigJsonWithKey(key);
+    final SearchSettings legacy = JsonUtils.readValue(original, SearchSettings.class);
+    legacy
+        .getAssetTypeConfigurations()
+        .removeIf(config -> REGISTRY_TYPES.contains(config.getAssetType()));
+    legacy.getAllowedFields().removeIf(entry -> REGISTRY_TYPES.contains(entry.getEntityType()));
+    SearchSettingsTestHelper.setOnlySearchField(legacy, TABLE_INDEX, "description", 37.0);
+
+    try {
+      dao.insertSettings(key, JsonUtils.pojoToJson(legacy));
+      SettingsCache.cleanUp();
+      SettingsCache.initializeWithoutDeploymentSettings(
+          OpenMetadataApplicationConfigHolder.getInstance());
+
+      final SearchSettings loaded = SearchSettingsTestHelper.currentSettings(server);
+      assertThat(loaded.getAssetTypeConfigurations())
+          .extracting(AssetTypeConfiguration::getAssetType)
+          .containsAll(REGISTRY_TYPES);
+      assertThat(loaded.getAllowedFields())
+          .extracting(AllowedSearchFields::getEntityType)
+          .containsAll(REGISTRY_TYPES);
+      assertThat(SearchSettingsTestHelper.assetConfig(loaded, TABLE_INDEX).getSearchFields())
+          .containsExactlyElementsOf(
+              SearchSettingsTestHelper.assetConfig(legacy, TABLE_INDEX).getSearchFields());
+    } finally {
+      dao.insertSettings(key, original);
+      SettingsCache.invalidateSettings(key);
+    }
+  }
+
+  @Test
+  void savingRegistryFieldWeightsReversesThePreviewAndLiveOrder(final TestNamespace ns) {
+    Assumptions.assumeFalse(server.isExternal());
+    final String marker = RelevancyFixtures.uniqueToken("skill");
+    final String other = RelevancyFixtures.uniqueToken("other");
+    final String domain = createDomain(ns, marker);
+    final String runtimeHit = createSkill(ns, "runtimeMatch", marker, createDomain(ns, other));
+    final String domainHit = createSkill(ns, "domainMatch", other, domain);
+    final var app =
+        ns.trackRoot(
+            Entity.AI_APPLICATION,
+            server
+                .sdk()
+                .aiApplications()
+                .create(
+                    new CreateAIApplication()
+                        .withName(ns.prefix("siblingApp"))
+                        .withApplicationType(ApplicationType.Agent)
+                        .withDomains(List.of(domain))));
+    final SearchSettings original = SearchSettingsTestHelper.currentSettings(server);
+    final SearchSettings runtimeFirst = skillWeights(original, 100.0, 1.0);
+    final SearchSettings domainFirst = skillWeights(original, 1.0, 100.0);
+    final List<String> indexes = List.of(Entity.AI_SKILL, String.join(",", REGISTRY_TYPES));
+
+    final SearchSettings withApplicationDomain = SearchSettingsTestHelper.copyOf(original);
+    SearchSettingsTestHelper.setOnlySearchField(
+        withApplicationDomain, Entity.AI_APPLICATION, "domains.displayName", 1.0);
+    Awaitility.await()
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .untilAsserted(
+            () ->
+                assertThat(
+                        SearchSettingsTestHelper.previewIds(
+                            server, marker, Entity.AI_APPLICATION, withApplicationDomain, 10))
+                    .contains(app.getId().toString()));
+
+    Awaitility.await()
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .untilAsserted(
+            () ->
+                assertThat(
+                        SearchSettingsTestHelper.previewIds(
+                            server, marker, Entity.AI_SKILL, runtimeFirst, 10))
+                    .containsExactlyInAnyOrder(runtimeHit, domainHit));
+
+    try {
+      for (String index : indexes) {
+        assertThat(SearchSettingsTestHelper.previewIds(server, marker, index, runtimeFirst, 10))
+            .containsExactly(runtimeHit, domainHit);
+        assertThat(SearchSettingsTestHelper.previewIds(server, marker, index, domainFirst, 10))
+            .containsExactly(domainHit, runtimeHit);
+      }
+      SearchSettingsTestHelper.putSettings(server, runtimeFirst);
+      for (String index : indexes) {
+        assertThat(SearchQueryHelper.probeIndex(server, index, marker, 10).ids())
+            .containsExactly(runtimeHit, domainHit);
+      }
+      SearchSettingsTestHelper.putSettings(server, domainFirst);
+      assertThat(
+              SearchSettingsTestHelper.assetConfig(
+                      SearchSettingsTestHelper.currentSettings(server), Entity.AI_SKILL)
+                  .getSearchFields())
+          .containsExactlyElementsOf(
+              SearchSettingsTestHelper.assetConfig(domainFirst, Entity.AI_SKILL).getSearchFields());
+      for (String index : indexes) {
+        assertThat(SearchQueryHelper.probeIndex(server, index, marker, 10).ids())
+            .containsExactly(domainHit, runtimeHit);
+      }
+    } finally {
+      SearchSettingsTestHelper.putSettings(server, original);
+    }
+  }
+
+  private static String createDomain(TestNamespace ns, String displayName) {
+    final var request =
+        new CreateDomain()
+            .withName(ns.prefix(displayName))
+            .withDisplayName(displayName)
+            .withDomainType(CreateDomain.DomainType.AGGREGATE)
+            .withDescription("Registry ranking fixture");
+    return ns.trackRoot(Entity.DOMAIN, server.sdk().domains().create(request))
+        .getFullyQualifiedName();
+  }
+
+  private static String createSkill(TestNamespace ns, String name, String runtime, String domain) {
+    final var request =
+        new CreateAISkill()
+            .withName(ns.prefix(name))
+            .withDescription("Search relevance test")
+            .withInstructions("Review the asset.")
+            .withRuntime(runtime)
+            .withDomains(List.of(domain));
+    return ns.trackRoot(Entity.AI_SKILL, server.sdk().aiSkills().create(request))
+        .getId()
+        .toString();
+  }
+
+  private static SearchSettings skillWeights(
+      SearchSettings original, double runtime, double domain) {
+    final SearchSettings settings = SearchSettingsTestHelper.copyOf(original);
+    SearchSettingsTestHelper.assetConfig(settings, Entity.AI_SKILL)
+        .setSearchFields(
+            List.of(
+                new FieldBoost()
+                    .withField("runtime")
+                    .withBoost(runtime)
+                    .withMatchType(FieldBoost.MatchType.STANDARD),
+                new FieldBoost()
+                    .withField("domains.displayName")
+                    .withBoost(domain)
+                    .withMatchType(FieldBoost.MatchType.STANDARD)));
+    return settings;
   }
 
   /**

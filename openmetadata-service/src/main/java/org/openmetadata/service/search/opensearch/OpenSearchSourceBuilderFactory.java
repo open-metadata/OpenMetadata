@@ -372,7 +372,8 @@ public class OpenSearchSourceBuilderFactory
           "team" -> buildUserOrTeamSearchBuilderV2(searchQuery, fromOffset, size);
       case "context_memory_search_index", "contextMemory" -> buildContextMemorySearchBuilderV2(
           searchQuery, fromOffset, size);
-      default -> buildAggregateSearchBuilderV2(searchQuery, fromOffset, size, includeAggregations);
+      default -> buildMultiIndexSearchBuilder(
+          indexName, searchQuery, fromOffset, size, includeExplain, includeAggregations);
     };
   }
 
@@ -424,6 +425,32 @@ public class OpenSearchSourceBuilderFactory
     Query queryBuilder = buildSearchQueryBuilderV2(query, ContextMemoryIndex.getFields());
     Highlight highlighter = buildHighlightsV2(List.of("title", "summary", "question", "answer"));
     return searchBuilderV2(queryBuilder, highlighter, from, size);
+  }
+
+  @Override
+  public OpenSearchRequestBuilder buildRegistrySearchBuilder(
+      List<String> types,
+      String query,
+      int from,
+      int size,
+      boolean explain,
+      boolean includeAggregations) {
+    final var matches = OpenSearchQueryBuilder.boolQuery();
+    for (String type : types) {
+      final var config = findAssetTypeConfig(type, searchSettings);
+      final Query scored = applyFunctionScoringV2(buildBaseQueryV2(query, config), config);
+      matches.should(
+          OpenSearchQueryBuilder.boolQuery()
+              .filter(OpenSearchQueryBuilder.termQuery("entityType", type))
+              .must(scored)
+              .build());
+    }
+    final var builder = searchBuilderV2(matches.minimumShouldMatch(1).build(), null, from, size);
+    builder.explain(explain);
+    if (includeAggregations) {
+      addAggregationV2(builder);
+    }
+    return builder;
   }
 
   public OpenSearchRequestBuilder buildAggregateSearchBuilderV2(String query, int from, int size) {
