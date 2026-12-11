@@ -14,8 +14,9 @@ the search cluster, because a probe tied to downstream latency restarts pods tha
 help and feeds a restart loop.
 
 The Elasticsearch and OpenSearch clients run their HTTP I/O on a small set of threads that the
-client never replaces. If one dies, for example from an `OutOfMemoryError`, every search request
-fails with "I/O reactor has been shut down" while the rest of the server keeps working. The
+client never replaces. If one dies, for example from an `OutOfMemoryError`, the requests routed to
+it fail with "I/O reactor has been shut down" (all of them when the client has one I/O thread)
+while the rest of the server keeps working. The
 client's own status (`getStatus()`, `Rest5Client.isRunning()`) keeps reporting it as active, so
 nothing noticed, and only a restart recovers it. Rebuilding the client in place is not an option:
 its managers and some repositories hold it in `final` fields.

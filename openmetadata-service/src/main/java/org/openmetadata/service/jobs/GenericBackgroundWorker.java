@@ -198,11 +198,7 @@ public class GenericBackgroundWorker implements Managed {
       Optional<BackgroundJob> jobOpt = jobDao.fetchPendingJob(memoryJobsInFlight.get() == 0);
       if (running && jobOpt.isPresent() && jobDao.claimPendingJob(jobOpt.get().getId()) > 0) {
         BackgroundJob job = jobOpt.get();
-        if (isMemoryJob(job)) {
-          memoryJobsInFlight.incrementAndGet();
-        }
-        workerPool.submit(
-            () -> PerRequestContextCleaner.runInCleanContext(() -> runClaimedJob(job)));
+        handOff(job);
         slotHandedToTask = true;
         dispatched = true;
       } else if (jobOpt.isEmpty()) {
@@ -216,6 +212,23 @@ public class GenericBackgroundWorker implements Managed {
       }
     }
     return dispatched;
+  }
+
+  // Counts a memory job before submitting so the next poll sees it, and takes the count back if
+  // the hand-off fails; the poller survives that failure and a stuck count would block memory jobs.
+  private void handOff(BackgroundJob job) {
+    final boolean memoryJob = isMemoryJob(job);
+    if (memoryJob) {
+      memoryJobsInFlight.incrementAndGet();
+    }
+    try {
+      workerPool.submit(() -> PerRequestContextCleaner.runInCleanContext(() -> runClaimedJob(job)));
+    } catch (Throwable failure) {
+      if (memoryJob) {
+        memoryJobsInFlight.decrementAndGet();
+      }
+      throw failure;
+    }
   }
 
   private void runClaimedJob(BackgroundJob job) {

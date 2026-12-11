@@ -32,8 +32,8 @@ import org.openmetadata.service.search.SearchRepository;
  * database.
  *
  * <p>It fails only for damage inside this process that a restart repairs and nothing else does:
- * a search client whose HTTP I/O thread has died, after which every search request fails while the
- * rest of the server keeps working (ADR:2026-12-11-liveness-fails-when-the-search-client-io-thread-dies).
+ * a search client whose HTTP I/O thread has died, after which the search requests that thread serves
+ * fail while the rest of the server keeps working (ADR:2026-12-11-liveness-fails-when-the-search-client-io-thread-dies).
  * That state is read from memory, so the check stays as cheap as before.
  *
  * <p>Operators that want database/cache health visibility should:
@@ -55,7 +55,7 @@ import org.openmetadata.service.search.SearchRepository;
 @Slf4j
 public class OpenMetadataServerHealthCheck extends HealthCheck {
   static final String SEARCH_CLIENT_DEAD =
-      "Search client I/O thread died; search requests fail until the server restarts";
+      "Search client I/O thread died; searches it serves fail until the server restarts";
 
   private final Supplier<SearchRepository> searchRepositorySupplier;
 
