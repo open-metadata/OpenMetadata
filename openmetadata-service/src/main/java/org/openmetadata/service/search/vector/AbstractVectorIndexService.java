@@ -736,7 +736,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     final String response =
         executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
     final List<ChunkHit> passages = new ArrayList<>();
-    for (JsonNode hit : MAPPER.readTree(response).path("hits").path("hits")) {
+    final JsonNode hits = MAPPER.readTree(response).path("hits").path("hits");
+    for (JsonNode hit : VectorMemoryAdmission.retain(hits, parameters, Set.of())) {
       final JsonNode source = hit.path("_source");
       final String text = source.path("textToLLMContext").asText(null);
       if (text != null && !text.isBlank()) {
@@ -2040,7 +2041,12 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           JsonNode hitsNode = root.path("hits").path("hits");
           totalHits = extractTotalHits(root);
 
-          int pageHitCount = collectSearchHits(hitsNode, threshold, byParent);
+          collectSearchHits(
+              VectorMemoryAdmission.retain(hitsNode, parameters, readableAnchorIds),
+              threshold,
+              byParent);
+          // Refill from the next engine hit even when current memory access rejected this page.
+          int pageHitCount = hitsNode.size();
           if (pageHitCount == 0) {
             exhausted = true;
             break;
@@ -2116,13 +2122,11 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         : Entity.getSearchRepository().getIndexOrAliasName(OntologyTermSearch.ALIAS);
   }
 
-  private static int collectSearchHits(
-      JsonNode hitsNode,
+  private static void collectSearchHits(
+      List<JsonNode> hits,
       double threshold,
       LinkedHashMap<String, List<Map<String, Object>>> byParent) {
-    int pageHitCount = 0;
-    for (JsonNode hit : hitsNode) {
-      pageHitCount++;
+    for (JsonNode hit : hits) {
       double score = hit.path("_score").asDouble(0.0);
       // OpenSearch applies a positive threshold as min_score in the query. Elasticsearch's kNN
       // has no such option, and k-based retrieval on either engine returns low-scoring
@@ -2147,7 +2151,6 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         group.add(hitMap);
       }
     }
-    return pageHitCount;
   }
 
   private static boolean isDuplicateChunk(List<Map<String, Object>> group, Object chunkIndex) {

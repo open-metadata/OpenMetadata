@@ -154,6 +154,8 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   or listing that checks each result on its own entity must not refuse up front on such a check: a
   conditional allow admits the request and the per-result checks decide
   (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
+- **Search candidates use current visibility.** When sharing or lifecycle can change independently
+  of an index update, check current records before assembling passages or filling a results page.
 - **A listing that drops rows after its query answers only from the rows it returns.** When rows
   are dropped after the query, the page, `hasMore` and every cursor returned depend only on rows the
   caller may read, from any starting cursor, and a total that counts other rows is left out

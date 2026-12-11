@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.factories.UserTestFactory;
@@ -51,7 +53,9 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.test.util.RestClient;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.ContextMemoryRepository;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder;
@@ -65,6 +69,7 @@ import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.MemoryVectorQueryTestSupport;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
+import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
@@ -77,9 +82,10 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 public class ContextMemorySearchMatrixIT extends McpTestBase {
   private static final int LIMIT = 200;
   private static final String FILES = "v1/contextCenter/drive/files";
+  private static final String PARENT_ID = "parentId";
   private static final float[] VECTOR = {1.0f, 0.0f, 0.0f};
   private final String index = "memory_matrix_" + UUID.randomUUID().toString().replace("-", "");
-  private final User owner = user("owner", false);
+  private User owner;
   private User reader;
   private User stranger;
   private final User admin = user("admin", true);
@@ -100,6 +106,7 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
         "The private engine index requires the embedded search stack");
     search = new SearchClient(OssTestServer.defaultHandle());
     openSearch = "opensearch".equalsIgnoreCase(System.getProperty("searchType"));
+    owner = UserTestFactory.createUser(namespace, "memory_matrix_owner");
     reader = UserTestFactory.createUser(namespace, "memory_matrix_reader");
     stranger = UserTestFactory.createUser(namespace, "memory_matrix_stranger");
     readableAnchor = privateAnchor("readable", reader);
@@ -125,7 +132,9 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
                   null)
               .withSourceType(ContextMemorySourceType.FILE_EXTRACTION)
               .withPrimaryEntity(anchor)
+              .withSourceEntity(anchor)
               .withAnswer("Answer from " + anchor.getName());
+      persistMemory(pill);
       indexMemory(pill, anchor.equals(readableAnchor) ? new float[] {0.0f, 1.0f, 0.0f} : VECTOR);
       filePills.add(pill);
     }
@@ -279,13 +288,200 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
 
   @Test
   void fileMemorySearchFindsOnlyPillsWithReadableFileAnchors() {
-    final VectorIndexService vector = fileMemoryVectorService();
+    final VectorIndexService vector = memoryVectorService();
     assertEquals(
         Set.of(filePills.getLast().getFullyQualifiedName()), fileMemorySearch(vector, admin, 0, 1));
     assertEquals(
         Set.of(filePills.getFirst().getFullyQualifiedName()),
         fileMemorySearch(vector, reader, 0, 1));
     assertEquals(Set.of(), fileMemorySearch(vector, reader, 1, 2));
+  }
+
+  private enum MemoryChange {
+    SHARING,
+    STATUS,
+    OWNER
+  }
+
+  @ParameterizedTest
+  @EnumSource(MemoryChange.class)
+  void vectorReadsApplyCurrentMemoryAccess(MemoryChange change) throws Exception {
+    ContextMemory memory =
+        memory(
+            ContextMemoryStatus.APPROVED,
+            ContextMemoryScope.USER_GLOBAL,
+            change == MemoryChange.OWNER ? MemoryVisibility.PRIVATE : MemoryVisibility.ENTITY,
+            reader,
+            null);
+    if (change == MemoryChange.OWNER) {
+      memory.withOwners(List.of(reader.getEntityReference(), stranger.getEntityReference()));
+    }
+    persistMemory(memory);
+    String parentId = memory.getId().toString();
+    writeMemoryPassages(memory, 1, VECTOR);
+    try {
+      updateMemoryAccess(memory, change);
+      VectorIndexService vectors = memoryVectorService();
+      assertAll(
+          () -> assertVectorReads(vectors, parentId, reader, change == MemoryChange.SHARING),
+          () -> assertVectorReads(vectors, parentId, stranger, change == MemoryChange.OWNER),
+          () -> assertVectorReads(vectors, parentId, admin, change != MemoryChange.STATUS),
+          () -> assertVectorReads(vectors, parentId, null, false));
+    } finally {
+      removeMemoryPassages(parentId, 1);
+    }
+  }
+
+  @Test
+  void vectorPagesContinuePastMemoriesOutsideCurrentAccess() {
+    ContextMemory earlier =
+        persistMemory(
+            memory(
+                ContextMemoryStatus.APPROVED,
+                ContextMemoryScope.USER_GLOBAL,
+                MemoryVisibility.ENTITY,
+                reader,
+                null));
+    ContextMemory later =
+        persistMemory(
+            memory(
+                ContextMemoryStatus.APPROVED,
+                ContextMemoryScope.USER_GLOBAL,
+                MemoryVisibility.ENTITY,
+                reader,
+                null));
+    writeMemoryPassages(earlier, 5, VECTOR);
+    writeMemoryPassages(later, 1, new float[] {0.0f, 1.0f, 0.0f});
+    String earlierId = earlier.getId().toString();
+    String laterId = later.getId().toString();
+    try {
+      updateMemoryAccess(earlier, MemoryChange.SHARING);
+      var parameters =
+          new VectorSearchParameters(
+              "Who qualifies?",
+              Map.of(PARENT_ID, List.of(earlierId, laterId)),
+              1,
+              0,
+              10,
+              0,
+              null,
+              new SubjectContext(stranger, null),
+              null,
+              SearchAccessDecision.NOT_ENFORCED);
+      var page = memoryVectorService().search(parameters);
+      assertEquals(
+          List.of(laterId), page.getHits().stream().map(hit -> hit.get(PARENT_ID)).toList());
+      assertEquals(6L, page.getTotalHits());
+      assertFalse(page.getHasMore());
+    } finally {
+      removeMemoryPassages(earlierId, 5);
+      removeMemoryPassages(laterId, 1);
+    }
+  }
+
+  private ContextMemory persistMemory(ContextMemory memory) {
+    memory.withUpdatedAt(System.currentTimeMillis()).withUpdatedBy(Entity.ADMIN_USER_NAME);
+    ContextMemory stored = memoryRepository().create(null, memory);
+    namespace.trackRoot(Entity.CONTEXT_MEMORY, stored.getId());
+    return stored;
+  }
+
+  private void updateMemoryAccess(ContextMemory memory, MemoryChange change) {
+    ContextMemoryRepository repository = memoryRepository();
+    switch (change) {
+      case OWNER -> repository.updateOwners(
+          memory, memory.getOwners(), List.of(stranger.getEntityReference()));
+      case STATUS -> {
+        memory.withEntityStatus(ContextMemoryStatus.ARCHIVED);
+        repository.storeEntity(memory, true);
+      }
+      case SHARING -> {
+        memory.withShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE));
+        repository.storeEntity(memory, true);
+      }
+    }
+  }
+
+  private static ContextMemoryRepository memoryRepository() {
+    return (ContextMemoryRepository) Entity.getEntityRepository(Entity.CONTEXT_MEMORY);
+  }
+
+  private void writeMemoryPassages(ContextMemory memory, int chunks, float[] vector) {
+    Map<String, Object> document = new ContextMemoryIndex(memory).buildSearchIndexDoc();
+    document.put(PARENT_ID, memory.getId().toString());
+    document.put("embedding", vector);
+    document.put("textToLLMContext", memory.getAnswer());
+    document.put("docVersion", VectorDocBuilder.CHUNK_DOC_VERSION);
+    document.put("chunkCount", chunks);
+    for (int ordinal = 0; ordinal < chunks; ordinal++) {
+      document.put("chunkIndex", ordinal);
+      search.put(
+          memoryPassagePath(memory.getId().toString(), ordinal), JsonUtils.pojoToJson(document));
+    }
+    search.get("/" + index + "/_refresh");
+  }
+
+  private void removeMemoryPassages(String parentId, int chunks) {
+    for (int ordinal = 0; ordinal < chunks; ordinal++) {
+      search.delete(memoryPassagePath(parentId, ordinal));
+    }
+    search.get("/" + index + "/_refresh");
+  }
+
+  private String memoryPassagePath(String parentId, int ordinal) {
+    return "/" + index + "/_doc/" + parentId + "_" + ordinal;
+  }
+
+  private static void assertVectorReads(
+      VectorIndexService vectors, String parentId, User user, boolean visible) {
+    SubjectContext subject = subjectOf(user);
+    assertAll(
+        user == null ? "system" : user.getName(),
+        () -> assertVectorReads(vectors, parentId, subject, SearchAccessDecision.ENFORCED, visible),
+        () ->
+            assertVectorReads(
+                vectors, parentId, subject, SearchAccessDecision.NOT_ENFORCED, visible));
+  }
+
+  private static SubjectContext subjectOf(User user) {
+    SubjectContext subject = null;
+    if (user != null) {
+      subject =
+          Boolean.TRUE.equals(user.getIsAdmin())
+              ? new SubjectContext(user, null)
+              : SubjectContext.getSubjectContext(user.getName());
+    }
+    return subject;
+  }
+
+  private static void assertVectorReads(
+      VectorIndexService vectors,
+      String parentId,
+      SubjectContext subject,
+      SearchAccessDecision decision,
+      boolean visible) {
+    var parameters =
+        new VectorSearchParameters(
+            "Who qualifies?",
+            Map.of(PARENT_ID, List.of(parentId)),
+            1,
+            0,
+            10,
+            0,
+            null,
+            subject,
+            null,
+            decision);
+    assertAll(
+        decision.name(),
+        () -> assertEquals(visible ? 1 : 0, vectors.search(parameters).getHits().size(), "search"),
+        () ->
+            assertEquals(
+                visible ? 1 : 0,
+                vectors
+                    .requireChunkHitsByParent(parentId, "Who qualifies?", 10, subject, decision)
+                    .size(),
+                "parent passages"));
   }
 
   @Test
@@ -307,6 +503,7 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
             .withSourceType(ContextMemorySourceType.FILE_EXTRACTION)
             .withPrimaryEntity(file.getEntityReference())
             .withSourceFile(file.getEntityReference());
+    persistMemory(pill);
     final String documentPath = "/" + index + "/_doc/" + pill.getId();
     indexMemory(pill);
     search.get("/" + index + "/_refresh");
@@ -339,7 +536,7 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
   private void withFileMemorySearch(Executable check) throws Throwable {
     final SearchRepository repository = Entity.getSearchRepository();
     final SearchRepository withEmbeddings = mock(SearchRepository.class, delegatesTo(repository));
-    when(withEmbeddings.getVectorIndexService()).thenReturn(fileMemoryVectorService());
+    when(withEmbeddings.getVectorIndexService()).thenReturn(memoryVectorService());
     when(withEmbeddings.isVectorEmbeddingEnabled()).thenReturn(true);
     Entity.setSearchRepository(withEmbeddings);
     try {
@@ -400,7 +597,7 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
     return names;
   }
 
-  private VectorIndexService fileMemoryVectorService() {
+  private VectorIndexService memoryVectorService() {
     final EmbeddingClient embedding =
         new EmbeddingClient() {
           @Override
@@ -424,6 +621,16 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
       service =
           new ElasticSearchVectorService(elastic.getNewClient(), embedding) {
             @Override
+            public String getIndexAlias() {
+              return index + "_vectors";
+            }
+
+            @Override
+            public String getChunkIndexName() {
+              return index;
+            }
+
+            @Override
             protected String fileMemorySearchTarget() {
               return index;
             }
@@ -431,6 +638,16 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
     } else {
       service =
           new OpenSearchVectorService(((OpenSearchClient) client).getNewClient(), embedding) {
+            @Override
+            public String getIndexAlias() {
+              return index + "_vectors";
+            }
+
+            @Override
+            public String getChunkIndexName() {
+              return index;
+            }
+
             @Override
             protected String fileMemorySearchTarget() {
               return index;
@@ -580,7 +797,13 @@ public class ContextMemorySearchMatrixIT extends McpTestBase {
             : "{\"type\":\"dense_vector\",\"dims\":3,\"index\":true,\"similarity\":\"cosine\"}";
     return "{\"settings\":{\"number_of_shards\":1,\"number_of_replicas\":0"
         + (openSearch ? ",\"index.knn\":true" : "")
-        + "},\"mappings\":{\"dynamic\":false,\"properties\":{\"embedding\":"
+        + "},\"aliases\":{\""
+        + index
+        + "_vectors\":{}},\"mappings\":{\"dynamic\":false,"
+        + "\"_meta\":{\"chunkDocVersion\":"
+        + VectorDocBuilder.CHUNK_DOC_VERSION
+        + "},"
+        + "\"properties\":{\"parentId\":{\"type\":\"keyword\"},\"docVersion\":{\"type\":\"integer\"},\"embedding\":"
         + embedding
         + ",\"deleted\":{\"type\":\"boolean\"},\"entityType\":{\"type\":\"keyword\"},\"entityStatus\":{\"type\":\"keyword\"},\"visibility\":{\"type\":\"keyword\"},"
         + "\"sourceType\":{\"type\":\"keyword\"},\"anchorId\":{\"type\":\"keyword\"},\"sharedWithIds\":{\"type\":\"keyword\"},\"owners\":{\"type\":\"nested\",\"properties\":{\"id\":{\"type\":\"keyword\"}}}}}}";

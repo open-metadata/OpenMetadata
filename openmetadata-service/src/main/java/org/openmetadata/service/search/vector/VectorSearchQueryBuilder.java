@@ -760,6 +760,13 @@ public class VectorSearchQueryBuilder {
     }
   }
 
+  static boolean matchesFlatFilter(List<String> requested, String currentValue) {
+    return nullOrEmpty(requested)
+        || (currentValue == null
+            ? requested.contains(NONE)
+            : requested.contains(ANY) || requested.contains(currentValue));
+  }
+
   private static void appendFlatOr(
       StringBuilder sb, String nameField, String displayNameField, List<String> vals) {
     sb.append("{\"bool\":{\"should\":[");

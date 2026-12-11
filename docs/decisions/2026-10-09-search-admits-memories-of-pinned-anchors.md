@@ -3,7 +3,7 @@
 - **Status:** Accepted for mixed-index, hybrid and vector search. Context Center listings and memory-only searches follow ADR:2026-11-12-context-center-authorizes-memory-anchors-before-paging. Company Context queries follow ADR:2026-12-04-company-context-resolves-file-memory-anchors.
 - **Revisions:** v1 2026-10-09 (initial); v2 2026-10-10 (resolve vector anchors once per request);
   v3 2026-11-12 (Context Center listings evaluate matching anchors); v4 2026-11-25 (memory-only
-  searches evaluate matching anchors)
+  searches evaluate matching anchors); v5 2026-12-11 (vector results check current memories)
 - **Deciders:** Pere Miquel Brull
 - **Guard:** `ContextMemorySearchVisibilityTest`, `VectorSearchQueryBuilderTest`,
   `ContextMemoryAnchorPinsTest`, `ContextMemoryVisibilityTest` (the pinned-anchor cases), and the
@@ -98,3 +98,12 @@ evaluates the anchors of its matching memories the way Context Center listings d
 (ADR:2026-11-12-context-center-authorizes-memory-anchors-before-paging, v3). A search or count over
 several indexes (`all`, or a comma-separated list), and hybrid, vector, direct-query and
 aggregation searches, keep this record's pinned-anchor rule and cap.
+
+## Amendment — 2026-12-11: vector results check current memories
+
+The vector index selects and ranks candidates. Vector search and parent-passage retrieval read
+the corresponding memory rows and their current owners and anchors before returning passages.
+Apply the current sharing, lifecycle and memory filters using the request's existing anchor scope.
+Apply that check before grouping and paging, and advance over the raw engine hits when filling a
+page. Engine totals retain their existing meaning. `ContextMemorySearchMatrixIT` covers the
+read-time rule (OpenMetadata#40427).
