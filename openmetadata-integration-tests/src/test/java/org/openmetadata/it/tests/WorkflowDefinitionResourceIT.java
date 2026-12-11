@@ -7183,6 +7183,7 @@ public class WorkflowDefinitionResourceIT {
     // concurrent change; the term is quiet once it waits on that review.
     awaitGlossaryTermStatus(client, term, EntityStatus.IN_REVIEW);
 
+    final Task statusReview = awaitOwnApprovalTask(client, term);
     String hookWorkflowId =
         deployHookWorkflow(
             client, "glossaryTerm", term.getFullyQualifiedName(), List.of("description"));
@@ -7209,6 +7210,15 @@ public class WorkflowDefinitionResourceIT {
     JsonNode request = onlyChangeRequest(client, term.getId());
     assertEquals("Pending", request.get("status").asText());
     assertEquals("admin", request.get("requestedBy").asText());
+
+    approve(statusReview);
+    awaitGlossaryTermStatus(client, term, EntityStatus.APPROVED);
+    assertEquals(
+        TaskEntityStatus.Approved, client.tasks().get(statusReview.getId().toString()).getStatus());
+    assertEquals(
+        TaskEntityStatus.Open, client.tasks().get(gateTask.getId().toString()).getStatus());
+    assertEquals("Pending", changeRequest(request.get("id").asText()).get("status").asText());
+    assertEquals(published, termById(term).getDescription());
   }
 
   @Test
