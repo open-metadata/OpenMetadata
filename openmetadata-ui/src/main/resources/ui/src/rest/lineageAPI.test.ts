@@ -20,6 +20,8 @@ import { LineageDirection } from '../generated/api/lineage/searchLineageRequest'
 import { PipelineViewMode } from '../generated/configuration/lineageSettings';
 import APIClient from './axiosClient';
 import {
+  exportColumnImpactAsync,
+  exportLineageAsync,
   exportLineageByEntityCountAsync,
   getLineageByEntityCount,
   getLineageDataByFQN,
@@ -67,6 +69,53 @@ describe('lineageAPI', () => {
         query_filter: 'name:orders',
         include_pagination_info: true,
         type: undefined,
+      },
+    });
+  });
+
+  it('sends one depth and the column filter to the Column Impact endpoint', async () => {
+    await exportColumnImpactAsync({
+      fqn: 'service.db.schema.table',
+      entityType: EntityType.TABLE,
+      direction: LineageDirection.Downstream,
+      depth: 2,
+      startTime: 100,
+      endTime: 200,
+      columnFilter: 'columnName:email',
+    });
+
+    expect(mockGet).toHaveBeenCalledWith('/lineage/exportColumnImpactAsync', {
+      params: {
+        fqn: 'service.db.schema.table',
+        type: EntityType.TABLE,
+        direction: LineageDirection.Downstream,
+        depth: 2,
+        query_filter: undefined,
+        startTime: 100,
+        endTime: 200,
+        column_filter: 'columnName:email',
+      },
+    });
+  });
+
+  it('preserves the graph CSV route and paired depths', async () => {
+    await exportLineageAsync('service.db.schema.table', EntityType.TABLE, {
+      downstreamDepth: 2,
+      nodesPerLayer: 50,
+      pipelineViewMode: PipelineViewMode.Node,
+      upstreamDepth: 1,
+    });
+
+    expect(mockGet).toHaveBeenCalledWith('/lineage/exportAsync', {
+      params: {
+        fqn: 'service.db.schema.table',
+        type: EntityType.TABLE,
+        upstreamDepth: 1,
+        downstreamDepth: 2,
+        query_filter: undefined,
+        includeDeleted: false,
+        startTime: undefined,
+        endTime: undefined,
       },
     });
   });

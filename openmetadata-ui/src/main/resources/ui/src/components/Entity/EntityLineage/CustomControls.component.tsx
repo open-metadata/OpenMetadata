@@ -50,16 +50,16 @@ import { ExportTypes } from '../../../constants/Export.constants';
 import { EntityFields } from '../../../enums/AdvancedSearch.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { SearchIndex } from '../../../enums/search.enum';
-import { LineageDirection } from '../../../generated/api/lineage/entityCountLineageRequest';
+import { LineageDirection } from '../../../generated/api/lineage/searchLineageRequest';
 import type { LineageTimeRange } from '../../../hooks/lineage/types';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
 import { useFqn } from '../../../hooks/useFqn';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { LineageConfig } from '../../../interface/lineage.interface';
-import { QueryFieldInterface } from '../../../interface/queryFilter.interface';
-import { exportLineageByEntityCountAsync } from '../../../rest/lineageAPI';
-import { getQuickFilterQuery } from '../../../utils/ExplorePureUtils';
-import { getSearchNameEsQuery } from '../../../utils/Lineage/LineagePureUtils';
+import {
+  exportColumnImpactAsync,
+  exportLineageByEntityCountAsync,
+} from '../../../rest/lineageAPI';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Searchbar from '../../common/SearchBarComponent/SearchBar.component';
 import { ExploreQuickFilterField } from '../../Explore/ExplorePage.interface';
@@ -81,6 +81,9 @@ const CustomControls: FC<{
   searchValue?: string;
   queryFilterNodeIds?: string[];
   impactLevel?: EImpactLevel;
+  impactQueryFilter?: string;
+  columnFilterValue?: string;
+  columnDepth?: number;
   // Reset the host's pagination to page 1 when the user narrows the result set
   // via a quick-filter value change or "Clear all". Hosts that have no
   // pagination (e.g. the lineage graph view) simply omit the prop.
@@ -91,6 +94,9 @@ const CustomControls: FC<{
   searchValue,
   queryFilterNodeIds,
   impactLevel,
+  impactQueryFilter,
+  columnFilterValue,
+  columnDepth,
   onPageReset,
 }) => {
   const { t } = useTranslation();
@@ -144,30 +150,6 @@ const CustomControls: FC<{
       },
     };
   }, [nodes, queryFilterNodeIds]);
-
-  // Query filter for table data & search values
-  const quickFilters = useMemo(() => {
-    const quickFilterQuery = getQuickFilterQuery(selectedQuickFilters);
-    const mustClauses: QueryFieldInterface[] = [];
-
-    // Add quick filter conditions (e.g., service field conditions)
-    if (quickFilterQuery?.query?.bool?.must) {
-      mustClauses.push(...quickFilterQuery.query.bool.must);
-    }
-
-    // Add search value conditions for name and displayName using wildcard
-    if (searchValue) {
-      mustClauses.push(getSearchNameEsQuery(searchValue));
-    }
-
-    // Build final query only if we have conditions
-    const query =
-      mustClauses.length > 0
-        ? { query: { bool: { must: mustClauses } } }
-        : undefined;
-
-    return JSON.stringify(query);
-  }, [selectedQuickFilters, searchValue]);
 
   const handleQuickFiltersValueSelect = useCallback(
     (field: ExploreQuickFilterField) => {
@@ -327,7 +309,7 @@ const CustomControls: FC<{
         direction: lineageDirection,
         nodeDepth: nodeDepth,
         maxDepth: nodeDepth,
-        query_filter: quickFilters,
+        query_filter: impactQueryFilter,
         startTime: timeFilter?.startTime,
         endTime: timeFilter?.endTime,
       }),
@@ -336,19 +318,53 @@ const CustomControls: FC<{
       entityType,
       lineageDirection,
       nodeDepth,
-      quickFilters,
+      impactQueryFilter,
       timeFilter?.startTime,
       timeFilter?.endTime,
     ]
   );
 
   const handleExportClick = useCallback(() => {
-    if (activeTab === 'impact_analysis') {
-      onExportClick([ExportTypes.CSV], handleImpactAnalysisExport);
-    } else {
+    if (activeTab !== 'impact_analysis') {
       onExportClick([ExportTypes.CSV, ExportTypes.PNG]);
+
+      return;
     }
-  }, [activeTab, handleImpactAnalysisExport, onExportClick]);
+
+    if (impactLevel === EImpactLevel.ColumnLevel) {
+      if (columnDepth !== undefined) {
+        onExportClick([ExportTypes.CSV], () =>
+          exportColumnImpactAsync({
+            fqn,
+            entityType,
+            direction: lineageDirection,
+            depth: columnDepth,
+            queryFilter: impactQueryFilter,
+            columnFilter: columnFilterValue,
+            startTime: timeFilter?.startTime,
+            endTime: timeFilter?.endTime,
+          })
+        );
+      }
+
+      return;
+    }
+
+    onExportClick([ExportTypes.CSV], handleImpactAnalysisExport);
+  }, [
+    activeTab,
+    columnFilterValue,
+    columnDepth,
+    entityType,
+    fqn,
+    handleImpactAnalysisExport,
+    impactLevel,
+    impactQueryFilter,
+    lineageDirection,
+    onExportClick,
+    timeFilter?.endTime,
+    timeFilter?.startTime,
+  ]);
 
   const handleDialogSave = (newConfig: LineageConfig) => {
     // An unchanged config would still refetch; the dialog may only have changed

@@ -7,12 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
+import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -23,6 +27,8 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.CsvJobClient;
+import org.openmetadata.it.util.LineageCsvExport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -568,6 +574,87 @@ public class LineageImpactAnalysisIT {
     JsonNode result = getColumnViewResult(stgA, "Downstream", 3, null, "columnName:email");
     assertNotNull(result);
     assertTrue(getColumnCount(result) > 0);
+  }
+
+  @Test
+  void testColumnImpactCsvRequiresDirectionAndOnePositiveDepth() throws Exception {
+    String path =
+        "/v1/lineage/exportColumnImpactAsync?type=table&fqn="
+            + URLEncoder.encode(stgA.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    CsvJobClient client = CsvJobClient.onDefaultServer();
+    for (String params :
+        List.of(
+            "&depth=1",
+            "&direction=Upstream&upstreamDepth=0&downstreamDepth=1",
+            "&direction=Upstream&depth=0")) {
+      assertEquals(400, client.request("GET", path + params, null).statusCode(), params);
+    }
+  }
+
+  @Test
+  void testColumnView_csvExportsOnlyMatchingColumn() throws Exception {
+    String filter = "columnName:email";
+    assertColumnPairsExactly(
+        getColumnViewResult(stgA, "Downstream", 1, null, filter),
+        columnPair(stgA, "email", intA, "email"));
+
+    List<CSVRecord> rows =
+        LineageCsvExport.columnRows(Entity.TABLE, stgA.getFullyQualifiedName(), false, filter);
+    assertEquals(1, rows.size());
+    assertEquals(
+        stgA.getFullyQualifiedName() + ".email", rows.getFirst().get("fromChildEntityFQN"));
+    assertEquals(intA.getFullyQualifiedName() + ".email", rows.getFirst().get("toChildEntityFQN"));
+    assertTrue(
+        LineageCsvExport.columnRows(
+                Entity.TABLE, stgA.getFullyQualifiedName(), false, "columnName:no_matching_column")
+            .isEmpty());
+  }
+
+  @Test
+  void testColumnView_csvExportsOnlyMatchingUpstreamColumn() throws Exception {
+    List<CSVRecord> rows =
+        LineageCsvExport.columnRows(
+            Entity.TABLE, stgA.getFullyQualifiedName(), true, "columnName:email");
+    assertEquals(1, rows.size());
+    assertEquals(
+        rawA.getFullyQualifiedName() + ".email", rows.getFirst().get("fromChildEntityFQN"));
+    assertEquals(stgA.getFullyQualifiedName() + ".email", rows.getFirst().get("toChildEntityFQN"));
+    assertTrue(
+        LineageCsvExport.columnRows(
+                Entity.TABLE, stgA.getFullyQualifiedName(), true, "columnName:no_matching_column")
+            .isEmpty());
+  }
+
+  @Test
+  void testColumnView_unfilteredCsvExportsOnlyColumnMappings() throws Exception {
+    List<CSVRecord> rows =
+        LineageCsvExport.columnRows(Entity.TABLE, stgA.getFullyQualifiedName(), true, null);
+    assertEquals(4, rows.size());
+    assertEquals(
+        Set.of(
+            columnPair(rawA, "customer_id", stgA, "customer_id"),
+            columnPair(rawA, "email", stgA, "email"),
+            columnPair(rawB, "customer_id", stgA, "customer_id"),
+            columnPair(rawB, "amount", stgA, "total_amount")),
+        rows.stream()
+            .map(row -> row.get("fromChildEntityFQN") + "->" + row.get("toChildEntityFQN"))
+            .collect(Collectors.toSet()));
+  }
+
+  @Test
+  void testGraphCsvWithoutDirectionRetainsColumnMappings() throws Exception {
+    List<CSVRecord> rows =
+        LineageCsvExport.edgeRows(
+            Entity.TABLE, stgA.getFullyQualifiedName(), intA.getFullyQualifiedName());
+    assertEquals(3, rows.size());
+    assertEquals(
+        Set.of(
+            columnPair(stgA, "customer_id", intA, "customer_id"),
+            columnPair(stgA, "email", intA, "email"),
+            columnPair(stgA, "total_amount", intA, "lifetime_value")),
+        rows.stream()
+            .map(row -> row.get("fromChildEntityFQN") + "->" + row.get("toChildEntityFQN"))
+            .collect(Collectors.toSet()));
   }
 
   @Test
