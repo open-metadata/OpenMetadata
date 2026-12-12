@@ -26,13 +26,17 @@ import {
   getLineageEdgeDetails,
   getLineagePagingData,
   getLineageScene,
+  postLineageAggregateFieldOptions,
+  searchLineageNodes,
 } from './lineageAPI';
 
 jest.mock('./axiosClient', () => ({
   get: jest.fn().mockResolvedValue({ data: {} }),
+  post: jest.fn().mockResolvedValue({ data: {} }),
 }));
 
 const mockGet = APIClient.get as jest.MockedFunction<typeof APIClient.get>;
+const mockPost = APIClient.post as jest.MockedFunction<typeof APIClient.post>;
 
 describe('lineageAPI', () => {
   beforeEach(() => {
@@ -182,5 +186,65 @@ describe('lineageAPI', () => {
     expect(mockGet).toHaveBeenCalledWith(
       'lineage/getLineageEdge/source%2Fid%3Fversion%3D1/target%23id'
     );
+  });
+
+  it('postLineageAggregateFieldOptions scopes the aggregation to the lineage', async () => {
+    await postLineageAggregateFieldOptions(
+      {
+        fqn: 'service.db.schema.table',
+        type: EntityType.TABLE,
+        upstreamDepth: 2,
+        downstreamDepth: 3,
+      },
+      { index: 'all', fieldName: 'serviceType', fieldValue: 'look', size: 10 }
+    );
+
+    expect(mockPost).toHaveBeenCalledWith('/lineage/aggregate', {
+      fqn: 'service.db.schema.table',
+      type: EntityType.TABLE,
+      upstreamDepth: 2,
+      downstreamDepth: 3,
+      aggregation: {
+        index: 'all',
+        fieldName: 'serviceType',
+        fieldValue: '.*look.*',
+        size: 10,
+      },
+    });
+  });
+
+  it('searchLineageNodes searches names and display names over the lineage', async () => {
+    const source = { fullyQualifiedName: 'svc.view', name: 'view' };
+    mockPost.mockResolvedValue({
+      data: {
+        aggregations: {
+          'sterms#fullyQualifiedName': {
+            buckets: [
+              {
+                key: 'svc.view',
+                doc_count: 1,
+                'top_hits#top': { hits: { hits: [{ _source: source }] } },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const scope = { fqn: 'svc.root', upstreamDepth: 1, downstreamDepth: 2 };
+
+    const matches = await searchLineageNodes(scope, 'view', '{"query":{}}');
+
+    expect(matches).toEqual([source]);
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost).toHaveBeenCalledWith('/lineage/aggregate', {
+      ...scope,
+      aggregation: expect.objectContaining({
+        index: 'all',
+        fieldName: 'fullyQualifiedName',
+        fieldValue: '.*',
+        query: expect.stringContaining('*view*'),
+        topHits: { size: 1 },
+      }),
+    });
   });
 });
