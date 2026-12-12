@@ -7,12 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
+import org.openmetadata.schema.type.OntologyTextAnnotation;
 
 class OntologyReleaseContentDigestTest {
   private static final UUID RELEASE = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
@@ -51,6 +54,28 @@ class OntologyReleaseContentDigestTest {
 
     assertTrue(with.path("isDisplayName").asBoolean());
     assertNotEquals(without, digest(with));
+  }
+
+  @Test
+  void annotationContentChangesTheDigestButSetOrderDoesNot() {
+    final var french =
+        new OntologyTextAnnotation()
+            .withPredicate(OntologyTextAnnotation.Predicate.RDFS_LABEL)
+            .withValue("nom")
+            .withLanguage("fr");
+    final var english =
+        new OntologyTextAnnotation()
+            .withPredicate(OntologyTextAnnotation.Predicate.RDFS_LABEL)
+            .withValue("name")
+            .withLanguage("en");
+    final var labels = List.of(french, english);
+    final OntologyProperty property = property().withTextAnnotations(new LinkedHashSet<>(labels));
+    final String annotated = digest(OntologyReleaseContent.project(property));
+    assertNotEquals(DIGEST_BEFORE, annotated);
+    property.setTextAnnotations(new LinkedHashSet<>(labels.reversed()));
+    assertEquals(annotated, digest(OntologyReleaseContent.project(property)));
+    property.setTextAnnotations(Set.of(english));
+    assertNotEquals(annotated, digest(OntologyReleaseContent.project(property)));
   }
 
   private static OntologyProperty property() {

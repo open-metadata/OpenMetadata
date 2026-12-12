@@ -22,6 +22,7 @@ public final class OntologyReleaseContent {
     fields.addAll(semanticFields(definition));
     final ObjectNode content = JsonUtils.getObjectMapper().valueToTree(definition);
     content.retain(fields);
+    OntologyJson.normalizeTextAnnotations(content);
     if (content.get("ontology") instanceof ObjectNode reference) {
       reference.retain("id", "type");
     }
@@ -33,6 +34,7 @@ public final class OntologyReleaseContent {
       case Ontology ignored -> List.of("iri", "namespace", "layer", "prefixes");
       case OntologyConcept ignored -> List.of(
           "iri",
+          "textAnnotations",
           "conceptType",
           "synonyms",
           "conceptMappings",
@@ -42,6 +44,7 @@ public final class OntologyReleaseContent {
           "replacedBy");
       case OntologyProperty ignored -> List.of(
           "iri",
+          "textAnnotations",
           "kind",
           "domain",
           "range",
@@ -59,6 +62,7 @@ public final class OntologyReleaseContent {
       case OntologyAxiom ignored -> List.of(
           "axiomType",
           "subjectIri",
+          "functionalSyntax",
           "expressions",
           "propertyIri",
           "targetIri",
