@@ -207,9 +207,9 @@ class AssetCuration(GovernanceWriter):
         else:
             definitions, extension = self._custom_properties(match.entity_type, attributes)
             expert_definitions, expert_extension = self._experts_property(match.entity_type, experts)
-            for definition in [*definitions, *expert_definitions]:
-                yield from self._create(definition)
-            extension = {**extension, **expert_extension}
+            extension = yield from self._define_properties(
+                [*definitions, *expert_definitions], {**extension, **expert_extension}
+            )
             if description and (
                 self.service_connection.overwriteMetadata or not has_description(destination.description)
             ):

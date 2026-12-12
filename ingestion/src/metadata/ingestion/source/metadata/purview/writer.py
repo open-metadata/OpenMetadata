@@ -14,7 +14,7 @@ import json
 import time
 import traceback
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
 from metadata.generated.schema.api.classification.createClassification import CreateClassificationRequest
@@ -207,24 +207,44 @@ class PurviewWriter:
                 plane, f"Not available to this Purview identity (HTTP {exc.status_code}); that part was skipped"
             )
 
-    def _create(self, record: Any) -> Iterator[Either]:
+    def _create(self, record: Any) -> Generator[Either, None, bool]:
         """Create or update one definition through the SDK, reporting a failure for that item only.
 
         Writing here instead of through the sink keeps each create ordered before the writes that
         reference it, so no barrier is needed, and gives every write the same error reporting.
+        Returns whether the write went through, or would have in a dry run.
         """
         if self._dry_run:
             self.report["planned_writes"] += 1
-            return
+            return True
         name = record_name(record)
         try:
             self._send(record)
         except Exception as exc:
             self.report["failed"] += 1
             yield self._error(name, exc)
-            return
+            return False
         self.report["created"] += 1
         self.status.scanned(name)
+        return True
+
+    def _define_properties(
+        self, definitions: list[OMetaCustomProperties], extension: dict[str, Any]
+    ) -> Generator[Either, None, dict[str, Any]]:
+        """Create the property definitions one item needs, and return the extension values that can be written.
+
+        OpenMetadata rejects a whole patch or create that carries a value with no definition, so a
+        failed definition drops its value instead of taking the item's other metadata down with it.
+        It is also forgotten, so the next item that carries it tries to define it again.
+        """
+        writable = dict(extension)
+        for definition in definitions:
+            created = yield from self._create(definition)
+            if not created:
+                name = model_str(definition.createCustomPropertyRequest.name)
+                self._defined_properties.pop((definition.entity_type.__name__, name), None)
+                writable.pop(name, None)
+        return writable
 
     def _send(self, record: Any) -> None:
         if isinstance(record, OMetaCustomProperties):

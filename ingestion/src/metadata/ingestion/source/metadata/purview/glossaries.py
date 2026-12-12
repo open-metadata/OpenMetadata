@@ -95,9 +95,9 @@ class GlossaryMigration(GovernanceWriter):
             GlossaryTerm, managed_attribute_values(term.managed_attributes)
         )
         expert_definitions, expert_extension = self._experts_property(GlossaryTerm, experts)
-        for definition in [*definitions, *expert_definitions]:
-            yield from self._create(definition)
-        extension = {**extension, **expert_extension}
+        extension = yield from self._define_properties(
+            [*definitions, *expert_definitions], {**extension, **expert_extension}
+        )
         request = CreateGlossaryTermRequest.model_validate(
             {
                 "glossary": fqn.quote_name(glossary_name),
@@ -179,9 +179,9 @@ class GlossaryMigration(GovernanceWriter):
         owners, experts = self._resolve_roles(self._classic_contacts(glossary), f"classic-glossary:{glossary.guid}")
         definitions, extension = self._custom_properties(Glossary, glossary.custom_attributes)
         expert_definitions, expert_extension = self._experts_property(Glossary, experts)
-        for definition in [*definitions, *expert_definitions]:
-            yield from self._create(definition)
-        extension = {**extension, **expert_extension}
+        extension = yield from self._define_properties(
+            [*definitions, *expert_definitions], {**extension, **expert_extension}
+        )
         glossary_request = CreateGlossaryRequest.model_validate(
             {
                 "name": glossary_name,
@@ -253,8 +253,7 @@ class GlossaryMigration(GovernanceWriter):
         category_fqns[category.guid] = category_fqn
         owners, experts = self._resolve_roles(self._classic_contacts(category), f"classic-category:{category.guid}")
         expert_definitions, extension = self._experts_property(GlossaryTerm, experts)
-        for definition in expert_definitions:
-            yield from self._create(definition)
+        extension = yield from self._define_properties(expert_definitions, extension)
         category_request = CreateGlossaryTermRequest.model_validate(
             {
                 "glossary": fqn.quote_name(glossary_name),
@@ -291,9 +290,9 @@ class GlossaryMigration(GovernanceWriter):
         owners, experts = self._resolve_roles(self._classic_contacts(term), f"classic-term:{term.guid}")
         definitions, extension = self._custom_properties(GlossaryTerm, classic_term_attributes(term))
         expert_definitions, expert_extension = self._experts_property(GlossaryTerm, experts)
-        for definition in [*definitions, *expert_definitions]:
-            yield from self._create(definition)
-        extension = {**extension, **expert_extension}
+        extension = yield from self._define_properties(
+            [*definitions, *expert_definitions], {**extension, **expert_extension}
+        )
         aliases = [alias for alias in (term.abbreviation, term.nick_name) if alias and alias != term.name]
         request = CreateGlossaryTermRequest.model_validate(
             {

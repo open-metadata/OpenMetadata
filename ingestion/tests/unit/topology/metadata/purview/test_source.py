@@ -257,6 +257,24 @@ def test_asset_experts_land_in_the_experts_property_and_never_become_owners():
     assert request.customPropertyConfig.config.root == ["user", "team"]
 
 
+def test_a_failed_property_definition_drops_only_its_value_and_is_tried_again():
+    source_obj = source()
+    source_obj.metadata.get_property_type_ref.return_value = PropertyType(EntityReference(id=uuid4(), type="type"))
+    source_obj.metadata.create_or_update_custom_property.side_effect = [RuntimeError("rejected"), None]
+    owner = EntityReference(id=uuid4(), type="user", name="owner")
+    first, second = table(), table()
+
+    records = list(source_obj._asset_patch(table_match(first), None, [owner], [], [], {"Business note": "a"}))
+    list(source_obj._asset_patch(table_match(second), None, [owner], [], [], {"Business note": "b"}))
+
+    assert [record.left is not None for record in records] == [True]
+    failed, retried = (call.kwargs["destination"] for call in source_obj.metadata.patch.call_args_list)
+    assert [reference.name for reference in failed.owners.root] == ["owner"]
+    assert failed.extension is None
+    assert source_obj.metadata.create_or_update_custom_property.call_count == 2
+    assert list(retried.extension.root.values()) == ["b"]
+
+
 def test_a_rerun_adds_experts_to_those_the_asset_already_has():
     source_obj = source()
     source_obj.metadata.get_property_type_ref.return_value = PropertyType(EntityReference(id=uuid4(), type="type"))

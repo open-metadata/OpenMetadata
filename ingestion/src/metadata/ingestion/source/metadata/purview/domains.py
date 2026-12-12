@@ -80,8 +80,7 @@ class DomainMigration(GovernanceWriter):
         if domain.type:
             attributes["Purview domain type"] = domain.type
         definitions, extension = self._custom_properties(Domain, attributes)
-        for definition in definitions:
-            yield from self._create(definition)
+        extension = yield from self._define_properties(definitions, extension)
         request = CreateDomainRequest.model_validate(
             {
                 "name": domain.name,
@@ -144,8 +143,7 @@ class DomainMigration(GovernanceWriter):
         if product.type:
             attributes["Purview data product type"] = product.type
         definitions, extension = self._custom_properties(DataProduct, attributes)
-        for definition in definitions:
-            yield from self._create(definition)
+        extension = yield from self._define_properties(definitions, extension)
         request = CreateDataProductRequest.model_validate(
             {
                 "name": product.name,

@@ -80,9 +80,9 @@ class CriticalDataElementMigration(GovernanceWriter):
             attributes["Purview data type"] = element.data_type
         definitions, extension = self._custom_properties(GlossaryTerm, attributes)
         expert_definitions, expert_extension = self._experts_property(GlossaryTerm, experts)
-        for definition in [*definitions, *expert_definitions]:
-            yield from self._create(definition)
-        extension = {**extension, **expert_extension}
+        extension = yield from self._define_properties(
+            [*definitions, *expert_definitions], {**extension, **expert_extension}
+        )
         request = CreateGlossaryTermRequest.model_validate(
             {
                 "glossary": fqn.quote_name(glossary_name),
