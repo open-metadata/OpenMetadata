@@ -1,7 +1,7 @@
 # CLI E2E v2
 
 Real source → `metadata` subprocess → real OpenMetadata sink/server → persisted SDK observations.
-MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). dbt Cloud builds the same dbt project as dbt on Redshift in owned dbt Cloud jobs and reads the real artifacts back (see [dbt Cloud](#dbt-cloud)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)).
+MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). dbt Cloud builds the same dbt project as dbt on Redshift in owned dbt Cloud jobs and reads the real artifacts back (see [dbt Cloud](#dbt-cloud)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)). Datalake S3 owns one prefix per test in a real S3 bucket (see [Datalake S3](#datalake-s3)).
 
 | Connector | Source ownership | v1 path it replaces |
 |---|---|---|
@@ -20,6 +20,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `dbt_redshift` | fresh Redshift schema per test, dbt artifacts rendered for it, owned users and tag classification | `cli_e2e/test_cli_dbt_redshift.py` |
 | `dbt_cloud` | owned dbt Cloud project per session, owned jobs per test building into a fresh Redshift schema | none (new coverage) |
 | `hive` | disposable HiveServer2 container (no authorization layer), fresh Hive database per test | `cli_e2e/test_cli_hive.py` |
+| `datalake_s3` | one configured S3 bucket, fresh `cli-e2e-v2/<uuid>/` prefix of uploaded files per test | `cli_e2e/test_cli_datalake_s3.py` (always skipped) |
 
 ## Run
 
@@ -89,6 +90,7 @@ cli_e2e_v2/
   dbt_redshift/        owned Redshift schema plus a committed dbt project and its artifact templates
   dbt_cloud/           owned dbt Cloud project and jobs building dbt_redshift's project into an owned schema
   hive/                owned HiveServer2 container and one Hive database per test, same layout as exasol/
+  datalake_s3/         one owned prefix of uploaded files per test in the configured S3 bucket
   meta/                offline runtime and framework behavior tests
   server.py            explicit OM configuration and authentication
   conftest.py          shared fixtures and thin pytest hooks
@@ -1044,3 +1046,42 @@ connector reads, so `fk.relationships`, `procedure.code` and `usage.queries` do 
 `Run CLI E2E v2 tests` step. v1's Hive test is not in `py-cli-e2e-tests-v1.yml`'s default connectors,
 so there is no v1 entry to remove; remove the v1 test after this suite has passed for the agreed
 stability window.
+
+## Datalake S3
+
+`datalake_s3/` runs against a real S3 bucket. Each test uploads small files under a fresh
+`cli-e2e-v2/<uuid>/` prefix, one dataset per format the reader infers columns from (CSV, TSV,
+JSON, JSON Lines, Parquet) plus a `.txt` that must not become a table, and deletes exactly the
+objects under that prefix afterwards. The workflow sets the connection's `bucketName` and
+`prefix`, so it never lists another bucket or another test's files
+(ADR:2026-12-09-datalake-s3-e2e-owns-a-prefix-in-one-configured-bucket). OpenMetadata names each
+table by its whole object key, prefix included.
+
+```bash
+export E2E_DATALAKE_S3_BUCKET=<bucket> E2E_DATALAKE_S3_REGION=<region>
+python -m pytest ingestion/tests/cli_e2e_v2/datalake_s3 --e2e-contract-check -n 4 -v
+```
+
+AWS credentials come from the default chain, as the CLI's `securityConfig` resolves them. With an
+MFA-protected profile, export the session first
+(`eval "$(aws configure export-credentials --profile <profile> --format env)"`): the CLI runs as a
+subprocess and cannot answer an MFA prompt. The identity needs Get, Put, List and Delete under
+`cli-e2e-v2/` in the bucket.
+
+v1 → v2 mapping (v1 was always skipped for lack of AWS credentials, so none of this ran before):
+
+| v1 behaviour | v2 contract |
+|---|---|
+| vanilla ingestion, 7 tables in a fixed bucket | `catalog.metadata` (every owned table, its file format and inferred column types; the `.txt` is not a table) |
+| create table + profiler, 5 profiled tables | `profile.metrics` (row count, min/max, distinct and null counts of one file) |
+| 50 sample rows | `sample.values.original`, `sample.values.replacement`, `sample.limit` |
+| schema include / exclude filters | `filter.schema.include-one` declared unsupported: one bucket is one schema |
+| table include / exclude / mix filters (filtered counts) | `filter.table.include-one`, `filter.table.exclude-one`, `filter.table.mix`, `filter.table.exclude-wins` |
+
+Added beyond v1: `deletion.tables` (a removed object marks only its table deleted) and
+`ingest.repeat` (a re-ingest keeps table ids and picks up a column added to the file).
+
+**Wired into CI.** `datalake_s3` is in `ci-nightly.yml`'s default connector list and runs in the
+`Run Datalake S3 CLI E2E v2 tests` step, with credentials from the role the workflow's
+`configure aws credentials` step assumes (`E2E_AWS_IAM_ROLE_ARN`). v1's skipped test stays in
+`py-cli-e2e-tests-v1.yml` until this suite has passed for the agreed stability window.
