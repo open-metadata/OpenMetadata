@@ -16,7 +16,7 @@ to an SQLAlchemy ORM class.
 
 import re
 from collections import Counter
-from typing import cast
+from typing import NamedTuple, cast
 
 import sqlalchemy
 from sqlalchemy import MetaData
@@ -26,9 +26,11 @@ from metadata.generated.schema.entity.data.database import Database, databaseSer
 from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.profiler.constants import BINARY_DATA_TYPES, PROFILER_DATA_TYPE_KEY
 from metadata.profiler.orm.converter.converter_registry import converter_registry
 from metadata.utils.entity_reference import require_entity_reference_id
+from metadata.utils.fqn import quote_name, split_raw_name, unquote_name
 from metadata.utils.logger import profiler_logger
 
 logger = profiler_logger()
@@ -106,6 +108,74 @@ def check_if_should_quote_column_name(table_service_type) -> bool | None:
 def build_column_info(data_type: DataType | None) -> dict[str, DataType]:
     """Retain catalog identity for binary types sharing a SQL representation."""
     return {PROFILER_DATA_TYPE_KEY: data_type} if data_type is not None and data_type in BINARY_DATA_TYPES else {}
+
+
+def _find_column(columns: list[Column], name: str) -> Column | None:
+    """Exact-case name match first, then case-insensitive, mirroring the server's resolution."""
+    fallback = None
+    folded_name = name.casefold()
+    for column in columns or []:
+        column_name = column.name.root
+        if column_name == name:
+            return column
+        if fallback is None and column_name.casefold() == folded_name:
+            fallback = column
+    return fallback
+
+
+class ResolvedColumnPath(NamedTuple):
+    column: Column
+    depth: int
+    nested_projection: str | None = None
+
+
+def resolve_om_column(table: Table, column_path: str) -> ResolvedColumnPath | None:
+    """Resolve the catalog column and determine whether its path can be projected."""
+    if not column_path:
+        return None
+    segments = [unquote_name(segment) for segment in split_raw_name(column_path)]
+    columns = table.columns or []
+    walked = _find_column(columns, segments[0])
+    path = []
+    struct_ancestors = True
+    for segment in segments[1:]:
+        if walked is None:
+            break
+        struct_ancestors &= walked.dataType == DataType.STRUCT
+        path.append(model_str(walked.name))
+        walked = _find_column(walked.children or [], segment)
+    if walked is not None:
+        projection = None
+        if path and struct_ancestors and walked.dataType != DataType.STRUCT:
+            projection = ".".join(quote_name(name) for name in [*path, model_str(walked.name)])
+        return ResolvedColumnPath(walked, len(path), projection)
+
+    # Legacy links can carry whole dotted column names without quoting.
+    fallback = _find_column(columns, unquote_name(column_path))
+    return ResolvedColumnPath(fallback, 0) if fallback is not None else None
+
+
+def resolve_column_path(table: Table, column_path: str) -> tuple[Column | None, int]:
+    """Return the catalog column and the number of child hops in its path."""
+    resolved = resolve_om_column(table, column_path)
+    return (resolved.column, resolved.depth) if resolved is not None else (None, 0)
+
+
+def find_om_column(table: Table, dotted_path: str) -> Column | None:
+    """Resolve a leaf without losing literal dots or case-sensitive names."""
+    return resolve_column_path(table, dotted_path)[0]
+
+
+def flatten_om_columns(children: list[Column] | None, parent_path: str) -> list[Column]:
+    """Copy STRUCT leaves with full paths; arrays require row expansion and are not traversed."""
+    result = []
+    for child in children or []:
+        name = f"{parent_path}.{quote_name(model_str(child.name))}"
+        if child.dataType == DataType.STRUCT:
+            result.extend(flatten_om_columns(child.children, name))
+        else:
+            result.append(child.model_copy(update={"name": type(child.name)(root=name)}, deep=True))
+    return result
 
 
 def build_orm_col(

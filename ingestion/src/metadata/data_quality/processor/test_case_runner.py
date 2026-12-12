@@ -29,7 +29,8 @@ from metadata.data_quality.api.models import (
 from metadata.data_quality.runner.base_test_suite_source import BaseTestSuiteRunner
 from metadata.data_quality.runner.core import DataTestsRunner
 from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseRequest
-from metadata.generated.schema.entity.data.table import Column, Table
+from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
 )
@@ -50,49 +51,12 @@ from metadata.ingestion.api.step import Step  # noqa: TC001
 from metadata.ingestion.api.steps import Processor
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
+from metadata.profiler.orm.converter.base import resolve_om_column
 from metadata.utils import entity_link
 from metadata.utils.entity_reference import require_entity_reference_id
-from metadata.utils.fqn import split_raw_name, unquote_name
 from metadata.utils.logger import test_suite_logger
 
 logger = test_suite_logger()
-
-
-def _find_column(columns: list[Column], name: str) -> Column | None:
-    """Exact-case name match first, then case-insensitive, mirroring the server's resolution."""
-    fallback = None
-    folded_name = name.casefold()
-    for column in columns or []:
-        column_name = column.name.root
-        if column_name == name:
-            return column
-        if fallback is None and column_name.casefold() == folded_name:
-            fallback = column
-    return fallback
-
-
-def resolve_column_path(table: Table, column_path: str) -> tuple[Column | None, int]:
-    """Resolve the column path of a test case entityLink against the table's columns.
-
-    Returns the column and how many child hops the resolution used (0 for a top-level column).
-    Mirrors the server's ColumnUtil.resolveColumnByPath: a quoted-aware segment walk over the
-    nested children, exact-case matches winning, with a whole-name fallback for legacy links
-    that carry a dotted column name unquoted.
-    """
-    if not column_path:
-        return None, 0
-    segments = [unquote_name(segment) for segment in split_raw_name(column_path)]
-    columns = table.columns or []
-    walked = _find_column(columns, segments[0])
-    for segment in segments[1:]:
-        next_column = _find_column(walked.children or [], segment) if walked else None
-        if next_column is None:
-            walked = None
-            break
-        walked = next_column
-    if walked is not None:
-        return walked, len(segments) - 1
-    return _find_column(columns, unquote_name(column_path)), 0
 
 
 class TestCaseRunner(Processor):
@@ -390,9 +354,9 @@ class TestCaseRunner(Processor):
                 result.append(tc)
                 continue
             column_path = entity_link.get_decoded_column(tc.entityLink.root)
-            column, nested_depth = resolve_column_path(table, column_path)
+            resolved = resolve_om_column(table, column_path)
 
-            if column is None:
+            if resolved is None:
                 table_fqn = model_str(table.fullyQualifiedName) if table.fullyQualifiedName else "unknown"
                 self.status.failed(
                     StackTraceError(
@@ -404,20 +368,24 @@ class TestCaseRunner(Processor):
                 )
                 continue
 
-            if nested_depth > 0:
-                # A nested path cannot be executed here: no validator resolves its column beyond
-                # the top-level SQLAlchemy ones. Fail it cleanly instead of crashing the filter.
+            nested_supported = table.serviceType in {
+                DatabaseServiceType.BigQuery,
+                DatabaseServiceType.Databricks,
+                DatabaseServiceType.UnityCatalog,
+                DatabaseServiceType.Athena,
+            }
+            if resolved.depth and (not nested_supported or resolved.nested_projection is None):
                 self.status.failed(
                     StackTraceError(
                         name="Incompatible Column for Test Case",
                         error=f"Test case {tc.name.root} of type {test_definition.name.root}"
-                        f" targets nested column {column_path}; running tests on nested"
-                        f" columns is not supported yet",
+                        f" targets nested column {column_path}; this nested path is not supported for {table.serviceType}",
                     )
                 )
                 continue
 
             # An empty supportedDataTypes declares no restriction: every column type is compatible.
+            column = resolved.column
             supported_data_types = test_definition.supportedDataTypes
             is_compatible = not supported_data_types or column.dataType in supported_data_types
 

@@ -1,0 +1,371 @@
+#  Copyright 2025 Collate
+#  Licensed under the Collate Community License, Version 1.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  ***/***/OpenMetadata/blob/main/ingestion/LICENSE
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+"""Nested DQ paths retain types and compile against physical and sampled datasets."""
+
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pandas as pd
+import pytest
+from databricks.sqlalchemy.base import DatabricksDialect
+from pyathena.sqlalchemy.base import AthenaDialect
+from sqlalchemy import Column as SAColumn
+from sqlalchemy import Integer, MetaData, String, create_engine, select
+from sqlalchemy import Table as SATable
+from sqlalchemy.orm import Session
+from sqlalchemy_bigquery import BigQueryDialect
+
+from metadata.data_quality.builders.validator_builder import SourceType, ValidatorBuilder
+from metadata.data_quality.interface.sqlalchemy.athena.test_suite_interface import AthenaTestSuiteInterface
+from metadata.data_quality.interface.sqlalchemy.bigquery.test_suite_interface import BigQueryTestSuiteInterface
+from metadata.data_quality.interface.sqlalchemy.databricks.test_suite_interface import DatabricksTestSuiteInterface
+from metadata.data_quality.interface.sqlalchemy.unity_catalog.test_suite_interface import UnityCatalogTestSuiteInterface
+from metadata.data_quality.processor.test_case_runner import TestCaseRunner
+from metadata.data_quality.runner.core import DataTestsRunner
+from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import SQARowSamplerMixin
+from metadata.data_quality.validations.mixins.pandas_validator_mixin import PandasValidatorMixin
+from metadata.data_quality.validations.mixins.sqa_validator_mixin import SQAValidatorMixin
+from metadata.generated.schema.entity.data.table import Column, DataType, Table
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
+from metadata.generated.schema.tests.basic import TestCaseStatus
+from metadata.generated.schema.tests.testCase import TestCase, TestCaseParameterValue
+from metadata.generated.schema.tests.testDefinition import EntityType, TestDefinition, TestPlatform
+from metadata.generated.schema.type.basic import FullyQualifiedEntityName
+from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.profiler.metrics.registry import Metrics
+from metadata.profiler.orm.converter.base import find_om_column, flatten_om_columns
+from metadata.profiler.processor.runner import PandasRunner
+
+
+@pytest.fixture
+def catalog():
+    return Table(
+        id=uuid.uuid4(),
+        name="users",
+        columns=[
+            Column(
+                name="address",
+                dataType=DataType.STRUCT,
+                children=[
+                    Column(
+                        name="details",
+                        dataType=DataType.STRUCT,
+                        children=[Column(name="select", dataType=DataType.STRING)],
+                    )
+                ],
+            )
+        ],
+    )
+
+
+def test_helpers_do_not_mutate_catalog(catalog):
+    before = catalog.model_dump()
+    leaves = flatten_om_columns(catalog.columns[0].children, "address")
+    assert leaves[0].name.root == "address.details.select"
+    assert find_om_column(catalog, '"address"."details"."select"').dataType == DataType.STRING
+    assert find_om_column(catalog, "address.missing") is None
+    assert catalog.model_dump() == before
+
+
+@pytest.mark.parametrize(
+    "interface,dialect,reference",
+    [
+        (BigQueryTestSuiteInterface, BigQueryDialect, "`address`.`details`.`select`"),
+        (DatabricksTestSuiteInterface, DatabricksDialect, "`address`.`details`.`select`"),
+        (UnityCatalogTestSuiteInterface, DatabricksDialect, "`address`.`details`.`select`"),
+        (AthenaTestSuiteInterface, AthenaDialect, '"address"."details"."select"'),
+    ],
+)
+@pytest.mark.parametrize("sampled", [False, True])
+def test_nested_statement_compilation(catalog, interface, dialect, reference, sampled):
+    physical = SATable("users", MetaData(), SAColumn("address", String))
+    source = select(physical).limit(10).cte("sample") if sampled else physical
+    instance = interface.__new__(interface)
+    instance.table_entity = catalog
+    leaf_definition = flatten_om_columns(catalog.columns[0].children, "address")[0]
+    dataset, _ = instance._with_nested_column(source, leaf_definition)
+    leaf = SQAValidatorMixin.get_column_from_list("address.details.select", dataset.c)
+    sql = str(select(leaf).compile(dialect=dialect()))
+    assert reference in sql
+    assert "_om_nested_0" in sql
+    assert ("sample." in sql or "`sample`." in sql) if sampled else "users" in sql
+    assert catalog.columns[0].children[0].children[0].name.root == "select"
+
+
+def test_pandas_rejects_nested():
+    runner = PandasRunner.from_dataframe(pd.DataFrame({"address": [{"city": "Paris"}]}))
+    with pytest.raises(ValueError, match="Nested column tests not supported for pandas"):
+        PandasValidatorMixin.get_column_from_list("address.city", runner)
+
+
+@pytest.mark.parametrize("column_path", ["address.city", '"address.city"'])
+def test_pandas_resolves_flat_column_with_literal_dot(column_path):
+    runner = PandasRunner.from_dataframe(pd.DataFrame({"address.city": [42]}))
+    column = PandasValidatorMixin.get_column_from_list(
+        f"<#E::table::service.db.schema.users::columns::{column_path}>", runner
+    )
+    assert column.name == "address.city"
+    assert column.type == DataType.INT
+
+
+def test_pandas_uses_catalog_boundaries_when_flat_label_collides(catalog):
+    catalog.columns.append(Column(name="address.details.select", dataType=DataType.INT))
+    runner = PandasRunner.from_dataframe(
+        pd.DataFrame({"address": [{"details": {"select": "nested"}}], "address.details.select": [42]})
+    )
+    runner.table_entity = catalog
+    link = "<#E::table::svc.db.schema.users::columns::{}>"
+    with pytest.raises(ValueError, match="Nested column tests not supported for pandas"):
+        PandasValidatorMixin.get_column_from_list(link.format("address.details.select"), runner)
+
+    column = PandasValidatorMixin.get_column_from_list(link.format('"address.details.select"'), runner)
+    assert column.name == "address.details.select"
+    assert column.type == DataType.INT
+
+
+@pytest.mark.parametrize(
+    "path,flat_name,reference",
+    [
+        ("address.details.select", "address.details.select", "`address.details.select`"),
+        ("address.details.select", None, "`address`.`details`.`select`"),
+        ("customerid", "CustomerId", "`CustomerId`"),
+    ],
+)
+def test_rule_library_builder_renders_resolved_physical_column(catalog, path, flat_name, reference):
+    if flat_name is not None:
+        catalog.columns = [Column(name=flat_name, dataType=DataType.INT)]
+    physical = SATable("users", MetaData(), SAColumn(flat_name or "address", String))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="customRule",
+        fullyQualifiedName="customRule",
+        validatorClass="ColumnRuleLibrarySqlExpressionValidator",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+        sqlExpression="SELECT {{ column_name }} FROM {{ table_name }}",
+    )
+    test_case = TestCase(
+        name="customRule",
+        fullyQualifiedName="svc.db.schema.users.customRule",
+        entityLink=f"<#E::table::svc.db.schema.users::columns::{path}>",
+        testDefinition=EntityReference(id=definition.id.root, type="testDefinition", fullyQualifiedName="customRule"),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+    )
+    metadata = MagicMock()
+    metadata.get_by_name.return_value = definition
+    session = MagicMock()
+    session.connection.return_value.dialect = DatabricksDialect()
+    session.connection.return_value.get_execution_options.return_value = {}
+    validator = _interface(catalog, physical, metadata, session)._get_validator_builder(test_case, "COLUMN").validator
+    validator.runtime_params = SimpleNamespace(test_definition=definition)
+
+    sql, _ = validator.compile_sql_expression(validator.get_column_name(), validator.get_table_name())
+
+    assert sql == f"SELECT {reference} FROM users"
+
+
+def test_quoted_path_resolves_projected_leaf(catalog):
+    instance = DatabricksTestSuiteInterface.__new__(DatabricksTestSuiteInterface)
+    instance.table_entity = catalog
+    physical = SATable("users", MetaData(), SAColumn("address", String))
+    leaf_definition = flatten_om_columns(catalog.columns[0].children, "address")[0]
+    dataset, _ = instance._with_nested_column(physical, leaf_definition)
+    leaf = SQAValidatorMixin.get_column_from_list('"address"."details"."select"', dataset.c)
+    assert leaf.info["om_nested_path"] == "address.details.select"
+
+
+def test_flatten_skips_array_children():
+    array = Column(name="items", dataType=DataType.ARRAY, children=[Column(name="price", dataType=DataType.INT)])
+    leaves = flatten_om_columns([array], "order")
+    assert [leaf.name.root for leaf in leaves] == ["order.items"]
+
+
+def test_failed_row_sample_excludes_projected_leaf(catalog):
+    instance = BigQueryTestSuiteInterface.__new__(BigQueryTestSuiteInterface)
+    instance.table_entity = catalog
+    physical = SATable("users", MetaData(), SAColumn("address", String), SAColumn("id", String))
+    leaf_definition = flatten_om_columns(catalog.columns[0].children, "address")[0]
+    dataset, _ = instance._with_nested_column(physical, leaf_definition)
+    runner = MagicMock()
+    runner.dataset = dataset
+    query = runner._select_from_sample.return_value
+    query.limit.return_value.all.return_value = [("value", "1")]
+
+    class Validator(SQARowSamplerMixin):
+        def filter(self):
+            return {"filters": [], "or_filter": False}
+
+    validator = Validator()
+    validator.runner = runner
+    columns, rows = validator._get_failed_rows_sample()
+    assert columns == ["address", "id"]
+    assert rows == [["value", "1"]]
+    assert [col.name for col in runner._select_from_sample.call_args.args] == columns
+
+
+@pytest.mark.parametrize(
+    "path,expected,expected_type",
+    [
+        ("address.city", "city", DataType.STRING),
+        ("ADDRESS.city", "city", DataType.STRING),
+        ("address.City", "City", DataType.INT),
+        ('"address.city"', None, DataType.INT),
+    ],
+)
+def test_compatible_column_is_the_one_used_by_sql_validator(path, expected, expected_type):
+    catalog = Table(
+        id=uuid.uuid4(),
+        name="users",
+        serviceType=DatabaseServiceType.Databricks,
+        columns=[
+            Column(name="address.city", dataType=DataType.INT),
+            Column(
+                name="address",
+                dataType=DataType.STRUCT,
+                children=[
+                    Column(name="stale", dataType=DataType.INT),
+                    Column(name="City", dataType=DataType.INT),
+                    Column(name="city", dataType=DataType.STRING),
+                ],
+            ),
+        ],
+    )
+    physical = SATable("users", MetaData(), SAColumn("address", String), SAColumn("address.city", Integer))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="columnValuesToBeNotNull",
+        fullyQualifiedName="columnValuesToBeNotNull",
+        validatorClass="ColumnValuesToBeNotNullValidator",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+        supportedDataTypes=[expected_type],
+    )
+    metadata = MagicMock()
+    metadata.get_by_id.return_value = metadata.get_by_name.return_value = definition
+    test_case = MagicMock()
+    test_case.entityLink.root = f"<#E::table::svc.db.schema.users::columns::{path}>"
+    test_case.testDefinition = EntityReference(
+        id=definition.id.root, type="testDefinition", fullyQualifiedName=definition.fullyQualifiedName.root
+    )
+    processor = TestCaseRunner.__new__(TestCaseRunner)
+    processor.metadata = metadata
+    processor.status = MagicMock()
+    assert processor.filter_incompatible_test_cases(catalog, [test_case]) == [test_case]
+
+    interface = _interface(catalog, physical, metadata, MagicMock())
+    validator = interface._get_validator_builder(test_case, "COLUMN").validator
+    column = validator.get_column()
+    sql = str(select(column).compile(dialect=DatabricksDialect()))
+    assert "stale" not in sql
+    if expected is None:
+        assert column is physical.c["address.city"]
+        assert validator.runner.dataset is physical
+    else:
+        assert column.info["om_nested_path"] == f"address.{expected}"
+        assert f"`address`.`{expected}`" in sql
+    assert interface.runner.dataset is physical
+
+
+def _interface(catalog, physical, metadata, session):
+    interface = DatabricksTestSuiteInterface.__new__(DatabricksTestSuiteInterface)
+    interface.ometa_client = metadata
+    interface.table_entity = catalog
+    interface.source_type = SourceType.SQL
+    interface.validator_builder_class = ValidatorBuilder
+    interface.sampler = MagicMock(
+        execution_source=None,
+        _resolve_sample_config=None,
+        partition_details=None,
+        sample_query=None,
+        applies_sampling=False,
+    )
+    interface.sampler.get_dataset.return_value = interface.sampler.raw_dataset = physical
+    interface.session = session
+    interface.table_partition_config = interface.table_sample_query = None
+    interface._runner = interface._create_runner()
+    return interface
+
+
+def test_table_test_runs_with_a_stale_nested_leaf(catalog):
+    catalog = catalog.model_copy(update={"fullyQualifiedName": FullyQualifiedEntityName("svc.db.schema.users")})
+    catalog.serviceType = DatabaseServiceType.Databricks
+    physical = SATable("users", MetaData(), SAColumn("address", String))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="tableRowCountToEqual",
+        fullyQualifiedName="tableRowCountToEqual",
+        validatorClass="TableRowCountToEqualValidator",
+        entityType=EntityType.TABLE,
+        testPlatforms=[TestPlatform.OpenMetadata],
+    )
+    test_case = TestCase(
+        name="rowCount",
+        fullyQualifiedName="svc.db.schema.users.rowCount",
+        entityLink="<#E::table::svc.db.schema.users>",
+        testDefinition=EntityReference(
+            id=definition.id.root, type="testDefinition", fullyQualifiedName=definition.fullyQualifiedName.root
+        ),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+        parameterValues=[TestCaseParameterValue(name="value", value="1")],
+    )
+    metadata = MagicMock()
+    metadata.get_by_id.return_value = metadata.get_by_name.return_value = definition
+    processor = TestCaseRunner.__new__(TestCaseRunner)
+    processor.metadata = metadata
+    processor.status = MagicMock()
+    assert processor.filter_incompatible_test_cases(catalog, [test_case]) == [test_case]
+
+    engine = create_engine("sqlite://")
+    physical.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.execute(physical.insert().values(address="no structured fields in this source"))
+        interface = _interface(catalog, physical, metadata, session)
+        interface.service_connection_config = None
+        interface.sample_data_config = None
+        result = processor._run_test_case(test_case, DataTestsRunner(interface))
+
+    assert result.testCaseResult.testCaseStatus == TestCaseStatus.Success
+
+
+def test_nested_metric_counts_each_sampled_row_once(catalog, monkeypatch):
+    leaf_name = "address.details.select"
+    physical = SATable("users", MetaData(), SAColumn(leaf_name, String))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="columnValuesToBeNotNull",
+        fullyQualifiedName="columnValuesToBeNotNull",
+        validatorClass="ColumnValuesToBeNotNullValidator",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+    )
+    test_case = TestCase(
+        name="notNull",
+        fullyQualifiedName="svc.db.schema.users.notNull",
+        entityLink=f"<#E::table::svc.db.schema.users::columns::{leaf_name}>",
+        testDefinition=EntityReference(
+            id=definition.id.root, type="testDefinition", fullyQualifiedName=definition.name.root
+        ),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+    )
+    metadata = MagicMock()
+    metadata.get_by_name.return_value = definition
+    engine = create_engine("sqlite://")
+    physical.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.execute(physical.insert(), [{leaf_name: None}, {leaf_name: "value"}])
+        sample = select(physical).cte("sample")
+        interface = _interface(catalog, sample, metadata, session)
+        # SQLite has no STRUCT syntax. Read the stored leaf through a quoted identifier.
+        monkeypatch.setattr(interface, "_nested_column", lambda leaf: SAColumn(leaf.name.root, String, quote=True))
+        validator = interface._get_validator_builder(test_case, "COLUMN").validator
+
+        assert validator._run_results(Metrics.nullCount, validator.get_column()) == 1

@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Table, inspect, text
 from sqlalchemy.orm import Query, Session
-from sqlalchemy.orm.util import AliasedClass
 from sqlalchemy.sql.elements import ColumnClause
 from sqlalchemy.sql.visitors import replacement_traverse
 
@@ -34,6 +33,10 @@ from metadata.utils.sqa_utils import (
 
 if TYPE_CHECKING:
     from pandas import DataFrame
+    from sqlalchemy.orm.util import AliasedClass
+    from sqlalchemy.sql.selectable import FromClause
+
+    from metadata.generated.schema.entity.data.table import Table as CatalogTable
 
 logger = query_runner_logger()
 
@@ -58,6 +61,7 @@ class PandasRunner:
         self,
         dataset: Callable[[], Iterator["DataFrame"]],
         raw_dataset: Callable[[], Iterator["DataFrame"]],
+        table_entity: "CatalogTable | None" = None,
     ):
         """Initialize the PandasRunner.
 
@@ -65,6 +69,7 @@ class PandasRunner:
             dataset: The processed dataset (may be partitioned/sampled)
             raw_dataset: The raw dataset (unpartitioned, unsampled)
         """
+        self.table_entity = table_entity
         self._dataset = dataset
         self._raw_dataset = raw_dataset
 
@@ -118,13 +123,15 @@ class QueryRunner:
     def __init__(
         self,
         session: Session,
-        dataset: type | AliasedClass,
+        dataset: "type | AliasedClass | FromClause",
         raw_dataset: Table,
         partition_details: dict | None = None,
         profile_sample_query: str | None = None,
     ):
         self._session = session
         self._dataset = dataset
+        self.test_column_name: str | None = None
+        self.test_column_path: tuple[str, ...] | None = None
         self.partition_details = partition_details
         self.profile_sample_query = profile_sample_query
         self.raw_dataset = raw_dataset
