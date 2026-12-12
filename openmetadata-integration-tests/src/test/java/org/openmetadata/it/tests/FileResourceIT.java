@@ -30,6 +30,7 @@ import org.openmetadata.sdk.fluent.Files;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.services.drives.FileService;
+import org.openmetadata.service.resources.drives.FileResource;
 
 /**
  * Integration tests for File entity operations.
@@ -42,6 +43,7 @@ public class FileResourceIT extends BaseEntityIT<File, CreateFile> {
 
   {
     supportsLineage = true;
+    supportsAsyncDelete = true;
     supportsFollowers = false;
     supportsDomains = false;
     supportsDataProducts = false;
@@ -73,6 +75,11 @@ public class FileResourceIT extends BaseEntityIT<File, CreateFile> {
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
+
+  @Override
+  protected String getResourcePath() {
+    return FileResource.COLLECTION_PATH;
+  }
 
   @Override
   protected CreateFile createMinimalRequest(TestNamespace ns) {
