@@ -746,8 +746,8 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   const cardHeader = useMemo(() => {
     return (
       <CustomControlsComponent
-        columnFilterValue={columnFilterValue}
         columnDepth={nodeDepth}
+        columnFilterValue={columnFilterValue}
         impactLevel={impactLevel}
         impactQueryFilter={queryFilter}
         nodeDepthOptions={nodeDepthOptions}
