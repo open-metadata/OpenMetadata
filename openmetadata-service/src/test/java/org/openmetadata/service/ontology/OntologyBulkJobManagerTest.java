@@ -16,17 +16,22 @@ package org.openmetadata.service.ontology;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.mockito.ArgumentMatchers.anyInt;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.WebApplicationException;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.openmetadata.schema.api.data.OntologyBulkJob;
 import org.openmetadata.schema.api.data.OntologyBulkJobArguments;
@@ -47,16 +52,7 @@ class OntologyBulkJobManagerTest {
     final OntologyBulkRequest request =
         OntologyBulkTestFixtures.csvRequest(OntologyBulkTestFixtures.header() + '\n', true);
     final BackgroundJob backgroundJob = backgroundJob(request, BackgroundJob.Status.PENDING, null);
-    when(jobDao.insertTrackedJobInternal(
-            anyString(),
-            anyString(),
-            anyString(),
-            anyString(),
-            isNull(),
-            anyInt(),
-            anyInt(),
-            anyString()))
-        .thenReturn(JOB_ID);
+    when(jobDao.enqueueCsvJob(any(), any())).thenReturn(new JobDAO.CsvJobEnqueue(JOB_ID, null));
     when(jobDao.findOntologyBulkJobById(JOB_ID)).thenReturn(backgroundJob);
     final OntologyBulkJobManager manager = manager(jobDao);
 
@@ -68,20 +64,43 @@ class OntologyBulkJobManagerTest {
     assertEquals(OntologyBulkJobStatus.QUEUED, job.getStatus());
     assertEquals(620, job.getTotal());
     assertFalse(job.getCancelRequested());
-    final ArgumentCaptor<String> arguments = ArgumentCaptor.forClass(String.class);
-    verify(jobDao)
-        .insertTrackedJobInternal(
-            eq(BackgroundJob.JobType.ONTOLOGY_BULK.name()),
-            eq(OntologyBulkJobManager.HANDLER_NAME),
-            arguments.capture(),
-            eq(OntologyBulkTestFixtures.USER),
-            isNull(),
-            eq(0),
-            eq(620),
-            anyString());
+    final ArgumentCaptor<JobDAO.CsvJobInsert> insert =
+        ArgumentCaptor.forClass(JobDAO.CsvJobInsert.class);
+    final ArgumentCaptor<JobDAO.CsvJobLimits> limits =
+        ArgumentCaptor.forClass(JobDAO.CsvJobLimits.class);
+    verify(jobDao).enqueueCsvJob(insert.capture(), limits.capture());
+    assertEquals(BackgroundJob.JobType.ONTOLOGY_BULK.name(), insert.getValue().jobType());
+    assertEquals(OntologyBulkJobManager.HANDLER_NAME, insert.getValue().methodName());
+    assertEquals(OntologyBulkTestFixtures.USER, insert.getValue().createdBy());
+    assertEquals(620, insert.getValue().total());
+    assertEquals(List.of(BackgroundJob.JobType.ONTOLOGY_BULK.name()), limits.getValue().jobTypes());
     final OntologyBulkJobArguments persisted =
-        JsonUtils.readValue(arguments.getValue(), OntologyBulkJobArguments.class);
+        JsonUtils.readValue(insert.getValue().jobArgs(), OntologyBulkJobArguments.class);
     assertEquals(request.getGlossaryId(), persisted.getRequest().getGlossaryId());
+  }
+
+  @ParameterizedTest
+  @EnumSource(JobDAO.CsvJobRefusal.class)
+  void refusesSchedulingPastTheJobLimits(final JobDAO.CsvJobRefusal refusal) {
+    final JobDAO jobDao = mock(JobDAO.class);
+    when(jobDao.enqueueCsvJob(any(), any())).thenReturn(new JobDAO.CsvJobEnqueue(0, refusal));
+    final OntologyBulkJobManager manager = manager(jobDao);
+    final OntologyBulkRequest request =
+        OntologyBulkTestFixtures.csvRequest(OntologyBulkTestFixtures.header() + '\n', true);
+
+    final WebApplicationException error =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                manager.schedule(
+                    OntologyBulkTestFixtures.glossary(),
+                    request,
+                    620,
+                    OntologyBulkTestFixtures.USER));
+
+    assertEquals(429, error.getResponse().getStatus());
+    assertEquals(OntologyBulkJobManager.refusalMessage(refusal), error.getMessage());
+    verify(jobDao, never()).findOntologyBulkJobById(anyLong());
   }
 
   @Test
