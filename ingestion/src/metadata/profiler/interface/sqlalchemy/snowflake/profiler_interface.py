@@ -14,9 +14,11 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
-from typing import cast
+from typing import Any, cast
 
-from metadata.generated.schema.entity.data.table import SystemProfile
+from metadata.generated.schema.entity.data.table import SystemProfile, TableType
+from metadata.ingestion.ometa.utils import model_str
+from metadata.profiler.constants import COLUMN_COUNT, ROW_COUNT
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     OVERFLOW_ERROR_CODES,
     SQAProfilerInterface,
@@ -39,6 +41,31 @@ class SnowflakeProfilerInterface(SQAProfilerInterface):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+
+    def _compute_table_metrics(
+        self,
+        metrics: list[Any],
+        runner: QueryRunner,
+        session,
+        *args,
+        **kwargs,
+    ) -> dict[str, Any] | None:
+        """Use ingested semantic columns without assuming a semantic row grain."""
+        if self.table_entity.tableType != TableType.SemanticView:
+            return super()._compute_table_metrics(metrics, runner, session, *args, **kwargs)
+
+        requested = {metric.name() for metric in metrics}
+        if ROW_COUNT in requested:
+            logger.info(
+                "Built-in rowCount is unavailable for semantic view %s: "
+                "a semantic query must define the row population and grain.",
+                model_str(self.table_entity.fullyQualifiedName),
+            )
+
+        results = {}
+        if COLUMN_COUNT in requested and self.table_entity.columns:
+            results[COLUMN_COUNT] = len(self.table_entity.columns)
+        return results
 
     def _compute_system_metrics(
         self,
