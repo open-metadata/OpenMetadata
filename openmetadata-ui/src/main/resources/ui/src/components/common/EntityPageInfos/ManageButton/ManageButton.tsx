@@ -63,6 +63,7 @@ const ManageButton: FC<ManageButtonProps> = ({
   extraDropdownContent,
   onAnnouncementClick,
   onRestoreEntity,
+  isRestoring = false,
   deleted,
   editDisplayNamePermission,
   onEditDisplayName,
@@ -191,10 +192,11 @@ const ManageButton: FC<ManageButtonProps> = ({
                 </Tooltip>
               ),
               onClick: () => {
-                if (canRestore) {
+                if (canRestore && !isRestoring) {
                   setShowReactiveModal(true);
                 }
               },
+              disabled: isRestoring,
               key: 'restore-button',
             },
           ]
@@ -290,6 +292,7 @@ const ManageButton: FC<ManageButtonProps> = ({
     [
       deleted,
       canRestore,
+      isRestoring,
       t,
       entityType,
       showAnnouncementOption,

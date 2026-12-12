@@ -166,6 +166,7 @@ export const DataAssetsHeader = ({
   softDeleteMessagePostFix,
   hardDeleteMessagePostFix,
   onRestoreDataAsset,
+  isRestoring = false,
   onDisplayNameUpdate,
   afterEntityUpdateAction,
   onProfilerSettingUpdate,
@@ -876,6 +877,7 @@ export const DataAssetsHeader = ({
       extraDropdownContent={extraDropdownContent}
       hardDeleteMessagePostFix={hardDeleteMessagePostFix}
       isRecursiveDelete={isRecursiveDelete}
+      isRestoring={isRestoring}
       softDeleteMessagePostFix={softDeleteMessagePostFix}
       onAnnouncementClick={
         flags.canEditAll ? handleOpenAnnouncementDrawer : undefined
@@ -1151,6 +1153,7 @@ export const DataAssetsHeader = ({
             displayName={dataAsset.displayName}
             icon={renderServiceLogo()}
             name={dataAsset.name}
+            restoring={isRestoring}
           />
 
           <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">

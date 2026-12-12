@@ -211,6 +211,15 @@ describe('Test manage button component', () => {
     expect(mockOnRestoreEntity).toHaveBeenCalled();
   });
 
+  it('does not open a second restore while one is running', async () => {
+    render(<ManageButton {...mockProps} canRestore deleted isRestoring />);
+
+    fireEvent.click(await screen.findByTestId('manage-button'));
+    fireEvent.click(await screen.findByTestId('restore-button'));
+
+    expect(screen.queryByTestId('restore-modal-body')).not.toBeInTheDocument();
+  });
+
   it('should title the restore modal with the readable entity type', async () => {
     const translation = (useTranslation as jest.Mock)();
     (useTranslation as jest.Mock).mockReturnValue({

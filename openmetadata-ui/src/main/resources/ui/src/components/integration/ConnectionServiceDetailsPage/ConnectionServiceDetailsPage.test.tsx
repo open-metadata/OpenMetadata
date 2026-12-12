@@ -21,10 +21,11 @@ import {
 } from '@testing-library/react';
 import React from 'react';
 import { getDatabases } from '../../../rest/databaseAPI';
-import { getServiceByFQN } from '../../../rest/serviceAPI';
+import { getServiceByFQN, restoreService } from '../../../rest/serviceAPI';
 import { getTopics } from '../../../rest/topicsAPI';
 import { EXTENSION_POINTS } from '../../../utils/ExtensionPointTypes';
 import serviceUtilClassBase from '../../../utils/ServiceUtilClassBase';
+import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import ConnectionServiceDetailsPage from './ConnectionServiceDetailsPage';
 import { DATA_ASSETS_TAB_KEY } from './useServiceAssetCounts';
 
@@ -111,11 +112,8 @@ jest.mock('../../../rest/serviceAPI', () => ({
     connection: { config: {} },
   }),
   restoreService: jest.fn().mockResolvedValue({
-    id: 'svc-1',
-    name: 'test-service',
-    fullyQualifiedName: 'test-service',
-    serviceType: 'Mysql',
-    connection: { config: {} },
+    jobId: 'restore-job-1',
+    message: 'Restore initiated successfully.',
   }),
   exportDatabaseServiceDetailsInCSV: jest.fn(),
 }));
@@ -154,6 +152,7 @@ jest.mock('../../../rest/apiCollectionsAPI', () => ({
 
 jest.mock('../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
+  showInfoToast: jest.fn(),
   showSuccessToast: jest.fn(),
 }));
 
@@ -268,12 +267,21 @@ jest.mock('@openmetadata/ui-core-components', () => {
       Menu: ({ children }: { children: React.ReactNode }) => (
         <div>{children}</div>
       ),
-      Item: ({ label, onAction }: { label: string; onAction?: () => void }) => (
-        <button type="button" onClick={onAction}>
+      Item: ({
+        label,
+        isDisabled,
+        onAction,
+      }: {
+        label: string;
+        isDisabled?: boolean;
+        onAction?: () => void;
+      }) => (
+        <button disabled={isDisabled} type="button" onClick={onAction}>
           {label}
         </button>
       ),
     },
+    Box: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     Typography: ({ children }: { children: React.ReactNode }) => (
       <span>{children}</span>
     ),
@@ -565,6 +573,7 @@ jest.mock('./DataAssetHeaderDetailsRow/DataAssetHeaderDetailsRow', () => ({
 }));
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
+  Loading01: () => null,
   Settings01: () => null,
 }));
 
@@ -1499,6 +1508,51 @@ describe('ConnectionServiceDetailsPage', () => {
       // A soft delete is meant to be reversible; without restore the page is a dead end.
       expect(screen.getByText('label.restore')).toBeInTheDocument();
       expect(screen.getByText('label.delete')).toBeInTheDocument();
+    });
+
+    it('restores in the background, showing progress and blocking a second restore', async () => {
+      await renderDeleted();
+
+      await waitFor(() =>
+        expect(screen.getByTestId('deleted-badge')).toBeInTheDocument()
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('label.restore'));
+      });
+
+      expect(restoreService).toHaveBeenCalledWith('databaseServices', 'svc-1', {
+        async: true,
+      });
+      expect(screen.getByTestId('restoring-badge')).toBeInTheDocument();
+      expect(screen.getByText('label.restore')).toBeDisabled();
+      // Still deleted until the background restore reports its end.
+      expect(screen.getByTestId('deleted-badge')).toBeInTheDocument();
+    });
+
+    it('treats a restore the server rejects as already done as restored', async () => {
+      (restoreService as jest.Mock).mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 400, data: { message: 'not in deleted state' } },
+      });
+      await renderDeleted();
+
+      await waitFor(() =>
+        expect(screen.getByTestId('deleted-badge')).toBeInTheDocument()
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('label.restore'));
+      });
+
+      await waitFor(() =>
+        expect(screen.queryByTestId('deleted-badge')).not.toBeInTheDocument()
+      );
+
+      expect(showSuccessToast).toHaveBeenCalledWith(
+        'message.restore-entities-success'
+      );
+      expect(showErrorToast).not.toHaveBeenCalled();
     });
 
     it('offers only a permanent delete', async () => {

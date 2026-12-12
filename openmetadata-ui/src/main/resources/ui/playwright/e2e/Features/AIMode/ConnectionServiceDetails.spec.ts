@@ -443,14 +443,17 @@ test.describe(
             .getByRole('menuitemradio', { name: 'Restore' });
           await expect(restoreItem).toBeVisible();
 
+          // A service restore runs in the background: 202 now, the page updates when it ends.
           const restore = waitForResponseWithStatus(
             page,
             (response) =>
               response.request().method() === 'PUT' &&
               response
                 .url()
-                .includes('/api/v1/services/databaseServices/restore'),
-            200
+                .includes(
+                  '/api/v1/services/databaseServices/restore?async=true'
+                ),
+            202
           );
           const liveList = waitForServiceChildList(
             page,
@@ -467,6 +470,7 @@ test.describe(
             page.getByTestId('show-deleted').getByRole('switch')
           ).not.toBeChecked();
           await expect(page.getByTestId('deleted-badge')).toBeHidden();
+          await expect(page.getByTestId('restoring-badge')).toBeHidden();
         });
       });
     });

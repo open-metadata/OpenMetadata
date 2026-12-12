@@ -2244,7 +2244,21 @@ export const deletedEntityCommonChecks = async ({
   await clickOutside(page);
 };
 
-export const restoreEntity = async (page: Page) => {
+// Restoring these revives a whole subtree, so the UI restores them in the background
+// (ADR:2026-12-08-a-soft-deleted-hierarchy-is-restored-async-and-the-page-polls-when-its-socket-event-is-lost).
+const isAsyncRestoreEndpoint = (endPoint?: EntityTypeEndpoint) =>
+  endPoint === EntityTypeEndpoint.Database ||
+  endPoint === EntityTypeEndpoint.DatabaseSchema ||
+  Boolean(endPoint?.startsWith('services/'));
+
+// The background job ends on a websocket event, or on the page's poll, which reads every 5 s.
+const ASYNC_RESTORE_TIMEOUT = 60_000;
+
+export const restoreEntity = async (
+  page: Page,
+  endPoint?: EntityTypeEndpoint
+) => {
+  const isAsyncRestore = isAsyncRestoreEndpoint(endPoint);
   await expect(page.locator('[data-testid="deleted-badge"]')).toBeVisible();
 
   // Dismiss any stale toast from previous operations (e.g., delete toast)
@@ -2258,14 +2272,43 @@ export const restoreEntity = async (page: Page) => {
       response.url().includes('/restore') &&
       response.request().method() === 'PUT'
   );
+  // A small restore can end before an assertion polls, so record whether the badge ever showed.
+  await page.evaluate(() => {
+    const flags = window as Window & { sawRestoringBadge?: boolean };
+    flags.sawRestoringBadge = false;
+    new MutationObserver((_, observer) => {
+      if (document.querySelector('[data-testid="restoring-badge"]')) {
+        flags.sawRestoringBadge = true;
+        observer.disconnect();
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
 
   await page.click('button:has-text("Restore")');
 
   const response = await restoreResponse;
 
-  expect(response.status()).toBe(200);
+  if (isAsyncRestore) {
+    expect(response.status()).toBe(202);
+    expect(new URL(response.url()).searchParams.get('async')).toBe('true');
+    await expect(page.getByTestId('restore-asset-modal')).toBeHidden();
+  } else {
+    expect(response.status()).toBe(200);
+  }
 
-  await expect(page.locator('[data-testid="deleted-badge"]')).toBeHidden();
+  // No reload: an async restore must bring the page out of the deleted state on its own.
+  await expect(page.locator('[data-testid="deleted-badge"]')).toBeHidden({
+    timeout: isAsyncRestore ? ASYNC_RESTORE_TIMEOUT : undefined,
+  });
+  await expect(page.getByTestId('restoring-badge')).toBeHidden();
+  if (isAsyncRestore) {
+    const sawRestoringBadge = await page.evaluate(
+      () =>
+        (window as Window & { sawRestoringBadge?: boolean }).sawRestoringBadge
+    );
+
+    expect(sawRestoringBadge).toBe(true);
+  }
 };
 
 export const softDeleteEntity = async (
@@ -2354,7 +2397,7 @@ export const softDeleteEntity = async (
     await page.click(`[data-testid="${entityName}"]`);
   }
 
-  await restoreEntity(page);
+  await restoreEntity(page, endPoint);
   await page.reload();
   await waitForAllLoadersToDisappear(page);
   await deletedEntityCommonChecks({

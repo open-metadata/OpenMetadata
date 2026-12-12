@@ -156,6 +156,8 @@ export type DataAssetsHeaderProps = {
   onVersionClick?: () => void;
   onFollowClick?: () => Promise<void>;
   onRestoreDataAsset: () => Promise<boolean>;
+  /** A background restore is running: shows its progress and blocks a second restore. */
+  isRestoring?: boolean;
   onDisplayNameUpdate: (data: EntityName) => Promise<void>;
   onProfilerSettingUpdate?: () => void;
   onUpdateVote?: (data: QueryVote, id: string) => Promise<void>;
