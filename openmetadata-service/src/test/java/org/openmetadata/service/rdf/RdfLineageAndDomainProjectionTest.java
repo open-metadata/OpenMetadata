@@ -18,22 +18,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.apache.jena.query.QueryExecution;
 import org.apache.jena.rdf.model.Model;
-import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.rdf.model.Property;
 import org.apache.jena.rdf.model.RDFNode;
 import org.apache.jena.rdf.model.Resource;
 import org.apache.jena.shacl.validation.ReportEntry;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
-import org.openmetadata.schema.api.configuration.rdf.InferenceRule;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.Column;
@@ -41,13 +36,11 @@ import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
 import org.openmetadata.service.rdf.translator.JsonLdTranslator;
 
-/** The starter inference rules can only derive facts if the projection writes what they read. */
-class RdfRuleInputProjectionTest {
+class RdfLineageAndDomainProjectionTest {
   private static final String BASE = "https://open-metadata.org/";
   private static final String OM = BASE + "ontology/";
   private static final String SOURCE_TABLE = "service.db.schema.customers";
@@ -96,19 +89,6 @@ class RdfRuleInputProjectionTest {
   }
 
   @Test
-  void piiRulePropagatesAcrossReindexedColumnLineage() {
-    final Model model = lineageModel();
-    final Resource piiTag = model.createResource(BASE + "entity/tag/" + UUID.randomUUID());
-    model.add(column(model, SOURCE_COLUMN), property(model, "hasTag"), piiTag);
-    model.add(piiTag, property(model, "tagFQN"), "PII.Sensitive");
-
-    final Model inferred = construct("pii-propagation-via-lineage", model);
-
-    assertTrue(
-        inferred.contains(column(inferred, TARGET_COLUMN), property(inferred, "hasTag"), piiTag));
-  }
-
-  @Test
   void assetDomainsAreProjectedAsDomainMembership() {
     final UUID domainId = UUID.randomUUID();
     final Model model = tableModel(domainId);
@@ -117,18 +97,6 @@ class RdfRuleInputProjectionTest {
 
     assertTrue(model.contains(table, property(model, "belongsToDomain"), domain));
     assertFalse(model.contains(table, property(model, "domains"), (RDFNode) null));
-  }
-
-  @Test
-  void domainRuleGivesColumnsTheirTablesDomain() {
-    final UUID domainId = UUID.randomUUID();
-    final Model inferred = construct("domain-membership-inheritance", tableModel(domainId));
-
-    assertTrue(
-        inferred.contains(
-            column(inferred, SOURCE_COLUMN),
-            property(inferred, "belongsToDomain"),
-            inferred.createResource(BASE + "entity/domain/" + domainId)));
   }
 
   private Model lineageModel() {
@@ -166,25 +134,10 @@ class RdfRuleInputProjectionTest {
     return new JsonLdTranslator(new ObjectMapper(), BASE).toRdf(table);
   }
 
-  private static Model construct(final String ruleName, final Model input) {
-    try (QueryExecution execution = QueryExecution.create(ruleBody(ruleName), input)) {
-      return execution.execConstruct(ModelFactory.createDefaultModel());
-    }
-  }
-
   private static List<ReportEntry> columnLineageViolations(final Model catalog) {
     return RdfShaclValidator.validate(catalog).getEntries().stream()
         .filter(entry -> COLUMN_LINEAGE_PATHS.contains(String.valueOf(entry.resultPath())))
         .toList();
-  }
-
-  private static String ruleBody(final String ruleName) {
-    final String resource = "/rdf/inference-rules/" + ruleName + ".json";
-    try (InputStream input = RdfRuleInputProjectionTest.class.getResourceAsStream(resource)) {
-      return JsonUtils.getObjectMapper().readValue(input, InferenceRule.class).getRuleBody();
-    } catch (IOException exception) {
-      throw new IllegalStateException("Unable to read starter rule " + resource, exception);
-    }
   }
 
   private static Resource onlyColumnLineage(final Model model) {

@@ -266,11 +266,7 @@ class RdfResourcePolicyPushdownTest {
         RdfRepository repository = repositoryBackedBy(config, storage);
         RdfResource resource =
             new RdfResource(
-                mock(Authorizer.class),
-                () -> repository,
-                null,
-                null,
-                () -> RdfProjectionState.READY);
+                mock(Authorizer.class), () -> repository, null, () -> RdfProjectionState.READY);
 
         String selectAssets =
             "{\"query\": \"SELECT ?s WHERE { ?s a <https://open-metadata.org/ontology/DataAsset> } ORDER BY ?s\"}";
@@ -314,11 +310,7 @@ class RdfResourcePolicyPushdownTest {
         RdfRepository legacyRepo = repositoryBackedBy(config, legacyStorage);
         RdfResource legacyResource =
             new RdfResource(
-                mock(Authorizer.class),
-                () -> legacyRepo,
-                null,
-                null,
-                () -> RdfProjectionState.READY);
+                mock(Authorizer.class), () -> legacyRepo, null, () -> RdfProjectionState.READY);
 
         assertThrows(
             AgentSparqlException.class,
@@ -370,8 +362,7 @@ class RdfResourcePolicyPushdownTest {
             Set.of());
     var anonymous = new User().withName("anonymous").withIsAdmin(false);
     var scope = AccessScope.forUser(new SubjectContext(anonymous, null));
-    var rdf =
-        new RdfResource(authorizer, () -> repository, null, null, () -> RdfProjectionState.READY);
+    var rdf = new RdfResource(authorizer, () -> repository, null, () -> RdfProjectionState.READY);
     var sql = new RdfSqlResource(authorizer);
     var surfaces =
         enforce
