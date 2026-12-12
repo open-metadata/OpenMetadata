@@ -404,7 +404,7 @@ public class VectorSearchQueryBuilder {
         .append(",{\"exists\":{\"field\":\"")
         .append(ContextMemoryIndex.FIELD_ANCHOR_ID)
         .append("\"}}");
-    if (!nullOrEmpty(rbacFilterJson)) {
+    if (!parameters.skipsSearchPolicy() && !nullOrEmpty(rbacFilterJson)) {
       query.append(',').append(rbacFilterJson);
     }
     query
@@ -466,7 +466,7 @@ public class VectorSearchQueryBuilder {
       appendOwnMemoriesInBranch(sb, subjectContext.user(), ownerStatuses);
     }
     sb.append("]}}");
-    if (!nullOrEmpty(rbacFilterJson)) {
+    if (!parameters.skipsSearchPolicy() && !nullOrEmpty(rbacFilterJson)) {
       // Fail closed on chunk docs written before CHUNK_DOC_VERSION carried the full RBAC field set
       // (policyTags, domains.{id,fullyQualifiedName}, owners.type, reviewers.id, service.id):
       // admit only v9+ chunks or entity-index docs (which carry id.keyword and have no docVersion).

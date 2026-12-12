@@ -59,7 +59,7 @@ const MetricSemanticList = <T extends MetricSemanticItem>({
   metric: metricProp,
   permissions: permissionsProp,
   onUpdate: onUpdateProp,
-  items,
+  items: itemsProp,
   title,
   fieldKey,
   entityLabel,
@@ -76,6 +76,10 @@ const MetricSemanticList = <T extends MetricSemanticItem>({
     onUpdate: onUpdateProp,
     permissions: permissionsProp,
   });
+  const items = useMemo(
+    () => itemsProp ?? ((metricDetails[fieldKey] ?? []) as T[]),
+    [itemsProp, metricDetails, fieldKey]
+  );
 
   // Named-flag derivation (rule 2 — prop-consumed OperationPermission, owner is
   // MetricDetailsPage, Task 8 Batch 6). Explicit-deny-wins fix: the old raw

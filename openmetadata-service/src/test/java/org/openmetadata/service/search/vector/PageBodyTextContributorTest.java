@@ -178,6 +178,28 @@ class PageBodyTextContributorTest {
   }
 
   @Test
+  void readableArticlePassagesMatchTheNewJapaneseOrdinalAndRejectTheOldHit() {
+    String description = "市場で買った季節の野菜を使い、家族みんなで夕食を作りました。".repeat(14);
+    Page page = basePage().withPageType(PageType.ARTICLE).withDescription(description);
+    String legacyHit =
+        "name: test-page | title: test-page; description: " + description + " | chunk 1/1";
+
+    assertEquals(
+        List.of(), PageBodyTextContributor.readableArticlePassages(page, List.of(legacyHit)));
+    assertNull(PageBodyTextContributor.firstReadableArticleBody(page, List.of(legacyHit)));
+    List<String> indexed = indexedPassages(page);
+    assertEquals(2, indexed.size());
+    String secondPassage = indexed.getLast();
+    assertTrue(secondPassage.endsWith(" | chunk 2/2"));
+    assertEquals(
+        List.of(secondPassage),
+        PageBodyTextContributor.readableArticlePassages(page, List.of(legacyHit, secondPassage)));
+    assertEquals(
+        description.substring(377),
+        PageBodyTextContributor.firstReadableArticleBody(page, List.of(secondPassage)));
+  }
+
+  @Test
   void readableArticlePassagesKeepsUnchangedChunkAfterAppendWithLocalizedFooter() {
     String firstBody = "word ".repeat(377).stripTrailing();
     Page page = basePage().withDescription(firstBody);

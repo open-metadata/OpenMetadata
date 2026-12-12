@@ -54,6 +54,7 @@ class TaskEntityType(str, Enum):
     CustomTask = "CustomTask"
     MemoryConflictReview = "MemoryConflictReview"
     MetadataCompletion = "MetadataCompletion"
+    ContextHealthFix = "ContextHealthFix"
 
 
 class TaskEntityStatus(str, Enum):

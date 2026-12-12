@@ -18,6 +18,7 @@ import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../hooks/useAppMode';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
+import { useLineageStore } from '../../hooks/useLineageStore';
 import { useSearchStore } from '../../hooks/useSearchStore';
 import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
 import { queryClient } from '../../queryClient';
@@ -36,7 +37,8 @@ if (__BROWSER_IMPACT__) {
 
 const runnerUrl = globalThis.location.href;
 const unhandledApiCalls: string[] = [];
-// App-wide stores pages write (signed-in user, domain, search, app mode).
+// App-wide stores pages write (signed-in user, domain, search, app mode,
+// lineage config).
 // Files run in one page (`isolate: false`), so reset them between tests;
 // otherwise a test inherits e.g. the previous test's currentUser.
 const resetStores = () => {
@@ -45,6 +47,7 @@ const resetStores = () => {
   useDomainStore.setState(useDomainStore.getInitialState(), true);
   useSearchStore.setState(useSearchStore.getInitialState(), true);
   useAppModeStore.setState(useAppModeStore.getInitialState(), true);
+  useLineageStore.setState(useLineageStore.getInitialState(), true);
 };
 
 // msw 2 reads onUnhandledRequest and msw 3 onUnhandledFrame; Collate compiles

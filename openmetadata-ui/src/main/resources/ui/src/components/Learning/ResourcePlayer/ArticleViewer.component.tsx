@@ -15,6 +15,7 @@ import {
   Alert,
   Box,
   Button,
+  Card,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { LinkExternal01 } from '@openmetadata/ui-core-components/icons';
@@ -27,7 +28,12 @@ import { getSafeHttpUrl } from '../../../utils/StringUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import Loader from '../../common/Loader/Loader';
 import RichTextEditorPreviewerV1 from '../../common/RichTextEditor/RichTextEditorPreviewerV1';
-import './article-viewer.less';
+import {
+  ARTICLE_CARD_CLASS,
+  ARTICLE_STATE_CLASS,
+  PLAYER_MAX_HEIGHT_CLASS,
+  PLAYER_PADDING_CLASS,
+} from './ResourcePlayer.constants';
 
 interface ArticleViewerProps {
   resource: LearningResource;
@@ -75,54 +81,86 @@ export const ArticleViewer: React.FC<ArticleViewerProps> = ({ resource }) => {
 
   if (isLoading) {
     return (
-      <div className="article-viewer-wrapper">
-        <div className="article-viewer-loading">
-          <Box align="center" direction="col" gap={2}>
-            <Loader />
-            <Typography className="tw:text-brand-secondary">
-              {t('label.loading-article')}
-            </Typography>
-          </Box>
-        </div>
-      </div>
+      <Box
+        align="start"
+        className={`article-viewer-wrapper ${PLAYER_PADDING_CLASS}`}
+        justify="center">
+        <Card
+          className={`article-viewer-loading ${ARTICLE_CARD_CLASS}`}
+          variant="muted">
+          <Card.Content>
+            <Box
+              align="center"
+              className={ARTICLE_STATE_CLASS}
+              justify="center">
+              <Box align="center" direction="col" gap={2}>
+                <Loader />
+                <Typography className="tw:text-brand-secondary">
+                  {t('label.loading-article')}
+                </Typography>
+              </Box>
+            </Box>
+          </Card.Content>
+        </Card>
+      </Box>
     );
   }
 
   if (error) {
     return (
-      <div className="article-viewer-wrapper">
-        <div className="article-viewer-error">
-          <Alert
-            rightContent={
-              <Button
-                color="link-color"
-                href={getSafeHttpUrl(resource.source.url)}
-                iconLeading={LinkExternal01}
-                rel="noopener noreferrer"
-                size="sm"
-                target="_blank">
-                {t('label.open-original')}
-              </Button>
-            }
-            title={t('message.failed-to-load-article')}
-            variant="error">
-            {error}
-          </Alert>
-        </div>
-      </div>
+      <Box
+        align="start"
+        className={`article-viewer-wrapper ${PLAYER_PADDING_CLASS}`}
+        justify="center">
+        <Card
+          className={`article-viewer-error ${ARTICLE_CARD_CLASS}`}
+          variant="muted">
+          <Card.Content>
+            <Box
+              align="center"
+              className={ARTICLE_STATE_CLASS}
+              justify="center">
+              <Alert
+                rightContent={
+                  <Button
+                    color="link-color"
+                    href={getSafeHttpUrl(resource.source.url)}
+                    iconLeading={LinkExternal01}
+                    rel="noopener noreferrer"
+                    size="sm"
+                    target="_blank">
+                    {t('label.open-original')}
+                  </Button>
+                }
+                title={t('message.failed-to-load-article')}
+                variant="error">
+                {error}
+              </Alert>
+            </Box>
+          </Card.Content>
+        </Card>
+      </Box>
     );
   }
 
   return (
-    <div className="article-viewer-wrapper">
-      <div className="article-viewer-container">
-        <div className="article-viewer-content">
-          <RichTextEditorPreviewerV1
-            enableSeeMoreVariant={false}
-            markdown={content}
-          />
-        </div>
-      </div>
-    </div>
+    <Box
+      align="start"
+      className={`article-viewer-wrapper ${PLAYER_PADDING_CLASS}`}
+      justify="center">
+      <Card
+        className={`article-viewer-container ${ARTICLE_CARD_CLASS}`}
+        variant="muted">
+        <Card.Content
+          className={`tw:overflow-y-auto ${PLAYER_MAX_HEIGHT_CLASS}`}>
+          <div className="article-viewer-content tw:mx-auto tw:max-w-200">
+            <RichTextEditorPreviewerV1
+              enableSeeMoreVariant={false}
+              markdown={content}
+            />
+          </div>
+        </Card.Content>
+      </Card>
+    </Box>
   );
 };

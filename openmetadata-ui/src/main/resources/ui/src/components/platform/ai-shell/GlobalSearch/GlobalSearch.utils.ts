@@ -12,7 +12,12 @@
  */
 import { escapeRegExp } from 'lodash';
 import { EntityType } from '../../../../enums/entity.enum';
-import { getQuickFilterQuery } from '../../../../utils/ExplorePureUtils';
+import type { QueryFilterInterface } from '../../../../interface/queryFilter.interface';
+import { getCombinedQueryFilterObject } from '../../../../utils/ExplorePage/ExplorePageUtils';
+import {
+  getCustomPropertyQueryFilter,
+  getQuickFilterQuery,
+} from '../../../../utils/ExplorePureUtils';
 import {
   ASSETS_CATEGORY,
   MAX_VISIBLE_TABS,
@@ -125,10 +130,21 @@ export const getFacetQueryFilter = (
 export const hasFacetSelection = (selection: GlobalSearchFacetSelection) =>
   Object.values(selection).some((values) => values.length > 0);
 
+/** The open tab's facets and its Custom Properties filter, ANDed into one query filter. */
+export const getTabQueryFilter = (
+  selection: GlobalSearchFacetSelection,
+  customPropertyFilter?: string
+) =>
+  getCombinedQueryFilterObject(
+    getFacetQueryFilter(selection) as QueryFilterInterface | undefined,
+    getCustomPropertyQueryFilter(customPropertyFilter)
+  );
+
 export const getExploreParams = (
   selection: GlobalSearchFacetSelection,
   sort: string,
-  sortOrder: string
+  sortOrder: string,
+  customPropertyFilter = ''
 ): Record<string, string> => {
   const quickFilter = getFacetQueryFilter(selection);
 
@@ -136,6 +152,7 @@ export const getExploreParams = (
     sort,
     sortOrder,
     ...(quickFilter ? { quickFilter: JSON.stringify(quickFilter) } : {}),
+    ...(customPropertyFilter ? { customPropertyFilter } : {}),
   };
 };
 

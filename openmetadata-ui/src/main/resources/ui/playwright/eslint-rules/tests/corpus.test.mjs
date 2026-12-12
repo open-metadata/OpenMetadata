@@ -44,7 +44,7 @@ test('the suppressions baseline matches its recorded state exactly', () => {
   // Known gap: counts are per file+rule, so swapping one violation for another
   // of the same rule in the same file stays invisible here.
   const EXPECTED = {
-    'om-playwright/justified-rule-disable': 4,
+    'om-playwright/justified-rule-disable': 3,
     // The merged fixes target named elements in replyAnnouncement,
     // DomainFilterQueryFilter, ActivityFeed, and SearchExport; the core
     // Popover/Dropdown migration also removed a positional locator.
@@ -82,10 +82,16 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // five more. The task workflow helper targets the transition comment by
     // its accessible name, one more. Deleting the tests migrated to Java ITs only
     // migrated to browser tests and Java ITs removes 1 more.
-    'om-playwright/no-positional-locator': 435,
+    // Deleting the migrated Search, Explore, Permissions and SSO tests removes
+    // 6 more.
+    // Deleting the Glossary, Domain and Data Product tests migrated to browser tests and Java ITs (Waves 1, 1b, 2a, 2b) removes 39 more.
+    // Deleting the Persona and Workflow tests migrated to browser tests and Java ITs (Wave 2e) removes 18 more.
+    // Deleting the Task, Activity Feed and Announcement tests migrated to browser tests and Java ITs (Wave 2d) removes 24 more.
+    // Deleting the Tag, Classification, Data Contract, Policy and Custom Property tests migrated to browser tests and Java ITs (Wave 2c) removes 11 more.
+    'om-playwright/no-positional-locator': 325,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
-    'playwright/no-wait-for-selector': 14,
+    'playwright/no-wait-for-selector': 9,
   };
 
   assert.deepStrictEqual(

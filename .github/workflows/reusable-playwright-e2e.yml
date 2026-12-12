@@ -57,7 +57,8 @@ on:
       selection_mode:
         description: >-
           `shadow` runs the complete suite on merge_group and records the
-          computed plan beside it; `enforce` runs the plan. Other events are
+          computed plan beside it; `enforce` runs the plan. push always runs
+          the complete suite and records the plan; other events are
           unaffected (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
         required: false
         type: string
@@ -605,6 +606,11 @@ jobs:
         env:
           ALL_FILES: ${{ steps.all-changes.outputs.all_changed_files }}
           SELECTION_MODE: ${{ inputs.selection_mode }}
+          # push plans before..HEAD (the selector falls back to HEAD~1..HEAD) and
+          # always runs the full suite: `enforce` is not wired to push until the
+          # shadow record from push runs supports it.
+          PUSH_BEFORE: ${{ github.event.before }}
+          FULL_SUITE: ${{ github.event_name == 'push' || inputs.full_suite }}
         run: |
           out="$RUNNER_TEMP/playwright-selection"
           mkdir -p "$out"
@@ -617,7 +623,8 @@ jobs:
             --changed-files "$out/changed-files.txt" \
             --impact-map .github/playwright/impact-map.json \
             --generated-impact-map "$out/impact-map.generated.json" \
-            --full-suite "${{ inputs.full_suite }}" \
+            --full-suite "$FULL_SUITE" \
+            --push-before "$PUSH_BEFORE" \
             --selection-mode "$SELECTION_MODE" \
             --output "$out/selection.json" \
             --plan-output "$out/plan.json" \
@@ -627,7 +634,8 @@ jobs:
           jq '{mode, reason, selected: (.selectors | length)}' "$out/selection.json"
 
       # selection.json is what runs; plan.json is the computed plan (they differ
-      # only for merge_group in shadow mode); the generated map is kept for audit.
+      # for push, and for merge_group in shadow mode); the generated map is kept
+      # for audit.
       - name: Upload Playwright selection
         uses: actions/upload-artifact@v7
         with:
@@ -692,7 +700,7 @@ jobs:
       - name: Install dependencies
         working-directory: openmetadata-ui/src/main/resources/ui
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           # Retry transient registry failures (5xx on tarball fetches) —
           # Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do
@@ -785,6 +793,9 @@ jobs:
           mkdir -p "$core_output/node_modules" "$core_output/dist" "$core_output/vite-temp"
           # Dependency installation can execute repository-controlled package-manager
           # configuration even with lifecycle scripts disabled. Keep it off the runner.
+          # node:26 images ship no Yarn, so run the release .yarnrc.yml pins with node directly;
+          # the read-only container cannot `npm install -g` one.
+          yarn_release="/workspace/$(sed -n 's/^yarnPath: *//p' .yarnrc.yml)"
           # Retry transient registry failures — Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do
             docker run --rm --read-only \
@@ -798,7 +809,7 @@ jobs:
               --env YARN_INSTALL_STATE_PATH=/tmp/install-state.gz \
               --env YARN_HTTP_TIMEOUT=100000 \
               "node:$(sed 's/^v//' "$GITHUB_WORKSPACE/openmetadata-ui/src/main/resources/ui/.nvmrc")-bookworm-slim" \
-              yarn install --immutable --mode=skip-build && break
+              node "$yarn_release" install --immutable --mode=skip-build && break
             if [[ "$attempt" -eq 3 ]]; then
               echo "yarn install failed after 3 attempts" >&2
               exit 1
@@ -1142,7 +1153,7 @@ jobs:
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
         working-directory: openmetadata-ui/src/main/resources/ui
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
@@ -1717,7 +1728,7 @@ jobs:
         id: install-dependencies
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
@@ -2353,7 +2364,7 @@ jobs:
       - name: Install dependencies
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
