@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from metadata.ingestion.source.dashboard.looker.bulk_parser import BulkLkmlParser
+from metadata.ingestion.source.dashboard.looker.columns import get_columns_from_model
 from metadata.ingestion.source.dashboard.looker.measures import _filters_from_lookml
 from metadata.readers.file.local import LocalReader
 from metadata.utils.singleton import Singleton
@@ -73,6 +74,36 @@ view: +orders {
     assert view.source_file == str(tmp_path / "views/orders.view.lkml")
     assert parser.find_view("+orders") is None
     assert "+orders" not in parser._views_cache
+
+
+def test_refined_timeframes_replace_the_base_fields_without_mutating_the_group(tmp_path):
+    parser = parse(
+        tmp_path,
+        {
+            "views/orders.view.lkml": """
+view: orders {
+  dimension_group: created {
+    type: time
+    timeframes: [date, month]
+    description: "When the order was created"
+    sql: ${TABLE}.created_at ;;
+  }
+}
+""",
+            "views/orders_refinements.view.lkml": """
+view: +orders {
+  dimension_group: created { timeframes: [date, year] }
+}
+""",
+        },
+    )
+    view = parser.find_view("orders")
+    columns = get_columns_from_model(view)
+
+    assert [column.name.root for column in columns] == ["created_date", "created_year"]
+    assert all(column.description.root == "When the order was created" for column in columns)
+    assert view.dimension_groups[0].timeframes == ["date", "year"]
+    assert view.dimension_groups[0].name == "created"
 
 
 def test_refinement_in_a_non_view_file(tmp_path):
