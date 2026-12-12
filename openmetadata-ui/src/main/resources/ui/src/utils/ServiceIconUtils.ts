@@ -57,6 +57,7 @@ import mssql from '../assets/img/service-icon-mssql.webp';
 import neo4j from '../assets/img/service-icon-neo4j.webp';
 import opensearch from '../assets/img/service-icon-open-search.webp';
 import oracle from '../assets/img/service-icon-oracle.webp';
+import pinecone from '../assets/img/service-icon-pinecone.svg';
 import pinot from '../assets/img/service-icon-pinot.webp';
 import postgres from '../assets/img/service-icon-post.webp';
 import presto from '../assets/img/service-icon-presto.webp';
@@ -194,6 +195,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   sas: sas,
   iomete: iomete,
   neo4j: neo4j,
+  pinecone: pinecone,
   questdb: questdb,
   domodatabase: domo,
   customdatabase: databasedefault,

@@ -587,6 +587,45 @@ describe('ConnectionConfigForm schema rendering', () => {
     expect(within(privateKey).getByRole('textbox')).toBeInTheDocument();
   });
 
+  it('places Pinecone sampling and lineage options under scope and networking under connection', async () => {
+    const { container } = await renderConnectionSchema('Pinecone');
+    fireEvent.click(
+      getRequiredElement(
+        getRequiredElement(
+          container,
+          '[data-testid="connection-section-scope"]'
+        ),
+        'button'
+      )
+    );
+    const fieldsIn = (section: string) =>
+      Array.from(
+        getRequiredElement(
+          container,
+          `[data-testid="connection-section-${section}"]`
+        ).querySelectorAll('[data-field-name]')
+      ).map((element) => element.getAttribute('data-field-name'));
+
+    expect(fieldsIn('connection')).toEqual(
+      expect.not.arrayContaining([
+        'sampleSize',
+        'sourceUriField',
+        'lineageRecordLimit',
+      ])
+    );
+    expect(fieldsIn('connection')).toEqual(
+      expect.arrayContaining(['hostPort', 'usePrivateEndpoints'])
+    );
+    expect(fieldsIn('scope')).toEqual(
+      expect.arrayContaining([
+        'sampleSize',
+        'sourceUriField',
+        'lineageRecordLimit',
+      ])
+    );
+    expect(fieldsIn('authentication')).toContain('apiKey');
+  });
+
   it('keeps a plain password field free of any file affordance', async () => {
     const { container } = await renderConnectionSchema('Snowflake');
 
