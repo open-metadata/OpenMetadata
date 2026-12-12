@@ -27908,7 +27908,29 @@
                       ],
                       "default": "Purview"
                     },
+                    "targetService": {
+                      "title": "Target Service",
+                      "type": "object",
+                      "description": "An OpenMetadata service whose assets Purview describes.",
+                      "properties": {
+                        "service": {
+                          "title": "Service",
+                          "type": "string",
+                          "description": "Name of the OpenMetadata service."
+                        },
+                        "purviewServer": {
+                          "title": "Purview Server",
+                          "type": "string",
+                          "description": "Only when Purview names this source differently from the service's connection, for example through a private endpoint or an alias. Copy it from the start of one of its assets' fully qualified names in Purview, for example myserver.database.windows.net."
+                        }
+                      },
+                      "required": [
+                        "service"
+                      ],
+                      "additionalProperties": false
+                    },
                     "assetMapping": {
+                      "title": "Asset Mapping",
                       "type": "object",
                       "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
                       "properties": {
@@ -27944,7 +27966,8 @@
                         },
                         "targetFqnTemplate": {
                           "type": "string",
-                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation.",
+                          "default": "{service}.{database}.{schema}.{table}"
                         },
                         "columnNameGroup": {
                           "type": "string",
@@ -28086,13 +28109,79 @@
                       "default": false,
                       "description": "Use classic description when userDescription is absent. Disabled by default because scans can populate description."
                     },
+                    "includeDescriptions": {
+                      "title": "Include Descriptions",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview descriptions onto existing assets and their columns. Glossary terms, domains and data products always keep their description, which OpenMetadata requires."
+                    },
+                    "includeOwners": {
+                      "title": "Include Owners",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and teams."
+                    },
+                    "includeTags": {
+                      "title": "Include Tags",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview classifications and labels as tags under the classification set in classificationName."
+                    },
+                    "includeGlossaries": {
+                      "title": "Include Glossaries",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview glossaries and terms. When disabled, term assignments on assets are skipped as well."
+                    },
+                    "includeLineage": {
+                      "title": "Include Lineage",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate lineage curated in Purview, including column lineage, between existing assets."
+                    },
+                    "includeCustomProperties": {
+                      "title": "Include Custom Properties",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview custom attributes as custom properties on assets, glossaries, glossary terms, domains and data products."
+                    },
                     "classificationName": {
                       "type": "string",
                       "default": "Purview"
                     },
-                    "assetMappings": {
+                    "targetServices": {
+                      "title": "Target Services",
+                      "description": "Optional. The OpenMetadata services holding the assets Purview describes, for example the Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its source belongs to, read from the service's connection (host, account or workspace). Leave empty to consider every service; assets whose source fits none, or several, are reported and skipped.",
                       "type": "array",
                       "items": {
+                        "title": "Target Service",
+                        "type": "object",
+                        "description": "An OpenMetadata service whose assets Purview describes.",
+                        "properties": {
+                          "service": {
+                            "title": "Service",
+                            "type": "string",
+                            "description": "Name of the OpenMetadata service."
+                          },
+                          "purviewServer": {
+                            "title": "Purview Server",
+                            "type": "string",
+                            "description": "Only when Purview names this source differently from the service's connection, for example through a private endpoint or an alias. Copy it from the start of one of its assets' fully qualified names in Purview, for example myserver.database.windows.net."
+                          }
+                        },
+                        "required": [
+                          "service"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "default": []
+                    },
+                    "assetMappings": {
+                      "title": "Advanced Asset Mappings",
+                      "description": "Optional. Regular-expression rules for Purview asset types the connector does not match on its own, or to override how it matches one. A rule for a Purview type replaces the built-in matching for that type.",
+                      "type": "array",
+                      "items": {
+                        "title": "Asset Mapping",
                         "type": "object",
                         "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
                         "properties": {
@@ -28128,7 +28217,8 @@
                           },
                           "targetFqnTemplate": {
                             "type": "string",
-                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation.",
+                            "default": "{service}.{database}.{schema}.{table}"
                           },
                           "columnNameGroup": {
                             "type": "string",
@@ -66842,7 +66932,29 @@
                       ],
                       "default": "Purview"
                     },
+                    "targetService": {
+                      "title": "Target Service",
+                      "type": "object",
+                      "description": "An OpenMetadata service whose assets Purview describes.",
+                      "properties": {
+                        "service": {
+                          "title": "Service",
+                          "type": "string",
+                          "description": "Name of the OpenMetadata service."
+                        },
+                        "purviewServer": {
+                          "title": "Purview Server",
+                          "type": "string",
+                          "description": "Only when Purview names this source differently from the service's connection, for example through a private endpoint or an alias. Copy it from the start of one of its assets' fully qualified names in Purview, for example myserver.database.windows.net."
+                        }
+                      },
+                      "required": [
+                        "service"
+                      ],
+                      "additionalProperties": false
+                    },
                     "assetMapping": {
+                      "title": "Asset Mapping",
                       "type": "object",
                       "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
                       "properties": {
@@ -66878,7 +66990,8 @@
                         },
                         "targetFqnTemplate": {
                           "type": "string",
-                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                          "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation.",
+                          "default": "{service}.{database}.{schema}.{table}"
                         },
                         "columnNameGroup": {
                           "type": "string",
@@ -67020,13 +67133,79 @@
                       "default": false,
                       "description": "Use classic description when userDescription is absent. Disabled by default because scans can populate description."
                     },
+                    "includeDescriptions": {
+                      "title": "Include Descriptions",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview descriptions onto existing assets and their columns. Glossary terms, domains and data products always keep their description, which OpenMetadata requires."
+                    },
+                    "includeOwners": {
+                      "title": "Include Owners",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and teams."
+                    },
+                    "includeTags": {
+                      "title": "Include Tags",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview classifications and labels as tags under the classification set in classificationName."
+                    },
+                    "includeGlossaries": {
+                      "title": "Include Glossaries",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview glossaries and terms. When disabled, term assignments on assets are skipped as well."
+                    },
+                    "includeLineage": {
+                      "title": "Include Lineage",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate lineage curated in Purview, including column lineage, between existing assets."
+                    },
+                    "includeCustomProperties": {
+                      "title": "Include Custom Properties",
+                      "type": "boolean",
+                      "default": true,
+                      "description": "Migrate Purview custom attributes as custom properties on assets, glossaries, glossary terms, domains and data products."
+                    },
                     "classificationName": {
                       "type": "string",
                       "default": "Purview"
                     },
-                    "assetMappings": {
+                    "targetServices": {
+                      "title": "Target Services",
+                      "description": "Optional. The OpenMetadata services holding the assets Purview describes, for example the Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its source belongs to, read from the service's connection (host, account or workspace). Leave empty to consider every service; assets whose source fits none, or several, are reported and skipped.",
                       "type": "array",
                       "items": {
+                        "title": "Target Service",
+                        "type": "object",
+                        "description": "An OpenMetadata service whose assets Purview describes.",
+                        "properties": {
+                          "service": {
+                            "title": "Service",
+                            "type": "string",
+                            "description": "Name of the OpenMetadata service."
+                          },
+                          "purviewServer": {
+                            "title": "Purview Server",
+                            "type": "string",
+                            "description": "Only when Purview names this source differently from the service's connection, for example through a private endpoint or an alias. Copy it from the start of one of its assets' fully qualified names in Purview, for example myserver.database.windows.net."
+                          }
+                        },
+                        "required": [
+                          "service"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "default": []
+                    },
+                    "assetMappings": {
+                      "title": "Advanced Asset Mappings",
+                      "description": "Optional. Regular-expression rules for Purview asset types the connector does not match on its own, or to override how it matches one. A rule for a Purview type replaces the built-in matching for that type.",
+                      "type": "array",
+                      "items": {
+                        "title": "Asset Mapping",
                         "type": "object",
                         "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
                         "properties": {
@@ -67062,7 +67241,8 @@
                           },
                           "targetFqnTemplate": {
                             "type": "string",
-                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation."
+                            "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation.",
+                            "default": "{service}.{database}.{schema}.{table}"
                           },
                           "columnNameGroup": {
                             "type": "string",
