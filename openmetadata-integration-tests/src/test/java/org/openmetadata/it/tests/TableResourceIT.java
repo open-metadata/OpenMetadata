@@ -1963,6 +1963,75 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     assertTrue(failure.getMessage().contains(fixture.parent().getFullyQualifiedName()));
   }
 
+  /** Issue #25491: hard-deleting the parent must not leave the child's foreign key dangling. */
+  @Test
+  void deleteParentTable_dropsForeignKeysReferringToIt(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+
+    hardDeleteEntity(fixture.parent().getId().toString());
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()),
+        "the foreign key to the deleted table goes with it");
+  }
+
+  /** The dangling key also blocked the child's next write: unlinking it failed on the missing table. */
+  @Test
+  void deleteParentTable_childStaysWritable(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+
+    hardDeleteEntity(fixture.parent().getId().toString());
+
+    Table child =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(fixture.child().getFullyQualifiedName(), "columns,tableConstraints");
+    child.setTableConstraints(droppingForeignKeyConstraints(child));
+
+    patchEntity(child.getId().toString(), child);
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()));
+  }
+
+  /**
+   * Legacy data: a key whose table is gone and whose link is already swept must not block
+   * unlinking it, the way a stale key from an older version cannot block a write (#39793).
+   */
+  @Test
+  void staleForeignKeyOfHardDeletedTable_canBeRemovedFromChild(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    forgetForeignKeyLink(fixture.child(), fixture.parent());
+
+    hardDeleteEntity(fixture.parent().getId().toString());
+    assertEquals(
+        2,
+        storedConstraintTypes(fixture.child()).size(),
+        "without the link the delete cannot find the child, as for data stored by older versions");
+
+    Table child =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(fixture.child().getFullyQualifiedName(), "columns,tableConstraints");
+    child.setTableConstraints(droppingForeignKeyConstraints(child));
+
+    patchEntity(child.getId().toString(), child);
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()));
+  }
+
+  private List<TableConstraint> droppingForeignKeyConstraints(Table table) {
+    return table.getTableConstraints().stream()
+        .filter(
+            constraint ->
+                constraint.getConstraintType() != TableConstraint.ConstraintType.FOREIGN_KEY)
+        .toList();
+  }
+
   /** Drops the RELATED_TO link a foreign key leaves, so the child can no longer be found from the parent. */
   private void forgetForeignKeyLink(Table child, Table parent) {
     TestSuiteBootstrap.getJdbi()
