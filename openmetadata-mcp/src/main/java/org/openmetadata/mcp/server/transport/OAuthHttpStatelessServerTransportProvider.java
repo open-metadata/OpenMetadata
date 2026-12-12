@@ -541,7 +541,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     // The tokens this server issues are signed with its own key, whatever the identity provider
     // uses (ADR:2026-11-12-openmetadata-signs-its-own-tokens-with-rs256).
     metadata.setIdTokenSigningAlgValuesSupported(
-        List.of(JWTTokenGenerator.SIGNING_ALGORITHM.value()));
+        List.of(JWTTokenGenerator.getInstance().getSigningAlgorithm()));
   }
 
   /**

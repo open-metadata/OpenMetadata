@@ -28,19 +28,14 @@ import com.auth0.jwt.exceptions.JWTCreationException;
 import com.auth0.jwt.exceptions.JWTDecodeException;
 import com.auth0.jwt.interfaces.Claim;
 import com.auth0.jwt.interfaces.DecodedJWT;
-import java.nio.file.Files;
-import java.nio.file.Paths;
-import java.security.KeyFactory;
+import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
-import java.security.spec.PKCS8EncodedKeySpec;
-import java.security.spec.X509EncodedKeySpec;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.util.Base64;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -79,29 +74,21 @@ public class JWTTokenGenerator {
           + "jwtTokenConfiguration.rsaprivateKeyFilePath, "
           + "jwtTokenConfiguration.rsapublicKeyFilePath, "
           + "jwtTokenConfiguration.jwtissuer, and jwtTokenConfiguration.keyId";
-  private static final JWTTokenGenerator INSTANCE = new JWTTokenGenerator();
 
   /**
-   * What OpenMetadata signs its own tokens with, its key being RSA. tokenValidationAlgorithm is the
-   * identity provider's algorithm, so changing it must leave every bot, personal access and session
-   * token we issued valid (ADR:2026-11-12-openmetadata-signs-its-own-tokens-with-rs256).
+   * What OpenMetadata signs its own tokens with when configured with an RSA key.
+   * tokenValidationAlgorithm is the identity provider's algorithm, so changing it must leave every
+   * bot, personal access and session token we issued valid
+   * (ADR:2026-11-12-openmetadata-signs-its-own-tokens-with-rs256).
    */
   public static final AuthenticationConfiguration.TokenValidationAlgorithm SIGNING_ALGORITHM =
       AuthenticationConfiguration.TokenValidationAlgorithm.RS_256;
 
-  /**
-   * The algorithms a token carrying our key id may name. Releases before the ADR above signed with
-   * the configured tokenValidationAlgorithm, so tokens they issued under RS384 or RS512 stay valid.
-   * Only RSA signatures verify against our key; an HMAC or unsigned token is refused.
-   */
-  private static final Set<String> OWN_TOKEN_ALGORITHMS =
-      Set.of(
-          AuthenticationConfiguration.TokenValidationAlgorithm.RS_256.value(),
-          AuthenticationConfiguration.TokenValidationAlgorithm.RS_384.value(),
-          AuthenticationConfiguration.TokenValidationAlgorithm.RS_512.value());
+  private static final JWTTokenGenerator INSTANCE = new JWTTokenGenerator();
 
-  private RSAPrivateKey privateKey;
-  @Getter private RSAPublicKey publicKey;
+  private PrivateKey privateKey;
+  private PublicKey signingPublicKey;
+  private String signingAlgorithm = SIGNING_ALGORITHM.value();
   @Getter private String issuer;
   @Getter private String kid;
   private List<String> principalClaims = List.of();
@@ -116,34 +103,46 @@ public class JWTTokenGenerator {
     return INSTANCE;
   }
 
+  /** Returns the active public key when it is an RSA key, or null for non-RSA keys (e.g. ML-DSA). */
+  public RSAPublicKey getPublicKey() {
+    return signingPublicKey instanceof RSAPublicKey rsaPublicKey ? rsaPublicKey : null;
+  }
+
+  public PublicKey getSigningPublicKey() {
+    return signingPublicKey;
+  }
+
+  public String getSigningAlgorithm() {
+    return signingAlgorithm;
+  }
+
+  public JwtSigningKey.KeyHealth getKeyHealth() {
+    return JwtSigningKey.evaluateHealth(signingPublicKey);
+  }
+
   Algorithm internalSigningAlgorithm() {
     requireInitialized();
-    return getAlgorithm(SIGNING_ALGORITHM, null, privateKey);
+    return JwtSigningKey.signingAlgorithm(privateKey);
   }
 
   Algorithm internalVerificationAlgorithm() {
     requireInitialized();
-    return getAlgorithm(SIGNING_ALGORITHM, publicKey, null);
+    return JwtSigningKey.verificationAlgorithm(signingPublicKey);
   }
 
   /**
-   * The algorithm that verifies a token carrying our key id against {@code ownPublicKey}: the RSA
-   * algorithm its header names, if it is one we have signed with.
+   * The algorithm that verifies a token carrying our key id against {@code ownPublicKey}: for RSA
+   * keys, the RSA algorithm its header names (RS256/RS384/RS512); for ML-DSA keys, the exact
+   * RFC 9964 algorithm matching the key's parameter set.
    */
   public static Algorithm ownTokenVerificationAlgorithm(
       String headerAlgorithm, PublicKey ownPublicKey) {
-    if (headerAlgorithm == null || !OWN_TOKEN_ALGORITHMS.contains(headerAlgorithm)) {
-      throw AuthenticationException.getInvalidTokenException(
-          "Invalid token. Unsupported signing algorithm.");
-    }
-    return getAlgorithmFromPublicKey(
-        AuthenticationConfiguration.TokenValidationAlgorithm.fromValue(headerAlgorithm),
-        ownPublicKey);
+    return JwtSigningKey.ownTokenVerificationAlgorithm(headerAlgorithm, ownPublicKey);
   }
 
   private void requireInitialized() {
     if (privateKey == null
-        || publicKey == null
+        || signingPublicKey == null
         || nullOrEmpty(issuer)
         || issuer.isBlank()
         || nullOrEmpty(kid)
@@ -161,26 +160,34 @@ public class JWTTokenGenerator {
         buildPrincipalClaimsMapping(authenticationConfiguration.getJwtPrincipalClaimsMapping());
     emailClaim = authenticationConfiguration.getEmailClaim();
     try {
-      if (jwtTokenConfiguration.getRsaprivateKeyFilePath() != null
-          && !jwtTokenConfiguration.getRsaprivateKeyFilePath().isEmpty()
-          && jwtTokenConfiguration.getRsapublicKeyFilePath() != null
-          && !jwtTokenConfiguration.getRsapublicKeyFilePath().isEmpty()) {
-        byte[] privateKeyBytes =
-            Files.readAllBytes(Paths.get(jwtTokenConfiguration.getRsaprivateKeyFilePath()));
-        PKCS8EncodedKeySpec privateSpec = new PKCS8EncodedKeySpec(privateKeyBytes);
-        KeyFactory privateKF = KeyFactory.getInstance("RSA");
-        privateKey = (RSAPrivateKey) privateKF.generatePrivate(privateSpec);
-        byte[] publicKeyBytes =
-            Files.readAllBytes(Paths.get(jwtTokenConfiguration.getRsapublicKeyFilePath()));
-        X509EncodedKeySpec spec = new X509EncodedKeySpec(publicKeyBytes);
-        KeyFactory kf = KeyFactory.getInstance("RSA");
-        publicKey = (RSAPublicKey) kf.generatePublic(spec);
+      String privateKeyPath = JwtSigningKey.resolvePrivateKeyPath(jwtTokenConfiguration);
+      String publicKeyPath = JwtSigningKey.resolvePublicKeyPath(jwtTokenConfiguration);
+      if (!nullOrEmpty(privateKeyPath) && !nullOrEmpty(publicKeyPath)) {
+        JwtSigningKey.KeyPairBundle bundle =
+            JwtSigningKey.loadFromFiles(privateKeyPath, publicKeyPath);
+        privateKey = bundle.privateKey();
+        signingPublicKey = bundle.publicKey();
+        signingAlgorithm = bundle.signingAlgorithm();
         issuer = jwtTokenConfiguration.getJwtissuer();
         kid = jwtTokenConfiguration.getKeyId();
+        logKeyHealth(JwtSigningKey.evaluateHealth(signingPublicKey));
       }
     } catch (Exception ex) {
       LOG.error("Failed to initialize JWTTokenGenerator ", ex);
     }
+  }
+
+  private static void logKeyHealth(JwtSigningKey.KeyHealth health) {
+    health
+        .warning()
+        .ifPresent(
+            warning -> {
+              if (health.severeWarning()) {
+                LOG.error(warning);
+              } else {
+                LOG.warn(warning);
+              }
+            });
   }
 
   /**
@@ -381,7 +388,7 @@ public class JWTTokenGenerator {
         }
       }
       JWTAuthMechanism jwtAuthMechanism = new JWTAuthMechanism().withJWTTokenExpiry(expiry);
-      Algorithm algorithm = getAlgorithm(SIGNING_ALGORITHM, null, privateKey);
+      Algorithm algorithm = JwtSigningKey.signingAlgorithm(privateKey);
       JWTCreator.Builder tokenBuilder = JWT.create();
       identityClaims(userName, email).forEach(tokenBuilder::withClaim);
       tokenBuilder
@@ -526,15 +533,7 @@ public class JWTTokenGenerator {
 
   public JWKSResponse getJWKSResponse() {
     JWKSResponse jwksResponse = new JWKSResponse();
-    JWKSKey jwksKey = new JWKSKey();
-    if (publicKey != null) {
-      jwksKey.setKid(kid);
-      jwksKey.setKty(publicKey.getAlgorithm());
-      jwksKey.setN(Base64.getUrlEncoder().encodeToString(publicKey.getModulus().toByteArray()));
-      jwksKey.setE(
-          Base64.getUrlEncoder().encodeToString(publicKey.getPublicExponent().toByteArray()));
-    }
-    jwksResponse.setJwsKeys(List.of(jwksKey));
+    jwksResponse.setJwsKeys(List.of(JwtSigningKey.toJwksKey(kid, signingPublicKey)));
     return jwksResponse;
   }
 

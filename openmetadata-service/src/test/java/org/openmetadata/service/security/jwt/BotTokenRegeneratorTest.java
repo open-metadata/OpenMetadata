@@ -184,4 +184,18 @@ class BotTokenRegeneratorTest {
 
     assertNull(BotTokenRegenerator.readToken(externalSecretsManager, revoked));
   }
+
+  @Test
+  void mlDsaTokensAreCurrentUnderMlDsaKeyAndRsaTokensAreStale() throws Exception {
+    configure(keyA, "rsa-old");
+    String rsaToken = mint(ONE_HOUR);
+
+    KeyPair mlDsaKey =
+        MlDsaJwtSigningTest.generateMlDsaKeyPair(MlDsaJwtAlgorithm.Variant.ML_DSA_65);
+    configure(mlDsaKey, "mldsa-new");
+    String mlDsaToken = mint(ONE_HOUR);
+
+    assertFalse(regenerator.isCurrent(rsaToken));
+    assertTrue(regenerator.isCurrent(mlDsaToken));
+  }
 }

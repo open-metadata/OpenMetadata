@@ -155,6 +155,8 @@ import org.openmetadata.service.security.auth.validator.OidcDiscoveryValidator;
 import org.openmetadata.service.security.auth.validator.OktaAuthValidator;
 import org.openmetadata.service.security.auth.validator.SamlIdpCertificateGate;
 import org.openmetadata.service.security.auth.validator.SamlValidator;
+import org.openmetadata.service.security.jwt.JWTTokenGenerator;
+import org.openmetadata.service.security.jwt.JwtSigningKey;
 import org.openmetadata.service.seeding.EssentialSeedReport;
 import org.openmetadata.service.seeding.EssentialSeeds;
 import org.openmetadata.service.seeding.EssentialSeedsStatus;
@@ -191,6 +193,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private static final String UNUSABLE_TOKEN_LINE = "Token not usable: bot %s (%s)";
   private static final String LDAP_VALIDATION_KEY = "LDAP";
   private static final String ENCRYPTION_KEY_VALIDATION_KEY = "Encryption Key";
+  private static final String SIGNING_KEY_VALIDATION_KEY = "Signing Key";
   private static final String OWN_ENCRYPTION_KEY_MESSAGE =
       "Stored secrets are encrypted with a Fernet key of this deployment's own.";
   private static final String PUBLIC_KEY_URLS_PATH = "/publicKeyUrls";
@@ -225,6 +228,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     ENCRYPTION_KEY(
         "Validate that stored secrets are encrypted with a key of this deployment's own, not the"
             + " default shipped with OpenMetadata."),
+    SIGNING_KEY(
+        "Validate that JWT tokens are signed with a key of this deployment's own, not the default"
+            + " shipped with OpenMetadata."),
     SEARCH_REINDEX(
         "Validate that every deployed search index was built from the current index mapping "
             + "(i.e. no reindex is pending)."),
@@ -1178,6 +1184,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
     validation.setAdditionalProperty(
         "Object Storage", getObjectStorageValidation(applicationConfig));
     addEncryptionKeyValidation(validation);
+    addSigningKeyValidation(validation);
     validation.setAdditionalProperty(REINDEX_STATUS_VALIDATION_KEY, getReindexStatusValidation());
     validation.setAdditionalProperty(
         SYSTEM_BOTS_VALIDATION_KEY, getSystemBotsValidation(applicationConfig, jwtFilter));
@@ -1380,6 +1387,17 @@ public class SystemRepository implements DeploymentSettingPreparer {
             .getKeyWarning()
             .map(warning -> step.withPassed(false).withMessage(warning))
             .orElseGet(() -> step.withPassed(true).withMessage(OWN_ENCRYPTION_KEY_MESSAGE)));
+  }
+
+  @VisibleForTesting
+  static void addSigningKeyValidation(ValidationResponse validation) {
+    JwtSigningKey.KeyHealth health = JWTTokenGenerator.getInstance().getKeyHealth();
+    StepValidation step =
+        new StepValidation()
+            .withDescription(ValidationStepDescription.SIGNING_KEY.key)
+            .withPassed(health.passed())
+            .withMessage(health.message());
+    validation.setAdditionalProperty(SIGNING_KEY_VALIDATION_KEY, step);
   }
 
   /** Only an LDAP login depends on the directory, so only then does the status report on it. */
