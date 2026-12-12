@@ -177,8 +177,8 @@ generic shape.
   `admin` as one, so they still check that account when it exists and is not an admin.
 - A required property is enforced on the writes that set properties. Adding one, or making one
   required, leaves the terms in scope that lack a value editable: a description, owner or rename
-  edit, a bot or ingestion PUT that leaves the properties as stored, and a CSV row that names no
-  property all succeed. The first write that changes the term's definitions or values, or moves it,
+  edit, a bot or ingestion PUT that leaves the properties as stored, and a CSV row that leaves the
+  stored values as they are all succeed. The first write that changes the term's definitions or values, or moves it,
   needs the value, whether a person, an integration or a CSV import makes it. A
   workflow's write is the exception: approving a draft term whose scope gained a required property
   after it was written still approves it, and a periodic workflow that sets an attribute does not
@@ -188,8 +188,8 @@ generic shape.
   show the cost before `required: true` is saved.
 - A CSV row is held to the same rule. A new term whose `properties` cell leaves out a required value
   fails its row with the property name, in a dry run and in the import, and a cell that supplies
-  the value creates it. A row of an existing term with an empty cell that does not move it is not
-  checked for required values.
+  the value creates it. A row of an existing term that leaves its stored values as they are and
+  does not move it is not checked for required values, so re-importing an unedited export succeeds.
 - The Data Steward policy allows `EditPropertyValues` on `glossaryTerm` by default, in the rule
   `DataStewardPolicy-EditPropertyValuesRule`. Stewards set values and still cannot define, edit or
   delete a property. The 2.2.0 migration appends the rule to a stored policy once. The Data Consumer

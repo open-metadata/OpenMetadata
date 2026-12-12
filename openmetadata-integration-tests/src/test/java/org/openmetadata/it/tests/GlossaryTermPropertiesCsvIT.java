@@ -299,6 +299,30 @@ class GlossaryTermPropertiesCsvIT {
   }
 
   @Test
+  void anUnchangedRowOfATermWithValuesReimportsButAChangedOneNeedsTheNewRequiredValue(
+      TestNamespace ns) {
+    Glossary glossary =
+        glossary(
+            ns, "csvsame", region(), property("costCenter", GlossaryTermPropertyDatatype.STRING));
+    term(glossary, null, "Held", null, Map.of("region", List.of("EU")));
+    admin
+        .glossaries()
+        .patch(
+            glossary.getId().toString(),
+            patchDocument(op("replace", "/propertyDefinitions/1/required", "true")));
+    String unchanged = exportOf(admin, glossary);
+    assertTrue(unchanged.contains("region:EU"), unchanged);
+
+    for (boolean dryRun : List.of(true, false)) {
+      String result = importOf(admin, glossary, unchanged, dryRun);
+      assertFalse(result.contains("failure"), result);
+    }
+    String changed = importOf(admin, glossary, unchanged.replace("region:EU", "region:US"), true);
+    assertTrue(changed.contains("failure"), changed);
+    assertTrue(changed.contains("costCenter"), changed);
+  }
+
+  @Test
   void aRowMayReferenceATermAnEarlierRowOfTheSameFileCreates(TestNamespace ns) {
     Glossary glossary =
         glossary(

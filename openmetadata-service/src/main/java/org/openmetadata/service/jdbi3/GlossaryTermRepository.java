@@ -1374,8 +1374,13 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       propertyGuard.applyImportedValues(
           row, stored, new Imported(cell, lookup, hidden, singleValued));
     }
-    // Required values are checked on the writes that set properties: a new term, a move, or a cell.
-    if (stored == null || moved || !nullOrEmpty(cell)) {
+    // Required values are checked on the rows that set properties: a new term, a move, or a cell
+    // that changes the stored values. Re-importing an unedited export checks nothing.
+    final boolean valuesChanged =
+        stored == null
+            || GlossaryTermPropertyPermissions.changesValues(
+                stored.getPropertyValues(), row.getPropertyValues());
+    if (moved || valuesChanged) {
       propertyGuard.requireValuesForImport(row);
     }
   }
