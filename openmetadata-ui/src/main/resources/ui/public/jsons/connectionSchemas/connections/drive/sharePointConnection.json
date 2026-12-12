@@ -53,7 +53,7 @@
     },
     "driveId": {
       "title": "Drive ID",
-      "description": "SharePoint drive ID. If not provided, default document library will be used",
+      "description": "SharePoint drive (document library) ID. If not provided, every document library of the site is ingested.",
       "type": "string"
     },
     "connectionOptions": {
