@@ -27,8 +27,8 @@ import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARI
 import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_VARIABLE;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusiveForParentAndSubField;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.getUniqueTags;
-import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
+import static org.openmetadata.service.search.SearchRepository.ACCESS_FIELD_COPIES;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceMatch;
 import static org.openmetadata.service.util.EntityUtil.getId;
 
@@ -1227,7 +1227,7 @@ public class TagRepository extends EntityRepository<Tag> {
                 searchRepository
                     .getSearchClient()
                     .updateClassificationTagByFqnPrefix(
-                        GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, TAGS_FQN),
+                        ACCESS_FIELD_COPIES, oldFqn, newFqn, TAGS_FQN),
             "updateClassificationTagByFqnPrefix",
             null,
             newFqn,

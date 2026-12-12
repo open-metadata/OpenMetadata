@@ -62,6 +62,10 @@ class QueryCostRecordIndexTest {
             "keyword",
             fields.path("tier").path("properties").path("tagFQN").path("type").asText(),
             language);
+        // Written by the tag cascades that also run on cost records; left unmapped, the first
+        // write maps them as text, and every search that aggregates on them then fails.
+        assertEquals("keyword", fields.path("classificationTags").path("type").asText(), language);
+        assertEquals("keyword", fields.path("glossaryTags").path("type").asText(), language);
       }
     }
   }

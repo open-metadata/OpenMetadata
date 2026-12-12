@@ -1036,6 +1036,15 @@ public class SearchRepository {
         index, entityIndexMap, aliasIndexMap, clusterAlias);
   }
 
+  /**
+   * Where the cascades that rewrite another entity's tags across the global alias, on a rename, a
+   * move or a delete, also go: the indexes outside it whose documents copy those tags for search
+   * access control. One comma-separated target, which the search clients resolve
+   * (ADR:2026-11-19-query-cost-documents-inherit-query-access-fields).
+   */
+  public static final String ACCESS_FIELD_COPIES =
+      GLOBAL_SEARCH_ALIAS + "," + Entity.QUERY_COST_RECORD;
+
   // A query cost record carries the query's SQL, so a deny rule on the query must reach its cost
   // records too; they are indexed separately, so search RBAC treats them as a child of the query.
   private static final Map<String, Set<String>> RBAC_CHILD_TYPES =
@@ -2773,31 +2782,45 @@ public class SearchRepository {
         updates);
   }
 
+  /**
+   * Gives the documents holding a glossary term the tags it gains and takes away the ones it loses.
+   * Only a change to the term's own tags is sent: every other change would rewrite each of those
+   * documents, every cost record of a query using the term among them, and change none of them.
+   */
   public void propagateGlossaryTags(
       String entityType, String glossaryFQN, ChangeDescription changeDescription) {
+    Map<String, Object> fieldData = glossaryTermTagChanges(entityType, changeDescription);
+    if (!fieldData.isEmpty()) {
+      searchClient.updateChildren(
+          ACCESS_FIELD_COPIES,
+          new ImmutablePair<>(TAGS_FQN, glossaryFQN),
+          new ImmutablePair<>(UPDATE_ADDED_DELETE_GLOSSARY_TAGS, fieldData));
+    }
+  }
+
+  /** The tags a glossary term gains ({@code tagAdded}) and loses ({@code tagDeleted}). */
+  private Map<String, Object> glossaryTermTagChanges(
+      String entityType, ChangeDescription changeDescription) {
     Map<String, Object> fieldData = new HashMap<>();
     if (changeDescription != null && entityType.equalsIgnoreCase(Entity.GLOSSARY_TERM)) {
       for (FieldChange field : changeDescription.getFieldsAdded()) {
         if (propagateFields.contains(field.getName())) {
-          List<TagLabel> tagLabels =
-              JsonUtils.readObjects((String) field.getNewValue(), TagLabel.class);
-          tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
-          fieldData.put("tagAdded", tagLabels);
+          fieldData.put("tagAdded", derivedTags((String) field.getNewValue()));
         }
       }
       for (FieldChange field : changeDescription.getFieldsDeleted()) {
         if (propagateFields.contains(field.getName())) {
-          List<TagLabel> tagLabels =
-              JsonUtils.readObjects((String) field.getOldValue(), TagLabel.class);
-          tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
-          fieldData.put("tagDeleted", tagLabels);
+          fieldData.put("tagDeleted", derivedTags((String) field.getOldValue()));
         }
       }
-      searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
-          new ImmutablePair<>(TAGS_FQN, glossaryFQN),
-          new ImmutablePair<>(UPDATE_ADDED_DELETE_GLOSSARY_TAGS, fieldData));
     }
+    return fieldData;
+  }
+
+  private static List<TagLabel> derivedTags(String tagLabelsJson) {
+    List<TagLabel> tagLabels = JsonUtils.readObjects(tagLabelsJson, TagLabel.class);
+    tagLabels.forEach(tagLabel -> tagLabel.setLabelType(TagLabel.LabelType.DERIVED));
+    return tagLabels;
   }
 
   private static final String CERTIFICATION_FIELD = "certification";
@@ -3109,7 +3132,7 @@ public class SearchRepository {
         paramMap.put("updates", updates);
         paramMap.put("removes", removes);
         searchClient.updateChildren(
-            GLOBAL_SEARCH_ALIAS,
+            ACCESS_FIELD_COPIES,
             new ImmutablePair<>(TAGS_FQN, entity.getFullyQualifiedName()),
             new ImmutablePair<>(UPDATE_TAGS_FIELD_SCRIPT, paramMap));
       }
@@ -3705,7 +3728,7 @@ public class SearchRepository {
               Collections.singletonMap("fqn", entity.getFullyQualifiedName())));
 
       case Entity.TAG, Entity.GLOSSARY_TERM -> searchClient.updateChildren(
-          GLOBAL_SEARCH_ALIAS,
+          ACCESS_FIELD_COPIES,
           new ImmutablePair<>("tags.tagFQN", entity.getFullyQualifiedName()),
           new ImmutablePair<>(
               REMOVE_TAGS_CHILDREN_SCRIPT,
