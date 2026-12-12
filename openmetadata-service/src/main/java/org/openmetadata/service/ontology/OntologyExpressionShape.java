@@ -16,7 +16,9 @@ final class OntologyExpressionShape {
     final var kind = value.getKind();
     final boolean restriction = kind == OntologyExpressionKind.RESTRICTION;
     final boolean operands =
-        kind == OntologyExpressionKind.UNION || kind == OntologyExpressionKind.INTERSECTION;
+        kind == OntologyExpressionKind.UNION
+            || kind == OntologyExpressionKind.INTERSECTION
+            || kind == OntologyExpressionKind.COMPLEMENT;
     if ((value.getClassIri() != null && kind != OntologyExpressionKind.NAMED_CLASS)
         || (!nullOrEmpty(value.getOperands()) && !operands)
         || (!nullOrEmpty(value.getIndividualIris()) && kind != OntologyExpressionKind.ONE_OF)

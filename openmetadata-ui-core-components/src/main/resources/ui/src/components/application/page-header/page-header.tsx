@@ -188,22 +188,35 @@ export const PageHeader = ({
       variant="default">
       <Box direction="col" gap={2}>
         {renderBreadcrumb(breadcrumb)}
-        <Box align="center" direction="row" gap={4}>
-          {leadingNode}
+        {/* Wraps so the actions drop below the title on narrow screens
+            instead of squeezing it. The icon and title stay together in one
+            non-wrapping group that keeps a readable width. */}
+        <Box align="center" direction="row" gap={4} wrap="wrap">
           <Box
-            className={cx(
-              'tw:min-w-0 tw:flex-1',
-              hasStats ? 'tw:gap-2' : 'tw:gap-0.5'
-            )}
-            direction="col">
-            <Box align="center" className="tw:min-w-0" direction="row" gap={2}>
-              {renderTitle(title)}
-              {badge != null && (
-                <Box className="tw:shrink-0 tw:empty:hidden">{badge}</Box>
+            align="center"
+            className="tw:min-w-0 tw:flex-1 tw:basis-60"
+            direction="row"
+            gap={4}>
+            {leadingNode}
+            <Box
+              className={cx(
+                'tw:min-w-0 tw:flex-1',
+                hasStats ? 'tw:gap-2' : 'tw:gap-0.5'
               )}
+              direction="col">
+              <Box
+                align="center"
+                className="tw:min-w-0"
+                direction="row"
+                gap={2}>
+                {renderTitle(title)}
+                {badge != null && (
+                  <Box className="tw:shrink-0 tw:empty:hidden">{badge}</Box>
+                )}
+              </Box>
+              {subtitle ? renderSubtitle(subtitle) : null}
+              {meta}
             </Box>
-            {subtitle ? renderSubtitle(subtitle) : null}
-            {meta}
           </Box>
           {search || actions ? (
             <Box

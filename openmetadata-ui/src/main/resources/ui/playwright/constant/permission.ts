@@ -13,13 +13,6 @@
 import { PolicyRulesType } from '../support/access-control/PoliciesClass';
 import { uuid } from '../utils/common';
 
-export const DEFAULT_POLICIES = {
-  dataConsumerPolicy: 'Data Consumer Policy',
-  dataStewardPolicy: 'Data Steward Policy',
-  organizationPolicy: 'Organization Policy',
-  teamOnlyAccessPolicy: 'Team only access Policy',
-};
-
 export const SYSTEM_POLICY_NAMES = {
   taskAuthorPolicy: 'TaskAuthorPolicy',
 };
@@ -36,31 +29,10 @@ export enum ResourceEntity {
   TEST_SUITE = 'testSuite',
 }
 
-export const RULE_DETAILS = {
-  resources: 'All',
-  operations: 'All',
-  effect: 'Allow',
-  condition: 'isOwner()',
-  inValidCondition: 'isOwner(',
-};
-
-export const ERROR_MESSAGE_VALIDATION = {
-  lastPolicyCannotBeRemoved: 'At least one policy is required in a role',
-  lastRuleCannotBeRemoved: 'At least one rule is required in a policy',
-};
-
-export const POLICY_NAME = `Policy-test-${uuid()}`;
+const POLICY_NAME = `Policy-test-${uuid()}`;
 export const DESCRIPTION = `This is ${POLICY_NAME} description`;
 
 export const RULE_NAME = `Rule / test-${uuid()}`;
-export const RULE_DESCRIPTION = `This is ${RULE_NAME} description`;
-export const UPDATED_DESCRIPTION = 'This is updated description';
-export const UPDATED_POLICY_NAME = `PW Updated ${POLICY_NAME}`;
-
-export const NEW_RULE_NAME = `New / Rule-test-${uuid()}`;
-export const NEW_RULE_DESCRIPTION = `This is ${NEW_RULE_NAME} description`;
-
-export const UPDATED_RULE_NAME = `New-Rule-test-${uuid()}-updated`;
 
 export const DATA_STEWARD_RULES: PolicyRulesType[] = [
   {

@@ -18,7 +18,6 @@ import { INVALID_NAMES, NAME_VALIDATION_ERROR } from '../constant/common';
 import {
   dismissToasts,
   fillDescriptionBox,
-  getDescriptionBox,
   scrollIntoViewAndSettle,
 } from './common';
 import { GlossaryTermRef, pickGlossaryTermInField } from './glossaryPicker';
@@ -106,10 +105,10 @@ export const getReferenceNameInput = (form: Locator, index: number) =>
 export const getReferenceUrlInput = (form: Locator, index: number) =>
   form.locator(`#url-${index}`);
 
-export const getMutuallyExclusiveAlert = (form: Locator) =>
+const getMutuallyExclusiveAlert = (form: Locator) =>
   form.getByTestId('form-item-alert');
 
-export const getMutuallyExclusiveToggle = (form: Locator) =>
+const getMutuallyExclusiveToggle = (form: Locator) =>
   form.getByTestId('mutually-exclusive-button');
 
 // Open
@@ -268,20 +267,6 @@ export const addReferencesInGlossaryTermForm = async (
   }
 };
 
-/** Overwrites the given fields of an existing reference row. */
-export const updateReferenceInGlossaryTermForm = async (
-  form: Locator,
-  index: number,
-  reference: Partial<GlossaryFormReference>
-) => {
-  if (!isUndefined(reference.name)) {
-    await getReferenceNameInput(form, index).fill(reference.name);
-  }
-  if (!isUndefined(reference.endpoint)) {
-    await getReferenceUrlInput(form, index).fill(reference.endpoint);
-  }
-};
-
 export const removeReferenceInGlossaryTermForm = async (
   form: Locator,
   index: number
@@ -317,11 +302,7 @@ export const selectStyleIcon = async (
   await page.getByRole('button', { name: iconName, exact: true }).click();
 };
 
-export const fillStyleIconUrl = async (
-  page: Page,
-  form: Locator,
-  iconUrl: string
-) => {
+const fillStyleIconUrl = async (page: Page, form: Locator, iconUrl: string) => {
   await form.getByTestId('icon-picker-btn').click();
   await page.getByRole('tab', { name: 'URL' }).click();
 
@@ -348,17 +329,6 @@ export const setMutuallyExclusive = async (form: Locator, enabled: boolean) => {
   }
 
   await expect(alert).toBeVisible({ visible: enabled });
-};
-
-export const replaceFormDescription = async (
-  form: Locator,
-  description: string
-) => {
-  const editor = getDescriptionBox(form);
-
-  await expect(editor).toHaveCount(1);
-  await editor.clear();
-  await editor.fill(description);
 };
 
 // Fill
@@ -502,15 +472,6 @@ export const saveGlossaryFormExpectingError = async (
   }
 };
 
-export const cancelGlossaryForm = async (
-  page: Page,
-  kind: GlossaryFormKind
-) => {
-  await page.getByTestId(DRAWER[kind].cancel).click();
-
-  await expect(getGlossaryFormDrawer(page, kind)).toBeHidden();
-};
-
 // Validation
 
 const getFormByKind = (page: Page, kind: GlossaryFormKind) =>
@@ -552,19 +513,6 @@ export const validateGlossaryFormRequiredFields = async (form: Locator) => {
   ).toBeVisible();
 };
 
-// End-to-end flows
-
-/** Opens, fills and saves the Add Glossary drawer; resolves the create response. */
-export const createGlossaryFromForm = async (
-  page: Page,
-  fields: AddGlossaryFormFields
-) => {
-  const form = await openAddGlossaryForm(page);
-  await fillGlossaryForm(page, form, fields);
-
-  return saveGlossaryForm(page);
-};
-
 /** Opens, fills and saves the Add Glossary Term drawer; resolves the create response. */
 export const createGlossaryTermFromForm = async (
   page: Page,
@@ -575,16 +523,4 @@ export const createGlossaryTermFromForm = async (
   await fillGlossaryTermForm(page, form, fields);
 
   return saveGlossaryTermForm(page, 'create');
-};
-
-/** Opens a term's edit drawer, fills it and saves; resolves the patch response. */
-export const editGlossaryTermFromForm = async (
-  page: Page,
-  termFqn: string,
-  fields: GlossaryTermFormFields
-) => {
-  const form = await openEditGlossaryTermForm(page, termFqn);
-  await fillGlossaryTermForm(page, form, fields);
-
-  return saveGlossaryTermForm(page, 'edit');
 };

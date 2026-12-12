@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiPredicate;
 import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.Property;
@@ -54,16 +55,24 @@ final class RdfSourceNormalizer {
       Set.of(RDF.HTML.getURI(), RDF.xmlLiteral.getURI());
   private static final String ENGLISH = "en";
 
+  private final BiPredicate<Resource, Property> retained;
   private final Model model;
   private final RdfSkipLedger ledger;
 
-  private RdfSourceNormalizer(final Model model, final RdfSkipLedger ledger) {
+  private RdfSourceNormalizer(
+      final Model model,
+      final RdfSkipLedger ledger,
+      final BiPredicate<Resource, Property> retained) {
+    this.retained = retained;
     this.model = model;
     this.ledger = ledger;
   }
 
-  static void normalize(final Model model, final RdfSkipLedger ledger) {
-    final RdfSourceNormalizer normalizer = new RdfSourceNormalizer(model, ledger);
+  static void normalize(
+      final Model model,
+      final RdfSkipLedger ledger,
+      final BiPredicate<Resource, Property> retained) {
+    final RdfSourceNormalizer normalizer = new RdfSourceNormalizer(model, ledger, retained);
     normalizer.dropImports();
     DESCRIPTIONS.forEach(normalizer::dropDescriptionsThatAreNotText);
     TEXT_PREDICATES.forEach(normalizer::preferOneLanguage);
@@ -124,6 +133,9 @@ final class RdfSourceNormalizer {
    */
   private void preferOneLanguage(final Property predicate) {
     for (final Resource subject : model.listSubjectsWithProperty(predicate).toList()) {
+      if (usesFunctionalAnnotations(subject)) {
+        continue;
+      }
       final List<Statement> literals = literalsOf(subject, predicate);
       final Set<String> tags = tagsOf(literals);
       if (!tags.isEmpty()) {
@@ -132,6 +144,18 @@ final class RdfSourceNormalizer {
         literals.forEach(statement -> settle(statement, keep));
       }
     }
+  }
+
+  private boolean usesFunctionalAnnotations(final Resource subject) {
+    return model.contains(subject, RDF.type, OWL2.Axiom)
+        || model.contains(subject, RDF.type, OWL2.AllDisjointClasses)
+        || model.contains(subject, RDF.type, OWL2.AllDisjointProperties)
+        || model.contains(subject, RDF.type, OWL2.AllDifferent)
+        || model.contains(subject, RDF.type, OWL2.NegativePropertyAssertion)
+        || model.contains(subject, RDF.type, OWL2.NamedIndividual)
+            && !model.contains(subject, RDF.type, OWL2.Class)
+            && !model.contains(subject, RDF.type, SKOS.Concept)
+            && !model.contains(subject, RDF.type, RDFS.Class);
   }
 
   private List<Statement> literalsOf(final Resource subject, final Property predicate) {
@@ -175,7 +199,7 @@ final class RdfSourceNormalizer {
           statement.getSubject(),
           statement.getPredicate(),
           statement.getLiteral().getLexicalForm());
-    } else {
+    } else if (!retained.test(statement.getSubject(), statement.getPredicate())) {
       ledger.skip(NativeOntologyImportSkipReason.NON_PREFERRED_LANGUAGE, statement);
     }
   }
@@ -183,6 +207,9 @@ final class RdfSourceNormalizer {
   /** The smallest value by lexical form, datatype, then kind, so the choice never depends on parse order. */
   private void keepFirstValue(final Property predicate) {
     for (final Resource subject : model.listSubjectsWithProperty(predicate).toList()) {
+      if (usesFunctionalAnnotations(subject)) {
+        continue;
+      }
       final List<Statement> values =
           new ArrayList<>(model.listStatements(subject, predicate, (RDFNode) null).toList());
       if (values.size() > 1 && !model.contains(subject, RDF.type, OWL2.Axiom)) {
@@ -193,7 +220,9 @@ final class RdfSourceNormalizer {
   }
 
   private void drop(final Statement extra) {
-    ledger.skip(NativeOntologyImportSkipReason.EXTRA_VALUE, extra);
+    if (!retained.test(extra.getSubject(), extra.getPredicate())) {
+      ledger.skip(NativeOntologyImportSkipReason.EXTRA_VALUE, extra);
+    }
     model.remove(extra);
   }
 

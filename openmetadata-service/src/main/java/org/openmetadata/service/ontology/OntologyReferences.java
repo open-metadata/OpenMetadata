@@ -20,6 +20,7 @@ import org.openmetadata.schema.type.OntologyReferenceRole;
 import org.openmetadata.schema.type.OntologyShapeConstraint;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.rdf.OwlSyntaxDocumentReader;
 
 /** Rebuildable semantic-reference index input; the entity JSON remains authoritative. */
 public final class OntologyReferences {
@@ -106,6 +107,21 @@ public final class OntologyReferences {
     add(OntologyReferenceRole.PROPERTY, axiom.getPropertyIri());
     add(OntologyReferenceRole.INDIVIDUAL, axiom.getTargetIri());
     literal(axiom.getLiteral());
+    if (axiom.getFunctionalSyntax() != null) {
+      OwlSyntaxDocumentReader.singleAxiom(axiom.getFunctionalSyntax())
+          .signature()
+          .forEach(
+              entity ->
+                  add(
+                      entity.isOWLClass()
+                          ? OntologyReferenceRole.CLASS_EXPRESSION
+                          : entity.isOWLNamedIndividual()
+                              ? OntologyReferenceRole.INDIVIDUAL
+                              : entity.isOWLDatatype()
+                                  ? OntologyReferenceRole.DATATYPE
+                                  : OntologyReferenceRole.PROPERTY,
+                      entity.getIRI().toURI()));
+    }
     final ArrayDeque<OntologyExpression> pending = new ArrayDeque<>();
     schedule(pending, axiom.getExpressions());
     while (!pending.isEmpty()) {

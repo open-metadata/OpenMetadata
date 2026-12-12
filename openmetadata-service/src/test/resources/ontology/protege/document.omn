@@ -1,0 +1,106 @@
+Prefix: owl: <http://www.w3.org/2002/07/owl#>
+Prefix: rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+Prefix: xml: <http://www.w3.org/XML/1998/namespace>
+Prefix: xsd: <http://www.w3.org/2001/XMLSchema#>
+Prefix: : <https://example.org/studio-interop>
+
+
+
+Ontology: <https://example.org/studio-interop>
+<https://example.org/studio-interop/v1>
+
+AnnotationProperty: rdfs:label
+
+    
+Datatype: rdf:PlainLiteral
+
+    
+Datatype: xsd:integer
+
+    
+ObjectProperty: <https://example.org/studio-interop#hasChild>
+
+    Domain: 
+        <https://example.org/studio-interop#Person>
+    
+    Range: 
+        <https://example.org/studio-interop#Person>
+    
+    InverseOf: 
+        <https://example.org/studio-interop#hasParent>
+    
+    
+ObjectProperty: <https://example.org/studio-interop#hasGrandchild>
+
+    SubPropertyChain: 
+        <https://example.org/studio-interop#hasChild> o <https://example.org/studio-interop#hasChild>
+    
+    
+ObjectProperty: <https://example.org/studio-interop#hasParent>
+
+    InverseOf: 
+        <https://example.org/studio-interop#hasChild>
+    
+    
+DataProperty: <https://example.org/studio-interop#age>
+
+    Characteristics: 
+        Functional
+    
+    Range: 
+        xsd:integer
+    
+    
+Class: <https://example.org/studio-interop#Child>
+
+    SubClassOf: 
+        <https://example.org/studio-interop#Person>
+    
+    
+Class: <https://example.org/studio-interop#OnlyChild>
+
+    SubClassOf: 
+        <https://example.org/studio-interop#hasParent> exactly 1 <https://example.org/studio-interop#Person>
+    
+    DisjointWith: 
+        <https://example.org/studio-interop#Parent>
+    
+    
+Class: <https://example.org/studio-interop#Parent>
+
+    EquivalentTo: 
+        <https://example.org/studio-interop#hasChild> some <https://example.org/studio-interop#Person>
+    
+    SubClassOf: 
+        <https://example.org/studio-interop#Person>
+    
+    DisjointWith: 
+        <https://example.org/studio-interop#OnlyChild>
+    
+    
+Class: <https://example.org/studio-interop#Person>
+
+    Annotations: 
+        rdfs:label "Person"@en,
+        rdfs:label "Personne"@fr
+    
+    
+Individual: <https://example.org/studio-interop#alice>
+
+    Types: 
+        <https://example.org/studio-interop#Person>
+    
+    Facts:  
+     <https://example.org/studio-interop#hasChild>  <https://example.org/studio-interop#bob>
+    
+    
+Individual: <https://example.org/studio-interop#bob>
+
+    Types: 
+        <https://example.org/studio-interop#Person>
+    
+    Facts:  
+     <https://example.org/studio-interop#age>  7
+    
+    

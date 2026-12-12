@@ -29,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.security.JwtFilter;
 import org.openmetadata.service.util.ParallelStreamUtil;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 @Slf4j
 @Provider
@@ -97,6 +98,11 @@ public class EventFilter implements ContainerResponseFilter {
         .forEach(
             eventHandler ->
                 ParallelStreamUtil.runAsync(
-                    () -> eventHandler.process(requestContext, responseContext), forkJoinPool));
+                    () -> {
+                      PerRequestContextCleaner.runInCleanContext(
+                          () -> eventHandler.process(requestContext, responseContext));
+                      return null;
+                    },
+                    forkJoinPool));
   }
 }

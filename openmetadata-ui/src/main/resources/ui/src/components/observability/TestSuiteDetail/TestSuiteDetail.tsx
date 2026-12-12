@@ -391,7 +391,7 @@ const TestSuiteDetail = () => {
       />
       <PageLayout.Header>
         <Box
-          className="tw:relative tw:rounded-xl tw:border tw:border-border-secondary tw:bg-primary tw:px-5 tw:py-4 data-assets-header-container"
+          className="tw:relative tw:rounded-xl tw:border tw:border-border-secondary tw:bg-surface tw:px-5 tw:py-4 data-assets-header-container"
           data-testid="test-suite-header-container"
           direction="col"
           gap={4}>
@@ -461,7 +461,7 @@ const TestSuiteDetail = () => {
                 />
               </Box>
             </Box>
-            <div className="test-suite-details-header w-full">
+            <div className="test-suite-details-header w-full tw:flex tw:flex-wrap tw:items-start tw:justify-start tw:gap-4.5">
               <DomainLabel
                 headerLayout
                 showDashPlaceholder

@@ -28,6 +28,7 @@ public final class OntologyAxiomMapper implements EntityMapper<OntologyAxiom, Cr
                 Entity.ONTOLOGY, request.getOntology(), Include.NON_DELETED))
         .withAxiomType(request.getAxiomType())
         .withSubjectIri(request.getSubjectIri())
+        .withFunctionalSyntax(request.getFunctionalSyntax())
         .withExpressions(request.getExpressions())
         .withPropertyIri(request.getPropertyIri())
         .withTargetIri(request.getTargetIri())

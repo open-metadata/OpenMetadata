@@ -27,7 +27,9 @@ import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyLiteral;
+import org.openmetadata.schema.type.OntologyTextAnnotation;
 import org.openmetadata.schema.type.RelationshipCharacteristic;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.ontology.NativeOntologyCsvCodec.Column;
 import org.openmetadata.service.ontology.NativeOntologyCsvCodec.RowKind;
 
@@ -123,6 +125,13 @@ final class NativeOntologyCsvWriter {
   }
 
   /** A definition made through the API may have no display name; its name is what readers see. */
+  private static void annotations(
+      final Map<Column, String> row, final Set<OntologyTextAnnotation> values) {
+    if (!nullOrEmpty(values)) {
+      put(row, Column.TEXT_ANNOTATIONS, JsonUtils.pojoToJson(values));
+    }
+  }
+
   private static String labelOf(final OntologyDefinition definition) {
     return nullOrEmpty(definition.getDisplayName())
         ? definition.getName()
@@ -131,6 +140,7 @@ final class NativeOntologyCsvWriter {
 
   private Map<Column, String> conceptRow(final OntologyConcept concept) {
     final Map<Column, String> row = row(RowKind.CONCEPT);
+    annotations(row, concept.getTextAnnotations());
     put(row, Column.IRI, concept.getIri().toString());
     put(row, Column.LABEL, labelOf(concept));
     put(row, Column.DESCRIPTION, concept.getDescription());
@@ -160,6 +170,7 @@ final class NativeOntologyCsvWriter {
 
   private Map<Column, String> propertyRow(final OntologyProperty property) {
     final Map<Column, String> row = row(RowKind.PROPERTY);
+    annotations(row, property.getTextAnnotations());
     put(row, Column.IRI, property.getIri().toString());
     put(row, Column.LABEL, labelOf(property));
     put(row, Column.DESCRIPTION, property.getDescription());
@@ -214,6 +225,7 @@ final class NativeOntologyCsvWriter {
     final Map<Column, String> row = row(RowKind.AXIOM);
     put(row, Column.IRI, axiom.getSubjectIri().toString());
     put(row, Column.AXIOM_TYPE, axiom.getAxiomType().toString());
+    put(row, Column.FUNCTIONAL_SYNTAX, axiom.getFunctionalSyntax());
     put(
         row,
         Column.PROPERTY,
