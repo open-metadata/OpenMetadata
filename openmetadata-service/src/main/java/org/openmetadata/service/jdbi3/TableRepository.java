@@ -1738,14 +1738,17 @@ public class TableRepository extends EntityRepository<Table> {
    * Issue #25491: a hard delete sweeps the table's RELATED_TO edges but not the tableConstraints
    * JSON of the tables that referred to it, leaving foreign keys dangling on a table that no
    * longer exists — and unlinking such a key later failed on the missing table, blocking every
-   * write to the referring table. Runs in the delete's cleanup transaction, before the edge sweep,
-   * so the referring tables' updates can still resolve and unlink the table being deleted.
+   * write to the referring table. ADR:2026-12-12-hard-deleting-a-table-drops-the-foreign-keys-that-referred-to-it
+   * The single delete runs this in its cleanup transaction; the bulk cascade runs it per chunk,
+   * before the chunk's reference sweep, and skips referrers the same cascade is deleting.
    */
-  private void dropConstraintsReferringToDeletedTable(String deletedBy, Table table) {
+  private void dropConstraintsReferringToDeletedTable(
+      String deletedBy, Table table, Set<UUID> referrersBeingDeleted) {
     List<EntityReference> referrers =
         findFrom(table.getId(), TABLE, Relationship.RELATED_TO, TABLE, ALL);
     for (EntityReference referrer : referrers) {
-      if (!referrer.getId().equals(table.getId())) {
+      if (!referrer.getId().equals(table.getId())
+          && !referrersBeingDeleted.contains(referrer.getId())) {
         dropStoredConstraints(
             referrer.getId(),
             deletedBy,
@@ -2006,9 +2009,26 @@ public class TableRepository extends EntityRepository<Table> {
   /** Only reached on hard delete, so soft-deleted tables keep serving their satellite data. */
   @Override
   protected void entitySpecificCleanup(String deletedBy, Table table) {
+    cleanupTable(deletedBy, table, Set.of());
+  }
+
+  /**
+   * The bulk cascade runs this hook per chunk, before the chunk's reference sweep, so a referrer
+   * the same cascade is deleting would be PATCHed right before its row is deleted. Referrers in
+   * the batch are skipped: the cascade deletes them and sweeps their edges anyway.
+   */
+  @Override
+  protected void bulkEntitySpecificCleanup(List<Table> entities, String deletedBy) {
+    Set<UUID> deleting = entities.stream().map(Table::getId).collect(Collectors.toSet());
+    for (Table table : entities) {
+      cleanupTable(deletedBy, table, deleting);
+    }
+  }
+
+  private void cleanupTable(String deletedBy, Table table, Set<UUID> referrersBeingDeleted) {
     deleteResidualTestCases(table, deletedBy);
     deleteResidualExecutableTestSuite(table, deletedBy);
-    dropConstraintsReferringToDeletedTable(deletedBy, table);
+    dropConstraintsReferringToDeletedTable(deletedBy, table, referrersBeingDeleted);
   }
 
   @Override
