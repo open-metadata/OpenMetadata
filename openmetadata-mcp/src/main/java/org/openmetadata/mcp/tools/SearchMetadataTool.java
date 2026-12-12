@@ -34,6 +34,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.search.SearchAccessDecision;
+import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
@@ -52,6 +53,8 @@ public class SearchMetadataTool implements McpTool {
   private static final String CERTIFICATION_FIELD = "certification";
   private static final String LIFE_CYCLE_FIELD = "lifeCycle";
   private static final String UPSTREAM_LINEAGE_FIELD = "upstreamLineage";
+  private static final Set<String> LINEAGE_FIELDS =
+      Set.of(UPSTREAM_LINEAGE_FIELD, "lineageSqlQueries");
   private static final String FROM_ENTITY_KEY = "fromEntity";
   private static final String PIPELINE_KEY = "pipeline";
   private static final String PIPELINE_ENTITY_TYPE_KEY = "pipelineEntityType";
@@ -338,14 +341,19 @@ public class SearchMetadataTool implements McpTool {
             .withTrackTotalHits(true);
 
     SubjectContext subjectContext = getSubjectContext(securityContext);
+    SearchAccessDecision decision =
+        searchAccessDecision == null ? SearchAccessDecision.capture() : searchAccessDecision;
     Response response =
-        searchAccessDecision == null
-            ? Entity.getSearchRepository().search(searchRequest, subjectContext)
-            : Entity.getSearchRepository()
-                .search(searchRequest, subjectContext, searchAccessDecision);
+        Entity.getSearchRepository().search(searchRequest, subjectContext, decision);
     response =
         TestCaseSearchMasker.maskSearch(
             response, authorizer, securityContext, Entity.getSearchRepository(), searchRequest);
+    // Only requested lineage reaches the caller, so only then is it worth deciding.
+    if (requestedFields.stream().anyMatch(LINEAGE_FIELDS::contains)) {
+      response =
+          SearchHitLineageFilter.filter(
+              response, authorizer, securityContext, subjectContext, decision);
+    }
 
     Map<String, Object> searchResponse;
     if (response.getEntity() instanceof String responseStr) {
