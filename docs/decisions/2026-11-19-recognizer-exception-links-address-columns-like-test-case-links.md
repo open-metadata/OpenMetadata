@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-19 (initial)
 - **Deciders:** vamsibvv (proposed in #38162; maintainers review)
-- **Guard:** `ingestion/tests/unit/metadata/pii/test_tag_scoring.py`
+- **Guard:** `ingestion/tests/unit/pii/test_tag_scoring.py`
   (`test_exception_list_filtering*`)
 - **Related:** #38161, #38162, ADR:2026-10-27-nested-column-dq-tests-address-nested-paths
 

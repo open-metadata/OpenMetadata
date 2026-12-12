@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-15 (initial)
 - **Deciders:** akashverma0786
-- **Guard:** `ingestion/tests/unit/topology/database/test_unitycatalog_table_metadata.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/unitycatalog/test_unitycatalog_table_metadata.py`
 - **Related:** ADR:2026-11-15-unity-catalog-table-types-come-from-the-securable-kind
 
 ## Context

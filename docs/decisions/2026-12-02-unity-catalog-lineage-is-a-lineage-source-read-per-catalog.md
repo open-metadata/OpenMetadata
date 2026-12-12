@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-02 (initial)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `TestViewLineage` and `TestNativeLineageIsReadPerCatalog` in `ingestion/tests/unit/topology/database/test_unity_catalog_lineage.py`
+- **Guard:** `TestViewLineage` and `TestNativeLineageIsReadPerCatalog` in `ingestion/tests/unit/ingestion/source/database/unitycatalog/test_unity_catalog_lineage.py`
 - **Related:** #39541, #18558, ADR:2026-10-19-unity-catalog-lineage-resolves-only-upstreams-across-services
 
 ## Context

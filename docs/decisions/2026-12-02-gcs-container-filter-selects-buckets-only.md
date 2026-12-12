@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-02 (initial)
 - **Deciders:** ulixius9
 - **Guard:** `StorageUnitTest._ingest_bucket` tests in
-  `ingestion/tests/unit/topology/storage/test_gcs_storage.py` (they run with the fixture's
+  `ingestion/tests/unit/ingestion/source/storage/gcs/test_gcs_storage.py` (they run with the fixture's
   `includes: ["^test_*"]` set and expect the manifest's child containers)
 - **Related:** #24823 (S3 applies the pattern to dataPaths)
 

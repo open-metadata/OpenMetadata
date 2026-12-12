@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-05 (initial)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `ingestion/tests/unit/test_dbt.py` warning and source-freshness result tests
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/dbt/test_dbt.py` warning and source-freshness result tests
 - **Related:** https://github.com/open-metadata/OpenMetadata/issues/26538
 
 ## Context

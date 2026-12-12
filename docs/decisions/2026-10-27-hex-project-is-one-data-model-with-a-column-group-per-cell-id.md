@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-27 (initial) · v2 2026-10-29 (cells reading a broken cell keep their groups) · v3 2026-11-04 (tables link to the data model, never to the dashboard)
 - **Deciders:** Hex connector maintainers (review of the Hex data models PR, #36357)
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_hex_cell_lineage.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/hex/test_hex_cell_lineage.py`
   (`test_one_data_model_per_project_with_a_struct_per_sql_cell`,
   `test_a_renamed_cell_keeps_its_column_group`, `test_a_bare_table_name_needs_a_schema`,
   `test_a_table_in_two_prefixes_gets_no_lineage`, `test_a_failed_read_keeps_the_existing_data_model`,

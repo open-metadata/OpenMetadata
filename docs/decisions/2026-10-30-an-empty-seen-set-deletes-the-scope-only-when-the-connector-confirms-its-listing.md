@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-30 (initial) · v2 2026-11-05 (MicroStrategy also confirms its listing)
 - **Deciders:** harshsoni2024
-- **Guard:** `BulkDeleteStaleIT` (`test_emptySeenFqns_withPopulatedScope_deletesNothing`, `test_emptySeenFqns_withAllowFlag_deletesWholeScope`), `ingestion/tests/unit/topology/test_delete_stale.py`, `ingestion/tests/unit/topology/dashboard/test_powerbi_confirmed_listing.py`
+- **Guard:** `BulkDeleteStaleIT` (`test_emptySeenFqns_withPopulatedScope_deletesNothing`, `test_emptySeenFqns_withAllowFlag_deletesWholeScope`), `ingestion/tests/unit/ingestion/api/test_delete_stale.py`, `ingestion/tests/unit/ingestion/source/dashboard/powerbi/test_powerbi_confirmed_listing.py`
 - **Related:** PowerBI `dataModelFilterPattern` matching no data model left every previously ingested one in place
 
 ## Context
