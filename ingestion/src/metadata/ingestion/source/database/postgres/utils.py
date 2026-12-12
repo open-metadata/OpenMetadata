@@ -79,8 +79,11 @@ def get_foreign_keys(self, connection, table_name, schema=None, postgresql_ignor
     table_oid = self.get_table_oid(connection, table_name, schema, info_cache=kw.get("info_cache"))
 
     # https://www.postgresql.org/docs/9.0/static/sql-createtable.html
+    # A dot inside a quoted identifier is part of the name, not a schema separator.
+    # PostgreSQL escapes quotes inside an identifier by doubling them.
+    identifier = r'(?:"(?:[^"]|"")*"|[^".\s()]+)'
     FK_REGEX = re.compile(  # noqa: N806
-        r"FOREIGN KEY \((.*?)\) REFERENCES (?:(.*?)\.)?(.*?)\((.*?)\)"
+        rf"FOREIGN KEY \((.*?)\) REFERENCES (?:({identifier})\.)?({identifier})\((.*?)\)"
         r"[\s]?(MATCH (FULL|PARTIAL|SIMPLE)+)?"
         r"[\s]?(ON UPDATE "
         r"(CASCADE|RESTRICT|NO ACTION|SET NULL|SET DEFAULT)+)?"
