@@ -403,6 +403,7 @@ export const getMessageFromArgumentName = (argumentName: string) => {
   const fieldTextEntityByArgument: Record<string, string> = {
     fqnList: t('label.fqn-uppercase'),
     domainList: t('label.domain'),
+    dataProductIdList: t('label.data-product'),
     tableNameList: namedEntity(t('label.table')),
     entityNameList: namedEntity(t('label.entity')),
     ownerNameList: namedEntity(t('label.owner-plural')),

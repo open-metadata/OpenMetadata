@@ -1,0 +1,178 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.alerting.matching;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import jakarta.ws.rs.BadRequestException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.events.AlertFilteringInput;
+import org.openmetadata.schema.entity.events.AlertType;
+import org.openmetadata.schema.entity.events.Argument;
+import org.openmetadata.schema.entity.events.ArgumentsInput;
+import org.openmetadata.schema.entity.events.Effect;
+import org.openmetadata.schema.entity.events.FilteringRules;
+import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.alerting.definition.AlertCatalog;
+import org.openmetadata.service.alerting.definition.AlertConditions;
+import org.openmetadata.service.alerting.definition.EventsSubscriptionRegistry;
+
+class DataProductMembershipChangesTest {
+  private static final String PRODUCT_A = "99bd5e65-8e02-4ed8-b602-64edfc3bd151";
+  private static final String PRODUCT_B = "0249bdc8-ab92-4935-9d8b-5501669a2c39";
+  private static final String PRODUCT_C = "4097ac77-f9de-4071-a820-ad92763710b3";
+  private static final String ALL_FILTER = "filterByAnyDataProductMembershipChange";
+  private static final String SELECTED_FILTER = "filterBySelectedDataProductMembershipChange";
+
+  @BeforeAll
+  static void loadCatalog() {
+    EventsSubscriptionRegistry.initialize(AlertCatalog.load());
+  }
+
+  @Test
+  void allProductsMatchesAnAssetAdditionAndASchemaRemoval() {
+    FilteringRules filter = compile(ALL_FILTER, List.of());
+    assertTrue(matches(filter, added(Entity.TABLE, PRODUCT_A)));
+    assertTrue(
+        matches(
+            filter,
+            updated(
+                Entity.DATABASE_SCHEMA,
+                new ChangeDescription()
+                    .withFieldsDeleted(List.of(delta().withOldValue(refs(PRODUCT_B)))))));
+  }
+
+  @Test
+  void selectedProductsMatchesChangedIdsNotTheRestOfTheAsset() {
+    FilteringRules filter = compile(SELECTED_FILTER, List.of(PRODUCT_A, PRODUCT_B));
+    assertTrue(matches(filter, added(Entity.TOPIC, PRODUCT_B)));
+    assertFalse(matches(filter, added(Entity.TABLE, PRODUCT_C)));
+  }
+
+  @Test
+  void aReplacementMatchesBothSidesButNotUnchangedMemberships() {
+    ChangeEvent event =
+        updated(
+            Entity.TABLE,
+            new ChangeDescription()
+                .withFieldsUpdated(
+                    List.of(
+                        delta()
+                            .withOldValue(refs(PRODUCT_A, PRODUCT_C))
+                            .withNewValue(refs(PRODUCT_B, PRODUCT_C)))));
+    assertTrue(matches(compile(SELECTED_FILTER, List.of(PRODUCT_A)), event));
+    assertTrue(matches(compile(SELECTED_FILTER, List.of(PRODUCT_B)), event));
+    assertFalse(matches(compile(SELECTED_FILTER, List.of(PRODUCT_C)), event));
+  }
+
+  @Test
+  void ignoresReordersAndChangesToRelatedReferenceNames() {
+    ChangeEvent event =
+        updated(
+            Entity.TABLE,
+            new ChangeDescription()
+                .withFieldsUpdated(
+                    List.of(
+                        delta()
+                            .withOldValue(refs(PRODUCT_A, PRODUCT_B))
+                            .withNewValue(
+                                List.of(
+                                    Map.of("id", PRODUCT_B, "name", "renamed"),
+                                    Map.of("id", PRODUCT_A))))));
+    assertFalse(matches(compile(ALL_FILTER, List.of()), event));
+  }
+
+  @Test
+  void ignoresUnrelatedFieldsLifecycleEventsAndTaskEvents() {
+    FilteringRules filter = compile(ALL_FILTER, List.of());
+    assertFalse(
+        matches(
+            filter,
+            updated(
+                Entity.TABLE,
+                new ChangeDescription()
+                    .withFieldsAdded(
+                        List.of(
+                            new FieldChange().withName("description").withNewValue("updated"))))));
+    assertFalse(
+        matches(filter, added(Entity.TABLE, PRODUCT_A).withEventType(EventType.ENTITY_CREATED)));
+    assertFalse(matches(filter, added(Entity.DATA_PRODUCT, PRODUCT_A)));
+    assertFalse(
+        matches(filter, added(Entity.THREAD, PRODUCT_A).withEventType(EventType.THREAD_CREATED)));
+  }
+
+  @Test
+  void malformedChangeDoesNotInventARemoval() {
+    ChangeEvent event =
+        updated(
+            Entity.TABLE,
+            new ChangeDescription()
+                .withFieldsUpdated(
+                    List.of(delta().withOldValue(refs(PRODUCT_A)).withNewValue("{"))));
+    assertFalse(matches(compile(ALL_FILTER, List.of()), event));
+  }
+
+  @Test
+  void selectedFilterCannotBeSavedWithoutASelection() {
+    assertThrows(BadRequestException.class, () -> compile(SELECTED_FILTER, List.of()));
+  }
+
+  private static FilteringRules compile(String name, List<String> ids) {
+    var filter = new ArgumentsInput().withName(name).withEffect(Effect.INCLUDE);
+    if (!ids.isEmpty()) {
+      filter.withArguments(List.of(new Argument().withName("dataProductIdList").withInput(ids)));
+    }
+    return AlertConditions.validateAndBuildFilteringConditions(
+        List.of("all"),
+        AlertType.NOTIFICATION,
+        new AlertFilteringInput().withFilters(List.of(filter)));
+  }
+
+  private static boolean matches(FilteringRules filter, ChangeEvent event) {
+    return AlertMatching.shouldTriggerAlert(event, filter)
+        && AlertMatching.evaluateAlertConditions(event, filter.getRules());
+  }
+
+  private static ChangeEvent added(String type, String id) {
+    return updated(
+        type, new ChangeDescription().withFieldsAdded(List.of(delta().withNewValue(refs(id)))));
+  }
+
+  private static ChangeEvent updated(String type, ChangeDescription change) {
+    return new ChangeEvent()
+        .withEntityType(type)
+        .withEventType(EventType.ENTITY_UPDATED)
+        .withChangeDescription(change);
+  }
+
+  private static FieldChange delta() {
+    return new FieldChange().withName(Entity.FIELD_DATA_PRODUCTS);
+  }
+
+  private static String refs(String... ids) {
+    return JsonUtils.pojoToJson(
+        Arrays.stream(ids).map(id -> Map.of("id", id, "type", "dataProduct")).toList());
+  }
+}

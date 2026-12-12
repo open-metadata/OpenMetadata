@@ -285,6 +285,13 @@ export const updateAlertAiValue = (
 /** Provides label and placeholder copy for text-based alert rule arguments. */
 export const getTextArgumentCopy = (argument: string, t: TFunction) => {
   switch (argument) {
+    case 'dataProductIdList':
+      return {
+        label: t('label.data-product'),
+        placeholder: t('label.search-by-type', {
+          type: t('label.data-product-lowercase'),
+        }),
+      };
     case 'domainList':
       return {
         label: t('label.domain'),
@@ -335,7 +342,6 @@ export const getTextArgumentCopy = (argument: string, t: TFunction) => {
           type: t('label.test-suite'),
         }),
       };
-    case 'entityNameList':
     default:
       return {
         label: t('label.entity'),
