@@ -79,7 +79,6 @@ const renderArrayItem = (item: unknown, index: number) =>
       data-testid="array-item"
       direction="col"
       gap={1}
-      // eslint-disable-next-line react/no-array-index-key
       key={index}>
       {Object.entries(item).map(([field, value]) => (
         <Typography
@@ -96,7 +95,6 @@ const renderArrayItem = (item: unknown, index: number) =>
     </Box>
   ) : (
     // Repeated values are valid in connection arrays, so value alone is not a unique key.
-    // eslint-disable-next-line react/no-array-index-key
     <Badge color="gray" key={`${item}-${index}`} size="sm" type="color">
       {String(item)}
     </Badge>
