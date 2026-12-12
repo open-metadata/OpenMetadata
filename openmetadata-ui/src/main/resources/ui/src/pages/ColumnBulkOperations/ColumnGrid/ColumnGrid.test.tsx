@@ -403,4 +403,48 @@ describe('ColumnGrid column name click', () => {
 
     expect(getDisplayNameInput()).toHaveValue('');
   });
+
+  it('counts every occurrence when the header select-all opens the edit drawer', async () => {
+    // One name in two tables, plus two names that occur once: 4 columns.
+    mockGetColumnGrid.mockResolvedValue({
+      columns: [
+        ...GRID_WITH_GROUP.columns,
+        {
+          columnName: 'amount',
+          hasVariations: false,
+          totalOccurrences: 1,
+          groups: [
+            {
+              groupId: 'amount-group',
+              dataType: 'INT',
+              occurrenceCount: 1,
+              occurrences: [
+                {
+                  columnFQN: 'svc.db.schema.invoices.amount',
+                  entityFQN: 'svc.db.schema.invoices',
+                  entityType: 'table',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      totalOccurrences: 4,
+      totalUniqueColumns: 3,
+    });
+
+    renderGrid();
+
+    await screen.findByTestId('column-row-amount');
+    fireEvent.click(
+      document.querySelector('thead [slot="selection"] input') as Element
+    );
+    fireEvent.click(screen.getByTestId('edit-button'));
+
+    expect(
+      await screen.findByDisplayValue(
+        '4 label.column-lowercase-plural label.selected-lowercase'
+      )
+    ).toBeInTheDocument();
+  });
 });
