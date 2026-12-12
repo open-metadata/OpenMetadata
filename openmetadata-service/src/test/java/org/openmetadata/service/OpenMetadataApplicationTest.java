@@ -14,6 +14,9 @@
 package org.openmetadata.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 import com.codahale.metrics.MetricRegistry;
 import io.dropwizard.core.server.DefaultServerFactory;
@@ -35,6 +38,10 @@ import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.Callback;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.openmetadata.schema.entity.app.App;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.service.apps.bundles.mcp.McpAppConstants;
 
 class OpenMetadataApplicationTest {
   @Test
@@ -72,6 +79,36 @@ class OpenMetadataApplicationTest {
       assertEquals(HttpStatus.OK_200, response.getStatus());
     } finally {
       server.stop();
+    }
+  }
+
+  @Test
+  void isMcpApplicationInstalledIncludesSoftDeletedApp() {
+    final OpenMetadataApplication application = new OpenMetadataApplication();
+    try (final MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock
+          .when(
+              () ->
+                  Entity.findEntityByNameOrNull(
+                      Entity.APPLICATION, McpAppConstants.MCP_APP_NAME, Include.ALL))
+          .thenReturn(new App().withDeleted(true));
+
+      assertTrue(application.isMcpApplicationInstalled());
+    }
+  }
+
+  @Test
+  void isMcpApplicationInstalledReturnsFalseWhenUninstalled() {
+    final OpenMetadataApplication application = new OpenMetadataApplication();
+    try (final MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock
+          .when(
+              () ->
+                  Entity.findEntityByNameOrNull(
+                      Entity.APPLICATION, McpAppConstants.MCP_APP_NAME, Include.ALL))
+          .thenReturn(null);
+
+      assertFalse(application.isMcpApplicationInstalled());
     }
   }
 
