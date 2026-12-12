@@ -327,8 +327,7 @@ const getTopicOverview = (topicDetails: Topic) => {
 };
 
 const getPipelineOverview = (pipelineDetails: Pipeline) => {
-  const { owners, tags, sourceUrl, service, displayName, domains } =
-    pipelineDetails;
+  const { owners, tags, sourceUrl, service, domains } = pipelineDetails;
   const tier = getTierTags(tags ?? []);
   const serviceDisplayName = getEntityName(service);
 
@@ -337,7 +336,7 @@ const getPipelineOverview = (pipelineDetails: Pipeline) => {
     {
       name: `${i18n.t('label.pipeline')} ${i18n.t('label.url-uppercase')}`,
       dataTestId: 'pipeline-url-label',
-      value: renderHighlightedText(displayName ?? '') || NO_DATA,
+      value: renderHighlightedText(getEntityName(pipelineDetails)) || NO_DATA,
       url: sourceUrl,
       isLink: true,
       isExternal: true,
