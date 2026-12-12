@@ -1,9 +1,9 @@
 # A masked connection secret is restored only while the connection still points at the same endpoint
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-24 (initial); v2 2026-10-24 (fail-closed: exempt known-safe fields rather than enumerate endpoint fields); v3 2026-10-30 (ingestion pipeline sources); v4 2026-10-30 (a storage manifest no schema matches); v5 2026-11-03 (typed-over password-map entries count as retargets); v6 2026-11-06 (declared map keys rotate like scalar secrets); v7 2026-11-25 (test suite service connections: retarget guard, serviceName identity, and fail-closed typing; a PUT keeps masked pipeline secrets as a PATCH does)
+- **Revisions:** v1 2026-10-24 (initial); v2 2026-10-24 (fail-closed: exempt known-safe fields rather than enumerate endpoint fields); v3 2026-10-30 (ingestion pipeline sources); v4 2026-10-30 (a storage manifest no schema matches); v5 2026-11-03 (typed-over password-map entries count as retargets); v6 2026-11-06 (declared map keys rotate like scalar secrets); v7 2026-11-25 (test suite service connections: retarget guard, serviceName identity, and fail-closed typing; a PUT keeps masked pipeline secrets as a PATCH does); v8 2026-12-08 (restore and soft delete re-store a storage manifest no schema matches; a PUT onto a soft-deleted pipeline is held to the schema)
 - **Deciders:** backend security
-- **Guard:** `ConnectionSecretsGuardTest`; `IngestionPipelineBuilderTest`; `ReflectionUtilCollectionKeysTest`; `IngestionPipelineResourceIT.test_dbtTokenMustBeReenteredWhenTheSourceMoves`, `IngestionPipelineResourceIT.test_storageManifestMatchingNoSourceSchemaIsRefused`, `IngestionPipelineResourceIT.test_testSuiteConnectionSecretsAreMaskedForReaders`, `IngestionPipelineResourceIT.test_testSuiteConnectionOfNoKnownTypeIsRefused`, `IngestionPipelineResourceIT.test_testSuiteConnectionSecretsMustBeReenteredWhenRetargeted`, `IngestionPipelineResourceIT.test_putOfAPipelineReadMaskedKeepsItsStoredSecrets`, `IngestionPipelineResourceIT.test_putOfAMaskWithNoStoredSecretIsRefused`
+- **Guard:** `ConnectionSecretsGuardTest`; `IngestionPipelineBuilderTest`; `ReflectionUtilCollectionKeysTest`; `IngestionPipelineResourceIT.test_dbtTokenMustBeReenteredWhenTheSourceMoves`, `IngestionPipelineResourceIT.test_storageManifestMatchingNoSourceSchemaIsRefused`, `IngestionPipelineResourceIT.test_testSuiteConnectionSecretsAreMaskedForReaders`, `IngestionPipelineResourceIT.test_testSuiteConnectionOfNoKnownTypeIsRefused`, `IngestionPipelineResourceIT.test_testSuiteConnectionSecretsMustBeReenteredWhenRetargeted`, `IngestionPipelineResourceIT.test_putOfAPipelineReadMaskedKeepsItsStoredSecrets`, `IngestionPipelineResourceIT.test_putOfAMaskWithNoStoredSecretIsRefused`, `IngestionPipelineResourceIT.test_softDeleteDropsAStoredManifestMatchingNoSourceSchema`, `IngestionPipelineResourceIT.test_restoreDropsAStoredManifestMatchingNoSourceSchema`, `IngestionPipelineResourceIT.test_putOntoASoftDeletedPipelineHoldsTheSubmittedManifestToItsSchema`
 - **Related:** open-metadata/openmetadata-collate#7797, open-metadata/OpenMetadata#36016
 
 ## Context
@@ -111,3 +111,25 @@ Test suite pipelines carry per-service connections in `sourceConfig.config.servi
   send it, finds the stored pipeline too: its FQN is built from the service's stored name
   (`IngestionPipelineRepository.setFullyQualifiedName`). A mask with no stored value under the same
   key is refused with 400, never stored. A PUT that creates a pipeline is unchanged.
+
+## Amendment (v8, 2026-12-08)
+
+Restore and soft delete write a pipeline back as it is stored. That is a re-store, not a write, so
+for a storage manifest source no schema matches (v4):
+- **Re-stored unchanged** (restore, soft delete): the pipeline is converted as it is read back, so
+  such a source is dropped and has to be entered again; the rest of the pipeline is restored or
+  soft-deleted. Failing these with 400 left the pipeline with no way back except a hard delete.
+- **Submitted** by a caller (create, PUT, PATCH): the write is refused with 400 when the manifest
+  source it would store (the request body, or the stored config with the patch applied) matches no
+  schema, even when that source equals the stored one. Create enforces this when it prepares the
+  pipeline for storage. PUT and PATCH convert the submitted source strictly before the update runs:
+  the masker does it for a live pipeline, and the resource does it for a PUT onto a soft-deleted
+  one, which the upsert would otherwise restore and re-store as it is read. A caller repairs such a
+  pipeline by submitting a valid replacement manifest source.
+
+Pinned by `IngestionPipelineBuilderTest.aStoredManifestMatchingNoSourceSchemaIsRewrittenWithoutItsCredentials`,
+`IngestionPipelineBuilderTest.aChangedManifestMatchingNoSourceSchemaIsStillRefusedWhenRewritten`,
+`IngestionPipelineBuilderTest.aStoredManifestMatchingNoSourceSchemaIsStillRefusedWhenAUserWritesItUnchanged`,
+`IngestionPipelineResourceIT.test_softDeleteDropsAStoredManifestMatchingNoSourceSchema`,
+`IngestionPipelineResourceIT.test_restoreDropsAStoredManifestMatchingNoSourceSchema` and
+`IngestionPipelineResourceIT.test_putOntoASoftDeletedPipelineHoldsTheSubmittedManifestToItsSchema`.
