@@ -16,6 +16,10 @@ GRANT SELECT_PRIV ON internal.__internal_schema.audit_log TO '<username>'@'%';
 
 Doris records queries while `enable_audit_plugin` is `true`, the default since 3.1.2. A cluster upgraded from an earlier release keeps `false`; turn it on with `SET GLOBAL enable_audit_plugin = true`. You can find more information on the usage workflow <a href="https://docs.open-metadata.org/connectors/ingestion/workflows/usage" target="_blank">here</a>.
 
+### Lineage
+
+The lineage workflow parses the definitions of views and materialized views. Query lineage also reads `__internal_schema.audit_log` and needs the same grant as the usage workflow: it parses the `INSERT INTO ... SELECT`, `INSERT OVERWRITE ... SELECT` and `CREATE TABLE ... AS SELECT` statements that succeeded. Write the column list, as in `INSERT INTO t (a, b) SELECT ...`, to get the lineage of every column: without it, only the columns the query selects under the names of the target's columns are linked. You can find more information on the lineage workflow <a href="https://docs.open-metadata.org/connectors/ingestion/workflows/lineage" target="_blank">here</a>.
+
 ### Profiler & Data Quality
 
 For tables, the profiler reads `information_schema.tables.TABLE_ROWS` for `rowCount` instead of running `SELECT COUNT(*)`. Keep two Doris limitations in mind:
