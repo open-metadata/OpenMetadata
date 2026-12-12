@@ -41,6 +41,7 @@ from metadata.generated.schema.tests.testCase import TestCase, TestCaseParameter
 from metadata.generated.schema.tests.testDefinition import EntityType, TestDefinition, TestPlatform
 from metadata.generated.schema.type.basic import FullyQualifiedEntityName
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.orm.converter.base import find_om_column, flatten_om_columns
 from metadata.profiler.processor.runner import PandasRunner
 
@@ -132,13 +133,17 @@ def test_pandas_uses_catalog_boundaries_when_flat_label_collides(catalog):
 
 
 @pytest.mark.parametrize(
-    "nested,reference",
-    [(False, "`address.details.select`"), (True, "`address`.`details`.`select`")],
+    "path,flat_name,reference",
+    [
+        ("address.details.select", "address.details.select", "`address.details.select`"),
+        ("address.details.select", None, "`address`.`details`.`select`"),
+        ("customerid", "CustomerId", "`CustomerId`"),
+    ],
 )
-def test_rule_library_builder_renders_resolved_physical_column(catalog, nested, reference):
-    if not nested:
-        catalog.columns = [Column(name="address.details.select", dataType=DataType.INT)]
-    physical = SATable("users", MetaData(), SAColumn("address", String), SAColumn("address.details.select", Integer))
+def test_rule_library_builder_renders_resolved_physical_column(catalog, path, flat_name, reference):
+    if flat_name is not None:
+        catalog.columns = [Column(name=flat_name, dataType=DataType.INT)]
+    physical = SATable("users", MetaData(), SAColumn(flat_name or "address", String))
     definition = TestDefinition(
         id=uuid.uuid4(),
         name="customRule",
@@ -151,7 +156,7 @@ def test_rule_library_builder_renders_resolved_physical_column(catalog, nested, 
     test_case = TestCase(
         name="customRule",
         fullyQualifiedName="svc.db.schema.users.customRule",
-        entityLink="<#E::table::svc.db.schema.users::columns::address.details.select>",
+        entityLink=f"<#E::table::svc.db.schema.users::columns::{path}>",
         testDefinition=EntityReference(id=definition.id.root, type="testDefinition", fullyQualifiedName="customRule"),
         testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
     )
@@ -329,3 +334,38 @@ def test_table_test_runs_with_a_stale_nested_leaf(catalog):
         result = processor._run_test_case(test_case, DataTestsRunner(interface))
 
     assert result.testCaseResult.testCaseStatus == TestCaseStatus.Success
+
+
+def test_nested_metric_counts_each_sampled_row_once(catalog, monkeypatch):
+    leaf_name = "address.details.select"
+    physical = SATable("users", MetaData(), SAColumn(leaf_name, String))
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="columnValuesToBeNotNull",
+        fullyQualifiedName="columnValuesToBeNotNull",
+        validatorClass="ColumnValuesToBeNotNullValidator",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+    )
+    test_case = TestCase(
+        name="notNull",
+        fullyQualifiedName="svc.db.schema.users.notNull",
+        entityLink=f"<#E::table::svc.db.schema.users::columns::{leaf_name}>",
+        testDefinition=EntityReference(
+            id=definition.id.root, type="testDefinition", fullyQualifiedName=definition.name.root
+        ),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+    )
+    metadata = MagicMock()
+    metadata.get_by_name.return_value = definition
+    engine = create_engine("sqlite://")
+    physical.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.execute(physical.insert(), [{leaf_name: None}, {leaf_name: "value"}])
+        sample = select(physical).cte("sample")
+        interface = _interface(catalog, sample, metadata, session)
+        # SQLite has no STRUCT syntax. Read the stored leaf through a quoted identifier.
+        monkeypatch.setattr(interface, "_nested_column", lambda leaf: SAColumn(leaf.name.root, String, quote=True))
+        validator = interface._get_validator_builder(test_case, "COLUMN").validator
+
+        assert validator._run_results(Metrics.nullCount, validator.get_column()) == 1

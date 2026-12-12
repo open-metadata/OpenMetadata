@@ -14,10 +14,12 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
-from copy import copy
+from typing import cast
 
+from sqlalchemy import Column as SAColumn
 from sqlalchemy import inspect, select
 from sqlalchemy.orm.util import AliasedClass
+from sqlalchemy.sql.selectable import FromClause
 
 from metadata.data_quality.builders.validator_builder import (
     SourceType,
@@ -25,7 +27,7 @@ from metadata.data_quality.builders.validator_builder import (
 )
 from metadata.data_quality.interface.test_suite_interface import TestSuiteInterface
 from metadata.data_quality.processor.test_case_runner import TestDefinition
-from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.data.table import Column, Table
 from metadata.generated.schema.entity.services.databaseService import DatabaseConnection
 from metadata.generated.schema.tests.testCase import TestCase
 from metadata.generated.schema.tests.testDefinition import EntityType
@@ -75,12 +77,12 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
 
     supports_nested_columns = False
 
-    def _nested_column(self, column):
+    def _nested_column(self, column: Column) -> SAColumn:
         raise NotImplementedError
 
-    def _with_nested_column(self, dataset, leaf):
+    def _with_nested_column(self, dataset: type | AliasedClass | FromClause, leaf: Column):
         """Project the requested leaf from the sampled STRUCT."""
-        selectable = inspect(dataset).selectable
+        selectable = inspect(dataset, raiseerr=True).selectable
         column = self._nested_column(leaf)
         column.table = selectable
         alias = "_om_nested_0"
@@ -89,29 +91,33 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
         while alias in names:
             alias += "_"
         projected = select(*selectable.c, column.label(alias)).select_from(selectable).subquery()
-        projected.c[alias].info = {**column.info, "om_nested_path": model_str(leaf.name)}
+        cast("SAColumn", projected.c[alias]).info = {**column.info, "om_nested_path": model_str(leaf.name)}
         return projected, alias
 
     def _runner_for_test(self, test_case: TestCase, entity_type: str) -> QueryRunner:
-        if entity_type != EntityType.COLUMN.value or self.table_entity is None:
+        if entity_type != EntityType.COLUMN.value or self.table_entity is None or not self.table_entity.columns:
             return self.runner
         path = get_decoded_column(test_case.entityLink.root)
         resolved = resolve_om_column(self.table_entity, path)
         if resolved is None:
             raise ValueError(f"Cannot find column {path}")
 
-        runner = copy(self.runner)
+        dataset = self.runner.dataset
         if resolved.depth:
             if not self.supports_nested_columns or resolved.nested_projection is None:
                 raise ValueError(f"Nested column {path} is not supported for {self.table_entity.serviceType}")
-            runner.test_column_path = tuple(unquote_name(part) for part in split_raw_name(resolved.nested_projection))
+            column_path = tuple(unquote_name(part) for part in split_raw_name(resolved.nested_projection))
             leaf = resolved.column.model_copy(
                 update={"name": type(resolved.column.name)(root=resolved.nested_projection)}
             )
-            runner.dataset, runner.test_column_name = self._with_nested_column(runner.dataset, leaf)
+            dataset, column_name = self._with_nested_column(dataset, leaf)
         else:
-            runner.test_column_name = model_str(resolved.column.name)
-            runner.test_column_path = (runner.test_column_name,)
+            column_name = model_str(resolved.column.name)
+            column_path = (column_name,)
+        # Timeout wrappers bind to the runner that owns the query dataset.
+        runner = self._create_runner(dataset)
+        runner.test_column_name = column_name
+        runner.test_column_path = column_path
         return runner
 
     def create_session(self):
@@ -138,13 +144,13 @@ class SQATestSuiteInterface(SQAInterfaceMixin, TestSuiteInterface):
         """
         return self._runner
 
-    def _create_runner(self) -> QueryRunner:
+    def _create_runner(self, dataset: type | AliasedClass | FromClause | None = None) -> QueryRunner:
         """Create a QueryRunner Instance"""
 
         return cls_timeout(TEN_MIN)(
             QueryRunner(
                 session=self.session,
-                dataset=self.dataset,
+                dataset=self.dataset if dataset is None else dataset,
                 raw_dataset=self.sampler.raw_dataset,
                 partition_details=self.table_partition_config,
                 profile_sample_query=self.table_sample_query,

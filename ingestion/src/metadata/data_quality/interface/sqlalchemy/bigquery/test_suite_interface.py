@@ -10,7 +10,10 @@
 #  limitations under the License.
 """Run BigQuery data-quality queries in the attached table's project."""
 
+from sqlalchemy import Column as SAColumn
+
 from metadata.data_quality.interface.sqlalchemy.sqa_test_suite_interface import SQATestSuiteInterface
+from metadata.generated.schema.entity.data.table import Column
 from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.ingestion.connections.session import create_and_bind_session
 from metadata.ingestion.ometa.utils import model_str
@@ -36,5 +39,5 @@ class BigQueryTestSuiteInterface(SQATestSuiteInterface):
 
     supports_nested_columns = True
 
-    def _nested_column(self, column):
+    def _nested_column(self, column: Column) -> SAColumn:
         return build_orm_col(1, column, DatabaseServiceType.BigQuery, _quote=True)

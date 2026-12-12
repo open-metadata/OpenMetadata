@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Table, inspect, text
 from sqlalchemy.orm import Query, Session
-from sqlalchemy.orm.util import AliasedClass
 from sqlalchemy.sql.elements import ColumnClause
 from sqlalchemy.sql.visitors import replacement_traverse
 
@@ -34,6 +33,8 @@ from metadata.utils.sqa_utils import (
 
 if TYPE_CHECKING:
     from pandas import DataFrame
+    from sqlalchemy.orm.util import AliasedClass
+    from sqlalchemy.sql.selectable import FromClause
 
     from metadata.generated.schema.entity.data.table import Table as CatalogTable
 
@@ -122,7 +123,7 @@ class QueryRunner:
     def __init__(
         self,
         session: Session,
-        dataset: type | AliasedClass,
+        dataset: "type | AliasedClass | FromClause",
         raw_dataset: Table,
         partition_details: dict | None = None,
         profile_sample_query: str | None = None,

@@ -66,9 +66,9 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
         column_reference = column_name
         runner = cast("QueryRunner", getattr(self, "runner", None))
         resolved_path = getattr(runner, "test_column_path", None)
-        parts = split_raw_name(column_name)
-        segments = resolved_path if isinstance(resolved_path, tuple) else tuple(unquote_name(part) for part in parts)
-        if len(parts) > 1 or len(segments) > 1 or (segments and "." in segments[0]):
+        link_path = tuple(unquote_name(part) for part in split_raw_name(column_name))
+        segments = resolved_path if isinstance(resolved_path, tuple) else link_path
+        if len(link_path) > 1 or segments != link_path or (segments and "." in segments[0]):
             dialect = runner.session.connection().dialect
             column_reference = ".".join(dialect.identifier_preparer.quote_identifier(segment) for segment in segments)
             # TextClause applies DBAPI percent escaping when it compiles the final query.

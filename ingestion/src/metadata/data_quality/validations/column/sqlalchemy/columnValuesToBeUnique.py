@@ -149,10 +149,8 @@ class ColumnValuesToBeUniqueValidator(
         Returns:
             List[DimensionResult]: Top N dimensions plus "Others" with accurate unique count
         """
-        if hasattr(self.runner.dataset, "__table__"):
-            table = self.runner.dataset.__table__
-        else:
-            table = self.runner.dataset
+        dataset = self.runner.dataset
+        table = getattr(dataset, "__table__", dataset)
 
         dialect = self.runner._session.get_bind().dialect.name
 
@@ -210,7 +208,7 @@ class ColumnValuesToBeUniqueValidator(
 
     def filter(self):
         self.runner = cast(QueryRunner, self.runner)  # noqa: TC006
-        col = self.get_column()
+        col = cast("Column", self.get_column())
         filters = [
             (
                 col,
