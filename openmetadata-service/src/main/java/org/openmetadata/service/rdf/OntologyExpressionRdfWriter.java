@@ -57,6 +57,7 @@ public final class OntologyExpressionRdfWriter {
       case SUBCLASS_OF -> addClassAxiom(model, subject, RDFS.subClassOf, axiom);
       case EQUIVALENT_CLASS -> addClassAxiom(model, subject, OWL2.equivalentClass, axiom);
       case DISJOINT_WITH -> addClassAxiom(model, subject, OWL2.disjointWith, axiom);
+      case OWL_AXIOM -> OwlSyntaxDocumentReader.writeAxiom(model, axiom.getFunctionalSyntax());
       case CLASS_ASSERTION -> addClassAssertion(model, subject, axiom);
       case OBJECT_PROPERTY_ASSERTION -> addObjectPropertyAssertion(model, subject, axiom);
       case DATA_PROPERTY_ASSERTION -> addDataPropertyAssertion(model, subject, axiom);
@@ -70,6 +71,10 @@ public final class OntologyExpressionRdfWriter {
           case INTERSECTION -> collectionExpression(
               model, OWL2.intersectionOf, expression.getOperands());
           case UNION -> collectionExpression(model, OWL2.unionOf, expression.getOperands());
+          case COMPLEMENT -> model
+              .createResource(OWL2.Class)
+              .addProperty(
+                  OWL2.complementOf, expression(model, expression.getOperands().getFirst()));
           case ONE_OF -> oneOf(model, expression);
           case RESTRICTION -> restriction(model, expression);
         };
@@ -195,7 +200,7 @@ public final class OntologyExpressionRdfWriter {
                   value.getOperands().stream()
                       .map(operand -> dataRange(model, operand))
                       .iterator()));
-      case ONE_OF, RESTRICTION -> throw new IllegalArgumentException(
+      case COMPLEMENT, ONE_OF, RESTRICTION -> throw new IllegalArgumentException(
           "Unsupported data range: " + value.getKind());
     };
   }

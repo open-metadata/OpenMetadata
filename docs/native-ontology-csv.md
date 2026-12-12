@@ -7,19 +7,19 @@ The CSV that native ontology import reads and that export writes. One row is one
 The first row must be exactly this, in this order (a byte order mark is tolerated):
 
 ```
-kind,iri,label,description,conceptType,parents,synonyms,mappings,propertyKind,domain,range,enumValues,unit,identifier,inverse,characteristics,propertyChain,disjointWith,superProperties,axiomType,property,target,literal,expressions,abstract,definitionSource,deprecated,replacedBy
+kind,iri,label,description,conceptType,parents,synonyms,mappings,propertyKind,domain,range,enumValues,unit,identifier,inverse,characteristics,propertyChain,disjointWith,superProperties,axiomType,property,target,literal,expressions,abstract,definitionSource,deprecated,replacedBy,functionalSyntax,textAnnotations
 ```
 
-Legacy 23-column and 27-column headers, subset headers, and reordered headers are rejected. The complete 28-column header is required. Every row states the whole definition, so an empty cell clears that field on an existing definition, as a missing `rdfs:comment` does in RDF. Definitions omitted from the file remain untouched. A subset header would silently wipe fields in the columns it omitted.
+Legacy 23-column and 27-column headers, subset headers, and reordered headers are rejected. The complete previous 28-column header is also accepted. Existing language annotations are preserved when that header is used. Every row states the whole definition, so an empty cell clears that field on an existing definition, as a missing `rdfs:comment` does in RDF. Definitions omitted from the file remain untouched. A subset header would silently wipe fields in the columns it omitted.
 
 ## Rows
 
 | `kind` | Required | Optional |
 |---|---|---|
 | `ONTOLOGY` (at most one) | none | `iri`, `label`, `description` |
-| `CONCEPT` | `iri`, `conceptType` | `label`, `description`, `parents`, `synonyms`, `mappings`, `abstract`, `definitionSource`, `deprecated`, `replacedBy` |
-| `PROPERTY` | `iri`, `propertyKind` | `label`, `description`, `domain`, `range`, `enumValues`, `unit`, `identifier`, `inverse`, `characteristics`, `propertyChain`, `disjointWith`, `superProperties`, `deprecated`, `replacedBy` |
-| `AXIOM` | `iri` (the subject), `axiomType` | `property`, `target`, `literal`, `expressions` |
+| `CONCEPT` | `iri`, `conceptType` | `label`, `description`, `parents`, `synonyms`, `mappings`, `abstract`, `definitionSource`, `deprecated`, `replacedBy`, `textAnnotations` |
+| `PROPERTY` | `iri`, `propertyKind` | `label`, `description`, `domain`, `range`, `enumValues`, `unit`, `identifier`, `inverse`, `characteristics`, `propertyChain`, `disjointWith`, `superProperties`, `deprecated`, `replacedBy`, `textAnnotations` |
+| `AXIOM` | `iri` (the subject), `axiomType` | `property`, `target`, `literal`, `expressions`, `functionalSyntax` |
 
 Any other filled cell fails the row. The `ONTOLOGY` row supplies the file's label, which names a new ontology; it never replaces the chosen target.
 
@@ -35,6 +35,8 @@ Any other filled cell fails the row. The `ONTOLOGY` row supplies the file's labe
 - `identifier`, `abstract`, and `deprecated`: `true` or empty. Empty means false; `false`, numeric values, and other spellings are rejected.
 - `definitionSource`: the absolute IRI of the defining document or standard, or empty to clear.
 - `replacedBy`: an absolute replacement IRI, or empty to clear. Existing repository validation requires a different definition of the same kind in the same ontology.
+- `functionalSyntax` holds one OWL Functional Syntax axiom using absolute IRIs when the axiom type is `OWL_AXIOM`.
+- `textAnnotations` holds a JSON array of objects with a predicate IRI, text value and optional language tag.
 - `expressions`: a JSON array of native class expressions. Unknown properties fail. Class axioms need it; a class assertion needs exactly one. Property assertions need `property` plus `target` (object) or `literal` (data). Each `AXIOM` row passes the same shape guard as an authored axiom.
 
 ## Strictness and limits
@@ -54,8 +56,8 @@ Left out, as in RDF import: ids, names, FQNs, owners, reviewers, versions, prove
 ## Example
 
 ```
-kind,iri,label,description,conceptType,parents,synonyms,mappings,propertyKind,domain,range,enumValues,unit,identifier,inverse,characteristics,propertyChain,disjointWith,superProperties,axiomType,property,target,literal,expressions,abstract,definitionSource,deprecated,replacedBy
-ONTOLOGY,https://example.org/shop,Shop,Orders and customers,,,,,,,,,,,,,,,,,,,,,,,,
-CONCEPT,https://example.org/Party,Party,,OWL_CLASS,,,,,,,,,,,,,,,,,,,,,,,
-CONCEPT,https://example.org/Customer,Customer,Someone who buys,OWL_CLASS,https://example.org/Party,Client,EXACT_MATCH:https://schema.org/Customer,,,,,,,,,,,,,,,,,,,,
+kind,iri,label,description,conceptType,parents,synonyms,mappings,propertyKind,domain,range,enumValues,unit,identifier,inverse,characteristics,propertyChain,disjointWith,superProperties,axiomType,property,target,literal,expressions,abstract,definitionSource,deprecated,replacedBy,functionalSyntax,textAnnotations
+ONTOLOGY,https://example.org/shop,Shop,Orders and customers,,,,,,,,,,,,,,,,,,,,,,,,,,
+CONCEPT,https://example.org/Party,Party,,OWL_CLASS,,,,,,,,,,,,,,,,,,,,,,,,,
+CONCEPT,https://example.org/Customer,Customer,Someone who buys,OWL_CLASS,https://example.org/Party,Client,EXACT_MATCH:https://schema.org/Customer,,,,,,,,,,,,,,,,,,,,,,
 ```

@@ -15,6 +15,7 @@ public final class OntologyConceptMapper
             Entity.getEntityReferenceByName(
                 Entity.ONTOLOGY, request.getOntology(), Include.NON_DELETED))
         .withIri(request.getIri())
+        .withTextAnnotations(request.getTextAnnotations())
         .withConceptType(request.getConceptType())
         .withSynonyms(request.getSynonyms())
         .withConceptMappings(request.getConceptMappings())

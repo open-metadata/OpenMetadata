@@ -3,7 +3,9 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-03 (initial); v2 2026-11-04 (a script is refused); v3 2026-11-04
   (query-string field names are read as the engine reads them); v4 2026-12-04 (matching on email
-  moved to ADR:2026-12-04-every-caller-searches-user-email)
+  moved to ADR:2026-12-04-every-caller-searches-user-email); v5 2026-12-10 (snapshot charts are
+  filtered by the caller's policy, see
+  ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy)
 - **Deciders:** Mohit Yadav
 - **Guard:** `SearchAccessRulesIT`, `McpSearchEmailIT`, `FieldVisibilityTest`,
   `SearchGatewayTest`, `ValueReadsTest`,
@@ -75,3 +77,10 @@ Every caller may now match on user email; the value is still hidden from callers
 admins nor bots, and sorting, aggregating or scripting on it is refused. The refusal of searches that
 name an email field, search every field, run a script or carry a non-JSON filter is withdrawn. See
 ADR:2026-12-04-every-caller-searches-user-email. The other rules of this record stand.
+
+## Amendment (v5, 2026-12-10)
+Charts and previews that read from snapshots now aggregate under the caller's search access policy,
+rendered for the snapshot copy, and are refused (403) when that policy cannot be judged exactly on
+it. The rule that such a chart or preview scoped by the caller's own filter comes back empty is
+withdrawn. See ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy. The
+other rules of this record stand.

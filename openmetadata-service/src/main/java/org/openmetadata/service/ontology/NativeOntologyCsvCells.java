@@ -14,9 +14,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.jena.datatypes.TypeMapper;
@@ -29,6 +32,7 @@ import org.apache.jena.vocabulary.XSD;
 import org.openmetadata.schema.api.data.ConceptMapping;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyLiteral;
+import org.openmetadata.schema.type.OntologyTextAnnotation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.ontology.NativeOntologyCsvCodec.Column;
@@ -46,6 +50,32 @@ final class NativeOntologyCsvCells {
           .readerFor(new TypeReference<List<OntologyExpression>>() {})
           .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
           .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
+  static Set<OntologyTextAnnotation> textAnnotations(final Cell cell) {
+    try {
+      final List<OntologyTextAnnotation> values =
+          JsonUtils.getObjectMapper()
+              .readerFor(new TypeReference<List<OntologyTextAnnotation>>() {})
+              .with(
+                  DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+                  DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+              .readValue(cell.text());
+      if (values == null
+          || values.stream()
+              .anyMatch(
+                  value ->
+                      value == null
+                          || value.getValue() == null
+                          || value.getPredicate() == null
+                          || value.getLanguage() != null
+                              && !value.getLanguage().matches("[A-Za-z]+(?:-[A-Za-z0-9]+)*"))) {
+        throw cell.invalid("expected an array of RDF text annotations");
+      }
+      return new LinkedHashSet<>(values);
+    } catch (JsonProcessingException exception) {
+      throw cell.invalid("invalid RDF text annotation array");
+    }
+  }
 
   private NativeOntologyCsvCells() {}
 
@@ -98,7 +128,7 @@ final class NativeOntologyCsvCells {
         throw cell.invalid("'" + text + "' is not an absolute IRI");
       }
       return iri;
-    } catch (java.net.URISyntaxException exception) {
+    } catch (URISyntaxException exception) {
       throw cell.invalid("'" + text + "' is not an absolute IRI");
     }
   }

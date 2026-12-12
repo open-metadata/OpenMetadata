@@ -24,6 +24,9 @@
     "provider": {
       "$ref": "../../entity/data/ontologyProperty.json#/properties/provider"
     },
+    "textAnnotations": {
+      "$ref": "../../entity/data/ontologyProperty.json#/properties/textAnnotations"
+    },
     "iri": {
       "description": "Semantic IRI preserved for imported definitions. If omitted, creation mints an IRI from the ontology namespace and entity UUID; updates preserve the stored IRI.",
       "$ref": "../../entity/data/ontologyProperty.json#/properties/iri"

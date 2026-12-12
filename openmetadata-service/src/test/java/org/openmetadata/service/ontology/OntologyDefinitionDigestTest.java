@@ -324,10 +324,18 @@ class OntologyDefinitionDigestTest {
 
   @Test
   void everyArrayTheSchemasMarkUniqueIsASetField() throws IOException {
-    assertEquals(Set.of("synonyms"), OntologyDefinitionDigest.setFieldsOf(OntologyConcept.class));
+    assertEquals(
+        Set.of("synonyms", "textAnnotations"),
+        OntologyDefinitionDigest.setFieldsOf(OntologyConcept.class));
     assertEquals(
         Set.of(
-            "domain", "range", "enumValues", "characteristics", "disjointWith", "superProperties"),
+            "domain",
+            "range",
+            "enumValues",
+            "characteristics",
+            "disjointWith",
+            "superProperties",
+            "textAnnotations"),
         OntologyDefinitionDigest.setFieldsOf(OntologyProperty.class));
     assertEquals(Set.of(), OntologyDefinitionDigest.setFieldsOf(OntologyAxiom.class));
     for (final String schema : List.of("ontologyConcept", "ontologyProperty", "ontologyAxiom")) {

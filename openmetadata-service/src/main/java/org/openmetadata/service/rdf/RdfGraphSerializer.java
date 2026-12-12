@@ -16,11 +16,14 @@ package org.openmetadata.service.rdf;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.Triple;
 import org.apache.jena.rdf.model.Model;
-import org.apache.jena.rdf.model.RDFWriterI;
 import org.apache.jena.riot.RDFDataMgr;
+import org.apache.jena.riot.RDFFormat;
+import org.apache.jena.riot.RDFWriter;
+import org.apache.jena.riot.SysRIOT;
 import org.apache.jena.shared.JenaException;
 import org.apache.jena.shared.WrappedIOException;
 import org.apache.jena.util.iterator.ExtendedIterator;
@@ -49,10 +52,24 @@ public final class RdfGraphSerializer {
       final OutputStream output, final Model model, final RdfSerializationFormat format) {
     requireExpressible(model, format);
     if (format == RdfSerializationFormat.RDF_XML) {
-      writeRdfXml(output, model);
+      final var writer = model.getWriter("RDF/XML-ABBREV");
+      writer.setProperty("allowBadURIs", "true");
+      writeRdfXml(() -> writer.write(model, output, null));
     } else {
       RDFDataMgr.write(output, model, format.rdfFormat());
     }
+  }
+
+  /** Explicit blank node references let OWL readers reconstruct disjoint and restriction lists. */
+  static String ontologyRdfXml(final Model model) {
+    final ByteArrayOutputStream output = new ByteArrayOutputStream();
+    final var writer =
+        RDFWriter.create()
+            .source(model)
+            .format(RDFFormat.RDFXML_PLAIN)
+            .set(SysRIOT.sysRdfWriterProperties, Map.of("allowBadURIs", "true"));
+    writeRdfXml(() -> writer.output(output));
+    return output.toString(StandardCharsets.UTF_8);
   }
 
   /**
@@ -62,11 +79,9 @@ public final class RdfGraphSerializer {
    * back, so the check is switched off rather than letting one format refuse what the others
    * carry. A predicate that cannot be split into an XML name has no RDF/XML form and still fails.
    */
-  private static void writeRdfXml(final OutputStream output, final Model model) {
-    final RDFWriterI writer = model.getWriter("RDF/XML-ABBREV");
-    writer.setProperty("allowBadURIs", "true");
+  private static void writeRdfXml(final Runnable write) {
     try {
-      writer.write(model, output, null);
+      write.run();
     } catch (WrappedIOException e) {
       // A client that disconnects mid-write is an I/O failure, not a graph the format cannot carry.
       throw e;
