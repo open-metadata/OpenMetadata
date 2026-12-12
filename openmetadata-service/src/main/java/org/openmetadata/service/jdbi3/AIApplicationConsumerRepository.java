@@ -282,9 +282,7 @@ public abstract class AIApplicationConsumerRepository<T extends EntityInterface<
   }
 
   @Override
-  protected List<String> getFieldsStrippedFromStorageJson() {
-    return List.of(consumers.name());
-  }
+  protected abstract List<String> getFieldsStrippedFromStorageJson();
 
   public T clearLegacyConsumerChanges(final T entity) {
     clearLegacyConsumerChanges(entity.getChangeDescription());
