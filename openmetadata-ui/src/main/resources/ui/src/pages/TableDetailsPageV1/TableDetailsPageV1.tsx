@@ -1081,7 +1081,7 @@ const TableDetailsPageV1: React.FC = () => {
             <DataAssetsHeader
               isRecursiveDelete
               afterDeleteAction={afterDeleteAction}
-              afterDomainUpdateAction={updateTableDetailsState}
+              afterEntityUpdateAction={updateTableDetailsState}
               badge={
                 <DataQualityIndicator
                   counts={dqIndicatorCounts}

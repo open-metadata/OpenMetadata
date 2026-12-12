@@ -324,7 +324,7 @@ const DashboardDetails = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateDashboardDetailsState}
+            afterEntityUpdateAction={updateDashboardDetailsState}
             dataAsset={dashboardDetails}
             entityType={EntityType.DASHBOARD}
             openTaskCount={feedCount.openTaskCount}

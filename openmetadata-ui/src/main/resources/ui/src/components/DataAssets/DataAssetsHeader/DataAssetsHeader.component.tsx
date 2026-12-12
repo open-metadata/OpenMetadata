@@ -18,7 +18,6 @@ import {
   Owner,
   Tooltip,
   TooltipTrigger,
-  Typography,
 } from '@openmetadata/ui-core-components';
 import {
   Activity,
@@ -35,24 +34,24 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
-import { get, isEmpty, isUndefined } from 'lodash';
+import { get, isEmpty, isUndefined, noop } from 'lodash';
 import { ServiceTypes } from 'Models';
 import QueryString from 'qs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ActivityFeedTabs } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
-import { DomainLabel } from '../../../components/common/DomainLabel/DomainLabel.component';
 import { DomainMismatchAlert } from '../../../components/common/DomainMismatchAlert/DomainMismatchAlert.component';
+import DomainSelectableList from '../../../components/common/DomainSelectableList/DomainSelectableList.component';
+import DomainTags from '../../../components/common/DomainTags/DomainTags';
 import TierCard from '../../../components/common/TierCard/TierCard';
 import { UserTeamSelectableList } from '../../../components/common/UserTeamSelectableList/UserTeamSelectableList.component';
 import { AUTO_PILOT_APP_NAME } from '../../../constants/Applications.constant';
-import { NO_DATA_PLACEHOLDER } from '../../../constants/constants';
 import {
   CustomizeEntityType,
   ENTITY_PAGE_TYPE_MAP,
 } from '../../../constants/Customize.constants';
+import { HeaderPropertyId } from '../../../constants/EntityHeaderProperties.constants';
 import {
   EXCLUDE_AUTO_PILOT_SERVICE_TYPES,
   SERVICE_TYPES,
@@ -65,6 +64,7 @@ import { ContractExecutionStatus } from '../../../generated/entity/data/dataCont
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import { Table } from '../../../generated/entity/data/table';
 import { Operation } from '../../../generated/entity/policies/policy';
+import { EntityHeader } from '../../../generated/system/ui/page';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { LifeCycle } from '../../../generated/type/lifeCycle';
 import { Style } from '../../../generated/type/schema';
@@ -82,16 +82,11 @@ import { triggerOnDemandApp } from '../../../rest/applicationAPI';
 import { getDataQualityLineage } from '../../../rest/lineageAPI';
 import { getContainerAncestors } from '../../../rest/storageAPI';
 import {
-  ExtraInfoLabel,
   getDataAssetsHeaderInfo,
-  HeaderDotSeparator,
-  isRecordedLifeCycleTimestamp,
+  getSourceUpdatedAtProperty,
 } from '../../../utils/DataAssetsHeader.utils';
-import {
-  DATE_TIME_12_HOUR_FORMAT,
-  formatDateTime,
-  formatDateTimeLong,
-} from '../../../utils/date-time/DateTimeUtils';
+import { saveDomainViaApi } from '../../../utils/DomainSyncUtils';
+import { normalizeEntityHeader } from '../../../utils/EntityHeaderProperties.utils';
 import EntityLink from '../../../utils/EntityLink';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
@@ -111,12 +106,15 @@ import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Certification from '../../Certification/Certification.component';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import CertificationTag from '../../common/CertificationTag/CertificationTag';
+import { EntityWithExtension } from '../../common/CustomPropertyTable/useCustomPropertyValueSave.interface';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
 import ManageButton from '../../common/EntityPageInfos/ManageButton/ManageButton';
 import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.component';
 import { getGlossaryHomeCrumb } from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.utils';
 import TitleBreadcrumbSkeleton from '../../common/Skeleton/BreadCrumb/TitleBreadcrumbSkeleton.component';
-import RetentionPeriod from '../../Database/RetentionPeriod/RetentionPeriod.component';
+import RetentionPeriod, {
+  formatRetentionPeriod,
+} from '../../Database/RetentionPeriod/RetentionPeriod.component';
 import ContractLatestResultBadge from '../../DataContract/ContractLatestResultBadge/ContractLatestResultBadge';
 import { EntityPageTitle } from '../../Entity/EntityPageTitle/EntityPageTitle';
 import { EntityStatusBadge } from '../../Entity/EntityStatusBadge/EntityStatusBadge.component';
@@ -126,6 +124,10 @@ import ChangeRequestsIndicator from '../../PendingChanges/ChangeRequestsIndicato
 import SuggestionsAlert from '../../Suggestions/SuggestionsAlert/SuggestionsAlert';
 import { useSuggestionsContext } from '../../Suggestions/SuggestionsProvider/SuggestionsProvider';
 import { TagChipTooltip } from '../../Tag/TagChipTooltip/TagChipTooltip';
+import { AssetsUnion } from '../AssetsSelectionModal/AssetSelectionModal.interface';
+import EntityHeaderProperties from '../EntityHeaderProperties/EntityHeaderProperties';
+import { HeaderProperty } from '../EntityHeaderProperties/EntityHeaderProperties.types';
+import { useHeaderCustomProperties } from '../EntityHeaderProperties/useHeaderCustomProperties';
 import './data-asset-header.less';
 import {
   DataAssetHeaderInfo,
@@ -136,24 +138,11 @@ import {
 import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
 
-// Extracted so the boolean short-circuits live in their own complexity scope
-// instead of DataAssetsHeader's render body.
-const computeHasEditableMetadata = (
-  editDomainPermission: boolean,
-  editOwnerPermission: boolean,
-  editTierPermission: boolean,
-  editCertificationPermission: boolean,
-  editStylePermission: boolean
-): boolean => {
-  const hasEditableEntityMetadata =
-    editDomainPermission || editOwnerPermission || editTierPermission;
-
-  return (
-    hasEditableEntityMetadata ||
-    editCertificationPermission ||
-    editStylePermission
-  );
-};
+const resolveEntityHeader = (
+  isCustomizedView: boolean,
+  draftHeader?: EntityHeader,
+  savedHeader?: EntityHeader
+) => normalizeEntityHeader(isCustomizedView ? draftHeader : savedHeader);
 
 const computeCanShowFollowStat = (
   excludeEntityService: boolean,
@@ -181,7 +170,7 @@ export const DataAssetsHeader = ({
   hardDeleteMessagePostFix,
   onRestoreDataAsset,
   onDisplayNameUpdate,
-  afterDomainUpdateAction,
+  afterEntityUpdateAction,
   onProfilerSettingUpdate,
   onUpdateRetentionPeriod,
   extraDropdownContent,
@@ -196,6 +185,9 @@ export const DataAssetsHeader = ({
   onStyleUpdate,
   disableRunAgentsButtonMessage,
   breadcrumbData,
+  entityHeader,
+  personaName,
+  onEntityHeaderChange,
 }: DataAssetsHeaderProps) => {
   const { serviceCategory } = useRequiredParams<{
     serviceCategory: ServiceCategory;
@@ -544,6 +536,19 @@ export const DataAssetsHeader = ({
     can,
   } = flags;
   const editCertificationPermission = can(Operation.EditCertification);
+  const headerConfig = resolveEntityHeader(
+    isCustomizedView,
+    entityHeader,
+    customizedPage?.entityHeader
+  );
+  const customHeaderProperties = useHeaderCustomProperties({
+    entityType,
+    entity: dataAsset as EntityWithExtension,
+    entityHeader: headerConfig,
+    listAll: isCustomizedView,
+    canEdit: flags.canEditCustomFields,
+    onEntityUpdated: afterEntityUpdateAction,
+  });
   const { can: canAutoPilot } = useEntityPermissions(
     ResourceEntity.APPLICATION,
     AUTO_PILOT_APP_NAME,
@@ -552,14 +557,6 @@ export const DataAssetsHeader = ({
   const hasTriggerPermission =
     can(Operation.Trigger) && canAutoPilot(Operation.Trigger);
   const editStylePermission = Boolean(onStyleUpdate) && flags.canEditAll;
-
-  const hasEditableMetadata = computeHasEditableMetadata(
-    editDomainPermission,
-    editOwnerPermission,
-    editTierPermission,
-    editCertificationPermission,
-    editStylePermission
-  );
 
   const currentStyle = useMemo<Style | undefined>(
     () => ('style' in dataAsset ? dataAsset.style : undefined),
@@ -792,30 +789,6 @@ export const DataAssetsHeader = ({
     );
   };
 
-  // lifeCycle.updated is when the asset last changed at its source, set by
-  // ingestion from the source's metadata or the usage workflow's query log; it
-  // is not when the entity was edited in OpenMetadata.
-  const renderSourceUpdatedAt = () => {
-    const sourceUpdatedAt = (dataAsset as { lifeCycle?: LifeCycle }).lifeCycle
-      ?.updated?.timestamp;
-
-    if (!isRecordedLifeCycleTimestamp(sourceUpdatedAt)) {
-      return null;
-    }
-
-    return (
-      <>
-        <HeaderDotSeparator />
-        <ExtraInfoLabel
-          dataTestId="source-updated-at"
-          label={t('label.updated-at-source')}
-          tooltip={formatDateTime(sourceUpdatedAt)}
-          value={formatDateTimeLong(sourceUpdatedAt, DATE_TIME_12_HOUR_FORMAT)}
-        />
-      </>
-    );
-  };
-
   const renderFollowAndVoteStats = () => {
     const followLabel = t(`label.${isFollowing ? 'un-follow' : 'follow'}`);
 
@@ -927,218 +900,189 @@ export const DataAssetsHeader = ({
     />
   );
 
-  const renderDomainAndOwnerSection = () => (
-    <>
-      {showDomain && (
-        <DomainLabel
-          headerLayout
-          showDashPlaceholder
-          afterDomainUpdateAction={afterDomainUpdateAction}
-          domains={(dataAsset as EntitiesWithDomainField).domains}
-          entityFqn={dataAsset.fullyQualifiedName ?? ''}
-          entityId={dataAsset.id ?? ''}
-          entityType={entityType}
-          hasPermission={editDomainPermission}
-          labelClassName="tw:text-secondary!"
-          multiple={entityRules.canAddMultipleDomains}
-          textClassName="render-domain-lebel-style tw:text-secondary!"
-        />
-      )}
+  const certification = (dataAsset as Table).certification;
+  const domains = (dataAsset as EntitiesWithDomainField).domains;
 
-      {showDomain && <HeaderDotSeparator />}
+  const handleDomainSave = (
+    selectedDomain: EntityReference | EntityReference[] | undefined
+  ) =>
+    saveDomainViaApi(
+      selectedDomain ?? [],
+      entityType as AssetsUnion,
+      dataAsset.fullyQualifiedName ?? '',
+      dataAsset.id ?? '',
+      noop,
+      afterEntityUpdateAction
+    );
 
-      <Owner
-        showDashPlaceholder
-        avatarSize={24}
-        hasPermission={editOwnerPermission}
-        isCompactView={false}
-        maxVisibleOwners={3}
-        owners={dataAsset?.owners}
-        placeHolder={t('label.owners')}
-        selectorContent={
+  const editableProperty = (
+    property: Omit<HeaderProperty, 'isReadOnly' | 'isEmpty'>,
+    value: unknown,
+    canEdit: boolean
+  ): HeaderProperty => ({
+    ...property,
+    isEmpty: isEmpty(value),
+    isReadOnly: false,
+    renderEditor: canEdit ? property.renderEditor : undefined,
+  });
+
+  const tierProperty = (): HeaderProperty =>
+    editableProperty(
+      {
+        id: HeaderPropertyId.Tier,
+        label: t('label.tier'),
+        testId: 'header-tier-container',
+        editorTestId: 'edit-tier',
+        content:
+          tierSuggestionRender ??
+          (tier && (
+            <TagChipTooltip
+              title={getTagTooltip(tier.tagFQN, tier.description)}>
+              <ClassificationTag
+                color={tier.style?.color}
+                data-testid="Tier"
+                href={getTagRedirectLink(tier)}
+                icon={tier.style?.iconURL}
+                label={getTagName(tier)}
+                size="sm"
+              />
+            </TagChipTooltip>
+          )),
+        renderEditor: (trigger) => (
+          <TierCard currentTier={tier?.tagFQN} updateTier={onTierUpdate}>
+            {trigger}
+          </TierCard>
+        ),
+      },
+      tierSuggestionRender ?? tier,
+      editTierPermission && !tierSuggestionRender
+    );
+
+  const getStandardProperties = (): HeaderProperty[] => [
+    ...(showDomain
+      ? [
+          editableProperty(
+            {
+              id: HeaderPropertyId.Domains,
+              label: t('label.domain-plural'),
+              testId: 'header-domain-container',
+              editorTestId: 'add-domain',
+              content: (
+                <DomainTags
+                  domains={domains}
+                  maxVisible={entityRules.canAddMultipleDomains ? 1 : undefined}
+                />
+              ),
+              renderEditor: (trigger) => (
+                <DomainSelectableList
+                  hasPermission
+                  multiple={entityRules.canAddMultipleDomains}
+                  selectedDomain={domains}
+                  onUpdate={handleDomainSave}>
+                  {trigger}
+                </DomainSelectableList>
+              ),
+            },
+            domains,
+            editDomainPermission
+          ),
+        ]
+      : []),
+    editableProperty(
+      {
+        id: HeaderPropertyId.Owners,
+        label: t('label.owner-plural'),
+        testId: 'header-owner-container',
+        editorTestId: 'edit-owner',
+        content: (
+          <Owner
+            avatarSize={24}
+            isCompactView={false}
+            maxVisibleOwners={3}
+            owners={dataAsset.owners}
+            showLabel={false}
+          />
+        ),
+        renderEditor: (trigger) => (
           <UserTeamSelectableList
-            hasPermission={Boolean(editOwnerPermission)}
+            hasPermission
             multiple={{
               user: entityRules.canAddMultipleUserOwners,
               team: entityRules.canAddMultipleTeamOwner,
             }}
-            owner={dataAsset?.owners}
-            onUpdate={onOwnerUpdate}
-          />
-        }
-      />
+            owner={dataAsset.owners}
+            triggerClassName="tw:flex"
+            onUpdate={onOwnerUpdate}>
+            {trigger}
+          </UserTeamSelectableList>
+        ),
+      },
+      dataAsset.owners,
+      editOwnerPermission
+    ),
+    tierProperty(),
+    ...(isUndefined(serviceCategory)
+      ? [
+          editableProperty(
+            {
+              id: HeaderPropertyId.Certification,
+              label: t('label.certification'),
+              testId: 'certification-label',
+              editorTestId: 'edit-certification',
+              content: certification && (
+                <div data-testid="certification-value">
+                  <CertificationTag showName certification={certification} />
+                </div>
+              ),
+              renderEditor: (trigger) => (
+                <Certification
+                  currentCertificate={certification?.tagLabel?.tagFQN}
+                  permission={editCertificationPermission}
+                  onCertificationUpdate={onCertificationUpdate}>
+                  {trigger}
+                </Certification>
+              ),
+            },
+            certification,
+            editCertificationPermission
+          ),
+        ]
+      : []),
+    ...(entityType === EntityType.TABLE && onUpdateRetentionPeriod
+      ? [
+          editableProperty(
+            {
+              id: HeaderPropertyId.RetentionPeriod,
+              label: t('label.retention-period'),
+              testId: 'retention-period-container',
+              editorTestId: 'edit-retention-period-button',
+              content: formatRetentionPeriod(dataAsset.retentionPeriod),
+              renderEditor: (trigger) => (
+                <RetentionPeriod
+                  retentionPeriod={dataAsset.retentionPeriod}
+                  onUpdate={onUpdateRetentionPeriod}>
+                  {trigger}
+                </RetentionPeriod>
+              ),
+            },
+            dataAsset.retentionPeriod,
+            flags.canEditAll
+          ),
+        ]
+      : []),
+  ];
 
-      <HeaderDotSeparator />
-
-      {tierSuggestionRender ?? (
-        <div
-          className="tw:flex tw:flex-col tw:gap-1.5"
-          data-testid="header-tier-container">
-          <div className="tw:flex tw:items-center tw:gap-1">
-            <Typography
-              as="span"
-              className="tw:text-secondary"
-              size="text-sm"
-              weight="medium">
-              {t('label.tier')}
-            </Typography>
-            {editTierPermission && (
-              <TierCard currentTier={tier?.tagFQN} updateTier={onTierUpdate}>
-                <Pressable>
-                  <ButtonUtility
-                    data-testid="edit-tier"
-                    icon={Edit01}
-                    tooltip={t('label.edit-entity', {
-                      entity: t('label.tier'),
-                    })}
-                  />
-                </Pressable>
-              </TierCard>
-            )}
-          </div>
-          {(() => {
-            if (tier) {
-              // The chip is a link to the tag, so it is not also a tier trigger.
-              return (
-                <TagChipTooltip
-                  title={getTagTooltip(tier.tagFQN, tier.description)}>
-                  <ClassificationTag
-                    color={tier.style?.color}
-                    data-testid="Tier"
-                    href={getTagRedirectLink(tier)}
-                    icon={tier.style?.iconURL}
-                    label={getTagName(tier)}
-                    size="sm"
-                  />
-                </TagChipTooltip>
-              );
-            }
-
-            const placeholder = (
-              <Typography
-                as="span"
-                className="tw:cursor-pointer tw:text-primary"
-                data-testid="Tier"
-                size="text-sm"
-                weight="medium">
-                {NO_DATA_PLACEHOLDER}
-              </Typography>
-            );
-
-            return editTierPermission ? (
-              <TierCard updateTier={onTierUpdate}>
-                <Pressable>
-                  <span
-                    aria-label={t('label.edit-entity', {
-                      entity: t('label.tier'),
-                    })}
-                    className="tw:inline-flex tw:cursor-pointer"
-                    role="button"
-                    tabIndex={0}>
-                    {placeholder}
-                  </span>
-                </Pressable>
-              </TierCard>
-            ) : (
-              placeholder
-            );
-          })()}
-        </div>
-      )}
-    </>
-  );
-
-  const renderCertificationSection = () => {
-    if (!isUndefined(serviceCategory)) {
-      return null;
-    }
-
-    return (
-      <>
-        <HeaderDotSeparator />
-        <div
-          className="tw:flex tw:flex-col tw:gap-1.5"
-          data-testid="certification-label">
-          <div className="tw:flex tw:items-center tw:gap-1">
-            <Typography
-              as="span"
-              className="tw:text-secondary"
-              size="text-sm"
-              weight="medium">
-              {t('label.certification')}
-            </Typography>
-            {editCertificationPermission && (
-              <Certification
-                currentCertificate={
-                  'certification' in dataAsset
-                    ? dataAsset.certification?.tagLabel?.tagFQN
-                    : undefined
-                }
-                permission={editCertificationPermission}
-                onCertificationUpdate={onCertificationUpdate}>
-                <ButtonUtility
-                  data-testid="edit-certification"
-                  icon={Edit01}
-                  tooltip={t('label.edit-entity', {
-                    entity: t('label.certification'),
-                  })}
-                />
-              </Certification>
-            )}
-          </div>
-          {(() => {
-            const tableCertification = (dataAsset as Table).certification;
-            const certValue = (
-              <div
-                className="tw:text-sm tw:font-medium tw:text-primary"
-                data-testid="certification-value">
-                {tableCertification ? (
-                  <CertificationTag
-                    showName
-                    certification={tableCertification}
-                  />
-                ) : (
-                  NO_DATA_PLACEHOLDER
-                )}
-              </div>
-            );
-
-            return editCertificationPermission ? (
-              <Certification
-                currentCertificate={
-                  'certification' in dataAsset
-                    ? dataAsset.certification?.tagLabel?.tagFQN
-                    : undefined
-                }
-                permission={editCertificationPermission}
-                onCertificationUpdate={onCertificationUpdate}>
-                <span className="tw:inline-flex tw:cursor-pointer">
-                  {certValue}
-                </span>
-              </Certification>
-            ) : (
-              certValue
-            );
-          })()}
-        </div>
-      </>
-    );
-  };
-
-  const renderRetentionAndMetricSection = () => (
-    <>
-      {entityType === EntityType.TABLE && onUpdateRetentionPeriod && (
-        <>
-          <HeaderDotSeparator />
-          <RetentionPeriod
-            hasPermission={flags.canEditAll}
-            retentionPeriod={dataAsset.retentionPeriod}
-            onUpdate={onUpdateRetentionPeriod}
-          />
-        </>
-      )}
-    </>
-  );
+  // Usage stays off the header for a viewer who may not see it, rather than
+  // showing as an empty cell. The customize page lists it for the persona.
+  const showsUsage = isCustomizedView || flags.canViewUsage;
+  const headerProperties: HeaderProperty[] = [
+    ...getStandardProperties(),
+    ...extraInfo,
+    getSourceUpdatedAtProperty(
+      (dataAsset as { lifeCycle?: LifeCycle }).lifeCycle?.updated?.timestamp
+    ),
+    ...customHeaderProperties,
+  ].filter(({ id }) => id !== HeaderPropertyId.Usage || showsUsage);
 
   const renderFooterOverlays = () => (
     <>
@@ -1177,8 +1121,7 @@ export const DataAssetsHeader = ({
       <div
         className={classNames(
           'tw:relative tw:flex tw:flex-col tw:gap-5 tw:rounded-xl tw:border tw:border-border-secondary tw:bg-surface tw:p-5',
-          'data-assets-header-container',
-          { 'has-editable-metadata': hasEditableMetadata }
+          'data-assets-header-container'
         )}
         data-testid="data-assets-header">
         {tableClassBase.getRequestDataAccessBanner()}
@@ -1237,16 +1180,12 @@ export const DataAssetsHeader = ({
           </div>
         </div>
 
-        <div
-          className="tw:flex tw:flex-wrap tw:items-start tw:gap-[18px]"
-          data-testid="data-asset-header-metadata">
-          {renderDomainAndOwnerSection()}
-          {renderCertificationSection()}
-          {renderRetentionAndMetricSection()}
-
-          {extraInfo}
-          {renderSourceUpdatedAt()}
-        </div>
+        <EntityHeaderProperties
+          entityHeader={headerConfig}
+          personaName={personaName}
+          properties={headerProperties}
+          onEntityHeaderChange={onEntityHeaderChange}
+        />
       </div>
 
       {renderFooterOverlays()}

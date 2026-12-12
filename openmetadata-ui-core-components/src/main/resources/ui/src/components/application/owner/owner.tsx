@@ -199,7 +199,10 @@ export const Owner = ({
   if (!isCompactView) {
     return (
       <div
-        className={cx('tw:flex tw:flex-col tw:items-start tw:gap-0', className)}
+        className={cx(
+          'tw:flex tw:max-w-full tw:min-w-0 tw:flex-col tw:items-start tw:gap-0',
+          className
+        )}
         data-testid={dataTestId}>
         {(showLabel || selectorContent) && (
           <div className="tw:flex tw:items-center tw:mb-2 tw:gap-2">
@@ -215,7 +218,7 @@ export const Owner = ({
             {selectorContent}
           </div>
         )}
-        <div className="tw:flex tw:items-center tw:gap-2">
+        <div className="tw:flex tw:max-w-full tw:min-w-0 tw:items-center tw:gap-2">
           <OwnerAvatarStack
             avatarSize={avatarSize}
             maxVisibleOwners={maxVisibleOwners}
