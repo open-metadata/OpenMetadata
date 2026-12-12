@@ -22,6 +22,7 @@ public final class OntologyReleaseContent {
     fields.addAll(semanticFields(definition));
     final ObjectNode content = JsonUtils.getObjectMapper().valueToTree(definition);
     content.retain(fields);
+    OntologyJson.normalizeTextAnnotations(content);
     if (content.get("ontology") instanceof ObjectNode reference) {
       reference.retain("id", "type");
     }

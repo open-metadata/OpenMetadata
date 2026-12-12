@@ -4,8 +4,10 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -144,30 +146,41 @@ public final class OntologySkosProjection {
 
   private void labels(
       final Resource subject, final String labelBase, final OntologyConcept concept) {
-    final Model model = subject.getModel();
-    final List<Literal> preferred =
-        literals(
-            model,
-            concept,
-            List.of(label(concept)),
-            Set.of(Predicate.SKOS_PREF_LABEL, Predicate.RDFS_LABEL));
-    for (int i = 0; i < preferred.size(); i++) {
-      label(
-          subject,
-          SKOS.prefLabel,
-          XL_PREF_LABEL,
-          labelBase + ":prefLabel" + (i == 0 ? "" : ":" + i),
-          preferred.get(i));
-    }
+    final Set<Literal> candidates = preferredCandidates(subject.getModel(), concept);
+    final Map<String, Literal> byLanguage = new LinkedHashMap<>();
+    candidates.forEach(
+        value -> byLanguage.putIfAbsent(value.getLanguage().toLowerCase(Locale.ROOT), value));
+    writeLabels(
+        subject, labelBase, SKOS.prefLabel, XL_PREF_LABEL, List.copyOf(byLanguage.values()));
     final List<String> synonyms =
         Optional.ofNullable(concept.getSynonyms()).stream().flatMap(Set::stream).sorted().toList();
-    final List<Literal> alternatives =
-        literals(model, concept, synonyms, Set.of(Predicate.SKOS_ALT_LABEL)).stream()
-            .filter(value -> !preferred.contains(value))
-            .toList();
-    for (int i = 0; i < alternatives.size(); i++) {
-      label(
-          subject, SKOS.altLabel, XL_ALT_LABEL, labelBase + ":altLabel:" + i, alternatives.get(i));
+    candidates.addAll(
+        literals(subject.getModel(), concept, synonyms, Set.of(Predicate.SKOS_ALT_LABEL)));
+    byLanguage.values().forEach(candidates::remove);
+    writeLabels(subject, labelBase, SKOS.altLabel, XL_ALT_LABEL, List.copyOf(candidates));
+  }
+
+  private static Set<Literal> preferredCandidates(
+      final Model model, final OntologyConcept concept) {
+    // SKOS S14 allows one preference per language. Offer explicit preferences before RDFS labels.
+    final Set<Literal> values =
+        new LinkedHashSet<>(literals(model, concept, List.of(), Set.of(Predicate.SKOS_PREF_LABEL)));
+    values.addAll(literals(model, concept, List.of(), Set.of(Predicate.RDFS_LABEL)));
+    if (values.isEmpty()) {
+      values.add(model.createLiteral(label(concept)));
+    }
+    return values;
+  }
+
+  private void writeLabels(
+      final Resource subject,
+      final String base,
+      final Property plain,
+      final Property extended,
+      final List<Literal> values) {
+    for (int i = 0; i < values.size(); i++) {
+      final String suffix = i == 0 && plain.equals(SKOS.prefLabel) ? "" : ":" + i;
+      label(subject, plain, extended, base + ":" + plain.getLocalName() + suffix, values.get(i));
     }
   }
 

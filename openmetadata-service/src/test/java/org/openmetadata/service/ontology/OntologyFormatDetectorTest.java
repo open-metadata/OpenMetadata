@@ -80,6 +80,20 @@ class OntologyFormatDetectorTest {
   }
 
   @Test
+  void readsTheXmlRootAfterDeclarationsAndComments() {
+    final String preamble = "<?xml version='1.0'?>\n<!-- exported -->\n<!-- classes -->\n";
+    final String namespace = " xmlns:v='http://www.w3.org/2002/07/owl#'/>";
+    assertEquals(
+        Optional.of(NativeOntologyImportFormat.OWLXML),
+        detect(preamble + "<v:Ontology" + namespace, "model.rdf"));
+    assertEquals(
+        Optional.of(NativeOntologyImportFormat.RDFXML),
+        detect(preamble + "<v:Class" + namespace, "model.owx"));
+    assertEquals(
+        Optional.of(NativeOntologyImportFormat.RDFXML), detect(preamble + "<!-- unfinished", null));
+  }
+
+  @Test
   void onlyTheCompleteCanonicalCsvHeaderHasAContentSignature() {
     final String legacy = CSV.substring(0, CSV.indexOf(",abstract"));
     assertEquals(Optional.empty(), detect(legacy, null));

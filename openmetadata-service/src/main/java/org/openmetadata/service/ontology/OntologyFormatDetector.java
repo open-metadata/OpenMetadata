@@ -27,9 +27,6 @@ public final class OntologyFormatDetector {
   private static final Pattern RDF_XML =
       Pattern.compile(
           "(?s)^(<\\?xml\\b|<!--|<[A-Za-z_][\\w.-]*(:[A-Za-z_][\\w.-]*)?(?:\\s|/>)|<[A-Za-z_][\\w.-]*>).*");
-  private static final Pattern OWL_XML =
-      Pattern.compile(
-          "(?s)^(?:<\\?xml[^?]*\\?>\\s*)?(?:<!--.*?-->\\s*)*<(?:[\\w.-]+:)?Ontology(?:\\s|/?>)");
   private static final Pattern FUNCTIONAL = Pattern.compile("^(?:Prefix|Ontology)\\s*\\(");
   private static final Pattern MANCHESTER = Pattern.compile("^(?:Prefix|Ontology):\\s");
   private static final String TERM = "(<[^>\\s]*>|_:\\S+)";
@@ -109,7 +106,7 @@ public final class OntologyFormatDetector {
   }
 
   private static boolean isOwlXml(final String text) {
-    if (!OWL_XML.matcher(text).find()) {
+    if (!text.startsWith("<")) {
       return false;
     }
     final var factory = XMLInputFactory.newDefaultFactory();
@@ -119,7 +116,8 @@ public final class OntologyFormatDetector {
       final var reader = factory.createXMLStreamReader(new StringReader(text));
       try {
         reader.nextTag();
-        if (!OWL2.NS.equals(reader.getNamespaceURI())) {
+        if (!"Ontology".equals(reader.getLocalName())
+            || !OWL2.NS.equals(reader.getNamespaceURI())) {
           return false;
         }
         for (int i = 0; i < reader.getAttributeCount(); i++) {
