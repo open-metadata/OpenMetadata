@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2017 endpoints** across 75 resource packages · 2007 carry a summary.
+**2011 endpoints** across 75 resource packages · 2001 carry a summary.
 
 ## (root)
 
@@ -1616,12 +1616,6 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/rdf/queries/saved` | Replace the authenticated user's saved SPARQL queries |
 | `GET` | `/v1/rdf/queries/templates` | List administrator-managed installation query templates |
 | `GET` | `/v1/rdf/reindex/failures` | Get RDF reindex failures |
-| `GET` | `/v1/rdf/rules` | List durable inference rules and materialization state |
-| `POST` | `/v1/rdf/rules/materialize` | Materialize inference rules to a fixed point inside Fuseki |
-| `POST` | `/v1/rdf/rules/validate` | Validate a candidate inference rule without persisting it |
-| `DELETE` | `/v1/rdf/rules/{name}` | Delete a custom inference rule and its materialized graph |
-| `GET` | `/v1/rdf/rules/{name}` | Get a single inference rule by name |
-| `PUT` | `/v1/rdf/rules/{name}` | Create or update an inference rule |
 | `GET` | `/v1/rdf/search/recommendations/{userId}` | Get personalized recommendations |
 | `GET` | `/v1/rdf/search/semantic` | Semantic search across entities |
 | `GET` | `/v1/rdf/search/similar/{entityType}/{id}` | Find similar entities |

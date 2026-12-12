@@ -117,8 +117,12 @@ export interface OntologyAxiom {
      */
     expressions:        OntologyExpression[];
     fullyQualifiedName: string;
-    href?:              string;
-    id:                 string;
+    /**
+     * One editable OWL axiom in Functional Syntax using absolute IRIs.
+     */
+    functionalSyntax?: string;
+    href?:             string;
+    id:                string;
     /**
      * Bot user that performed the action on behalf of the actual user.
      */
@@ -144,6 +148,7 @@ export enum AxiomType {
     DisjointWith = "DISJOINT_WITH",
     EquivalentClass = "EQUIVALENT_CLASS",
     ObjectPropertyAssertion = "OBJECT_PROPERTY_ASSERTION",
+    OwlAxiom = "OWL_AXIOM",
     SubclassOf = "SUBCLASS_OF",
 }
 
@@ -245,8 +250,8 @@ export interface OntologyExpression {
      */
     literal?: Literal;
     /**
-     * Nested expressions for intersection and union expressions. Minimum operand counts are
-     * enforced per expression kind by the OWL profile guard.
+     * Nested expressions for intersection, union and unary complement expressions. Minimum
+     * operand counts are enforced per expression kind by the OWL profile guard.
      */
     operands?: OntologyExpression[];
     /**
@@ -260,6 +265,7 @@ export interface OntologyExpression {
  * Kind of recursive class expression.
  */
 export enum ExpressionKind {
+    Complement = "COMPLEMENT",
     Intersection = "INTERSECTION",
     NamedClass = "NAMED_CLASS",
     OneOf = "ONE_OF",
@@ -569,9 +575,13 @@ export interface OntologyConcept {
      */
     superClasses?: string[];
     synonyms?:     string[];
-    updatedAt?:    number;
-    updatedBy?:    string;
-    version?:      number;
+    /**
+     * Text annotations for multilingual RDF labels and descriptions.
+     */
+    textAnnotations?: OntologyTextAnnotation[];
+    updatedAt?:       number;
+    updatedBy?:       string;
+    version?:         number;
 }
 
 /**
@@ -631,6 +641,24 @@ export enum OntologyDefinitionStatus {
     Approved = "Approved",
     Draft = "Draft",
     InReview = "InReview",
+}
+
+/**
+ * An RDF text annotation in its source language. An absent language represents a plain
+ * string.
+ */
+export interface OntologyTextAnnotation {
+    language?: string;
+    predicate: Predicate;
+    value:     string;
+}
+
+export enum Predicate {
+    HTTPWWWW3Org200001RDFSchemaComment = "http://www.w3.org/2000/01/rdf-schema#comment",
+    HTTPWWWW3Org200001RDFSchemaLabel = "http://www.w3.org/2000/01/rdf-schema#label",
+    HTTPWWWW3Org200402SkosCoreAltLabel = "http://www.w3.org/2004/02/skos/core#altLabel",
+    HTTPWWWW3Org200402SkosCoreDefinition = "http://www.w3.org/2004/02/skos/core#definition",
+    HTTPWWWW3Org200402SkosCorePrefLabel = "http://www.w3.org/2004/02/skos/core#prefLabel",
 }
 
 /**
@@ -1152,6 +1180,10 @@ export interface OntologyProperty {
      * links cannot form a cycle.
      */
     superProperties?: string[];
+    /**
+     * Text annotations for multilingual RDF labels and descriptions.
+     */
+    textAnnotations?: OntologyTextAnnotation[];
     /**
      * Unit IRI or display symbol for a DATA property, retained as an annotation without
      * implying conversion.
