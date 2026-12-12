@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { CSSProperties } from 'react';
 import type { QueryBuilderButtonPreset } from './QueryBuilderCanvas.types';
 
 // Field / Operator / Value. Field holds short names ("Service", "Tier") while Value
@@ -26,6 +27,15 @@ export const getQueryBuilderColumnRatios = (fieldCells: number): string =>
   fieldCells > 1
     ? `repeat(auto-fit, minmax(${QUERY_BUILDER_DRILL_CONTROL_MIN_WIDTH}px, 1fr))`
     : QUERY_BUILDER_COLUMN_RATIOS;
+
+// A multi-level row's column ratios; a single-line row lays out through its classes instead.
+export const getQueryBuilderRowStyle = (
+  fieldCells: number,
+  isSingleLine: boolean
+): CSSProperties | undefined =>
+  fieldCells > 1 && !isSingleLine
+    ? { gridTemplateColumns: getQueryBuilderColumnRatios(fieldCells) }
+    : undefined;
 
 // Base testid of a row's Field control.
 export const QUERY_BUILDER_FIELD_TEST_ID = 'advanced-search-field-select';
@@ -48,6 +58,12 @@ export const CONDITION_BUTTON_PRESET: QueryBuilderButtonPreset = {
     addGroup: 'add-group-condition-button',
     delGroup: 'delete-group-condition-button',
   },
+};
+
+// The Custom Properties popover is a compact surface, so its AND/OR tabs are a size down.
+export const CUSTOM_PROPERTY_FILTER_BUTTON_PRESET: QueryBuilderButtonPreset = {
+  ...CONDITION_BUTTON_PRESET,
+  conjunctionSize: 'xs',
 };
 
 // Persona AI Context differs only in the add-rule testid Playwright uses.

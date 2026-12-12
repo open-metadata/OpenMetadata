@@ -1,7 +1,7 @@
 # Page behaviour is tested in Vitest browser mode, and E2E tests leave by marking
 
 - **Status:** Proposed
-- **Revisions:** v1 2026-10-28 (initial)
+- **Revisions:** v1 2026-10-28 (initial) · v2 2026-12-11 (defines when a replacement is validated)
 - **Deciders:** Chirag Madlani
 - **Guard:** `src/test/browser/setup.ts` fails any browser test that makes an unmocked `/api/*`
   call; `playwright/constant/migration.ts` tags (`@migrated-browser`, `@migrated-java-it`) list
@@ -28,6 +28,10 @@ confidence at a fraction of the cost.
   `migratedTo.browser(file)`, `migratedTo.javaIT('Class#method')` or `migratedTo.split(...)`
   and keeps running until the replacement is validated; then it is deleted. Before a test that
   exercised a real-server contract is deleted, a Java IT must cover that contract.
+- A tagged test counts as validated, and may be deleted, once every browser-test file it names has
+  been on `main` for at least 3 days and has passed at least 10 consecutive full scheduled
+  `UI Browser Tests` runs since it landed or since it last failed, and every Java IT method it
+  names exists on `main`. The deletion PR shows that evidence per spec.
 
 ## Consequences
 Playwright shrinks to genuine flows and the browser suite runs without a backend on UI changes.
@@ -35,3 +39,12 @@ Browser tests can only check that the UI agrees with handlers the author wrote, 
 must copy the server's shape, and the server half of any deleted E2E check must live in a Java
 IT. Revisit if the mocked shapes drift from the server often enough that browser tests pass
 against behaviour the server no longer has.
+
+## Amendment: when a replacement is validated (2026-12-11)
+
+v1 said a tagged test is deleted once its replacement "is validated" without saying what that
+means. The Governance deletion PRs (#40156–#40159 and those under #39985) all used the same bar,
+now written into the Decision above: 3 days on `main`, 10 consecutive green full scheduled runs
+since landing or the last failure, and every named IT present. Three days lets the 6-hourly
+schedule run the file a dozen times; ten consecutive runs is enough to catch the flakes the
+browser-test waves have shown so far, which recurred within a day or two.

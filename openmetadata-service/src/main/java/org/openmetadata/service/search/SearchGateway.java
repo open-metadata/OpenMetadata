@@ -181,6 +181,11 @@ public final class SearchGateway {
         scope);
   }
 
+  /** Whether a read in {@code scope} is filtered by the caller's search policy. */
+  public boolean filtersRows(AccessScope scope) {
+    return policies.filtersRows(scope);
+  }
+
   private void requireExactWhenNeeded(ReadOperation<?> operation, ReadPolicy policy) {
     if (operation.needsExactRows() && !policy.exact()) {
       throw SearchException.withStatus(

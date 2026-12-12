@@ -144,7 +144,7 @@ jobs:
         continue-on-error: true
         working-directory: openmetadata-ui/src/main/resources/ui
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
