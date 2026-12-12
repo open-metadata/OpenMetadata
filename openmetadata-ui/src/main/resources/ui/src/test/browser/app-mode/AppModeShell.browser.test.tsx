@@ -15,7 +15,9 @@ import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { ServiceSummary } from '../../../generated/api/services/servicesOverview';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
 import { many, uid } from '../fixtures/entities';
+import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
@@ -301,3 +303,49 @@ describe(
     });
   }
 );
+
+describe('AI app mode › intro video', suiteTimeout(120_000), () => {
+  test('a first AI-mode visit shows the shell first, then opens the intro video, and Escape saves the dismissal to the server', async () => {
+    const savedPreferences: unknown[] = [];
+    worker.use(
+      http.put(
+        `/api/v1/users/${ADMIN_USER.id}/preferences/aiModeIntroVideo`,
+        async ({ request }) => {
+          const body = await request.json();
+          savedPreferences.push(body);
+
+          return HttpResponse.json({
+            userId: ADMIN_USER.id,
+            preferences: [body],
+          });
+        }
+      )
+    );
+    await mountApp('/explore', DefaultAppMode.AI, { isFirstAiModeVisit: true });
+
+    const dialog = page.getByRole('dialog', {
+      name: 'Classic to AI Mode: Where Everything Moved',
+    });
+
+    await expect.element(sidebar(), { timeout: scaled(60_000) }).toBeVisible();
+
+    expect(dialog.query()).toBeNull();
+
+    await expect.element(dialog, { timeout: scaled(60_000) }).toBeVisible();
+    await expect
+      .element(dialog.getByText('Classic to AI Mode: Where Everything Moved'))
+      .toBeVisible();
+
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(sidebar()).toBeVisible();
+    expect(
+      usePersistentStorage.getState().getUserPreference(ADMIN_USER.name)
+        .hasSeenAiModeIntroVideo
+    ).toBe(true);
+    await expect
+      .poll(() => savedPreferences)
+      .toEqual([{ type: 'aiModeIntroVideo', config: { seen: true } }]);
+  });
+});

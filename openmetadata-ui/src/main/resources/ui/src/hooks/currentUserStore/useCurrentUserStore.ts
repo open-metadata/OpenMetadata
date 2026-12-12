@@ -56,6 +56,12 @@ export interface UserPreferences {
   showLineageTempTables?: boolean;
   /** Whether the Ontology Studio health card is collapsed to its one-line strip. */
   isOntologyHealthMinimized?: boolean;
+  /**
+   * Whether the user has dismissed the "Classic to AI mode" intro video that
+   * opens on their first visit to AI mode. Synced to the server, so it stays
+   * dismissed on every browser and device.
+   */
+  hasSeenAiModeIntroVideo?: boolean;
 }
 
 interface Store {
@@ -125,9 +131,12 @@ export const usePersistentStorage = create<Store>()(
 // Preference keys that are synced to the backend (the standalone
 // `user_preferences` side table, via `putUserPreference` /
 // `deleteUserPreference`) in addition to being persisted locally. Everything
-// else in UserPreferences stays purely on-device. Keep this to a single entry
-// for now — see the task brief for the rollout plan of additional keys.
-export const BACKEND_SYNCED_KEYS = new Set<keyof UserPreferences>(['appMode']);
+// else in UserPreferences stays purely on-device.
+export const BACKEND_SYNCED_KEYS = new Set<keyof UserPreferences>([
+  'appMode',
+  'hasSeenAiModeIntroVideo',
+]);
+const AI_MODE_INTRO_VIDEO_PREFERENCE = 'aiModeIntroVideo';
 const DEBOUNCE_MS = 300;
 
 /**
@@ -138,7 +147,7 @@ const DEBOUNCE_MS = 300;
  */
 interface WirePreferenceEntry {
   type?: string;
-  config?: { value?: string | null };
+  config?: { value?: string | null; seen?: boolean };
 }
 
 /**
@@ -152,6 +161,9 @@ function preferenceTypeFor(key: keyof UserPreferences): string | null {
   if (key === 'appMode') {
     return 'appMode';
   }
+  if (key === 'hasSeenAiModeIntroVideo') {
+    return AI_MODE_INTRO_VIDEO_PREFERENCE;
+  }
 
   return null;
 }
@@ -163,6 +175,9 @@ function buildPreferenceConfig(
 ): unknown {
   if (key === 'appMode') {
     return { value };
+  }
+  if (key === 'hasSeenAiModeIntroVideo') {
+    return { seen: value };
   }
 
   return undefined;
@@ -181,6 +196,9 @@ function deriveKeyedPreferences(
   for (const item of entries ?? []) {
     if (item?.type === 'appMode') {
       keyed.appMode = item.config?.value ?? null;
+    }
+    if (item?.type === AI_MODE_INTRO_VIDEO_PREFERENCE) {
+      keyed.hasSeenAiModeIntroVideo = item.config?.seen ?? false;
     }
     // future preference types get their own branch here.
   }
