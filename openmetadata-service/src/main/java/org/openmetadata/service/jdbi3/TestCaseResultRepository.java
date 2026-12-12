@@ -364,6 +364,8 @@ public class TestCaseResultRepository extends EntityTimeSeriesRepository<TestCas
     EntityRepository.EntityUpdater entityUpdater =
         testCaseRepository.getUpdater(
             original, updated, EntityRepository.Operation.PATCH, null, optimistic);
+    // Comparing every field would validate the inherited tags again and could reject the result.
+    entityUpdater.setPatchedFields(Set.of("testCaseResult", "testCaseStatus"));
     if (optimistic) {
       entityUpdater.updateWithOptimisticLocking();
     } else {
