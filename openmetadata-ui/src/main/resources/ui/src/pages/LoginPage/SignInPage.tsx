@@ -13,6 +13,7 @@
 
 import {
   Alert,
+  Box,
   Button,
   Card,
   FieldProp,
@@ -271,76 +272,78 @@ const SignInPage = () => {
         <Card
           className="tw:w-full tw:border-none tw:rounded-[20px]"
           variant="elevated">
-          <Card.Content className="tw:flex tw:flex-col tw:items-center tw:gap-6 tw:p-10">
-            <BrandImage isMonoGram height={50} width={50} />
-            <Typography
-              as="h1"
-              className="tw:whitespace-nowrap tw:text-center"
-              size="display-sm"
-              weight="semibold">
-              {t('label.welcome-to')} {brandName}
-            </Typography>
+          <Card.Content className="tw:p-10">
+            <Box align="center" direction="col" gap={6}>
+              <BrandImage isMonoGram height={50} width={50} />
+              <Typography
+                as="h1"
+                className="tw:whitespace-nowrap tw:text-center"
+                size="display-sm"
+                weight="semibold">
+                {t('label.welcome-to')} {brandName}
+              </Typography>
 
-            <SignInErrorAlert messageKey={signInErrorKey} />
+              <SignInErrorAlert messageKey={signInErrorKey} />
 
-            {isAuthProviderBasic ? (
-              <div className="tw:flex tw:w-full tw:flex-col tw:gap-6">
-                <HookForm
-                  className="tw:flex tw:flex-col tw:gap-5"
-                  form={form}
-                  onSubmit={form.handleSubmit(handleSubmit)}>
-                  <FormFields fields={[emailField, passwordField]} />
+              {isAuthProviderBasic ? (
+                <div className="tw:flex tw:w-full tw:flex-col tw:gap-6">
+                  <HookForm
+                    className="tw:flex tw:flex-col tw:gap-5"
+                    form={form}
+                    onSubmit={form.handleSubmit(handleSubmit)}>
+                    <FormFields fields={[emailField, passwordField]} />
 
-                  <Button
-                    color="link-color"
-                    data-testid="forgot-password"
-                    size="sm"
-                    onPress={onClickForgotPassword}>
-                    {t('label.forgot-password')}
-                  </Button>
-
-                  <Button
-                    showTextWhileLoading
-                    className="tw:w-full tw:justify-center"
-                    color="primary"
-                    data-testid="login"
-                    isDisabled={loading}
-                    isLoading={loading}
-                    size="lg"
-                    type="submit">
-                    {t('label.sign-in')}
-                  </Button>
-                </HookForm>
-
-                {!isAuthProviderLDAP && authConfig?.enableSelfSignup && (
-                  <div className="tw:flex tw:items-center tw:justify-center tw:gap-1">
-                    <Typography color="secondary" size="text-sm">
-                      {t('message.new-to-the-platform')}
-                    </Typography>
                     <Button
                       color="link-color"
-                      data-testid="signup"
+                      data-testid="forgot-password"
                       size="sm"
-                      onPress={onClickSignUp}>
-                      {t('label.create-entity', {
-                        entity: t('label.account'),
-                      })}
+                      onPress={onClickForgotPassword}>
+                      {t('label.forgot-password')}
                     </Button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-6">
-                <Typography
-                  as="p"
-                  className="tw:text-center"
-                  color="secondary"
-                  size="text-md">
-                  {t('message.om-description')}
-                </Typography>
-                <div className="tw:w-full">{signInButton}</div>
-              </div>
-            )}
+
+                    <Button
+                      showTextWhileLoading
+                      className="tw:w-full tw:justify-center"
+                      color="primary"
+                      data-testid="login"
+                      isDisabled={loading}
+                      isLoading={loading}
+                      size="lg"
+                      type="submit">
+                      {t('label.sign-in')}
+                    </Button>
+                  </HookForm>
+
+                  {!isAuthProviderLDAP && authConfig?.enableSelfSignup && (
+                    <div className="tw:flex tw:items-center tw:justify-center tw:gap-1">
+                      <Typography color="secondary" size="text-sm">
+                        {t('message.new-to-the-platform')}
+                      </Typography>
+                      <Button
+                        color="link-color"
+                        data-testid="signup"
+                        size="sm"
+                        onPress={onClickSignUp}>
+                        {t('label.create-entity', {
+                          entity: t('label.account'),
+                        })}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-6">
+                  <Typography
+                    as="p"
+                    className="tw:text-center"
+                    color="secondary"
+                    size="text-md">
+                    {t('message.om-description')}
+                  </Typography>
+                  <div className="tw:w-full">{signInButton}</div>
+                </div>
+              )}
+            </Box>
           </Card.Content>
         </Card>
       </div>

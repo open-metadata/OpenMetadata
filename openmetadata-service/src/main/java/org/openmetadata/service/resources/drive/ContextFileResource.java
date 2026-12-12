@@ -10,6 +10,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -49,6 +52,7 @@ import java.util.zip.ZipOutputStream;
 import lombok.extern.slf4j.Slf4j;
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.glassfish.jersey.media.multipart.FormDataParam;
+import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
 import org.openmetadata.schema.api.data.RestoreEntity;
@@ -72,6 +76,7 @@ import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
 import org.openmetadata.service.attachments.AzureAssetService;
 import org.openmetadata.service.attachments.S3AssetService;
+import org.openmetadata.service.context.center.ContextFilePassageService;
 import org.openmetadata.service.context.center.ContextFileProcessingService;
 import org.openmetadata.service.context.center.MemoryExtractionState;
 import org.openmetadata.service.exception.BadRequestException;
@@ -116,11 +121,13 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
 
   private final ContextFileMapper mapper = new ContextFileMapper();
   private final ContextFileProcessingService extractionService;
+  private final ContextFilePassageService passageService;
   private long maxFileSize = 5 * 1024 * 1024L;
 
   public ContextFileResource(Authorizer authorizer, Limits limits) {
     super(CONTEXT_FILE_ENTITY, authorizer, limits);
     this.extractionService = new ContextFileProcessingService(repository);
+    this.passageService = new ContextFilePassageService(repository);
   }
 
   @Override
@@ -312,11 +319,32 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @PathParam("id") UUID id,
       @QueryParam("fields") String fieldsParam,
       @QueryParam("include") @DefaultValue("non-deleted") Include include) {
-    ContextFile file =
-        getInternal(
-            uriInfo, securityContext, id, ContextFileVisibility.guardFields(fieldsParam), include);
-    ContextFileVisibility.enforceVisibility(file, securityContext);
-    return file;
+    return visibleFile(uriInfo, securityContext, id, fieldsParam, include);
+  }
+
+  @GET
+  @Path("/{id}/passages")
+  @Operation(operationId = "searchDriveFilePassages", summary = "Search a file's extracted text")
+  public ContextFilePassages searchPassages(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @QueryParam("q") @NotBlank String query,
+      @QueryParam("limit") @DefaultValue("5") @Min(1) @Max(10) int limit) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    return passageService.searchPassages(file, securityContext, query, limit);
+  }
+
+  @GET
+  @Path("/{id}/passages/{index}")
+  @Operation(operationId = "readDriveFilePassage", summary = "Read a file passage by index")
+  public ContextFilePassages readPassage(
+      @Context UriInfo uriInfo,
+      @Context SecurityContext securityContext,
+      @PathParam("id") UUID id,
+      @PathParam("index") @Min(0) int index) {
+    final ContextFile file = visibleFile(uriInfo, securityContext, id, Include.NON_DELETED);
+    return passageService.readPassage(file, securityContext, index);
   }
 
   @GET
@@ -379,8 +407,14 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
   /** The file, for a caller who may see it; anybody else is refused. */
   private ContextFile visibleFile(
       UriInfo uriInfo, SecurityContext securityContext, UUID id, Include include) {
-    ContextFile file =
-        getInternal(uriInfo, securityContext, id, ContextFileVisibility.guardFields(""), include);
+    return visibleFile(uriInfo, securityContext, id, "", include);
+  }
+
+  private ContextFile visibleFile(
+      UriInfo uriInfo, SecurityContext securityContext, UUID id, String fields, Include include) {
+    final ContextFile file =
+        getInternal(
+            uriInfo, securityContext, id, ContextFileVisibility.guardFields(fields), include);
     ContextFileVisibility.enforceVisibility(file, securityContext);
     return file;
   }

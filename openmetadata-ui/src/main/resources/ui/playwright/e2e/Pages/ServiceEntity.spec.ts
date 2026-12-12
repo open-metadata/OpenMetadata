@@ -12,13 +12,9 @@
  */
 import { Page } from '@playwright/test';
 import { migratedTo } from '../../constant/migration';
-import {
-  CertificationSupportedServices,
-  FollowSupportedServices,
-} from '../../constant/service';
+import { FollowSupportedServices } from '../../constant/service';
 import { DatabaseClass } from '../../support/entity/DatabaseClass';
 import { DatabaseSchemaClass } from '../../support/entity/DatabaseSchemaClass';
-import { EntityDataClass } from '../../support/entity/EntityDataClass';
 import { ApiServiceClass } from '../../support/entity/service/ApiServiceClass';
 import { DashboardServiceClass } from '../../support/entity/service/DashboardServiceClass';
 import { DatabaseServiceClass } from '../../support/entity/service/DatabaseServiceClass';
@@ -28,7 +24,7 @@ import { MlmodelServiceClass } from '../../support/entity/service/MlmodelService
 import { PipelineServiceClass } from '../../support/entity/service/PipelineServiceClass';
 import { SearchIndexServiceClass } from '../../support/entity/service/SearchIndexServiceClass';
 import { StorageServiceClass } from '../../support/entity/service/StorageServiceClass';
-import { expect, test as base } from '../../support/fixtures/base';
+import { test as base } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
 import {
@@ -52,21 +48,8 @@ const entities = {
   'Drive Service': DriveServiceClass,
 } as const;
 
-const expectedPlaceholders: Record<string, string> = {
-  'Api Service': 'Search for Collections',
-  'Database Service': 'Search for Databases',
-  'Messaging Service': 'Search for Topics',
-  'Dashboard Service': 'Search for Dashboards',
-  'Pipeline Service': 'Search for Pipelines',
-  'Mlmodel Service': 'Search for ML Models',
-  'Search Index Service': 'Search for Search Indexes',
-  'Storage Service': 'Search for Containers',
-  'Drive Service': 'Search for Directories',
-};
-
 const BROWSER_TESTS =
   'src/test/browser/entity-matrix/ServiceEntity.*.browser.test.tsx';
-const MIGRATED = migratedTo.browser(BROWSER_TESTS);
 
 /**
  * Where each delete's server half is asserted: soft delete, then restore (the
@@ -136,120 +119,6 @@ Object.entries(
       await entity.visitEntityPage(page);
     });
 
-    /**
-     * Tests domain management on services
-     * @description Adds a domain, switches to another, then removes it from the service
-     */
-    test('Domain Add, Update and Remove', MIGRATED, async ({ page }) => {
-      test.slow(true);
-
-      await entity.domain(
-        page,
-        EntityDataClass.domain1.responseData,
-        EntityDataClass.domain2.responseData,
-        EntityDataClass.dataProduct1.responseData,
-        EntityDataClass.dataProduct2.responseData,
-        EntityDataClass.dataProduct3.responseData
-      );
-    });
-
-    /**
-     * Tests user ownership management
-     * @description Adds user owners, updates the owner list, and removes owners from the service
-     */
-    test('User as Owner Add, Update and Remove', MIGRATED, async ({ page }) => {
-      test.slow(true);
-
-      const OWNER1 = EntityDataClass.user1.getUserDisplayName();
-      const OWNER2 = EntityDataClass.user2.getUserDisplayName();
-      const OWNER3 = EntityDataClass.user3.getUserDisplayName();
-      await entity.owner(page, [OWNER1, OWNER3], [OWNER2]);
-    });
-
-    /**
-     * Tests team ownership management
-     * @description Adds team owners, updates the list, and removes teams from the service
-     */
-    test('Team as Owner Add, Update and Remove', MIGRATED, async ({ page }) => {
-      const OWNER1 = EntityDataClass.team1.responseData.displayName;
-      const OWNER2 = EntityDataClass.team2.responseData.displayName;
-      await entity.owner(page, [OWNER1], [OWNER2], 'Teams');
-    });
-
-    /**
-     * Tests tier management
-     * @description Assigns a tier to the service, updates it, and removes it
-     */
-    test('Tier Add, Update and Remove', MIGRATED, async ({ page }) => {
-      await entity.tier(page, 'Tier1', 'Tier5');
-    });
-
-    if (CertificationSupportedServices.includes(entity.endpoint)) {
-      /**
-       * Tests certification lifecycle
-       * @description Adds a certification to the service, updates it, and removes it
-       */
-      test('Certification Add Remove', MIGRATED, async ({ page }) => {
-        await entity.certification(
-          page,
-          EntityDataClass.certificationTag1,
-          EntityDataClass.certificationTag2
-        );
-      });
-    }
-
-    /**
-     * Tests description updates
-     * @description Edits the service description
-     */
-    test('Update description', MIGRATED, async ({ page }) => {
-      await entity.descriptionUpdate(page);
-    });
-
-    /**
-     * Tests tag management
-     * @description Adds tags to the service, updates them, and removes them
-     */
-    test('Tag Add, Update and Remove', MIGRATED, async ({ page }) => {
-      await entity.tag(page, 'PersonalData.Personal', 'PII.None', entity);
-    });
-
-    /**
-     * Tests glossary term management
-     * @description Assigns glossary terms to the service, updates them, and removes them
-     */
-    test('Glossary Term Add, Update and Remove', MIGRATED, async ({ page }) => {
-      await entity.glossaryTerm(
-        page,
-        EntityDataClass.glossaryTerm1.responseData,
-        EntityDataClass.glossaryTerm2.responseData
-      );
-    });
-
-    /**
-     * Tests announcement lifecycle
-     * @description Creates, edits, and deletes an announcement on the service
-     */
-    test(`Announcement create, edit & delete`, MIGRATED, async ({ page }) => {
-      test.slow();
-
-      await entity.announcement(page);
-    });
-
-    /**
-     * Tests inactive announcements
-     * @description Creates an inactive announcement and then deletes it
-     */
-    test(
-      `Inactive Announcement create & delete`,
-      MIGRATED,
-      async ({ page }) => {
-        // used slow as test contain page reload which might lead to timeout
-        test.slow(true);
-        await entity.inactiveAnnouncement(page);
-      }
-    );
-
     // Not migrated: it also checks the home page's followed-entities widget,
     // which reads the search index.
     if (FollowSupportedServices.includes(entity.endpoint)) {
@@ -265,22 +134,6 @@ Object.entries(
         const entityName =
           entity.entityResponseData?.['displayName'] ?? entity.entity.name;
         await entity.followUnfollowEntity(page, entityName);
-      });
-    }
-
-    /**
-     * Tests display name updates
-     * @description Renames the service by updating its display name
-     */
-    test(`Update displayName`, MIGRATED, async ({ page }) => {
-      await entity.renameEntity(page, entity.entity.name);
-    });
-
-    if (expectedPlaceholders[key]) {
-      test('Verify Search Placeholder', MIGRATED, async ({ page }) => {
-        const expectedText = expectedPlaceholders[key];
-        const input = page.locator('[data-testid="searchbar"]');
-        await expect(input).toHaveAttribute('placeholder', expectedText);
       });
     }
 

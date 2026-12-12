@@ -137,6 +137,11 @@
     border: 1px solid var(--lvm-border-strong);
     border-radius: 8px;
     background-color: var(--lvm-surface-2);
+
+    // The input drops its own outline, so the field border shows keyboard focus.
+    &:focus-within {
+      border-color: var(--tw-border-color-brand);
+    }
   }
 
   .lvm-search-icon {

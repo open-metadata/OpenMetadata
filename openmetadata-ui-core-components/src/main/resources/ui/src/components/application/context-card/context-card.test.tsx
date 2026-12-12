@@ -753,6 +753,51 @@ describe('ContextCard.Strip', () => {
   });
 });
 
+describe('ContextCard.Tone', () => {
+  it('tints the wash and icon tile once a slot sets the tone', () => {
+    render(
+      <ContextCard family="quality">
+        <ContextCard.Tone tone="error" />
+        <ContextCard.Header icon={Table} title="zip_in_range" />
+      </ContextCard>
+    );
+    const card = screen.getByTestId('context-card');
+
+    expect(card).toHaveAttribute('data-tone', 'error');
+    expect(card.className).toContain('var(--tw-color-utility-error-50)_0');
+    expect(screen.getByTestId('context-card-icon-tile')).toHaveClass(
+      'tw:bg-utility-error-100'
+    );
+  });
+
+  it("gives way to the card's own tone prop", () => {
+    render(
+      <ContextCard family="quality" tone="success">
+        <ContextCard.Tone tone="error" />
+      </ContextCard>
+    );
+
+    expect(screen.getByTestId('context-card')).toHaveAttribute(
+      'data-tone',
+      'success'
+    );
+  });
+
+  it('returns to the family wash when the slot goes', () => {
+    const { rerender } = render(
+      <ContextCard family="quality">
+        <ContextCard.Tone tone="warning" />
+      </ContextCard>
+    );
+
+    rerender(<ContextCard family="quality" />);
+    const card = screen.getByTestId('context-card');
+
+    expect(card).not.toHaveAttribute('data-tone');
+    expect(card.className).toContain('var(--tw-color-utility-indigo-50)_0');
+  });
+});
+
 describe('ContextCard is static', () => {
   beforeEach(() => {
     // As the app registers them: every owner gets a profile link and its own

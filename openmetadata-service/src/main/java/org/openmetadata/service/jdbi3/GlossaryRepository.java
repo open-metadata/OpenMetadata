@@ -332,7 +332,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       if (!nullOrEmpty(parentFqn)) {
         try {
           GlossaryTerm parentTerm =
-              getEntityWithDependencyResolution(GLOSSARY_TERM, parentFqn, "*", Include.NON_DELETED);
+              getEntityWithDependencyResolution(GLOSSARY_TERM, parentFqn, "", Include.NON_DELETED);
           parentRef = parentTerm.getEntityReference();
         } catch (EntityNotFoundException ex) {
           // Fall back to regular lookup

@@ -13,6 +13,8 @@
 
 package org.openmetadata.service.security.policyevaluator;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -62,6 +64,30 @@ public class PolicyEvaluator {
       @NonNull ResourceContextInterface resourceContext,
       @NonNull OperationContext operationContext) {
     hasPermission(subjectContext, resourceContext, operationContext, false);
+  }
+
+  /**
+   * Whether one of the subject's own policies allows {@code operation} on {@code resource} under a
+   * condition. A request about the type alone cannot decide such a rule, as its condition may read
+   * an entity (its owners, domains or tags), so the subject may still be allowed some entities.
+   */
+  public static boolean hasConditionalAllow(
+      @NonNull SubjectContext subjectContext, String resource, MetadataOperation operation) {
+    Iterator<PolicyContext> policies = subjectContext.getPolicies(null);
+    boolean found = false;
+    while (!found && policies.hasNext()) {
+      found =
+          policies.next().getRules().stream()
+              .anyMatch(rule -> isConditionalAllow(rule, resource, operation));
+    }
+    return found;
+  }
+
+  private static boolean isConditionalAllow(
+      CompiledRule rule, String resource, MetadataOperation operation) {
+    return rule.getEffect() == Rule.Effect.ALLOW
+        && !nullOrEmpty(rule.getCondition())
+        && rule.appliesTo(resource, operation);
   }
 
   /**

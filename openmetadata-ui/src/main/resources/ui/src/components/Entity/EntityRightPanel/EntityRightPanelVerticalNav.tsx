@@ -29,6 +29,7 @@ import {
   hasLineageTab,
   hasSchemaTab,
 } from '../../../utils/EntityPermissionUtils';
+import { COLUMN_DETAIL_CUSTOM_PROPERTIES_TABS_SET } from './EntityRightPanelVerticalNav.constants';
 import {
   EntityRightPanelTab,
   EntityRightPanelVerticalNavProps,
@@ -38,8 +39,9 @@ const shouldShowCustomPropertiesTab = (
   entityType: EntityType,
   isColumnDetailPanel: boolean
 ) =>
-  (!isColumnDetailPanel && hasCustomPropertiesTab(entityType)) ||
-  (isColumnDetailPanel && entityType === EntityType.TABLE);
+  isColumnDetailPanel
+    ? COLUMN_DETAIL_CUSTOM_PROPERTIES_TABS_SET.has(entityType)
+    : hasCustomPropertiesTab(entityType);
 
 const EntityRightPanelVerticalNav: React.FC<
   EntityRightPanelVerticalNavProps

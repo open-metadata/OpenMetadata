@@ -14,7 +14,6 @@ import { APIRequestContext, expect, Locator, Page } from '@playwright/test';
 import { get, isUndefined } from 'lodash';
 import { ACTION_TIMEOUT } from '../constant/common';
 import { PolicyRulesType } from '../support/access-control/PoliciesClass';
-import { Domain } from '../support/domain/Domain';
 import { DashboardClass } from '../support/entity/DashboardClass';
 import { EntityClass } from '../support/entity/EntityClass';
 import { MlModelClass } from '../support/entity/MlModelClass';
@@ -23,10 +22,7 @@ import { TableClass } from '../support/entity/TableClass';
 import { TopicClass } from '../support/entity/TopicClass';
 import { TagClass } from '../support/tag/TagClass';
 import {
-  descriptionBox,
-  descriptionBoxReadOnly,
   getApiContext,
-  getDescriptionBox,
   NAME_MIN_MAX_LENGTH_VALIDATION_ERROR,
   NAME_VALIDATION_ERROR,
   redirectToHomePage,
@@ -379,98 +375,6 @@ export const addTagToTableColumn = async (
   ).toBeVisible();
 };
 
-export const verifyTagPageUI = async (
-  page: Page,
-  classificationName: string,
-  tag: TagClass,
-  limitedAccess = false
-) => {
-  await redirectToHomePage(page);
-  await tag.visitPage(page);
-
-  await waitForAllLoadersToDisappear(page.getByTestId('tags-container'));
-
-  await expect(page.getByTestId('entity-header-name')).toContainText(
-    tag.data.name
-  );
-  await expect(page.locator(descriptionBoxReadOnly)).toContainText(
-    tag.data.description
-  );
-
-  await expect(
-    page.getByTestId('data-classification-add-button')
-  ).toBeVisible();
-
-  if (limitedAccess) {
-    await expect(page.getByTestId('manage-button')).not.toBeVisible();
-    await expect(page.getByTestId('add-domain')).not.toBeVisible();
-  }
-
-  const classificationTable = page.waitForResponse(
-    `/api/v1/classifications/name/*`
-  );
-  await page.getByRole('link', { name: classificationName }).click();
-  await classificationTable;
-
-  const res = page.waitForResponse(`/api/v1/tags/name/*`);
-  await page.getByTestId(tag.data.name).click();
-  await res;
-
-  const classificationPage = page.waitForResponse(`/api/v1/classifications*`);
-  await page.getByRole('link', { name: 'Classifications' }).click();
-  await classificationPage;
-};
-
-export const editTagPageDescription = async (page: Page, tag: TagClass) => {
-  await redirectToHomePage(page);
-  await tag.visitPage(page);
-
-  await waitForAllLoadersToDisappear(page.getByTestId('tags-container'));
-
-  const updatedDescription = `This is updated test description for tag ${tag.data.name}.`;
-
-  await expect(page.getByTestId('edit-description')).toBeVisible();
-  await page.getByTestId('edit-description').click();
-
-  const descriptionModal = page.getByRole('dialog');
-
-  await expect(descriptionModal).toBeVisible();
-
-  const editor = getDescriptionBox(descriptionModal);
-
-  await expect(editor).toHaveCount(1);
-  await editor.clear();
-  await editor.fill(updatedDescription);
-
-  const editDescription = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'PATCH' &&
-      response.url().includes('/api/v1/tags/') &&
-      response.status() === 200
-  );
-  await page.getByTestId('save').click();
-  await editDescription;
-  await waitForAllLoadersToDisappear(page.getByTestId('tags-container'));
-  await expect(page.getByRole('dialog')).not.toBeVisible();
-
-  await expect(page.getByTestId('viewer-container')).toContainText(
-    updatedDescription
-  );
-};
-
-export const verifyCertificationTagPageUI = async (page: Page) => {
-  await visitClassificationPage(page, 'Certification', 'Certification');
-  const res = page.waitForResponse(`/api/v1/tags/name/*`);
-  await page.getByTestId('Gold').click();
-  await res;
-
-  await page.getByTestId('assets').click();
-
-  await expect(
-    page.getByTestId('data-classification-add-button')
-  ).not.toBeVisible();
-};
-
 export const LIMITED_USER_RULES: PolicyRulesType[] = [
   {
     name: 'limitedUserEditTagRole',
@@ -540,51 +444,6 @@ export const LIMITED_USER_RULES: PolicyRulesType[] = [
     effect: 'deny',
   },
 ];
-
-export const fillTagForm = async (adminPage: Page, domain: Domain) => {
-  await adminPage.getByTestId('name').getByRole('textbox').fill(NEW_TAG.name);
-  await adminPage
-    .getByTestId('displayName')
-    .getByRole('textbox')
-    .fill(NEW_TAG.displayName);
-  await adminPage.locator(descriptionBox).fill(NEW_TAG.description);
-  await adminPage.getByTestId('icon-picker-btn').click();
-  await adminPage.getByRole('button', { name: NEW_TAG.icon }).click();
-  await adminPage
-    .getByRole('button', { name: `Select color ${NEW_TAG.color}` })
-    .click();
-
-  const domainInput = adminPage
-    .getByTestId('domain-select')
-    .getByRole('combobox');
-  await domainInput.scrollIntoViewIfNeeded();
-  await domainInput.waitFor({ state: 'visible' });
-  await domainInput.click();
-  await waitForAllLoadersToDisappear(adminPage);
-
-  const searchDomain = adminPage.waitForResponse(
-    `/api/v1/search/query?q=*index=domain*`
-  );
-
-  await domainInput.fill(domain.responseData.displayName);
-
-  await searchDomain;
-  await waitForAllLoadersToDisappear(adminPage);
-
-  const domainOption = adminPage.getByText(
-    domain.responseData.displayName || domain.responseData.name
-  );
-
-  await domainOption.waitFor({ state: 'visible', timeout: 5000 });
-  await domainOption.click();
-
-  // The autocomplete keeps its listbox open on a pick and re-queries, so the
-  // drawer footer never settles for submitForm. Click the heading to dismiss.
-  await adminPage.getByTestId('drawer-heading').click();
-
-  await expect(adminPage.getByRole('listbox')).toBeHidden();
-  await expect(adminPage.getByTestId('tags-form')).toBeVisible();
-};
 
 export const setTagDisabled = async (
   apiContext: APIRequestContext,
@@ -692,33 +551,4 @@ export const verifyEntityTypeFilterInTagAssets = async (
   await page.getByTestId('searchbar').clear();
   await page.getByText('Clear').click();
   await clearResponse;
-};
-
-export const selectTagInTagSuggestion = async (
-  page: Page,
-  {
-    searchTerm,
-    tagFqn,
-    triggerTestId = 'tags-input',
-  }: {
-    searchTerm: string;
-    tagFqn: string;
-    triggerTestId?: string;
-  }
-) => {
-  const tagSearchResponse = page.waitForResponse((response) => {
-    const url = response.url();
-    return (
-      url.includes('/api/v1/search/query') &&
-      url.includes('index=tag') &&
-      response.request().method() === 'GET'
-    );
-  });
-
-  await page.getByTestId(triggerTestId).click();
-  await page.getByTestId('search-input').fill(searchTerm);
-  await tagSearchResponse;
-
-  await page.getByTestId(tagFqn).click();
-  await page.keyboard.press('Escape');
 };

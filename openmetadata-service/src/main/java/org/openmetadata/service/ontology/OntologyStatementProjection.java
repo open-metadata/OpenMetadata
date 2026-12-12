@@ -30,16 +30,32 @@ import org.openmetadata.service.ontology.sql.TypedStatement;
  * column of its identity table that a display name property is bound to.
  */
 final class OntologyStatementProjection {
-  private record Item(String alias, List<String> path) {}
+  private record Item(String alias, List<String> path, boolean written) {}
 
+  private final OntologyStatementMasks mask;
   private final List<Item> items = new ArrayList<>();
   private final List<OntologyStatementColumn> columns = new ArrayList<>();
 
-  /** The key columns of the class, in key order. */
+  OntologyStatementProjection() {
+    this(OntologyStatementMasks.NONE);
+  }
+
+  OntologyStatementProjection(final OntologyStatementMasks mask) {
+    this.mask = mask;
+  }
+
+  /**
+   * The key columns of the class, in key order. A key column holds its real value whether or not
+   * the mask withholds it, and the plan says which it was.
+   */
   OntologyStatementProjection key(final MappedClass type, final String alias) {
     final List<List<String>> key = type.identity().keyPaths();
     for (int part = 0; part < key.size(); part++) {
-      add(alias, key.get(part), plan(OntologyStatementColumnKind.KEY, type).withKeyPart(part));
+      add(
+          type.identity(),
+          alias,
+          key.get(part),
+          plan(OntologyStatementColumnKind.KEY, type).withKeyPart(part).withKey(true));
     }
     return this;
   }
@@ -58,6 +74,7 @@ final class OntologyStatementProjection {
         .forEach(
             column ->
                 add(
+                    table,
                     alias,
                     column.path(),
                     plan(OntologyStatementColumnKind.PROPERTY, type)
@@ -71,6 +88,7 @@ final class OntologyStatementProjection {
         .ifPresent(
             column ->
                 add(
+                    type.identity(),
                     alias,
                     column.path(),
                     plan(OntologyStatementColumnKind.DISPLAY_NAME, type)
@@ -87,7 +105,13 @@ final class OntologyStatementProjection {
   /** The listed columns, separated by commas. */
   TypedStatement.Builder writeTo(final TypedStatement.Builder sql) {
     for (int index = 0; index < items.size(); index++) {
-      sql.sql(index == 0 ? "" : ", ").column(items.get(index).alias(), items.get(index).path());
+      final Item item = items.get(index);
+      sql.sql(index == 0 ? "" : ", ");
+      if (item.written()) {
+        sql.column(item.alias(), item.path());
+      } else {
+        sql.sql("NULL AS ").name(item.path().getLast());
+      }
     }
     return sql;
   }
@@ -96,10 +120,15 @@ final class OntologyStatementProjection {
     return List.copyOf(columns);
   }
 
+  /** A masked column that is not part of a key is written as {@code NULL}. */
   private void add(
-      final String alias, final List<String> path, final OntologyStatementColumn column) {
-    items.add(new Item(alias, path));
-    columns.add(column.withIndex(columns.size()));
+      final MappedTable table,
+      final String alias,
+      final List<String> path,
+      final OntologyStatementColumn column) {
+    final boolean masked = mask.hides(table, path);
+    items.add(new Item(alias, path, !masked || Boolean.TRUE.equals(column.getKey())));
+    columns.add(column.withMasked(masked).withIndex(columns.size()));
   }
 
   private static OntologyStatementColumn plan(

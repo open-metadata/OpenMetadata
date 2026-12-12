@@ -131,6 +131,7 @@ then regenerate — never hand-edit generated output.** Details in `.claude/rule
 | `python-ingestion.md` | `ingestion/src/**/*.py` — pytest style, connector-specific-file rule, `model_str()` |
 | `schema-first.md` | `openmetadata-spec/.../schema/**` and any `generated/**` — regen, never hand-edit generated |
 | `migrations.md` | `bootstrap/sql/**`, `service/migration/**` — append-only, native path, MySQL+Postgres, idempotent, steps carry their own logic |
+| `search-scripts.md` | `**/search/**/*.java`, `*BulkSink.java`, `jdbi3/*Repository.java`, `LineageUtil.java`, propagation ITs — Painless scripts sent to ES/OS: values in params, never a blank source, null-safe, every propagation type × operation |
 
 ### Repo coding conventions (read before writing non-trivial code)
 

@@ -149,9 +149,10 @@ export * from './application/file-upload/file-upload';
 export * from './application/filter-bar/filter-bar';
 export * from './application/filter-select/filter-select';
 export * from './application/filter-select/filter-select.types';
-// Active-filter look for toolbar triggers built on Dropdown rather than FilterSelect
+// Active-filter look and staged footer for toolbar filters built on Dropdown or Popover rather than FilterSelect
 // (ADR:2026-11-06-filter-triggers-turn-brand-only-when-filtering).
 export {
+  DropdownStagedFooter,
   selectedTriggerClassName,
   TriggerCountBadge,
 } from './application/filter-select/filter-select.shared';

@@ -403,7 +403,7 @@ reads.
 - Never JSON-Patch by array index (`/tags/1`, `/customProperties/3`) on shared documents — indexes
   shift under concurrent writes. Append with `/-`, address by name, or guard with a JSON Patch `test`
   op.
-- Specs that toggle server-wide config (auth config, search settings, `enableAccessControl`, data
+- Specs that toggle server-wide config (auth config, search settings, search enforcement in `/api/v1/rbac/preferences`, data
   asset rules) or trigger a **full reindex** must run in their dedicated single-worker project in
   `playwright.config.ts` (`sso-auth`, `DomainIsolation`, `Reindex`, `DataAssetRules*`, …). Never
   add them to the parallel `chromium` lane.

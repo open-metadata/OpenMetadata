@@ -133,6 +133,7 @@ import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.vector.ContextMemoryBodyTextContributor;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
@@ -505,6 +506,16 @@ class SearchRepositoryBehaviorTest {
         List.of("di-data-assets-prod_table_search_index", "di-data-assets-prod-di-data-assets-*")) {
       assertEquals(index, diCluster.getIndexOrAliasName(index));
     }
+  }
+
+  @Test
+  void theOwnersMappingIsLookedUpOnTheIndexesAReadReaches() throws IOException {
+    SearchRepository prod = newRepository(Map.of(), "prod");
+    NonNestedOwnerIndexes.Found legacy =
+        new NonNestedOwnerIndexes.Found(Set.of("prod-di-data-assets-legacy-000001"), true);
+    when(searchClient.nonNestedOwnerIndexes("prod-di-data-assets-legacy")).thenReturn(legacy);
+
+    assertEquals(legacy, prod.getNonNestedOwnerIndexes("di-data-assets-legacy"));
   }
 
   @Test
@@ -1026,6 +1037,31 @@ class SearchRepositoryBehaviorTest {
     assertEquals("service.id", fieldCaptor.getValue().getLeft());
     assertEquals("service-id", fieldCaptor.getValue().getRight());
     assertEquals("New Service", updateCaptor.getValue().getRight().get(Entity.FIELD_DISPLAY_NAME));
+  }
+
+  @Test
+  void propagateInheritedFieldsToChildrenSubmitsNothingWhenTheChangeBuildsNoStatement()
+      throws IOException {
+    doReturn(
+            List.of(
+                new PropagationDescriptor(
+                    "parent", PropagationDescriptor.PropagationType.ENTITY_REFERENCE, null)))
+        .when(Entity.getEntityRepository(Entity.DATABASE_SERVICE))
+        .getSearchPropagationDescriptors();
+    EntityInterface<?> serviceEntity =
+        mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "svc");
+    ChangeDescription changeDescription =
+        changeDescription(List.of(), List.of(), List.of(new FieldChange().withName("parent")));
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DATABASE_SERVICE,
+        "service-id",
+        changeDescription,
+        DATABASE_SERVICE_MAPPING,
+        serviceEntity);
+
+    verify(searchClient, never())
+        .updateChildrenInBackground(anyList(), any(Pair.class), any(Pair.class));
   }
 
   @Test
@@ -2800,9 +2836,9 @@ class SearchRepositoryBehaviorTest {
     Pair<String, Map<String, Object>> updates =
         invokeGetInheritedFieldChanges(changeDescription, serviceEntity);
 
-    assertFalse(
-        updates.getLeft().contains("service.displayName"),
-        "NESTED_FIELD delete should be a no-op (no case in switch)");
+    assertEquals(
+        "ctx._source.service.displayName = params.displayName;", updates.getLeft().strip());
+    assertEquals("svc", updates.getRight().get(Entity.FIELD_DISPLAY_NAME));
   }
 
   @Test
@@ -4757,7 +4793,7 @@ class SearchRepositoryBehaviorTest {
             25,
             5,
             "{}",
-            "report_index"))
+            "raw_cost_analysis_report_data_index"))
         .thenReturn(response);
     when(searchClient.getSchemaEntityRelationship("svc.db.schema", "{}", "*", 1, 2, 3, 4, false))
         .thenReturn(schemaResult);
@@ -4773,6 +4809,7 @@ class SearchRepositoryBehaviorTest {
     assertSame(
         response,
         repository.listDataInsightChartResult(
+            AccessScope.system(AccessScope.SystemReason.UNIT_TEST),
             10L,
             20L,
             "tier1",
@@ -4781,7 +4818,7 @@ class SearchRepositoryBehaviorTest {
             25,
             5,
             "{}",
-            "report_index"));
+            "raw_cost_analysis_report_data_index"));
     assertSame(
         schemaResult,
         repository.getSchemaEntityRelationship("svc.db.schema", "{}", "*", 1, 2, 3, 4, false));

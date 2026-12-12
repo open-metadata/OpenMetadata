@@ -367,7 +367,7 @@ test.describe('Context Center - Documents Page', () => {
         `folder-files-toggle-${paginationFolder.id}`
       );
       await expect(toggleButton).toBeVisible();
-      await expect(toggleButton).toHaveText('View more');
+      await expect(toggleButton).toHaveText('Show more');
 
       const folderFileRows = tree.getByRole('row', {
         name: /^pagination-doc-/,
@@ -385,12 +385,12 @@ test.describe('Context Center - Documents Page', () => {
       expect(viewMoreRes.status()).toBe(200);
 
       await expect(folderFileRows).toHaveCount(20);
-      await expect(toggleButton).toHaveText('Show Less');
+      await expect(toggleButton).toHaveText('Show less');
 
       await toggleButton.click();
 
       await expect(folderFileRows).toHaveCount(10);
-      await expect(toggleButton).toHaveText('View more');
+      await expect(toggleButton).toHaveText('Show more');
     });
   });
 

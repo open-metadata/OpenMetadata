@@ -25,6 +25,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.type.Column;
@@ -605,6 +606,33 @@ class JsonPatchUtilsTest {
         JsonPatchUtils.getMetadataOperations(resourceContextMock, jsonPatch(patch));
 
     assertFalse(operations.contains(MetadataOperation.VIEW_CUSTOM_FIELDS));
+  }
+
+  /**
+   * The column API writes a topic schema field value as a patch under messageSchema. Only the
+   * extension declared on Field lets the walk reach EditCustomFields; without it these resolve to
+   * EditAll and a user allowed only EditCustomFields is refused.
+   */
+  @Test
+  void aTopicSchemaFieldValuePatchNeedsEditCustomFields() {
+    Mockito.<EntityInterface<?>>when(resourceContextMock.getEntity())
+        .thenReturn(new Topic().withName("orders"));
+    Mockito.when(resourceContextMock.getResource()).thenReturn(Entity.TOPIC);
+    List<String> patches =
+        List.of(
+            """
+            [{"op": "add", "path": "/messageSchema/schemaFields/0/extension/x", "value": "y"}]
+            """,
+            """
+            [{"op": "add", "path": "/messageSchema/schemaFields/0/children/1/extension/x",
+              "value": "y"}]
+            """);
+    for (String patch : patches) {
+      assertEquals(
+          Set.of(MetadataOperation.EDIT_CUSTOM_FIELDS),
+          JsonPatchUtils.getMetadataOperations(resourceContextMock, jsonPatch(patch)),
+          patch);
+    }
   }
 
   private static JsonPatch jsonPatch(String patch) {

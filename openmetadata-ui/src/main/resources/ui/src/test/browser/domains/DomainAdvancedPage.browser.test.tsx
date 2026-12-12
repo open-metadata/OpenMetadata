@@ -64,6 +64,14 @@ const open = async (
       HttpResponse.json(server.current())
     )
   );
+  if (endpoint === 'dataProducts') {
+    // A data product's pages also read its parent domain.
+    worker.use(
+      http.get(`/api/v1/domains/name/${DOMAIN.fullyQualifiedName}`, () =>
+        HttpResponse.json(DOMAIN)
+      )
+    );
+  }
   await renderApp(url);
 
   await expect

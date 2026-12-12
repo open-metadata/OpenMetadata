@@ -25,6 +25,7 @@ import static org.openmetadata.service.search.SearchUtils.getUpstreamLineageList
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -110,38 +111,39 @@ final class LineageSceneEdges {
             + edge.getToEntity().getFullyQualifiedName());
   }
 
+  // Round-robin across asset pairs so one wide pair can't use up the field-edge budget.
   static List<LineageSceneEdge> limitFieldEdges(List<LineageSceneEdge> edges, int size) {
     int edgeLimit = Math.max(1, Math.min(size, FIELD_EDGE_LIMIT));
-    Map<String, Set<String>> selectedFieldsByNode = new LinkedHashMap<>();
+    List<Iterator<LineageSceneEdge>> pairQueues = new ArrayList<>();
+    edgesByNodePair(edges).values().forEach(pairEdges -> pairQueues.add(pairEdges.iterator()));
     List<LineageSceneEdge> selectedEdges = new ArrayList<>();
-    for (LineageSceneEdge edge : edges) {
-      if (selectedEdges.size() >= edgeLimit) {
-        break;
-      }
-      String fromNodeId = nodeId(edge.getFrom());
-      String toNodeId = nodeId(edge.getTo());
-      String fromFieldId = fieldHandle(edge.getFrom());
-      String toFieldId = fieldHandle(edge.getTo());
-      if (!canSelectFieldEndpoint(selectedFieldsByNode, fromNodeId, fromFieldId)
-          || !canSelectFieldEndpoint(selectedFieldsByNode, toNodeId, toFieldId)) {
-        continue;
-      }
-      selectFieldEndpoint(selectedFieldsByNode, fromNodeId, fromFieldId);
-      selectFieldEndpoint(selectedFieldsByNode, toNodeId, toFieldId);
-      selectedEdges.add(edge);
+    while (selectedEdges.size() < edgeLimit && !pairQueues.isEmpty()) {
+      takeOneEdgePerPair(pairQueues, selectedEdges, edgeLimit);
     }
     return selectedEdges;
   }
 
-  private static boolean canSelectFieldEndpoint(
-      Map<String, Set<String>> selectedFieldsByNode, String nodeId, String fieldId) {
-    if (nullOrEmpty(fieldId)) {
-      return true;
+  private static Map<String, List<LineageSceneEdge>> edgesByNodePair(List<LineageSceneEdge> edges) {
+    Map<String, List<LineageSceneEdge>> edgesByPair = new LinkedHashMap<>();
+    for (LineageSceneEdge edge : edges) {
+      String pairKey = nodeId(edge.getFrom()) + "->" + nodeId(edge.getTo());
+      edgesByPair.computeIfAbsent(pairKey, ignored -> new ArrayList<>()).add(edge);
     }
-    Set<String> selectedFields = selectedFieldsByNode.get(nodeId);
-    return selectedFields == null
-        || selectedFields.contains(fieldId)
-        || selectedFields.size() < FIELD_ENDPOINTS_PER_NODE;
+    return edgesByPair;
+  }
+
+  private static void takeOneEdgePerPair(
+      List<Iterator<LineageSceneEdge>> pairQueues,
+      List<LineageSceneEdge> selectedEdges,
+      int edgeLimit) {
+    Iterator<Iterator<LineageSceneEdge>> queues = pairQueues.iterator();
+    while (queues.hasNext() && selectedEdges.size() < edgeLimit) {
+      Iterator<LineageSceneEdge> pairQueue = queues.next();
+      selectedEdges.add(pairQueue.next());
+      if (!pairQueue.hasNext()) {
+        queues.remove();
+      }
+    }
   }
 
   private static void selectFieldEndpoint(

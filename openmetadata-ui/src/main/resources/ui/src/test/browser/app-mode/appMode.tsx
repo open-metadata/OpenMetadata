@@ -46,19 +46,6 @@ export const serveShellChrome = () =>
       HttpResponse.json({})
     ),
     // The landing page's widgets, all empty.
-    http.get('/api/v1/limits/config', () =>
-      HttpResponse.json({ enable: false })
-    ),
-    http.get('/api/v1/system/settings/lineageSettings', () =>
-      HttpResponse.json({
-        config_type: 'lineageSettings',
-        config_value: {
-          upstreamDepth: 2,
-          downstreamDepth: 2,
-          lineageLayer: 'EntityLineage',
-        },
-      })
-    ),
     http.get('/api/v1/domains/hierarchy', () => HttpResponse.json(EMPTY_LIST)),
     http.get('/api/v1/domains/assets/counts', () => HttpResponse.json({})),
     http.get('/api/v1/dataProducts/assets/counts', () => HttpResponse.json({})),

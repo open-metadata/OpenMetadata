@@ -241,33 +241,17 @@ jest.mock('@openmetadata/ui-core-components/icons', () => ({
   KeyboardSlash: (props: React.SVGProps<SVGSVGElement>) => (
     <svg data-testid="icon-keyboard-slash" {...props} />
   ),
+  ExploreHeaderIcon: (props: React.SVGProps<SVGSVGElement>) => (
+    <svg {...props} />
+  ),
+  SuggestionsActive: (props: React.SVGProps<SVGSVGElement>) => (
+    <svg data-testid="icon-suggestions-active" {...props} />
+  ),
   Plus: (props: React.SVGProps<SVGSVGElement>) => (
     <svg data-testid="icon-plus" {...props} />
   ),
   Search: (props: React.SVGProps<SVGSVGElement>) => (
     <svg data-testid="icon-search" {...props} />
-  ),
-}));
-
-jest.mock(
-  '../../../../assets/svg/explore-header-icon.svg',
-  () => ({
-    ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-      <svg data-testid="explore-search-card-icon" {...props} />
-    ),
-  }),
-  { virtual: true }
-);
-
-jest.mock('../../../../assets/svg/ic-suggestions-active.svg', () => ({
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-    <svg data-testid="icon-suggestions-active" {...props} />
-  ),
-}));
-
-jest.mock('../../../../assets/svg/ic-suggestions-blue.svg', () => ({
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-    <svg data-testid="icon-suggestions-blue" {...props} />
   ),
 }));
 
