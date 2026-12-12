@@ -1090,7 +1090,7 @@ def test_dbt_family_resolution_requests_source_hash(sdk):
     source.status = MagicMock()
     assert source._search_table("my_service.my_db.my_schema.events_20260101").sourceHash == "existing_hash"
     table_requests = [(path, params) for path, params in transport.requests if path.startswith("/tables/")]
-    assert table_requests[-1][1]["fields"] == ["sourceHash"]
+    assert table_requests[-1][1]["fields"] == ["certification,sourceHash"]
 
 
 def wildcard_source_dbt(metadata, *parents, wildcard="events_*"):

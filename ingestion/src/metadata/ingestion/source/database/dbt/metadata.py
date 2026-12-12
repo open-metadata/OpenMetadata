@@ -23,6 +23,8 @@ from datetime import datetime
 from functools import cached_property
 from typing import Any
 
+from dateutil.relativedelta import relativedelta
+
 from metadata.data_quality.processor.test_case_runner import resolve_column_path
 from metadata.domain.table_reference import TableReference
 from metadata.entity_resolution.table_binding import TableLookup
@@ -33,6 +35,7 @@ from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseReq
 from metadata.generated.schema.api.tests.createTestDefinition import (
     CreateTestDefinitionRequest,
 )
+from metadata.generated.schema.configuration.assetCertificationSettings import AssetCertificationSettings
 from metadata.generated.schema.entity.classification.tag import Tag
 from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
 from metadata.generated.schema.entity.data.metric import (
@@ -59,6 +62,7 @@ from metadata.generated.schema.entity.services.ingestionPipelines.status import 
 from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
+from metadata.generated.schema.settings.settings import SettingType
 from metadata.generated.schema.tests.basic import (
     TestCaseResult,
     TestCaseStatus,
@@ -70,6 +74,7 @@ from metadata.generated.schema.tests.testDefinition import (
     TestDefinition,
     TestPlatform,
 )
+from metadata.generated.schema.type.assetCertification import AssetCertification
 from metadata.generated.schema.type.basic import (
     EntityExtension,
     FullyQualifiedEntityName,
@@ -85,6 +90,7 @@ from metadata.generated.schema.type.entityLineage import (
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
+from metadata.generated.schema.type.tagLabel import TagLabel, TagSource
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn, get_lineage_by_query
@@ -155,12 +161,13 @@ from metadata.utils.entity_link import get_table_fqn
 from metadata.utils.filters import filter_by_tag
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.lru_cache import LRU_CACHE_SIZE, LRUCache
-from metadata.utils.tag_utils import get_ometa_tag_and_classification, get_tag_labels
+from metadata.utils.tag_utils import get_ometa_tag_and_classification, get_tag_label, get_tag_labels
 from metadata.utils.time_utils import datetime_to_timestamp
 
 logger = ingestion_logger()
 
 RESOLVED_TABLES_CACHE_SIZE = LRU_CACHE_SIZE
+DEFAULT_CERTIFICATION_CLASSIFICATION = "Certification"
 
 
 class InvalidServiceException(Exception):  # noqa: N818
@@ -302,6 +309,112 @@ class DbtSource(DbtServiceSource):
             logger.warning(f"Unable to ingest domain from DBT due to: {exc}")
 
         return None
+
+    @cached_property
+    def certification_classification(self) -> str:
+        """The classification whose tags the server reads as a certification badge"""
+        try:
+            settings = self.metadata.get_settings_by_name(SettingType.assetCertificationSettings)
+            if settings and isinstance(settings.config_value, AssetCertificationSettings):
+                return settings.config_value.allowedClassification
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.debug(traceback.format_exc())
+            logger.warning(
+                f"Unable to read the certification settings, assuming {DEFAULT_CERTIFICATION_CLASSIFICATION!r}: {exc}"
+            )
+        return DEFAULT_CERTIFICATION_CLASSIFICATION
+
+    @staticmethod
+    def _declared_certification(manifest_node: Any) -> str | None:
+        meta = getattr(manifest_node, "meta", None)
+        openmetadata = meta.get("openmetadata") if isinstance(meta, dict) else None
+        declared = openmetadata.get("certification") if isinstance(openmetadata, dict) else None
+        return str(declared) if declared else None
+
+    def get_dbt_certification(self, declared: str, table_fqn: str) -> AssetCertification | None:
+        """
+        Looks meta.openmetadata.certification up as the fully qualified tag name it is written as.
+        The server checks that its classification is the one configured for certification, and
+        stamps appliedDate and expiryDate from its validity period; the dates sent here only
+        satisfy the schema. See ADR:2026-12-09-dbt-meta-certification-sets-the-table-certification.
+        """
+        tag_label = None
+        try:
+            parts = fqn.split(declared)
+            if len(parts) >= 2:
+                tag_label = get_tag_label(
+                    metadata=self.metadata,
+                    tag_name=fqn.FQN_SEPARATOR.join(parts[1:]),
+                    classification_name=parts[0],
+                )
+        except Exception:  # pylint: disable=broad-except
+            logger.debug(traceback.format_exc())
+        if not tag_label:
+            self.status.warning(
+                table_fqn,
+                f"Skipped the dbt certification {declared!r}: no tag has this fully qualified name",
+            )
+            return None
+        expiry_date = datetime.now() + relativedelta(months=3)
+        return AssetCertification(
+            tagLabel=tag_label,
+            appliedDate=int(datetime.today().timestamp()),
+            expiryDate=int(expiry_date.timestamp()),
+        )
+
+    def _apply_dbt_certification(
+        self, table_entity: Table, declared: str, *, database_name: str | None, schema_name: str | None
+    ) -> None:
+        table_fqn = model_str(table_entity.fullyQualifiedName)
+        if not self._is_only_table_with_its_name(table_entity, database_name=database_name, schema_name=schema_name):
+            self.status.warning(
+                table_fqn,
+                f"Skipped the dbt certification {declared!r}: the dbt reference matches more than one table, "
+                "or the lookup that checks it failed",
+            )
+            return
+        certification = self.get_dbt_certification(declared, table_fqn)
+        if not certification:
+            return
+        current = table_entity.certification
+        if current and model_str(current.tagLabel.tagFQN) == model_str(certification.tagLabel.tagFQN):
+            return
+        certified = deepcopy(table_entity)
+        certified.certification = certification
+        self.metadata.patch(entity=Table, source=table_entity, destination=certified)
+
+    def _is_only_table_with_its_name(
+        self, table_entity: Table, *, database_name: str | None, schema_name: str | None
+    ) -> bool:
+        """
+        Whether the dbt reference names this table and no other. A reference with its database and
+        schema that resolved in the configured service is unique by its FQN. One missing either part
+        is searched with a wildcard, and one resolved in any service (catalogMapping) through
+        FIRST_MATCH, which keeps a single result, so neither lookup reports ambiguity. This check is
+        scoped to the certification on purpose: a badge on the wrong table states a trust the table
+        has not earned. The rest of the dbt metadata still attaches to the first match.
+        """
+        service, database, schema, table_name = fqn.split(model_str(table_entity.fullyQualifiedName))
+        in_configured_service = service == self.config.serviceName
+        if in_configured_service and database_name and schema_name:
+            return True
+        matches = self.metadata.es_search_from_fqn(
+            entity_type=Table,
+            fqn_search_string=fqn.build_es_fqn_search_string(
+                database if database_name else None,
+                schema if schema_name else None,
+                service if in_configured_service else None,
+                table_name.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?"),
+            ),
+            size=2,
+        )
+        return len([match for match in matches or () if match is not None]) == 1
+
+    def _is_certification_tag(self, tag: TagLabel) -> bool:
+        return (
+            tag.source == TagSource.Classification
+            and fqn.split(model_str(tag.tagFQN))[0] == self.certification_classification
+        )
 
     def get_dbt_owner(self, manifest_node: Any, catalog_node: Any | None) -> EntityReferenceList | None:  # noqa: C901
         """
@@ -914,10 +1027,11 @@ class DbtSource(DbtServiceSource):
             # A source identifier can contain search metacharacters; choosing the first
             # wildcard match would attach its metadata and lineage to an arbitrary table.
             table_name = table_name.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
+        # Tags need to be fetched to include the certification
         entities = get_table_binding_resolution(self.metadata, parts[0]).resolve(
             TableReference(parts[1], parts[2], table_name),
             service_name=parts[0],
-            fields=("sourceHash",),
+            fields=("sourceHash", "certification"),
             lookup=TableLookup.FIRST_MATCH,
         )
         if len(entities) > 1:
@@ -1159,12 +1273,30 @@ class DbtSource(DbtServiceSource):
                             f"Using Table Entity for datamodel: {table_entity.fullyQualifiedName.root}"
                             f"with id {table_entity.id}"
                         )
+                        declared_certification = self._declared_certification(manifest_node)
+                        if declared_certification:
+                            self._apply_dbt_certification(
+                                table_entity,
+                                declared_certification,
+                                database_name=get_corrected_name(node_database),
+                                schema_name=get_corrected_name(node_schema),
+                            )
+
                         # catalogMapping and searchAcrossDatabases can resolve the table under another
                         # database or service, and the domain, data products and custom properties
                         # read from meta are applied by the FQN of the table that was found
                         table_fqn = model_str(table_entity.fullyQualifiedName)
                         if manifest_node.meta:
                             dbt_table_tags_list.extend(self.process_dbt_meta(manifest_node.meta, table_fqn) or [])
+                        if declared_certification:
+                            # The data model write re-applies these tags after the certification
+                            # patch, and the server reads any tag of the certification classification
+                            # as the badge: a Bronze would compete with the declared Gold, a repeated
+                            # Gold would be stored again without the patched expiry, and a skipped
+                            # declaration would let an ordinary tag become the badge instead
+                            dbt_table_tags_list = [
+                                tag for tag in dbt_table_tags_list if not self._is_certification_tag(tag)
+                            ]
 
                         upstream_nodes = self.parse_upstream_nodes_with_names(
                             manifest_entities, manifest_node, expand_wildcard_sources=True
