@@ -14,10 +14,17 @@
 from typing import TYPE_CHECKING, Any, cast
 
 from jinja2.sandbox import SandboxedEnvironment
-from sqlalchemy import func, select, text
+from sqlalchemy import func, literal_column, select, text
+from sqlalchemy.sql.selectable import Subquery
 
 from metadata.data_quality.validations.column.base.columnRuleLibrarySqlExpressionValidator import (
     ColumnRuleLibrarySqlExpressionValidator as BaseValidator,
+)
+from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import (
+    FAILED_ROW_SAMPLE_SIZE,
+)
+from metadata.data_quality.validations.mixins.failed_sample_validator_mixin import (
+    FailedSampleValidatorMixin,
 )
 from metadata.data_quality.validations.mixins.sqa_validator_mixin import (
     SQAValidatorMixin,
@@ -26,6 +33,7 @@ from metadata.data_quality.validations.utils import (
     build_typed_text_clause,
     coerce_test_case_param_value,
 )
+from metadata.generated.schema.entity.data.table import TableData
 from metadata.utils.helpers import is_safe_sql_query
 from metadata.utils.logger import test_suite_logger
 from metadata.utils.sqa_utils import escape_identifier_for_text_clause
@@ -36,7 +44,7 @@ if TYPE_CHECKING:
 logger = test_suite_logger()
 
 
-class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
+class ColumnRuleLibrarySqlExpressionValidator(FailedSampleValidatorMixin, BaseValidator, SQAValidatorMixin):
     """SQLAlchemy implementation of Column Rule Library SQL Expression validator."""
 
     def get_table_name(self) -> str:
@@ -83,8 +91,18 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
 
         return compiled_sql, bind_params
 
+    def _rule_rows(self, compiled_sql: str, bind_params: dict[str, Any]) -> Subquery:
+        """The rows the rule's SQL returns, as a subquery the database can count or limit"""
+        if not is_safe_sql_query(compiled_sql):
+            raise RuntimeError(f"SQL expression is not safe\n\n{compiled_sql}")
+
+        # Inside a subquery a trailing semicolon is a syntax error, and a trailing line comment would hide the
+        # closing parenthesis.
+        stmt = build_typed_text_clause(compiled_sql.rstrip("; \t\r\n") + "\n", bind_params, self._get_parameter_types())
+        return stmt.columns().subquery("rule_rows")
+
     def _run_results(self, sql_expression: tuple[str, dict[str, Any]]) -> int:
-        """Execute the compiled SQL and return the row count.
+        """Count the rows the compiled SQL returns, in the database.
 
         Args:
             sql_expression: Tuple of (SQL string, bind params dict)
@@ -93,14 +111,10 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
             Number of rows returned by the query
         """
         compiled_sql, bind_params = sql_expression
-
-        if not is_safe_sql_query(compiled_sql):
-            raise RuntimeError(f"SQL expression is not safe\n\n{compiled_sql}")
-
-        stmt = build_typed_text_clause(compiled_sql, bind_params, self._get_parameter_types())
+        stmt = select(func.count()).select_from(self._rule_rows(compiled_sql, bind_params))
         try:
-            result = self.runner._session.execute(stmt, bind_params)
-            return len(result.fetchall())
+            # Some dialects (e.g. Snowflake) return COUNT(*) as a Decimal
+            return int(self.runner._session.execute(stmt, bind_params).scalar())
         except Exception as exc:
             self.runner._session.rollback()
             logger.exception(f"Error executing SQL expression: {exc}")  # noqa: TRY401
@@ -113,4 +127,16 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
             return runner.session.execute(select(func.count()).select_from(runner.table)).scalar() or 0
         except Exception:
             runner.session.rollback()
+            raise
+
+    def fetch_failed_rows_sample(self) -> TableData:
+        """Read the first rows the rule's SQL returns, limited in the database"""
+        compiled_sql, bind_params = self.compile_sql_expression(self.get_column_name(), self.get_table_name())
+        rule_rows = self._rule_rows(compiled_sql, bind_params)
+        stmt = select(literal_column("*")).select_from(rule_rows).limit(FAILED_ROW_SAMPLE_SIZE)
+        try:
+            result = self.runner._session.execute(stmt, bind_params)
+            return TableData(columns=list(result.keys()), rows=[list(row) for row in result])
+        except Exception:
+            self.runner._session.rollback()
             raise

@@ -17,6 +17,9 @@ from dataclasses import dataclass
 import pytest
 
 from metadata.data_quality.api.models import TestCaseDefinition
+from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import (
+    FAILED_ROW_SAMPLE_SIZE,
+)
 from metadata.generated.schema.api.tests.createTestDefinition import (
     CreateTestDefinitionRequest,
 )
@@ -139,6 +142,8 @@ class RuleLibraryTestParameter:
     entity_fqn: str
     test_case_definition: TestCaseDefinition
     expected_status: TestCaseStatus
+    # Rows expected in the stored failed rows sample; None leaves the sample unchecked
+    expected_sample_rows: int | None = None
 
 
 @pytest.fixture(
@@ -149,9 +154,11 @@ class RuleLibraryTestParameter:
                 name="rule_library_customer_ids_greater_than_zero",
                 testDefinitionName="{test_def_name}",
                 columnName="customer_id",
+                computePassedFailedRowCount=True,
                 parameterValues=[{"name": "minValue", "value": "0"}],
             ),
             expected_status=TestCaseStatus.Failed,
+            expected_sample_rows=FAILED_ROW_SAMPLE_SIZE,
         ),
         RuleLibraryTestParameter(
             entity_fqn="{database_service_fqn}.dvdrental.public.customer",
@@ -260,3 +267,11 @@ def test_rule_library_sql_expression_validator(
     assert test_case.testCaseResult is not None
     assert test_case.testCaseResult.testCaseStatus == rule_library_parameters.expected_status
     assert "Evaluated on the full table." in test_case.testCaseResult.result
+
+    if rule_library_parameters.expected_sample_rows is not None:
+        failed_rows_sample = metadata.get_failed_rows_sample(test_case)
+        assert failed_rows_sample is not None
+        assert [column.root for column in failed_rows_sample.columns] == [
+            rule_library_parameters.test_case_definition.columnName
+        ]
+        assert len(failed_rows_sample.rows) == rule_library_parameters.expected_sample_rows

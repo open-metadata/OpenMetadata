@@ -14,16 +14,25 @@
 from metadata.data_quality.validations.column.base.columnRuleLibrarySqlExpressionValidator import (
     ColumnRuleLibrarySqlExpressionValidator as BaseValidator,
 )
+from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import (
+    PandasFailedRowSamplerMixin,
+)
+from metadata.data_quality.validations.mixins.failed_sample_validator_mixin import (
+    FailedSampleValidatorMixin,
+)
 from metadata.data_quality.validations.mixins.pandas_validator_mixin import (
     PandasValidatorMixin,
 )
+from metadata.generated.schema.entity.data.table import TableData
 from metadata.utils.helpers import is_safe_pandas_query
 from metadata.utils.logger import test_suite_logger
 
 logger = test_suite_logger()
 
 
-class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, PandasValidatorMixin):
+class ColumnRuleLibrarySqlExpressionValidator(
+    FailedSampleValidatorMixin, BaseValidator, PandasValidatorMixin, PandasFailedRowSamplerMixin
+):
     """Pandas implementation of Column Rule Library SQL Expression validator.
 
     For Pandas sources, the 'sqlExpression' field contains a pandas query()
@@ -68,3 +77,14 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, PandasValidatorMixi
 
     def _run_row_count(self) -> int:
         return self._evaluated_rows
+
+    def filter(self) -> str:
+        # The sampler hands this string straight to DataFrame.query, so it gets the same gate as _run_results.
+        sql_expression = self.compile_sql_expression(self.get_column_name(), self.get_table_name())
+        if not is_safe_pandas_query(sql_expression):
+            raise RuntimeError(f"Unsafe pandas query expression\n\n{sql_expression}")
+        return sql_expression
+
+    def fetch_failed_rows_sample(self) -> TableData:
+        cols, rows = self._get_failed_rows_sample()
+        return TableData(columns=cols, rows=rows)
