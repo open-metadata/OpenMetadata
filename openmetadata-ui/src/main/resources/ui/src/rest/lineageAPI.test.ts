@@ -100,8 +100,10 @@ describe('lineageAPI', () => {
 
   it('preserves the graph CSV route and paired depths', async () => {
     await exportLineageAsync('service.db.schema.table', EntityType.TABLE, {
-      upstreamDepth: 1,
       downstreamDepth: 2,
+      nodesPerLayer: 50,
+      pipelineViewMode: PipelineViewMode.Node,
+      upstreamDepth: 1,
     });
 
     expect(mockGet).toHaveBeenCalledWith('/lineage/exportAsync', {
