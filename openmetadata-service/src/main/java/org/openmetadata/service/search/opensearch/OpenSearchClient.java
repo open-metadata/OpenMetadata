@@ -825,6 +825,15 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public void updateChildrenHoldingAny(
+      String indexName,
+      List<String> fields,
+      String value,
+      Pair<String, Map<String, Object>> updates) {
+    entityManager.updateChildrenHoldingAny(indexName, fields, value, updates);
+  }
+
+  @Override
   public void updateReferenceCopies(
       List<String> indexNames,
       List<String> nestedPaths,

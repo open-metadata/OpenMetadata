@@ -204,8 +204,19 @@ public interface SearchClient
             .formatted(source));
   }
 
+  /**
+   * Removes a deleted tag from a document's labels, nested labels and {@code policyTags}. It runs on
+   * every document holding the tag in either, so a document may lack one of them.
+   */
   String REMOVE_TAGS_CHILDREN_SCRIPT =
-      "ctx._source.tags.removeIf(tag -> tag.tagFQN == params.fqn);"
+      """
+      if (ctx._source.tags != null) {
+        ctx._source.tags.removeIf(tag -> tag.tagFQN == params.fqn);
+      }
+      if (ctx._source.policyTags instanceof List) {
+        ctx._source.policyTags.removeIf(policyFQN -> policyFQN == params.fqn);
+      }
+      """
           + forEachNestedTagList(
               """
                   nestedTags.removeIf(nestedTag -> nestedTag instanceof Map && nestedTag.get('tagFQN') == params.fqn);
@@ -395,6 +406,25 @@ public interface SearchClient
             }
       """;
 
+  /**
+   * The same rename of the bare tag FQNs in {@code policyTags}, which table and column entries hold
+   * for search access control only. They carry no source, so a rename reaches them whichever source
+   * the tag has, as it reaches the rule conditions naming the tag.
+   */
+  String RENAME_POLICY_TAGS_BY_PREFIX_SCRIPT =
+      """
+      if (ctx._source.policyTags instanceof List) {
+        for (int i = 0; i < ctx._source.policyTags.size(); i++) {
+          String policyFQN = ctx._source.policyTags[i];
+          if (policyFQN != null && policyFQN.equals(params.oldParentFQN)) {
+            ctx._source.policyTags[i] = params.newParentFQN;
+          } else if (policyFQN != null && policyFQN.startsWith(params.oldParentFQN + '.')) {
+            ctx._source.policyTags[i] = params.newParentFQN + policyFQN.substring(params.oldParentFQN.length());
+          }
+        }
+      }
+      """;
+
   String UPDATE_GLOSSARY_TERM_TAG_FQN_BY_PREFIX_SCRIPT =
       """
       if (ctx._source.containsKey('tags')) {
@@ -410,6 +440,7 @@ public interface SearchClient
       }
       """
           + renameNestedTagsScript("Glossary")
+          + RENAME_POLICY_TAGS_BY_PREFIX_SCRIPT
           + TAG_RESEPARATION_SCRIPT;
 
   String UPDATE_CLASSIFICATION_TAG_FQN_BY_PREFIX_SCRIPT =
@@ -427,6 +458,7 @@ public interface SearchClient
       }
       """
           + renameNestedTagsScript("Classification")
+          + RENAME_POLICY_TAGS_BY_PREFIX_SCRIPT
           + TAG_RESEPARATION_SCRIPT;
 
   // The selecting query is a prefix match, so it also picks up a sibling whose FQN merely starts
@@ -652,6 +684,46 @@ public interface SearchClient
         ctx._source.tags = uniqueTags;
         """
           + TAG_RESEPARATION_SCRIPT;
+
+  /**
+   * A glossary term's tag change, for every document holding the term in its labels or in {@code
+   * policyTags}: {@link #UPDATE_ADDED_DELETE_GLOSSARY_TAGS} on the labels of a document holding it
+   * there, and the added tags on the {@code policyTags} of one holding it there. A removed tag stays
+   * in {@code policyTags}: the list cannot tell whether the table still carries the tag another way,
+   * and dropping it would let a rule on that tag stop matching the table. The table's next write
+   * rebuilds the list. A document the change leaves as it was is not rewritten.
+   */
+  String UPDATE_GLOSSARY_TERM_TAGS_SCRIPT =
+      """
+      boolean labelsHoldTerm = false;
+      if (ctx._source.tags != null) {
+        for (def label : ctx._source.tags) {
+          if (label != null && label.tagFQN != null && label.tagFQN.equalsIgnoreCase(params.glossaryFQN)) {
+            labelsHoldTerm = true;
+            break;
+          }
+        }
+      }
+      if (labelsHoldTerm) {
+      """
+          + UPDATE_ADDED_DELETE_GLOSSARY_TAGS
+          + """
+      }
+      boolean policyTagsGained = false;
+      if (params.tagAdded != null
+          && ctx._source.policyTags instanceof List
+          && ctx._source.policyTags.contains(params.glossaryFQN)) {
+        for (def added : params.tagAdded) {
+          if (added != null && added.tagFQN != null && !ctx._source.policyTags.contains(added.tagFQN)) {
+            ctx._source.policyTags.add(added.tagFQN);
+            policyTagsGained = true;
+          }
+        }
+      }
+      if (!labelsHoldTerm && !policyTagsGained) {
+        ctx.op = 'noop';
+      }
+      """;
 
   String REMOVE_TEST_SUITE_CHILDREN_SCRIPT =
       "ctx._source.testSuites.removeIf(suite -> suite.id == params.suiteId)";

@@ -21,8 +21,8 @@ import static org.openmetadata.service.Entity.CLASSIFICATION;
 import static org.openmetadata.service.Entity.FIELD_CERTIFICATION;
 import static org.openmetadata.service.Entity.FIELD_NAME;
 import static org.openmetadata.service.Entity.TAG;
-import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
+import static org.openmetadata.service.search.SearchRepository.ACCESS_FIELD_COPIES;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceMatch;
 import static org.openmetadata.service.util.EntityUtil.getId;
 
@@ -898,7 +898,7 @@ public class TagRepository extends EntityRepository<Tag> {
                 searchRepository
                     .getSearchClient()
                     .updateClassificationTagByFqnPrefix(
-                        GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, TAGS_FQN),
+                        ACCESS_FIELD_COPIES, oldFqn, newFqn, TAGS_FQN),
             "updateClassificationTagByFqnPrefix",
             null,
             newFqn,
