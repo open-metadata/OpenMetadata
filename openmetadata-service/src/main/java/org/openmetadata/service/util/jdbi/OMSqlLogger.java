@@ -69,7 +69,6 @@ public class OMSqlLogger implements SqlLogger {
   @Override
   public void logAfterExecution(StatementContext context) {
     long elapsedTimeMillis = context.getElapsedTime(ChronoUnit.MILLIS);
-    long elapsedTime = context.getElapsedTime(ChronoUnit.SECONDS);
 
     String queryType = extractQueryType(context.getRenderedSql());
 
@@ -108,8 +107,8 @@ public class OMSqlLogger implements SqlLogger {
       slowSummary.record(elapsedTimeMillis);
     }
 
-    LEGACY_JDBI_TIMER.record(elapsedTime * 1000, TimeUnit.MILLISECONDS);
-    LEGACY_LATENCY_TIMER.record(elapsedTime * 1000, TimeUnit.MILLISECONDS);
+    LEGACY_JDBI_TIMER.record(elapsedTimeMillis, TimeUnit.MILLISECONDS);
+    LEGACY_LATENCY_TIMER.record(elapsedTimeMillis, TimeUnit.MILLISECONDS);
 
     try {
       Object timerSample = context.getAttribute(DB_TIMER_CONTEXT_KEY);
