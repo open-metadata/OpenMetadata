@@ -92,6 +92,8 @@ export interface ExploreProps {
   showDeleted?: boolean;
   onChangeShowDeleted: (showDeleted: boolean) => void;
 
+  onChangeCustomPropertyFilter: (customPropertyFilter: string) => void;
+
   currentPage?: number;
   pageSize?: number;
   onChangePage?: (page: number) => void;

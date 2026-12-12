@@ -22,6 +22,7 @@ import {
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { FilterSelect } from './filter-select';
+import { DropdownStagedFooter } from './filter-select.shared';
 import type { FilterSelectProps } from './filter-select.types';
 
 // The test env registers no i18n backend, so resolve the keys this component
@@ -133,6 +134,29 @@ describe('FilterSelect', () => {
 
     expect(onChange).toHaveBeenCalledWith(
       expect.arrayContaining(['redshift', 'snowflake'])
+    );
+  });
+
+  it('bolds the trigger label only while its menu is open', () => {
+    const props = {
+      label: 'Service',
+      options: OPTIONS,
+      triggerVariant: 'button' as const,
+      onChange: vi.fn(),
+    };
+    const { rerender } = render(
+      <FilterSelect {...props} isOpen={false} selectedValues={[]} />
+    );
+    const text = screen.getByTestId('search-dropdown-Service');
+
+    expect(text).not.toHaveClass('tw:font-bold');
+    // The reserved bold width comes from the label itself, so the row doesn't shift on open.
+    expect(text).toHaveAttribute('data-label', 'Service');
+
+    rerender(<FilterSelect {...props} isOpen selectedValues={[]} />);
+
+    expect(screen.getByTestId('search-dropdown-Service')).toHaveClass(
+      'tw:font-bold'
     );
   });
 
@@ -1242,5 +1266,33 @@ describe('FilterSelect', () => {
 
       expect(screen.queryByText('Important datasets')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('DropdownStagedFooter', () => {
+  it('disables Apply only when isApplyDisabled is set', () => {
+    const onApply = vi.fn();
+    const { rerender } = render(
+      <DropdownStagedFooter
+        isApplyDisabled
+        count={1}
+        onApply={onApply}
+        onCancel={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('update-btn')).toBeDisabled();
+
+    rerender(
+      <DropdownStagedFooter
+        count={1}
+        onApply={onApply}
+        onCancel={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('update-btn')).toBeEnabled();
   });
 });

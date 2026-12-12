@@ -475,7 +475,7 @@ const TestSuiteDetailsPage = () => {
               />
             </Box>
           </Box>
-          <div className="test-suite-details-header w-full">
+          <div className="test-suite-details-header w-full tw:flex tw:flex-wrap tw:items-start tw:justify-start tw:gap-4.5">
             <DomainLabel
               headerLayout
               showDashPlaceholder

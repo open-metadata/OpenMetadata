@@ -163,17 +163,19 @@ const buildAuthConfigRootGroups = (
   }
 
   // Remaining fields
-  const groupedFieldNames = [
-    ...basicConfigFields,
-    ...clientFields,
-    ...authorityFields,
-    ...securityFields,
-    ...credentialsFields,
-    ...configObjectFields,
-    ...identityFields,
-  ].map((p) => p.name);
+  const groupedFieldNames = new Set(
+    [
+      ...basicConfigFields,
+      ...clientFields,
+      ...authorityFields,
+      ...securityFields,
+      ...credentialsFields,
+      ...configObjectFields,
+      ...identityFields,
+    ].map((p) => p.name)
+  );
   const remainingFields = visibleProperties.filter(
-    (prop) => !groupedFieldNames.includes(prop.name)
+    (prop) => !groupedFieldNames.has(prop.name)
   );
   if (remainingFields.length > 0) {
     groups.push({
@@ -237,14 +239,16 @@ const buildAuthorizerConfigGroups = (
   }
 
   // Remaining authorizer fields
-  const groupedFieldNames = [
-    ...adminFields,
-    ...domainFields,
-    ...connectionFields,
-    ...deprecatedFields,
-  ].map((p) => p.name);
+  const groupedFieldNames = new Set(
+    [
+      ...adminFields,
+      ...domainFields,
+      ...connectionFields,
+      ...deprecatedFields,
+    ].map((p) => p.name)
+  );
   const remainingFields = visibleProperties.filter(
-    (prop) => !groupedFieldNames.includes(prop.name)
+    (prop) => !groupedFieldNames.has(prop.name)
   );
   if (remainingFields.length > 0) {
     groups.push({

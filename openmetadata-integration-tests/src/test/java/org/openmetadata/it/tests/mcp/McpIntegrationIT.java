@@ -6,6 +6,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAME
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_VERSION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
@@ -26,6 +27,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
@@ -114,6 +116,26 @@ public class McpIntegrationIT extends McpTestBase {
     }
     assertThat(hasSearchTool).isTrue();
     assertThat(hasGetEntityTool).isTrue();
+  }
+
+  @Test
+  void searchMetadataExampleCanBeCalledUnchanged() throws Exception {
+    JsonNode list = executeMcpRequest(McpTestUtils.createJsonRpcRequest("tools/list", Map.of()));
+    JsonNode search =
+        StreamSupport.stream(list.at("/result/tools").spliterator(), false)
+            .filter(tool -> "search_metadata".equals(tool.path("name").asText()))
+            .findFirst()
+            .orElseThrow();
+    JsonNode examples = search.at("/inputSchema/examples");
+    assertThat(examples.isArray()).isTrue();
+    assertThat(examples.size()).isEqualTo(1);
+    Map<String, Object> arguments =
+        OBJECT_MAPPER.convertValue(examples.get(0), new TypeReference<>() {});
+    JsonNode response =
+        executeMcpRequest(McpTestUtils.createToolCallRequest("search_metadata", arguments));
+    assertThat(response.has("error")).isFalse();
+    assertThat(response.at("/result/isError").asBoolean(true)).isFalse();
+    assertThat(response.at("/result/structuredContent/results").isArray()).isTrue();
   }
 
   @Test

@@ -101,6 +101,7 @@ describe('AI registry detail links', () => {
   ])('opens a %s from its catalog reference', (type) => {
     const entityUtil = new EntityUtilClassBase();
 
+    expect(entityUtil.isPagelessEntityType(type)).toBe(false);
     expect(entityUtil.getEntityLink(type, 'service.Model/2')).toBe(
       `/ai-registry/${type}/service.Model%2F2`
     );

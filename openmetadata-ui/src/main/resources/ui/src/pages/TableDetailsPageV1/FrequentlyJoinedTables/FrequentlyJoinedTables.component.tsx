@@ -24,7 +24,6 @@ import { JoinedWith, Table } from '../../../generated/entity/data/table';
 import { getCountBadge } from '../../../utils/EntityDisplayPureUtils';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
 import { getJoinsFromTableJoins } from '../../../utils/TablePureUtils';
-import './frequently-joined-tables.style.less';
 
 export type Joined = JoinedWith & {
   name: string;
@@ -64,7 +63,7 @@ export const FrequentlyJoinedTables = ({
   const content = useMemo(() => {
     return joinedTables.slice(0, visibleCount).map((table) => (
       <div
-        className="frequently-joint-data"
+        className="frequently-joint-data tw:mb-2 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:[&>a]:min-w-0 tw:[&>a]:flex-1"
         data-testid="related-tables-data"
         key={table.name}>
         <Link
