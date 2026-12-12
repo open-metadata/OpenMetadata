@@ -449,6 +449,7 @@ class TestEvaluationScopeParamsSetter:
         scope = self.build_setter(sampler).get_parameters(MagicMock())
 
         assert scope.is_full_table
+        assert scope == EvaluationScopeRuntimeParameters()
 
     def test_a_sample_the_sampler_does_not_apply_is_not_reported_as_one(self):
         """A 100% percentage that is not randomized resolves to the table itself"""
@@ -476,7 +477,10 @@ class TestEvaluationScopeParamsSetter:
         sampler.partition_details = None
         sampler.sample_query = None
 
-        assert self.build_setter(sampler).get_parameters(MagicMock()).is_full_table
+        scope = self.build_setter(sampler).get_parameters(MagicMock())
+
+        assert scope.is_full_table
+        assert scope == EvaluationScopeRuntimeParameters()
 
 
 def test_the_scope_setter_runs_for_every_test_case():

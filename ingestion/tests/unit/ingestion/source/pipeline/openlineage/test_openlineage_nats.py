@@ -123,6 +123,7 @@ class TestNatsBrokerConfig:
         connection = OpenLineageConnection.model_validate({"brokerConfig": broker.model_dump()})
 
         assert isinstance(connection.brokerConfig, NatsBrokerConfig)
+        assert connection.brokerConfig == broker
 
     def test_defaults_match_a_durable_pull_consumer(self):
         broker = NatsBrokerConfig(natsServers="nats://localhost:4222", streamName="OPENLINEAGE")

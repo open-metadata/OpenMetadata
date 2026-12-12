@@ -43,15 +43,15 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
                     "type": "Mysql",
                     "scheme": "mysql+pymysql",
                     "username": "test",
-                    "password": "test",
+                    "authType": {"password": "test"},
                     "hostPort": "localhost:3306",
-                    "database": "test_db",
                 }
             },
             "entity": {
-                "id": "test-table-id",
+                "id": "00000000-0000-0000-0000-000000000001",
                 "name": "test_table",
                 "fullyQualifiedName": "test.db.test_table",
+                "columns": [],
             },
         }
 
@@ -85,20 +85,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         ]
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_greater_than_operator_success(self, mock_compute_row_count, mock_run_results, mock_get_runtime_params):
+    def test_greater_than_operator_success(self, mock_compute_row_count, mock_run_results):
         """Test > operator when test passes"""
         self.mock_test_case.parameterValues = self._create_mock_param_values(">", 5)
         mock_run_results.return_value = 10
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -107,20 +103,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 990)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_greater_than_operator_failure(self, mock_compute_row_count, mock_run_results, mock_get_runtime_params):
+    def test_greater_than_operator_failure(self, mock_compute_row_count, mock_run_results):
         """Test > operator when test fails (got fewer rows than expected)"""
         self.mock_test_case.parameterValues = self._create_mock_param_values(">", 10)
         mock_run_results.return_value = 5
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -129,22 +121,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 995)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_greater_than_equal_operator_success(
-        self, mock_compute_row_count, mock_run_results, mock_get_runtime_params
-    ):
+    def test_greater_than_equal_operator_success(self, mock_compute_row_count, mock_run_results):
         """Test >= operator when test passes"""
         self.mock_test_case.parameterValues = self._create_mock_param_values(">=", 10)
         mock_run_results.return_value = 10
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -153,22 +139,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 990)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_greater_than_equal_operator_failure(
-        self, mock_compute_row_count, mock_run_results, mock_get_runtime_params
-    ):
+    def test_greater_than_equal_operator_failure(self, mock_compute_row_count, mock_run_results):
         """Test >= operator when test fails"""
         self.mock_test_case.parameterValues = self._create_mock_param_values(">=", 15)
         mock_run_results.return_value = 8
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -177,20 +157,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 992)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_less_than_operator_success(self, mock_compute_row_count, mock_run_results, mock_get_runtime_params):
+    def test_less_than_operator_success(self, mock_compute_row_count, mock_run_results):
         """Test < operator when test passes"""
         self.mock_test_case.parameterValues = self._create_mock_param_values("<", 10)
         mock_run_results.return_value = 5
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -199,20 +175,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 5)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_less_than_operator_failure(self, mock_compute_row_count, mock_run_results, mock_get_runtime_params):
+    def test_less_than_operator_failure(self, mock_compute_row_count, mock_run_results):
         """Test < operator when test fails (got more rows than expected)"""
         self.mock_test_case.parameterValues = self._create_mock_param_values("<", 5)
         mock_run_results.return_value = 12
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -221,20 +193,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 12)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_less_than_equal_operator_success(self, mock_compute_row_count, mock_run_results, mock_get_runtime_params):
+    def test_less_than_equal_operator_success(self, mock_compute_row_count, mock_run_results):
         """Test <= operator when test passes"""
         self.mock_test_case.parameterValues = self._create_mock_param_values("<=", 10)
         mock_run_results.return_value = 10
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -243,20 +211,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 10)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_less_than_equal_operator_failure(self, mock_compute_row_count, mock_run_results, mock_get_runtime_params):
+    def test_less_than_equal_operator_failure(self, mock_compute_row_count, mock_run_results):
         """Test <= operator when test fails"""
         self.mock_test_case.parameterValues = self._create_mock_param_values("<=", 8)
         mock_run_results.return_value = 15
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -265,20 +229,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 15)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_equal_operator_success(self, mock_compute_row_count, mock_run_results, mock_get_runtime_params):
+    def test_equal_operator_success(self, mock_compute_row_count, mock_run_results):
         """Test == operator when test passes: the query matches count as failed rows, as for <="""
         self.mock_test_case.parameterValues = self._create_mock_param_values("==", 10)
         mock_run_results.return_value = 10
         mock_compute_row_count.return_value = 20
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -287,22 +247,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 10)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_edge_case_zero_threshold_equal_success(
-        self, mock_compute_row_count, mock_run_results, mock_get_runtime_params
-    ):
+    def test_edge_case_zero_threshold_equal_success(self, mock_compute_row_count, mock_run_results):
         """Test == 0 passing (#38561): a query that returns no row must not fail the whole table"""
         self.mock_test_case.parameterValues = self._create_mock_param_values("==", 0)
         mock_run_results.return_value = 0
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -311,20 +265,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 0)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_equal_operator_failure_more_rows(self, mock_compute_row_count, mock_run_results, mock_get_runtime_params):
+    def test_equal_operator_failure_more_rows(self, mock_compute_row_count, mock_run_results):
         """Test == operator when test fails with more rows than expected"""
         self.mock_test_case.parameterValues = self._create_mock_param_values("==", 10)
         mock_run_results.return_value = 15
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -333,20 +283,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 5)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_equal_operator_failure_fewer_rows(self, mock_compute_row_count, mock_run_results, mock_get_runtime_params):
+    def test_equal_operator_failure_fewer_rows(self, mock_compute_row_count, mock_run_results):
         """Test == operator when test fails with fewer rows than expected: the 7 missing rows failed"""
         self.mock_test_case.parameterValues = self._create_mock_param_values("==", 10)
         mock_run_results.return_value = 3
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -355,22 +301,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 7)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_equal_operator_failure_capped_at_row_count(
-        self, mock_compute_row_count, mock_run_results, mock_get_runtime_params
-    ):
+    def test_equal_operator_failure_capped_at_row_count(self, mock_compute_row_count, mock_run_results):
         """Test == operator expecting more rows than the table has: failed rows never exceed the table"""
         self.mock_test_case.parameterValues = self._create_mock_param_values("==", 10)
         mock_run_results.return_value = 3
         mock_compute_row_count.return_value = 5
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -379,22 +319,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 5)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_edge_case_zero_threshold_greater_than(
-        self, mock_compute_row_count, mock_run_results, mock_get_runtime_params
-    ):
+    def test_edge_case_zero_threshold_greater_than(self, mock_compute_row_count, mock_run_results):
         """Test edge case with zero threshold and > operator"""
         self.mock_test_case.parameterValues = self._create_mock_param_values(">", 0)
         mock_run_results.return_value = 5
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -403,22 +337,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 995)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_edge_case_zero_actual_rows_less_than(
-        self, mock_compute_row_count, mock_run_results, mock_get_runtime_params
-    ):
+    def test_edge_case_zero_actual_rows_less_than(self, mock_compute_row_count, mock_run_results):
         """Test edge case with zero actual rows and < operator"""
         self.mock_test_case.parameterValues = self._create_mock_param_values("<", 5)
         mock_run_results.return_value = 0
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 
@@ -427,22 +355,16 @@ class TestTableCustomSQLQueryRowCounts(unittest.TestCase):
         self.assertEqual(result.failedRows, 0)
 
     @patch(
-        "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.get_runtime_parameters"
-    )
-    @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator._run_results"
     )
     @patch(
         "metadata.data_quality.validations.table.sqlalchemy.tableCustomSQLQuery.TableCustomSQLQueryValidator.compute_row_count"
     )
-    def test_edge_case_negative_failed_rows_protection(
-        self, mock_compute_row_count, mock_run_results, mock_get_runtime_params
-    ):
+    def test_edge_case_negative_failed_rows_protection(self, mock_compute_row_count, mock_run_results):
         """Test protection against negative failed rows for >= operator"""
         self.mock_test_case.parameterValues = self._create_mock_param_values(">=", 5)
         mock_run_results.return_value = 10
         mock_compute_row_count.return_value = 1000
-        mock_get_runtime_params.return_value = Mock()
 
         result = self.validator.run_validation()
 

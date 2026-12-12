@@ -164,8 +164,14 @@ class TestSqlDltParsing:
 
     def test_sql_files_are_not_silently_skipped(self):
         """Every SQL transformation must contribute at least one table."""
-        empty = [name for name, sql in SQL_FILES.items() if not extract_dlt_table_dependencies(sql)]
-        assert not empty, f"SQL DLT files parsed to nothing: {empty}"
+        tables_by_file = {
+            name: [dep.table_name for dep in extract_dlt_table_dependencies(sql)] for name, sql in SQL_FILES.items()
+        }
+        assert tables_by_file == {
+            "orders_enriched.sql": ["orders_enriched"],
+            "customer_orders.sql": ["customer_orders"],
+            "order_summary.sql": ["order_summary"],
+        }
 
 
 class TestSqlDltPipelineLineage:

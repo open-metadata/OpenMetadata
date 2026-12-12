@@ -13,6 +13,11 @@ inputs:
   run-tooling-tests:
     description: Run CI tooling and offline E2E framework tests before the unit suite.
     default: 'false'
+  select-tests:
+    description: >-
+      Run only the unit tests the change can break (ingestion/scripts/select_python_tests.py), diffing
+      HEAD from its first parent, and check that no test file gained assertion smells. Needs fetch-depth 2.
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -42,17 +47,53 @@ runs:
         env -u OM_JWT_TOKEN OM_SERVER_URL=http://127.0.0.1:1/api \
           python -m pytest tests/cli_e2e_v2/meta -q
       shell: bash
+    # ADR:2026-12-10-python-tests-live-under-their-owning-package-and-prs-run-what-a-change-can-break
+    - name: Select affected unit tests
+      id: select
+      if: inputs.select-tests == 'true'
+      env:
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+      run: |
+        set -euo pipefail
+        env/bin/python -m pytest -q --noconftest \
+          ingestion/tests/tooling/test_select_python_tests.py \
+          ingestion/tests/tooling/test_python_test_inventory.py
+        # Totals are held to the base branch's baseline, so rewriting the baseline in the PR cannot raise them.
+        if ! git show HEAD^1:ingestion/tests/assertion-smells-baseline.json > "$RUNNER_TEMP/base-smells.json" 2>/dev/null; then
+          cp ingestion/tests/assertion-smells-baseline.json "$RUNNER_TEMP/base-smells.json"
+        fi
+        env/bin/python ingestion/scripts/python_test_inventory.py \
+          --check ingestion/tests/assertion-smells-baseline.json --check-total "$RUNNER_TEMP/base-smells.json"
+        selected=$(env/bin/python ingestion/scripts/select_python_tests.py --base HEAD^1 --suite unit)
+        {
+          echo '### Selected unit tests'
+          if [[ "$selected" == ALL ]]; then
+            env/bin/python ingestion/scripts/select_python_tests.py --base HEAD^1 | sed 's/^/    /'
+          else
+            echo "$(printf '%s\n' "$selected" | grep -c . || true) test files"
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+        if [[ "$selected" == ALL ]]; then
+          echo "nox-args=" >> "$GITHUB_OUTPUT"
+        elif [[ -z "$selected" ]]; then
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "nox-args=$(printf '%s ' $selected)" >> "$GITHUB_OUTPUT"
+        fi
+      shell: bash
     - name: Run unit tests
       id: tests
+      if: steps.select.outputs.skip != 'true'
       uses: ./.github/actions/python-suite
       env:
         PYTHON_VERSIONS: ${{ inputs.python-version }}
       with:
         suite: unit
+        nox-args: ${{ steps.select.outputs.nox-args }}
         collect-coverage: ${{ inputs.collect-coverage }}
         coverage-name: coverage-unit-${{ inputs.python-version }}
     - name: Report test results
-      if: ${{ always() }}
+      if: ${{ always() && steps.select.outputs.skip != 'true' }}
       uses: ./.github/actions/report-test-results
       with:
         step-outcome: ${{ steps.tests.outcome }}

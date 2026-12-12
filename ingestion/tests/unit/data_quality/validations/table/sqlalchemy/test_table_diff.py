@@ -405,7 +405,9 @@ class TestDuplicateKeysNamed:
         validator = build_duplicate_key_validator()
 
         with validator._duplicate_keys_named():
-            pass
+            differing_keys = validator.calculate_diffs_with_limit(iter(THREE_DIFFERING_KEYS), 10)
+
+        assert differing_keys == 3
 
 
 # Keys 1, 2 and 3 differ: 1 changed, 2 is only in table1 and 3 only in table2

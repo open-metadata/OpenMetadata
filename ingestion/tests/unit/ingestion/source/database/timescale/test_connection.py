@@ -83,3 +83,4 @@ def test_azure_ad_does_not_mutate_caller_connection():
     ):
         assert TimescaleConnection(connection).client is not None
     assert isinstance(connection.authType, AzureConfigurationSource)
+    assert connection == _azure_connection()

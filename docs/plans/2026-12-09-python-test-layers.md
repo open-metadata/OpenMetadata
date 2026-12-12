@@ -50,6 +50,15 @@ A test's directory mirrors its owner under the suite root: `tests/unit/<owner as
 "Where does this test go" then has one mechanical answer, and selection can map a changed source file to its
 tests by path.
 
+Integration suites are end-to-end and organised by directory, so they move only as whole directories:
+- a directory named after a connector goes to that connector's path (`sql_server` counts as `mssql`);
+- a top-level directory named after a connector type goes to `ingestion/source/<type>`;
+- a directory named after a layer package goes to that package's path;
+- a directory whose tests share one owner goes to that owner.
+
+A suite whose tests have mixed owners (`auto_classification`, `orm_profiler`, `tags`, `test_suite`) stays
+whole where it is.
+
 ## Inventory
 
 Files per layer group, then test functions with each assertion smell. `no_assertion`: no assert, `raises`
@@ -113,9 +122,13 @@ layer can break their tests even when every OpenMetadata test passes. They keep 
 ## Order of work
 
 1. Review and approve this map (named reviewer above).
-2. Move OpenMetadata unit tests one layer per PR (primitives, framework, connectors, entrypoints). Each PR shows the
-   collected test count is unchanged (`pytest --collect-only -q`).
-3. The same for integration tests.
-4. Fix the assertion smells layer by layer, guarded so the fixed classes stay at zero.
-5. Selector (`make python_affected`), then the CI wiring: pull requests run the selected tests, nightly runs
-   everything. CI wiring needs separate approval of the run-everything fallback and required-check behavior.
+2. ✅ Move unit tests (#40331): 19,013 tests, identical pass/fail before and after.
+3. ✅ Move integration tests as directories (#40332): identical collection; the merge-queue shard paths in
+   `reusable-py-integration.yml` need the matching update.
+4. ✅ Selector (`make python_affected`), assertion-smell guard (`make check_assertion_smells`,
+   `ingestion/tests/assertion-smells-baseline.json`) and the `select-tests` input of
+   `.github/actions/python-unit`. Recorded in
+   ADR:2026-12-10-python-tests-live-under-their-owning-package-and-prs-run-what-a-change-can-break.
+5. Fix the assertion smells layer by layer; the baseline only shrinks.
+6. CI wiring: `ci-pr.yml` checks out depth 2 and turns on `select-tests` for pull requests. Workflow files
+   need a maintainer's change and approval of the run-everything fallback.

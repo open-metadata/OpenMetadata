@@ -47,10 +47,12 @@ class TestProcessResultValueHappyPath:
     def test_bytes_returns_string(self, hex_byte_string):
         result = hex_byte_string.process_result_value(b"foo", dialect=None)
         assert isinstance(result, str)
+        assert result == "foo"
 
     def test_bytearray_returns_string(self, hex_byte_string):
         result = hex_byte_string.process_result_value(bytearray(b"foo"), dialect=None)
         assert isinstance(result, str)
+        assert result == "foo"
 
     def test_bytes_content_is_preserved(self, hex_byte_string):
         result = hex_byte_string.process_result_value(b"hello", dialect=None)
@@ -71,6 +73,7 @@ class TestMemoryviewHandling:
     def test_process_result_value_returns_string_for_memoryview(self, hex_byte_string):
         result = hex_byte_string.process_result_value(memoryview(b"foo"), dialect=None)
         assert isinstance(result, str)
+        assert result == "foo"
 
     def test_process_result_value_preserves_memoryview_content(self, hex_byte_string):
         result = hex_byte_string.process_result_value(memoryview(b"hello world"), dialect=None)

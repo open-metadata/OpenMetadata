@@ -52,7 +52,7 @@ class LookerLocalRepoTest(TestCase):
         """
         # Mock file operations
         mock_isfile.return_value = True
-        mock_lkml_load.return_value = {"name": "test"}  # Mock parsed LookML content
+        mock_lkml_load.return_value = {"project_name": "test"}  # Mock parsed LookML content
 
         # Create LookerSource instance with mocked repo
         with patch.object(LookerSource, "_LookerSource__init_repo") as mock_init_repo:
@@ -71,6 +71,8 @@ class LookerLocalRepoTest(TestCase):
 
             # Verify that the manifest is processed correctly
             self.assertIsNotNone(manifest)
+            self.assertEqual(manifest.project_name, "test")
+            self.assertIsNone(manifest.remote_dependency)
 
     @patch("pathlib.Path.is_file")
     @patch("builtins.open")

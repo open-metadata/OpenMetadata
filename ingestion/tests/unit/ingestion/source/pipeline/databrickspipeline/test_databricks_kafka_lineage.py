@@ -246,7 +246,7 @@ class TestDLTTableDiscovery(unittest.TestCase):
         result = self.source._find_dlt_table(table_name="customerEvent", catalog="datamesh_dev", schema="transactions")
 
         # Verify
-        self.assertIsNotNone(result)
+        self.assertIs(result, mock_table)
 
     def test_find_dlt_table_not_found(self):
         """Test table not found returns None"""
@@ -293,7 +293,10 @@ class TestDLTTableDiscovery(unittest.TestCase):
             result = self.source._find_dlt_table(table_name="test_table", catalog="catalog", schema="schema")
 
         # Should find table using configured service
-        self.assertIsNotNone(result)
+        self.assertIs(result, mock_table)
+        self.mock_metadata.get_by_name.assert_called_once_with(
+            entity=Table, fqn="configured-databricks.catalog.schema.test_table"
+        )
 
 
 class TestKafkaLineageIntegration(unittest.TestCase):

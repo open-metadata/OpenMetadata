@@ -512,8 +512,8 @@ class TestFqn(TestCase):
             "db.schema.table",
             '"a.b"."c.d"',
         ]:
-            for part in fqn.split_raw_name(raw):
-                fqn.quote_name(part)
+            parts = fqn.split_raw_name(raw)
+            assert [fqn.quote_name(part) for part in parts] == parts
 
     def test_dotted_schema_survives_fqn_round_trip(self):
         """

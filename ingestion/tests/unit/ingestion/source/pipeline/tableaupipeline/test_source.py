@@ -289,6 +289,7 @@ class TestDeletion:
         list(source._iter())
 
         source.metadata.delete_stale_entities.assert_called_once()
+        assert source.status.failures == []
 
     def test_a_complete_listing_marks_missing_pipelines_deleted(self, tableau_source):
         source, _ = tableau_source

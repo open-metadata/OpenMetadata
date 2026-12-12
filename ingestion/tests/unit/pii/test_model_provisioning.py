@@ -23,6 +23,7 @@ from metadata.generated.schema.type.classificationLanguages import (
 from metadata.pii.model_provisioning import (
     MissingPIIProcessorDependencyError,
     ModelProvisioningError,
+    ProvisioningResult,
     _ingestion_spacy_version_specifier,
     _verify_model_load,
     _verify_pii_dependencies,
@@ -279,8 +280,11 @@ class TestModelProvisioning:
                 ],
             ),
         ):
-            provision_classification_models([english_and_spanish[0]], {"en_core_web_md": ["en", "any"]}, progress)
+            result = provision_classification_models(
+                [english_and_spanish[0]], {"en_core_web_md": ["en", "any"]}, progress
+            )
 
+        assert result == ProvisioningResult(completed=[english_and_spanish[0]], installed=[english_and_spanish[0]])
         progress.assert_any_call("Reconciling en_core_web_md for language(s) en, any from 3.8.1 to 3.8.0")
 
 

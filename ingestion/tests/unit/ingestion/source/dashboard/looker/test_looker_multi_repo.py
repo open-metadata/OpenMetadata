@@ -15,7 +15,7 @@ Test Looker multi-repository support
 import tempfile
 from pathlib import Path
 from unittest import TestCase
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from metadata.generated.schema.security.credentials.githubCredentials import (
     GitHubCredentials,
@@ -150,26 +150,15 @@ view: customers {
 
         self.assertEqual(parsed, expected)
 
-    @patch("metadata.ingestion.source.dashboard.looker.bulk_parser.BulkLkmlParser.__init__")
-    def test_bulk_parser_multiple_readers(self, mock_init):
+    def test_bulk_parser_multiple_readers(self):
         """Test BulkLkmlParser accepts multiple readers"""
-        mock_init.return_value = None
+        reader1 = LocalReader(base_path=self.repo1_path)
+        reader2 = LocalReader(base_path=self.repo2_path)
 
-        reader1 = MagicMock(spec=LocalReader)
-        reader2 = MagicMock(spec=LocalReader)
-        additional_readers = [reader2]
+        parser = BulkLkmlParser(reader=reader1, additional_readers=[reader2])
 
-        # Test that constructor accepts additional_readers parameter
-        try:
-            BulkLkmlParser(reader=reader1, additional_readers=additional_readers)
-            initialization_successful = True
-        except TypeError:
-            initialization_successful = False
-
-        self.assertTrue(
-            initialization_successful,
-            "BulkLkmlParser should accept additional_readers parameter",
-        )
+        # orders lives only in repo2, so it is parsed only if the additional reader is used
+        self.assertEqual(parser.find_view("orders").name, "orders")
 
     def test_bulk_parser_aggregates_views_from_multiple_repos(self):
         """Test that BulkLkmlParser aggregates views from multiple repositories"""
@@ -345,6 +334,8 @@ view: malformed {
         # Other valid views should still be parsed
         users_view = parser.find_view("users")
         self.assertIsNotNone(users_view, "Valid views should be parsed despite malformed files")
+        self.assertEqual(users_view.name, "users")
+        self.assertNotIn("malformed", parser._views_cache)
 
     def test_integration_multiple_repos_end_to_end(self):
         """Integration test: Verify complete flow with multiple repositories"""

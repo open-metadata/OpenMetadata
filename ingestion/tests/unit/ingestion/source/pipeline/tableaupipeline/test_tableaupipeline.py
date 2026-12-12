@@ -316,9 +316,11 @@ class TestNodeLevelTasks:
             upstream_tables=[TableauLineageTable(id="Tabl-1", name="orders")],
             output_steps=[TableauFlowOutputStep(id="Out-1", name="Cleaned")],
         )
-        source._get_tasks(PIPELINE_DETAILS)
-        source._get_tasks(PIPELINE_DETAILS)
+        first = source._get_tasks(PIPELINE_DETAILS)
+        second = source._get_tasks(PIPELINE_DETAILS)
         mock_conn.get_flow_lineage.assert_called_once()
+        assert second is first
+        assert [task.taskType for task in first] == ["FlowInput", "FlowProcessing", "FlowOutputStep"]
 
 
 class TestYieldPipelineStatus:

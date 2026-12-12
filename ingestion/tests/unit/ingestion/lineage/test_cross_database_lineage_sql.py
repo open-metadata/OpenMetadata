@@ -23,6 +23,9 @@ from metadata.generated.schema.entity.data.storedProcedure import (
     StoredProcedureCode,
 )
 from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.services.databaseService import (
+    DatabaseServiceType,
+)
 from metadata.generated.schema.metadataIngestion.parserconfig.queryParserConfig import (
     QueryParserType,
 )
@@ -352,105 +355,84 @@ class CrossDatabaseLineageSQLTest(TestCase):
 
     def test_get_lineage_by_query_with_source_tables(self):
         """Test get_lineage_by_query with actual source tables (query lineage)"""
-        # Mock the lineage parser with source and target tables
-        with patch("metadata.ingestion.lineage.sql_lineage.LineageParser") as mock_parser:
-            mock_parser_instance = MagicMock()
-            mock_parser_instance.masked_query = "CREATE TABLE target AS SELECT * FROM source"
-            mock_parser_instance.column_lineage = []
-            mock_parser_instance.intermediate_tables = []
-            mock_parser_instance.source_tables = ["source"]
-            mock_parser_instance.target_tables = ["target"]
-            mock_parser_instance.query_parsing_success = True
-            mock_parser.return_value = mock_parser_instance
+        tables = {"source": [self.mock_table2], "target": [self.mock_table1]}
+        with patch("metadata.ingestion.lineage.sql_lineage.search_table_entities") as mock_search:
+            mock_search.side_effect = lambda **kwargs: tables.get(kwargs["table"])
 
-            # Mock get_source_table_names to return a source table
-            with patch("metadata.ingestion.lineage.sql_lineage.get_source_table_names") as mock_source:
-                mock_source.return_value = [("", "source_table")]
+            result = list(
+                get_lineage_by_query(
+                    metadata=self.mock_metadata,
+                    service_names=["service1", "service2"],
+                    database_name="db1",
+                    schema_name="schema1",
+                    query="CREATE TABLE target AS SELECT * FROM source",
+                    dialect=Dialect.ANSI,
+                )
+            )
 
-                # Mock search_table_entities to return a table
-                with patch("metadata.ingestion.lineage.sql_lineage.search_table_entities") as mock_search:
-                    mock_search.return_value = [self.mock_table1]
-
-                    result = list(
-                        get_lineage_by_query(
-                            metadata=self.mock_metadata,
-                            service_names=["service1", "service2"],
-                            database_name="db1",
-                            schema_name="schema1",
-                            query="CREATE TABLE target AS SELECT * FROM source",
-                            dialect=Dialect.ANSI,
-                        )
-                    )
-
-                    # Verify that lineage was attempted
-                    self.assertIsInstance(result, list)
-                    mock_search.assert_called()
+            # Verify that lineage was attempted
+            self.assertIsInstance(result, list)
+            mock_search.assert_called()
+            self.assertEqual(
+                [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in result],
+                [("service2.db2.schema2.test_table", "service1.db1.schema1.test_table")],
+            )
+            self.assertEqual(
+                result[0].right.lineage_details.sqlQuery.root,
+                "CREATE TABLE target AS SELECT * FROM source",
+            )
 
     def test_get_lineage_via_table_entity_single_service(self):
         """Test get_lineage_via_table_entity with single service (backward compatibility)"""
-        # Mock the lineage parser
-        with patch("metadata.ingestion.lineage.sql_lineage.LineageParser") as mock_parser:
-            mock_parser_instance = MagicMock()
-            mock_parser_instance.masked_query = "SELECT * FROM source"
-            mock_parser_instance.column_lineage = []
-            mock_parser_instance.source_tables = ["source"]
-            mock_parser_instance.query_parsing_success = True
-            mock_parser.return_value = mock_parser_instance
+        with patch("metadata.ingestion.lineage.sql_lineage.search_table_entities") as mock_search:
+            mock_search.return_value = [self.mock_table2]
 
-            # Mock get_source_table_names to return empty
-            with patch("metadata.ingestion.lineage.sql_lineage.get_source_table_names") as mock_source:
-                mock_source.return_value = []
-
-                result = list(
-                    get_lineage_via_table_entity(
-                        metadata=self.mock_metadata,
-                        table_entity=self.mock_table1,
-                        service_names="service1",
-                        database_name="db1",
-                        schema_name="schema1",
-                        query="SELECT * FROM source",
-                        dialect=Dialect.ANSI,
-                    )
+            result = list(
+                get_lineage_via_table_entity(
+                    metadata=self.mock_metadata,
+                    table_entity=self.mock_table1,
+                    service_names="service1",
+                    database_name="db1",
+                    schema_name="schema1",
+                    query="SELECT * FROM source",
+                    dialect=Dialect.ANSI,
                 )
+            )
 
-                # Verify the method executes without errors
-                self.assertIsInstance(result, list)
+            self.assertIsInstance(result, list)
+            self.assertEqual(
+                [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in result],
+                [("service2.db2.schema2.test_table", "service1.db1.schema1.test_table")],
+            )
+            # A single service name is searched as a one-service list, not character by character
+            self.assertEqual(mock_search.call_args.kwargs["service_names"], ["service1"])
 
     def test_get_lineage_via_table_entity_multiple_services(self):
         """Test get_lineage_via_table_entity with multiple services (cross-database)"""
-        # Mock the lineage parser
-        with patch("metadata.ingestion.lineage.sql_lineage.LineageParser") as mock_parser:
-            mock_parser_instance = MagicMock()
-            mock_parser_instance.masked_query = "SELECT * FROM source"
-            mock_parser_instance.column_lineage = []
-            mock_parser_instance.source_tables = ["source"]
-            mock_parser_instance.query_parsing_success = True
-            mock_parser.return_value = mock_parser_instance
+        # Mock search_table_entities to return a table from second service
+        with patch("metadata.ingestion.lineage.sql_lineage.search_table_entities") as mock_search:
+            mock_search.return_value = [self.mock_table2]
 
-            # Mock get_source_table_names to return a source table
-            with patch("metadata.ingestion.lineage.sql_lineage.get_source_table_names") as mock_source:
-                mock_source.return_value = [("", "source_table")]
+            result = list(
+                get_lineage_via_table_entity(
+                    metadata=self.mock_metadata,
+                    table_entity=self.mock_table1,
+                    service_names=["service1", "service2"],
+                    database_name="db1",
+                    schema_name="schema1",
+                    query="SELECT * FROM source",
+                    dialect=Dialect.ANSI,
+                )
+            )
 
-                # Mock search_table_entities to return a table from second service
-                with patch("metadata.ingestion.lineage.sql_lineage.search_table_entities") as mock_search:
-                    mock_search.return_value = [self.mock_table2]
-
-                    result = list(
-                        get_lineage_via_table_entity(
-                            metadata=self.mock_metadata,
-                            table_entity=self.mock_table1,
-                            service_names=["service1", "service2"],
-                            database_name="db1",
-                            schema_name="schema1",
-                            query="SELECT * FROM source",
-                            dialect=Dialect.ANSI,
-                        )
-                    )
-
-                    # Verify that lineage was attempted with multiple services
-                    self.assertIsInstance(result, list)
-                    # Verify that search_table_entities was called (the exact parameters may vary)
-                    mock_search.assert_called()
+            # Verify that lineage was attempted with multiple services
+            self.assertIsInstance(result, list)
+            # Verify that search_table_entities was called
+            mock_search.assert_called()
+            self.assertEqual(
+                [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in result],
+                [("service2.db2.schema2.test_table", "service1.db1.schema1.test_table")],
+            )
 
     def test_get_view_lineage_single_service(self):
         """Test get_view_lineage with single service (backward compatibility)"""
@@ -465,37 +447,32 @@ class CrossDatabaseLineageSQLTest(TestCase):
         # Mock the metadata methods
         self.mock_metadata.get_by_name.return_value = self.mock_table1
 
+        tables = {"source_table": [self.mock_table2], "test_view": [self.mock_table1]}
         # Mock fqn.build to return a valid FQN
         with patch("metadata.utils.db_utils.fqn.build") as mock_fqn_build:
             mock_fqn_build.return_value = "service1.db1.schema1.test_view"
 
-            # Mock the lineage parser
-            with patch("metadata.utils.db_utils.LineageParser") as mock_parser:
-                mock_parser_instance = MagicMock()
-                mock_parser_instance.masked_query = "CREATE VIEW test_view AS SELECT * FROM source_table"
-                mock_parser_instance.column_lineage = []
-                mock_parser_instance.source_tables = ["source_table"]
-                mock_parser_instance.target_tables = ["test_view"]
-                mock_parser_instance.query_parsing_success = True
-                mock_parser.return_value = mock_parser_instance
+            with patch("metadata.ingestion.lineage.sql_lineage.search_table_entities") as mock_search:
+                mock_search.side_effect = lambda **kwargs: tables.get(kwargs["table"])
 
-                # Mock get_source_table_names to return empty (from sql_lineage module)
-                with patch("metadata.ingestion.lineage.sql_lineage.get_source_table_names") as mock_source:
-                    mock_source.return_value = []
-
-                    result = list(
-                        get_view_lineage(
-                            view=view,
-                            metadata=self.mock_metadata,
-                            service_names="service1",
-                            connection_type="snowflake",
-                            timeout_seconds=30,
-                            parser_type=QueryParserType.Auto,
-                        )
+                result = list(
+                    get_view_lineage(
+                        view=view,
+                        metadata=self.mock_metadata,
+                        service_names="service1",
+                        connection_type="snowflake",
+                        timeout_seconds=30,
+                        parser_type=QueryParserType.Auto,
                     )
+                )
 
-                    # Verify the method executes without errors
-                    self.assertIsInstance(result, list)
+                # Verify the view lineage edge and its ViewLineage source
+                self.assertIsInstance(result, list)
+                self.assertEqual(
+                    [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in result],
+                    [("service2.db2.schema2.test_table", "service1.db1.schema1.test_table")],
+                )
+                self.assertEqual(result[0].right.lineage_details.source.value, "ViewLineage")
 
     def test_get_view_lineage_multiple_services(self):
         """Test get_view_lineage with multiple services (cross-database view lineage)"""
@@ -514,40 +491,30 @@ class CrossDatabaseLineageSQLTest(TestCase):
         with patch("metadata.utils.db_utils.fqn.build") as mock_fqn_build:
             mock_fqn_build.return_value = "service1.db1.schema1.test_view"
 
-            # Mock the lineage parser
-            with patch("metadata.utils.db_utils.LineageParser") as mock_parser:
-                mock_parser_instance = MagicMock()
-                mock_parser_instance.masked_query = "CREATE VIEW test_view AS SELECT * FROM source_table"
-                mock_parser_instance.column_lineage = []
-                mock_parser_instance.source_tables = ["source_table"]
-                mock_parser_instance.target_tables = ["test_view"]
-                mock_parser_instance.query_parsing_success = True
-                mock_parser.return_value = mock_parser_instance
+            # Mock get_lineage_by_query which is what get_view_lineage actually calls
+            # Since get_view_lineage imports it, we need to patch it where it's used
+            with patch("metadata.utils.db_utils.get_lineage_by_query") as mock_get_lineage:
+                # Return empty list to simulate successful lineage processing
+                mock_get_lineage.return_value = []
 
-                # Mock get_lineage_by_query which is what get_view_lineage actually calls
-                # Since get_view_lineage imports it, we need to patch it where it's used
-                with patch("metadata.utils.db_utils.get_lineage_by_query") as mock_get_lineage:
-                    # Return empty list to simulate successful lineage processing
-                    mock_get_lineage.return_value = []
-
-                    result = list(
-                        get_view_lineage(
-                            view=view,
-                            metadata=self.mock_metadata,
-                            service_names=["service1", "service2"],
-                            connection_type="snowflake",
-                            timeout_seconds=30,
-                            parser_type=QueryParserType.Auto,
-                        )
+                result = list(
+                    get_view_lineage(
+                        view=view,
+                        metadata=self.mock_metadata,
+                        service_names=["service1", "service2"],
+                        connection_type="snowflake",
+                        timeout_seconds=30,
+                        parser_type=QueryParserType.Auto,
                     )
+                )
 
-                    # Verify that view lineage was attempted with multiple services
-                    self.assertIsInstance(result, list)
-                    # Verify get_lineage_by_query was called with the service_names list
-                    mock_get_lineage.assert_called()
-                    call_kwargs = mock_get_lineage.call_args.kwargs
-                    # Check that service_names was passed as a list
-                    self.assertEqual(call_kwargs["service_names"], ["service1", "service2"])
+                # Verify that view lineage was attempted with multiple services
+                self.assertIsInstance(result, list)
+                # Verify get_lineage_by_query was called with the service_names list
+                mock_get_lineage.assert_called()
+                call_kwargs = mock_get_lineage.call_args.kwargs
+                # Check that service_names was passed as a list
+                self.assertEqual(call_kwargs["service_names"], ["service1", "service2"])
 
     def test_get_view_lineage_with_postgres_schema_fallback(self):
         """Test get_view_lineage with Postgres schema fallback"""
@@ -559,42 +526,41 @@ class CrossDatabaseLineageSQLTest(TestCase):
         mock_view.view_definition = "CREATE VIEW test_view AS SELECT * FROM source_table"
 
         # Mock the metadata methods
-        self.mock_metadata.get_by_name.return_value = self.mock_table1
+        self.mock_metadata.get_by_name.return_value = Table(
+            id=uuid.uuid4(),
+            name="test_view",
+            fullyQualifiedName="service1.db1.public.test_view",
+            serviceType=DatabaseServiceType.Postgres,
+            columns=[{"name": "id", "dataType": "NUMBER"}],
+        )
 
         # Mock fqn.build to return a valid FQN
         with patch("metadata.utils.db_utils.fqn.build") as mock_fqn_build:
             mock_fqn_build.return_value = "service1.db1.public.test_view"
 
-            # Mock the lineage parser
-            with patch("metadata.utils.db_utils.LineageParser") as mock_parser:
-                mock_parser_instance = MagicMock()
-                mock_parser_instance.masked_query = "CREATE VIEW test_view AS SELECT * FROM source_table"
-                mock_parser_instance.column_lineage = []
-                mock_parser_instance.source_tables = ["source_table"]
-                mock_parser_instance.target_tables = ["test_view"]
-                mock_parser_instance.query_parsing_success = True
-                mock_parser.return_value = mock_parser_instance
+            # The view names no schema, so its source only resolves under Postgres' default public schema
+            with patch("metadata.ingestion.lineage.sql_lineage.search_table_entities") as mock_search:
+                mock_search.side_effect = lambda **kwargs: (
+                    [self.mock_table2] if kwargs["database_schema"] == "public" else None
+                )
 
-                # Mock get_lineage_by_query which is what get_view_lineage actually calls
-                with patch("metadata.utils.db_utils.get_lineage_by_query") as mock_get_lineage:
-                    # Return empty list to simulate successful lineage processing
-                    mock_get_lineage.return_value = []
-
-                    result = list(
-                        get_view_lineage(
-                            view=mock_view,
-                            metadata=self.mock_metadata,
-                            service_names=["service1", "service2"],
-                            connection_type="postgres",
-                            timeout_seconds=30,
-                            parser_type=QueryParserType.Auto,
-                        )
+                result = list(
+                    get_view_lineage(
+                        view=mock_view,
+                        metadata=self.mock_metadata,
+                        service_names=["service1", "service2"],
+                        connection_type="postgres",
+                        timeout_seconds=30,
+                        parser_type=QueryParserType.Auto,
                     )
+                )
 
-                    # Verify that view lineage was attempted with schema fallback
-                    self.assertIsInstance(result, list)
-                    # Verify get_lineage_by_query was called
-                    mock_get_lineage.assert_called()
+                # Verify that view lineage was attempted with schema fallback
+                self.assertIsInstance(result, list)
+                self.assertEqual(
+                    [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in result],
+                    [("service2.db2.schema2.test_table", "service1.db1.public.test_view")],
+                )
 
     def test_stored_procedure_lineage_cross_database(self):
         """Test stored procedure lineage with cross-database support"""
@@ -658,9 +624,9 @@ class CrossDatabaseLineageSQLTest(TestCase):
             mock_parser_instance.query_parsing_success = True
             mock_parser.return_value = mock_parser_instance
 
-            # Mock get_source_table_names to return empty
-            with patch("metadata.ingestion.lineage.sql_lineage.get_source_table_names") as mock_source:
-                mock_source.return_value = []
+            tables = {"source": [self.mock_table2], "target": [self.mock_table1]}
+            with patch("metadata.ingestion.lineage.sql_lineage.search_table_entities") as mock_search:
+                mock_search.side_effect = lambda **kwargs: tables.get(kwargs["table"])
 
                 # Test the _yield_procedure_lineage method
                 result = list(
@@ -679,10 +645,15 @@ class CrossDatabaseLineageSQLTest(TestCase):
                     )
                 )
 
-                # Verify that the method was called with the correct service names
-                # The actual lineage generation depends on the mocked dependencies
-                # but we can verify that the method executes without errors
+                # Verify the edge, its stored-procedure pipeline and the services searched
                 self.assertIsInstance(result, list)
+                self.assertEqual(
+                    [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in result],
+                    [("service2.db2.schema2.test_table", "service1.db1.schema1.test_table")],
+                )
+                pipeline = result[0].right.lineage_details.pipeline
+                self.assertEqual((pipeline.id, pipeline.type), (mock_procedure.id, "storedProcedure"))
+                self.assertEqual(mock_search.call_args.kwargs["service_names"], ["service1", "service2"])
 
     def test_build_es_fqn_search_string_kwargs(self):
         """
@@ -707,7 +678,7 @@ class CrossDatabaseLineageSQLTest(TestCase):
 
             # Test with list of service names - this is the bug scenario
             service_names = ["service1", "service2"]
-            list(
+            result = list(
                 get_source_table_names(
                     metadata=mock_metadata,
                     dialect=Dialect.ANSI,
@@ -728,6 +699,11 @@ class CrossDatabaseLineageSQLTest(TestCase):
                 schema_name="test_schema",
                 service_name="service1",  # Should use first service from list
                 table_name="test_function",
+            )
+            # The function is looked up in ES by the built FQN; no match yields no source table
+            self.assertEqual(result, [])
+            mock_metadata.es_search_from_fqn.assert_called_with(
+                entity_type=StoredProcedure, fqn_search_string="test.fqn.string"
             )
 
         # Test with single service name

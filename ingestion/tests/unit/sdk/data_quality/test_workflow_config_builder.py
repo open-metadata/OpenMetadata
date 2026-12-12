@@ -214,6 +214,14 @@ def test_build_creates_valid_config(mock_ometa_client, mock_table, mock_service,
     assert config.processor is not None
     assert config.sink is not None
     assert config.workflowConfig is not None
+    assert config.source.sourceConfig.config.entityFullyQualifiedName.root == "MySQL.default.test_db.test_table"
+    assert config.processor.type == "orm-test-runner"
+    assert [tc["name"] for tc in config.processor.config.root["testCases"]] == [
+        "test_column_count",
+        "test_row_count",
+    ]
+    assert config.sink.type == "metadata-rest"
+    assert config.workflowConfig.openMetadataServerConfig == mock_ometa_client.config
 
 
 def test_build_source_configuration(mock_ometa_client, mock_table, mock_service, test_definition_1):

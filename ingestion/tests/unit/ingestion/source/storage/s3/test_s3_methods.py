@@ -683,11 +683,14 @@ class TestGenerateStructuredContainers:
 
     def test_depth_nonzero_calls_depth_method(self):
         source = self._bind()
+        depth_container = Mock()
+        source._generate_structured_containers_by_depth.return_value = [depth_container]
         entry = MetadataEntry(dataPath="data", structureFormat="parquet", depth=2)
         bucket = S3BucketResponse(Name="bucket")
 
-        list(source._generate_structured_containers(bucket, [entry]))
+        results = list(source._generate_structured_containers(bucket, [entry]))
 
+        assert results == [depth_container]
         source._generate_structured_containers_by_depth.assert_called_once()
         source._generate_container_details.assert_not_called()
 
@@ -860,19 +863,21 @@ class TestGenerateUnstructuredContainers:
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
         bucket = S3BucketResponse(Name="bucket")
 
-        results = list(  # noqa: F841
-            source._generate_unstructured_containers(bucket, [entry], parent=None)
-        )
+        results = list(source._generate_unstructured_containers(bucket, [entry], parent=None))
 
+        assert results == []
         source._yield_nested_unstructured_containers.assert_not_called()
 
     def test_dispatches_unstructured_formats(self):
         source = self._bind()
+        nested_container = Mock()
+        source._yield_nested_unstructured_containers.return_value = [nested_container]
         entry = MetadataEntry(dataPath="images", unstructuredFormats=["png", "jpg"])
         bucket = S3BucketResponse(Name="bucket")
 
-        list(source._generate_unstructured_containers(bucket, [entry], parent=None))
+        results = list(source._generate_unstructured_containers(bucket, [entry], parent=None))
 
+        assert results == [nested_container]
         source._yield_nested_unstructured_containers.assert_called_once()
 
     def test_yields_simple_container_for_no_format(self):

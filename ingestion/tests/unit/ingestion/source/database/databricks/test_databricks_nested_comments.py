@@ -346,7 +346,9 @@ class TestDescribeJsonLazyFetch:
         ]
         connection = MagicMock()
 
-        self._run(connection)
+        columns = self._run(connection)
+
+        assert [column["name"] for column in columns] == ["id", "name", "created_at"]
 
         mock_fetch_json.assert_not_called()
 
@@ -370,7 +372,9 @@ class TestDescribeJsonLazyFetch:
         mock_fetch_json.return_value = {}
         connection = self._connection_with_describe_rows()
 
-        self._run(connection)
+        columns = self._run(connection)
+
+        assert [column["name"] for column in columns] == ["id", "info", "name"]
 
         mock_fetch_json.assert_called_once_with(connection, "db", "schema", "tbl")
 
@@ -403,7 +407,9 @@ class TestDescribeJsonLazyFetch:
             ("comment", ""),
         ]
 
-        self._run(connection)
+        columns = self._run(connection)
+
+        assert [column["name"] for column in columns] == ["orders"]
 
         mock_fetch_json.assert_called_once_with(connection, "db", "schema", "tbl")
 
@@ -415,7 +421,9 @@ class TestDescribeJsonLazyFetch:
         ]
         connection = self._connection_with_describe_rows()
 
-        self._run(connection)
+        columns = self._run(connection)
+
+        assert [column["name"] for column in columns] == ["tags"]
 
         mock_fetch_json.assert_not_called()
 
@@ -428,7 +436,9 @@ class TestDescribeJsonLazyFetch:
         ]
         connection = self._connection_with_describe_rows()
 
-        self._run(connection)
+        columns = self._run(connection)
+
+        assert [column["name"] for column in columns] == ["attrs"]
 
         mock_fetch_json.assert_not_called()
 
