@@ -1,20 +1,19 @@
 package org.openmetadata.service.migration;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.lang.reflect.Field;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashSet;
-import java.util.Set;
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.tests.migration.ScratchDatabasePerTest;
@@ -23,6 +22,7 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.jdbi3.MigrationDAO;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
+import org.openmetadata.service.migration.api.MigrationWorkflow;
 import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -31,6 +31,11 @@ import org.openmetadata.service.util.FullyQualifiedName;
 class PersonalDateRecognizerMigrationIT {
   private static final String MYSQL = "mysql";
   private static final String TARGET = "PII.NonSensitive";
+  private static final String VERSION = "2.2.0";
+  private static final String ORIGINAL_STEP_MARKER =
+      "data-migration-step:2.2.0:replaceNonSensitiveDateRecognizer";
+
+  @TempDir Path migrationScripts;
 
   @ParameterizedTest
   @MethodSource("org.openmetadata.it.tests.migration.ScratchDatabasePerTest#laneDialect")
@@ -38,14 +43,12 @@ class PersonalDateRecognizerMigrationIT {
       throws ReflectiveOperationException {
     try (Handle handle = ScratchDatabasePerTest.jdbi().open()) {
       createTagTable(handle, dialect);
-      final ObjectNode before = legacyTag();
+      createNativeMigrationTables(handle, dialect);
+      final ObjectNode before = savedDateRuleWithEmptyEntities();
       insert(handle, dialect, TARGET, before);
       insert(handle, dialect, "PII.Sensitive", before);
       final ObjectNode expected = before.deepCopy();
-      final ObjectNode date = (ObjectNode) expected.path("recognizers").get(0);
-      date.put("displayName", "Personal Date Recognizer");
-      date.put("description", "Recognize actual dates with personal-date context.");
-      ((ObjectNode) date.path("recognizerConfig")).put("name", "PersonalDateRecognizer");
+      updateExpectedDateRule(expected);
       ((ObjectNode) expected.path("recognizers").get(1).path("recognizerConfig"))
           .set("supportedEntities", JsonUtils.readTree("[\"NRP\",\"LOCATION\"]"));
 
@@ -56,12 +59,58 @@ class PersonalDateRecognizerMigrationIT {
       assertEquals(before, stored(handle, "PII.Sensitive"));
       PersonalDateRecognizerMigration.migrate(handle, connectionType(dialect));
       assertEquals(expected, stored(handle, TARGET), "replaying the row transform is idempotent");
-      ((ObjectNode) expected.path("recognizers").get(0).path("recognizerConfig"))
-          .put("name", "DateRecognizer");
-      write(handle, dialect, TARGET, expected);
+      write(handle, dialect, TARGET, before);
       migration.runDataMigration();
+      assertEquals(before, stored(handle, TARGET), "both native markers prevent reapplication");
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.migration.ScratchDatabasePerTest#laneDialect")
+  void workflowSelectsTheRepairAfterTheOriginalStepAlreadyRan(final String dialect)
+      throws ReflectiveOperationException, IOException {
+    try (Handle handle = ScratchDatabasePerTest.jdbi().open()) {
+      createTagTable(handle, dialect);
+      createNativeMigrationTables(handle, dialect);
+      final MigrationDAO migrationDAO = handle.attach(MigrationDAO.class);
+      migrationDAO.upsertServerMigrationSQL(
+          VERSION, "original step completed", ORIGINAL_STEP_MARKER);
+      // A prior build's opaque fingerprint must not suppress the changed migration class.
+      final String priorIdentity = "0".repeat(64);
+      migrationDAO.upsertServerMigrationSQL(
+          VERSION, "prior data migration completed", priorIdentity);
+      handle.execute("CREATE TABLE SERVER_CHANGE_LOG (version VARCHAR(32) PRIMARY KEY)");
+      handle.execute("INSERT INTO SERVER_CHANGE_LOG (version) VALUES (?)", VERSION);
+      final MigrationWorkflow workflow = workflow(dialect);
+      workflow.loadMigrations();
+      final IllegalStateException pending =
+          assertThrows(IllegalStateException.class, workflow::validateMigrationsForServer);
+      assertTrue(pending.getMessage().contains(VERSION));
+      final ObjectNode before = savedDateRuleWithEmptyEntities();
+      insert(handle, dialect, TARGET, before);
+      final ObjectNode expected = before.deepCopy();
+      updateExpectedDateRule(expected);
+
+      final MigrationProcessImpl migration = nativeMigration(handle, dialect);
+      migration.runDataMigration();
+      assertEquals(expected, stored(handle, TARGET), "only the date rule is corrected");
       assertEquals(
-          expected, stored(handle, TARGET), "the native step marker prevents reapplication");
+          "original step completed", migrationDAO.getSqlQuery(VERSION, ORIGINAL_STEP_MARKER));
+      assertNotNull(
+          migrationDAO.getSqlQuery(
+              VERSION,
+              "data-migration-step:"
+                  + VERSION
+                  + ":"
+                  + PersonalDateRecognizerMigration.EMPTY_ENTITIES_STEP_NAME));
+      migrationDAO.upsertServerMigrationSQL(
+          VERSION, "current data migration completed", migration.getDataMigrationIdentity());
+      workflow.loadMigrations();
+      assertDoesNotThrow(workflow::validateMigrationsForServer);
+
+      write(handle, dialect, TARGET, before);
+      migration.runDataMigration();
+      assertEquals(before, stored(handle, TARGET), "the corrective step runs once");
     }
   }
 
@@ -134,24 +183,10 @@ class PersonalDateRecognizerMigrationIT {
 
   private static MigrationProcessImpl nativeMigration(final Handle handle, final String dialect)
       throws ReflectiveOperationException {
-    final MigrationDAO migrationDAO = mock(MigrationDAO.class);
-    final Set<String> completed = new HashSet<>();
-    when(migrationDAO.getSqlQuery(anyString(), anyString()))
-        .thenAnswer(
-            invocation -> {
-              final String marker = invocation.getArgument(1);
-              return !marker.endsWith(":" + PersonalDateRecognizerMigration.STEP_NAME)
-                      || completed.contains(marker)
-                  ? "already applied"
-                  : null;
-            });
-    doAnswer(invocation -> completed.add(invocation.getArgument(2)))
-        .when(migrationDAO)
-        .upsertServerMigrationSQL(anyString(), anyString(), anyString());
     final MigrationFile file =
         new MigrationFile(
-            repositoryRoot().resolve("bootstrap/sql/migrations/native/2.2.0").toFile(),
-            migrationDAO,
+            repositoryRoot().resolve("bootstrap/sql/migrations/native").resolve(VERSION).toFile(),
+            handle.attach(MigrationDAO.class),
             connectionType(dialect),
             new OpenMetadataApplicationConfig(),
             false);
@@ -160,17 +195,60 @@ class PersonalDateRecognizerMigrationIT {
             Class.forName(file.getMigrationProcessClassName())
                 .getConstructor(MigrationFile.class)
                 .newInstance(file);
-    setField(migration, "handle", handle);
-    setField(migration, "migrationDAO", migrationDAO);
+    migration.initialize(handle, ScratchDatabasePerTest.jdbi());
     return migration;
   }
 
-  private static void setField(
-      final MigrationProcessImpl migration, final String name, final Object value)
-      throws ReflectiveOperationException {
-    final Field field = MigrationProcessImpl.class.getDeclaredField(name);
-    field.setAccessible(true);
-    field.set(migration, value);
+  private static void createNativeMigrationTables(final Handle handle, final String dialect) {
+    final String jsonType = MYSQL.equals(dialect) ? "JSON" : "JSONB";
+    handle.execute(
+        "CREATE TABLE openmetadata_settings (configType VARCHAR(256) PRIMARY KEY, json "
+            + jsonType
+            + " NOT NULL)");
+    handle.execute(
+        "CREATE TABLE policy_entity (id VARCHAR(36) PRIMARY KEY, name VARCHAR(256) NOT NULL, json "
+            + jsonType
+            + " NOT NULL)");
+    handle.execute(
+        """
+        CREATE TABLE SERVER_MIGRATION_SQL_LOGS (
+          version VARCHAR(32) NOT NULL,
+          sqlStatement VARCHAR(10000) NOT NULL,
+          checksum VARCHAR(256) PRIMARY KEY,
+          executedAt TIMESTAMP NOT NULL
+        )
+        """);
+  }
+
+  private MigrationWorkflow workflow(final String dialect) throws IOException {
+    // Isolate Java reprocessing from unrelated SQL upgrades on the minimal scratch schema.
+    final Path databaseScripts = migrationScripts.resolve(VERSION).resolve(dialect);
+    Files.createDirectories(databaseScripts);
+    Files.writeString(databaseScripts.resolve("schemaChanges.sql"), "");
+    Files.writeString(databaseScripts.resolve("postDataMigrationSQLScript.sql"), "");
+    return new MigrationWorkflow(
+        ScratchDatabasePerTest.jdbi(),
+        migrationScripts.toString(),
+        connectionType(dialect),
+        "",
+        "",
+        new OpenMetadataApplicationConfig(),
+        false);
+  }
+
+  private static ObjectNode savedDateRuleWithEmptyEntities() {
+    final ObjectNode tag = legacyTag();
+    final ObjectNode config = (ObjectNode) tag.path("recognizers").get(0).path("recognizerConfig");
+    config.put("supportedLanguage", "en").putArray("supportedEntities");
+    config.putArray("context");
+    return tag;
+  }
+
+  private static void updateExpectedDateRule(final ObjectNode tag) {
+    final ObjectNode date = (ObjectNode) tag.path("recognizers").get(0);
+    date.put("displayName", "Personal Date Recognizer");
+    date.put("description", "Recognize actual dates with personal-date context.");
+    ((ObjectNode) date.path("recognizerConfig")).put("name", "PersonalDateRecognizer");
   }
 
   private static Path repositoryRoot() {

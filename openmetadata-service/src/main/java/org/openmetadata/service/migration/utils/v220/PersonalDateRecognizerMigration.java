@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -29,6 +30,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Slf4j
 public final class PersonalDateRecognizerMigration {
   public static final String STEP_NAME = "replaceNonSensitiveDateRecognizer";
+  public static final String EMPTY_ENTITIES_STEP_NAME =
+      "replaceNonSensitiveDateRecognizerWithEmptyEntities";
 
   private static final String TAG_FQN = "PII.NonSensitive";
   private static final String NAME = "name";
@@ -46,8 +49,7 @@ public final class PersonalDateRecognizerMigration {
   private static final String CONTEXT = "context";
   private static final String ENTITIES = "supportedEntities";
   private static final String ENGLISH = "en";
-  private static final Set<String> STOCK_DATE_FIELDS = Set.of(TYPE, NAME, LANGUAGE, CONTEXT);
-  private static final Set<String> STOCK_SPACY_FIELDS =
+  private static final Set<String> STOCK_RECOGNIZER_FIELDS =
       Set.of(TYPE, NAME, LANGUAGE, CONTEXT, ENTITIES);
   private static final JsonNode STOCK_SPACY_CONTEXT =
       JsonUtils.readTree(
@@ -61,6 +63,21 @@ public final class PersonalDateRecognizerMigration {
   private PersonalDateRecognizerMigration() {}
 
   public static void migrate(final Handle handle, final ConnectionType connectionType) {
+    migrate(handle, connectionType, PersonalDateRecognizerMigration::updateRecognizers);
+  }
+
+  public static void migrateEmptyEntities(
+      final Handle handle, final ConnectionType connectionType) {
+    migrate(
+        handle,
+        connectionType,
+        PersonalDateRecognizerMigration::updateDateRecognizerWithEmptyEntities);
+  }
+
+  private static void migrate(
+      final Handle handle,
+      final ConnectionType connectionType,
+      final Predicate<ObjectNode> updateTag) {
     final String hash = FullyQualifiedName.buildHash(TAG_FQN);
     final Optional<String> stored =
         handle
@@ -70,7 +87,7 @@ public final class PersonalDateRecognizerMigration {
             .findOne();
     if (stored.isPresent()
         && JsonUtils.readTree(stored.get()) instanceof ObjectNode tag
-        && updateRecognizers(tag)) {
+        && updateTag.test(tag)) {
       writeTag(handle, connectionType, hash, tag);
     }
   }
@@ -94,11 +111,19 @@ public final class PersonalDateRecognizerMigration {
     boolean changed = false;
     if (!tag.path("deleted").asBoolean(false)
         && tag.path("recognizers") instanceof ArrayNode recognizers) {
-      final boolean dateChanged = replaceDateRecognizer(uniqueRule(recognizers, DATE));
+      final boolean dateChanged =
+          replaceDateRecognizer(uniqueRule(recognizers, DATE), JsonNode::isMissingNode);
       final boolean spacyChanged = removeSpaCyDateEntity(uniqueRule(recognizers, SPACY));
       changed = dateChanged || spacyChanged;
     }
     return changed;
+  }
+
+  static boolean updateDateRecognizerWithEmptyEntities(final ObjectNode tag) {
+    return !tag.path("deleted").asBoolean(false)
+        && tag.path("recognizers") instanceof ArrayNode recognizers
+        && replaceDateRecognizer(
+            uniqueRule(recognizers, DATE), entities -> entities.isArray() && entities.isEmpty());
   }
 
   private static ObjectNode uniqueRule(final ArrayNode recognizers, final String name) {
@@ -107,9 +132,11 @@ public final class PersonalDateRecognizerMigration {
     return matching.size() == 1 && matching.getFirst() instanceof ObjectNode rule ? rule : null;
   }
 
-  private static boolean replaceDateRecognizer(final ObjectNode rule) {
+  private static boolean replaceDateRecognizer(
+      final ObjectNode rule, final Predicate<JsonNode> matchesEntities) {
     boolean changed = false;
-    if (isOwnedPredefined(rule, DATE) && hasStockDateConfig((ObjectNode) rule.path(CONFIG))) {
+    if (isOwnedPredefined(rule, DATE)
+        && hasStockDateConfig((ObjectNode) rule.path(CONFIG), matchesEntities)) {
       ((ObjectNode) rule.path(CONFIG)).put(NAME, PERSONAL_DATE);
       if (OLD_DISPLAY_NAME.equals(rule.path(DISPLAY_NAME).asText())) {
         rule.put(DISPLAY_NAME, "Personal Date Recognizer");
@@ -122,13 +149,15 @@ public final class PersonalDateRecognizerMigration {
     return changed;
   }
 
-  private static boolean hasStockDateConfig(final ObjectNode config) {
+  private static boolean hasStockDateConfig(
+      final ObjectNode config, final Predicate<JsonNode> matchesEntities) {
     final JsonNode language = config.path(LANGUAGE);
     final JsonNode context = config.path(CONTEXT);
     return config.properties().stream()
-            .allMatch(field -> STOCK_DATE_FIELDS.contains(field.getKey()))
+            .allMatch(field -> STOCK_RECOGNIZER_FIELDS.contains(field.getKey()))
         && (language.isMissingNode() || ENGLISH.equals(language.asText()))
-        && (context.isMissingNode() || context.isArray() && context.isEmpty());
+        && (context.isMissingNode() || context.isArray() && context.isEmpty())
+        && matchesEntities.test(config.path(ENTITIES));
   }
 
   private static boolean removeSpaCyDateEntity(final ObjectNode rule) {
@@ -144,7 +173,7 @@ public final class PersonalDateRecognizerMigration {
     final JsonNode language = config.path(LANGUAGE);
     final JsonNode context = config.path(CONTEXT);
     return config.properties().stream()
-            .allMatch(field -> STOCK_SPACY_FIELDS.contains(field.getKey()))
+            .allMatch(field -> STOCK_RECOGNIZER_FIELDS.contains(field.getKey()))
         && STOCK_SPACY_ENTITIES.equals(config.path(ENTITIES))
         && (language.isMissingNode() || ENGLISH.equals(language.asText()))
         && (context.isMissingNode()
