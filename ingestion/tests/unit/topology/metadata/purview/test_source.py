@@ -61,7 +61,7 @@ from metadata.ingestion.source.metadata.purview.models import (
     UnifiedDomain,
     UnifiedTerm,
 )
-from metadata.ingestion.source.metadata.purview.utils import AttributeType, custom_property_name, tag_label
+from metadata.ingestion.source.metadata.purview.utils import CONFLICTING, AttributeType, custom_property_name, tag_label
 from metadata.ingestion.source.metadata.purview.writer import PURVIEW_PATCH_FIELDS
 from metadata.utils import fqn
 
@@ -2030,6 +2030,50 @@ def test_classic_contacts_without_a_type_are_owners_and_both_shapes_are_combined
         "owner": ["o"],
         "expert": ["e"],
     }
+
+
+def test_the_column_cache_keeps_only_the_most_recent_tables(monkeypatch):
+    monkeypatch.setattr("metadata.ingestion.source.metadata.purview.metadata.MAX_CACHED_TABLES", 2)
+    source_obj = source()
+    source_obj.metadata.get_by_name.return_value = None
+
+    for table_fqn in ("a", "b", "c", "a"):
+        source_obj._table_columns(table_fqn)
+
+    assert len(source_obj._columns) == 2
+    assert source_obj.metadata.get_by_name.call_count == 4
+
+
+def test_a_conflicting_attribute_is_left_out_and_the_rest_are_kept():
+    source_obj = source()
+    source_obj.metadata.get_property_type_ref.return_value = PropertyType(EntityReference(id=uuid4(), type="type"))
+
+    definitions, extension = source_obj._custom_properties(Table, {"Tier": CONFLICTING, "Region": "EU"})
+
+    assert [definition.createCustomPropertyRequest.displayName for definition in definitions] == ["Region"]
+    assert list(extension.values()) == ["EU"]
+    assert source_obj.report["manual_review"] == 1
+
+
+def test_a_matched_classic_asset_is_held_for_lineage_without_its_curated_fields():
+    source_obj = source()
+    original = table()
+    original.owners = EntityReferenceList(root=[EntityReference(id=uuid4(), type="user", name="owner")])
+    source_obj.asset_matcher = MagicMock()
+    source_obj.asset_matcher.lookup.return_value = table_match(original)
+    source_obj.identity_resolver = MagicMock()
+    source_obj.identity_resolver.resolve_roles.return_value = ([], [])
+    entity = ClassicEntity.model_validate(
+        {"guid": "asset", "typeName": "azure_sql_table", "attributes": {"qualifiedName": "q"}}
+    )
+
+    list(source_obj._enrich_classic_asset(entity))
+
+    kept = source_obj.classic_matches["asset"].entity
+    assert type(kept) is Table
+    assert (kept.id, kept.name, kept.fullyQualifiedName) == (original.id, original.name, original.fullyQualifiedName)
+    assert kept.owners is None
+    assert source_obj._entity_reference(kept).fullyQualifiedName == model_str(original.fullyQualifiedName)
 
 
 def test_column_lists_are_read_once_per_table():

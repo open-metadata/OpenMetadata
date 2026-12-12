@@ -10,6 +10,7 @@
 #  limitations under the License.
 """Read-only Microsoft Purview Data Map and Unified Catalog clients."""
 
+import json
 import time
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
@@ -427,14 +428,19 @@ class PurviewClient:
         hand-drawn dataset-to-dataset edge, which is the lineage this migration exists to carry over.
         """
         lineage: dict[str, Any] = {"guidEntityMap": {}, "relations": []}
-        self._merge_lineage_hop(lineage, guid)
+        seen: set[str] = set()
+        self._merge_lineage_hop(lineage, seen, guid)
         for target, header in list(lineage["guidEntityMap"].items()):
             if header.get("typeName") in through and target != guid:
-                self._merge_lineage_hop(lineage, target)
+                self._merge_lineage_hop(lineage, seen, target)
         return lineage
 
-    def _merge_lineage_hop(self, lineage: dict[str, Any], guid: str) -> None:
-        """Every downstream relation of one entity, paged until a short page."""
+    def _merge_lineage_hop(self, lineage: dict[str, Any], seen: set[str], guid: str) -> None:
+        """Every downstream relation of one entity, paged until a short page.
+
+        `seen` holds a key per relation already kept, so a wide asset's relations are deduplicated
+        in one pass rather than each one scanning the list.
+        """
         limit = LINEAGE_PAGE_SIZE
         for offset in range(0, MAX_LINEAGE_WIDTH, limit):
             page = self.data_map.get(
@@ -443,7 +449,11 @@ class PurviewClient:
             )
             relations = page.get("relations", [])
             lineage["guidEntityMap"].update(page.get("guidEntityMap", {}))
-            lineage["relations"].extend(relation for relation in relations if relation not in lineage["relations"])
+            for relation in relations:
+                key = json.dumps(relation, sort_keys=True, default=str)
+                if key not in seen:
+                    seen.add(key)
+                    lineage["relations"].append(relation)
             if len(relations) < limit:
                 return
 

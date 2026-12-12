@@ -31,18 +31,25 @@ const CoreObjectArrayFieldTemplate: FunctionComponent<
   const itemSchema = getArrayItemSchema(schema, registry);
   const description = schema.description ?? itemSchema?.description;
   const itemTitle = (index: number) =>
-    itemSchema?.title ? `${itemSchema.title} ${index + 1}` : `#${index + 1}`;
+    itemSchema?.title
+      ? t('label.entity-number', {
+          entity: itemSchema.title,
+          number: index + 1,
+        })
+      : t('label.item-number', { number: index + 1 });
+  const titleId = `${idSchema.$id}__title`;
 
   return (
-    <div
+    <section
+      aria-labelledby={titleId}
       className="tw:flex tw:w-full tw:min-w-0 tw:flex-col tw:gap-3 tw:border-t tw:border-secondary tw:pt-4 tw:in-[.connection-advanced-full-row]:border-t-0 tw:in-[.connection-advanced-full-row]:pt-0"
       data-testid={`array-field-${idSchema.$id}`}>
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-4">
         <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
           <Typography
-            as="label"
+            as="span"
             className="tw:text-primary"
-            id={`${idSchema.$id}__title`}
+            id={titleId}
             size="text-sm"
             weight="semibold">
             {title}
@@ -103,7 +110,7 @@ const CoreObjectArrayFieldTemplate: FunctionComponent<
           {element.children}
         </div>
       ))}
-    </div>
+    </section>
   );
 };
 

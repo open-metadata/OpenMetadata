@@ -61,7 +61,7 @@ class AssetCuration(GovernanceWriter):
             self.status.filter(entity.guid, str(exc))
             return
         if not match.column_name:
-            self.classic_matches[entity.guid] = match
+            self.classic_matches[entity.guid] = self._kept_match(match)
         contacts = self._classic_contacts(entity)
         owners, experts = self._resolve_roles(contacts, f"classic-asset:{entity.guid}")
         endorsements = [*entity.endorsement, *entity.attributes.endorsement]

@@ -15,6 +15,7 @@ import pytest
 
 from metadata.ingestion.source.metadata.purview.models import ClassicEntity, ClassicTerm, ManagedAttribute
 from metadata.ingestion.source.metadata.purview.utils import (
+    CONFLICTING,
     AttributeType,
     access_policy_text,
     business_attribute_types,
@@ -28,6 +29,7 @@ from metadata.ingestion.source.metadata.purview.utils import (
     managed_attribute_values,
     map_data_product_type,
     map_status,
+    merge_attributes,
     normalize_attribute_value,
     process_type_names,
     rich_text_to_markdown,
@@ -352,22 +354,34 @@ def test_typed_values_are_converted_for_their_property():
     assert typed_attribute_value(7, AttributeType("number")) == 7
 
 
-def test_conflicting_attribute_values_fail_instead_of_picking_one():
+def test_conflicting_attribute_values_are_marked_and_the_others_kept():
     term = ClassicTerm.model_validate(
         {
             "guid": "t",
             "name": "Revenue",
-            "customAttributes": {"Gov.tier": "Gold"},
-            "attributes": {"Gov": {"tier": "Silver"}},
+            "customAttributes": {"Gov.tier": "Gold", "Gov.steward": "Ops"},
+            "attributes": {"Gov": {"tier": "Silver", "steward": "Ops"}},
         }
     )
 
-    with pytest.raises(ValueError, match="conflicting"):
-        classic_term_attributes(term)
-    with pytest.raises(ValueError, match="conflicting"):
-        managed_attribute_values(
-            [ManagedAttribute(name="Tier", value="Gold"), ManagedAttribute(name="Tier", value="Silver")]
-        )
+    assert classic_term_attributes(term) == {"Gov.tier": CONFLICTING, "Gov.steward": "Ops"}
+    assert managed_attribute_values(
+        [
+            ManagedAttribute(name="Tier", value="Gold"),
+            ManagedAttribute(name="Tier", value="Silver"),
+            ManagedAttribute(name="Tier", value="Gold"),
+            ManagedAttribute(name="Region", value="EU"),
+        ]
+    ) == {"Tier": CONFLICTING, "Region": "EU"}
+    entity = ClassicEntity.model_validate(
+        {
+            "guid": "a",
+            "typeName": "azure_sql_table",
+            "attributes": {"qualifiedName": "q", "customAttributes": {"tier": "Gold"}},
+            "customAttributes": {"tier": "Silver", "region": "EU"},
+        }
+    )
+    assert merge_attributes(entity) == {"tier": CONFLICTING, "region": "EU"}
 
 
 def test_access_policy_entries_may_be_strings_or_objects():

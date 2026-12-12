@@ -439,6 +439,20 @@ def test_lineage_follows_process_hops_and_pages_through_wide_results():
     assert {"etl", "archive"} <= set(lineage["guidEntityMap"])
 
 
+def test_lineage_keeps_each_relation_once_across_pages_and_hops():
+    client = reading_client()
+    shared = {"fromEntityId": "orders", "toEntityId": "etl"}
+    onward = {"fromEntityId": "etl", "toEntityId": "archive"}
+    client.data_map.get.side_effect = [
+        {"guidEntityMap": {"etl": {"typeName": "my_etl"}}, "relations": [shared, dict(shared)]},
+        {"relations": [{"toEntityId": "etl", "fromEntityId": "orders"}, onward]},
+    ]
+
+    lineage = client.get_lineage("orders", through={"my_etl"})
+
+    assert lineage["relations"] == [shared, onward]
+
+
 def test_data_column_and_access_policy_reads():
     client = reading_client()
     client.catalog.get.side_effect = [

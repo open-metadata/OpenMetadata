@@ -12,12 +12,24 @@
  */
 
 import { ArrayFieldTemplateProps, RJSFSchema } from '@rjsf/utils';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import FormBuilderV1 from './FormBuilderV1';
 
-jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
+jest.mock('react-i18next', () => {
+  const formats: Record<string, string> = {
+    'label.entity-number': '{{entity}} {{number}}',
+    'label.item-number': '#{{number}}',
+  };
+
+  return {
+    useTranslation: () => ({
+      t: (key: string, options: Record<string, unknown> = {}) =>
+        (formats[key] ?? key).replace(/{{(\w+)}}/g, (_, name: string) =>
+          String(options[name])
+        ),
+    }),
+  };
+});
 
 const schema: RJSFSchema = {
   type: 'object',
@@ -86,6 +98,64 @@ describe('FormBuilderV1 array fields', () => {
     expect(screen.getByTestId('remove-item-0')).toBeInTheDocument();
     expect(screen.getByTestId('remove-item-1')).toBeInTheDocument();
     expect(screen.getByTestId('add-item-Mappings')).toBeInTheDocument();
+  });
+
+  it('adds a numbered card and removes the one asked for', async () => {
+    render(
+      <FormBuilderV1
+        hideFooter
+        formData={{
+          mappings: [
+            { sourceType: 'sql_table', targetService: 'warehouse' },
+            { sourceType: 'redshift_table', targetService: 'lake' },
+          ],
+        }}
+        idSeparator="/"
+        schema={schema}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('add-item-Mappings'));
+    });
+
+    expect(screen.getByTestId('array-item-2')).toBeInTheDocument();
+    expect(screen.getByText('Mapping 3')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('remove-item-0'));
+    });
+
+    expect(screen.queryByDisplayValue('sql_table')).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue('redshift_table')).toBeInTheDocument();
+    expect(screen.queryByTestId('array-item-2')).not.toBeInTheDocument();
+  });
+
+  it('numbers the items of a list whose objects have no title', () => {
+    render(
+      <FormBuilderV1
+        hideFooter
+        formData={{ rules: [{ pattern: 'a' }, { pattern: 'b' }] }}
+        idSeparator="/"
+        schema={{
+          type: 'object',
+          properties: {
+            rules: {
+              title: 'Rules',
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: { pattern: { type: 'string' } },
+              },
+            },
+          },
+        }}
+      />
+    );
+
+    expect(screen.getByText('#1')).toBeInTheDocument();
+    expect(screen.getByText('#2')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Rules' })).toBeInTheDocument();
   });
 
   it('says so when a list of objects is empty', () => {

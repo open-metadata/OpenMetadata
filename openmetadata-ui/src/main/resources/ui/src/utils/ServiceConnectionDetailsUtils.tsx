@@ -65,6 +65,41 @@ const getSchemaText = (
   return typeof value === 'string' ? value : undefined;
 };
 
+const formatItemValue = (value: unknown) =>
+  isRecord(value) || isArray(value) ? JSON.stringify(value) : String(value);
+
+// An object item, such as a mapping rule, reads as one labelled line per field:
+// a long pattern wraps inside its own box instead of stretching one badge.
+const renderArrayItem = (item: unknown, index: number) =>
+  isRecord(item) ? (
+    <Box
+      className="tw:w-full tw:rounded-lg tw:border tw:border-secondary tw:px-3 tw:py-2"
+      data-testid="array-item"
+      direction="col"
+      gap={1}
+      // eslint-disable-next-line react/no-array-index-key
+      key={index}>
+      {Object.entries(item).map(([field, value]) => (
+        <Typography
+          as="span"
+          className="tw:break-all tw:text-secondary"
+          key={field}
+          size="text-xs">
+          <span className="tw:font-medium tw:text-primary">
+            {startCase(field)}
+          </span>
+          {`: ${formatItemValue(value)}`}
+        </Typography>
+      ))}
+    </Box>
+  ) : (
+    // Repeated values are valid in connection arrays, so value alone is not a unique key.
+    // eslint-disable-next-line react/no-array-index-key
+    <Badge color="gray" key={`${item}-${index}`} size="sm" type="color">
+      {String(item)}
+    </Badge>
+  );
+
 const renderInputField = (
   key: string,
   value: unknown,
@@ -77,13 +112,7 @@ const renderInputField = (
     <Box className="tw:min-w-0 tw:flex-1">
       {isArray(value) ? (
         <Box data-testid="input-field" gap={1} wrap="wrap">
-          {/* Repeated values are valid in connection arrays, so value alone is not a unique key. */}
-          {value.map((item, index) => (
-            // eslint-disable-next-line react/no-array-index-key
-            <Badge color="gray" key={`${item}-${index}`} size="sm" type="color">
-              {isRecord(item) ? JSON.stringify(item) : String(item)}
-            </Badge>
-          ))}
+          {value.map(renderArrayItem)}
         </Box>
       ) : (
         <Input

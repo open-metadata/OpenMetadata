@@ -245,10 +245,21 @@ describe('getKeyValues', () => {
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
-  it('shows each object in an array as JSON rather than [object Object]', () => {
-    renderConnection({ hosts: [{ sourceType: 'sql_table' }] });
+  it('shows each object in an array as one labelled line per field', () => {
+    renderConnection({
+      hosts: [
+        { purviewType: 'sql_table', qualifiedNamePattern: '^mssql://(.+)$' },
+        { purviewType: 'adls_path', groups: ['a', 'b'] },
+      ],
+    });
 
-    expect(screen.getByText('{"sourceType":"sql_table"}')).toBeVisible();
+    const [rule, other] = screen.getAllByTestId('array-item');
+
+    expect(rule).toHaveTextContent(
+      'Purview Type: sql_tableQualified Name Pattern: ^mssql://(.+)$'
+    );
+    expect(other).toHaveTextContent('Groups: ["a","b"]');
+    expect(screen.queryByText(/\[object Object\]/)).not.toBeInTheDocument();
   });
 
   it('skips a filter pattern whose includes and excludes are both empty', () => {

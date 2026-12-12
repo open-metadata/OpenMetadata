@@ -258,6 +258,26 @@ def curated_classic_description(entity: ClassicEntity, include_legacy: bool) -> 
     return None
 
 
+class _Conflicting:
+    """The value of an attribute Purview holds two different values for: neither is migrated."""
+
+    def __repr__(self) -> str:
+        return "CONFLICTING"
+
+
+CONFLICTING: Any = _Conflicting()
+
+
+def _put_attribute(values: dict[str, Any], name: str, value: Any) -> None:
+    """Keep one value per attribute, or mark it CONFLICTING when two sources disagree.
+
+    Picking one would migrate a value Purview itself is unsure of, and failing would drop the
+    item's other metadata with it, so only that attribute is left out.
+    """
+    current = values.get(name, value)
+    values[name] = value if current is not CONFLICTING and current == value else CONFLICTING
+
+
 def merge_attributes(entity: ClassicEntity) -> dict[str, Any]:
     merged: dict[str, Any] = {}
     for source in (
@@ -270,9 +290,7 @@ def merge_attributes(entity: ClassicEntity) -> dict[str, Any]:
     ):
         for name, value in source.items():
             normalized = value.get("value") if isinstance(value, dict) and "value" in value else value
-            if name in merged and merged[name] != normalized:
-                raise ValueError(f"Purview attribute {name} has conflicting values across attribute groups")
-            merged[name] = normalized
+            _put_attribute(merged, name, normalized)
     return merged
 
 
@@ -299,10 +317,7 @@ def classic_term_attributes(term: ClassicTerm) -> dict[str, Any]:
         attributes["Usage"] = term.usage
     for template, values in term.attributes.items():
         for name, value in values.items():
-            source_name = f"{template}.{name}"
-            if source_name in attributes and attributes[source_name] != value:
-                raise ValueError(f"Purview term attribute {source_name} has conflicting values")
-            attributes[source_name] = value
+            _put_attribute(attributes, f"{template}.{name}", value)
     return attributes
 
 
@@ -311,9 +326,7 @@ def managed_attribute_values(attributes: list[ManagedAttribute]) -> dict[str, An
     for attribute in attributes:
         if attribute.value is None:
             continue
-        if attribute.name in values and values[attribute.name] != attribute.value:
-            raise ValueError(f"Purview managed attribute {attribute.name} has conflicting values")
-        values[attribute.name] = attribute.value
+        _put_attribute(values, attribute.name, attribute.value)
     return values
 
 

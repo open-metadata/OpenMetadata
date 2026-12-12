@@ -36,7 +36,9 @@ from metadata.ingestion.source.metadata.purview.utils import (
     business_attribute_types,
     process_type_names,
 )
+from metadata.ingestion.source.metadata.purview.writer import MAX_CACHED_TABLES
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.lru_cache import LRUCache
 
 if TYPE_CHECKING:
     from metadata.generated.schema.type.entityReference import EntityReference
@@ -95,7 +97,7 @@ class PurviewSource(
         self._process_types: tuple[set[str], set[str]] | None = None
         self.classic_matches: dict[str, AssetMatch] = {}
         self._product_assets: list[tuple[str, str, str, AssetMatch]] = []
-        self._columns: dict[str, Any] = {}
+        self._columns: LRUCache[list[Any]] = LRUCache(MAX_CACHED_TABLES)
         self.report: Counter[str] = Counter()
 
     @classmethod

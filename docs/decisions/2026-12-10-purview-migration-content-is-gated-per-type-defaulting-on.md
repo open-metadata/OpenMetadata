@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-10 (initial) · v2 2026-12-11 (where experts land)
 - **Deciders:** Ingestion maintainers
 - **Guard:** the Purview connector's unit tests for the switches (`ingestion/tests/unit/topology/metadata/purview/test_source.py`, the `switched_off` cases)
-- **Related:** open-metadata/openmetadata-collate#9337, open-metadata/openmetadata-collate#9338, #40361
+- **Related:** #40361
 
 ## Context
 

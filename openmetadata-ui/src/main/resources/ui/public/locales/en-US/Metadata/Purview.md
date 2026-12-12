@@ -37,6 +37,24 @@ A client secret, or a PEM certificate and its private key (with the passphrase w
 $$
 
 $$section
+### Authority URI $(id="authorityUri")
+
+The Microsoft Entra ID sign-in authority. Defaults to `https://login.microsoftonline.com/`; change it only for a sovereign cloud.
+$$
+
+$$section
+### Data Map Endpoint $(id="dataMapEndpoint")
+
+Overrides the Data Map address, which is `https://<accountName>.purview.azure.com` by default. Set it when the account is reached through a private endpoint or a sovereign cloud.
+$$
+
+$$section
+### Unified Catalog Endpoint $(id="unifiedCatalogEndpoint")
+
+The Unified Catalog API address. Defaults to `https://api.purview-service.microsoft.com`.
+$$
+
+$$section
 ### Enable Classic Catalog $(id="enableClassicCatalog")
 
 Read the Purview Data Map: classic glossaries, curation on assets, and lineage.
@@ -118,4 +136,28 @@ $$section
 ### Advanced Asset Mappings $(id="assetMappings")
 
 Regular-expression rules for Purview asset types the connector does not match on its own, or to replace how a built-in type matches. A rule for a type decides alone for that type.
+$$
+
+$$section
+### Identity Limit $(id="identityLimit")
+
+The most OpenMetadata users and teams read to match Purview contacts. Defaults to 100,000. When there are more, no contact is matched for the run, since owners from a partial list could be wrong; everything else still migrates.
+$$
+
+$$section
+### Page Size $(id="pageSize")
+
+How many items each Purview request returns, from 1 to 1,000. Defaults to 100.
+$$
+
+$$section
+### Request Timeout (Seconds) $(id="requestTimeoutSeconds")
+
+How long to wait for each Purview request, from 1 to 300 seconds. Defaults to 60.
+$$
+
+$$section
+### Max Retries $(id="maxRetries")
+
+How many times a throttled or failed Purview request (HTTP 429 or 5xx) is retried, from 0 to 10. Defaults to 5. A `Retry-After` header from Purview is honored.
 $$

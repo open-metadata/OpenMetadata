@@ -184,7 +184,9 @@ class DomainMigration(GovernanceWriter):
                 reference = self._entity_reference(match.entity)
                 if all(existing.id != reference.id for existing in references):
                     references.append(reference)
-                    self._product_assets.append((product.domain, product.id, relation.entity_id, match))
+                    self._product_assets.append(
+                        (product.domain, product.id, relation.entity_id, self._kept_match(match))
+                    )
             except Exception as exc:
                 self.report["failed"] += 1
                 yield self._error(f"Data product membership:{product.id}:{relation.entity_id}", exc)

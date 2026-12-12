@@ -50,6 +50,7 @@ from metadata.ingestion.source.metadata.purview.models import (
     Contact,
 )
 from metadata.ingestion.source.metadata.purview.utils import (
+    CONFLICTING,
     DATE_FORMAT,
     EXPERTS_PROPERTY,
     AttributeType,
@@ -60,8 +61,13 @@ from metadata.ingestion.source.metadata.purview.utils import (
     typed_attribute_value,
 )
 from metadata.utils.constants import ENTITY_REFERENCE_TYPE_MAP
+from metadata.utils.lru_cache import LRUCache
 
 MAX_CUSTOM_PROPERTIES = 1000
+# Column lists read for lineage and data quality, kept for the tables touched most recently.
+MAX_CACHED_TABLES = 1000
+# What later steps read from a matched asset; the rest of the fetched entity is let go.
+KEPT_MATCH_FIELDS = ("id", "name", "fullyQualifiedName", "serviceType")
 TEXT_PROPERTY_TYPES = frozenset({"string", "markdown"})
 # The shared sink allowlist plus the governance fields this migration curates. Kept here so
 # Purview patching does not widen what every other connector may patch.
@@ -124,7 +130,7 @@ class PurviewWriter:
     _attribute_types: dict[str, AttributeType]
     _process_types: tuple[set[str], set[str]] | None
     _product_assets: list[tuple[str, str, str, AssetMatch]]
-    _columns: dict[str, Any]
+    _columns: LRUCache[list[Any]]
 
     if TYPE_CHECKING:
         # Defined by sibling steps (assets.py, glossaries.py) that PurviewSource mixes in alongside this one.
@@ -324,6 +330,9 @@ class PurviewWriter:
         for source_name, value in attributes.items():
             if value is None:
                 continue
+            if value is CONFLICTING:
+                self._skip_attribute(source_name, "Purview holds different values for it in different places")
+                continue
             name = custom_property_name(source_name)
             data_type, normalized, config = self._attribute_value(source_name, value)
             key = (entity_type.__name__, name)
@@ -522,8 +531,23 @@ class PurviewWriter:
     def _table_columns(self, table_fqn: str) -> list[Any]:
         if table_fqn not in self._columns:
             table = self.metadata.get_by_name(entity=Table, fqn=table_fqn, fields=["columns"])
-            self._columns[table_fqn] = table.columns if table else []
-        return self._columns[table_fqn]
+            self._columns.put(table_fqn, table.columns if table else [])
+        return self._columns.get(table_fqn)
+
+    @staticmethod
+    def _kept_match(match: AssetMatch) -> AssetMatch:
+        """A match small enough to hold for the whole run: lineage and data quality read only these fields.
+
+        The looked-up entity carries owners, tags and extensions, which on a large tenant add up.
+        """
+        entity = match.entity
+        kept = {field: getattr(entity, field) for field in KEPT_MATCH_FIELDS if field in type(entity).model_fields}
+        return AssetMatch(
+            entity_type=match.entity_type,
+            fqn=match.fqn,
+            column_name=match.column_name,
+            entity=type(entity).model_construct(**kept),
+        )
 
     @staticmethod
     def _entity_reference(entity: Any) -> EntityReference:
