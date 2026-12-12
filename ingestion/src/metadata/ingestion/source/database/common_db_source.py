@@ -669,9 +669,20 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         database_name = (column.get("referred_database") if supports_database else None) or self.context.get().database  # pyright: ignore[reportAttributeAccessIssue]
 
         referred_schema = column.get("referred_schema") or schema_name
-        referred_table_fqn = (
-            f"{self.context.get().database_service}.{database_name}.{referred_schema}.{column.get('referred_table')}"
+        referred_table_name = column.get("referred_table")
+        if not referred_table_name:
+            return None
+        referred_table_fqn = fqn.build(
+            self.metadata,
+            Table,
+            service_name=self.context.get().database_service,
+            database_name=database_name,
+            schema_name=referred_schema,
+            table_name=referred_table_name,
+            skip_es_search=True,
         )
+        if referred_table_fqn is None:
+            return None
         referred_table = self.metadata.get_by_name(entity=Table, fqn=referred_table_fqn)
         referred_columns = (
             resolve_column_names(column["referred_columns"], referred_table.columns) if referred_table else None
