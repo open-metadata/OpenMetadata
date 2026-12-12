@@ -557,26 +557,33 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   /**
-   * The patch to write for this caller. A reference list the caller was shown without some of its
-   * entries is patched as it was shown and the entries the caller could not see are written back,
-   * so an index means what the caller saw and a PATCH never drops what it was not shown
-   * (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view). Any other patch is
-   * written as it was sent.
+   * A positional edit of a filtered list addresses the entries the caller can see. Resolve those
+   * positions against the same entity the repository will write, preserving any hidden entries
+   * (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view).
    */
-  private JsonPatch patchAsShown(SecurityContext securityContext, JsonPatch patch, T stored) {
-    Set<String> patched = JsonUtils.extractPatchedFields(patch);
-    List<ReferenceListField<T>> lists =
-        writtenReferenceLists(repository.getPatchFields()).stream()
-            .filter(list -> patched.contains(list.name()))
-            .toList();
-    JsonPatch result = patch;
-    if (!lists.isEmpty() && !getSubjectContext(securityContext).isAdmin()) {
-      Set<UUID> hidden = hiddenReferences(securityContext, lists, List.of(stored));
-      if (!hidden.isEmpty()) {
-        result = ShownReferenceLists.patchOfShown(stored, patch, lists, hidden, entityClass);
+  private Optional<Function<T, JsonPatch>> referenceProjection(
+      final SecurityContext securityContext, final JsonPatch patch) {
+    final List<ReferenceListField<T>> writable = writtenReferenceLists(repository.getPatchFields());
+    Optional<Function<T, JsonPatch>> projection = Optional.empty();
+    if (!writable.isEmpty()) {
+      final Set<String> patched = JsonUtils.extractPatchedFields(patch);
+      final var lists = writable.stream().filter(list -> patched.contains(list.name())).toList();
+      if (!lists.isEmpty() && !getSubjectContext(securityContext).isAdmin()) {
+        projection = Optional.of(stored -> patchAsShown(securityContext, patch, stored, lists));
       }
     }
-    return result;
+    return projection;
+  }
+
+  private JsonPatch patchAsShown(
+      final SecurityContext securityContext,
+      final JsonPatch patch,
+      final T stored,
+      final List<ReferenceListField<T>> lists) {
+    final Set<UUID> hidden = hiddenReferences(securityContext, lists, List.of(stored));
+    return hidden.isEmpty()
+        ? patch
+        : ShownReferenceLists.patchOfShown(stored, patch, lists, hidden, entityClass);
   }
 
   /**
@@ -1606,18 +1613,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         securityContext,
         getResourceContextById(id, ResourceContextInterface.Operation.PATCH),
         patch);
-    String impersonatedBy = ImpersonationContext.getImpersonatedBy();
-    PatchResponse<T> response =
-        repository.patchWithProjection(
-            uriInfo,
-            id,
-            ChangeActor.recorded(securityContext.getUserPrincipal().getName(), impersonatedBy),
-            patch,
-            changeSource,
-            ifMatchHeader,
-            current -> patchAsShown(securityContext, patch, current));
-    addHref(uriInfo, response.entity());
-    return withViewableReferences(securityContext, response.toResponse());
+    return patchAuthorizedById(uriInfo, securityContext, id, patch, changeSource, ifMatchHeader);
   }
 
   /**
@@ -1636,18 +1632,32 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
     String ifMatchHeader =
         org.openmetadata.service.resources.filters.ETagRequestFilter.getIfMatchHeader();
-    String impersonatedBy = ImpersonationContext.getImpersonatedBy();
-    PatchResponse<T> response =
-        repository.patchWithProjection(
-            uriInfo,
-            id,
-            ChangeActor.recorded(securityContext.getUserPrincipal().getName(), impersonatedBy),
-            patch,
-            null,
-            ifMatchHeader,
-            current -> patchAsShown(securityContext, patch, current));
-    addHref(uriInfo, response.entity());
-    return withViewableReferences(securityContext, response.toResponse());
+    return patchAuthorizedById(uriInfo, securityContext, id, patch, null, ifMatchHeader);
+  }
+
+  private Response patchAuthorizedById(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      UUID id,
+      JsonPatch patch,
+      ChangeSource changeSource,
+      String ifMatchHeader) {
+    final String user = securityContext.getUserPrincipal().getName();
+    final String impersonatedBy = ImpersonationContext.getImpersonatedBy();
+    final var projection = referenceProjection(securityContext, patch);
+    final PatchResponse<T> response =
+        projection.isEmpty()
+            ? repository.patch(
+                uriInfo, id, user, patch, changeSource, ifMatchHeader, impersonatedBy)
+            : repository.patchWithProjection(
+                uriInfo,
+                id,
+                ChangeActor.recorded(user, impersonatedBy),
+                patch,
+                changeSource,
+                ifMatchHeader,
+                projection.get());
+    return patchResponse(uriInfo, securityContext, response);
   }
 
   public Response patchInternal(
@@ -1679,16 +1689,28 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         securityContext,
         getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH),
         patch);
-    String impersonatedBy = ImpersonationContext.getImpersonatedBy();
-    PatchResponse<T> response =
-        repository.patchWithProjection(
-            uriInfo,
-            fqn,
-            ChangeActor.recorded(securityContext.getUserPrincipal().getName(), impersonatedBy),
-            patch,
-            changeSource,
-            ifMatchHeader,
-            current -> patchAsShown(securityContext, patch, current));
+    final String user = securityContext.getUserPrincipal().getName();
+    final String impersonatedBy = ImpersonationContext.getImpersonatedBy();
+    final var projection = referenceProjection(securityContext, patch);
+    final PatchResponse<T> response =
+        projection.isEmpty()
+            ? repository.patch(
+                uriInfo, fqn, user, patch, changeSource, ifMatchHeader, impersonatedBy)
+            : repository.patchWithProjection(
+                uriInfo,
+                fqn,
+                ChangeActor.recorded(user, impersonatedBy),
+                patch,
+                changeSource,
+                ifMatchHeader,
+                projection.get());
+    return patchResponse(uriInfo, securityContext, response);
+  }
+
+  private Response patchResponse(
+      final UriInfo uriInfo,
+      final SecurityContext securityContext,
+      final PatchResponse<T> response) {
     addHref(uriInfo, response.entity());
     return withViewableReferences(securityContext, response.toResponse());
   }
