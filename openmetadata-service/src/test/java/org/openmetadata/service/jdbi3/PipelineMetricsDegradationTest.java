@@ -25,9 +25,8 @@ class PipelineMetricsDegradationTest {
   @Test
   void aDatabaseFailureDegradesToUnavailableMetrics() {
     final CollectionDAO collectionDAO = mock(CollectionDAO.class);
-    final CollectionDAO.EntityExtensionTimeSeriesDAO timeSeriesDAO =
-        mock(CollectionDAO.EntityExtensionTimeSeriesDAO.class);
-    when(collectionDAO.entityExtensionTimeSeriesDao()).thenReturn(timeSeriesDAO);
+    final PipelineStatusTimeSeriesDAO timeSeriesDAO = mock(PipelineStatusTimeSeriesDAO.class);
+    when(collectionDAO.pipelineStatusTimeSeriesDao()).thenReturn(timeSeriesDAO);
     when(timeSeriesDAO.getPipelineMetricsData(
             any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             any(), any()))

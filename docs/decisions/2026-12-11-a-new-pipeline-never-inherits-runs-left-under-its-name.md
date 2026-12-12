@@ -1,6 +1,6 @@
 # A new pipeline never inherits runs left under its name
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time
 - **Revisions:** v1 2026-12-11 (initial)
 - **Deciders:** Harsh Vador
 - **Guard:** `PipelineResourceIT#test_hardDeletedPipelineLeavesNoRunsForItsNamesake`,

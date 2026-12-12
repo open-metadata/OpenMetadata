@@ -97,6 +97,8 @@ import org.openmetadata.service.util.FullyQualifiedName;
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
+  /** Where runs lived before they moved to their own table; rows left there are never read. */
+  private static final String SHARED_TABLE_PIPELINE_RUNS = "pipeline.pipelineStatus";
 
   private static final String CERTIFICATION_GOLD = "Certification.Gold";
   private static final String PIPELINE_METRICS_PATH = "/v1/pipelines/metrics";
@@ -456,6 +458,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
 
     hardDeleteEntity(pipeline.getId().toString());
 
+    assertEquals(0, countStoredRuns(pipeline));
     assertEquals(0, countRuns(createPipelineNamed(service, pipeline.getName())));
   }
 
@@ -469,12 +472,13 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         .pipelineServices()
         .delete(service.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
 
+    assertEquals(0, countStoredRuns(pipeline));
     PipelineService namesake = PipelineServiceTestFactory.createAirflow(ns, service.getName());
     assertEquals(0, countRuns(createPipelineNamed(namesake, pipeline.getName())));
   }
 
   @Test
-  void test_createdPipelinesDropRunsLeftUnderTheirNames(TestNamespace ns) throws Exception {
+  void test_createdPipelinesShowNoRunsLeftUnderTheirNames(TestNamespace ns) throws Exception {
     PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
     String single = ns.prefix("pipeline_runs_left_single");
     String bulk = ns.prefix("pipeline_runs_left_bulk");
@@ -528,7 +532,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
                             + json
                             + ")")
                     .bind("entityFQNHash", entityFQNHash)
-                    .bind("extension", PipelineRepository.PIPELINE_STATUS_EXTENSION)
+                    .bind("extension", SHARED_TABLE_PIPELINE_RUNS)
                     .bind(
                         "json",
                         JsonUtils.pojoToJson(
@@ -545,10 +549,23 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
                             "SELECT COUNT(*) FROM entity_extension_time_series"
                                 + " WHERE entityFQNHash = :entityFQNHash AND extension = :extension")
                         .bind("entityFQNHash", entityFQNHash)
-                        .bind("extension", PipelineRepository.PIPELINE_STATUS_EXTENSION)
+                        .bind("extension", SHARED_TABLE_PIPELINE_RUNS)
                         .mapTo(Integer.class)
                         .one());
     assertEquals(1, seeded);
+  }
+
+  /** Rows a pipeline's runs occupy in its own table, whatever the API would show. */
+  private static int countStoredRuns(Pipeline pipeline) {
+    return TestSuiteBootstrap.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(
+                        "SELECT COUNT(*) FROM pipeline_status_time_series WHERE pipelineId = :id")
+                    .bind("id", pipeline.getId().toString())
+                    .mapTo(Integer.class)
+                    .one());
   }
 
   private static int countRuns(Pipeline pipeline) throws Exception {
@@ -862,6 +879,176 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     final PipelineSummary summary = summaries.getData().getFirst();
     assertEquals(endTime, summary.getLastRunTime());
     assertEquals(PipelineSummary.LastRunStatus.FAILED, summary.getLastRunStatus());
+  }
+
+  /**
+   * Airflow keys a run by its logical date. A backfill of a 30-day-old slot that ran last is the
+   * latest run; a run keyed now that started two hours ago is not
+   * (ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time).
+   */
+  @Test
+  void put_pipelineStatus_latestRunIsTheOneThatStartedLast_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final Pipeline pipeline =
+        createEntity(
+            new CreatePipeline()
+                .withName(ns.prefix("pipeline_latest_run_start"))
+                .withService(service.getFullyQualifiedName())
+                .withTasks(List.of(new Task().withName("task1"))));
+    final String fqn = pipeline.getFullyQualifiedName();
+    final long now = System.currentTimeMillis();
+    final long scheduledSlot = now - Duration.ofHours(1).toMillis();
+    final long backfilledSlot = now - Duration.ofDays(30).toMillis();
+    final long backfillStart = now - Duration.ofMinutes(10).toMillis();
+    client
+        .pipelines()
+        .addPipelineStatus(
+            fqn,
+            airflowRun(
+                scheduledSlot, StatusType.Successful, now - Duration.ofMinutes(50).toMillis()));
+    client
+        .pipelines()
+        .addPipelineStatus(fqn, airflowRun(backfilledSlot, StatusType.Failed, backfillStart));
+    client
+        .pipelines()
+        .addPipelineStatus(
+            fqn, airflowRun(now, StatusType.Successful, now - Duration.ofHours(2).toMillis()));
+
+    final PipelineStatus latest =
+        client.pipelines().getByName(fqn, "pipelineStatus").getPipelineStatus();
+    assertEquals(backfilledSlot, latest.getTimestamp());
+    assertEquals(backfillStart, latest.getStartTime(), "The server sets it from the task");
+
+    final ResultList<PipelineSummary> summaries =
+        listPipelineSummaries(client, service.getName(), pipeline.getName(), 10, null);
+    assertEquals(
+        PipelineSummary.LastRunStatus.FAILED, summaries.getData().getFirst().getLastRunStatus());
+    final String failedOnly =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/pipelines/summary?service="
+                    + encodeQueryValue(service.getName())
+                    + "&search="
+                    + encodeQueryValue(pipeline.getName())
+                    + "&status=Failed",
+                null);
+    assertEquals(
+        1,
+        JsonUtils.readValue(failedOnly, new TypeReference<ResultList<PipelineSummary>>() {})
+            .getData()
+            .size());
+
+    final List<Long> lastThreeHours =
+        client
+            .pipelines()
+            .listPipelineStatuses(fqn, now - Duration.ofHours(3).toMillis(), now)
+            .getData()
+            .stream()
+            .map(PipelineStatus::getTimestamp)
+            .toList();
+    assertEquals(List.of(backfilledSlot, scheduledSlot, now), lastThreeHours);
+  }
+
+  private static PipelineStatus airflowRun(
+      final long logicalDate, final StatusType status, final long taskStart) {
+    return new PipelineStatus()
+        .withTimestamp(logicalDate)
+        .withExecutionStatus(status)
+        .withTaskStatus(
+            List.of(
+                new Status()
+                    .withName("task1")
+                    .withExecutionStatus(status)
+                    .withStartTime(taskStart)
+                    .withEndTime(taskStart + 60_000L)));
+  }
+
+  /**
+   * A run that started before the latest one, sent alone or in a batch, leaves the latest run in
+   * the pipeline's search document and in the bulk response. A client that knows a run's key finds
+   * it by key range whenever it started (ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time).
+   */
+  @Test
+  void put_pipelineStatus_runThatStartedEarlierKeepsTheLatest_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final Pipeline pipeline =
+        createEntity(
+            new CreatePipeline()
+                .withName(ns.prefix("pipeline_earlier_run_keeps_latest"))
+                .withService(service.getFullyQualifiedName())
+                .withTasks(List.of(new Task().withName("task1"))));
+    final String fqn = pipeline.getFullyQualifiedName();
+    final long now = System.currentTimeMillis();
+    final long latestKey = now - Duration.ofHours(1).toMillis();
+    client
+        .pipelines()
+        .addPipelineStatus(
+            fqn,
+            airflowRun(latestKey, StatusType.Successful, now - Duration.ofMinutes(10).toMillis()));
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> Long.valueOf(latestKey).equals(searchDocRunKey(client, pipeline)));
+
+    client
+        .pipelines()
+        .addPipelineStatus(
+            fqn, airflowRun(now, StatusType.Failed, now - Duration.ofHours(2).toMillis()));
+    final Pipeline bulkResponse =
+        client
+            .pipelines()
+            .addBulkPipelineStatus(
+                fqn,
+                List.of(
+                    airflowRun(
+                        now + 60_000L, StatusType.Failed, now - Duration.ofHours(3).toMillis())));
+
+    assertEquals(latestKey, bulkResponse.getPipelineStatus().getTimestamp());
+    Awaitility.await()
+        .during(Duration.ofSeconds(3))
+        .atMost(Duration.ofSeconds(10))
+        .until(() -> Long.valueOf(latestKey).equals(searchDocRunKey(client, pipeline)));
+    final String byKey =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/pipelines/"
+                    + encodeQueryValue(fqn)
+                    + "/status?startTs=0&endTs="
+                    + now
+                    + "&minTimestamp="
+                    + now
+                    + "&maxTimestamp="
+                    + now,
+                null);
+    assertEquals(
+        List.of(now),
+        JsonUtils.readValue(byKey, new TypeReference<ResultList<PipelineStatus>>() {})
+            .getData()
+            .stream()
+            .map(PipelineStatus::getTimestamp)
+            .toList(),
+        "A run keyed now that started two hours ago is found by its key");
+  }
+
+  private static Long searchDocRunKey(final OpenMetadataClient client, final Pipeline pipeline) {
+    final String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/search/query?q=id:"
+                    + pipeline.getId()
+                    + "&index=pipeline_search_index&from=0&size=1",
+                null);
+    final JsonNode hits = JsonUtils.readTree(response).path("hits").path("hits");
+    final JsonNode key =
+        hits.isEmpty() ? null : hits.get(0).path("_source").path("pipelineStatus").get("timestamp");
+    return key == null ? null : key.asLong();
   }
 
   @Test

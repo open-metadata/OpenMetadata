@@ -30,7 +30,7 @@ import pytest
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.entity.data.pipeline import Pipeline, PipelineStatus, StatusType, Task
 from metadata.generated.schema.entity.data.table import Table
-from metadata.generated.schema.type.basic import Uuid
+from metadata.generated.schema.type.basic import Timestamp, Uuid
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.ingestion.source.pipeline.openlineage import metadata as openlineage_metadata
 from metadata.ingestion.source.pipeline.openlineage.metadata import OpenlineageSource, known_pipeline_weight
@@ -114,15 +114,23 @@ class FakeServer:
         return [self.get_by_name(entity_type, fqn) for fqn in self.pipeline_tasks if fqn.endswith(f".{name}")]
 
     def store_status(self, fqn: str, status: PipelineStatus):
-        """Keep a row the way the server returns it: with the input and output lists it defaults."""
+        """
+        Keep a row the way the server returns it: with the input and output lists it defaults, and a
+        missing start time set to the earliest task start.
+        """
         lines = [line.model_copy(update={"inputs": [], "outputs": []}) for line in status.taskStatus or []]
+        starts = [line.startTime.root for line in lines if line.startTime and line.startTime.root > 0]
+        start_time = status.startTime or (Timestamp(min(starts)) if starts else None)
         self.statuses[(fqn, status.timestamp.root)] = status.model_copy(
-            update={"inputs": [], "outputs": [], "taskStatus": lines}
+            update={"inputs": [], "outputs": [], "taskStatus": lines, "startTime": start_time}
         )
 
-    def list_pipeline_statuses(self, fqn, start_ts, end_ts, limit=None):
-        rows = [row for (row_fqn, ts), row in self.statuses.items() if row_fqn == fqn and start_ts <= ts <= end_ts]
-        return rows[:limit]
+    def list_pipeline_statuses_by_key(self, fqn, min_timestamp, max_timestamp):
+        return [
+            row
+            for (row_fqn, ts), row in self.statuses.items()
+            if row_fqn == fqn and min_timestamp <= ts <= max_timestamp
+        ]
 
 
 @pytest.fixture
@@ -135,7 +143,7 @@ def source(server):
     metadata = MagicMock()
     metadata.get_by_name.side_effect = server.get_by_name
     metadata.es_search_from_fqn.side_effect = server.es_search_from_fqn
-    metadata.list_pipeline_statuses.side_effect = server.list_pipeline_statuses
+    metadata.list_pipeline_statuses_by_key.side_effect = server.list_pipeline_statuses_by_key
     metadata.client.get.return_value = {"serviceType": "Postgres"}
     metadata.get_lineage_by_id.return_value = None
     with (
@@ -358,7 +366,7 @@ def test_run_whose_id_has_no_timestamp_writes_no_status_and_warns_once(source, s
 
 def test_failed_status_read_is_reported_and_writes_nothing(source, server):
     ingest(source, server, [event("successful_run", 0)])
-    source.metadata.list_pipeline_statuses.side_effect = RuntimeError("server unavailable")
+    source.metadata.list_pipeline_statuses_by_key.side_effect = RuntimeError("server unavailable")
 
     results = ingest(source, server, [event("successful_run", 7)])
 
@@ -747,6 +755,14 @@ def test_tries_read_out_of_order_each_find_their_own_line(source, server):
     [row] = server.statuses.values()
     assert row.executionStatus == StatusType.Successful
     assert sorted(lines(row), key=lambda line: line[2]) == RETRY_TRIES
+
+
+def test_run_starts_with_its_earliest_step_whichever_step_is_read_first(source, server):
+    for index in reversed(range(10)):
+        ingest(source, server, [event("retried_task", index)])
+
+    [row] = server.statuses.values()
+    assert row.startTime.root == min(line[2] for line in lines(row) if line[2])
 
 
 def test_failed_try_read_without_the_dag_run_start_leaves_the_outcome_to_the_dag_run(source, server):

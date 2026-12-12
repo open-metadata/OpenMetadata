@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-05 (initial) · v2 2026-12-09 (the Executions list reads one page;
-  cursors mark the ends of the range; `before` pages backwards)
+  cursors mark the ends of the range; `before` pages backwards) · v3 2026-12-10 (runs are ordered,
+  ranged and paged by their start time)
 - **Deciders:** harshsoni2024
 - **Guard:** `PipelineStatusPaginationSqlIT` (rows each read loads, on MySQL and PostgreSQL),
   `PipelineResourceIT.list_pipelineStatuses_pagedByDefault_200_OK`, `PipelineExecution.spec.ts`
@@ -59,3 +60,9 @@ do, are unaffected. The first page no longer carries a `before`; a client pollin
 anchors on the newest timestamp it holds, and a `before` cursor at that timestamp returns the runs
 just above it.
 
+## Amendment: runs are ordered, ranged and paged by their start time
+
+The status list orders runs by `runStartTime`, then `timestamp`, newest first; `startTs` and `endTs`
+bound `runStartTime`; and a cursor is the pair `runStartTime:timestamp`, opaque to clients
+(ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time). A client polling for newer runs
+anchors on the `before` cursor of a page it holds, not on a timestamp.

@@ -622,19 +622,6 @@ public interface EntityTimeSeriesDAO {
   }
 
   @SqlUpdate(
-      "DELETE FROM <table> WHERE entityFQNHash IN (<entityFQNHashes>) AND extension = :extension")
-  void deleteByFqnHashes(
-      @Define("table") String table,
-      @BindList("entityFQNHashes") List<String> entityFQNHashes,
-      @Bind("extension") String extension);
-
-  default void deleteByFqnHashes(List<String> entityFQNHashes, String extension) {
-    if (!entityFQNHashes.isEmpty()) {
-      deleteByFqnHashes(getTimeSeriesTableName(), entityFQNHashes, extension);
-    }
-  }
-
-  @SqlUpdate(
       "DELETE FROM <table> WHERE entityFQNHash = :entityFQNHash AND extension = :extension AND timestamp = :timestamp")
   void deleteAtTimestamp(
       @Define("table") String table,

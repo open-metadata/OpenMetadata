@@ -21,6 +21,7 @@ import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
+import org.openmetadata.service.migration.utils.v220.PipelineStatusTableMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
 
 public class Migration extends MigrationProcessImpl {
@@ -53,5 +54,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         RbacPreferencesMigration.STEP_NAME,
         () -> RbacPreferencesMigration.migrate(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PipelineStatusTableMigration.STEP_NAME,
+        () -> PipelineStatusTableMigration.moveRuns(handle, POSTGRES));
   }
 }
