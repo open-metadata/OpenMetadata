@@ -23,6 +23,8 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,11 @@ import org.openmetadata.search.IndexMappingLoader;
 class IndexAnalyzerMappingTest {
 
   private static final String ENGLISH = "en";
+  private static final List<String> LANGUAGES = List.of(ENGLISH, "ru", "jp", "ko", "zh");
+  private static final Set<String> PLUGIN_ANALYZERS =
+      Set.of("standard", "nori", "ik_max_word", "ik_smart", "kuromoji");
+  private static final Set<String> ANALYZER_KEYS =
+      Set.of("analyzer", "search_analyzer", "search_quote_analyzer");
   private static final String WORD_DELIMITER = "word_delimiter_filter";
   private static final String COMPOUND_DELIMITER = "compound_word_delimiter_graph";
   private static final String LOWERCASE = "lowercase";
@@ -87,21 +94,63 @@ class IndexAnalyzerMappingTest {
   void wordDelimiterRunsBeforeLowercaseSoCamelCaseSplits() {
     // word_delimiter's split_on_case_change can only fire while the token still has its case.
     // Lowercasing first turns CustomerAddress into one opaque token that no single-word query
-    // reaches on the name fields.
+    // reaches on the name fields. Every language carries the same om_compound_analyzer, and the
+    // non-English mappings are derived by copying, so an ordering fixed only in en survives there.
     List<String> offenders = new ArrayList<>();
-    forEachEnglishAnalysisBlock(
-        (name, analysis) -> {
-          for (String analyzer : List.of("om_analyzer", "om_compound_analyzer")) {
-            List<String> filters = filtersOf(analysis, analyzer);
-            String delimiter = analyzer.equals("om_analyzer") ? WORD_DELIMITER : COMPOUND_DELIMITER;
-            if (filters.contains(delimiter)
-                && filters.contains(LOWERCASE)
-                && filters.indexOf(delimiter) > filters.indexOf(LOWERCASE)) {
-              offenders.add(name + ":" + analyzer + " " + filters);
+    for (String language : LANGUAGES) {
+      forEachAnalysisBlock(
+          language,
+          (name, analysis) -> {
+            for (String analyzer : List.of("om_analyzer", "om_compound_analyzer")) {
+              List<String> filters = filtersOf(analysis, analyzer);
+              String delimiter =
+                  analyzer.equals("om_analyzer") ? WORD_DELIMITER : COMPOUND_DELIMITER;
+              if (filters.contains(delimiter)
+                  && filters.contains(LOWERCASE)
+                  && filters.indexOf(delimiter) > filters.indexOf(LOWERCASE)) {
+                offenders.add(language + "/" + name + ":" + analyzer + " " + filters);
+              }
             }
-          }
-        });
+          });
+    }
     assertTrue(offenders.isEmpty(), "lowercase must not precede the delimiter: " + offenders);
+  }
+
+  @Test
+  void everyReferencedAnalyzerIsDefinedOrBuiltIn() {
+    // A field routed to an analyzer the settings never define makes the cluster reject the whole
+    // mapping ("analyzer [om_ngram] has not been configured in mappings"), so that index is never
+    // created for any deployment running in that language.
+    List<String> offenders = new ArrayList<>();
+    for (String language : LANGUAGES) {
+      for (Map.Entry<String, IndexMapping> entry :
+          IndexMappingLoader.getInstance().getIndexMapping().entrySet()) {
+        JsonNode mapping = readMapping("/" + entry.getValue().getIndexMappingFile(language));
+        if (mapping == null) {
+          continue;
+        }
+        JsonNode defined = mapping.path("settings").path("analysis").path("analyzer");
+        Set<String> referenced = new TreeSet<>();
+        collectAnalyzerReferences(mapping.path("mappings"), referenced);
+        referenced.stream()
+            .filter(analyzer -> !defined.has(analyzer) && !PLUGIN_ANALYZERS.contains(analyzer))
+            .forEach(
+                analyzer -> offenders.add(language + "/" + entry.getKey() + " -> " + analyzer));
+      }
+    }
+    assertTrue(offenders.isEmpty(), "fields reference undefined analyzers: " + offenders);
+  }
+
+  private void collectAnalyzerReferences(JsonNode node, Set<String> referenced) {
+    node.fields()
+        .forEachRemaining(
+            field -> {
+              if (ANALYZER_KEYS.contains(field.getKey()) && field.getValue().isTextual()) {
+                referenced.add(field.getValue().asText());
+              } else if (field.getValue().isObject()) {
+                collectAnalyzerReferences(field.getValue(), referenced);
+              }
+            });
   }
 
   @Test
