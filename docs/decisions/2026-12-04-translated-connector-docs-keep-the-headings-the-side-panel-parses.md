@@ -1,10 +1,10 @@
 # Translated connector docs keep the headings the side panel parses, and the form's field names, in English
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-04 (initial)
+- **Revisions:** v1 2026-12-04 (initial) · v2 2026-12-10 (names from the source product's UI, mistakes in the English source)
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#39209, open-metadata/OpenMetadata#39832
+- **Related:** open-metadata/OpenMetadata#39209, open-metadata/OpenMetadata#39832, open-metadata/OpenMetadata#39869, open-metadata/OpenMetadata#40335
 
 ## Context
 `ServiceDocPanel.tsx` loads `public/locales/<language>/<ServiceType>/<Connector>.md` and falls back
@@ -30,3 +30,19 @@ form labels its fields with `schema.title` from the JSON Schema, which is Englis
 - Revisit if the panel stops matching headings by their English text, or if the form starts
   translating `schema.title` (then the field headings follow the form).
 - `sv-SE/Database/Redshift.md` does not follow this yet; it is not changed here.
+
+## Amendment — 2026-12-10: names from the source product's UI, mistakes in the English source
+
+Follow-up to #39209, tracked in #40335, after the MSSQL docs in #39869 set the first example.
+
+- Names of menus, buttons, settings and dialogs in the source product's own UI (Azure portal,
+  Power BI admin portal, Tableau, Windows firewall) stay as in `en-US`, so that a reader finds them
+  on screen. Without backticks in `en-US` they are set in German quotation marks („Developer Access“).
+- Object names that are product terms of the source stay in English where German has no established
+  word ("Workbook", "Explore", "Dossier"); generic words are translated ("Diagramm" for chart,
+  "Arbeitsbereich" for workspace, "Datensatz" for dataset). A Power BI "Dataset" stays, because it
+  names the Power BI object.
+- A mistake in the English source that changes no meaning a reader acts on (a product name copied
+  from another connector, a typo, a sentence that breaks off) is translated as closely as German
+  allows and reported in the PR, not fixed in the translation alone. The fix belongs in `en-US`, so that every language gets it.
+
