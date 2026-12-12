@@ -26,6 +26,7 @@ import type {
   HoverCardBadge,
   HoverCardFactResult,
   HoverCardLiveFact,
+  HoverCardPill,
   HoverCardRow,
   HoverCardStatus,
   HoverCardView,
@@ -150,7 +151,7 @@ export const splitTagsBySource = (tags: TagLabel[] = []) => ({
 export const getTierPills = (
   tags: TagLabel[] | undefined,
   t: TFunction
-): ContextCardPill[] => {
+): HoverCardPill[] => {
   const { tier } = splitTagsBySource(tags);
 
   return tier
@@ -159,6 +160,7 @@ export const getTierPills = (
           id: 'tier',
           label: t('label.tier'),
           value: tier.displayName || tier.name || tier.tagFQN,
+          linksTo: { type: EntityType.TAG, fqn: tier.tagFQN },
         },
       ]
     : [];

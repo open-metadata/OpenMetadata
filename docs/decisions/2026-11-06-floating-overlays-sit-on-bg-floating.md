@@ -1,7 +1,7 @@
 # Floating overlays sit on bg-floating with a visible overlay shadow; modals and drawers keep bg-overlay-surface
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-06 (initial) · v2 2026-12-03 (`ContextCard` draws its own surface on `bg-surface`, fixes its slot limits and is a static preview; `HoverCard` gains `unstyled`) · v3 2026-12-04 (`ContextCard.Strip` below the card on a tinted frame) · v4 2026-12-07 (an empty owner row shows `--`, like a failed fact)
+- **Revisions:** v1 2026-11-06 (initial) · v2 2026-12-03 (`ContextCard` draws its own surface on `bg-surface`, fixes its slot limits and is a static preview; `HoverCard` gains `unstyled`) · v3 2026-12-04 (`ContextCard.Strip` below the card on a tinted frame) · v4 2026-12-07 (an empty owner row shows `--`, like a failed fact) · v5 2026-12-11 (links in the card are live: ADR:2026-12-11-the-entity-hover-card-links-what-it-names)
 - **Deciders:** Harshit Shah, design review
 - **Guard:** `theme-contract.test.js`, `popover.test.tsx`, `dropdown.theme.test.tsx`, `field-doc-popover.test.tsx`, `hover-card.test.tsx`, `context-card.test.tsx`; reviewer
 - **Related:** open-metadata/openmetadata-collate#7322, ADR:2026-10-12-dark-mode-targets-ai-mode-core-surfaces-only, ADR:2026-11-05-nested-cards-sit-one-step-off-their-panel
@@ -107,3 +107,11 @@ value: the one a failed fact shows, and the one `Owner` shows everywhere else in
 no longer passes `placeHolder` to `Owner`, which falls back to its own `--`. Pills with no value are
 still hidden and other empty rows are still dropped. `context-card.test.tsx` ("no owner: the owner
 row stays with a dash") pins it.
+
+## Amendment — 2026-12-11: links in the card are live
+
+The static-preview rule of the 2026-12-03 amendment is narrowed by
+ADR:2026-12-11-the-entity-hover-card-links-what-it-names. A link (`a[href]`) inside the card takes
+the pointer and the keyboard, as `[data-card-control]` does, and the owner row passes
+`Owner interactive="links"` (profile links, no owner hover card) in place of `interactive={false}`.
+Everything else in the card stays inert, so no second overlay opens over it.

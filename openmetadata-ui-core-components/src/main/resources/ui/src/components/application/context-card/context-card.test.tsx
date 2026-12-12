@@ -510,6 +510,24 @@ describe('ContextCard.Pills', () => {
     expect(pillValue('Usage')).toHaveClass('tw:text-primary');
   });
 
+  it('links a value to the page of what it names, but not a failed one', () => {
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Tier', value: 'Tier1', href: '/tags/Tier.Tier1' },
+          { label: 'Usage', value: 'Low' },
+          { label: 'Owner', href: '/users/a', unavailableReason: 'Forbidden' },
+        ]}
+      />
+    );
+
+    const link = screen.getByRole('link', { name: 'Tier1' });
+
+    expect(link).toHaveAttribute('href', '/tags/Tier.Tier1');
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+    expect(pillValue('Usage').closest('a')).toBeNull();
+  });
+
   it('renders nothing when every value is missing', () => {
     render(<ContextCard.Pills pills={[{ label: 'Rows', value: undefined }]} />);
 
@@ -820,9 +838,12 @@ describe('ContextCard is static', () => {
         .querySelectorAll('a, button, [tabindex]:not([tabindex="-1"])')
     ).map((element) => element.getAttribute('data-testid'));
 
-  it.each([1, 6])(
-    'with %i owner(s), owners carry no link, hover card or +N list',
-    (count) => {
+  it.each([
+    [1, ['/users/user0']],
+    [6, ['/users/user0', '/users/user1', '/users/user2']],
+  ])(
+    'with %i owner(s), owners link to their profiles but carry no hover card or +N list',
+    (count, hrefs) => {
       render(
         <ContextCard family="data">
           <ContextCard.Rows rows={[ownerRow(count)]} />
@@ -830,11 +851,27 @@ describe('ContextCard is static', () => {
       );
 
       expect(screen.queryByTestId(/^owner-hover-card-/)).toBeNull();
-      expect(interactiveElements()).toEqual([]);
+      expect(interactiveElements()).toEqual(hrefs.map(() => 'owner-link'));
+      expect(
+        screen
+          .getAllByTestId('owner-link')
+          .map((link) => link.getAttribute('href'))
+      ).toEqual(hrefs);
     }
   );
 
-  it('turns off the pointer for everything but its own controls', () => {
+  it('a static people row names its owners without linking them', () => {
+    render(
+      <ContextCard family="data">
+        <ContextCard.Rows rows={[{ ...ownerRow(2), isStatic: true }]} />
+      </ContextCard>
+    );
+
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
+    expect(screen.queryByTestId(/^owner-hover-card-/)).toBeNull();
+  });
+
+  it('turns off the pointer for everything but its own controls and links', () => {
     mockClamped(true);
     render(
       <ContextCard family="data">
@@ -848,12 +885,12 @@ describe('ContextCard is static', () => {
     const { className } = screen.getByTestId('context-card');
 
     expect(className).toContain(
-      'tw:[&_*:not([data-card-control])]:pointer-events-none'
+      'tw:[&_*:not([data-card-control],a[href])]:pointer-events-none'
     );
-    // pointer-events is inherited: without this the controls take `none` from
-    // their parent and cannot be clicked.
+    // pointer-events is inherited: without this the controls and links take
+    // `none` from their parent and cannot be clicked.
     expect(className).toContain(
-      'tw:[&_[data-card-control]]:pointer-events-auto'
+      'tw:[&_:is([data-card-control],a[href])]:pointer-events-auto'
     );
     expect(
       Array.from(document.querySelectorAll('[data-card-control]')).map(
@@ -866,7 +903,7 @@ describe('ContextCard is static', () => {
     ]);
   });
 
-  it('leaves View more and the pager as its only controls', () => {
+  it('leaves View more, the pager and the links as its only controls', () => {
     mockClamped(true);
     render(
       <ContextCard family="quality" tone="error">
@@ -903,6 +940,9 @@ describe('ContextCard is static', () => {
       'context-card-pager-previous',
       'context-card-pager-next',
       'context-card-view-more',
+      'owner-link',
+      'owner-link',
+      'owner-link',
     ]);
   });
 });

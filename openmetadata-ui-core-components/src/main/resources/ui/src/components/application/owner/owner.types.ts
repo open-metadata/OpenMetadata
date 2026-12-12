@@ -19,6 +19,9 @@ export type RenderOwnerContent = (
   chip: ReactNode
 ) => ReactNode;
 
+/** How much of an owner a preview lets the user reach. See `interactive`. */
+export type OwnerInteractivity = boolean | 'links';
+
 export interface OwnerChipProps {
   owner: OwnerEntityReference;
   avatarSize?: AvatarSize;
@@ -26,11 +29,11 @@ export interface OwnerChipProps {
   ownerDisplayName?: Map<string, ReactNode>;
   className?: string;
   /**
-   * Set false for a read-only preview (the entity hover card): owners render
-   * with no profile links, no owner hover card and no `+N` list, so nothing
-   * inside the preview opens another popover. @default true
+   * `true`: profile links, the owner hover card and the `+N` list.
+   * `'links'`: profile links only, for a preview (the entity hover card) where
+   * nothing may open another popover. `false`: none of them. @default true
    */
-  interactive?: boolean;
+  interactive?: OwnerInteractivity;
 }
 
 export interface OwnerAvatarStackProps {
@@ -44,11 +47,11 @@ export interface OwnerAvatarStackProps {
    * (default true). Set false for a bare list of avatars + names. */
   showOverflowHeadings?: boolean;
   /**
-   * Set false for a read-only preview (the entity hover card): owners render
-   * with no profile links, no owner hover card and no `+N` list, so nothing
-   * inside the preview opens another popover. @default true
+   * `true`: profile links, the owner hover card and the `+N` list.
+   * `'links'`: profile links only, for a preview (the entity hover card) where
+   * nothing may open another popover. `false`: none of them. @default true
    */
-  interactive?: boolean;
+  interactive?: OwnerInteractivity;
 }
 
 export type OwnerLabelVariant = 'subtle' | 'cell' | 'header';
@@ -100,10 +103,10 @@ export interface OwnerProps {
    */
   selectorContent?: ReactNode;
   /**
-   * Set false for a read-only preview (the entity hover card): owners render
-   * with no profile links, no owner hover card and no `+N` list, so nothing
-   * inside the preview opens another popover. @default true
+   * `true`: profile links, the owner hover card and the `+N` list.
+   * `'links'`: profile links only, for a preview (the entity hover card) where
+   * nothing may open another popover. `false`: none of them. @default true
    */
-  interactive?: boolean;
+  interactive?: OwnerInteractivity;
   'data-testid'?: string;
 }

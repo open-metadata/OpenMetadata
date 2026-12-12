@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { Link as AriaLink } from 'react-aria-components';
 import { createPortal } from 'react-dom';
 import { Badge } from '@/components/base/badges/badges';
 import { Box } from '@/components/base/box/box';
@@ -236,14 +237,16 @@ const ContextCardRoot = ({
               className={cx(
                 'tw:box-border tw:flex tw:w-full tw:flex-col tw:gap-3.5 tw:rounded-3xl tw:bg-surface tw:p-4.5 tw:text-primary',
                 'tw:outline-1 tw:-outline-offset-1 tw:outline-secondary',
-                // A static preview: nothing inside reacts to the pointer (no chip,
-                // badge, avatar or caller-supplied node can open a popover, show a
-                // tooltip or navigate), except the card's own controls, which carry
-                // `data-card-control`. The surface itself keeps the pointer, so the
-                // hover card stays open while the pointer is over it.
-                // pointer-events is inherited, so a control must turn it back on, or
-                // it takes `none` from its parent.
-                'tw:[&_*:not([data-card-control])]:pointer-events-none tw:[&_[data-card-control]]:pointer-events-auto',
+                // A preview: nothing inside reacts to the pointer (no chip, badge,
+                // avatar or caller-supplied node can open a popover or show a
+                // tooltip), except the card's own controls, which carry
+                // `data-card-control`, and links, which go to the entity they
+                // name (ADR:2026-12-11-the-entity-hover-card-links-what-it-names).
+                // The surface itself keeps the pointer, so the hover card stays
+                // open while the pointer is over it.
+                // pointer-events is inherited, so a control or link must turn it
+                // back on, or it takes `none` from its parent.
+                'tw:[&_*:not([data-card-control],a[href])]:pointer-events-none tw:[&_:is([data-card-control],a[href])]:pointer-events-auto',
                 COLOR_STYLES[color].wash,
                 className
               )}>
@@ -563,7 +566,16 @@ const PillValue = ({ pill }: { pill: ContextCardPill }) => {
     );
   }
 
-  return value;
+  return pill.href && pill.unavailableReason === undefined ? (
+    <AriaLink
+      className="tw:flex tw:min-w-0 tw:rounded-xs tw:underline-offset-2 tw:outline-focus-ring tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-offset-1"
+      data-testid="context-card-pill-link"
+      href={pill.href}>
+      {value}
+    </AriaLink>
+  ) : (
+    value
+  );
 };
 
 const ContextCardPills = ({ pills }: ContextCardPillsProps) => {
@@ -615,7 +627,7 @@ const RowValue = ({ row }: { row: ContextCardRow }) => {
     value = (
       <Owner
         avatarSize={24}
-        interactive={false}
+        interactive={row.isStatic ? false : 'links'}
         isCompactView={false}
         maxVisibleOwners={3}
         owners={row.people}

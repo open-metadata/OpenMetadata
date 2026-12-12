@@ -872,19 +872,23 @@ export const SeveralResults: Story = {
   render: () => <SeveralResultsCard />,
 };
 
-// Callers may pass chips and visuals that link or carry tooltips; inside the
-// card none of them reacts to the pointer. Only View more and the pager do.
-export const CallerContentStaysStatic: Story = {
+// What names an entity links to its page (a tag, a domain, the tier); plain
+// facts such as a data type or a count stay static.
+export const LinkedChips: Story = {
   render: () => (
     <ContextCard family="data">
       <TableHeader />
       <ContextCard.Visual>
-        <a href="#linked-badge">
-          <Badge color="blue" size="sm" type="color">
-            Linked badge
-          </Badge>
-        </a>
+        <Badge color="blue" size="sm" type="color">
+          VARCHAR(10)
+        </Badge>
       </ContextCard.Visual>
+      <ContextCard.Pills
+        pills={[
+          { label: 'Tier', value: 'Tier1', href: '#tier1' },
+          { label: 'Rows', value: 14_200 },
+        ]}
+      />
       <ContextCard.Rows
         rows={[
           {
@@ -900,7 +904,6 @@ export const CallerContentStaysStatic: Story = {
                     href="#pii"
                     label="PII.Sensitive"
                     size="sm"
-                    tooltip="Personally identifiable"
                   />
                 ),
               },
@@ -937,6 +940,8 @@ export const CallerContentStaysStatic: Story = {
 
 // ─── In a hover card ────────────────────────────────────────────────────────
 
+// Tab from the trigger enters the card's links; Tab past the last one leaves
+// the card, Shift+Tab from the first returns to the trigger, Escape closes it.
 export const WithTrigger: Story = {
   parameters: { theme: undefined },
   render: () => (
@@ -960,7 +965,13 @@ export const WithTrigger: Story = {
                 kind: 'custom',
                 id: 'product',
                 label: 'Product',
-                content: <DataProductTag label="Assistants" size="sm" />,
+                content: (
+                  <DataProductTag
+                    href="#assistants"
+                    label="Assistants"
+                    size="sm"
+                  />
+                ),
               },
             ]}
           />
