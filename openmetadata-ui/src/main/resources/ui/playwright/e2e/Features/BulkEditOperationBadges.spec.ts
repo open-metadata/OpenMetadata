@@ -14,6 +14,7 @@
 import { expect, test } from '../../support/fixtures/base';
 
 import { RDG_ACTIVE_CELL_SELECTOR } from '../../constant/bulkImportExport';
+import { migratedTo } from '../../constant/migration';
 import { SERVICE_TYPE } from '../../constant/service';
 import { TableClass } from '../../support/entity/TableClass';
 import { Glossary } from '../../support/glossary/Glossary';
@@ -71,168 +72,196 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
     await redirectToHomePage(page);
   });
 
-  test('Glossary bulk edit shows NO_CHANGE badge and OperationSummary on unmodified rows', async ({
-    page,
-  }) => {
-    await opGlossary.visitEntityPage(page);
-    await page.click('[data-testid="bulk-edit-table"]');
-    await waitForAllLoadersToDisappear(page);
-    await expect(page.locator('.rdg-header-row')).toBeVisible();
+  test(
+    'Glossary bulk edit shows NO_CHANGE badge and OperationSummary on unmodified rows',
+    migratedTo.browser(
+      'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await opGlossary.visitEntityPage(page);
+      await page.click('[data-testid="bulk-edit-table"]');
+      await waitForAllLoadersToDisappear(page);
+      await expect(page.locator('.rdg-header-row')).toBeVisible();
 
-    await expect(
-      page
-        .locator('.bulk-edit-operation-badge-no_change')
-        .filter({ visible: true })
-    ).not.toHaveCount(0);
-    await expect(page.getByTestId('bulk-edit-operation-summary')).toBeVisible();
-    await expect(
-      page.locator('.bulk-edit-operation-summary-count-no_change')
-    ).toContainText('1');
-    await expect(
-      page.locator('.bulk-edit-operation-summary-count-update')
-    ).toContainText('0');
-  });
+      await expect(
+        page
+          .locator('.bulk-edit-operation-badge-no_change')
+          .filter({ visible: true })
+      ).not.toHaveCount(0);
+      await expect(
+        page.getByTestId('bulk-edit-operation-summary')
+      ).toBeVisible();
+      await expect(
+        page.locator('.bulk-edit-operation-summary-count-no_change')
+      ).toContainText('1');
+      await expect(
+        page.locator('.bulk-edit-operation-summary-count-update')
+      ).toContainText('0');
+    }
+  );
 
-  test('Glossary bulk edit shows UPDATE badge and increments summary after editing a cell', async ({
-    page,
-  }) => {
-    await opGlossary.visitEntityPage(page);
-    await page.click('[data-testid="bulk-edit-table"]');
-    await waitForAllLoadersToDisappear(page);
-    await expect(page.locator('.rdg-header-row')).toBeVisible();
+  test(
+    'Glossary bulk edit shows UPDATE badge and increments summary after editing a cell',
+    migratedTo.browser(
+      'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await opGlossary.visitEntityPage(page);
+      await page.click('[data-testid="bulk-edit-table"]');
+      await waitForAllLoadersToDisappear(page);
+      await expect(page.locator('.rdg-header-row')).toBeVisible();
 
-    await expect(
-      page
-        .locator('.bulk-edit-operation-badge-no_change')
-        .filter({ visible: true })
-    ).not.toHaveCount(0);
-    await expect(
-      page.locator('.bulk-edit-operation-summary-count-update')
-    ).toContainText('0');
+      await expect(
+        page
+          .locator('.bulk-edit-operation-badge-no_change')
+          .filter({ visible: true })
+      ).not.toHaveCount(0);
+      await expect(
+        page.locator('.bulk-edit-operation-summary-count-update')
+      ).toContainText('0');
 
-    await page.click('.rdg-cell[role="gridcell"]');
-    await pressKeyXTimes(page, 2, 'ArrowRight');
-    await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
-    await fillTextInputDetails(page, 'PW Updated Glossary Term Display');
+      await page.click('.rdg-cell[role="gridcell"]');
+      await pressKeyXTimes(page, 2, 'ArrowRight');
+      await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+      await fillTextInputDetails(page, 'PW Updated Glossary Term Display');
 
-    await expect(
-      page
-        .locator('.bulk-edit-operation-badge-update')
-        .filter({ visible: true })
-    ).not.toHaveCount(0);
-    await expect(
-      page.locator('.bulk-edit-operation-summary-count-update')
-    ).toContainText('1');
-    await expect(
-      page.locator('.bulk-edit-operation-summary-count-no_change')
-    ).toContainText('0');
-  });
+      await expect(
+        page
+          .locator('.bulk-edit-operation-badge-update')
+          .filter({ visible: true })
+      ).not.toHaveCount(0);
+      await expect(
+        page.locator('.bulk-edit-operation-summary-count-update')
+      ).toContainText('1');
+      await expect(
+        page.locator('.bulk-edit-operation-summary-count-no_change')
+      ).toContainText('0');
+    }
+  );
 
-  test('Glossary bulk edit Revert Changes restores all rows to NO_CHANGE', async ({
-    page,
-  }) => {
-    await opGlossary.visitEntityPage(page);
-    await page.click('[data-testid="bulk-edit-table"]');
-    await waitForAllLoadersToDisappear(page);
-    await expect(page.locator('.rdg-header-row')).toBeVisible();
+  test(
+    'Glossary bulk edit Revert Changes restores all rows to NO_CHANGE',
+    migratedTo.browser(
+      'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await opGlossary.visitEntityPage(page);
+      await page.click('[data-testid="bulk-edit-table"]');
+      await waitForAllLoadersToDisappear(page);
+      await expect(page.locator('.rdg-header-row')).toBeVisible();
 
-    // Make a change so at least one row becomes UPDATE
-    await page.click('.rdg-cell[role="gridcell"]');
-    await pressKeyXTimes(page, 2, 'ArrowRight');
-    await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
-    await fillTextInputDetails(page, 'PW Revert Test Display');
+      // Make a change so at least one row becomes UPDATE
+      await page.click('.rdg-cell[role="gridcell"]');
+      await pressKeyXTimes(page, 2, 'ArrowRight');
+      await page.locator(RDG_ACTIVE_CELL_SELECTOR).click();
+      await fillTextInputDetails(page, 'PW Revert Test Display');
 
-    await expect(
-      page
-        .locator('.bulk-edit-operation-badge-update')
-        .filter({ visible: true })
-    ).not.toHaveCount(0);
-    await expect(
-      page.locator('.bulk-edit-operation-summary-count-update')
-    ).toContainText('1');
+      await expect(
+        page
+          .locator('.bulk-edit-operation-badge-update')
+          .filter({ visible: true })
+      ).not.toHaveCount(0);
+      await expect(
+        page.locator('.bulk-edit-operation-summary-count-update')
+      ).toContainText('1');
 
-    // Revert restores all rows to NO_CHANGE
-    await page.getByRole('button', { name: 'Revert Changes' }).click();
+      // Revert restores all rows to NO_CHANGE
+      await page.getByRole('button', { name: 'Revert Changes' }).click();
 
-    await expect(page.locator('.bulk-edit-operation-badge-update')).toHaveCount(
-      0
-    );
-    await expect(
-      page
-        .locator('.bulk-edit-operation-badge-no_change')
-        .filter({ visible: true })
-    ).not.toHaveCount(0);
-    await expect(
-      page.locator('.bulk-edit-operation-summary-count-update')
-    ).toContainText('0');
-  });
+      await expect(
+        page.locator('.bulk-edit-operation-badge-update')
+      ).toHaveCount(0);
+      await expect(
+        page
+          .locator('.bulk-edit-operation-badge-no_change')
+          .filter({ visible: true })
+      ).not.toHaveCount(0);
+      await expect(
+        page.locator('.bulk-edit-operation-summary-count-update')
+      ).toContainText('0');
+    }
+  );
 
-  test('Glossary bulk edit search filters rows and clear restores them', async ({
-    page,
-  }) => {
-    await opGlossary.visitEntityPage(page);
-    await page.click('[data-testid="bulk-edit-table"]');
-    await waitForAllLoadersToDisappear(page);
-    await expect(page.locator('.rdg-header-row')).toBeVisible();
-    await expect(
-      page.locator('.rdg-row').filter({ visible: true })
-    ).not.toHaveCount(0);
+  test(
+    'Glossary bulk edit search filters rows and clear restores them',
+    migratedTo.browser(
+      'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await opGlossary.visitEntityPage(page);
+      await page.click('[data-testid="bulk-edit-table"]');
+      await waitForAllLoadersToDisappear(page);
+      await expect(page.locator('.rdg-header-row')).toBeVisible();
+      await expect(
+        page.locator('.rdg-row').filter({ visible: true })
+      ).not.toHaveCount(0);
 
-    const termName = opGlossaryTerm.data.name;
+      const termName = opGlossaryTerm.data.name;
 
-    const searchInput = page.getByTestId('bulk-edit-search').locator('input');
-    await searchInput.fill('zzz_no_match_pw_abc');
-    await expect(page.locator('.rdg-row')).toHaveCount(0);
+      const searchInput = page.getByTestId('bulk-edit-search').locator('input');
+      await searchInput.fill('zzz_no_match_pw_abc');
+      await expect(page.locator('.rdg-row')).toHaveCount(0);
 
-    await searchInput.fill('');
-    await expect(page.getByText(termName)).toBeVisible();
-  });
+      await searchInput.fill('');
+      await expect(page.getByText(termName)).toBeVisible();
+    }
+  );
 
-  test('Database service bulk edit shows NO_CHANGE badge and OperationSummary for all rows', async ({
-    page,
-  }) => {
-    await visitServiceDetailsPage(
-      page,
-      { name: opTable.service.name, type: SERVICE_TYPE.Database },
-      false
-    );
-    await page.click('[data-testid="bulk-edit-table"]');
-    await waitForAllLoadersToDisappear(page);
-    await expect(page.locator('.rdg-header-row')).toBeVisible();
+  test(
+    'Database service bulk edit shows NO_CHANGE badge and OperationSummary for all rows',
+    migratedTo.browser(
+      'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await visitServiceDetailsPage(
+        page,
+        { name: opTable.service.name, type: SERVICE_TYPE.Database },
+        false
+      );
+      await page.click('[data-testid="bulk-edit-table"]');
+      await waitForAllLoadersToDisappear(page);
+      await expect(page.locator('.rdg-header-row')).toBeVisible();
 
-    await expect(page.getByTestId('bulk-edit-operation-summary')).toBeVisible();
-    await expect(
-      page
-        .locator('.bulk-edit-operation-badge-no_change')
-        .filter({ visible: true })
-    ).not.toHaveCount(0);
-    await expect(
-      page.locator('.bulk-edit-operation-summary-count-update')
-    ).toContainText('0');
-  });
+      await expect(
+        page.getByTestId('bulk-edit-operation-summary')
+      ).toBeVisible();
+      await expect(
+        page
+          .locator('.bulk-edit-operation-badge-no_change')
+          .filter({ visible: true })
+      ).not.toHaveCount(0);
+      await expect(
+        page.locator('.bulk-edit-operation-summary-count-update')
+      ).toContainText('0');
+    }
+  );
 
-  test('Database service bulk edit search filters rows and clear restores them', async ({
-    page,
-  }) => {
-    await visitServiceDetailsPage(
-      page,
-      { name: opTable.service.name, type: SERVICE_TYPE.Database },
-      false
-    );
-    await page.click('[data-testid="bulk-edit-table"]');
-    await waitForAllLoadersToDisappear(page);
-    await expect(page.locator('.rdg-header-row')).toBeVisible();
-    await expect(
-      page.locator('.rdg-row').filter({ visible: true })
-    ).not.toHaveCount(0);
+  test(
+    'Database service bulk edit search filters rows and clear restores them',
+    migratedTo.browser(
+      'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await visitServiceDetailsPage(
+        page,
+        { name: opTable.service.name, type: SERVICE_TYPE.Database },
+        false
+      );
+      await page.click('[data-testid="bulk-edit-table"]');
+      await waitForAllLoadersToDisappear(page);
+      await expect(page.locator('.rdg-header-row')).toBeVisible();
+      await expect(
+        page.locator('.rdg-row').filter({ visible: true })
+      ).not.toHaveCount(0);
 
-    const databaseName = opTable.database.name;
+      const databaseName = opTable.database.name;
 
-    const searchInput = page.getByTestId('bulk-edit-search').locator('input');
-    await searchInput.fill('zzz_no_match_pw_abc');
-    await expect(page.locator('.rdg-row')).toHaveCount(0);
+      const searchInput = page.getByTestId('bulk-edit-search').locator('input');
+      await searchInput.fill('zzz_no_match_pw_abc');
+      await expect(page.locator('.rdg-row')).toHaveCount(0);
 
-    await searchInput.fill('');
-    await expect(page.getByText(databaseName)).toBeVisible();
-  });
+      await searchInput.fill('');
+      await expect(page.getByText(databaseName)).toBeVisible();
+    }
+  );
 });
