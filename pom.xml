@@ -201,7 +201,7 @@
     <snakeyaml.version>2.7</snakeyaml.version>
     <woodstox.version>5.4.0</woodstox.version>
     <slack.version>1.29.2</slack.version>
-    <spotless.version>2.41.1</spotless.version>
+    <spotless.version>3.12.0</spotless.version>
     <picocli.version>4.7.7</picocli.version>
     <!-- CVE-2026-70410: unsafe reflection in AvaticaUtils#instantiatePlugin, fixed in 1.29.0.
          Pulled transitively via calcite-core; 1.42.0 (latest) still declares 1.28.0. -->
