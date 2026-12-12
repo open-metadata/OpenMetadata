@@ -73,26 +73,26 @@ const ROUTE_FIRST_VIEW_BROTLI_BYTES = {
 const ROUTE_BEYOND_BOOT_BYTES = {
   // 462117 bytes, 25 chunks.
   'src/pages/MyDataPage/MyDataPage.component.tsx': 490 * 1024,
-  // 1982169 bytes, 154 chunks.
-  'src/pages/ExplorePage/ExplorePageV1.component.tsx': 2080 * 1024,
-  // 1988245 bytes, 220 chunks.
-  'src/pages/TableDetailsPageV1/TableDetailsPageV1.tsx': 2080 * 1024,
-  // 2232300 bytes, 222 chunks.
-  'src/pages/DatabaseDetailsPage/DatabaseDetailsPage.tsx': 2340 * 1024,
-  // 1575272 bytes, 198 chunks.
-  'src/pages/ServiceDetailsPage/ServiceDetailsPage.tsx': 1650 * 1024,
-  // 2053496 bytes, 218 chunks.
-  'src/pages/Glossary/GlossaryPage/GlossaryPage.component.tsx': 2150 * 1024,
-  // 1420780 bytes, 142 chunks.
-  'src/pages/UserPage/UserPage.component.tsx': 1490 * 1024,
-  // AI mode. 1890760 bytes, 157 chunks.
+  // 1784134 bytes, 156 chunks.
+  'src/pages/ExplorePage/ExplorePageV1.component.tsx': 1870 * 1024,
+  // 1820006 bytes, 230 chunks.
+  'src/pages/TableDetailsPageV1/TableDetailsPageV1.tsx': 1910 * 1024,
+  // 2063143 bytes, 231 chunks.
+  'src/pages/DatabaseDetailsPage/DatabaseDetailsPage.tsx': 2160 * 1024,
+  // 1423621 bytes, 203 chunks.
+  'src/pages/ServiceDetailsPage/ServiceDetailsPage.tsx': 1490 * 1024,
+  // 1826806 bytes, 222 chunks.
+  'src/pages/Glossary/GlossaryPage/GlossaryPage.component.tsx': 1910 * 1024,
+  // 1197423 bytes, 147 chunks.
+  'src/pages/UserPage/UserPage.component.tsx': 1260 * 1024,
+  // AI mode. 1686991 bytes, 157 chunks.
   'src/components/discovery/personal-space/PersonalSpaceModal/PersonalSpaceModal.tsx':
-    1980 * 1024,
-  // AI mode. 2458490 bytes, 243 chunks.
+    1770 * 1024,
+  // AI mode. 1886485 bytes, 245 chunks.
   'src/components/integration/ConnectionServiceDetailsPage/index.tsx':
-    2570 * 1024,
-  // AI mode. 1070846 bytes, 95 chunks.
-  'src/components/integration/ConnectionsPage/ConnectionsPage.tsx': 1120 * 1024,
+    1980 * 1024,
+  // AI mode. 851131 bytes, 94 chunks.
+  'src/components/integration/ConnectionsPage/ConnectionsPage.tsx': 890 * 1024,
   // AI mode. 404569 bytes, 41 chunks.
   'src/components/discovery/entity/EntityDetailPage.tsx': 430 * 1024,
 };
