@@ -138,7 +138,7 @@ public final class EntityStatusWorkflows implements StageOwnership {
    * Enforce workflow's approval publishes the held change it reviewed, so only a node of its own
    * that writes the stage makes it an owner.
    */
-  static boolean ownsStage(WorkflowDefinition workflow) {
+  public static boolean ownsStage(WorkflowDefinition workflow) {
     final boolean setsStage =
         GovernanceApprovalRegistry.holdsChanges(workflow)
             ? writesStageInANode(workflow)

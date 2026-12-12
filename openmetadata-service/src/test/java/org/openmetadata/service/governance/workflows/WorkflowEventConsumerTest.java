@@ -65,6 +65,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.consumer.EventPublisherException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
+import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -630,5 +631,35 @@ class WorkflowEventConsumerTest {
             new ChangeDescription()
                 .withFieldsUpdated(
                     Arrays.stream(fields).map(name -> new FieldChange().withName(name)).toList()));
+  }
+
+  @Test
+  void aBotsParentChangeKeepsTheBotForTheTypesBelowToCheck() {
+    ChangeEvent event = new ChangeEvent().withUserName("sync-bot");
+
+    ParentChange.Author author =
+        WorkflowEventConsumer.parentChangeAuthor(event, WorkflowEventConsumer.Author.OTHER_BOT);
+
+    assertTrue(author.startsWorkflows());
+    assertEquals("sync-bot", author.triggeringBot());
+  }
+
+  @Test
+  void workflowAutomationsParentChangeStartsNothingBelow() {
+    ChangeEvent event = new ChangeEvent().withUserName(WorkflowEventConsumer.GOVERNANCE_BOT);
+
+    assertFalse(
+        WorkflowEventConsumer.parentChangeAuthor(event, WorkflowEventConsumer.Author.OTHER_BOT)
+            .startsWorkflows());
+  }
+
+  @Test
+  void aPersonsParentChangeNamesNoBot() {
+    ParentChange.Author author =
+        WorkflowEventConsumer.parentChangeAuthor(
+            new ChangeEvent().withUserName("alice"), WorkflowEventConsumer.Author.PERSON);
+
+    assertTrue(author.startsWorkflows());
+    assertEquals(null, author.triggeringBot());
   }
 }

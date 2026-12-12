@@ -16,6 +16,7 @@ package org.openmetadata.service.governance.workflows.elements.nodes.userTask;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+import static org.openmetadata.service.governance.workflows.Workflow.INHERITED_CHANGE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RECOGNIZER_FEEDBACK;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.STAGE_INSTANCE_STATE_ID_VARIABLE;
@@ -1016,11 +1017,20 @@ public class CreateTask implements TaskListener {
    */
   static int resolveApprovalThreshold(
       String approvalMode, int nodeThreshold, List<EntityReference> assignees) {
-    int threshold =
-        WorkflowStartVariables.APPROVAL_MODE_ALL_ASSIGNEES.equals(approvalMode)
-            ? Math.max(nodeThreshold, assignees == null ? 0 : assignees.size())
-            : nodeThreshold;
-    return capAtUsersAbleToVote(threshold, assignees);
+    return capAtUsersAbleToVote(
+        modeApprovalThreshold(
+            approvalMode, nodeThreshold, assignees == null ? 0 : assignees.size()),
+        assignees);
+  }
+
+  /**
+   * The node's approval threshold under the run's approval mode: raised to the entry count when
+   * every assignee entry must approve, the node's own otherwise.
+   */
+  public static int modeApprovalThreshold(String approvalMode, int nodeThreshold, int entries) {
+    return WorkflowStartVariables.APPROVAL_MODE_ALL_ASSIGNEES.equals(approvalMode)
+        ? Math.max(nodeThreshold, entries)
+        : nodeThreshold;
   }
 
   /**
@@ -1048,7 +1058,12 @@ public class CreateTask implements TaskListener {
         assignees != null
             && !assignees.isEmpty()
             && assignees.stream().allMatch(assignee -> Entity.USER.equals(assignee.getType()));
-    return onlyUsers ? Math.min(threshold, assignees.size()) : threshold;
+    return onlyUsers ? capAtUsersAbleToVote(threshold, assignees.size()) : threshold;
+  }
+
+  /** Caps a threshold at a known number of users able to vote. */
+  public static int capAtUsersAbleToVote(int threshold, int usersAbleToVote) {
+    return Math.min(threshold, usersAbleToVote);
   }
 
   static List<EntityReference> resolveExistingTaskAssignees(
@@ -1379,7 +1394,10 @@ public class CreateTask implements TaskListener {
               .toList();
       double base =
           ApprovalCycle.baseVersion(
-              TriggeringChange.baseVersion(current, triggeringVersion),
+              TriggeringChange.baseVersion(
+                  current,
+                  triggeringVersion,
+                  variables.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE)),
               carriedApprovalBases(ownRange, priorStarts),
               () -> ApprovalCycleHistory.previousVersion(current));
       CycleChanges changes = history.changesSince(current, base);

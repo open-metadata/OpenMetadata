@@ -41,8 +41,11 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChangeFanOut;
+import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jdbi3.RecognizerFeedbackRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
+import org.openmetadata.service.tasks.DerivedAssigneeRefreshJob;
 import org.openmetadata.service.util.Registry;
 
 @Slf4j
@@ -150,6 +153,8 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
     }
 
     Author author = authorOf(event);
+    handleParentChange(event, author);
+
     if (author == Author.OTHER_BOT) {
       LOG.debug(
           "Skipping bot change by {} for entity {} of type: {}",
@@ -192,6 +197,75 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
           CatalogExceptionMessage.eventPublisherFailedToPublish(
               subscriptionDestination.getType(), exc.getMessage()),
           Pair.of(subscriptionDestination.getId(), event));
+    }
+  }
+
+  /**
+   * A change the entities under this one see - owners, reviewers, inherited fields or a move - by
+   * anyone, a bot included: open tasks whose assignees were derived from it are derived again, and
+   * the workflows that start on inherited changes are started for the entities that inherit it.
+   * A failure is logged and never holds back the workflows this event starts.
+   * ADR:2026-12-09-derived-task-assignees-follow-the-entity
+   */
+  private static void handleParentChange(ChangeEvent event, Author author) {
+    try {
+      ParentChange.of(event, parentChangeAuthor(event, author))
+          .ifPresent(
+              change -> {
+                refreshDerivedAssignees(change);
+                startInheritedChangeWorkflows(change);
+              });
+    } catch (RuntimeException e) {
+      // Isolation boundary: reading what the children see must not fail the event, which would
+      // hold back every workflow trigger behind it.
+      LOG.error(
+          "Could not read the change {} {} makes for the entities under it",
+          event.getEntityType(),
+          event.getEntityFullyQualifiedName(),
+          e);
+    }
+  }
+
+  /**
+   * Who made a change for the entities under the changed one. Whether a bot starts workflows there
+   * depends on the types below, not the changed entity's: a bot no workflow on the changed type
+   * lists may still be listed by a workflow on a type that inherits from it, and each type's
+   * workflows check their own list. Workflow automation starts none.
+   */
+  static ParentChange.Author parentChangeAuthor(ChangeEvent event, Author author) {
+    final boolean automation = isWorkflowAutomation(event.getUserName(), event.getImpersonatedBy());
+    final boolean bot = author == Author.TRIGGERING_BOT || author == Author.OTHER_BOT;
+    return new ParentChange.Author(
+        !(bot && automation), bot && !automation ? event.getUserName() : null);
+  }
+
+  // Each listener is isolated from the other and from the event: a failed refresh still starts the
+  // children's workflows, and neither fails the event. Both run as background jobs, so a parent
+  // with
+  // many open tasks under it never holds up the workflows of later events.
+  private static void refreshDerivedAssignees(ParentChange change) {
+    if (change.changesAssigneeSources()) {
+      try {
+        DerivedAssigneeRefreshJob.enqueue(change);
+      } catch (RuntimeException e) {
+        LOG.error(
+            "Could not refresh the task assignees derived from {} {}",
+            change.entityType(),
+            change.entityFqn(),
+            e);
+      }
+    }
+  }
+
+  private static void startInheritedChangeWorkflows(ParentChange change) {
+    try {
+      InheritedChangeFanOut.startFor(change);
+    } catch (RuntimeException e) {
+      LOG.error(
+          "Could not start the workflows of the entities under {} {}",
+          change.entityType(),
+          change.entityFqn(),
+          e);
     }
   }
 

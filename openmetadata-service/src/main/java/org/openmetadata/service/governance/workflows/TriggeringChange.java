@@ -20,6 +20,7 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChange;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycleHistory;
 
 /**
@@ -43,6 +44,16 @@ public final class TriggeringChange {
   }
 
   /**
+   * The change a run judges: the inherited change it carries, as the entity sees it, when a parent's
+   * edit started it; otherwise the change of {@code triggeringVersion} on the entity.
+   */
+  public static ChangeDescription of(
+      EntityInterface entity, Object triggeringVersion, Object inheritedChange) {
+    InheritedChange inherited = InheritedChange.fromVariable(inheritedChange);
+    return inherited != null ? inherited.changeFor(entity) : of(entity, triggeringVersion);
+  }
+
+  /**
    * The change of {@code triggeringVersion} on {@code entity}, or the entity's current change when
    * the run carries no version, the entity is still at it, or its history no longer has it.
    */
@@ -61,6 +72,18 @@ public final class TriggeringChange {
    * when the run carries no triggering version. When the history no longer has the triggering
    * version (an edit undone within its session), the cycle begins at the version before it.
    */
+  /**
+   * As {@link #baseVersion(EntityInterface, Object)}, for a run that may have been started by a
+   * parent's edit: such a run reviews nothing the entity itself recorded, so its range begins at the
+   * entity's current version and a rejection has none of the entity's own edits to undo.
+   */
+  public static OptionalDouble baseVersion(
+      EntityInterface entity, Object triggeringVersion, Object inheritedChange) {
+    return InheritedChange.fromVariable(inheritedChange) != null
+        ? OptionalDouble.of(entity.getVersion())
+        : baseVersion(entity, triggeringVersion);
+  }
+
   public static OptionalDouble baseVersion(EntityInterface entity, Object triggeringVersion) {
     OptionalDouble base = OptionalDouble.empty();
     if (triggeringVersion instanceof Number version) {

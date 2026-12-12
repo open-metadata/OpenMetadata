@@ -2109,6 +2109,40 @@ public class TaskRepository extends EntityRepository<Task> {
         .toList();
   }
 
+  /**
+   * One page, in id order after {@code afterId}, of the open tasks about the entity or anything
+   * under it by FQN, as stored: relationship fields such as the assignees are not read.
+   */
+  public List<Task> listOpenTasksUnder(String entityFqn, String afterId, int limit) {
+    return daoCollection
+        .taskDAO()
+        .listUnderAboutByStatuses(
+            FullyQualifiedName.buildHash(entityFqn) + "%",
+            NON_TERMINAL_TASK_STATUS_VALUES,
+            afterId,
+            limit)
+        .stream()
+        .map(json -> JsonUtils.readValue(json, Task.class))
+        .toList();
+  }
+
+  /**
+   * Stores assignees a refresh derived again from the entity, as the governance bot, and records
+   * the change so the new assignees are notified. Call under the task's row lock.
+   */
+  public Task writeDerivedAssignees(Task original, Task updated) {
+    PutResponse<Task> response =
+        update(
+            null,
+            original,
+            updated,
+            WorkflowEventConsumer.GOVERNANCE_BOT,
+            null,
+            Set.of(FIELD_ASSIGNEES));
+    recordTaskChangeEvent(response, WorkflowEventConsumer.GOVERNANCE_BOT);
+    return response.getEntity();
+  }
+
   public Task hydrateStoredTask(Task task) {
     if (task == null || task.getId() == null) {
       return task;

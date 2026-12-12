@@ -6,8 +6,10 @@ import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.task.service.delegate.DelegateTask;
+import org.openmetadata.schema.governance.workflows.AutomaticApprovalReason;
 import org.openmetadata.schema.type.TaskReviewVoteDecision;
 import org.openmetadata.service.governance.approval.ChangeRequestRun;
+import org.openmetadata.service.governance.workflows.ApprovalStepRuntime;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalOutcomeRecorder.VotedStep;
@@ -31,11 +33,21 @@ public final class RecordVotedApprovalImpl {
       WorkflowVariableHandler varHandler = new WorkflowVariableHandler(delegateTask);
       TaskReviewVoteDecision decision =
           TaskReviewVotes.decisionForResult(varHandler.getNodeVariable(RESULT_VARIABLE));
-      if (decision != null) {
+      String workflowInstanceId =
+          WorkflowHandler.getInstance().getProcessBusinessKey(delegateTask.getProcessInstanceId());
+      Object automaticReason =
+          delegateTask.getVariable(ApprovalStepRuntime.AUTOMATIC_REASON_VARIABLE);
+      // Flowable variables are untyped; a refresh that found nobody to ask stores the reason as
+      // the enum's String value.
+      if (automaticReason instanceof String reason) {
+        ApprovalOutcomeRecorder.recordAutomatic(
+            workflowInstanceId,
+            varHandler.getNodeNamespace(),
+            AutomaticApprovalReason.fromValue(reason));
+      } else if (decision != null) {
         boolean approved = decision == TaskReviewVoteDecision.Approved;
         ApprovalOutcomeRecorder.recordVoted(
-            WorkflowHandler.getInstance()
-                .getProcessBusinessKey(delegateTask.getProcessInstanceId()),
+            workflowInstanceId,
             new VotedStep(
                 varHandler.getNodeNamespace(),
                 approved,
