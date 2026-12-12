@@ -496,7 +496,7 @@
     "cannot-import": "Импорт невозможен",
     "cant-be-shown-in-header": "Нельзя показать в заголовке",
     "cant-edit-this-memory": "Вы не можете редактировать это воспоминание",
-    "capabilities": "Способность",
+    "capabilities": "Возможности",
     "capability-check-plural": "Проверки возможностей",
     "caption-allowed-max": "допустимый максимум {{value}}",
     "caption-allowed-min": "допустимый минимум {{value}}",
