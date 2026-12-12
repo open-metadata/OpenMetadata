@@ -21,6 +21,7 @@ import { http, HttpResponse } from 'msw';
 import { unparse } from 'papaparse';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { CsvJobsTrayContainer } from '../../../components/common/EntityImport/CsvJobsTray/CsvJobsTrayContainer.component';
 import { Kind } from '../../../generated/api/data/metricHierarchyItem';
 import {
   EntityStatus,
@@ -366,7 +367,7 @@ const expectCounts = async (
 };
 
 const csvRow = (cells: Record<string, string>) =>
-  METRIC_HEADER.map((column) => cells[column.replace('*', '')] ?? '');
+  METRIC_HEADER.map((column) => cells[column.replaceAll('*', '')] ?? '');
 
 const IMPORTED = csvRow({
   name: 'pw_imported',
@@ -408,8 +409,42 @@ beforeEach(() => {
 });
 
 describe('Metrics list CSV actions', suiteTimeout(240_000), () => {
-  test('Export starts exactly one async export job', async () => {
-    const { served } = await openList();
+  test('Export starts exactly one async export job and the tray shows it', async () => {
+    const server = serveMetrics(ADMIN);
+    const { served } = server;
+    worker.use(
+      // The tray lists the job the page just started, once there is one.
+      http.get('/api/v1/csvAsyncJobs', () =>
+        HttpResponse.json(
+          served.exports.map((_, index) => ({
+            jobId: `export-job-${index + 1}`,
+            operation: 'EXPORT',
+            entityType: 'metric',
+            createdBy: ADMIN.user.name,
+            status: 'RUNNING',
+            progress: 1,
+            total: METRICS.length,
+          }))
+        )
+      )
+    );
+    await renderApp('/metrics', ADMIN.user, {
+      // AuthenticatedApp mounts the tray beside the routes; renderApp does not.
+      wrap: (app) =>
+        server.wrap(
+          <>
+            <CsvJobsTrayContainer />
+            {app}
+          </>
+        ),
+    });
+
+    await expect
+      .element(page.getByText(RICH.displayName ?? ''), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+
     await openActions();
     await userEvent.click(page.getByRole('menuitemradio', { name: 'Export' }));
 
@@ -420,6 +455,16 @@ describe('Metrics list CSV actions', suiteTimeout(240_000), () => {
     expect(served.exports.map((url) => url.pathname)).toEqual([
       '/api/v1/metrics/name/*/exportAsync',
     ]);
+
+    await userEvent.click(page.getByCSS('.csv-jobs-tray-launcher'));
+
+    await expect
+      .element(
+        page
+          .getByCSS('.csv-jobs-tray-item')
+          .filter({ hasText: /Exporting Metrics/ })
+      )
+      .toBeVisible();
   });
 
   test.each<{ who: Persona; label: string; allowed: boolean }>([
