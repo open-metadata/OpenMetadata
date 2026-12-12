@@ -41,6 +41,7 @@ import {
   findActiveSearchIndex,
   isElasticsearchError,
 } from './ExplorePureUtils';
+import { t } from './i18next/LocalUtil';
 import { escapeESReservedCharacters } from './StringUtils';
 import { showErrorToast } from './ToastUtils';
 
@@ -234,11 +235,19 @@ export const fetchEntityData = async ({
                 () => searchEntityTypeCounts(normalizedCountPayload)
               );
 
+      // The count and results requests can fail for the same reason; toast it once.
+      let hasShownErrorToast = false;
       const handleSearchError = (error: unknown) => {
         if (isElasticsearchError(error)) {
           setShowIndexNotFoundAlert(true);
-        } else {
-          showErrorToast(error as AxiosError);
+        } else if (!hasShownErrorToast) {
+          hasShownErrorToast = true;
+          showErrorToast(
+            error as AxiosError,
+            t('server.entity-fetch-error', {
+              entity: t('label.search-result-plural'),
+            })
+          );
         }
       };
 

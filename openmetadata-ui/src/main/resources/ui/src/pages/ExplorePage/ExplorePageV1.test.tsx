@@ -144,6 +144,47 @@ describe('ExplorePageV1', () => {
     expect(await screen.findByText('ExploreV1')).toBeInTheDocument();
   });
 
+  const lastExploreSearchResults = () =>
+    (ExploreV1 as jest.Mock).mock.calls.at(-1)?.[0].searchResults;
+
+  it("clears the previous query's rows when the next search fails", async () => {
+    const results = {
+      hits: { hits: [{ _id: '1' }], total: { value: 1 } },
+      aggregations: {},
+    };
+    (searchQuery as jest.Mock)
+      .mockResolvedValueOnce(results)
+      .mockRejectedValueOnce(new Error('search failed'));
+    const { rerender } = render(<ExplorePageV1 {...mockProps} />);
+    await waitFor(() => expect(lastExploreSearchResults()).toBe(results));
+
+    mockLocation.search = '?showDeleted=true';
+    rerender(<ExplorePageV1 {...mockProps} />);
+
+    await waitFor(() => expect(searchQuery).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(lastExploreSearchResults()).toBeUndefined());
+  });
+
+  it('does not replay an incomplete answer from the cache', async () => {
+    const incomplete = {
+      hits: { hits: [{ _id: '1' }], total: { value: 1 } },
+      aggregations: {},
+      isIncomplete: true,
+    };
+    (searchQuery as jest.Mock)
+      .mockResolvedValueOnce(incomplete)
+      .mockReturnValueOnce(new Promise(() => undefined));
+    const { unmount } = render(<ExplorePageV1 {...mockProps} />);
+    await waitFor(() => expect(lastExploreSearchResults()).toBe(incomplete));
+    unmount();
+    (ExploreV1 as jest.Mock).mockClear();
+
+    render(<ExplorePageV1 {...mockProps} />);
+    await waitFor(() => expect(searchQuery).toHaveBeenCalledTimes(2));
+
+    expect(lastExploreSearchResults()).toBeUndefined();
+  });
+
   it('keeps no-text tab links searching all assets', async () => {
     mockLocation.search = '';
     render(<ExplorePageV1 {...mockProps} />);

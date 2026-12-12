@@ -472,6 +472,16 @@ export interface SearchResponse<
 > {
   took?: number;
   timed_out?: boolean;
+  partial_results?: boolean;
+  _shards?: {
+    total?: number;
+    successful?: number;
+    skipped?: number;
+    failed?: number;
+    failures?: unknown[];
+  };
+  /** Set by the NLQ adapter when the server answered from only part of the catalog. */
+  isIncomplete?: boolean;
   hits: {
     total: {
       value: number;

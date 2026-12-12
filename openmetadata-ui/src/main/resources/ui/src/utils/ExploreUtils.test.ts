@@ -38,6 +38,7 @@ import {
   updateTreeData,
 } from './ExplorePureUtils';
 import { fetchEntityData, getAggregationOptions } from './ExploreUtils';
+import { showErrorToast } from './ToastUtils';
 
 jest.mock('../rest/miscAPI', () => ({
   ...jest.requireActual('../rest/miscAPI'),
@@ -1108,5 +1109,45 @@ describe('fetchEntityData', () => {
     expect(result.current[0]).toEqual({
       [SearchIndex.TABLE]: 41,
     });
+  });
+
+  it('toasts once with the search-results message when count and results fail together', async () => {
+    const failure = new Error(
+      'NLQ search was incomplete and returned no results'
+    );
+    mockNlqSearch.mockRejectedValue(failure);
+    const params = buildParams({
+      searchQueryParam: 'orders',
+      isNLPRequestEnabled: true,
+    });
+
+    await fetchEntityData(params);
+
+    expect(mockNlqSearch).toHaveBeenCalledTimes(2);
+    expect(showErrorToast).toHaveBeenCalledTimes(1);
+    expect(showErrorToast).toHaveBeenCalledWith(
+      failure,
+      'server.entity-fetch-error'
+    );
+    expect(params.setSearchResults).not.toHaveBeenCalled();
+  });
+
+  it('renders surviving NLQ hits when the count answer is incomplete', async () => {
+    const incompleteResults = { ...RESULTS_RESPONSE, isIncomplete: true };
+    mockNlqSearch
+      .mockResolvedValueOnce({ ...COUNT_RESPONSE, isIncomplete: true })
+      .mockResolvedValueOnce(incompleteResults);
+    const params = buildParams({
+      searchQueryParam: 'orders',
+      isNLPRequestEnabled: true,
+      tab: '',
+      tabsInfo: { [SearchIndex.TABLE]: {} },
+    });
+
+    await fetchEntityData(params);
+
+    expect(mockNlqSearch).toHaveBeenCalledTimes(2);
+    expect(params.setSearchResults).toHaveBeenCalledWith(incompleteResults);
+    expect(showErrorToast).not.toHaveBeenCalled();
   });
 });

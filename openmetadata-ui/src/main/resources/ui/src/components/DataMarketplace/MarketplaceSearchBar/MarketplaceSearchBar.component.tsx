@@ -37,7 +37,7 @@ const MarketplaceSearchBar = ({ isEditView }: { isEditView?: boolean }) => {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const { addSearch } = useMarketplaceRecentSearches();
-  const { dataProducts, domains, isSearching, search } =
+  const { dataProducts, domains, isIncomplete, isSearching, search } =
     useMarketplaceEntitySearch();
   const isNlq = isNLPEnabled && isNLPActive;
 
@@ -161,6 +161,7 @@ const MarketplaceSearchBar = ({ isEditView }: { isEditView?: boolean }) => {
         <MarketplaceSearchResults
           dataProducts={dataProducts}
           domains={domains}
+          isIncomplete={isIncomplete}
           isSearching={isSearching}
           onSelect={closePopover}
         />
