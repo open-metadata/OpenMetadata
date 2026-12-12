@@ -101,8 +101,9 @@ const ROUTE_BEYOND_BOOT_BYTES = {
 // AI-mode `*.module.tsx` files and the ai-shell mount), only those listed may
 // load them through static imports; every other route must reach them behind
 // React.lazy / import(). Other lazy components are not checked: many are the
-// lazy boundary around the library itself. Measured, so an entry that stops
-// matching fails too and the list only shrinks.
+// lazy boundary around the library itself. Every lazy chunk the ai-shell
+// imports counts as a route, so a lazy boundary there is listed. Measured, so
+// an entry that stops matching fails too and the list only shrinks.
 const BANNED_STATIC_REACH = {
   'the rich-text editor (tiptap)': {
     match: 'node_modules/@tiptap/',
@@ -122,6 +123,7 @@ const BANNED_STATIC_REACH = {
       'src/pages/Configuration/DataAssetRules/DataAssetRulesPage.tsx',
       'src/pages/ContextCenterPage/ContextCenterAIContextPage/ContextCenterAIContextDetailPage.tsx',
       'src/pages/ContextCenterPage/ContextCenterAIContextPage/ContextCenterAIContextPage.tsx',
+      'src/components/platform/ai-shell/GlobalSearch/GlobalSearchCustomPropertyFilter.tsx',
       'src/pages/CustomizablePage/CustomizablePage.tsx',
       'src/pages/CustomizeDetailsPage/CustomizeDetailsPage.tsx',
       'src/pages/DataInsightPage/DataInsightPage.component.tsx',
