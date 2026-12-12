@@ -251,28 +251,29 @@ export const getAggregateFieldOptions = (
 };
 
 /**
+ * The aggregation request with its field value inside the `.*….*` wrapper that
+ * selects the best-match path. See getAggregateFieldOptions: the server owns
+ * Lucene regexp escaping, so fieldValue is sent raw inside the wrapper.
+ */
+export const getWildcardAggregationRequest = ({
+  fieldValue,
+  ...rest
+}: AggregationRequest): AggregationRequest => ({
+  fieldValue: fieldValue ? `.*${fieldValue}.*` : '.*',
+  ...rest,
+});
+
+/**
  * Posts aggregate field options request with parameters in the body.
- * @param {AggregationRequest} body - The aggregation request body containing the parameters.
+ * @param {AggregationRequest} request - The aggregation request containing the parameters.
  * @return {Promise<SearchResponse<ExploreSearchIndex>>} A promise that resolves to the search response
  * containing the aggregate field options.
  */
-export const postAggregateFieldOptions = ({
-  fieldValue,
-  ...rest
-}: AggregationRequest) => {
-  // See getAggregateFieldOptions: the server owns Lucene regexp escaping, so
-  // fieldValue is sent raw inside the .*….* wrapper.
-  const withWildCardValue = fieldValue ? `.*${fieldValue}.*` : '.*';
-  const body: AggregationRequest = {
-    fieldValue: withWildCardValue,
-    ...rest,
-  };
-
-  return APIClient.post<SearchResponse<ExploreSearchIndex>>(
+export const postAggregateFieldOptions = (request: AggregationRequest) =>
+  APIClient.post<SearchResponse<ExploreSearchIndex>>(
     `/search/aggregate`,
-    body
+    getWildcardAggregationRequest(request)
   );
-};
 
 /** Posts the body as given — no `.*` wrapping, which would break an alternation of exact terms. */
 export const postExactAggregateFieldOptions = (
