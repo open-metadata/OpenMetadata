@@ -85,14 +85,14 @@ const useArticleEntity = (props: KnowledgePagesProps) => {
   return { entityId, entityType, deleted, permissions, filterWidgets };
 };
 
-const KnowledgePages: FC<KnowledgePagesProps> = (props) => {
+const KnowledgePages: FC<KnowledgePagesProps> = ({ title, ...entityProps }) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [knowledgePages, setKnowledgePages] = useState<KnowledgePage[]>([]);
   const [paging, setPaging] = useState<Paging>({ total: 0 });
   const [hasLoadError, setHasLoadError] = useState(false);
   const { entityId, entityType, deleted, permissions, filterWidgets } =
-    useArticleEntity(props);
+    useArticleEntity(entityProps);
   const { permissions: resourcePermissions } = usePermissionProvider();
   const canLinkArticles = canLinkArticlesToEntity({
     entityType,
@@ -361,7 +361,7 @@ const KnowledgePages: FC<KnowledgePagesProps> = (props) => {
       headerActions={viewAllAction}
       headerExtra={articlePicker}
       isExpandDisabled={isEmpty(knowledgePages)}
-      title={props.title ?? t('label.context-center')}>
+      title={title ?? t('label.context-center')}>
       {content}
     </WidgetCard>
   );
