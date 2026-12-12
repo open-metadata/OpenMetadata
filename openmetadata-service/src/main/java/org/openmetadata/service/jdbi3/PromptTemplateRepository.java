@@ -66,6 +66,11 @@ public class PromptTemplateRepository extends AIApplicationConsumerRepository<Pr
   }
 
   @Override
+  protected List<String> getFieldsStrippedFromStorageJson() {
+    return List.of(PromptTemplateResource.CONSUMERS.name());
+  }
+
+  @Override
   public void storeEntity(PromptTemplate promptTemplate, boolean update) {
     store(promptTemplate, update);
   }
