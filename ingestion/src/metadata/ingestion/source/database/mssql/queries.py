@@ -117,6 +117,31 @@ MSSQL_SQL_STATEMENT_FROM_QUERY_STORE = textwrap.dedent(
 """
 )
 
+# Reads a user-supplied query history table or view
+# (ADR:2026-12-10-mssql-query-history-table-reads-normalized-columns). The CROSS APPLY
+# exposes the query as t.text so the lineage and usage {filters} apply unchanged.
+MSSQL_SQL_STATEMENT_FROM_TABLE = textwrap.dedent(
+    """
+      SELECT TOP {result_limit}
+        h.database_name,
+        h.query_text,
+        h.start_time,
+        h.end_time,
+        h.duration,
+        h.schema_name,
+        h.query_type,
+        h.user_name,
+        h.aborted
+      FROM {query_history_table} AS h
+      CROSS APPLY (SELECT h.query_text AS text) AS t
+      WHERE h.start_time BETWEEN '{start_time}' AND '{end_time}'
+        AND t.text NOT LIKE '%%/* {{"app": "OpenMetadata", %%}} */%%'
+        AND t.text NOT LIKE '%%/* {{"app": "dbt", %%}} */%%'
+        {filters}
+      ORDER BY h.start_time DESC
+"""
+)
+
 MSSQL_GET_TABLE_COMMENTS = textwrap.dedent(
     """
 SELECT obj.name AS table_name,
@@ -218,6 +243,22 @@ MSSQL_TEST_GET_QUERIES = textwrap.dedent(
       CROSS APPLY sys.dm_exec_sql_text(p.plan_handle) AS t
       INNER JOIN sys.databases db
         ON db.database_id = t.dbid
+"""
+)
+
+MSSQL_TEST_GET_QUERIES_FROM_TABLE = textwrap.dedent(
+    """
+      SELECT TOP 1
+        database_name,
+        query_text,
+        start_time,
+        end_time,
+        duration,
+        schema_name,
+        query_type,
+        user_name,
+        aborted
+      FROM {query_history_table}
 """
 )
 

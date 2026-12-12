@@ -12,12 +12,15 @@
 Test Mssql using the topology
 """
 
+import re
 import types
 from collections import namedtuple
+from datetime import datetime
 from decimal import Decimal
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
+import pytest
 from sqlalchemy.types import INTEGER, VARCHAR, BigInteger, Integer, Numeric
 
 import metadata.ingestion.source.database.mssql.utils as mssql_dialet
@@ -64,6 +67,8 @@ from metadata.ingestion.source.database.mssql.queries import (
     MSSQL_SQL_STATEMENT,
     MSSQL_SQL_STATEMENT_CURRENT_DB,
     MSSQL_SQL_STATEMENT_FROM_QUERY_STORE,
+    MSSQL_SQL_STATEMENT_FROM_TABLE,
+    MSSQL_TEST_GET_QUERIES_FROM_TABLE,
 )
 from metadata.ingestion.source.database.mssql.usage import MssqlUsageSource
 from metadata.ingestion.source.database.stored_procedures_mixin import (
@@ -1053,6 +1058,7 @@ class TestMssqlQueryStoreSelection:
     def _lineage_source(query_store_enabled):
         source = MssqlLineageSource.__new__(MssqlLineageSource)
         source._query_store_enabled = query_store_enabled
+        source.service_connection = MagicMock(queryHistoryTable=None)
         return source
 
     def test_uses_query_store_probes_once_and_caches(self):
@@ -1076,6 +1082,7 @@ class TestMssqlQueryStoreSelection:
     def test_usage_source_shares_query_store_selection(self):
         source = MssqlUsageSource.__new__(MssqlUsageSource)
         source._query_store_enabled = True
+        source.service_connection = MagicMock(queryHistoryTable=None)
 
         assert source.resolve_query_log_statement() == MSSQL_SQL_STATEMENT_FROM_QUERY_STORE
 
@@ -1130,12 +1137,52 @@ class TestMssqlPerDatabaseQueryStore:
     """Per-database Query Store engine iteration for ingest-all-databases runs."""
 
     @staticmethod
-    def _source(query_store_enabled, ingest_all_databases):
+    def _source(query_store_enabled, ingest_all_databases, query_history_table=None):
         source = MssqlLineageSource.__new__(MssqlLineageSource)
         source._query_store_enabled = query_store_enabled
         source.engine = MagicMock()
-        source.service_connection = MagicMock(ingestAllDatabases=ingest_all_databases)
+        source.service_connection = MagicMock(
+            ingestAllDatabases=ingest_all_databases, queryHistoryTable=query_history_table
+        )
         return source
+
+    def test_query_history_table_read_once_instead_of_query_store(self):
+        source = self._source(query_store_enabled=True, ingest_all_databases=True, query_history_table="dbo.qh")
+        source.source_config = MagicMock(resultLimit=10, filterCondition=None)
+        source._databases_to_scan = lambda: pytest.fail("a query history table must not scan databases")
+
+        with patch(
+            "metadata.ingestion.source.database.mssql.lineage.get_sqlalchemy_engine_dateformat",
+            return_value=None,
+        ):
+            statements = [
+                source.get_sql_statement(datetime(2026, 1, 1), datetime(2026, 1, 2)) for _ in source.get_engine()
+            ]
+
+        assert len(statements) == 1
+        assert "FROM dbo.qh AS h" in statements[0]
+        assert "TOP 10" in statements[0]
+        assert "lower(t.text) LIKE '%%select%%into%%'" in statements[0]
+        assert "sys.query_store" not in statements[0]
+
+    def test_test_connection_probes_every_column_the_run_reads(self):
+        run_columns = re.findall(r"^\s+h\.(\w+),?$", MSSQL_SQL_STATEMENT_FROM_TABLE, re.MULTILINE)
+        select_list = MSSQL_TEST_GET_QUERIES_FROM_TABLE.split("TOP 1")[1].split("FROM")[0]
+
+        assert len(run_columns) == 9
+        assert [column.strip() for column in select_list.split(",")] == run_columns
+
+    def test_query_history_table_keeps_stored_procedures_per_database(self):
+        source = self._source(query_store_enabled=True, ingest_all_databases=True, query_history_table="dbo.qh")
+        db_engine = MagicMock()
+        source._databases_to_scan = lambda: iter(["SalesDW"])
+        source._engine_for_database = lambda database: db_engine
+
+        with patch(
+            "metadata.ingestion.source.database.mssql.query_parser.is_query_store_enabled",
+            return_value=True,
+        ):
+            assert list(source.get_stored_procedure_engines()) == [db_engine]
 
     def test_single_engine_when_not_ingest_all_databases(self):
         source = self._source(query_store_enabled=True, ingest_all_databases=False)
