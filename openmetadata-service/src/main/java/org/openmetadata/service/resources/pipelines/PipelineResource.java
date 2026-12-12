@@ -31,6 +31,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -72,6 +73,7 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.PipelineRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.EntityListSortParams;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -153,11 +155,12 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
           @DefaultValue("non-deleted")
           Include include,
       @Parameter(
-              description = "Sort tasks by. Supported values: 'name' (default), 'ordinalPosition'",
+              description =
+                  "Sort tasks by. Supported values: 'name' (default), 'displayName' (falling back to name), 'ordinalPosition'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {"name", "displayName", "ordinalPosition"}))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -243,10 +246,11 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
               schema = @Schema(implementation = Include.class))
           @QueryParam("include")
           @DefaultValue("non-deleted")
-          Include include) {
+          Include include,
+      @BeanParam EntityListSortParams sort) {
     ListFilter filter = new ListFilter(include).addQueryParam("service", serviceParam);
     return super.listInternal(
-        uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+        uriInfo, securityContext, fieldsParam, sort.applyTo(filter), limitParam, before, after);
   }
 
   @GET

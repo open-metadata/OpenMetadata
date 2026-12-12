@@ -233,7 +233,7 @@ const MlModelFeaturesList = () => {
                             handleColumnClick(feature, event)
                           }>
                           {renderHighlightedText(
-                            highlightSearchText(feature.name, searchText)
+                            highlightSearchText(getEntityName(feature), searchText)
                           )}
                         </Typography>
                       </Grid.Item>

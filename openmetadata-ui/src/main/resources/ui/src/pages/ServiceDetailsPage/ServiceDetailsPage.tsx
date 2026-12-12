@@ -158,6 +158,14 @@ import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import { getEntityFeedLink } from '../../utils/EntityPureUtils';
 import { getEntityReferenceFromEntity } from '../../utils/EntityReferenceUtils';
+import {
+  FILE_SORT_URL_KEY,
+  getNameSortParams,
+  NameSortParams,
+  NAME_SORT_URL_KEY,
+  parseNameSortOrder,
+  SPREADSHEET_SORT_URL_KEY,
+} from '../../utils/EntitySortUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import {
   EXTENSION_POINTS,
@@ -407,19 +415,29 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [CollateAIAgentsWidget]
   );
 
-  const { searchValue, fileSearchValue, spreadSheetSearchValue } =
-    useMemo(() => {
-      const param = location.search;
-      const searchData = QueryString.parse(
-        param.startsWith('?') ? param.substring(1) : param
-      );
+  // The tabs' tables own their Name sort in the URL; this page fetches their REST pages in it.
+  const {
+    searchValue,
+    nameSort,
+    fileSearchValue,
+    fileSort,
+    spreadSheetSearchValue,
+    spreadsheetSort,
+  } = useMemo(() => {
+    const param = location.search;
+    const searchData = QueryString.parse(
+      param.startsWith('?') ? param.substring(1) : param
+    );
 
-      return {
-        searchValue: searchData.schema,
-        fileSearchValue: searchData.file,
-        spreadSheetSearchValue: searchData.spreadsheet,
-      };
-    }, [location.search]);
+    return {
+      searchValue: searchData.schema,
+      nameSort: parseNameSortOrder(searchData[NAME_SORT_URL_KEY]),
+      fileSearchValue: searchData.file,
+      fileSort: parseNameSortOrder(searchData[FILE_SORT_URL_KEY]),
+      spreadSheetSearchValue: searchData.spreadsheet,
+      spreadsheetSort: parseNameSortOrder(searchData[SPREADSHEET_SORT_URL_KEY]),
+    };
+  }, [location.search]);
 
   // A new filter is a new list, so the on-screen pager starts over, as it does for a new search.
   const handleTypeFilterChange = useCallback(
@@ -800,7 +818,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchDatabases = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const databaseUsagePermission = getDerivedPermissionFlags(
         permissions.database
       ).canViewUsage;
@@ -820,7 +838,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchTopics = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const { data, paging: resPaging } = await getTopics(
         decodedServiceFQN,
         commonTableFields,
@@ -834,7 +852,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchDashboards = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const dashboardUsagePermission = getDerivedPermissionFlags(
         permissions.dashboard
       ).canViewUsage;
@@ -875,7 +893,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchPipeLines = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const pipelineUsagePermission = getDerivedPermissionFlags(
         permissions.pipeline
       ).canViewUsage;
@@ -894,7 +912,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchMlModal = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const { data, paging: resPaging } = await getMlModels(
         decodedServiceFQN,
         commonTableFields,
@@ -908,7 +926,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchContainers = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const response = await getContainers({
         service: decodedServiceFQN,
         fields: commonTableFields,
@@ -924,7 +942,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
   );
 
   const fetchSearchIndexes = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const response = await getSearchIndexes({
         service: decodedServiceFQN,
         fields: commonTableFields,
@@ -939,7 +957,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [decodedServiceFQN, include]
   );
   const fetchCollections = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const response = await getApiCollections({
         service: decodedServiceFQN,
         fields: commonTableFields,
@@ -953,7 +971,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [decodedServiceFQN, include]
   );
   const fetchDirectories = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       const response = await getDriveAssets<Directory>(EntityType.DIRECTORY, {
         service: decodedServiceFQN,
         fields: commonTableFields,
@@ -968,7 +986,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [decodedServiceFQN, include]
   );
   const fetchFiles = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       try {
         setIsFilesLoading(true);
         const response = await getDriveAssets<File>(EntityType.FILE, {
@@ -990,7 +1008,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     [decodedServiceFQN, include]
   );
   const fetchSpreadsheets = useCallback(
-    async (paging?: PagingWithoutTotal) => {
+    async (paging?: PagingWithoutTotal & NameSortParams) => {
       try {
         setIsSpreadsheetsLoading(true);
         const response = await getDriveAssets<Spreadsheet>(
@@ -1019,7 +1037,11 @@ const ServiceDetailsPage: FunctionComponent = () => {
     async (paging?: PagingWithoutTotal) => {
       try {
         setIsServiceLoading(true);
-        const pagingParams = { ...paging, limit: pageSize };
+        const pagingParams = {
+          ...paging,
+          limit: pageSize,
+          ...getNameSortParams(nameSort),
+        };
         switch (serviceCategory) {
           case ServiceCategory.DATABASE_SERVICES: {
             await fetchDatabases(pagingParams);
@@ -1089,6 +1111,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
       fetchCollections,
       fetchDirectories,
       pageSize,
+      nameSort,
     ]
   );
 
@@ -1600,6 +1623,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
     deleted,
     pageSize,
     searchValue,
+    nameSort,
     pagingInfo?.pagingCursor,
     activeTab,
     serviceCategory,
@@ -1618,6 +1642,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
           activeTab === EntityTabs.FILES && {
             [fileCursorType]: fileCursorValue,
           }),
+        ...getNameSortParams(fileSort),
       });
     };
 
@@ -1635,6 +1660,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
           activeTab === EntityTabs.SPREADSHEETS && {
             [spreadSheetCursorType]: spreadSheetCursorValue,
           }),
+        ...getNameSortParams(spreadsheetSort),
       });
     };
 
@@ -1673,12 +1699,14 @@ const ServiceDetailsPage: FunctionComponent = () => {
       fetchFiles({
         limit: filesPageSize,
         ...(fileCursorType && { [fileCursorType]: fileCursorValue }),
+        ...getNameSortParams(fileSort),
       });
     }
   }, [
     filesPagingInfo?.pagingCursor,
     filesPageSize,
     fileSearchValue,
+    fileSort,
     activeTab,
     serviceCategory,
     fetchFiles,
@@ -1700,12 +1728,14 @@ const ServiceDetailsPage: FunctionComponent = () => {
         ...(spreadSheetCursorType && {
           [spreadSheetCursorType]: spreadSheetCursorValue,
         }),
+        ...getNameSortParams(spreadsheetSort),
       });
     }
   }, [
     spreadsheetsPagingInfo?.pagingCursor,
     spreadsheetsPageSize,
     spreadSheetSearchValue,
+    spreadsheetSort,
     activeTab,
     serviceCategory,
     fetchSpreadsheets,

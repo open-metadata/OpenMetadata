@@ -14,6 +14,7 @@ import { EntityType } from '../enums/entity.enum';
 import { FileType } from '../generated/entity/data/file';
 import { Include } from '../generated/type/include';
 import { Paging } from '../generated/type/paging';
+import type { NameSortParams } from '../utils/EntitySortUtils';
 
 export interface GetFilesParams {
   fields?: string;
@@ -21,7 +22,7 @@ export interface GetFilesParams {
   fileType?: FileType;
   root?: boolean;
   include?: Include;
-  paging?: Omit<Paging, 'total'>;
+  paging?: Omit<Paging, 'total'> & NameSortParams;
 }
 
 export interface GetDirectoriesParams {
@@ -30,7 +31,7 @@ export interface GetDirectoriesParams {
   parent?: string;
   root?: boolean;
   include?: Include;
-  paging?: Omit<Paging, 'total'>;
+  paging?: Omit<Paging, 'total'> & NameSortParams;
 }
 
 export interface GetSpreadsheetParams {
@@ -39,7 +40,7 @@ export interface GetSpreadsheetParams {
   directory?: string;
   root?: boolean;
   include?: Include;
-  paging?: Omit<Paging, 'total'>;
+  paging?: Omit<Paging, 'total'> & NameSortParams;
 }
 
 export interface GetWorksheetsParams {

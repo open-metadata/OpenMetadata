@@ -44,6 +44,9 @@ public class ListFilter extends Filter<ListFilter> {
   public static final String NULL_PARAM = "null";
   public static final String QUERY_RUNNER_REQUESTER_ID = "queryRunnerRequesterId";
   public static final String KEEPS_SYSTEM_PROVIDED = "domainKeepsSystemProvided";
+  public static final String SORT_BY_DISPLAY_NAME = "displayName";
+  public static final String SORT_ORDER_ASC = "asc";
+  public static final String SORT_ORDER_DESC = "desc";
 
   // Sort metadata is kept off the queryParams map on purpose: ListCountCache hashes queryParams, so
   // holding these as fields keeps the sorted and unsorted listings on a single count-cache entry.
@@ -99,6 +102,15 @@ public class ListFilter extends Filter<ListFilter> {
     this.sortField = sortField;
     this.sortOrder = sortOrder;
     return this;
+  }
+
+  /** Whether the listing pages on the label shown: the display name, or the name when blank. */
+  public boolean isDisplayNameSort() {
+    return SORT_BY_DISPLAY_NAME.equals(sortField);
+  }
+
+  public boolean isDescending() {
+    return SORT_ORDER_DESC.equalsIgnoreCase(sortOrder);
   }
 
   /**

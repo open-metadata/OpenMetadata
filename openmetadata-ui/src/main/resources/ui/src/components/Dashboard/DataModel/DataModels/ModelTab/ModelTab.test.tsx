@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { act, render, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { ColumnsType } from '../../../../common/Table/Table.interface';
 import { useGenericContext } from '../../../../Customization/GenericProvider/GenericContext';
 import ModelTab from './ModelTab.component';
@@ -74,7 +75,7 @@ const getColumnByKey = (key: string) =>
   capturedColumns.find((col) => 'key' in col && col.key === key);
 
 const renderModelTab = async () => {
-  render(<ModelTab />);
+  render(<ModelTab />, { wrapper: MemoryRouter });
   // Table is mocked, so the columns prop it's called with is captured synchronously on
   // mount — but also wait for the mocked getDataModelColumnsByFQN effect to settle, so its
   // state update doesn't leak (as an act() warning, or a stray render) into whichever test

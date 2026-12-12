@@ -21,10 +21,11 @@ import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
 import { ServicePageData } from '../interface/platform/service.interface';
+import type { NameSortParams } from '../utils/EntitySortUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
-export interface ListStoredProcedureParams {
+export interface ListStoredProcedureParams extends NameSortParams {
   databaseSchema?: string;
   fields?: string;
   after?: string;
