@@ -34,7 +34,7 @@ Given a connector path (e.g., `ingestion/src/metadata/ingestion/source/database/
 - Verify each step `name` has a matching key in the `test_fn` dict in `connection.py`
 
 ### Check 4: Registration
-- Check if the connector type is in the service schema enum
+- Check if the connector type is in the service schema enum, and in `javaEnums` at the same index
 - Check if the connection $ref is in the service schema oneOf
 
 ### Check 5: Code Quality

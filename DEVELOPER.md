@@ -574,7 +574,7 @@ Always import from `generated/` for API response types. Never hand-write interfa
 ### Adding a New Connector (End-to-End Checklist)
 
 1. **Connection schema**: `openmetadata-spec/src/main/resources/json/schema/entity/services/connections/{type}/{connector}.json`
-2. **Service type enum**: Add to `{type}Service.json` `oneOf` list
+2. **Service type enum**: In `{type}Service.json`, add the type to the service type `enum`, `{"name": "<Type>"}` to its `javaEnums` at the same index (`JavaEnumsAlignmentTest` checks they line up), and the connection to the `oneOf` list
 3. **Generate code**: `make generate` + `mvn clean install -pl openmetadata-spec`
 4. **ClassConverter** (if using `oneOf`): `openmetadata-service/src/main/java/org/openmetadata/service/secrets/converter/`
 5. **Python source class**: `ingestion/src/metadata/ingestion/source/{type}/{connector}/`

@@ -8,12 +8,15 @@ After generating the connector code, six files must be edited and two assets mus
 
 **File**: `openmetadata-spec/src/main/resources/json/schema/entity/services/{serviceType}Service.json`
 
-Add the connector to the `serviceType` enum:
+Add the connector to the `serviceType` enum, and add `{"name": "MyDb"}` to its `javaEnums` at the same index:
 ```json
 "serviceType": {
-    "enum": [..., "MyDb"]
+    "enum": [..., "MyDb"],
+    "javaEnums": [..., { "name": "MyDb" }]
 }
 ```
+
+jsonschema2pojo pairs `javaEnums[i].name` with `enum[i]` by position, so a missing or misplaced entry shifts every later Java constant onto the wrong value. `JavaEnumsAlignmentTest` fails CI when the two lists drift.
 
 Add a `$ref` to the connection in the `oneOf`:
 ```json
@@ -204,7 +207,7 @@ mvn spotless:apply     # Java
 
 ## Verification Checklist
 
-- [ ] Service schema enum and `oneOf` updated
+- [ ] Service schema `enum`, `javaEnums` (same index) and `oneOf` updated
 - [ ] `ingestion/setup.py` has connector extras
 - [ ] CLI workflow YAML example added under `ingestion/src/metadata/examples/workflows/`
 - [ ] `{ServiceType}ServiceUtils.tsx` imports and switches on the schema
