@@ -3,11 +3,14 @@ package org.openmetadata.service.rdf;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.rdf.model.Property;
@@ -23,6 +26,8 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.type.OntologyReleaseMember;
+import org.openmetadata.schema.type.OntologyTextAnnotation;
+import org.openmetadata.schema.type.OntologyTextAnnotation.Predicate;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.ontology.OntologyClassHierarchy;
 import org.openmetadata.service.ontology.OntologyReleaseManifest;
@@ -127,9 +132,11 @@ public final class OntologySkosProjection {
             .createResource(concept.getIri().toString())
             .addProperty(RDF.type, SKOS.Concept)
             .addProperty(SKOS.inScheme, scheme);
-    if (!nullOrEmpty(concept.getDescription())) {
-      subject.addProperty(SKOS.definition, concept.getDescription());
-    }
+    final List<String> descriptions =
+        Optional.ofNullable(concept.getDescription()).stream().toList();
+    literals(
+            model, concept, descriptions, Set.of(Predicate.SKOS_DEFINITION, Predicate.RDFS_COMMENT))
+        .forEach(value -> subject.addProperty(SKOS.definition, value));
     labels(subject, release.getVersionIri() + ":CONCEPT:" + concept.getId(), concept);
     mappings(subject, concept);
     deprecation(subject, concept);
@@ -137,22 +144,58 @@ public final class OntologySkosProjection {
 
   private void labels(
       final Resource subject, final String labelBase, final OntologyConcept concept) {
-    final String preferred = label(concept);
-    label(subject, SKOS.prefLabel, XL_PREF_LABEL, labelBase + ":prefLabel", preferred);
-    final List<String> synonyms =
-        Optional.ofNullable(concept.getSynonyms()).stream()
-            .flatMap(Set::stream)
-            .filter(synonym -> !synonym.equals(preferred))
-            .sorted()
-            .toList();
-    for (int index = 0; index < synonyms.size(); index++) {
+    final Model model = subject.getModel();
+    final List<Literal> preferred =
+        literals(
+            model,
+            concept,
+            List.of(label(concept)),
+            Set.of(Predicate.SKOS_PREF_LABEL, Predicate.RDFS_LABEL));
+    for (int i = 0; i < preferred.size(); i++) {
       label(
           subject,
-          SKOS.altLabel,
-          XL_ALT_LABEL,
-          labelBase + ":altLabel:" + index,
-          synonyms.get(index));
+          SKOS.prefLabel,
+          XL_PREF_LABEL,
+          labelBase + ":prefLabel" + (i == 0 ? "" : ":" + i),
+          preferred.get(i));
     }
+    final List<String> synonyms =
+        Optional.ofNullable(concept.getSynonyms()).stream().flatMap(Set::stream).sorted().toList();
+    final List<Literal> alternatives =
+        literals(model, concept, synonyms, Set.of(Predicate.SKOS_ALT_LABEL)).stream()
+            .filter(value -> !preferred.contains(value))
+            .toList();
+    for (int i = 0; i < alternatives.size(); i++) {
+      label(
+          subject, SKOS.altLabel, XL_ALT_LABEL, labelBase + ":altLabel:" + i, alternatives.get(i));
+    }
+  }
+
+  private static List<Literal> literals(
+      final Model model,
+      final OntologyConcept concept,
+      final List<String> defaults,
+      final Set<Predicate> predicates) {
+    final Set<Literal> values = new LinkedHashSet<>();
+    final List<OntologyTextAnnotation> annotations =
+        Optional.ofNullable(concept.getTextAnnotations()).stream()
+            .flatMap(Set::stream)
+            .filter(text -> predicates.contains(text.getPredicate()))
+            .toList();
+    for (final String text : defaults) {
+      if (!text.isEmpty() && annotations.isEmpty()) {
+        values.add(model.createLiteral(text));
+      }
+    }
+    annotations.forEach(
+        annotation ->
+            values.add(
+                model.createLiteral(
+                    annotation.getValue(),
+                    annotation.getLanguage() == null ? "" : annotation.getLanguage())));
+    return values.stream()
+        .sorted(Comparator.comparing(Literal::getLexicalForm).thenComparing(Literal::getLanguage))
+        .toList();
   }
 
   private static void mappings(final Resource subject, final OntologyConcept concept) {
@@ -169,7 +212,7 @@ public final class OntologySkosProjection {
       final Property plain,
       final Property extended,
       final String labelIri,
-      final String text) {
+      final Literal text) {
     subject.addProperty(plain, text);
     if (extendedLabels) {
       final Resource label =

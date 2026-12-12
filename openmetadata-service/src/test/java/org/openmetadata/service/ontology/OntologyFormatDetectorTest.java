@@ -27,11 +27,23 @@ class OntologyFormatDetectorTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"TURTLE", "RDFXML", "NTRIPLES", "JSONLD", "CSV"})
+  @CsvSource({
+    "TURTLE",
+    "RDFXML",
+    "NTRIPLES",
+    "JSONLD",
+    "CSV",
+    "OWLXML",
+    "FUNCTIONAL",
+    "MANCHESTER"
+  })
   void detectsEachFormatFromContentAloneWhenNoFileNameIsGiven(final String name) {
     final NativeOntologyImportFormat format = NativeOntologyImportFormat.valueOf(name);
     final String content =
         switch (format) {
+          case OWLXML -> "<?xml version=\"1.0\"?><Ontology xmlns=\"http://www.w3.org/2002/07/owl#\"/>";
+          case FUNCTIONAL -> "Ontology(<urn:owl:test>)";
+          case MANCHESTER -> "Ontology: <urn:owl:test>";
           case TURTLE -> TURTLE;
           case RDFXML -> RDF_XML;
           case NTRIPLES -> N_TRIPLES;
@@ -55,6 +67,14 @@ class OntologyFormatDetectorTest {
   void contentBeatsAMisleadingFileName() {
     assertEquals(Optional.of(NativeOntologyImportFormat.RDFXML), detect(RDF_XML, "ontology.ttl"));
     assertEquals(Optional.of(NativeOntologyImportFormat.RDFXML), detect("<rdf:RDF/>", null));
+    assertEquals(
+        Optional.of(NativeOntologyImportFormat.RDFXML),
+        detect(
+            """
+        <owl:Ontology xmlns:owl="http://www.w3.org/2002/07/owl#"
+          xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" r:about="urn:example:test" />
+        """,
+            null));
     assertEquals(Optional.of(NativeOntologyImportFormat.TURTLE), detect(TURTLE, "ontology.csv"));
     assertEquals(Optional.of(NativeOntologyImportFormat.CSV), detect(CSV, "ontology.json"));
   }

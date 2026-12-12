@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyExpressionKind;
+import org.openmetadata.schema.type.OntologyTextAnnotation;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.rdf.OntologyReleaseExportFixture.Sealed;
 
@@ -92,6 +93,27 @@ class OntologySkosProjectionTest {
                 RDF.type, actual.createResource(OntologySkosProjection.SKOSXL_NAMESPACE + "Label"))
             .toList()
             .size());
+  }
+
+  @Test
+  void languageTagsReachSkosAndSkosXlLiteralForms() {
+    final var concept = OntologyReleaseExportFixture.concept("Tree", "Tree");
+    concept.setTextAnnotations(
+        Set.of(
+            new OntologyTextAnnotation()
+                .withPredicate(OntologyTextAnnotation.Predicate.RDFS_LABEL)
+                .withValue("Arbre")
+                .withLanguage("fr")));
+    final var sealed = OntologyReleaseExportFixture.seal(List.of(concept));
+    final var graph = new OntologySkosProjection(true).build(sealed.release(), sealed.members());
+    final var french = graph.createLiteral("Arbre", "fr");
+    final var subject = graph.createResource(concept.getIri().toString());
+    assertEquals(List.of(french), graph.listObjectsOfProperty(subject, SKOS.prefLabel).toList());
+    assertTrue(
+        graph.contains(
+            null,
+            graph.createProperty(OntologySkosProjection.SKOSXL_NAMESPACE + "literalForm"),
+            french));
   }
 
   @Test

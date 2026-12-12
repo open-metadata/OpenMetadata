@@ -33,6 +33,7 @@ public final class OntologyReleaseContent {
       case Ontology ignored -> List.of("iri", "namespace", "layer", "prefixes");
       case OntologyConcept ignored -> List.of(
           "iri",
+          "textAnnotations",
           "conceptType",
           "synonyms",
           "conceptMappings",
@@ -42,6 +43,7 @@ public final class OntologyReleaseContent {
           "replacedBy");
       case OntologyProperty ignored -> List.of(
           "iri",
+          "textAnnotations",
           "kind",
           "domain",
           "range",
@@ -59,6 +61,7 @@ public final class OntologyReleaseContent {
       case OntologyAxiom ignored -> List.of(
           "axiomType",
           "subjectIri",
+          "functionalSyntax",
           "expressions",
           "propertyIri",
           "targetIri",
