@@ -2762,7 +2762,7 @@ const ColumnGrid: React.FC<ColumnGridProps> = ({
                   </Typography>
                   {showPendingChangesSpinner && (
                     <Loader
-                      data-testid="pending-changes-progress-spinner"
+                      dataTestId="pending-changes-progress-spinner"
                       size="x-small"
                     />
                   )}

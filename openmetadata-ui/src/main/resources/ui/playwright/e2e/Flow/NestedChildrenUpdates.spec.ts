@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { nestedChildrenTestData } from '../../constant/nestedColumnUpdates';
 import { expect, test } from '../../support/fixtures/base';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
@@ -24,6 +25,18 @@ import { getNestedColumnDetails } from '../../utils/nestedColumnUpdatesUtils';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
+// Each entity type's tests run in its own NestedChildren.<Type> browser test.
+const NESTED_BROWSER_TEST: Record<string, string> = {
+  'API Endpoint': 'ApiEndpoint',
+  Container: 'Container',
+  'Data Model': 'DashboardDataModel',
+  File: 'File',
+  'Search Index': 'SearchIndex',
+  Table: 'Table',
+  Topic: 'Topic',
+  Worksheet: 'Worksheet',
+};
+
 for (const [
   entityType,
   { CreationClass, tabName, supportDisplayNameUpdate },
@@ -32,6 +45,9 @@ for (const [
     test.describe.configure({ mode: 'default' });
 
     const entity = new CreationClass();
+    const migrated = migratedTo.browser(
+      `src/test/browser/entity-features/NestedChildren.${NESTED_BROWSER_TEST[entityType]}.browser.test.tsx`
+    );
 
     test.beforeAll(async ({ browser }) => {
       const { apiContext, afterAction } = await createNewPage(browser);
@@ -60,107 +76,113 @@ for (const [
         }
       });
 
-      test('should update nested column description immediately without page refresh', async ({
-        page,
-      }) => {
-        const newDescription = 'Updated customer name field description';
-        const { level1Key } = getNestedColumnDetails(entityType, entity);
+      test(
+        'should update nested column description immediately without page refresh',
+        migrated,
+        async ({ page }) => {
+          const newDescription = 'Updated customer name field description';
+          const { level1Key } = getNestedColumnDetails(entityType, entity);
 
-        await expect(
-          page.locator(`[data-row-key="${level1Key}"]`)
-        ).toBeVisible();
+          await expect(
+            page.locator(`[data-row-key="${level1Key}"]`)
+          ).toBeVisible();
 
-        await updateDescriptionForChildren(
-          page,
-          newDescription,
-          level1Key,
-          'data-row-key',
-          entity.endpoint
-        );
+          await updateDescriptionForChildren(
+            page,
+            newDescription,
+            level1Key,
+            'data-row-key',
+            entity.endpoint
+          );
 
-        await expect(
-          page
-            .locator(`[data-row-key="${level1Key}"]`)
-            .getByTestId('description')
-        ).toContainText(newDescription);
-      });
+          await expect(
+            page
+              .locator(`[data-row-key="${level1Key}"]`)
+              .getByTestId('description')
+          ).toContainText(newDescription);
+        }
+      );
 
-      test('should add and remove tags to nested column immediately without refresh', async ({
-        page,
-      }) => {
-        const testTag = 'PII.Sensitive';
-        const { level1Key, level2Key } = getNestedColumnDetails(
-          entityType,
-          entity
-        );
-
-        // Confirm against the child so an already-expanded row (Topic expands
-        // its whole schema) is left open instead of being toggled shut.
-        await expandNestedColumn(page, level1Key, level2Key);
-
-        await expect(
-          page.locator(`[data-row-key="${level1Key}"]`)
-        ).toBeVisible();
-
-        await assignTagToChildren({
-          page,
-          tag: testTag,
-          rowId: level1Key,
-          entityEndpoint: entity.endpoint,
-        });
-
-        await expect(
-          page
-            .locator(`[data-row-key="${level1Key}"]`)
-            .getByTestId(`tag-${testTag}`)
-        ).toBeVisible();
-
-        await removeTagsFromChildren({
-          page,
-          rowId: level1Key,
-          tags: [testTag],
-          entityEndpoint: entity.endpoint,
-        });
-
-        await expect(
-          page
-            .locator(`[data-row-key="${level1Key}"]`)
-            .getByTestId(`tag-${testTag}`)
-        ).not.toBeVisible();
-      });
-
-      if (supportDisplayNameUpdate) {
-        test('should update nested column displayName immediately without refresh', async ({
-          page,
-        }) => {
-          const newDisplayName = 'Customer Full Name';
+      test(
+        'should add and remove tags to nested column immediately without refresh',
+        migrated,
+        async ({ page }) => {
+          const testTag = 'PII.Sensitive';
           const { level1Key, level2Key } = getNestedColumnDetails(
             entityType,
             entity
           );
 
+          // Confirm against the child so an already-expanded row (Topic expands
+          // its whole schema) is left open instead of being toggled shut.
           await expandNestedColumn(page, level1Key, level2Key);
 
           await expect(
             page.locator(`[data-row-key="${level1Key}"]`)
           ).toBeVisible();
 
-          await updateDisplayNameForEntityChildren(
+          await assignTagToChildren({
             page,
-            {
-              oldDisplayName: '',
-              newDisplayName: newDisplayName,
-            },
-            level1Key,
-            'data-row-key'
-          );
+            tag: testTag,
+            rowId: level1Key,
+            entityEndpoint: entity.endpoint,
+          });
 
           await expect(
             page
               .locator(`[data-row-key="${level1Key}"]`)
-              .getByTestId('column-display-name')
-          ).toHaveText(newDisplayName);
-        });
+              .getByTestId(`tag-${testTag}`)
+          ).toBeVisible();
+
+          await removeTagsFromChildren({
+            page,
+            rowId: level1Key,
+            tags: [testTag],
+            entityEndpoint: entity.endpoint,
+          });
+
+          await expect(
+            page
+              .locator(`[data-row-key="${level1Key}"]`)
+              .getByTestId(`tag-${testTag}`)
+          ).not.toBeVisible();
+        }
+      );
+
+      if (supportDisplayNameUpdate) {
+        test(
+          'should update nested column displayName immediately without refresh',
+          migrated,
+          async ({ page }) => {
+            const newDisplayName = 'Customer Full Name';
+            const { level1Key, level2Key } = getNestedColumnDetails(
+              entityType,
+              entity
+            );
+
+            await expandNestedColumn(page, level1Key, level2Key);
+
+            await expect(
+              page.locator(`[data-row-key="${level1Key}"]`)
+            ).toBeVisible();
+
+            await updateDisplayNameForEntityChildren(
+              page,
+              {
+                oldDisplayName: '',
+                newDisplayName: newDisplayName,
+              },
+              level1Key,
+              'data-row-key'
+            );
+
+            await expect(
+              page
+                .locator(`[data-row-key="${level1Key}"]`)
+                .getByTestId('column-display-name')
+            ).toHaveText(newDisplayName);
+          }
+        );
       }
     });
 
@@ -183,95 +205,101 @@ for (const [
         await expandNestedColumn(page, level1Key, level2Key);
       });
 
-      test('should update nested column description immediately without page refresh', async ({
-        page,
-      }) => {
-        const newDescription = 'Updated street address description';
-        const { level2Key } = getNestedColumnDetails(entityType, entity);
-
-        await expect(
-          page.locator(`[data-row-key="${level2Key}"]`)
-        ).toBeVisible();
-
-        await updateDescriptionForChildren(
-          page,
-          newDescription,
-          level2Key,
-          'data-row-key',
-          entity.endpoint
-        );
-
-        await expect(
-          page
-            .locator(`[data-row-key="${level2Key}"]`)
-            .getByTestId('description')
-        ).toContainText(newDescription);
-      });
-
-      test('should add and remove tags to nested column immediately without refresh', async ({
-        page,
-      }) => {
-        const testTag = 'PII.Sensitive';
-        const { level2Key } = getNestedColumnDetails(entityType, entity);
-
-        await expect(
-          page.locator(`[data-row-key="${level2Key}"]`)
-        ).toBeVisible();
-
-        await assignTagToChildren({
-          page,
-          tag: testTag,
-          rowId: level2Key,
-          entityEndpoint: entity.endpoint,
-        });
-
-        await expect(
-          page
-            .locator(`[data-row-key="${level2Key}"]`)
-            .getByTestId(`tag-${testTag}`)
-        ).toBeVisible();
-
-        await removeTagsFromChildren({
-          page,
-          rowId: level2Key,
-          tags: [testTag],
-          entityEndpoint: entity.endpoint,
-        });
-
-        await expect(
-          page
-            .locator(`[data-row-key="${level2Key}"]`)
-            .getByTestId(`tag-${testTag}`)
-        ).not.toBeVisible();
-      });
-
-      if (supportDisplayNameUpdate) {
-        test('should update nested column displayName immediately without refresh', async ({
-          page,
-        }) => {
-          const newDisplayName = 'Street Full Name';
+      test(
+        'should update nested column description immediately without page refresh',
+        migrated,
+        async ({ page }) => {
+          const newDescription = 'Updated street address description';
           const { level2Key } = getNestedColumnDetails(entityType, entity);
 
           await expect(
             page.locator(`[data-row-key="${level2Key}"]`)
           ).toBeVisible();
 
-          await updateDisplayNameForEntityChildren(
+          await updateDescriptionForChildren(
             page,
-            {
-              oldDisplayName: '',
-              newDisplayName: newDisplayName,
-            },
+            newDescription,
             level2Key,
-            'data-row-key'
+            'data-row-key',
+            entity.endpoint
           );
 
           await expect(
             page
               .locator(`[data-row-key="${level2Key}"]`)
-              .getByTestId('column-display-name')
-          ).toHaveText(newDisplayName);
-        });
+              .getByTestId('description')
+          ).toContainText(newDescription);
+        }
+      );
+
+      test(
+        'should add and remove tags to nested column immediately without refresh',
+        migrated,
+        async ({ page }) => {
+          const testTag = 'PII.Sensitive';
+          const { level2Key } = getNestedColumnDetails(entityType, entity);
+
+          await expect(
+            page.locator(`[data-row-key="${level2Key}"]`)
+          ).toBeVisible();
+
+          await assignTagToChildren({
+            page,
+            tag: testTag,
+            rowId: level2Key,
+            entityEndpoint: entity.endpoint,
+          });
+
+          await expect(
+            page
+              .locator(`[data-row-key="${level2Key}"]`)
+              .getByTestId(`tag-${testTag}`)
+          ).toBeVisible();
+
+          await removeTagsFromChildren({
+            page,
+            rowId: level2Key,
+            tags: [testTag],
+            entityEndpoint: entity.endpoint,
+          });
+
+          await expect(
+            page
+              .locator(`[data-row-key="${level2Key}"]`)
+              .getByTestId(`tag-${testTag}`)
+          ).not.toBeVisible();
+        }
+      );
+
+      if (supportDisplayNameUpdate) {
+        test(
+          'should update nested column displayName immediately without refresh',
+          migrated,
+          async ({ page }) => {
+            const newDisplayName = 'Street Full Name';
+            const { level2Key } = getNestedColumnDetails(entityType, entity);
+
+            await expect(
+              page.locator(`[data-row-key="${level2Key}"]`)
+            ).toBeVisible();
+
+            await updateDisplayNameForEntityChildren(
+              page,
+              {
+                oldDisplayName: '',
+                newDisplayName: newDisplayName,
+              },
+              level2Key,
+              'data-row-key'
+            );
+
+            await expect(
+              page
+                .locator(`[data-row-key="${level2Key}"]`)
+                .getByTestId('column-display-name')
+            ).toHaveText(newDisplayName);
+          }
+        );
       }
     });
   });

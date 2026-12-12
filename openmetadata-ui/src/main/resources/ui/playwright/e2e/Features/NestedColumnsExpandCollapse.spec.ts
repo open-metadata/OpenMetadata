@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { APIRequestContext } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { test } from '../../support/fixtures/base';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
@@ -48,6 +49,21 @@ const entityCreators: Record<
   File: createFileEntity,
 };
 
+// Each entity type's schema tab runs in its own NestedChildren.<Type> browser test.
+const NESTED_BROWSER_TEST: Record<string, string> = {
+  Table: 'Table',
+  Topic: 'Topic',
+  'API Endpoint': 'ApiEndpoint',
+  'Data Model': 'DashboardDataModel',
+  Container: 'Container',
+  'Search Index': 'SearchIndex',
+  Worksheet: 'Worksheet',
+  File: 'File',
+};
+
+const EXPAND_COLLAPSE_BROWSER_TEST =
+  'src/test/browser/entity-features/NestedColumnsExpandCollapse.browser.test.tsx';
+
 const serviceEndpointMap: Record<string, string> = {
   Table: 'databaseServices',
   Topic: 'messagingServices',
@@ -80,15 +96,19 @@ for (const [entityType, createEntity] of Object.entries(entityCreators)) {
       await afterAction();
     });
 
-    test('should not duplicate rows when expanding and collapsing nested columns with same names', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
-      await entityData.visitPage(page);
+    test(
+      'should not duplicate rows when expanding and collapsing nested columns with same names',
+      migratedTo.browser(
+        `src/test/browser/entity-features/NestedChildren.${NESTED_BROWSER_TEST[entityType]}.browser.test.tsx`
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
+        await entityData.visitPage(page);
 
-      await waitForAllLoadersToDisappear(page);
-      await verifyExpandCollapseNoDuplication(page, entityData.keys);
-    });
+        await waitForAllLoadersToDisappear(page);
+        await verifyExpandCollapseNoDuplication(page, entityData.keys);
+      }
+    );
   });
 }
 
@@ -111,15 +131,17 @@ test.describe('Table Version History - Nested columns with duplicate names', () 
     await afterAction();
   });
 
-  test('should not duplicate rows when expanding and collapsing nested columns with same names in Version History', async ({
-    page,
-  }) => {
-    await redirectToHomePage(page);
-    await entityData.visitPage(page);
-    await page.getByTestId('version-button').click();
-    await waitForAllLoadersToDisappear(page);
-    await verifyExpandCollapseNoDuplication(page, entityData.keys);
-  });
+  test(
+    'should not duplicate rows when expanding and collapsing nested columns with same names in Version History',
+    migratedTo.browser(EXPAND_COLLAPSE_BROWSER_TEST),
+    async ({ page }) => {
+      await redirectToHomePage(page);
+      await entityData.visitPage(page);
+      await page.getByTestId('version-button').click();
+      await waitForAllLoadersToDisappear(page);
+      await verifyExpandCollapseNoDuplication(page, entityData.keys);
+    }
+  );
 });
 
 test.describe('Table Profiler Tab - Nested columns with duplicate names', () => {
@@ -141,29 +163,31 @@ test.describe('Table Profiler Tab - Nested columns with duplicate names', () => 
     await afterAction();
   });
 
-  test('should not duplicate rows when expanding and collapsing nested columns with same names in Profiler Tab', async ({
-    page,
-  }) => {
-    test.slow();
-    await redirectToHomePage(page);
-    await entityData.visitPage(page);
-    await page.getByTestId('profiler').click();
-    const columnProfileResponse = waitForResponseWithStatus(
-      page,
-      (response) =>
-        response.request().method() === 'GET' &&
-        response.url().includes('/columns') &&
-        response.url().includes('fields=profile'),
-      200
-    );
-    await page.getByRole('tab', { name: 'Column Profile' }).click();
-    await columnProfileResponse;
-    await waitForAllLoadersToDisappear(page);
-    await verifyExpandCollapseNoDuplication(page, {
-      ...entityData.keys,
-      expandLevel0: true,
-    });
-  });
+  test(
+    'should not duplicate rows when expanding and collapsing nested columns with same names in Profiler Tab',
+    migratedTo.browser(EXPAND_COLLAPSE_BROWSER_TEST),
+    async ({ page }) => {
+      test.slow();
+      await redirectToHomePage(page);
+      await entityData.visitPage(page);
+      await page.getByTestId('profiler').click();
+      const columnProfileResponse = waitForResponseWithStatus(
+        page,
+        (response) =>
+          response.request().method() === 'GET' &&
+          response.url().includes('/columns') &&
+          response.url().includes('fields=profile'),
+        200
+      );
+      await page.getByRole('tab', { name: 'Column Profile' }).click();
+      await columnProfileResponse;
+      await waitForAllLoadersToDisappear(page);
+      await verifyExpandCollapseNoDuplication(page, {
+        ...entityData.keys,
+        expandLevel0: true,
+      });
+    }
+  );
 });
 
 test.describe('API Endpoint Entity Summary Panel - Nested columns with duplicate names', () => {
@@ -185,49 +209,51 @@ test.describe('API Endpoint Entity Summary Panel - Nested columns with duplicate
     await afterAction();
   });
 
-  test('should not duplicate rows when expanding and collapsing nested columns with same names in Explore Summary Panel', async ({
-    page,
-  }) => {
-    await redirectToHomePage(page);
+  test(
+    'should not duplicate rows when expanding and collapsing nested columns with same names in Explore Summary Panel',
+    migratedTo.browser(EXPAND_COLLAPSE_BROWSER_TEST),
+    async ({ page }) => {
+      await redirectToHomePage(page);
 
-    const dataAssestResponse = page.waitForResponse(
-      '**/api/v1/search/query?q=*&index=dataAsset*'
-    );
-    // Go to Explore
-    await page.locator('[data-testid="app-bar-item-explore"]').click();
-    await dataAssestResponse;
-    await waitForAllLoadersToDisappear(page);
+      const dataAssestResponse = page.waitForResponse(
+        '**/api/v1/search/query?q=*&index=dataAsset*'
+      );
+      // Go to Explore
+      await page.locator('[data-testid="app-bar-item-explore"]').click();
+      await dataAssestResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    const serviceSearchResponse = waitForAggregation(page, {
-      field: 'service.displayName.keyword',
-      value: apiService.service.name,
-    });
-    // Interact with Service dropdown
-    await page.getByTestId('search-dropdown-Service').click();
-    await page.getByTestId('search-input').fill(apiService.service.name);
-    await serviceSearchResponse;
-    const filteredSearchResponse = page.waitForResponse(
-      '**/api/v1/search/query*'
-    );
-    await page.getByTestId(apiService.service.name).click();
+      const serviceSearchResponse = waitForAggregation(page, {
+        field: 'service.displayName.keyword',
+        value: apiService.service.name,
+      });
+      // Interact with Service dropdown
+      await page.getByTestId('search-dropdown-Service').click();
+      await page.getByTestId('search-input').fill(apiService.service.name);
+      await serviceSearchResponse;
+      const filteredSearchResponse = page.waitForResponse(
+        '**/api/v1/search/query*'
+      );
+      await page.getByTestId(apiService.service.name).click();
 
-    await clickUpdateButtonIfVisible(page);
-    await filteredSearchResponse;
-    await waitForAllLoadersToDisappear(page);
+      await clickUpdateButtonIfVisible(page);
+      await filteredSearchResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    // Use dispatchEvent to click on the card div directly, avoiding the inner
-    // Link element which would navigate to the entity detail page instead of
-    // opening the summary panel.
-    const card = page.getByTestId(
-      `table-data-card_${apiService.entity.fullyQualifiedName}`
-    );
-    await card.waitFor({ state: 'visible' });
-    await card.dispatchEvent('click');
+      // Use dispatchEvent to click on the card div directly, avoiding the inner
+      // Link element which would navigate to the entity detail page instead of
+      // opening the summary panel.
+      const card = page.getByTestId(
+        `table-data-card_${apiService.entity.fullyQualifiedName}`
+      );
+      await card.waitFor({ state: 'visible' });
+      await card.dispatchEvent('click');
 
-    // Click Schema Tab in the summary panel
-    await page.getByTestId('schema-tab').waitFor({ state: 'visible' });
-    await page.getByTestId('schema-tab').click();
+      // Click Schema Tab in the summary panel
+      await page.getByTestId('schema-tab').waitFor({ state: 'visible' });
+      await page.getByTestId('schema-tab').click();
 
-    await verifyExpandCollapseForSummaryPanel(page);
-  });
+      await verifyExpandCollapseForSummaryPanel(page);
+    }
+  );
 });

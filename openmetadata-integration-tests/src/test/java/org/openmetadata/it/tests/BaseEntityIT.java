@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
@@ -75,6 +76,7 @@ import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
@@ -87,6 +89,7 @@ import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.Users;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.sdk.services.policies.PolicyService;
 import org.openmetadata.sdk.services.teams.RoleService;
 import org.openmetadata.sdk.services.teams.UserService;
@@ -817,6 +820,166 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
             .getHttpClient()
             .executeForString(HttpMethod.GET, getResourcePath() + id + "?include=all", null);
     return JsonUtils.readTree(json);
+  }
+
+  /** Where an asset inherits its domain from in the UI's flows: its database, collection or service. */
+  private static final List<String> INHERITANCE_PARENTS =
+      List.of("database", "apiCollection", "service");
+
+  /**
+   * An asset whose domain is inherited from its parent (which also holds a data product) is soft
+   * deleted and restored. The restore succeeds and the asset still inherits the domain, without
+   * having written it as its own: clearing the parent's domain clears the asset's.
+   */
+  @Test
+  void delete_restore_keepsDomainInheritedFromParent(final TestNamespace ns) {
+    if (!supportsSoftDelete || !supportsRestore || !inheritsDomainFromParent()) return;
+    final T created = createEntity(createMinimalRequest(ns));
+    final String id = created.getId().toString();
+    // A service-less type (e.g. Folder) has no parent reference and skips below.
+    final JsonNode parentRef = JsonUtils.valueToTree(created);
+    final JsonNode parent =
+        INHERITANCE_PARENTS.stream()
+            .map(parentRef::path)
+            .filter(JsonNode::isObject)
+            .findFirst()
+            .orElse(null);
+    if (parent == null) return;
+    final DataProduct dataProduct =
+        ns.trackRoot(
+            Entity.DATA_PRODUCT,
+            SdkClients.adminClient()
+                .dataProducts()
+                .create(
+                    new CreateDataProduct()
+                        .withName(ns.prefix("inherited_restore_dp"))
+                        .withDescription("Data product on the restored asset's parent")
+                        .withDomains(List.of(testDomain().getFullyQualifiedName()))));
+    patchParent(
+        parent,
+        String.format(
+            "[{\"op\":\"add\",\"path\":\"/domains\",\"value\":[{\"id\":\"%s\",\"type\":\"domain\"}]},"
+                + "{\"op\":\"add\",\"path\":\"/dataProducts\",\"value\":[{\"id\":\"%s\",\"type\":\"dataProduct\"}]}]",
+            testDomain().getId(), dataProduct.getId()));
+    assertInheritsTestDomain(id);
+
+    deleteEntity(id);
+    restoreEntity(id);
+
+    assertFalse(Boolean.TRUE.equals(getEntity(id).getDeleted()), "Restored entity is live again");
+    assertInheritsTestDomain(id);
+    patchParent(
+        parent,
+        "[{\"op\":\"remove\",\"path\":\"/dataProducts\"},{\"op\":\"remove\",\"path\":\"/domains\"}]");
+    final List<EntityReference> domains = getEntityWithFields(id, "domains").getDomains();
+    assertTrue(
+        domains == null || domains.isEmpty(),
+        "The restore wrote the inherited domain as the asset's own: " + domains);
+  }
+
+  /** Whether the asset takes its parent's domain; a type can inherit without supporting PATCH tests. */
+  protected boolean inheritsDomainFromParent() {
+    return supportsDomains;
+  }
+
+  private void assertInheritsTestDomain(final String id) {
+    final List<EntityReference> domains = getEntityWithFields(id, "domains").getDomains();
+    assertNotNull(domains, "The asset inherits its parent's domain");
+    assertEquals(1, domains.size(), "The asset inherits its parent's domain: " + domains);
+    assertEquals(testDomain().getId(), domains.get(0).getId());
+    assertTrue(Boolean.TRUE.equals(domains.get(0).getInherited()), "The domain is inherited");
+  }
+
+  /** JSON-patches a parent (a database, API collection or service) by its reference. */
+  private void patchParent(final JsonNode parent, final String jsonPatch) {
+    final String type = parent.path("type").asText();
+    final String collection =
+        type.endsWith("Service") ? "services/" + type + "s" : TestUtils.plurializeEntityType(type);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/" + collection + "/" + parent.path("id").asText(),
+            jsonPatch,
+            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
+  }
+
+  /**
+   * Each change the version page shows is recorded in the changeDescription of the version it
+   * makes: description, tags and domain in one PATCH, then an owner, then a tier, then a soft
+   * delete.
+   */
+  @Test
+  void get_versionHistoryRecordsEachChange(final TestNamespace ns) {
+    if (!supportsPatch
+        || !supportsGetByVersion
+        || !supportsTags
+        || !supportsOwners
+        || !supportsSoftDelete) return;
+    final T entity = createEntity(createMinimalRequest(ns));
+    final String id = entity.getId().toString();
+
+    entity.setDescription("Description for newly added service");
+    entity.setTags(List.of(personalDataTagLabel()));
+    final boolean withDomain = supportsDomains && supportsPatchDomains;
+    if (withDomain) {
+      entity.setDomains(List.of(testDomain().getEntityReference()));
+    }
+    final T tagged = patchEntity(id, entity);
+    assertVersionRecords(tagged, "description", "tags");
+    if (withDomain) {
+      assertVersionRecords(tagged, "domains");
+    }
+
+    tagged.setOwners(List.of(testUser1Ref()));
+    final T owned = patchEntity(id, tagged);
+    assertVersionRecords(owned, "owners");
+
+    final TagLabel tier =
+        new TagLabel()
+            .withTagFQN(TIER1)
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    owned.setTags(List.of(tier, personalDataTagLabel()));
+    final T tiered = patchEntity(id, owned);
+    final ChangeDescription tierChange = assertVersionRecords(tiered, "tags");
+    assertTrue(
+        changedFields(tierChange).stream()
+            .filter(field -> "tags".equals(field.getName()))
+            .anyMatch(field -> String.valueOf(field.getNewValue()).contains(TIER1)),
+        "The tags change names the tier: " + tierChange);
+
+    deleteEntity(id);
+    final T deleted = getEntityIncludeDeleted(id);
+    assertTrue(deleted.getVersion() > tiered.getVersion(), "The soft delete is a new version");
+    final ChangeDescription deleteChange = assertVersionRecords(deleted, "deleted");
+    assertTrue(
+        deleteChange.getFieldsUpdated().stream()
+            .anyMatch(
+                field ->
+                    "deleted".equals(field.getName())
+                        && Boolean.parseBoolean(String.valueOf(field.getNewValue()))),
+        "The version records deleted=true: " + deleteChange);
+  }
+
+  private static List<FieldChange> changedFields(final ChangeDescription change) {
+    return Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
+        .flatMap(fields -> Optional.ofNullable(fields).orElse(List.of()).stream())
+        .toList();
+  }
+
+  /** Reads `entity`'s current version from the history and checks its changeDescription names `fields`. */
+  private ChangeDescription assertVersionRecords(final T entity, final String... fields) {
+    final ChangeDescription change =
+        getVersion(entity.getId(), entity.getVersion()).getChangeDescription();
+    assertNotNull(change, "Version " + entity.getVersion() + " has a changeDescription");
+    final List<String> names = changedFields(change).stream().map(FieldChange::getName).toList();
+    for (final String field : fields) {
+      assertTrue(
+          names.contains(field),
+          "Version " + entity.getVersion() + " records " + field + ": " + names);
+    }
+    return change;
   }
 
   // ===================================================================

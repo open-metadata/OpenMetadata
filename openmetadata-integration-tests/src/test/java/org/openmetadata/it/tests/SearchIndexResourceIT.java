@@ -76,6 +76,12 @@ public class SearchIndexResourceIT extends BaseEntityIT<SearchIndex, CreateSearc
 
   private String defaultListService;
 
+  /** A search index inherits its service's domain, though the domain PATCH tests skip it. */
+  @Override
+  protected boolean inheritsDomainFromParent() {
+    return true;
+  }
+
   {
     supportsLineage = true;
     supportsSearchIndex = false;
