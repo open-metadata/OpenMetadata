@@ -83,6 +83,15 @@ public class GenericBackgroundWorker implements Managed {
   // that reports no progress for a while — the gather phase of a large recursive
   // export, say — would look orphaned and be failed out from under itself.
   private void heartbeatInFlightJobs() {
+    try {
+      touchInFlightJobs();
+    } catch (Throwable failure) {
+      // A scheduled task that throws is never run again, so an Error must not escape.
+      logSurvivedFailure("Failed to heartbeat background jobs", failure);
+    }
+  }
+
+  private void touchInFlightJobs() {
     long now = System.currentTimeMillis();
     for (Long jobId : inFlightJobIds) {
       try {
@@ -146,19 +155,33 @@ public class GenericBackgroundWorker implements Managed {
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         running = false;
-      } catch (Exception e) {
-        LOG.error("Unexpected error in background job worker: {}", e.getMessage(), e);
+      } catch (Throwable failure) {
+        // Nothing restarts this thread, so an Error (an OutOfMemoryError, say) must not end it.
+        logSurvivedFailure("Unexpected error in background job worker", failure);
         backoff = Math.min(backoff * 5, MAX_BACKOFF_SECONDS); // Exponential backoff with max limit
-        try {
-          sleep(backoff);
-        } catch (InterruptedException interruptedException) {
-          Thread.currentThread().interrupt();
-          running = false;
-        }
+        backOff(backoff);
       }
     }
 
     LOG.info("Background job worker terminated successfully.");
+  }
+
+  private void backOff(int seconds) {
+    try {
+      sleep(seconds);
+    } catch (InterruptedException interruptedException) {
+      Thread.currentThread().interrupt();
+      running = false;
+    }
+  }
+
+  private static void logSurvivedFailure(String message, Throwable failure) {
+    try {
+      LOG.error("{}: {}", message, failure.getMessage(), failure);
+    } catch (Throwable loggingFailure) {
+      // Logging allocates and can fail again while the heap is exhausted. Dropping this line is
+      // better than letting the error end the thread that called us.
+    }
   }
 
   // Claims at most one PENDING job and hands it to the pool. Holds a worker
@@ -175,11 +198,7 @@ public class GenericBackgroundWorker implements Managed {
       Optional<BackgroundJob> jobOpt = jobDao.fetchPendingJob(memoryJobsInFlight.get() == 0);
       if (running && jobOpt.isPresent() && jobDao.claimPendingJob(jobOpt.get().getId()) > 0) {
         BackgroundJob job = jobOpt.get();
-        if (isMemoryJob(job)) {
-          memoryJobsInFlight.incrementAndGet();
-        }
-        workerPool.submit(
-            () -> PerRequestContextCleaner.runInCleanContext(() -> runClaimedJob(job)));
+        handOff(job);
         slotHandedToTask = true;
         dispatched = true;
       } else if (jobOpt.isEmpty()) {
@@ -193,6 +212,23 @@ public class GenericBackgroundWorker implements Managed {
       }
     }
     return dispatched;
+  }
+
+  // Counts a memory job before submitting so the next poll sees it, and takes the count back if
+  // the hand-off fails; the poller survives that failure and a stuck count would block memory jobs.
+  private void handOff(BackgroundJob job) {
+    final boolean memoryJob = isMemoryJob(job);
+    if (memoryJob) {
+      memoryJobsInFlight.incrementAndGet();
+    }
+    try {
+      workerPool.submit(() -> PerRequestContextCleaner.runInCleanContext(() -> runClaimedJob(job)));
+    } catch (Throwable failure) {
+      if (memoryJob) {
+        memoryJobsInFlight.decrementAndGet();
+      }
+      throw failure;
+    }
   }
 
   private void runClaimedJob(BackgroundJob job) {

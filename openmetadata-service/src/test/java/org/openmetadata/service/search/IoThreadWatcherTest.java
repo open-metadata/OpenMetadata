@@ -1,0 +1,137 @@
+package org.openmetadata.service.search;
+
+import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import org.apache.hc.client5.http.async.methods.SimpleHttpRequest;
+import org.apache.hc.client5.http.async.methods.SimpleHttpResponse;
+import org.apache.hc.client5.http.async.methods.SimpleRequestProducer;
+import org.apache.hc.client5.http.impl.async.CloseableHttpAsyncClient;
+import org.apache.hc.client5.http.impl.async.HttpAsyncClients;
+import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.HttpResponse;
+import org.apache.hc.core5.http.nio.entity.BasicAsyncEntityConsumer;
+import org.apache.hc.core5.http.nio.support.AbstractAsyncResponseConsumer;
+import org.apache.hc.core5.http.protocol.HttpContext;
+import org.apache.hc.core5.io.CloseMode;
+import org.apache.hc.core5.reactor.IOReactorConfig;
+import org.apache.hc.core5.reactor.IOReactorShutdownException;
+import org.apache.hc.core5.reactor.IOReactorStatus;
+import org.apache.hc.core5.util.TimeValue;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class IoThreadWatcherTest {
+  private HttpServer server;
+  private String url;
+
+  @BeforeEach
+  void startServer() throws IOException {
+    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
+          exchange.sendResponseHeaders(200, body.length);
+          exchange.getResponseBody().write(body);
+          exchange.close();
+        });
+    server.start();
+    url = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+  }
+
+  @AfterEach
+  void stopServer() {
+    server.stop(0);
+  }
+
+  @Test
+  void reportsTheIoThreadAnOutOfMemoryErrorKilled() throws Exception {
+    IoThreadWatcher watcher = new IoThreadWatcher("test-dispatch");
+    try (CloseableHttpAsyncClient client = singleIoThreadClient(watcher)) {
+      client.start();
+      assertEquals(200, get(client).getCode());
+
+      sendRequestWhoseResponseThrows(client, new OutOfMemoryError("Java heap space"));
+
+      await()
+          .dontCatchUncaughtExceptions()
+          .atMost(Duration.ofSeconds(10))
+          .until(watcher::hasDeadThread);
+      // The client's own status cannot see it, which is why the thread itself is watched.
+      assertEquals(IOReactorStatus.ACTIVE, client.getStatus());
+      ExecutionException failure = assertThrows(ExecutionException.class, () -> get(client));
+      assertInstanceOf(IOReactorShutdownException.class, failure.getCause());
+    }
+  }
+
+  @Test
+  void closingTheClientIsNotADeath() throws Exception {
+    IoThreadWatcher watcher = new IoThreadWatcher("test-dispatch");
+    CloseableHttpAsyncClient client = singleIoThreadClient(watcher);
+    client.start();
+    assertEquals(200, get(client).getCode());
+
+    client.close(CloseMode.GRACEFUL);
+    client.awaitShutdown(TimeValue.ofSeconds(10));
+
+    assertFalse(watcher.hasDeadThread());
+  }
+
+  @Test
+  void createsNamedDaemonThreads() {
+    Thread thread = new IoThreadWatcher("test-dispatch").threadFactory().newThread(() -> {});
+
+    assertTrue(thread.isDaemon());
+    assertEquals("test-dispatch-1", thread.getName());
+  }
+
+  // The error the test throws must end on the client's thread: a default handler (Awaitility
+  // installs
+  // one while waiting) would hand an OutOfMemoryError to JUnit, which aborts the whole test run.
+  private static CloseableHttpAsyncClient singleIoThreadClient(IoThreadWatcher watcher) {
+    return HttpAsyncClients.custom()
+        .setIOReactorConfig(IOReactorConfig.custom().setIoThreadCount(1).build())
+        .setThreadFactory(task -> swallowingUncaught(watcher.threadFactory().newThread(task)))
+        .build();
+  }
+
+  private static Thread swallowingUncaught(Thread thread) {
+    thread.setUncaughtExceptionHandler((ignoredThread, ignoredError) -> {});
+    return thread;
+  }
+
+  private SimpleHttpResponse get(CloseableHttpAsyncClient client) throws Exception {
+    return client.execute(SimpleHttpRequest.create("GET", url), null).get(5, TimeUnit.SECONDS);
+  }
+
+  // Throws on the client's I/O thread, outside any guard in the response path.
+  private void sendRequestWhoseResponseThrows(CloseableHttpAsyncClient client, Error error) {
+    client.execute(
+        SimpleRequestProducer.create(SimpleHttpRequest.create("GET", url)),
+        new AbstractAsyncResponseConsumer<Void, byte[]>(new BasicAsyncEntityConsumer()) {
+          @Override
+          protected Void buildResult(HttpResponse response, byte[] entity, ContentType type) {
+            throw error;
+          }
+
+          @Override
+          public void informationResponse(HttpResponse response, HttpContext context) {
+            // No interim responses in this test.
+          }
+        },
+        null);
+  }
+}

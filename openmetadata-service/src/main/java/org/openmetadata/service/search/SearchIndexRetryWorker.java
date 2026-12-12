@@ -168,10 +168,20 @@ public class SearchIndexRetryWorker implements Managed {
           }
           PerRequestContextCleaner.runInCleanContext(() -> processRecord(record));
         }
-      } catch (Exception e) {
-        LOG.error("Unexpected error in search index retry worker {}", workerId, e);
+      } catch (Throwable failure) {
+        // Nothing restarts this thread, so an Error (an OutOfMemoryError, say) must not end it.
+        logLoopFailure(workerId, failure);
         sleep(POLL_INTERVAL_SECONDS);
       }
+    }
+  }
+
+  private static void logLoopFailure(int workerId, Throwable failure) {
+    try {
+      LOG.error("Unexpected error in search index retry worker {}", workerId, failure);
+    } catch (Throwable loggingFailure) {
+      // Logging allocates and can fail again while the heap is exhausted. Dropping this line is
+      // better than letting the error end the worker.
     }
   }
 

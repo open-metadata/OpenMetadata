@@ -146,6 +146,28 @@ class GenericBackgroundWorkerTest {
     }
   }
 
+  @Test
+  void pollerKeepsRunningJobsAfterAnOutOfMemoryError() throws InterruptedException {
+    JobDAO jobDao = mock(JobDAO.class);
+    BackgroundJob queuedJob = job(5L, "QUEUED_AFTER_ERROR");
+    when(jobDao.fetchPendingJob(anyBoolean()))
+        .thenThrow(new OutOfMemoryError("Java heap space"))
+        .thenReturn(Optional.of(queuedJob))
+        .thenReturn(Optional.empty());
+    when(jobDao.claimPendingJob(anyLong())).thenReturn(1);
+    when(jobDao.fetchJobById(anyLong())).thenReturn(Optional.empty());
+    CountDownLatch ran = new CountDownLatch(1);
+    GenericBackgroundWorker worker =
+        new GenericBackgroundWorker(jobDao, registry(countingDown(ran)));
+
+    worker.start();
+    try {
+      assertTrue(ran.await(15, TimeUnit.SECONDS), "a job queued after the error must still run");
+    } finally {
+      worker.stop();
+    }
+  }
+
   /** The handler reports the stop as a job failure; any other error takes the unexpected path. */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
@@ -285,6 +307,20 @@ class GenericBackgroundWorkerTest {
       @Override
       public void runJob(BackgroundJob job) {
         throw failure;
+      }
+
+      @Override
+      public boolean sendStatusToWebSocket() {
+        return false;
+      }
+    };
+  }
+
+  private static JobHandler countingDown(CountDownLatch ran) {
+    return new JobHandler() {
+      @Override
+      public void runJob(BackgroundJob job) {
+        ran.countDown();
       }
 
       @Override
