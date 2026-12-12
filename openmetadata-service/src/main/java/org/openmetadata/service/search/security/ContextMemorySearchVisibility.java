@@ -56,12 +56,13 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * clauses so the engine default {@code minimum_should_match = 1} applies (the {@link OMQueryBuilder}
  * abstraction exposes no way to set it explicitly).
  *
- * <p><b>A new visibility predicate needs three edits.</b> This class renders the rule as {@link
+ * <p><b>A new visibility predicate needs four edits.</b> This class renders the rule as {@link
  * OMQueryBuilder} clauses; {@link org.openmetadata.service.search.vector.VectorSearchQueryBuilder}
  * renders it as raw JSON (it serves both engines from a {@code StringBuilder}); {@link
  * org.openmetadata.service.resources.context.ContextMemoryVisibility#isVisibleToUser} decides it
- * in-memory for the REST read paths. Normal search additionally requires Approved status; direct
- * REST reads can still inspect a retired memory and its history.
+ * in-memory for the REST read paths. {@code VectorSearchMemoryAccess#permitsCurrentMemory}
+ * applies it to current memory rows during vector reads. Normal search additionally requires
+ * Approved status; direct REST reads can still inspect a retired memory and its history.
  *
  * <p>A caller may also ask, through its {@code entityStatus} filter, for the subject's own memories
  * that still await review ({@link #OWNER_PENDING_STATUSES}). Those are admitted for their owners

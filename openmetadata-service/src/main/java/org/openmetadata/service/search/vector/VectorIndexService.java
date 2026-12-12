@@ -176,11 +176,11 @@ public interface VectorIndexService {
   List<ChunkHit> searchChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext);
 
-  /** Ranked chunks of one parent, propagating embedding and search failures. */
+  /** Ranked chunks of one parent, propagating embedding, search, and memory lookup failures. */
   List<ChunkHit> requireChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext) throws IOException;
 
-  /** Ranked passages under the Search decision captured by the server caller. */
+  /** Ranked passages under the captured Search decision, propagating lookup failures. */
   List<ChunkHit> requireChunkHitsByParent(
       String parentId,
       String query,
