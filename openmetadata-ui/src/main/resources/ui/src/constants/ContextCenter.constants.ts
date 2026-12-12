@@ -13,6 +13,7 @@
 // ─── File type badge ──────────────────────────────────────────────────────────
 
 import { EntityFields } from '../enums/AdvancedSearch.enum';
+import { EntityType } from '../enums/entity.enum';
 import { Reason } from '../generated/api/context/extractionAvailability';
 import {
   ContextMemoryStatus,
@@ -21,6 +22,42 @@ import {
 } from '../generated/entity/context/contextMemory';
 import { ExploreQuickFilterField } from '../interface/quickFilter.interface';
 
+/**
+ * The data assets a document can be linked to; the server's ContextFileRepository.LINKABLE_ASSET_TYPES
+ * refuses anything else (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+ */
+export const DOCUMENT_LINKABLE_ASSET_TYPES: ReadonlySet<string> = new Set([
+  EntityType.API_COLLECTION,
+  EntityType.API_ENDPOINT,
+  EntityType.CHART,
+  EntityType.CONTAINER,
+  EntityType.DASHBOARD,
+  EntityType.DASHBOARD_DATA_MODEL,
+  EntityType.DATABASE,
+  EntityType.DATABASE_SCHEMA,
+  EntityType.DIRECTORY,
+  EntityType.FILE,
+  EntityType.METRIC,
+  EntityType.MLMODEL,
+  EntityType.PIPELINE,
+  EntityType.SEARCH_INDEX,
+  EntityType.SPREADSHEET,
+  EntityType.STORED_PROCEDURE,
+  EntityType.TABLE,
+  EntityType.TOPIC,
+  EntityType.WORKSHEET,
+]);
+
+/** Keeps the document panel's asset picker to what the server will link. */
+export const DOCUMENT_LINKABLE_ASSET_QUERY_FILTER = {
+  query: {
+    bool: {
+      must: [{ terms: { entityType: [...DOCUMENT_LINKABLE_ASSET_TYPES] } }],
+      must_not: [{ match: { isBot: true } }],
+    },
+  },
+};
+
 export const DOCUMENT_MAX_FILE_SIZE = 5 * 1024 * 1024;
 export const CONTEXT_FILE_ENTITY_TYPE = 'contextFile';
 /**
@@ -28,7 +65,8 @@ export const CONTEXT_FILE_ENTITY_TYPE = 'contextFile';
  * Extract response replaces a Documents row as it is; owners gate Extract and Retry
  * (ADR:2026-11-09-a-documents-owner-or-an-admin-starts-or-retries-its-extraction).
  */
-export const CONTEXT_FILE_FIELDS = 'owners,folder,memoryCount,neverExtracted';
+export const CONTEXT_FILE_FIELDS =
+  'owners,tags,domains,dataProducts,relatedEntities,folder,memoryCount,neverExtracted';
 
 /** What a document's owners and admins can do about its memories, by the document's state. */
 export enum MemoryExtractionAction {
@@ -69,6 +107,12 @@ export const ARTICLE_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
   { label: 'label.owner-plural', key: EntityFields.OWNERS },
   { label: 'label.tag', key: EntityFields.TAG },
   { label: 'label.tier', key: EntityFields.TIER },
+];
+
+// Options come from the `contextFile` search-index aggregations.
+export const DOCUMENT_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
+  ...ARTICLE_QUICK_FILTER_FIELDS,
+  { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
 ];
 
 export interface ArticleSortOption {

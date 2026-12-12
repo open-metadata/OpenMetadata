@@ -116,6 +116,20 @@ class ContextFileIndexTest {
         Boolean.FALSE, new ContextFileIndex(extracted).buildSearchIndexDoc().get("neverExtracted"));
   }
 
+  @Test
+  void theIndexedDocumentNeverNamesTheLinkedAssets() {
+    stubCommonFieldLookups();
+    EntityReference table =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType("table")
+            .withName("orders")
+            .withFullyQualifiedName("mysql.shop.public.orders");
+    ContextFile linked = processedFile().withRelatedEntities(List.of(table));
+
+    assertFalse(new ContextFileIndex(linked).buildSearchIndexDoc().containsKey("relatedEntities"));
+  }
+
   private static void stubCommonFieldLookups() {
     entityStaticMock
         .when(() -> Entity.getEntityTags(anyString(), any()))

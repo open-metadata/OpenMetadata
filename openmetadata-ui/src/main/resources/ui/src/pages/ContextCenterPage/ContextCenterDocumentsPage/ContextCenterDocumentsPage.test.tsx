@@ -19,11 +19,15 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { EntityFields } from '../../../enums/AdvancedSearch.enum';
 import {
   deleteDriveFile,
   getContextFileById,
   listContextFiles,
+  listFolders,
 } from '../../../rest/assetAPI';
+import { searchQuery } from '../../../rest/searchAPI';
+import { showErrorToast } from '../../../utils/ToastUtils';
 import ContextCenterDocumentsPage from './ContextCenterDocumentsPage';
 
 // Resource-level permission (getResourcePermission(KNOWLEDGE_PAGE)) — no prior
@@ -44,7 +48,10 @@ jest.mock('../../../rest/assetAPI', () => ({
     paging: { total: 1 },
   }),
   listFolders: jest.fn().mockResolvedValue({ data: [], paging: { total: 0 } }),
-  getContextFileById: jest.fn(),
+  // Opening a preview reads the document over REST, so the default resolves like the real call.
+  getContextFileById: jest.fn((id: string) =>
+    Promise.resolve({ id, name: `${id}.pdf` })
+  ),
   deleteDriveFile: jest.fn(),
   downloadDriveFiles: jest.fn(),
   bulkDeleteDriveFiles: jest.fn(),
@@ -117,17 +124,22 @@ jest.mock(
           canEdit,
           canDelete,
           data,
+          isLoading,
           previewFileId,
+          selectedFolderName,
           selectedIds,
+          onScrollEnd,
           onSelectFile,
           onClearSelection,
           onDeleteFile,
           onFileRefreshed,
           onFileUpdated,
+          onPreview,
         }) => (
           <div
             data-can-delete={String(Boolean(canDelete))}
             data-can-edit={String(Boolean(canEdit))}
+            data-file-count={String(data?.length ?? 0)}
             data-first-file-folder={data?.[0]?.folder?.name ?? ''}
             data-first-file-memory-count={String(data?.[0]?.memoryCount ?? '')}
             data-first-file-never-extracted={String(
@@ -137,13 +149,26 @@ jest.mock(
             data-first-file-visibility={
               data?.[0]?.shareConfig?.visibility ?? ''
             }
+            data-loading={String(Boolean(isLoading))}
             data-preview-file-id={previewFileId ?? ''}
+            data-selected-folder-name={selectedFolderName ?? ''}
             data-selected-ids={Array.from(selectedIds ?? []).join(',')}
             data-testid="documents-view">
+            <button
+              data-testid="scroll-end-btn"
+              onClick={() => onScrollEnd?.()}>
+              scroll-end
+            </button>
             <button
               data-testid="select-file-btn"
               onClick={() => onSelectFile?.('file-1')}>
               select
+            </button>
+            {/* Opens the first row, which on the search path is a search hit. */}
+            <button
+              data-testid="preview-first-row-btn"
+              onClick={() => onPreview?.(data?.[0])}>
+              preview
             </button>
             {/* What a PATCH returns: stored fields only. */}
             <button
@@ -197,12 +222,15 @@ jest.mock(
     __esModule: true,
     default: ({
       file,
+      isDetailLoaded,
       onFileRefreshed,
     }: {
       file: { id: string; processingStatus?: string };
+      isDetailLoaded?: boolean;
       onFileRefreshed?: (file: object) => void;
     }) => (
       <div
+        data-detail-loaded={String(isDetailLoaded)}
         data-file-status={file.processingStatus ?? ''}
         data-testid="document-preview-panel">
         <button
@@ -222,6 +250,61 @@ jest.mock(
     ),
   })
 );
+
+jest.mock(
+  '../../../components/ContextCenter/ArticlesListToolbar/ArticlesListToolbar',
+  () => ({
+    __esModule: true,
+    default: ({
+      quickFilters,
+      hasActiveFilters,
+      onClearFilters,
+    }: {
+      quickFilters: React.ReactNode;
+      hasActiveFilters: boolean;
+      onClearFilters: () => void;
+    }) => (
+      <div data-testid="documents-toolbar">
+        {quickFilters}
+        {hasActiveFilters && (
+          <button data-testid="clear-filters-btn" onClick={onClearFilters}>
+            clear-filters
+          </button>
+        )}
+      </div>
+    ),
+  })
+);
+
+const mockPiiTagFilter = {
+  key: 'tags.tagFQN',
+  label: 'label.tag',
+  value: [{ key: 'pii.sensitive', label: 'PII.Sensitive' }],
+};
+
+jest.mock('../../../components/Explore/ExploreQuickFilters', () => ({
+  __esModule: true,
+  default: ({
+    defaultQueryFilter,
+    index,
+    onFieldValueSelect,
+  }: {
+    defaultQueryFilter?: object;
+    index: string;
+    onFieldValueSelect: (field: object) => void;
+  }) => (
+    <div
+      data-default-query-filter={JSON.stringify(defaultQueryFilter ?? null)}
+      data-index={index}
+      data-testid="quick-filters">
+      <button
+        data-testid="select-tag-filter-btn"
+        onClick={() => onFieldValueSelect(mockPiiTagFilter)}>
+        tag
+      </button>
+    </div>
+  ),
+}));
 
 jest.mock(
   '../../../components/ContextCenter/UploadDocumentModal/UploadDocumentModal.component',
@@ -369,6 +452,101 @@ describe('ContextCenterDocumentsPage — previewed document', () => {
         ''
       );
     });
+  });
+
+  // A list row can be a search hit without relatedEntities; editing from it would replace links it never saw.
+  it('reads a previewed list row over REST before its governance becomes editable', async () => {
+    let resolveRead: ((file: object) => void) | undefined;
+    (getContextFileById as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRead = resolve;
+      })
+    );
+
+    render(
+      <MemoryRouter
+        initialEntries={['/context-center/documents?document=file-1']}>
+        <ContextCenterDocumentsPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('document-preview-panel')).toHaveAttribute(
+      'data-detail-loaded',
+      'false'
+    );
+    expect(getContextFileById).toHaveBeenCalledWith('file-1');
+
+    await act(async () => {
+      resolveRead?.({ id: 'file-1', name: 'file-1.pdf', relatedEntities: [] });
+    });
+
+    expect(screen.getByTestId('document-preview-panel')).toHaveAttribute(
+      'data-detail-loaded',
+      'true'
+    );
+  });
+
+  it('reads the open document again when its row is picked again', async () => {
+    render(
+      <MemoryRouter
+        initialEntries={['/context-center/documents?document=file-1']}>
+        <ContextCenterDocumentsPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('document-preview-panel')).toHaveAttribute(
+        'data-detail-loaded',
+        'true'
+      )
+    );
+
+    let resolveRead: ((file: object) => void) | undefined;
+    (getContextFileById as jest.Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRead = resolve;
+      })
+    );
+    fireEvent.click(screen.getByTestId('preview-first-row-btn'));
+
+    expect(screen.getByTestId('document-preview-panel')).toHaveAttribute(
+      'data-detail-loaded',
+      'false'
+    );
+    expect(getContextFileById).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveRead?.({ id: 'file-1', name: 'file-1.pdf' });
+    });
+
+    expect(screen.getByTestId('document-preview-panel')).toHaveAttribute(
+      'data-detail-loaded',
+      'true'
+    );
+  });
+
+  it('closes a preview whose document cannot be read', async () => {
+    (getContextFileById as jest.Mock).mockRejectedValueOnce(new Error('gone'));
+
+    render(
+      <MemoryRouter
+        initialEntries={['/context-center/documents?document=file-1']}>
+        <ContextCenterDocumentsPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalled());
+
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-preview-file-id',
+        ''
+      )
+    );
+
+    expect(
+      screen.queryByTestId('document-preview-panel')
+    ).not.toBeInTheDocument();
   });
 
   // A memory previewed from a document can link the copy it was reused from; the page stays mounted.
@@ -667,5 +845,265 @@ describe('ContextCenterDocumentsPage — extraction refreshes', () => {
       'data-file-status',
       'Failed'
     );
+  });
+});
+
+// Quick filters only exist on the `contextFile` search index, so an active filter routes the list
+// through search (as on the Articles page) and clearing it returns to the REST list.
+describe('ContextCenterDocumentsPage — quick filters', () => {
+  const tagClause = {
+    bool: { should: [{ term: { [EntityFields.TAG]: 'pii.sensitive' } }] },
+  };
+  const lastSearchRequest = () =>
+    (searchQuery as jest.Mock).mock.calls.at(-1)?.[0];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetResourcePermission.mockResolvedValue({});
+    (listContextFiles as jest.Mock).mockResolvedValue({
+      data: [{ id: 'file-1', name: 'file-1.pdf' }],
+      paging: { total: 1 },
+    });
+    (listFolders as jest.Mock).mockResolvedValue({
+      data: [{ id: 'folder-1', name: 'finance', displayName: 'Finance' }],
+      paging: { total: 1 },
+    });
+    (searchQuery as jest.Mock).mockResolvedValue({ hits: { hits: [] } });
+  });
+
+  it('routes a selected filter to the contextFile search index with its clause', async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-tag-filter-btn'));
+
+    await waitFor(() => expect(searchQuery).toHaveBeenCalled());
+
+    expect(screen.getByTestId('quick-filters')).toHaveAttribute(
+      'data-index',
+      'contextFile'
+    );
+    expect(lastSearchRequest()).toEqual(
+      expect.objectContaining({
+        pageNumber: 1,
+        searchIndex: 'contextFile',
+        queryFilter: { query: { bool: { must: [tagClause] } } },
+      })
+    );
+  });
+
+  it('puts the folder term in bool.must with the filter clause and scopes the facets to it', async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-folder-btn'));
+    fireEvent.click(screen.getByTestId('select-tag-filter-btn'));
+
+    const folderTerm = { term: { 'folder.id': 'folder-1' } };
+    await waitFor(() =>
+      expect(lastSearchRequest()?.queryFilter).toEqual({
+        query: { bool: { must: [tagClause, folderTerm] } },
+      })
+    );
+
+    expect(
+      JSON.parse(
+        screen
+          .getByTestId('quick-filters')
+          .getAttribute('data-default-query-filter') ?? 'null'
+      )
+    ).toEqual({ query: { bool: { must: [folderTerm] } } });
+  });
+
+  it('requests the next search page on scroll end', async () => {
+    (searchQuery as jest.Mock).mockImplementation(({ pageNumber, pageSize }) =>
+      Promise.resolve({
+        hits: {
+          total: { value: pageSize * 3 },
+          hits: [{ _source: { id: `file-page-${pageNumber}` } }],
+        },
+      })
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-tag-filter-btn'));
+
+    await waitFor(() => expect(searchQuery).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-loading',
+        'false'
+      )
+    );
+
+    expect(screen.getByTestId('documents-view')).toHaveAttribute(
+      'data-file-count',
+      '1'
+    );
+
+    fireEvent.click(screen.getByTestId('scroll-end-btn'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-file-count',
+        '2'
+      )
+    );
+
+    expect(lastSearchRequest()).toEqual(
+      expect.objectContaining({
+        pageNumber: 2,
+        queryFilter: { query: { bool: { must: [tagClause] } } },
+      })
+    );
+  });
+
+  it('steps back a page after a loaded row may have left the search results', async () => {
+    (searchQuery as jest.Mock).mockImplementation(({ pageNumber, pageSize }) =>
+      Promise.resolve({
+        hits: {
+          total: { value: pageSize * 3 },
+          hits: [{ _source: { id: `file-page-${pageNumber}` } }],
+        },
+      })
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-tag-filter-btn'));
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-loading',
+        'false'
+      )
+    );
+
+    // An edit (e.g. a new tier) can take the row out of the filtered results, moving the rest up.
+    fireEvent.click(screen.getByTestId('update-file-btn'));
+    (searchQuery as jest.Mock).mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('scroll-end-btn'));
+    });
+
+    // The row stayed, so the stepped-back page holds nothing new: the same scroll goes on to page 2.
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-file-count',
+        '2'
+      )
+    );
+
+    expect(
+      (searchQuery as jest.Mock).mock.calls.map(([req]) => req.pageNumber)
+    ).toEqual([1, 2]);
+  });
+
+  it('asks again for a search page that failed to load instead of skipping it', async () => {
+    let failSecondPage = true;
+    (searchQuery as jest.Mock).mockImplementation(
+      ({ pageNumber, pageSize }) => {
+        if (pageNumber === 2 && failSecondPage) {
+          failSecondPage = false;
+
+          return Promise.reject(new Error('boom'));
+        }
+
+        return Promise.resolve({
+          hits: {
+            total: { value: pageSize * 3 },
+            hits: [{ _source: { id: `file-page-${pageNumber}` } }],
+          },
+        });
+      }
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-tag-filter-btn'));
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-loading',
+        'false'
+      )
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('scroll-end-btn'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('scroll-end-btn'));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-file-count',
+        '2'
+      )
+    );
+
+    expect(lastSearchRequest()).toEqual(
+      expect.objectContaining({ pageNumber: 2 })
+    );
+  });
+
+  it('shows the no-results state, not onboarding or the empty folder, when a filter matches nothing', async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-folder-btn'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-selected-folder-name',
+        'Finance'
+      )
+    );
+
+    fireEvent.click(screen.getByTestId('select-tag-filter-btn'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-file-count',
+        '0'
+      )
+    );
+
+    expect(screen.getByTestId('documents-view')).toHaveAttribute(
+      'data-selected-folder-name',
+      ''
+    );
+    expect(
+      screen.queryByText('label.your-files-ready-for-ai-retrieval')
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the list, not onboarding, when a filter matches nothing and there are no folders', async () => {
+    (listFolders as jest.Mock).mockResolvedValue({
+      data: [],
+      paging: { total: 0 },
+    });
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-tag-filter-btn'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-file-count',
+        '0'
+      )
+    );
+
+    expect(screen.getByTestId('documents-toolbar')).toBeInTheDocument();
+  });
+
+  it('returns to the REST list when the filters are cleared', async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-tag-filter-btn'));
+
+    await waitFor(() => expect(searchQuery).toHaveBeenCalledTimes(1));
+    (listContextFiles as jest.Mock).mockClear();
+
+    fireEvent.click(screen.getByTestId('clear-filters-btn'));
+
+    await waitFor(() => expect(listContextFiles).toHaveBeenCalled());
+
+    expect(searchQuery).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('clear-filters-btn')).not.toBeInTheDocument();
   });
 });

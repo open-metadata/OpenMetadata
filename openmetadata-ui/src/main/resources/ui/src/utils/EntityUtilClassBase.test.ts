@@ -13,6 +13,7 @@
 
 import { EntityTabs, EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
+import { updateContextFile } from '../rest/assetAPI';
 import { EntityUtilClassBase } from './EntityUtilClassBase';
 import {
   getEntityDetailsPath,
@@ -109,6 +110,10 @@ jest.mock('../pages/SpreadsheetDetailsPage/SpreadsheetDetailsPage', () =>
 jest.mock('../pages/WorksheetDetailsPage/WorksheetDetailsPage', () =>
   jest.fn()
 );
+
+jest.mock('../rest/assetAPI', () => ({
+  updateContextFile: jest.fn(),
+}));
 
 jest.mock('../constants/LeftSidebar.constants', () => ({
   SIDEBAR_NESTED_KEYS: {},
@@ -348,6 +353,19 @@ describe('EntityUtilClassBase', () => {
       undefined,
       undefined
     );
+  });
+
+  describe('getEntityPatchAPI', () => {
+    it('patches a Context Center document through its own endpoint', async () => {
+      const patch = [{ op: 'add' as const, path: '/tags/0', value: {} }];
+
+      await entityUtil.getEntityPatchAPI(EntityType.CONTEXT_FILE)(
+        'id-1',
+        patch
+      );
+
+      expect(updateContextFile).toHaveBeenCalledWith('id-1', patch);
+    });
   });
 
   describe('getFqnParts', () => {

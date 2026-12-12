@@ -6,13 +6,25 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
@@ -26,22 +38,33 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.ContextFileContent;
 import org.openmetadata.schema.entity.data.ExtractionStats;
+import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.entity.data.ProcessingStatus;
+import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.search.IndexMappingLoader;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
+import org.openmetadata.service.cache.ListCountCache;
 import org.openmetadata.service.events.lifecycle.OrderedLaneExecutor;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.EntityRepository.Operation;
+import org.openmetadata.service.search.SearchConstants;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
 @Isolated
@@ -51,6 +74,8 @@ class ContextFileRepositoryTest {
   private final CollectionDAO.AssetDAO assets = mock(CollectionDAO.AssetDAO.class);
   private final CollectionDAO.ContextFileContentDAO contents =
       mock(CollectionDAO.ContextFileContentDAO.class);
+  private final CollectionDAO.EntityRelationshipDAO relationships =
+      mock(CollectionDAO.EntityRelationshipDAO.class);
 
   @BeforeEach
   void setUp() {
@@ -58,6 +83,7 @@ class ContextFileRepositoryTest {
     when(dao.contextFileDAO()).thenReturn(mock(CollectionDAO.ContextFileDAO.class));
     when(dao.contextFileContentDAO()).thenReturn(contents);
     when(dao.assetDAO()).thenReturn(assets);
+    when(dao.relationshipDAO()).thenReturn(relationships);
     Entity.setCollectionDAO(dao);
     Jdbi jdbi = mock(Jdbi.class);
     when(jdbi.onDemand(CollectionDAO.class)).thenReturn(dao);
@@ -205,6 +231,166 @@ class ContextFileRepositoryTest {
     assertTrue(repository.storageJsonNode(file).has("headContentId"));
   }
 
+  @Test
+  void linkedAssetsAreKeptOutOfTheStoredRow() {
+    ContextFile file = storedFile().withRelatedEntities(List.of(asset(Entity.TABLE)));
+
+    assertFalse(repository.storageJsonNode(file).has(ContextFileRepository.FIELD_RELATED_ENTITIES));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        Entity.USER,
+        Entity.TEAM,
+        Entity.DOMAIN,
+        Entity.DATA_PRODUCT,
+        ContextFileRepository.CONTEXT_FILE_ENTITY,
+        FolderRepository.FOLDER_ENTITY,
+        Entity.PAGE,
+        Entity.CONTEXT_MEMORY,
+        Entity.QUERY,
+        Entity.TEST_CASE,
+        Entity.DATABASE_SERVICE,
+        Entity.GLOSSARY_TERM,
+        Entity.TAG,
+        Entity.TABLE_COLUMN,
+        "relationshipType"
+      })
+  void onlyDataAssetsCanBeLinked(String type) {
+    List<EntityReference> refs = List.of(asset(Entity.TABLE), asset(type));
+
+    BadRequestException refused =
+        assertThrows(BadRequestException.class, () -> ContextFileRepository.requireAssets(refs));
+
+    assertEquals(
+        "A document's relatedEntities can only be data assets, not " + type + ".",
+        refused.getMessage());
+  }
+
+  @Test
+  void theLinkableTypesAreTheDataAssetAliasLessKnowledgeAndGovernanceTypes() throws IOException {
+    IndexMappingLoader.init();
+    Set<String> aliasMembers = new TreeSet<>();
+    IndexMappingLoader.getInstance()
+        .getIndexMapping()
+        .forEach(
+            (type, mapping) -> {
+              List<String> parents = mapping.getParentAliases(null);
+              if (parents != null && parents.contains(SearchConstants.DATA_ASSET)) {
+                aliasMembers.add(type);
+              }
+            });
+    aliasMembers.removeAll(
+        Set.of(
+            Entity.PAGE,
+            Entity.GLOSSARY_TERM,
+            Entity.TAG,
+            Entity.DATA_PRODUCT,
+            Entity.TABLE_COLUMN));
+
+    assertEquals(aliasMembers, new TreeSet<>(ContextFileRepository.LINKABLE_ASSET_TYPES));
+  }
+
+  @Test
+  void anAssetThatDoesNotExistIsNotFound() {
+    EntityReference table = asset(Entity.TABLE);
+    EntityReference gone = asset(Entity.TABLE);
+    List<EntityReference> refs = List.of(table, gone);
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity
+          .when(() -> Entity.getEntityReferencesByIds(eq(Entity.TABLE), anyList(), any()))
+          .thenReturn(List.of(stored(table, false)));
+
+      EntityNotFoundException missing =
+          assertThrows(
+              EntityNotFoundException.class,
+              () -> ContextFileRepository.requireExistingAssets(refs));
+
+      assertTrue(missing.getMessage().contains(gone.getId().toString()));
+    }
+  }
+
+  @Test
+  void aDeletedAssetIsNotFound() {
+    EntityReference table = asset(Entity.TABLE);
+    List<EntityReference> refs = List.of(table);
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity
+          .when(() -> Entity.getEntityReferencesByIds(eq(Entity.TABLE), anyList(), any()))
+          .thenReturn(List.of(stored(table, true)));
+
+      assertThrows(
+          EntityNotFoundException.class, () -> ContextFileRepository.requireExistingAssets(refs));
+    }
+  }
+
+  @Test
+  void existingAssetsAreLinkedWithTheirNames() {
+    EntityReference table = asset(Entity.TABLE);
+    List<EntityReference> refs = List.of(table);
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity
+          .when(() -> Entity.getEntityReferencesByIds(eq(Entity.TABLE), anyList(), any()))
+          .thenReturn(List.of(stored(table, false)));
+
+      List<EntityReference> linked = ContextFileRepository.requireExistingAssets(refs);
+
+      assertEquals(1, linked.size());
+      assertEquals("orders", linked.get(0).getName());
+      assertNull(ContextFileRepository.requireExistingAssets(null));
+    }
+  }
+
+  @Test
+  void assetsAndNoLinksPassTheAssetCheck() {
+    List<EntityReference> assets = List.of(asset(Entity.TABLE), asset(Entity.DASHBOARD));
+
+    assertEquals(assets, ContextFileRepository.requireAssets(assets));
+    assertNull(ContextFileRepository.requireAssets(null));
+  }
+
+  @Test
+  void linkingAndUnlinkingTwiceChangesNothing() {
+    EntityReference table = asset(Entity.TABLE);
+    EntityReference dashboard = asset(Entity.DASHBOARD);
+
+    assertEquals(
+        List.of(dashboard),
+        ContextFileRepository.assetsToLink(List.of(table), List.of(table, dashboard, dashboard)));
+    assertEquals(
+        List.of(), ContextFileRepository.assetsToLink(List.of(table, dashboard), List.of(table)));
+    assertEquals(
+        List.of(table),
+        ContextFileRepository.assetsToUnlink(List.of(table, dashboard), List.of(table)));
+    assertEquals(
+        List.of(), ContextFileRepository.assetsToUnlink(List.of(dashboard), List.of(table)));
+  }
+
+  @Test
+  void anAssetNamedTwiceIsLinkedOnce() {
+    EntityReference table = asset(Entity.TABLE);
+    EntityReference dashboard = asset(Entity.DASHBOARD);
+
+    assertEquals(
+        List.of(table, dashboard),
+        ContextFileRepository.distinctById(List.of(table, dashboard, table)));
+    assertNull(ContextFileRepository.distinctById(null));
+  }
+
+  private static EntityReference asset(String type) {
+    return new EntityReference().withId(UUID.randomUUID()).withType(type);
+  }
+
+  private static EntityReference stored(EntityReference asset, boolean deleted) {
+    return new EntityReference()
+        .withId(asset.getId())
+        .withType(asset.getType())
+        .withName("orders")
+        .withFullyQualifiedName("mysql.shop.public.orders")
+        .withDeleted(deleted);
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void indexingAfterProcessingUsesTheExtractedBody(boolean snapshotExistedAtUpload)
@@ -267,6 +453,102 @@ class ContextFileRepositoryTest {
     return uploadedWhileExtractionWasOff()
         .withExtractionStats(
             new ExtractionStats().withChunksTotal(1).withChunksProcessed(1).withPillsCreated(0));
+  }
+
+  @Test
+  void aFoldersContentsLeaveOutItsFilesLinkedAssets() {
+    Jdbi jdbi = mock(Jdbi.class);
+    CollectionDAO dao = mock(CollectionDAO.class);
+    when(jdbi.onDemand(CollectionDAO.class)).thenReturn(dao);
+    when(dao.folderDAO()).thenReturn(mock(CollectionDAO.FolderDAO.class));
+    FolderRepository folders = spy(new FolderRepository(jdbi));
+    Folder folder = new Folder().withId(UUID.randomUUID());
+    doReturn(List.of(asset(ContextFileRepository.CONTEXT_FILE_ENTITY)))
+        .when(folders)
+        .findTo(
+            folder.getId(),
+            FolderRepository.FOLDER_ENTITY,
+            Relationship.CONTAINS,
+            ContextFileRepository.CONTEXT_FILE_ENTITY);
+    ContextFileRepository files = spy(repository);
+    doReturn(List.of()).when(files).get(isNull(), anyList(), any(Fields.class), any());
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity
+          .when(() -> Entity.getEntityRepository(ContextFileRepository.CONTEXT_FILE_ENTITY))
+          .thenReturn(files);
+
+      folders.getChildFileEntities(folder);
+
+      ArgumentCaptor<Fields> read = ArgumentCaptor.forClass(Fields.class);
+      verify(files).get(isNull(), anyList(), read.capture(), any());
+      assertFalse(read.getValue().contains(ContextFileRepository.FIELD_RELATED_ENTITIES));
+      assertTrue(read.getValue().contains(Entity.FIELD_OWNERS));
+    }
+  }
+
+  @Test
+  void onlyDataAssetsAreReadBackAsLinks() {
+    ContextFile file = storedFile();
+    EntityReference table = asset(Entity.TABLE);
+    EntityReference term = asset(Entity.GLOSSARY_TERM);
+    when(relationships.findFromBatch(
+            List.of(file.getId().toString()),
+            Relationship.RELATED_TO.ordinal(),
+            Include.NON_DELETED))
+        .thenReturn(List.of(edge(table, file), edge(term, file)));
+    EntityRelationshipRepository references = mock(EntityRelationshipRepository.class);
+    when(references.getEntityReferences(anyList(), eq(Include.NON_DELETED)))
+        .thenAnswer(
+            call ->
+                call.<List<EntityRelationshipRecord>>getArgument(0).stream()
+                    .map(
+                        record ->
+                            new EntityReference()
+                                .withId(record.getId())
+                                .withType(record.getType())
+                                .withName(record.getType()))
+                    .toList());
+    try (var entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity.when(Entity::getEntityRelationshipRepository).thenReturn(references);
+
+      List<EntityReference> linked =
+          repository.relatedEntitiesByFileId(List.of(file)).get(file.getId().toString());
+
+      assertEquals(List.of(table.getId()), linked.stream().map(EntityReference::getId).toList());
+    }
+  }
+
+  private static CollectionDAO.EntityRelationshipObject edge(
+      EntityReference asset, ContextFile file) {
+    return CollectionDAO.EntityRelationshipObject.builder()
+        .fromId(asset.getId().toString())
+        .fromEntity(asset.getType())
+        .toId(file.getId().toString())
+        .toEntity(ContextFileRepository.CONTEXT_FILE_ENTITY)
+        .relation(Relationship.RELATED_TO.ordinal())
+        .build();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aLinkChangeDropsTheCachedListingTotals(boolean linksChanged) {
+    ContextFile original = storedFile();
+    ChangeDescription change = new ChangeDescription().withPreviousVersion(0.1);
+    if (linksChanged) {
+      EntityUtil.fieldAdded(
+          change, ContextFileRepository.FIELD_RELATED_ENTITIES, List.of(asset(Entity.TABLE)));
+    } else {
+      EntityUtil.fieldUpdated(change, "description", "old", "new");
+    }
+    ContextFile updated =
+        JsonUtils.deepCopy(original, ContextFile.class).withIncrementalChangeDescription(change);
+    try (var counts = mockStatic(ListCountCache.class)) {
+      repository.postUpdate(original, updated);
+
+      counts.verify(
+          () -> ListCountCache.invalidate(ContextFileRepository.CONTEXT_FILE_ENTITY),
+          times(linksChanged ? 1 : 0));
+    }
   }
 
   private ContextFile storedFile() {

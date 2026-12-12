@@ -190,7 +190,7 @@ public class FolderResource extends EntityResource<Folder, FolderRepository> {
     List<MetadataOperation> operations =
         ViewOperations.forFields(
             ContextFileRepository.CONTEXT_FILE_ENTITY,
-            fileRepository.getFields(ContextFileResource.FIELDS));
+            fileRepository.getFields(ContextFileResource.FOLDER_CONTENT_FIELDS));
     return fileRepository.retainVisible(files, securityContext, viewPermissionFilter, operations);
   }
 

@@ -84,6 +84,9 @@ export const defaultHandlers = [
   http.get('/api/v1/announcements', () => HttpResponse.json(EMPTY_LIST)),
   http.get('/api/v1/conversations', () => HttpResponse.json(EMPTY_LIST)),
   http.get('/api/v1/contextCenter/pages', () => HttpResponse.json(EMPTY_LIST)),
+  http.get('/api/v1/contextCenter/drive/files', () =>
+    HttpResponse.json(EMPTY_LIST)
+  ),
   http.get('/api/v1/tasks', () => HttpResponse.json(EMPTY_LIST)),
   http.get('/api/v1/tasks/count', () =>
     HttpResponse.json({ open: 0, completed: 0, total: 0 })

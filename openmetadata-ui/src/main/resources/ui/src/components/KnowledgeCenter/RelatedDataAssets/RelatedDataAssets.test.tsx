@@ -15,7 +15,12 @@ import { MemoryRouter } from 'react-router-dom';
 import RelatedDataAssets from './RelatedDataAssets';
 
 jest.mock('./RelatedDataAssetsForm', () => ({
-  RelatedDataAssetsForm: () => <div data-testid="dataAssetsForm" />,
+  RelatedDataAssetsForm: ({ queryFilter }: { queryFilter?: object }) => (
+    <div
+      data-query-filter={JSON.stringify(queryFilter ?? null)}
+      data-testid="dataAssetsForm"
+    />
+  ),
 }));
 
 const mockRelatedDataAssets = [
@@ -36,6 +41,28 @@ jest.mock('utils/EntityIconUtils', () => ({
 }));
 
 describe('RelatedDataAssets', () => {
+  it('hands its picker filter to the form it edits with', async () => {
+    const queryFilter = { query: { bool: { must: [{ term: { a: 1 } }] } } };
+    render(
+      <RelatedDataAssets
+        hasPermission
+        queryFilter={queryFilter}
+        relatedDataAssets={mockRelatedDataAssets}
+        onRelatedDataAssetsUpdate={mockOnRelatedDataAssetsUpdate}
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('edit-data-assets'));
+    });
+
+    expect(screen.getByTestId('dataAssetsForm')).toHaveAttribute(
+      'data-query-filter',
+      JSON.stringify(queryFilter)
+    );
+  });
+
   it('should render', () => {
     render(
       <RelatedDataAssets
