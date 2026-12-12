@@ -165,6 +165,11 @@ public final class EntityUtil {
               && constraint1.getColumns().equals(constraint2.getColumns())
               && Objects.equals(constraint1.getReferredColumns(), constraint2.getReferredColumns());
 
+  public static final BiPredicate<TableConstraint, TableConstraint> tableConstraintStateMatch =
+      (constraint1, constraint2) ->
+          tableConstraintMatch.test(constraint1, constraint2)
+              && constraint1.getRelationshipType() == constraint2.getRelationshipType();
+
   /**
    * Sort a constraint's column and referredColumn lists together as pairs keyed by the local
    * column name, so that the FK mapping {@code columns[i] → referredColumns[i]} is preserved

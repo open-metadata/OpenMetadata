@@ -96,6 +96,23 @@ class EntityUtilTest {
     assertFalse(EntityUtil.tableConstraintMatch.test(empty, missing));
   }
 
+  @Test
+  void testTableConstraintStateMatch_relationshipType() {
+    final TableConstraint manyToOne =
+        constraintWithReferences(List.of("schema.parent.id"))
+            .withRelationshipType(TableConstraint.RelationshipType.MANY_TO_ONE);
+    final TableConstraint sameManyToOne =
+        constraintWithReferences(List.of("schema.parent.id"))
+            .withRelationshipType(TableConstraint.RelationshipType.MANY_TO_ONE);
+    final TableConstraint oneToOne =
+        constraintWithReferences(List.of("schema.parent.id"))
+            .withRelationshipType(TableConstraint.RelationshipType.ONE_TO_ONE);
+
+    assertTrue(EntityUtil.tableConstraintStateMatch.test(manyToOne, sameManyToOne));
+    assertFalse(EntityUtil.tableConstraintStateMatch.test(manyToOne, oneToOne));
+    assertTrue(EntityUtil.tableConstraintMatch.test(manyToOne, oneToOne));
+  }
+
   private static TableConstraint constraintWithReferences(List<String> references) {
     return new TableConstraint()
         .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)

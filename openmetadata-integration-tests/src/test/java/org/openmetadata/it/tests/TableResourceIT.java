@@ -7259,6 +7259,38 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
         "Correcting the column pairing must keep the link to the referred table");
   }
 
+  @Test
+  void put_foreignKeyRelationshipTypeChange(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table parent = createEntity(createMinimalRequest(ns));
+    TableConstraint foreignKey =
+        new TableConstraint()
+            .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+            .withColumns(List.of("parent_id"))
+            .withReferredColumns(List.of(parent.getFullyQualifiedName() + ".id"))
+            .withRelationshipType(TableConstraint.RelationshipType.MANY_TO_ONE);
+    CreateTable request =
+        new CreateTable()
+            .withName(ns.prefix("child"))
+            .withDatabaseSchema(parent.getDatabaseSchema().getFullyQualifiedName())
+            .withColumns(List.of(ColumnBuilder.of("parent_id", "BIGINT").build()))
+            .withTableConstraints(List.of(foreignKey));
+    Table child = createEntity(request);
+    String id = child.getId().toString();
+    assertEquals(
+        List.of(foreignKey), getEntityWithFields(id, "tableConstraints").getTableConstraints());
+
+    foreignKey.setRelationshipType(TableConstraint.RelationshipType.ONE_TO_ONE);
+    client.tables().createOrUpdate(request);
+    Table stored = getEntityWithFields(id, "tableConstraints");
+    assertEquals(List.of(foreignKey), stored.getTableConstraints());
+    assertTrue(stored.getVersion() > child.getVersion());
+    assertEquals(List.of(parent.getId()), relatedTables(child));
+
+    client.tables().createOrUpdate(request);
+    assertEquals(stored.getVersion(), getEntityWithFields(id, "tableConstraints").getVersion());
+  }
+
   private static List<UUID> relatedTables(Table table) {
     return Entity.getCollectionDAO()
         .relationshipDAO()
