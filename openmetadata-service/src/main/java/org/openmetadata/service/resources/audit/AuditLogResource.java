@@ -413,9 +413,10 @@ public class AuditLogResource {
    * <p>Authorization model (checked in order):
    *
    * <ul>
-   *   <li>If entityFQN AND entityType are provided: Check VIEW_BASIC on the specific entity
-   *   <li>If serviceName AND entityType are provided: Check VIEW_BASIC on the service
-   *   <li>Otherwise: Require global AUDIT_LOGS permission (admin-only)
+   *   <li>If entityFQN AND a registered entityType are provided: Check VIEW_BASIC on the entity
+   *   <li>If serviceName AND a registered entityType are provided: Check VIEW_BASIC on the service
+   *   <li>Otherwise, including an entityType that is not an entity such as {@code
+   *       mcpConfiguration}: Require global AUDIT_LOGS permission (admin-only)
    * </ul>
    *
    * @return the id of the change set whose rows the caller may read through the draft read right,
@@ -426,7 +427,9 @@ public class AuditLogResource {
   private UUID authorizeAuditLogAccess(
       SecurityContext securityContext, String serviceName, String entityType, String entityFqn) {
     UUID changeSetId = null;
-    if (!nullOrEmpty(entityFqn) && !nullOrEmpty(entityType)) {
+    boolean registeredEntity =
+        !nullOrEmpty(entityType) && Entity.getEntityClassFromType(entityType) != null;
+    if (!nullOrEmpty(entityFqn) && registeredEntity) {
       // Entity-level authorization: user needs VIEW_BASIC on the specific entity
       ResourceContext<?> entityContext = new ResourceContext<>(entityType, null, entityFqn);
       OperationContext viewOp = new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
@@ -434,7 +437,7 @@ public class AuditLogResource {
       if (Entity.ONTOLOGY_CHANGE_SET.equals(entityType)) {
         changeSetId = authorizeChangeSetOperations(securityContext, entityFqn);
       }
-    } else if (!nullOrEmpty(serviceName) && !nullOrEmpty(entityType)) {
+    } else if (!nullOrEmpty(serviceName) && registeredEntity) {
       // Service-level authorization: user needs VIEW_BASIC on the service
       String serviceType = Entity.getServiceType(entityType);
       ResourceContext<?> serviceContext = new ResourceContext<>(serviceType, null, serviceName);
@@ -445,7 +448,7 @@ public class AuditLogResource {
         changeSetId = authorizeChangeSetOperations(securityContext, serviceName);
       }
     } else {
-      // Global audit log access: requires AUDIT_LOGS permission (admin-only)
+      // Global audit log access (including system-setting entries): requires AUDIT_LOGS (admin)
       OperationContext operationContext =
           new OperationContext(Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS);
       authorizer.authorize(securityContext, operationContext, AuditLogResourceContext.INSTANCE);
