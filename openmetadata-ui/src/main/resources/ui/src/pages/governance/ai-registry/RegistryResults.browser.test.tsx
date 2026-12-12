@@ -46,12 +46,15 @@ const renderTable = async (
     },
     assignees
   );
-  await renderWithApp(<RegistryResults rows={[skill]} view="table" />, {
-    path: '/ai-registry',
-    url: '/ai-registry',
-  });
+  const { container } = await renderWithApp(
+    <RegistryResults rows={[skill]} view="table" />,
+    {
+      path: '/ai-registry',
+      url: '/ai-registry',
+    }
+  );
 
-  return registryTask;
+  return { container, task: registryTask };
 };
 
 const taskPath = `/ai-registry/aiSkill/${skill.fullyQualifiedName}/activity_feed/tasks?taskId=`;
@@ -60,7 +63,7 @@ it.each([DEFAULT_APP_MODE, AI_APP_MODE])(
   'opens the asset review task on click in %s mode',
   async (mode) => {
     useAppModeStore.getState().setMode(mode);
-    const task = await renderTable();
+    const { task } = await renderTable();
 
     await page.getByRole('link', { name: 'Review', exact: true }).click();
 
@@ -69,7 +72,7 @@ it.each([DEFAULT_APP_MODE, AI_APP_MODE])(
 );
 
 it('opens the focused review link with Enter', async () => {
-  const task = await renderTable();
+  const { task } = await renderTable();
   const link = page.getByRole('link', { name: 'Review', exact: true });
 
   await expect.element(link).toBeVisible();
@@ -85,13 +88,25 @@ it('opens the focused review link with Enter', async () => {
 });
 
 it('keeps the registry open when modifier-clicking the review link', async () => {
-  const task = await renderTable();
+  const { container, task } = await renderTable();
   const link = page.getByRole('link', { name: 'Review', exact: true });
 
   await expect.element(link).toHaveAttribute('href', taskPath + task.id);
 
+  // Observe the click after React handles it. Booting the app in another tab
+  // would unregister the mock service worker shared by the remaining tests.
+  let browserWouldNavigate = false;
+  container.addEventListener(
+    'click',
+    (event) => {
+      browserWouldNavigate = !event.defaultPrevented;
+      event.preventDefault();
+    },
+    { once: true }
+  );
   await link.click({ modifiers: ['ControlOrMeta'] });
 
+  expect(browserWouldNavigate).toBe(true);
   expect(currentUrl()).toBe('/ai-registry');
 });
 
@@ -123,7 +138,7 @@ it('hides Review from an unassigned administrator while retaining the request at
 
 it('shows Review to a member of the assigned reviewer team', async () => {
   const team = { id: 'governance-team', type: 'team' };
-  const task = await renderTable([team], {
+  const { task } = await renderTable([team], {
     ...ADMIN_USER,
     isAdmin: false,
     teams: [team],
