@@ -815,7 +815,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * type alone cannot see the rows a condition allows. A listing through another entity, such as a
    * service, and a listing the policies refuse keep the check and its error.
    */
-  private void authorizeListing(
+  protected final void authorizeListing(
       SecurityContext securityContext,
       OperationContext operationContext,
       ResourceContextInterface resourceContext,
