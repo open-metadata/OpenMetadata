@@ -48,7 +48,6 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.resources.datainsight.system.DataInsightSystemChartResource;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchGateway;
-import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -545,8 +544,8 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
   }
 
   /**
-   * A chart preview for {@code caller}. {@code filter} is the caller's own; {@code scope}, the
-   * navbar domain pick, is added to it.
+   * A chart preview for {@code caller}, under the caller's search access policy. {@code filter} is
+   * the caller's own; {@code scope}, the navbar domain pick, is added to it.
    */
   public DataInsightCustomChartResultList getPreviewData(
       DataInsightCustomChart chart,
@@ -556,10 +555,6 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
       String scope,
       SubjectContext caller)
       throws IOException {
-    // A preview reads the Data Insights snapshots, which search access policies do not cover.
-    if (scopesSnapshotsUnderAccessControl(filter, caller)) {
-      return new DataInsightCustomChartResultList();
-    }
     filter = combineFilters(filter, scope);
     if (chart.getChartDetails() != null && filter != null) {
       HashMap chartDetails = (LinkedHashMap<String, Object>) chart.getChartDetails();
@@ -573,19 +568,6 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
     }
     return gateway()
         .buildDIChart(chart, startTimestamp, endTimestamp, false, AccessScope.forUser(caller));
-  }
-
-  private static boolean underSearchAccessControl(SubjectContext caller) {
-    return caller != null && !caller.isAdmin() && SearchUtils.isAccessControlEnabled();
-  }
-
-  /**
-   * Snapshots are not covered by search access policies, so for a caller under them a snapshot
-   * chart scoped by their own filter comes back empty, never unscoped under a scoped label
-   * (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads).
-   */
-  private static boolean scopesSnapshotsUnderAccessControl(String filter, SubjectContext caller) {
-    return !nullOrEmpty(filter) && underSearchAccessControl(caller);
   }
 
   private static SubjectContext ownerSubject(StreamingSession session) {
@@ -674,11 +656,9 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
       String serviceName,
       AccessScope access)
       throws IOException {
-    SubjectContext caller = access.subjectOrNull();
     HashMap<String, DataInsightCustomChartResultList> result = new HashMap<>();
-    // Live charts aggregate search documents under the caller's access policies; the snapshots
-    // behind the other charts are not covered by them.
-    boolean emptyScopedSnapshots = !live && scopesSnapshotsUnderAccessControl(filter, caller);
+    // Live and snapshot charts alike aggregate under the caller's search access policy
+    // (ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy).
     filter = combineFilters(filter, scope);
     if (chartNames == null) {
       return result;
@@ -688,9 +668,7 @@ public class DataInsightSystemChartRepository extends EntityRepository<DataInsig
       DataInsightCustomChart chart =
           Entity.getEntityByName(DATA_INSIGHT_CUSTOM_CHART, chartName, "", Include.NON_DELETED);
 
-      if (chart != null && emptyScopedSnapshots) {
-        result.put(chartName, new DataInsightCustomChartResultList());
-      } else if (chart != null) {
+      if (chart != null) {
         if (chart.getChartDetails() != null && filter != null) {
           HashMap chartDetails = (LinkedHashMap<String, Object>) chart.getChartDetails();
           if (chartDetails.get("metrics") != null) {

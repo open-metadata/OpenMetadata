@@ -73,7 +73,6 @@ import {
 import { CUSTOM_DATE_RANGE_KEY } from '../../utils/DatePickerMenuUtils';
 import { getSettingPath } from '../../utils/RouterUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
-import './AuditLogsPage.less';
 
 type CorePickerProps = Parameters<typeof DateRangePicker>[0];
 
@@ -434,7 +433,7 @@ const AuditLogsPage = () => {
 
   const renderExportProgress = () =>
     exportJob?.status === 'IN_PROGRESS' ? (
-      <div className="export-progress-container">
+      <div className="export-progress-container tw:rounded-md tw:bg-utility-gray-100 tw:p-3">
         <ProgressBar
           className="tw:h-1.5"
           value={

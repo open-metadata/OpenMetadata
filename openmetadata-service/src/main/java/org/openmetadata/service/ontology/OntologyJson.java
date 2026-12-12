@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.DecimalNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.Comparator;
 import java.util.Map;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -25,6 +26,23 @@ public final class OntologyJson {
       return READER.readValue(json);
     } catch (JsonProcessingException exception) {
       throw new JsonParsingException("Unable to read ontology content", exception);
+    }
+  }
+
+  /** Keep pre-annotation release and pack digests, and ignore insertion order in this RDF set. */
+  static void normalizeTextAnnotations(final ObjectNode object) {
+    if (object.get("textAnnotations") instanceof ArrayNode annotations) {
+      if (annotations.isEmpty()) {
+        object.remove("textAnnotations");
+      } else {
+        final ArrayNode sorted = object.arrayNode();
+        annotations
+            .valueStream()
+            .map(OntologyJson::canonical)
+            .sorted(Comparator.comparing(JsonNode::toString))
+            .forEach(sorted::add);
+        object.set("textAnnotations", sorted);
+      }
     }
   }
 

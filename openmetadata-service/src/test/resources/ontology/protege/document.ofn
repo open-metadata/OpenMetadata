@@ -1,0 +1,85 @@
+Prefix(:=<https://example.org/studio-interop#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Prefix(xml:=<http://www.w3.org/XML/1998/namespace>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+
+
+Ontology(<https://example.org/studio-interop>
+<https://example.org/studio-interop/v1>
+
+Declaration(Class(:Child))
+Declaration(Class(:OnlyChild))
+Declaration(Class(:Parent))
+Declaration(Class(:Person))
+Declaration(ObjectProperty(:hasChild))
+Declaration(ObjectProperty(:hasGrandchild))
+Declaration(ObjectProperty(:hasParent))
+Declaration(DataProperty(:age))
+Declaration(NamedIndividual(:alice))
+Declaration(NamedIndividual(:bob))
+
+############################
+#   Object Properties
+############################
+
+# Object Property: :hasChild (:hasChild)
+
+InverseObjectProperties(:hasChild :hasParent)
+ObjectPropertyDomain(:hasChild :Person)
+ObjectPropertyRange(:hasChild :Person)
+
+
+############################
+#   Data Properties
+############################
+
+# Data Property: :age (:age)
+
+FunctionalDataProperty(:age)
+DataPropertyRange(:age xsd:integer)
+
+
+
+############################
+#   Classes
+############################
+
+# Class: :Child (:Child)
+
+SubClassOf(:Child :Person)
+
+# Class: :OnlyChild (:OnlyChild)
+
+SubClassOf(:OnlyChild ObjectExactCardinality(1 :hasParent :Person))
+DisjointClasses(:OnlyChild :Parent)
+
+# Class: :Parent (:Parent)
+
+EquivalentClasses(:Parent ObjectSomeValuesFrom(:hasChild :Person))
+SubClassOf(:Parent :Person)
+
+# Class: :Person (Person)
+
+AnnotationAssertion(rdfs:label :Person "Person"@en)
+AnnotationAssertion(rdfs:label :Person "Personne"@fr)
+
+
+############################
+#   Named Individuals
+############################
+
+# Individual: :alice (:alice)
+
+ClassAssertion(:Person :alice)
+ObjectPropertyAssertion(:hasChild :alice :bob)
+
+# Individual: :bob (:bob)
+
+ClassAssertion(:Person :bob)
+DataPropertyAssertion(:age :bob "7"^^xsd:integer)
+
+
+SubObjectPropertyOf(ObjectPropertyChain(:hasChild :hasChild) :hasGrandchild)
+)

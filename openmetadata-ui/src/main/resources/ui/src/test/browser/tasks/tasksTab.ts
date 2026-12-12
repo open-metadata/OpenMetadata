@@ -14,6 +14,7 @@ import { ToastProvider } from '@openmetadata/ui-core-components';
 import { createElement, Fragment, ReactNode } from 'react';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { TableProfile } from '../../../generated/entity/data/table';
 import { Task } from '../../../generated/entity/tasks/task';
 import { EntityReference } from '../../../generated/type/entityReference';
 import { queryClient } from '../../../queryClient';
@@ -23,7 +24,9 @@ import {
   EntityLike,
   mountEntityPage,
 } from '../entity-matrix/entityMatrix';
+import { serveTableProfile } from '../fixtures/dataQuality';
 import { DATA_CONSUMER, Persona } from '../fixtures/personas';
+import { makeTable } from '../fixtures/table';
 // Registers the `getByCSS` locator.
 import '../entity-matrix/entityMatrix';
 import { networkIdle } from '../network';
@@ -40,6 +43,11 @@ export const ABOUT: EntityReference = tableRef(
 );
 
 /** A non-admin user, under the DataConsumer role, by name. */
+export const ABOUT_PROFILE: TableProfile = {
+  rowCount: 120,
+  timestamp: Date.now(),
+};
+
 export const personaOf = (
   name: string,
   i: number,
@@ -75,6 +83,7 @@ export const openTasksTab = async (
 ): Promise<TaskServer> => {
   queryClient.clear();
   const tasksServer = serveTasks(tasks, refOf(persona));
+  serveTableProfile(makeTable({ profile: ABOUT_PROFILE }));
   await mountEntityPage(
     { ...TABLE, make: () => ({ ...base, owners } as EntityLike) },
     persona,

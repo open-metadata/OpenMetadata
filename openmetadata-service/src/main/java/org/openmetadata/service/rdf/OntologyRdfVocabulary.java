@@ -19,6 +19,8 @@ final class OntologyRdfVocabulary {
   static final Property DISPLAY_NAME_INTENT =
       ResourceFactory.createProperty(NAMESPACE + "displayNameIntent");
   static final Property ABSTRACT = ResourceFactory.createProperty(NAMESPACE + "abstract");
+  static final Property SOURCE_VERSION_IRI =
+      ResourceFactory.createProperty(NAMESPACE + "sourceVersionIRI");
   static final Property BOUND_ASSET = ResourceFactory.createProperty(NAMESPACE + "boundAsset");
   static final Set<Resource> ANNOTATIONS =
       Set.of(
@@ -28,7 +30,8 @@ final class OntologyRdfVocabulary {
           IDENTIFIER_INTENT,
           DISPLAY_NAME_INTENT,
           ABSTRACT,
-          BOUND_ASSET);
+          BOUND_ASSET,
+          SOURCE_VERSION_IRI);
 
   private OntologyRdfVocabulary() {}
 

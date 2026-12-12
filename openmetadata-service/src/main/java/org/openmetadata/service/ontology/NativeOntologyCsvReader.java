@@ -25,6 +25,7 @@ import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyExpressionKind;
 import org.openmetadata.schema.type.OntologyLiteral;
 import org.openmetadata.schema.type.OntologyPropertyKind;
+import org.openmetadata.schema.type.OntologyTextAnnotation;
 import org.openmetadata.schema.type.RelationshipCharacteristic;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.ontology.NativeOntologyCsvCells.Cell;
@@ -49,6 +50,7 @@ final class NativeOntologyCsvReader {
   private final Map<String, Integer> propertyRows = new HashMap<>();
   private NativeOntologyDocument.Header header;
   private int headerRow;
+  private int columns;
   private int statements;
   private int definitionRows;
 
@@ -80,11 +82,13 @@ final class NativeOntologyCsvReader {
         "Native ontology CSV must contain at most 10 MiB of data");
   }
 
-  private static void requireHeader(final Iterator<CSVRecord> records) {
-    if (!records.hasNext() || !NativeOntologyCsvCodec.isHeaderRecord(records.next())) {
+  private void requireHeader(final Iterator<CSVRecord> records) {
+    final CSVRecord header = records.hasNext() ? records.next() : null;
+    if (header == null || !NativeOntologyCsvCodec.isHeaderRecord(header)) {
       throw new BadRequestException(
           "CSV row 1: the header must be exactly " + NativeOntologyCsvCodec.HEADER);
     }
+    columns = header.size();
   }
 
   private static String firstLine(final String message) {
@@ -99,7 +103,7 @@ final class NativeOntologyCsvReader {
       return;
     }
     spend(number, 1);
-    final Row row = Row.of(number, record);
+    final Row row = Row.of(number, record, columns);
     if (row.kind() != RowKind.ONTOLOGY && ++definitionRows > MAX_DEFINITION_ROWS) {
       throw new BadRequestException("CSV row " + number + ": at most 1000 definitions are allowed");
     }
@@ -137,6 +141,7 @@ final class NativeOntologyCsvReader {
     concepts.add(
         new OntologyConcept()
             .withIri(iri)
+            .withTextAnnotations(textAnnotations(row))
             .withConceptType(
                 NativeOntologyCsvCells.enumValue(
                     row.cell(Column.CONCEPT_TYPE),
@@ -159,6 +164,16 @@ final class NativeOntologyCsvReader {
     for (final URI parent : iris(row, Column.PARENTS, true)) {
       axioms.add(subclassOf(row, iri, parent));
     }
+  }
+
+  private Set<OntologyTextAnnotation> textAnnotations(final Row row) {
+    if (!row.filled(Column.TEXT_ANNOTATIONS)) {
+      return columns > Column.TEXT_ANNOTATIONS.ordinal() ? Set.of() : null;
+    }
+    final var annotations =
+        NativeOntologyCsvCells.textAnnotations(row.cell(Column.TEXT_ANNOTATIONS));
+    spend(row.number(), annotations.size());
+    return annotations;
   }
 
   private List<ConceptMapping> mappings(final Row row) {
@@ -186,6 +201,7 @@ final class NativeOntologyCsvReader {
     final OntologyProperty property =
         new OntologyProperty()
             .withIri(iri)
+            .withTextAnnotations(textAnnotations(row))
             .withKind(
                 NativeOntologyCsvCells.enumValue(
                     row.cell(Column.PROPERTY_KIND),
@@ -254,6 +270,9 @@ final class NativeOntologyCsvReader {
                     ? new ArrayList<>(
                         NativeOntologyCsvCells.expressions(row.cell(Column.EXPRESSIONS)))
                     : new ArrayList<>());
+    if (row.filled(Column.FUNCTIONAL_SYNTAX)) {
+      axiom.setFunctionalSyntax(row.text(Column.FUNCTIONAL_SYNTAX));
+    }
     if (row.filled(Column.PROPERTY)) {
       axiom.setPropertyIri(NativeOntologyCsvCells.iri(row.cell(Column.PROPERTY)));
     }
@@ -314,15 +333,10 @@ final class NativeOntologyCsvReader {
   }
 
   private record Row(int number, RowKind kind, CSVRecord record) {
-    static Row of(final int number, final CSVRecord record) {
-      if (record.size() != Column.values().length) {
+    static Row of(final int number, final CSVRecord record, final int columns) {
+      if (record.size() != columns) {
         throw new BadRequestException(
-            "CSV row "
-                + number
-                + ": expected "
-                + Column.values().length
-                + " cells but found "
-                + record.size());
+            "CSV row " + number + ": expected " + columns + " cells but found " + record.size());
       }
       final Cell kindCell = new Cell(number, Column.KIND, record.get(Column.KIND.ordinal()));
       final Row row =
@@ -350,7 +364,7 @@ final class NativeOntologyCsvReader {
     }
 
     boolean filled(final Column column) {
-      return !record.get(column.ordinal()).isEmpty();
+      return column.ordinal() < record.size() && !record.get(column.ordinal()).isEmpty();
     }
 
     String text(final Column column) {

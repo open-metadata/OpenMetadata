@@ -48,7 +48,7 @@ public final class OntologyDraftQuery {
 
   private static Model model(final OntologyWorkingSnapshot.Snapshot working) {
     final var root = working.root();
-    final UUID releaseId = UUID.randomUUID();
+    final UUID releaseId = working.draftId();
     final List<OntologyReleaseMember> members = new ArrayList<>();
     for (final var entry : working.entries()) {
       members.add(

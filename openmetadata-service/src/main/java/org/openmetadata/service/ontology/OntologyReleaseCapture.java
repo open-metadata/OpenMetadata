@@ -70,7 +70,7 @@ public final class OntologyReleaseCapture {
    */
   public DraftContent draftContent(final OntologyWorkingSnapshot.Snapshot working) {
     final Ontology ontology = working.root();
-    final UUID id = UUID.randomUUID();
+    final UUID id = working.draftId();
     final Members members = new Members(id);
     working.entries().forEach(entry -> members.add(entry.kind(), entry.definition()));
     final OntologyRelease release =

@@ -33,7 +33,7 @@ type TaskRouteAction =
   | 'update-description'
   | 'update-tags';
 
-export interface CreatedTask {
+interface CreatedTask {
   id: string;
   taskId: string;
   status?: string;
@@ -366,7 +366,7 @@ export const openEntityTasksTab = async (page: Page) => {
   logTaskDebug('openEntityTasksTab:done');
 };
 
-export const getTaskCard = (page: Page, task: CreatedTask) => {
+const getTaskCard = (page: Page, task: CreatedTask) => {
   const taskDisplayId = getTaskDisplayId(task.taskId);
 
   // The card renders aria-label="#<displayId> <type>", so its accessible name

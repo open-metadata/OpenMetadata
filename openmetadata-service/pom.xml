@@ -633,13 +633,11 @@
       <version>3.27.7</version>
       <scope>test</scope>
     </dependency>
-    <!-- Parses the ontology projection with OWL API and runs the OWL 2 DL profile check over it.
-         Test scope only: the server never runs OWL API. -->
+    <!-- Offline OWL syntax import and OWL profile interoperability tests. -->
     <dependency>
       <groupId>net.sourceforge.owlapi</groupId>
       <artifactId>owlapi-apibinding</artifactId>
       <version>${owlapi.version}</version>
-      <scope>test</scope>
       <exclusions>
         <!-- RDF4J Rio parsers, JSON-LD and Apache HttpClient: the tests parse local Turtle. -->
         <exclusion>
