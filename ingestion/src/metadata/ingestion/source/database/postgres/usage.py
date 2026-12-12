@@ -23,7 +23,6 @@ from metadata.generated.schema.entity.services.ingestionPipelines.status import 
 )
 from metadata.generated.schema.type.basic import DateTime
 from metadata.generated.schema.type.tableQuery import TableQueries, TableQuery
-from metadata.ingestion.source.connections import get_connection
 from metadata.ingestion.source.database.postgres.queries import POSTGRES_SQL_STATEMENT
 from metadata.ingestion.source.database.postgres.query_parser import (
     PostgresQueryParserSource,
@@ -50,7 +49,8 @@ class PostgresUsageSource(PostgresQueryParserSource, UsageSource):
         try:
             query = self.get_sql_statement()
             logger.debug(f"Executing usage query: {query}")
-            with get_connection(self.service_connection).connect() as conn:
+            assert self.engine is not None
+            with self.engine.connect() as conn:
                 rows = conn.execute(text(query))
                 queries = []
                 row_count = 0

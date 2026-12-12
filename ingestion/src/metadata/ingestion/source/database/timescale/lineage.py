@@ -62,6 +62,7 @@ class TimescaleLineageSource(PostgresLineageSource):
         """Check if TimescaleDB extension is installed"""
         super().prepare()
         try:
+            assert self.engine is not None
             with self.engine.connect() as conn:
                 result = conn.execute(text(TIMESCALE_CHECK_EXTENSION)).first()
             self.timescaledb_installed = result.timescaledb_installed if result else False
@@ -93,6 +94,7 @@ class TimescaleLineageSource(PostgresLineageSource):
         column-level lineage.
         """
         try:
+            assert self.engine is not None
             with self.engine.connect() as conn:
                 results = conn.execute(text(TIMESCALE_GET_CONTINUOUS_AGGREGATE_DEFINITIONS)).all()
 

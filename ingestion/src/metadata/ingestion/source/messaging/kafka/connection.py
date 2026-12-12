@@ -30,7 +30,7 @@ from metadata.generated.schema.entity.services.connections.messaging.redpandaCon
 from metadata.generated.schema.entity.services.connections.testConnectionResult import (
     TestConnectionResult,
 )
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
 from metadata.ingestion.connections.test_connections import test_connection_steps
 from metadata.ingestion.models.custom_pydantic import SECRET, resolve_secret_reference
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -189,9 +189,9 @@ def test_connection(
     )
 
 
-class KafkaConnection(BaseConnection[KafkaConnectionConfig, KafkaClient]):
-    def _get_client(self) -> KafkaClient:
-        client = get_connection(self.service_connection)
+class KafkaConnection(IsolatedConnection[KafkaConnectionConfig, KafkaClient]):
+    def _get_client_from_settings(self, connection) -> KafkaClient:
+        client = get_connection(connection)
         self._on_close(client.close_consumer)
         return client
 

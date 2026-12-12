@@ -814,7 +814,7 @@ def test_sap_hana_lineage_filter_pattern() -> None:
     # The engine is built by QueryParserSource now that the source inherits the shared
     # lineage framework, so patch it where it is actually looked up.
     with (
-        patch("metadata.ingestion.source.database.query_parser_source.get_ssl_connection") as mock_get_engine,
+        patch("metadata.ingestion.source.database.query_parser_source.get_connection") as mock_get_engine,
         patch.object(SaphanaLineageSource, "test_connection"),
     ):
         mock_engine = MagicMock()
@@ -1556,7 +1556,7 @@ def _lineage_source_with(source_config: DatabaseServiceQueryLineagePipeline) -> 
     """Build the source without touching a real engine"""
     with (
         patch.object(SaphanaLineageSource, "test_connection"),
-        patch("metadata.ingestion.source.database.query_parser_source.get_ssl_connection"),
+        patch("metadata.ingestion.source.database.query_parser_source.get_connection"),
     ):
         return SaphanaLineageSource(
             config=WorkflowSource(

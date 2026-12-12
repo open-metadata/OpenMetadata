@@ -289,7 +289,7 @@ class TestStarRocksLineageFqnResolution:
     def _lineage_source(cls, database_name: str | None = None) -> StarRocksLineageSource:
         config = cls._config(mock_starrocks_lineage_config, database_name)
         with (
-            patch("metadata.ingestion.source.database.query_parser_source.get_ssl_connection") as mock_get_engine,
+            patch("metadata.ingestion.source.database.query_parser_source.get_connection") as mock_get_engine,
             patch("metadata.ingestion.source.database.query_parser_source.test_connection_common"),
         ):
             mock_get_engine.return_value = MagicMock()

@@ -67,11 +67,6 @@ def test_build_consumer_config_with_sasl_plaintext():
 
 
 def test_build_consumer_config_with_sasl_ssl():
-    ssl_config = MagicMock()
-    ssl_config.caLocation = "/path/to/ca.pem"
-    ssl_config.certificateLocation = "/path/to/cert.pem"
-    ssl_config.keyLocation = "/path/to/key.pem"
-
     connection_config = KafkaConnection(
         bootstrapServers="localhost:9092",
         type="Kafka",
@@ -79,8 +74,12 @@ def test_build_consumer_config_with_sasl_ssl():
         saslPassword="pass",
         saslMechanism="PLAIN",
         securityProtocol="SASL_SSL",
+        consumerConfig={
+            "ssl.ca.location": "/path/to/ca.pem",
+            "ssl.certificate.location": "/path/to/cert.pem",
+            "ssl.key.location": "/path/to/key.pem",
+        },
     )
-    connection_config.consumerConfigSSL = ssl_config
 
     entity = MagicMock()
     entity.fullyQualifiedName = FullyQualifiedEntityName("kafka.test-topic")

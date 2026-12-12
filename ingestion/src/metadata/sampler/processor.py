@@ -165,16 +165,26 @@ class SamplerProcessor(Processor):
             sampler_interface: SamplerInterface = self.sampler_class.create(
                 **self._with_shared_connection(sampler_kwargs, shared_key)
             )
-            with stage(AutoClassificationStage.SAMPLE_FETCH):
-                data = sampler_interface.generate_sample_data(self._sample_data_config)
-            sample_data = SampleData(
-                data=data,
-                store=bool(
-                    self.source_config.storeSampleData  # pyright: ignore[reportAttributeAccessIssue]
-                    and (self._sample_data_config is None or self._sample_data_config.storeSampleData)
-                ),
-            )
-            sampler_interface.close()
+            sampling_failed = True
+            try:
+                with stage(AutoClassificationStage.SAMPLE_FETCH):
+                    data = sampler_interface.generate_sample_data(self._sample_data_config)
+                sample_data = SampleData(
+                    data=data,
+                    store=bool(
+                        self.source_config is not None
+                        and self.source_config.storeSampleData  # pyright: ignore[reportAttributeAccessIssue]
+                        and (self._sample_data_config is None or self._sample_data_config.storeSampleData)
+                    ),
+                )
+                sampling_failed = False
+            finally:
+                try:
+                    sampler_interface.close()
+                except Exception:
+                    if not sampling_failed:
+                        raise
+                    logger.warning("Failed to close sampler for [%s] after sampling failed", entity_fqn, exc_info=True)
             return Either(
                 right=SamplerResponse(
                     entity=cast("ClassifiableEntityType", entity),

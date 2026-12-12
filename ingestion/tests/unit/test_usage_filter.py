@@ -148,7 +148,7 @@ class UsageQueryFilterTests(TestCase):
     def test_prepare_clickhouse(self):
         config = OpenMetadataWorkflowConfig.model_validate(mock_clickhouse_config)
         with (
-            patch("metadata.ingestion.source.database.query_parser_source.get_ssl_connection"),
+            patch("metadata.ingestion.source.database.query_parser_source.get_connection"),
             patch("metadata.ingestion.source.database.clickhouse.usage.ClickhouseUsageSource.test_connection"),
         ):
             clickhouse_source = ClickhouseUsageSource.create(

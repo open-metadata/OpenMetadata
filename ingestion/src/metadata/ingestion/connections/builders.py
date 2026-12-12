@@ -34,7 +34,11 @@ from metadata.generated.schema.entity.services.connections.database.common.iamAu
 )
 from metadata.ingestion.connections.headers import inject_query_header_by_conn
 from metadata.ingestion.connections.query_logger import attach_query_tracker
-from metadata.ingestion.connections.secrets import connection_with_options_secrets
+from metadata.ingestion.connections.secrets import (
+    connection_with_options_secrets,
+    copy_connection_settings,
+    update_connection_opts_args,
+)
 from metadata.utils.constants import BUILDER_PASSWORD_ATTR
 from metadata.utils.logger import cli_logger
 
@@ -91,6 +95,8 @@ def create_generic_db_connection(
     Returns:
         SQLAlchemy Engine
     """
+    connection = copy_connection_settings(connection)
+    update_connection_opts_args(connection)
     url = get_connection_url_fn(connection)
     connect_args = get_connection_args_fn(connection)
 
@@ -145,7 +151,7 @@ def get_connection_options_dict(connection) -> dict[str, Any] | None:
     dictionary if exists
     """
     return (
-        connection.connectionOptions.root
+        copy_connection_settings(connection.connectionOptions.root)
         if connection.connectionOptions and connection.connectionOptions.root
         else None
     )

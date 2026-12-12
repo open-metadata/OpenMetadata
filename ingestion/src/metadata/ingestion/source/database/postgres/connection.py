@@ -38,7 +38,7 @@ from metadata.generated.schema.entity.services.connections.database.common.azure
 from metadata.generated.schema.entity.services.connections.database.postgresConnection import (
     PostgresConnection as PostgresConnectionConfig,
 )
-from metadata.ingestion.connections.connection import BaseConnection
+from metadata.ingestion.connections.connection import IsolatedConnection
 from metadata.ingestion.connections.strategies import AzureAdStrategy, BasicAuthStrategy
 from metadata.ingestion.source.database.postgres.queries import (
     POSTGRES_GET_DATABASE,
@@ -207,13 +207,13 @@ class PostgresChecks:
         )
 
 
-class PostgresConnection(BaseConnection[PostgresConnectionConfig, Engine]):
-    def _get_client(self) -> Engine:
-        match self.service_connection.authType:
+class PostgresConnection(IsolatedConnection[PostgresConnectionConfig, Engine]):
+    def _get_client_from_settings(self, connection) -> Engine:
+        match connection.authType:
             case AzureConfigurationSource() as azure_auth:
-                engine = AzureAdStrategy(self.service_connection, azure_auth).build()
+                engine = AzureAdStrategy(connection, azure_auth).build()
             case _:
-                engine = BasicAuthStrategy(self.service_connection).build()
+                engine = BasicAuthStrategy(connection).build()
         self._on_close(engine.dispose)
         return engine
 

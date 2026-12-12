@@ -12,8 +12,6 @@
 Kafka source ingestion
 """
 
-from typing import cast
-
 from metadata.generated.schema.entity.services.connections.messaging.kafkaConnection import (
     KafkaConnection,
 )
@@ -21,19 +19,36 @@ from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
 from metadata.ingestion.api.steps import InvalidSourceException
+from metadata.ingestion.connections.secrets import copy_connection_settings
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.messaging.common_broker_source import CommonBrokerSource
+from metadata.utils.helpers import with_service_connection
 from metadata.utils.ssl_manager import SSLManager, check_ssl_and_init
 
 
 class KafkaSource(CommonBrokerSource):
     def __init__(self, config: WorkflowSource, metadata: OpenMetadata):
         self.ssl_manager = None
-        self.service_connection = cast(KafkaConnection, config.serviceConnection.root.config)  # noqa: TC006
-        self.ssl_manager: SSLManager = check_ssl_and_init(self.service_connection)
-        if self.ssl_manager:
-            self.service_connection = self.ssl_manager.setup_ssl(self.service_connection)
-        super().__init__(config, metadata)
+        assert config.serviceConnection is not None
+        self.service_connection = copy_connection_settings(config.serviceConnection.root.config)
+        manager = check_ssl_and_init(self.service_connection)
+        self.ssl_manager = manager if isinstance(manager, SSLManager) else None
+        try:
+            if self.ssl_manager:
+                self.service_connection = self.ssl_manager.setup_ssl(self.service_connection)
+            super().__init__(with_service_connection(config, self.service_connection), metadata)
+        except Exception:
+            if self.ssl_manager:
+                self.ssl_manager.cleanup_temp_files()
+            raise
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            if self.ssl_manager:
+                self.ssl_manager.cleanup_temp_files()
+                self.ssl_manager = None
 
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
