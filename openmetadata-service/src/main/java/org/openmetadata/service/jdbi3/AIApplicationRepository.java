@@ -13,13 +13,16 @@
 
 package org.openmetadata.service.jdbi3;
 
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.lineage.KnowledgeBaseLineageSync;
 import org.openmetadata.service.resources.ai.AIApplicationResource;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Slf4j
 @Repository
@@ -70,10 +73,26 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
     store(aiApplication, update);
   }
 
+  // References are stored as part of the JSON entity; the knowledge bases also get lineage edges.
   @Override
   public void storeRelationships(AIApplication aiApplication) {
-    // Relationships are stored as part of the JSON entity
-    // No additional relationship tables needed for this entity
+    syncKnowledgeBaseLineageAfterCommit(List.of(aiApplication));
+  }
+
+  /**
+   * Lineage writes take their own locks in their own transaction, so the edges follow the
+   * application's knowledge bases once its row has committed.
+   * ADR:2026-12-09-the-server-draws-lineage-from-an-ai-applications-knowledge-bases
+   */
+  private void syncKnowledgeBaseLineageAfterCommit(List<AIApplication> aiApplications) {
+    List<AIApplication> snapshot = List.copyOf(aiApplications);
+    PostCommitActionQueue.runOrDefer(
+        () ->
+            new KnowledgeBaseLineageSync(
+                    Entity.getLineageRepository(),
+                    daoCollection.relationshipDAO(),
+                    daoCollection.aiApplicationDAO())
+                .sync(snapshot));
   }
 
   @Override
@@ -207,6 +226,9 @@ public class AIApplicationRepository extends EntityRepository<AIApplication> {
           () ->
               recordChange(
                   "documentation", original.getDocumentation(), updated.getDocumentation()));
+      // Every save reconciles, not only one that changes the list: an application saved before the
+      // server drew these edges, or whose edge write failed, gets its edges at its next save.
+      syncKnowledgeBaseLineageAfterCommit(List.of(updated));
     }
 
     private void updateModelReferences() {
