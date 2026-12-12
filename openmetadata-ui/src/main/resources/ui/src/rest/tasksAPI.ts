@@ -102,6 +102,7 @@ export interface ListTasksParams {
   createdById?: string;
   aboutEntity?: string;
   aboutEntityIds?: string;
+  workflowDefinitionName?: string;
   aboutService?: string;
   approver?: string;
   approverId?: string;

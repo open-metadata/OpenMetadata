@@ -44,6 +44,10 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.flowable.common.engine.impl.cfg.TransactionContext;
+import org.flowable.common.engine.impl.cfg.TransactionListener;
+import org.flowable.common.engine.impl.cfg.TransactionState;
+import org.flowable.common.engine.impl.context.Context;
 import org.jdbi.v3.core.Jdbi;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.tasks.Task;
@@ -1406,6 +1410,10 @@ public class TaskRepository extends EntityRepository<Task> {
       listNonTerminalTasksByEntityAndCategory(
               closed.getAbout().getFullyQualifiedName(), closed.getCategory())
           .stream()
+          .filter(
+              task ->
+                  task.getAbout() != null
+                      && EntityUtil.entityReferenceMatch.test(closed.getAbout(), task.getAbout()))
           .filter(task -> closed.getWorkflowInstanceId().equals(task.getWorkflowInstanceId()))
           .filter(task -> !closed.getId().equals(task.getId()))
           .forEach(task -> closeTask(task, user, comment));
@@ -2046,40 +2054,6 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   /**
-   * Close any open approval task for the given entity. Silently does nothing if no open task exists.
-   * This is the replacement for feedRepository.getTask() + feedRepository.closeTask() pattern
-   * used by entity repositories when an entity's approval status changes.
-   *
-   * @param entityFqn Fully qualified name of the target entity
-   * @param taskType The type of approval task (e.g., GlossaryApproval, RequestApproval)
-   * @param user The user closing the task
-   * @param comment Optional comment explaining why the task was closed
-   */
-  public void closeApprovalTaskForEntity(
-      String entityFqn, TaskEntityType taskType, String user, String comment) {
-    closeUnlessResolving(findOpenTaskByEntityAndType(entityFqn, taskType), user, comment);
-  }
-
-  /**
-   * Find an open task for the given entity by category (e.g., Approval).
-   *
-   * @param entityFqn Fully qualified name of the target entity
-   * @param category The category of task to find
-   * @return The task if found, or null
-   */
-  public Task findOpenTaskByEntityAndCategory(String entityFqn, TaskCategory category) {
-    String json =
-        daoCollection
-            .taskDAO()
-            .findByAboutAndCategoryAndStatus(
-                entityFqn, category.value(), TaskEntityStatus.Open.value());
-    if (json == null) {
-      return null;
-    }
-    return hydrateStoredTask(JsonUtils.readValue(json, Task.class));
-  }
-
-  /**
    * Reads the task straight from the database (bypassing the entity cache) so callers observe the
    * latest committed state rather than a possibly-stale cached snapshot. Returns null if the task
    * does not exist.
@@ -2100,10 +2074,14 @@ public class TaskRepository extends EntityRepository<Task> {
 
   public List<Task> listNonTerminalTasksByEntityAndCategory(
       String entityFqn, TaskCategory category) {
+    return listTasksByEntityAndCategory(entityFqn, category, NON_TERMINAL_TASK_STATUS_VALUES);
+  }
+
+  private List<Task> listTasksByEntityAndCategory(
+      String entityFqn, TaskCategory category, List<String> statuses) {
     return daoCollection
         .taskDAO()
-        .listByAboutAndCategoryAndStatuses(
-            entityFqn, category.value(), NON_TERMINAL_TASK_STATUS_VALUES)
+        .listByAboutAndCategoryAndStatuses(entityFqn, category.value(), statuses)
         .stream()
         .map(json -> hydrateStoredTask(JsonUtils.readValue(json, Task.class)))
         .toList();
@@ -2120,43 +2098,58 @@ public class TaskRepository extends EntityRepository<Task> {
         getFields("assignees,reviewers,watchers,about,domains,createdBy,payload,resolution"));
   }
 
-  /**
-   * Close any open approval-category task for the given entity.
-   * Searches by category=Approval which covers GlossaryApproval, RequestApproval, and any
-   * future approval types. Silently does nothing if no open task exists.
-   *
-   * @param entityFqn Fully qualified name of the target entity
-   * @param user The user closing the task
-   * @param comment Optional comment explaining why the task was closed
-   */
-  public void closeApprovalTaskForEntity(String entityFqn, String user, String comment) {
-    closeUnlessResolving(
-        findOpenTaskByEntityAndCategory(entityFqn, TaskCategory.Approval), user, comment);
+  /** Close the entity's status reviews when its stage leaves review. */
+  public void closeApprovalTasksForEntity(EntityReference about, String user, String comment) {
+    List<String> statuses = OPEN_TASK_STATUSES.stream().map(TaskEntityStatus::value).toList();
+    listTasksByEntityAndCategory(about.getFullyQualifiedName(), TaskCategory.Approval, statuses)
+        .stream()
+        .filter(
+            task ->
+                task.getAbout() != null
+                    && EntityUtil.entityReferenceMatch.test(about, task.getAbout()))
+        .filter(task -> !ChangeRequestTasks.reviewsChangeRequest(task))
+        .forEach(task -> closeUnlessResolving(task.getId(), user, comment));
   }
 
   /**
    * A task being resolved is closed only if its resolution leaves it open
    * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
-  private void closeUnlessResolving(Task task, String user, String comment) {
-    if (task != null) {
-      UUID taskId = task.getId();
-      Runnable close = () -> closeIfStillOpen(taskId, user, comment);
-      if (!TaskResolutionScope.deferClose(taskId, close)) {
-        close.run();
-      }
+  private void closeUnlessResolving(UUID taskId, String user, String comment) {
+    Runnable close = () -> closeIfStillOpen(taskId, user, comment);
+    if (!TaskResolutionScope.deferClose(taskId, close)) {
+      close.run();
     }
   }
 
   /**
-   * Re-reads the task and closes it only while it is still open, so an outcome recorded since it
-   * was looked up is never overwritten. Approved counts as non-terminal for the access-request
-   * lifecycle, so "still open" is the open statuses the close looks the task up by.
+   * Holds the row lock from the status check through cancellation. Approved can still be
+   * non-terminal for access requests, so only the open statuses qualify.
    */
   private void closeIfStillOpen(UUID taskId, String user, String comment) {
-    Task current = findCommittedTask(taskId);
-    if (current != null && OPEN_TASK_STATUSES.contains(current.getStatus())) {
-      closeTask(current, user, comment);
+    executeInTransaction(
+        () -> {
+          final Task current =
+              JsonUtils.readValue(dao.findJsonByIdForUpdate(taskId, NON_DELETED), Task.class);
+          if (current != null && OPEN_TASK_STATUSES.contains(current.getStatus())) {
+            Task closed = closeTask(current, user, comment);
+            if (closed.getWorkflowInstanceId() != null) {
+              PostCommitActionQueue.runOrDefer(() -> endStatusReviewProcess(closed, user));
+            }
+          }
+          return null;
+        });
+  }
+
+  /** The catalog cancellation has committed even if the surrounding Flowable command rolls back. */
+  private void endStatusReviewProcess(Task closed, String user) {
+    TransactionContext transaction = Context.getTransactionContext();
+    if (transaction == null) {
+      endWorkflowProcess(closed, user);
+    } else {
+      TransactionListener endWaitingProcess = ignored -> endWorkflowProcess(closed, user);
+      transaction.addTransactionListener(TransactionState.COMMITTED, endWaitingProcess);
+      transaction.addTransactionListener(TransactionState.ROLLED_BACK, endWaitingProcess);
     }
   }
 

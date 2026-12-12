@@ -63,6 +63,7 @@ public final class NamespaceCleanup {
           Map.entry(Entity.PIPELINE_SERVICE, "services/pipelineServices"),
           Map.entry(Entity.MLMODEL_SERVICE, "services/mlmodelServices"),
           Map.entry(Entity.MCP_SERVICE, "services/mcpServices"),
+          Map.entry(Entity.LLM_SERVICE, "services/llmServices"),
           Map.entry(Entity.STORAGE_SERVICE, "services/storageServices"),
           Map.entry(Entity.SEARCH_SERVICE, "services/searchServices"),
           Map.entry(Entity.API_SERVICE, "services/apiServices"),
@@ -71,6 +72,9 @@ public final class NamespaceCleanup {
           Map.entry(Entity.WORKFLOW_DEFINITION, "governance/workflowDefinitions"),
           Map.entry(Entity.CLASSIFICATION, "classifications"),
           Map.entry(Entity.DOMAIN, "domains"),
+          Map.entry(Entity.AI_SKILL, "aiSkills"),
+          Map.entry(Entity.AI_APPLICATION, "aiApplications"),
+          Map.entry(Entity.PROMPT_TEMPLATE, "promptTemplates"),
           Map.entry(Entity.DATA_PRODUCT, "dataProducts"),
           Map.entry(Entity.TEAM, "teams"),
           Map.entry(Entity.USER, "users"),
@@ -90,6 +94,7 @@ public final class NamespaceCleanup {
   private static final Set<String> DIRECT_DELETE_TYPES =
       Set.of(
           Entity.CONTEXT_MEMORY,
+          Entity.AI_SKILL,
           Entity.CONTEXT_FILE,
           Entity.ONTOLOGY_CHANGE_SET,
           Entity.METRIC_GROUP);

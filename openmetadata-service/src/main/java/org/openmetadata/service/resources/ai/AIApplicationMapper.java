@@ -1,26 +1,23 @@
 package org.openmetadata.service.resources.ai;
 
-import static org.openmetadata.service.util.EntityUtil.getEntityReferenceByName;
-import static org.openmetadata.service.util.EntityUtil.getEntityReferences;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.util.EntityUtil.getEntityReference;
 
 import org.openmetadata.schema.api.ai.CreateAIApplication;
 import org.openmetadata.schema.entity.ai.AIApplication;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.mapper.EntityMapper;
 
 public class AIApplicationMapper implements EntityMapper<AIApplication, CreateAIApplication> {
   @Override
   public AIApplication createToEntity(CreateAIApplication create, String user) {
+    RegistryWriteContract.APPLICATION.validateCreate(create);
     return copy(new AIApplication(), create, user)
         .withApplicationType(create.getApplicationType())
         .withDevelopmentStage(create.getDevelopmentStage())
-        .withModelConfigurations(create.getModelConfigurations())
-        .withPrimaryModel(
-            create.getPrimaryModel() != null
-                ? getEntityReferenceByName(Entity.LLM_MODEL, create.getPrimaryModel())
-                : null)
-        .withMcpServers(getEntityReferences(create.getMcpServers(), Include.NON_DELETED))
+        .withModelConfigurations(listOrEmpty(create.getModelConfigurations()))
+        .withPrimaryModel(getEntityReference(Entity.LLM_MODEL, create.getPrimaryModel()))
+        .withMcpServers(create.getMcpServers())
         .withPromptTemplates(create.getPromptTemplates())
         .withTools(create.getTools())
         .withDataSources(create.getDataSources())

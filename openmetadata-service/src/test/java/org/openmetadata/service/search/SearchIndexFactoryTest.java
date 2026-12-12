@@ -6,9 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
@@ -22,6 +25,8 @@ import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.AIFrameworkControl;
 import org.openmetadata.schema.entity.ai.AIGovernanceFramework;
 import org.openmetadata.schema.entity.ai.AIGovernancePolicy;
+import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.ai.AISkillFile;
 import org.openmetadata.schema.entity.ai.AuditReport;
 import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.entity.ai.McpExecution;
@@ -89,6 +94,7 @@ import org.openmetadata.service.search.indexes.AiApplicationIndex;
 import org.openmetadata.service.search.indexes.AiFrameworkControlIndex;
 import org.openmetadata.service.search.indexes.AiGovernanceFrameworkIndex;
 import org.openmetadata.service.search.indexes.AiGovernancePolicyIndex;
+import org.openmetadata.service.search.indexes.AiSkillIndex;
 import org.openmetadata.service.search.indexes.AuditReportIndex;
 import org.openmetadata.service.search.indexes.ChartIndex;
 import org.openmetadata.service.search.indexes.ClassificationIndex;
@@ -102,6 +108,7 @@ import org.openmetadata.service.search.indexes.DatabaseIndex;
 import org.openmetadata.service.search.indexes.DatabaseSchemaIndex;
 import org.openmetadata.service.search.indexes.DatabaseServiceIndex;
 import org.openmetadata.service.search.indexes.DirectoryIndex;
+import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.DomainIndex;
 import org.openmetadata.service.search.indexes.DriveServiceIndex;
 import org.openmetadata.service.search.indexes.EntityReportDataIndex;
@@ -170,6 +177,33 @@ class SearchIndexFactoryTest {
   void buildIndexReturnsExpectedSearchIndex(
       String entityType, Supplier<Object> entitySupplier, Class<? extends SearchIndex> indexClass) {
     assertInstanceOf(indexClass, factory.buildIndex(entityType, entitySupplier.get()));
+  }
+
+  @Test
+  void indexesSkillMetadataWithoutPublishingInstructionsOrFiles() {
+    final AISkill skill =
+        new AISkill()
+            .withId(UUID.randomUUID())
+            .withName("summarize")
+            .withFullyQualifiedName("summarize")
+            .withDescription("Summarizes a dataset")
+            .withRuntime("Agent")
+            .withInstructions("Private instructions")
+            .withFiles(
+                List.of(new AISkillFile().withPath("script.py").withContent("private file")));
+    try (final var catalog = mockStatic(Entity.class)) {
+      catalog.when(() -> Entity.getEntityTags(Entity.AI_SKILL, skill)).thenReturn(List.of());
+      final var doc =
+          factory
+              .buildIndex(Entity.AI_SKILL, skill)
+              .buildSearchIndexDoc(DocBuildContext.withUpstreamLineage(List.of()));
+
+      assertEquals(Entity.AI_SKILL, doc.get("entityType"));
+      assertEquals(skill.getDescription(), doc.get("description"));
+      assertEquals(skill.getRuntime(), doc.get("runtime"));
+      assertFalse(doc.containsKey("instructions"));
+      assertFalse(doc.containsKey("files"));
+    }
   }
 
   @Test
@@ -491,6 +525,7 @@ class SearchIndexFactoryTest {
         Arguments.of(Entity.LLM_MODEL, (Supplier<Object>) LLMModel::new, LlmModelIndex.class),
         Arguments.of(
             Entity.AI_APPLICATION, (Supplier<Object>) AIApplication::new, AiApplicationIndex.class),
+        Arguments.of(Entity.AI_SKILL, (Supplier<Object>) AISkill::new, AiSkillIndex.class),
         Arguments.of(
             Entity.PROMPT_TEMPLATE,
             (Supplier<Object>) PromptTemplate::new,

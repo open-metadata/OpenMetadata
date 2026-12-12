@@ -69,6 +69,8 @@ export const KEY_HINT = {
   down: KeyboardArrowDown,
 } as const;
 
+export const GLOBAL_SEARCH_INPUT_ID = 'searchBox';
+
 /** The handler accepts ⌘ or Ctrl; the label names the one this platform uses. */
 export const OPEN_SEARCH_SHORTCUT = IS_APPLE ? '⌘K' : 'Ctrl+K';
 /** The same shortcut as key icons, each drawn on a 20×20 canvas so they share one scale. */

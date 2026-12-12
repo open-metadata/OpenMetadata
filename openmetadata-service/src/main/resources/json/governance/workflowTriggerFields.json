@@ -461,6 +461,15 @@
       "documentation",
       "lifeCycle"
     ],
+    "aiSkill": [
+      "instructions",
+      "trigger",
+      "allowedTools",
+      "runtime",
+      "files",
+      "source",
+      "lifeCycle"
+    ],
     "promptTemplate": [
       "templateContent",
       "systemPrompt",

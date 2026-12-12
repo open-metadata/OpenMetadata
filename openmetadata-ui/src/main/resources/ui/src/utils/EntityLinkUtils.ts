@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { AI_REGISTRY_ASSETS } from '../constants/aiRegistry.constants';
 import { EntityTabs, EntityType } from '../enums/entity.enum';
 import { ServiceCategory } from '../enums/service.enum';
 import {
@@ -43,6 +44,7 @@ import {
 import { getSettingsLink } from './SettingsModalLinkUtils';
 
 const DIRECT_DETAILS_PATH_ENTITY_TYPES: ReadonlySet<EntityType> = new Set([
+  ...AI_REGISTRY_ASSETS.map(({ entityType }) => entityType),
   EntityType.TABLE,
   EntityType.TOPIC,
   EntityType.DASHBOARD,

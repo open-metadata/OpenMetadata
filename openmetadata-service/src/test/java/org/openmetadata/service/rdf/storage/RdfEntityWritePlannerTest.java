@@ -46,6 +46,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.tests.TestCase;
@@ -105,6 +106,7 @@ class RdfEntityWritePlannerTest {
 
   @BeforeAll
   static void registerEntityTypes() {
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("aiskill", Entity.AI_SKILL);
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("table", "table");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("topic", "topic");
     EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("testcase", "testCase");
@@ -486,6 +488,38 @@ class RdfEntityWritePlannerTest {
     writeBoth(TABLE_URI, table);
     assertSameGraph();
     assertTrue(diff.graph().isIsomorphicWith(translator.toRdf(table)));
+  }
+
+  @Test
+  void reexportingASkillRemovesPreviouslyStoredPackageLiterals() {
+    final var skill =
+        new AISkill()
+            .withId(UUID.randomUUID())
+            .withName("catalog-skill")
+            .withFullyQualifiedName("catalog-skill")
+            .withInstructions("current-body");
+    final String uri = BASE + "entity/aiSkill/" + skill.getId();
+    for (final Store store : List.of(diff, replace)) {
+      final Model graph = store.graph();
+      graph
+          .createResource(uri)
+          .addLiteral(graph.createProperty(OM + "instructions"), "former-body")
+          .addLiteral(graph.createProperty(OM + "files"), "former-files")
+          .addLiteral(graph.createProperty(OM + "incrementalChangeDescription"), "former-change");
+    }
+    final Model current = translator.page(List.of(skill)).toRdf(skill);
+    UpdateAction.parseExecute(
+        JenaFusekiStorage.buildBulkReconcileUpdate(
+            BASE, List.of(new EntityWriteRequest(Entity.AI_SKILL, skill.getId(), current))),
+        replace.dataset);
+    diff.write(uri, translator.toRdf(skill));
+    assertSameGraph();
+    final Model graph = diff.graph();
+    for (final String field : List.of("instructions", "files", "incrementalChangeDescription")) {
+      assertFalse(
+          graph.contains(graph.createResource(uri), graph.createProperty(OM + field)), field);
+    }
+    assertTrue(graph.contains(null, null, "catalog-skill"));
   }
 
   @Test

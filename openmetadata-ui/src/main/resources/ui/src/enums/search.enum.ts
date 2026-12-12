@@ -42,6 +42,7 @@ export enum SearchIndex {
   LLM_SERVICE = 'llmService',
   MCP_SERVICE = 'mcpService',
   AI_APPLICATION = 'aiApplication',
+  AI_SKILL = 'aiSkill',
   LLM_MODEL = 'llmModel',
   MCP_SERVER = 'mcpServer',
   MCP_EXECUTION = 'mcpExecution',

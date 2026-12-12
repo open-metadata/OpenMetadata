@@ -13,19 +13,23 @@
 
 package org.openmetadata.service.jdbi3;
 
+import static org.openmetadata.schema.type.Include.NON_DELETED;
+
+import jakarta.json.JsonPatch;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.ai.PromptTemplate;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.resources.ai.PromptTemplateResource;
-import org.openmetadata.service.util.EntityUtil.Fields;
-import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.resources.ai.RegistryWriteContract;
 
 @Slf4j
 @Repository
-public class PromptTemplateRepository extends EntityRepository<PromptTemplate> {
+public class PromptTemplateRepository extends AIApplicationConsumerRepository<PromptTemplate> {
   private static final String TEMPLATE_UPDATE_FIELDS = "variables,examples";
   private static final String TEMPLATE_PATCH_FIELDS = "variables,examples";
 
@@ -36,24 +40,34 @@ public class PromptTemplateRepository extends EntityRepository<PromptTemplate> {
         PromptTemplate.class,
         Entity.getCollectionDAO().promptTemplateDAO(),
         TEMPLATE_PATCH_FIELDS,
-        TEMPLATE_UPDATE_FIELDS);
+        TEMPLATE_UPDATE_FIELDS,
+        PromptTemplateResource.CONSUMERS);
     supportsSearch = true;
+    defaultEntityStatus = EntityStatus.DRAFT;
   }
 
   @Override
-  public void setFields(
-      PromptTemplate promptTemplate, Fields fields, RelationIncludes relationIncludes) {
-    // No additional fields to set beyond base entity fields
-  }
-
-  @Override
-  public void clearFields(PromptTemplate promptTemplate, Fields fields) {
-    // No additional fields to clear
+  protected void validatePatch(PromptTemplate original, PromptTemplate updated, JsonPatch patch) {
+    super.validatePatch(original, updated, patch);
+    RegistryWriteContract.PROMPT.validatePatch(original, updated, patch);
+    final var parent = updated.getParentTemplate();
+    if (parent != null && !parent.equals(original.getParentTemplate())) {
+      if (!Entity.PROMPT_TEMPLATE.equals(parent.getType())) {
+        throw new BadRequestException("parentTemplate must reference a promptTemplate");
+      }
+      updated.setParentTemplate(
+          Entity.getEntityReferenceById(Entity.PROMPT_TEMPLATE, parent.getId(), NON_DELETED));
+    }
   }
 
   @Override
   public void prepare(PromptTemplate promptTemplate, boolean update) {
     // Validation can be added here if needed
+  }
+
+  @Override
+  protected List<String> getFieldsStrippedFromStorageJson() {
+    return List.of(PromptTemplateResource.CONSUMERS.name());
   }
 
   @Override
@@ -83,6 +97,11 @@ public class PromptTemplateRepository extends EntityRepository<PromptTemplate> {
       PromptTemplate updated,
       Operation operation,
       ChangeSource changeSource) {
+    if (operation.isPut()) {
+      // These fields are editable on the entity and absent from the create/PUT request.
+      updated.setParentTemplate(original.getParentTemplate());
+      updated.setMetrics(original.getMetrics());
+    }
     return new PromptTemplateUpdater(original, updated, operation);
   }
 
@@ -94,6 +113,13 @@ public class PromptTemplateRepository extends EntityRepository<PromptTemplate> {
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      compareAndUpdate(
+          "parentTemplate",
+          () ->
+              recordChange(
+                  "parentTemplate", original.getParentTemplate(), updated.getParentTemplate()));
+      compareAndUpdate(
+          "metrics", () -> recordChange("metrics", original.getMetrics(), updated.getMetrics()));
       compareAndUpdate(
           "templateContent",
           () ->

@@ -90,3 +90,43 @@ ALTER TABLE task_entity
 
 CREATE INDEX IF NOT EXISTS idx_task_test_case_class
   ON task_entity (testcaseclassid) WHERE testcaseclassid IS NOT NULL;
+
+-- Early OSS registry builds used ai_skill_entity with fqnHash. Studio owns the
+-- same name with nameHash. Move only the OSS table, including its keys and rows.
+-- To roll back that OSS upgrade, stop writers and run:
+-- ALTER TABLE ai_registry_skill_entity RENAME TO ai_skill_entity;
+-- Rename it forward before re-upgrading if the migration is already recorded.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'ai_skill_entity'
+        AND column_name = 'fqnhash'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'ai_skill_entity'
+        AND column_name = 'namehash'
+    ) THEN
+        ALTER TABLE ai_skill_entity RENAME TO ai_registry_skill_entity;
+        ALTER INDEX IF EXISTS ai_skill_name_index RENAME TO ai_registry_skill_name_index;
+        ALTER INDEX IF EXISTS ai_skill_deleted_index RENAME TO ai_registry_skill_deleted_index;
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS ai_registry_skill_entity (
+    id VARCHAR(36) GENERATED ALWAYS AS (json->>'id') STORED NOT NULL,
+    name VARCHAR(256) GENERATED ALWAYS AS (json->>'name') STORED NOT NULL,
+    fqnHash VARCHAR(768) NOT NULL,
+    json JSONB NOT NULL,
+    updatedAt BIGINT GENERATED ALWAYS AS ((json->>'updatedAt')::bigint) STORED NOT NULL,
+    updatedBy VARCHAR(256) GENERATED ALWAYS AS (json->>'updatedBy') STORED NOT NULL,
+    impersonatedBy VARCHAR(256) GENERATED ALWAYS AS (json->>'impersonatedBy') STORED,
+    deleted BOOLEAN GENERATED ALWAYS AS ((json->>'deleted')::boolean) STORED,
+    PRIMARY KEY (id),
+    UNIQUE (fqnHash)
+);
+
+CREATE INDEX IF NOT EXISTS ai_registry_skill_name_index ON ai_registry_skill_entity(name);
+CREATE INDEX IF NOT EXISTS ai_registry_skill_deleted_index ON ai_registry_skill_entity(deleted);
+
+COMMENT ON TABLE ai_registry_skill_entity IS 'AI Registry Skill entities';

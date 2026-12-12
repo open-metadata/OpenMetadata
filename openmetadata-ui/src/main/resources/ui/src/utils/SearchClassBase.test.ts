@@ -379,3 +379,23 @@ describe('SearchClassBase', () => {
     });
   });
 });
+
+it.each([
+  'aiApplication',
+  'llmModel',
+  'mcpServer',
+  'promptTemplate',
+  'aiSkill',
+])('offers %s in Browse Estate and global search', (entityType) => {
+  const searchClassBase = new SearchClassBase();
+  const group = searchClassBase
+    .getExploreTree()
+    .find(({ key }) => key === 'aiRegistry');
+
+  expect(group?.children?.map(({ data }) => data?.entityType)).toContain(
+    entityType
+  );
+  expect(
+    searchClassBase.getGlobalSearchOptions().map(({ value }) => value)
+  ).toContain(entityType);
+});

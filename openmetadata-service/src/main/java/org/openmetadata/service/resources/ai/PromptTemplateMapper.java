@@ -7,6 +7,7 @@ import org.openmetadata.service.mapper.EntityMapper;
 public class PromptTemplateMapper implements EntityMapper<PromptTemplate, CreatePromptTemplate> {
   @Override
   public PromptTemplate createToEntity(CreatePromptTemplate create, String user) {
+    RegistryWriteContract.PROMPT.validateCreate(create);
     return copy(new PromptTemplate(), create, user)
         .withTemplateContent(create.getTemplateContent())
         .withSystemPrompt(create.getSystemPrompt())

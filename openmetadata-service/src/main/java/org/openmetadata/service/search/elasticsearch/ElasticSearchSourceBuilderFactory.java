@@ -388,7 +388,8 @@ public class ElasticSearchSourceBuilderFactory
           "team" -> buildUserOrTeamSearchBuilderV2(searchQuery, fromOffset, size);
       case "context_memory_search_index", "contextMemory" -> buildContextMemorySearchBuilderV2(
           searchQuery, fromOffset, size);
-      default -> buildAggregateSearchBuilderV2(searchQuery, fromOffset, size, includeAggregations);
+      default -> buildMultiIndexSearchBuilder(
+          indexName, searchQuery, fromOffset, size, includeExplain, includeAggregations);
     };
   }
 
@@ -459,6 +460,32 @@ public class ElasticSearchSourceBuilderFactory
     searchRequestBuilder.explain(explain);
 
     return searchRequestBuilder;
+  }
+
+  @Override
+  public ElasticSearchRequestBuilder buildRegistrySearchBuilder(
+      List<String> types,
+      String query,
+      int from,
+      int size,
+      boolean explain,
+      boolean includeAggregations) {
+    final var matches = ElasticQueryBuilder.boolQuery();
+    for (String type : types) {
+      final var config = findAssetTypeConfig(type, searchSettings);
+      final Query scored = applyFunctionScoringV2(buildBaseQueryV2(query, config), config);
+      matches.should(
+          ElasticQueryBuilder.boolQuery()
+              .filter(ElasticQueryBuilder.termQuery("entityType", type))
+              .must(scored)
+              .build());
+    }
+    final var builder = searchBuilderV2(matches.minimumShouldMatch(1).build(), null, from, size);
+    builder.explain(explain);
+    if (includeAggregations) {
+      addAggregationV2(builder);
+    }
+    return builder;
   }
 
   public ElasticSearchRequestBuilder buildAggregateSearchBuilderV2(

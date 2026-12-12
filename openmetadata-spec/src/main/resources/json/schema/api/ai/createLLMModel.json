@@ -22,7 +22,9 @@
     },
     "baseModel": {
       "description": "Base model name",
-      "type": "string"
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\s*\\S[\\s\\S]*$"
     },
     "modelType": {
       "description": "Type of LLM model",
@@ -108,6 +110,10 @@
         "$ref": "../../type/tagLabel.json"
       },
       "default": null
+    },
+    "reviewers": {
+      "description": "Users or teams responsible for reviewing this asset.",
+      "$ref": "../../type/entityReferenceList.json"
     },
     "owners": {
       "description": "Owners of this LLM Model",

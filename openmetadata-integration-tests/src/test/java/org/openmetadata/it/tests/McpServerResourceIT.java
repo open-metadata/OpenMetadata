@@ -32,6 +32,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -96,6 +97,25 @@ public class McpServerResourceIT {
             "/v1/services/mcpServices",
             createService,
             RequestOptions.builder().build());
+  }
+
+  @Test
+  void registryDraftIsPersisted(TestNamespace ns) {
+    final var http = SdkClients.adminClient().getHttpClient();
+    final McpServer created =
+        http.execute(
+            HttpMethod.POST,
+            "/v1/mcpServers?asDraft=true",
+            new CreateMcpServer()
+                .withName(ns.prefix("registryDraft"))
+                .withService(MCP_SERVICE_NAME)
+                .withServerType(McpServerType.DataAccess)
+                .withTransportType(McpTransportType.Stdio),
+            McpServer.class);
+    assertEquals(EntityStatus.DRAFT, created.getEntityStatus());
+    final McpServer stored =
+        http.execute(HttpMethod.GET, "/v1/mcpServers/" + created.getId(), null, McpServer.class);
+    assertEquals(EntityStatus.DRAFT, stored.getEntityStatus());
   }
 
   @Test
@@ -311,7 +331,9 @@ public class McpServerResourceIT {
   @ValueSource(strings = {"submitForReview", "approve", "reject"})
   void testGovernanceMasksResponseAndPreservesStoredConnection(String action, TestNamespace ns)
       throws Exception {
-    final McpServer server = createMcpServer(serverWithCredentials(ns));
+    final McpServer server =
+        createMcpServer(
+            serverWithCredentials(ns).withReviewers(List.of(SharedEntities.get().USER1_REF)));
     final String response =
         SdkClients.adminClient()
             .getHttpClient()

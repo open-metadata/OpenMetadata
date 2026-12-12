@@ -1208,6 +1208,21 @@ public class WorkflowHandler {
         .toList();
   }
 
+  /** Only the active registration workflow can bind this task to its target asset. */
+  public boolean isActiveRegistryReview(UUID taskId, UUID runId, UUID assetId) {
+    return customTaskIdQuery(taskId)
+            .active()
+            .processDefinitionKey(AIAssetApprovalWorkflow.NAME)
+            .processInstanceBusinessKey(runId.toString())
+            .processVariableValueEquals(
+                getNamespacedVariableName(GLOBAL_NAMESPACE, RELATED_ENTITY_ID_VARIABLE),
+                assetId.toString())
+            .processVariableNotExists(
+                getNamespacedVariableName(GLOBAL_NAMESPACE, CHANGE_REQUEST_ID_VARIABLE))
+            .count()
+        > 0;
+  }
+
   private Task getTaskFromCustomTaskId(UUID customTaskId) {
     List<Task> tasks = findFlowableTasks(customTaskId);
 

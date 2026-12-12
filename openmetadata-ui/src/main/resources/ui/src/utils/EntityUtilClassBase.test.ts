@@ -467,10 +467,6 @@ describe('EntityUtilClassBase', () => {
       EntityType.TEST_DEFINITION,
       EntityType.INCIDENT,
       EntityType.DATA_INSIGHT_CUSTOM_CHART,
-      EntityType.LLM_MODEL,
-      EntityType.MCP_SERVER,
-      EntityType.AI_APPLICATION,
-      EntityType.PROMPT_TEMPLATE,
       EntityType.CONTEXT_MEMORY,
       EntityType.TASK,
       EntityType.ANNOUNCEMENT,
@@ -485,17 +481,17 @@ describe('EntityUtilClassBase', () => {
     });
 
     it('gives a listed type its page back once a subclass routes it', () => {
-      class RoutedLlmModels extends EntityUtilClassBase {
+      class RoutedTasks extends EntityUtilClassBase {
         public hasEntityLink(indexType: string): boolean {
           return (
-            indexType === EntityType.LLM_MODEL || super.hasEntityLink(indexType)
+            indexType === EntityType.TASK || super.hasEntityLink(indexType)
           );
         }
       }
 
-      expect(
-        new RoutedLlmModels().isPagelessEntityType(EntityType.LLM_MODEL)
-      ).toBe(false);
+      expect(new RoutedTasks().isPagelessEntityType(EntityType.TASK)).toBe(
+        false
+      );
     });
 
     it('lets a subclass add types of its own', () => {

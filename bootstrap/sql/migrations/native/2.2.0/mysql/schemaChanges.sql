@@ -131,3 +131,38 @@ SET @task_entity_test_case_class_idx_ddl = (
 PREPARE task_entity_test_case_class_idx_stmt FROM @task_entity_test_case_class_idx_ddl;
 EXECUTE task_entity_test_case_class_idx_stmt;
 DEALLOCATE PREPARE task_entity_test_case_class_idx_stmt;
+
+-- Early OSS registry builds used ai_skill_entity with fqnHash. Studio owns the
+-- same name with nameHash. Move only the OSS table, including its keys and rows.
+-- To roll back that OSS upgrade, stop writers and run:
+-- ALTER TABLE ai_registry_skill_entity RENAME TO ai_skill_entity;
+-- Rename it forward before re-upgrading if the migration is already recorded.
+SET @registry_skill_rename = (
+    SELECT IF(EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = 'ai_skill_entity'
+        AND column_name = 'fqnHash'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = 'ai_skill_entity'
+        AND column_name = 'nameHash'
+    ), 'RENAME TABLE ai_skill_entity TO ai_registry_skill_entity', 'SELECT 1')
+);
+PREPARE registry_skill_stmt FROM @registry_skill_rename;
+EXECUTE registry_skill_stmt;
+DEALLOCATE PREPARE registry_skill_stmt;
+
+CREATE TABLE IF NOT EXISTS ai_registry_skill_entity (
+    id VARCHAR(36) GENERATED ALWAYS AS (json ->> '$.id') STORED NOT NULL,
+    name VARCHAR(256) GENERATED ALWAYS AS (json ->> '$.name') NOT NULL,
+    fqnHash VARCHAR(768) NOT NULL,
+    json JSON NOT NULL,
+    updatedAt BIGINT UNSIGNED GENERATED ALWAYS AS (json ->> '$.updatedAt') NOT NULL,
+    updatedBy VARCHAR(256) GENERATED ALWAYS AS (json ->> '$.updatedBy') NOT NULL,
+    impersonatedBy VARCHAR(256) GENERATED ALWAYS AS (json ->> '$.impersonatedBy') VIRTUAL,
+    deleted BOOLEAN GENERATED ALWAYS AS (JSON_EXTRACT(json, '$.deleted')),
+    PRIMARY KEY (id),
+    UNIQUE KEY unique_name (fqnHash),
+    INDEX name_index (name),
+    INDEX deleted_index (deleted)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI Registry Skill entities';

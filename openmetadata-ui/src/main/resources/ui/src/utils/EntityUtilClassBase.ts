@@ -18,6 +18,7 @@ import type { FC } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 import { ManageMenuItem as ItemType } from '../components/common/EntityPageInfos/ManageButton/ManageMenu';
 import type { ExportData } from '../components/Entity/EntityExportModalProvider/EntityExportModalProvider.interface';
+import { AI_REGISTRY_ASSETS } from '../constants/aiRegistry.constants';
 import { GlobalSettingsMenuCategory } from '../constants/GlobalSettings.constants';
 import { type OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { EntityTabs, EntityType } from '../enums/entity.enum';
@@ -28,6 +29,7 @@ import type { Database } from '../generated/entity/data/database';
 import type { DatabaseSchema } from '../generated/entity/data/databaseSchema';
 import type { ServicesType } from '../interface/service.interface';
 import type { VersionData } from '../pages/EntityVersionPage/EntityVersionPage.component';
+import { patchRegistryAsset } from '../rest/aiRegistryAPI';
 import { patchApiCollection } from '../rest/apiCollectionsAPI';
 import { patchApiEndPoint } from '../rest/apiEndpointsAPI';
 import { patchApplication } from '../rest/applicationAPI';
@@ -126,6 +128,12 @@ const SERVICE_ROUTE_CATEGORIES: Set<string> = new Set(
 // Index/entity types whose link is a standard entity-details path, mapped to the
 // EntityType passed to getEntityDetailsPath.
 const ENTITY_DETAILS_PATH_TYPE_MAP: Record<string, EntityType> = {
+  ...Object.fromEntries(
+    AI_REGISTRY_ASSETS.map(({ searchIndex, entityType }) => [
+      searchIndex,
+      entityType,
+    ])
+  ),
   [EntityType.TOPIC]: EntityType.TOPIC,
   [EntityType.DASHBOARD]: EntityType.DASHBOARD,
   [EntityType.CHART]: EntityType.CHART,
@@ -178,10 +186,6 @@ const PAGELESS_ENTITY_TYPES = new Set<string>([
   EntityType.TEST_DEFINITION,
   EntityType.INCIDENT,
   EntityType.DATA_INSIGHT_CUSTOM_CHART,
-  EntityType.LLM_MODEL,
-  EntityType.MCP_SERVER,
-  EntityType.AI_APPLICATION,
-  EntityType.PROMPT_TEMPLATE,
   EntityType.CONTEXT_MEMORY,
   EntityType.TASK,
   EntityType.ANNOUNCEMENT,
@@ -273,6 +277,11 @@ const ENTITY_LINK_HANDLERS: Record<
 };
 
 const RESOURCE_ENTITY_BY_TYPE: Record<string, ResourceEntity> = {
+  [EntityType.AI_APPLICATION]: ResourceEntity.AI_APPLICATION,
+  [EntityType.AI_SKILL]: ResourceEntity.AI_SKILL,
+  [EntityType.LLM_MODEL]: ResourceEntity.LLM_MODEL,
+  [EntityType.MCP_SERVER]: ResourceEntity.MCP_SERVER,
+  [EntityType.PROMPT_TEMPLATE]: ResourceEntity.PROMPT_TEMPLATE,
   [EntityType.TABLE]: ResourceEntity.TABLE,
   [EntityType.TOPIC]: ResourceEntity.TOPIC,
   [EntityType.DASHBOARD]: ResourceEntity.DASHBOARD,
@@ -341,6 +350,13 @@ class EntityUtilClassBase {
     [EntityType.DASHBOARD]: patchDashboardDetails,
     [EntityType.TOPIC]: patchTopicDetails,
     [EntityType.PIPELINE]: patchPipelineDetails,
+    ...Object.fromEntries(
+      AI_REGISTRY_ASSETS.map(({ entityType }) => [
+        entityType,
+        (id: string, patch: Operation[]) =>
+          patchRegistryAsset(entityType, id, patch),
+      ])
+    ),
     [EntityType.MLMODEL]: patchMlModelDetails,
     [EntityType.CHART]: patchChartDetails,
     [EntityType.API_COLLECTION]: patchApiCollection,
@@ -426,6 +442,13 @@ class EntityUtilClassBase {
       ServiceCategoryPlural[value as keyof typeof ServiceCategoryPlural];
 
     return SERVICE_ROUTE_CATEGORIES.has(plural) ? plural : undefined;
+  }
+
+  public getAIRegistryComplianceLink(
+    _entityType: string,
+    _fqn: string
+  ): string | undefined {
+    return undefined;
   }
 
   public getEntityLink(

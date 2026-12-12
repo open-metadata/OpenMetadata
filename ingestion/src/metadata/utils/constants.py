@@ -14,6 +14,7 @@ Define constants useful for the metadata ingestion
 """
 
 from metadata.generated.schema.entity.ai.aiApplication import AIApplication
+from metadata.generated.schema.entity.ai.aiSkill import AISkill
 from metadata.generated.schema.entity.ai.llmModel import LLMModel
 from metadata.generated.schema.entity.ai.mcpServer import McpServer
 from metadata.generated.schema.entity.data.apiCollection import APICollection
@@ -157,6 +158,7 @@ ENTITY_REFERENCE_CLASS_MAP = {
     "llmModel": LLMModel,
     "mcpServer": McpServer,
     "aiApplication": AIApplication,
+    "aiSkill": AISkill,
     # Drive Entities
     "directory": Directory,
     "file": File,

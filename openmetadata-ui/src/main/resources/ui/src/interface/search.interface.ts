@@ -16,6 +16,7 @@ import { SearchedDataProps } from '../components/SearchedData/SearchedData.inter
 import { DataInsightIndex } from '../enums/DataInsight.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { AIApplication } from '../generated/entity/ai/aiApplication';
+import type { AISkill } from '../generated/entity/ai/aiSkill';
 import { LlmModel } from '../generated/entity/ai/llmModel';
 import { MCPExecution } from '../generated/entity/ai/mcpExecution';
 import { MCPServer } from '../generated/entity/ai/mcpServer';
@@ -70,6 +71,7 @@ import { TestCase, TestCaseResult } from '../generated/tests/testCase';
 import { TestCaseResolutionStatus } from '../generated/tests/testCaseResolutionStatus';
 import { TestSuite } from '../generated/tests/testSuite';
 import { TagLabel } from '../generated/type/tagLabel';
+import { UsageDetails } from '../generated/type/usageDetails';
 import { QueryFilterInterface } from '../pages/ExplorePage/ExplorePage.interface';
 import { AggregatedCostAnalysisReportDataSearchSource } from './data-insight.interface';
 import { KnowledgePage } from './knowledge-center.interface';
@@ -125,13 +127,19 @@ export interface PipelineSearchSource extends SearchSourceBase, Pipeline {} // e
 
 export interface MlmodelSearchSource extends SearchSourceBase, Mlmodel {} // extends EntityInterface
 
+interface RegistryUsageSearchSource extends SearchSourceBase {
+  usageSummary?: UsageDetails;
+}
+
 export interface AIApplicationSearchSource
-  extends SearchSourceBase,
+  extends RegistryUsageSearchSource,
     AIApplication {
   entityType: SearchIndex.AI_APPLICATION;
 }
 
-export interface LlmModelSearchSource extends SearchSourceBase, LlmModel {
+export interface LlmModelSearchSource
+  extends RegistryUsageSearchSource,
+    LlmModel {
   entityType: SearchIndex.LLM_MODEL;
 }
 
@@ -328,10 +336,12 @@ export type SearchIndexSearchSourceMapping = {
   [SearchIndex.CHART]: ChartSearchSource;
   [SearchIndex.MLMODEL]: MlmodelSearchSource;
   [SearchIndex.AI_APPLICATION]: AIApplicationSearchSource;
+  [SearchIndex.AI_SKILL]: SearchSourceBase &
+    Omit<AISkill, 'instructions' | 'files'>;
   [SearchIndex.LLM_MODEL]: LlmModelSearchSource;
   [SearchIndex.MCP_SERVER]: McpServerSearchSource;
   [SearchIndex.MCP_EXECUTION]: SearchSourceBase & MCPExecution;
-  [SearchIndex.PROMPT_TEMPLATE]: SearchSourceBase & PromptTemplate;
+  [SearchIndex.PROMPT_TEMPLATE]: RegistryUsageSearchSource & PromptTemplate;
   [SearchIndex.AUDIT_REPORT]: AuditReportSearchSource;
   [SearchIndex.PIPELINE]: PipelineSearchSource;
   [SearchIndex.DASHBOARD]: DashboardSearchSource;

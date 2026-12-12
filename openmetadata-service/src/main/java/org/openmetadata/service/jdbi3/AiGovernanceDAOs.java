@@ -17,17 +17,30 @@ import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
+import org.jdbi.v3.sqlobject.config.KeyColumn;
+import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
+import org.jdbi.v3.sqlobject.config.ValueColumn;
 import org.jdbi.v3.sqlobject.customizer.Bind;
+import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
+import org.jdbi.v3.sqlobject.statement.SqlUpdate;
+import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.util.jdbi.BindFQN;
 import org.openmetadata.service.util.jdbi.BindJson;
+import org.openmetadata.service.util.jdbi.BindUUID;
 
 public interface AiGovernanceDAOs {
   @CreateSqlObject
   AIApplicationDAO aiApplicationDAO();
+
+  @CreateSqlObject
+  AISkillDAO aiSkillDAO();
 
   @CreateSqlObject
   LLMModelDAO llmModelDAO();
@@ -194,6 +207,35 @@ public interface AiGovernanceDAOs {
   }
 
   interface AIApplicationDAO extends EntityDAO<org.openmetadata.schema.entity.ai.AIApplication> {
+    record ApplicationUse(UUID assetId, UUID applicationId) {}
+
+    @SqlQuery(
+        """
+        SELECT DISTINCT toId AS assetId, fromId AS applicationId FROM entity_relationship
+        WHERE toId IN (<ids>) AND toEntity = :assetType AND fromEntity = 'aiApplication'
+          AND relation = :uses AND relationType IN (<sources>) AND deleted = FALSE
+        """)
+    @RegisterConstructorMapper(ApplicationUse.class)
+    List<ApplicationUse> findApplicationUses(
+        @BindList("ids") List<String> ids,
+        @Bind("assetType") String assetType,
+        @Bind("uses") int uses,
+        @BindList("sources") List<String> sources);
+
+    @SqlQuery(
+        """
+        SELECT id FROM ai_application_entity WHERE id IN (<ids>) AND (deleted = FALSE OR deleted IS NULL)
+        ORDER BY id FOR SHARE
+        """)
+    List<String> lockActiveConsumers(@BindList("ids") List<String> ids);
+
+    @SqlUpdate(
+        """
+        DELETE FROM entity_relationship WHERE fromId IN (<ids>) AND fromEntity = 'aiApplication'
+          AND toEntity IN ('llmModel', 'mcpServer', 'promptTemplate') AND relation = :uses AND relationType = ''
+        """)
+    void clearApplicationUses(@BindList("ids") List<String> ids, @Bind("uses") int uses);
+
     @Override
     default String getTableName() {
       return "ai_application_entity";
@@ -202,6 +244,72 @@ public interface AiGovernanceDAOs {
     @Override
     default Class<org.openmetadata.schema.entity.ai.AIApplication> getEntityClass() {
       return org.openmetadata.schema.entity.ai.AIApplication.class;
+    }
+
+    @Override
+    default String getNameHashColumn() {
+      return "fqnHash";
+    }
+  }
+
+  interface AISkillDAO extends EntityDAO<AISkill> {
+    String TABLE = "ai_registry_skill_entity";
+    String LIVE_PACKAGE =
+        " FROM entity_extension e JOIN "
+            + TABLE
+            + " s ON s.id = :id "
+            + "WHERE e.id = :id AND e.extension = :extension AND s.deleted = FALSE";
+
+    @SqlQuery("SELECT e.json" + LIVE_PACKAGE)
+    String getLivePackage(@BindUUID("id") UUID id, @Bind("extension") String extension);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT EXISTS(SELECT 1"
+                + LIVE_PACKAGE
+                + " AND :version BETWEEN CAST(e.json->>'$.version' AS DECIMAL(30,1))"
+                + " AND CAST(s.json->>'$.version' AS DECIMAL(30,1)))",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT EXISTS(SELECT 1"
+                + LIVE_PACKAGE
+                + " AND :version BETWEEN (e.json->>'version')::numeric AND (s.json->>'version')::numeric)",
+        connectionType = POSTGRES)
+    boolean includesReviewVersion(
+        @BindUUID("id") UUID id,
+        @Bind("extension") String extension,
+        @Bind("version") double version);
+
+    String LIVE_HASHES =
+        "SELECT s.id, s.fqnHash AS fqn_hash FROM entity_extension e JOIN "
+            + TABLE
+            + " s ON s.id = ";
+    String LIVE_CANDIDATES =
+        " WHERE e.id IN (<ids>) AND e.extension = :extension AND s.deleted = FALSE";
+
+    @KeyColumn("id")
+    @ValueColumn("fqn_hash")
+    @ConnectionAwareSqlQuery(
+        value =
+            LIVE_HASHES
+                + "CONVERT(e.id USING utf8mb4) COLLATE utf8mb4_0900_ai_ci"
+                + LIVE_CANDIDATES,
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value = LIVE_HASHES + "e.id" + LIVE_CANDIDATES,
+        connectionType = POSTGRES)
+    Map<String, String> getLivePackageNameHashes(
+        @BindList("ids") List<String> ids, @Bind("extension") String extension);
+
+    @Override
+    default String getTableName() {
+      return TABLE;
+    }
+
+    @Override
+    default Class<AISkill> getEntityClass() {
+      return AISkill.class;
     }
 
     @Override

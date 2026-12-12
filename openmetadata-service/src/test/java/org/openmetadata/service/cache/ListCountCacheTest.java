@@ -16,17 +16,8 @@ package org.openmetadata.service.cache;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.fail;
 
-import java.time.Duration;
-import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -162,10 +153,21 @@ class ListCountCacheTest {
   }
 
   @Test
+  void disabledTtlAlwaysComputesTheCount() {
+    final CacheConfig config = new CacheConfig();
+    config.listCountTtlSeconds = 0;
+    final ListFilter filter = new ListFilter(Include.NON_DELETED);
+    try (MockedStatic<CacheBundle> bundle = Mockito.mockStatic(CacheBundle.class)) {
+      bundle.when(CacheBundle::getCacheProvider).thenReturn(new InMemoryCacheProvider());
+      bundle.when(CacheBundle::getCacheConfig).thenReturn(config);
+      assertEquals(1, ListCountCache.getOrCompute("table", filter, () -> 1));
+      assertEquals(2, ListCountCache.getOrCompute("table", filter, () -> 2));
+    }
+  }
+
+  @Test
   void aCountScopedToTheCallerIsNeitherReadFromNorWrittenToTheSharedCache() {
-    CacheProvider provider = mock(CacheProvider.class);
-    when(provider.available()).thenReturn(true);
-    when(provider.hget(anyString(), anyString())).thenReturn(Optional.of("999"));
+    final CacheProvider provider = new InMemoryCacheProvider();
     ListFilter shared = new ListFilter(Include.NON_DELETED);
     ListFilter scoped =
         new ListFilter(Include.NON_DELETED) {
@@ -174,24 +176,16 @@ class ListCountCacheTest {
             return true;
           }
         };
-    AtomicInteger sharedCounts = new AtomicInteger();
 
     try (MockedStatic<CacheBundle> bundle = Mockito.mockStatic(CacheBundle.class)) {
       bundle.when(CacheBundle::getCacheProvider).thenReturn(provider);
       bundle.when(CacheBundle::getCacheConfig).thenReturn(new CacheConfig());
 
-      int fromCache =
-          ListCountCache.getOrCompute("table", shared, () -> sharedCounts.incrementAndGet());
-      verify(provider).hget(anyString(), anyString());
-
-      Mockito.clearInvocations(provider);
-      int forCaller = ListCountCache.getOrCompute("table", scoped, () -> 7);
-
-      assertEquals(999, fromCache);
-      assertEquals(0, sharedCounts.get());
-      assertEquals(7, forCaller);
-      verify(provider, never()).hget(anyString(), anyString());
-      verify(provider, never()).hset(anyString(), any(Map.class), any(Duration.class));
+      assertEquals(999, ListCountCache.getOrCompute("table", shared, () -> 999));
+      assertEquals(7, ListCountCache.getOrCompute("table", scoped, () -> 7));
+      assertEquals(
+          999,
+          ListCountCache.getOrCompute("table", shared, () -> fail("Expected cached shared count")));
     }
   }
 }

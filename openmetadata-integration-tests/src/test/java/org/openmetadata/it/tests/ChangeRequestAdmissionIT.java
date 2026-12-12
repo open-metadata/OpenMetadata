@@ -14,6 +14,7 @@
 
 package org.openmetadata.it.tests;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -35,21 +36,41 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.ChangeEventLog.EventAuthor;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.ai.CreateAISkill;
 import org.openmetadata.schema.api.data.CreateGlossary;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.ai.AISkillFile;
 import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.events.EventSubscription;
+import org.openmetadata.schema.entity.events.SubscriptionDestination;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.DeliveryStatus;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
 import org.openmetadata.schema.governance.changeRequest.MutationOpType;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.EventType;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -58,6 +79,7 @@ import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.MutationPlanner;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.util.RestUtil;
 
 // Each test deploys its own Enforce workflow, which receives the signals of every event on its
@@ -74,6 +96,352 @@ class ChangeRequestAdmissionIT {
     deployHookWorkflow(
         ns, INCLUDE_DESCRIPTION, NO_EXCLUDE, filterScopedTo(glossary.getFullyQualifiedName()));
     return glossary;
+  }
+
+  @Test
+  void registrySubmissionReturnsPendingChangeHeaders(TestNamespace ns) throws Exception {
+    final AISkill skill = registrySkill(ns);
+    deployHookWorkflowFor(
+        ns,
+        Entity.AI_SKILL,
+        "\"entityStatus\"",
+        NO_EXCLUDE,
+        filterScopedTo(Entity.AI_SKILL, skill.getFullyQualifiedName()));
+    final String submit = "/v1/aiGovernance/aiSkill/" + skill.getId() + "/submitForReview";
+    final HttpResponse<String> response =
+        sendAsAdmin("POST", submit, "application/json", "{\"comment\":\"Hold for legal review\"}");
+    assertEquals(202, response.statusCode(), response.body());
+    assertEquals(
+        onlyPendingRequest(skill.getId()).getId().toString(),
+        response.headers().firstValue(RestUtil.PENDING_CHANGE_HEADER).orElseThrow());
+    final HttpResponse<String> retry =
+        sendAsAdmin("POST", submit, "application/json", "{\"comment\":\"Replacement\"}");
+    assertEquals(202, retry.statusCode(), retry.body());
+    assertEquals(
+        response.headers().firstValue(RestUtil.PENDING_CHANGE_HEADER),
+        retry.headers().firstValue(RestUtil.PENDING_CHANGE_HEADER));
+    assertEquals(1, onlyPendingRequest(skill.getId()).getActiveRevisionNumber());
+    final var assigned = awaitOpenApprovalTask(skill.getFullyQualifiedName());
+    final var thread =
+        SdkClients.user1Client().tasks().get(assigned.getId().toString(), "comments,assignees");
+    assertTrue(
+        thread.getAssignees().stream()
+            .anyMatch(ref -> SharedEntities.get().USER1_REF.getId().equals(ref.getId())));
+    assertEquals(1, thread.getComments().size());
+    assertEquals("Hold for legal review", thread.getComments().getFirst().getMessage());
+    assertEquals(
+        SdkClients.adminClient().users().getByName("admin").getId(),
+        thread.getComments().getFirst().getAuthor().getId());
+    assertTrue(response.headers().firstValue(HttpHeaders.ETAG).isPresent());
+    assertEquals(
+        EntityStatus.DRAFT, JsonUtils.readValue(response.body(), AISkill.class).getEntityStatus());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void registrySubmissionAndRetryRespectCatalogVisibility(boolean held, TestNamespace ns)
+      throws Exception {
+    final Table hiddenTable = ShortStackFactory.table(ns);
+    final var file =
+        new AISkillFile()
+            .withPath("reference.md")
+            .withKind("Reference")
+            .withContent(ns.shortPrefix("contents"));
+    final var definition =
+        new CreateAISkill()
+            .withName(ns.shortPrefix("restricted"))
+            .withInstructions(ns.shortPrefix("instructions"))
+            .withFiles(List.of(file))
+            .withDataSources(List.of(hiddenTable.getEntityReference()))
+            .withReviewers(List.of(SharedEntities.get().USER1_REF));
+    final AISkill skill =
+        ns.trackRoot(Entity.AI_SKILL, SdkClients.adminClient().aiSkills().create(definition));
+    if (held) {
+      deployHookWorkflowFor(
+          ns,
+          Entity.AI_SKILL,
+          "\"entityStatus\"",
+          NO_EXCLUDE,
+          filterScopedTo(Entity.AI_SKILL, skill.getFullyQualifiedName()));
+    }
+    final Role role = skillEditorRole(ns);
+    final String editor = skillEditorToken(ns, role);
+    final String path = "/v1/aiSkills/" + skill.getId() + "?fields=dataSources";
+    final String submit = "/v1/aiGovernance/aiSkill/" + skill.getId() + "/submitForReview";
+    try (var organization = excludeEditorFromInheritedView("OrganizationPolicy", role);
+        var dataConsumer = excludeEditorFromInheritedView("DataConsumerPolicy", role)) {
+      final var catalog = sendWithToken(editor, "GET", path, "application/json", "");
+      assertEquals(200, catalog.statusCode(), catalog.body());
+      final var readable = JsonUtils.readTree(catalog.body());
+      assertEquals("********", readable.path("instructions").asText());
+      assertThat(readable.path("dataSources").size()).isZero();
+      for (int attempt = 0; attempt < 2; attempt++) {
+        final var response = sendWithToken(editor, "POST", submit, "application/json", "{}");
+        assertEquals(held ? 202 : 200, response.statusCode(), response.body());
+        assertTrue(response.headers().firstValue(HttpHeaders.ETAG).isPresent());
+        assertEquals(
+            held, response.headers().firstValue(RestUtil.PENDING_CHANGE_HEADER).isPresent());
+        final var change =
+            held || attempt > 0 ? EventType.ENTITY_NO_CHANGE : EventType.ENTITY_UPDATED;
+        assertEquals(
+            change.value(),
+            response.headers().firstValue(RestUtil.CHANGE_CUSTOM_HEADER).orElseThrow());
+        final var body = JsonUtils.readTree(response.body());
+        assertEquals(skill.getId().toString(), body.path("id").asText());
+        assertEquals(
+            (held ? EntityStatus.DRAFT : EntityStatus.IN_REVIEW).value(),
+            body.path("entityStatus").asText());
+        assertEquals(readable.path("instructions"), body.path("instructions"));
+        assertThat(body.has("files")).isFalse();
+        assertThat(response.body())
+            .doesNotContain(
+                skill.getInstructions(),
+                file.getContent(),
+                hiddenTable.getId().toString(),
+                hiddenTable.getFullyQualifiedName());
+      }
+    }
+    final var detailed = sendWithToken(editor, "POST", submit, "application/json", "{}");
+    assertEquals(held ? 202 : 200, detailed.statusCode(), detailed.body());
+    assertThat(detailed.body())
+        .contains(skill.getInstructions(), file.getContent())
+        .doesNotContain(hiddenTable.getId().toString(), hiddenTable.getFullyQualifiedName());
+    assertThat(readSkill(path).getDataSources())
+        .extracting(EntityReference::getId)
+        .containsExactly(hiddenTable.getId());
+  }
+
+  private Role skillEditorRole(TestNamespace ns) {
+    final var admin = SdkClients.adminClient();
+    final var editSkill =
+        new Rule()
+            .withName("EditSkillMetadata")
+            .withResources(List.of(Entity.AI_SKILL))
+            .withOperations(List.of(MetadataOperation.EDIT_ALL, MetadataOperation.VIEW_BASIC))
+            .withEffect(Rule.Effect.ALLOW);
+    final var hideTable =
+        new Rule()
+            .withName("HideTable")
+            .withResources(List.of(Entity.TABLE))
+            .withOperations(List.of(MetadataOperation.VIEW_BASIC))
+            .withEffect(Rule.Effect.DENY);
+    final var policy =
+        new CreatePolicy()
+            .withName(ns.shortPrefix("editorPolicy"))
+            .withRules(List.of(editSkill, hideTable));
+    final var created = ns.trackRoot(Entity.POLICY, admin.policies().create(policy));
+    final var role =
+        new CreateRole()
+            .withName(ns.shortPrefix("editorRole"))
+            .withPolicies(List.of(created.getFullyQualifiedName()));
+    return ns.trackRoot(Entity.ROLE, admin.roles().create(role));
+  }
+
+  private String skillEditorToken(TestNamespace ns, Role role) {
+    final String name = ns.shortPrefix("editor");
+    final var user =
+        new CreateUser()
+            .withName(name)
+            .withEmail(name + "@test.openmetadata.org")
+            .withRoles(List.of(role.getId()));
+    final var editor = ns.trackRoot(Entity.USER, SdkClients.adminClient().users().create(user));
+    return JwtAuthProvider.tokenFor(editor.getEmail(), editor.getEmail(), new String[] {}, 3600);
+  }
+
+  // Human editors inherit two seeded ViewAll grants. Limit those grants only for this test role.
+  private AutoCloseable excludeEditorFromInheritedView(String policyName, Role editor) {
+    final var policies = SdkClients.adminClient().policies();
+    final var policy = policies.getByName(policyName, "rules");
+    final Rule grant =
+        policy.getRules().stream()
+            .filter(rule -> rule.getOperations().contains(MetadataOperation.VIEW_ALL))
+            .findFirst()
+            .orElseThrow();
+    final String previous = grant.getCondition();
+    grant.setCondition("!hasAnyRole('" + editor.getName() + "')");
+    policies.update(policy.getId(), policy);
+    return () -> {
+      grant.setCondition(previous);
+      policies.update(policy.getId(), policy);
+    };
+  }
+
+  @Test
+  void heldInstructionEditNeedsASeparatePackageApproval(TestNamespace ns) throws Exception {
+    final AISkill skill = registrySkill(ns);
+    final String path = "/v1/aiSkills/" + skill.getId();
+    final String published = path + "/published";
+    approveRegistryPackage(skill);
+    deployHookWorkflowFor(
+        ns,
+        Entity.AI_SKILL,
+        "\"instructions\"",
+        NO_EXCLUDE,
+        filterScopedTo(Entity.AI_SKILL, skill.getFullyQualifiedName()));
+    final String replacement = "Held replacement instructions";
+    final HttpResponse<String> held =
+        sendAsAdmin(
+            "PATCH",
+            path,
+            "application/json-patch+json",
+            "[{\"op\":\"replace\",\"path\":\"/instructions\",\"value\":\"" + replacement + "\"}]");
+    assertEquals(202, held.statusCode(), held.body());
+    assertEquals(skill.getInstructions(), readSkill(published).getInstructions());
+    final var request = onlyPendingRequest(skill.getId());
+    resolveAs(
+        SdkClients.user1Client(),
+        awaitOpenApprovalTask(skill.getFullyQualifiedName()),
+        "approve",
+        TaskResolutionType.Approved,
+        request.getActiveRevisionNumber());
+    Awaitility.await("held edit applied to catalog draft")
+        .atMost(Duration.ofSeconds(120))
+        .untilAsserted(
+            () -> {
+              AISkill changed = readSkill(path);
+              assertEquals(replacement, changed.getInstructions());
+              assertEquals(EntityStatus.DRAFT, changed.getEntityStatus());
+            });
+    assertEquals(skill.getInstructions(), readSkill(published).getInstructions());
+    approveRegistryPackage(skill);
+    assertEquals(replacement, readSkill(published).getInstructions());
+  }
+
+  @Test
+  void supersededReviewerCannotPublishTheEditedPackage(TestNamespace ns) throws Exception {
+    final AISkill skill = registrySkill(ns);
+    final String path = "/v1/aiSkills/" + skill.getId();
+    final HttpResponse<String> submitted = submitRegistrySkill(skill);
+    assertEquals(200, submitted.statusCode(), submitted.body());
+    final AISkill firstSubmission = JsonUtils.readValue(submitted.body(), AISkill.class);
+    final Task oldReview = awaitOpenApprovalTask(skill.getFullyQualifiedName());
+    final String edit =
+        "[{\"op\":\"add\",\"path\":\"/files\",\"value\":[{\"kind\":\"Reference\",\"path\":\"facts.md\",\"content\":\"edited during review\"}]}]";
+    final HttpResponse<String> changed =
+        sendAsAdmin("PATCH", path, "application/json-patch+json", edit);
+    assertEquals(200, changed.statusCode(), changed.body());
+    resolveAs(SdkClients.user1Client(), oldReview, "approve", TaskResolutionType.Approved, null);
+    assertEquals(EntityStatus.DRAFT, readSkill(path).getEntityStatus());
+    assertEquals(404, sendAsAdmin("GET", path + "/published", "application/json", "").statusCode());
+    assertEquals(200, submitRegistrySkill(skill).statusCode());
+    final Task review = awaitOpenApprovalTask(skill.getFullyQualifiedName());
+    replayRegistryEvent(skill, EventType.ENTITY_CREATED);
+    assertEquals(review.getId(), awaitOpenApprovalTask(skill.getFullyQualifiedName()).getId());
+    replayRegistryEvent(firstSubmission, EventType.ENTITY_UPDATED);
+    assertEquals(review.getId(), awaitOpenApprovalTask(skill.getFullyQualifiedName()).getId());
+    approveRegistryTask(skill, review);
+    assertEquals(
+        "edited during review", readSkill(path + "/published").getFiles().getFirst().getContent());
+  }
+
+  private void replayRegistryEvent(AISkill snapshot, EventType type) throws Exception {
+    final ChangeEvent event =
+        new ChangeEvent()
+            .withEventType(type)
+            .withEntityType(Entity.AI_SKILL)
+            .withEntityId(snapshot.getId())
+            .withEntityFullyQualifiedName(snapshot.getFullyQualifiedName())
+            .withCurrentVersion(snapshot.getVersion())
+            .withChangeDescription(snapshot.getChangeDescription())
+            .withUserName(snapshot.getUpdatedBy())
+            .withEntity(snapshot);
+    new WorkflowEventConsumer(new EventSubscription(), new SubscriptionDestination())
+        .sendMessage(event, Set.of());
+  }
+
+  private AISkill readSkill(String path) throws Exception {
+    final HttpResponse<String> response = sendAsAdmin("GET", path, "application/json", "");
+    assertEquals(200, response.statusCode(), response.body());
+    return JsonUtils.readValue(response.body(), AISkill.class);
+  }
+
+  private void approveRegistryPackage(AISkill skill) throws Exception {
+    final HttpResponse<String> response = submitRegistrySkill(skill);
+    assertEquals(200, response.statusCode(), response.body());
+    approveRegistryTask(skill, awaitOpenApprovalTask(skill.getFullyQualifiedName()));
+  }
+
+  private void approveRegistryTask(AISkill skill, Task review) {
+    resolveAs(SdkClients.user1Client(), review, "approve", TaskResolutionType.Approved, null);
+    Awaitility.await("registry approval applied")
+        .atMost(Duration.ofMinutes(1))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    EntityStatus.APPROVED,
+                    readSkill("/v1/aiSkills/" + skill.getId()).getEntityStatus()));
+  }
+
+  @Test
+  void suspendedRegistryWorkflowRefusesSubmissionAndLeavesDraft(TestNamespace ns) throws Exception {
+    final AISkill skill = registrySkill(ns);
+    final String workflow = "/v1/governance/workflowDefinitions/name/AIAssetApprovalWorkflow/";
+    final HttpResponse<String> suspended =
+        sendAsAdmin("PUT", workflow + "suspend", "application/json", "{}");
+    assertEquals(200, suspended.statusCode(), suspended.body());
+    try {
+      final HttpResponse<String> response = submitRegistrySkill(skill);
+      assertEquals(409, response.statusCode(), response.body());
+      assertTrue(response.body().contains("AIAssetApprovalWorkflow"));
+      assertEquals(
+          EntityStatus.DRAFT,
+          SdkClients.adminClient().aiSkills().get(skill.getId().toString()).getEntityStatus());
+    } finally {
+      final HttpResponse<String> resumed =
+          sendAsAdmin("PUT", workflow + "resume", "application/json", "{}");
+      assertEquals(200, resumed.statusCode(), resumed.body());
+    }
+  }
+
+  @Test
+  void retiringAPackageRevokesItsPublicationUntilANewWorkflowApproval(TestNamespace ns)
+      throws Exception {
+    final AISkill skill = registrySkill(ns);
+    approveRegistryPackage(skill);
+    final String path = "/v1/aiSkills/" + skill.getId();
+    final String workflow = "/v1/governance/workflowDefinitions/name/AIAssetApprovalWorkflow/";
+    assertEquals(
+        200, sendAsAdmin("PUT", workflow + "suspend", "application/json", "{}").statusCode());
+    try {
+      for (EntityStatus stage : List.of(EntityStatus.ARCHIVED, EntityStatus.APPROVED)) {
+        final HttpResponse<String> changed =
+            sendAsAdmin(
+                "PATCH",
+                path,
+                "application/json-patch+json",
+                "[{\"op\":\"replace\",\"path\":\"/entityStatus\",\"value\":\""
+                    + stage.value()
+                    + "\"}]");
+        assertEquals(200, changed.statusCode(), changed.body());
+        assertEquals(
+            404, sendAsAdmin("GET", path + "/published", "application/json", "").statusCode());
+      }
+    } finally {
+      assertEquals(
+          200, sendAsAdmin("PUT", workflow + "resume", "application/json", "{}").statusCode());
+    }
+    approveRegistryPackage(skill);
+    assertEquals(skill.getInstructions(), readSkill(path + "/published").getInstructions());
+  }
+
+  private AISkill registrySkill(TestNamespace ns) {
+    return ns.trackRoot(
+        Entity.AI_SKILL,
+        SdkClients.adminClient()
+            .aiSkills()
+            .create(
+                new CreateAISkill()
+                    .withName(ns.shortPrefix("registry"))
+                    .withInstructions("Check the documentation.")
+                    .withReviewers(List.of(SharedEntities.get().USER1_REF))));
+  }
+
+  private HttpResponse<String> submitRegistrySkill(AISkill skill) throws Exception {
+    return sendAsAdmin(
+        "POST",
+        "/v1/aiGovernance/aiSkill/" + skill.getId() + "/submitForReview",
+        "application/json",
+        "{}");
   }
 
   @Test

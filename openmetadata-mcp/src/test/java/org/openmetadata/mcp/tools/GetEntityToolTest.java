@@ -51,6 +51,8 @@ import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.data.MetricExpression;
+import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.ai.AISkillFile;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
@@ -75,6 +77,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityMaskException;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.AISkillRepository;
 import org.openmetadata.service.jdbi3.EntityDataDAOs.MetricDAO;
 import org.openmetadata.service.jdbi3.MetricRepository;
 import org.openmetadata.service.search.SearchRepository;
@@ -92,6 +95,8 @@ import org.openmetadata.service.security.mask.PIIMasker;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
 /**
  * Pins {@link GetEntityTool#cleanEntityResponse}. The entity-level description must always be
@@ -141,6 +146,57 @@ class GetEntityToolTest {
     assertEquals(fqn, result.get("fullyQualifiedName"));
     assertThat(castMap(result.get("content")).get("content")).isEqualTo("full article body");
     assertThat(result).doesNotContainKey("description");
+  }
+
+  @Test
+  void skillContentOnlyReadsThePublishedInstructionsUnderViewAll() throws Exception {
+    String fqn = "review-skill";
+    String body = "# Review\n\nPreserve [references](./ref.md).\n";
+    UUID id = UUID.randomUUID();
+    AISkill published =
+        new AISkill()
+            .withName(fqn)
+            .withFullyQualifiedName(fqn)
+            .withInstructions(body)
+            .withFiles(
+                List.of(
+                    new AISkillFile()
+                        .withPath("ref.md")
+                        .withKind("Reference")
+                        .withContent("Separate file")));
+    var repository = mock(AISkillRepository.class);
+    when(repository.getFields("")).thenReturn(Fields.EMPTY_FIELDS);
+    when(repository.getByName(
+            isNull(), eq(fqn), any(Fields.class), any(RelationIncludes.class), eq(true)))
+        .thenReturn(new AISkill().withId(id).withInstructions("Unpublished draft"));
+    when(repository.getPublishedSkill(id)).thenReturn(published);
+    var authorizer = mock(Authorizer.class);
+    var caller = mock(CatalogSecurityContext.class);
+    try (var entities = mockStatic(Entity.class)) {
+      entities.when(() -> Entity.getEntityRepository(Entity.AI_SKILL)).thenReturn(repository);
+      var result =
+          new GetEntityTool()
+              .execute(
+                  authorizer,
+                  caller,
+                  Map.of(
+                      "entityType",
+                      Entity.AI_SKILL,
+                      "fqn",
+                      fqn,
+                      "include",
+                      List.of("content"),
+                      "query",
+                      "review"));
+      assertThat(result).containsOnlyKeys("entityType", "fullyQualifiedName", "content");
+      assertThat(result.get("content")).isEqualTo(Map.of("format", "markdown", "content", body));
+    }
+    var operation = ArgumentCaptor.forClass(OperationContext.class);
+    var resource = ArgumentCaptor.forClass(ResourceContextInterface.class);
+    verify(authorizer).authorize(same(caller), operation.capture(), resource.capture());
+    assertEquals(
+        List.of(MetadataOperation.VIEW_ALL),
+        operation.getValue().getOperations(resource.getValue()));
   }
 
   @ParameterizedTest

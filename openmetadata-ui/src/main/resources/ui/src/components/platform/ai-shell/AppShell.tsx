@@ -11,7 +11,12 @@
  *  limitations under the License.
  */
 
-import { PageLayout } from '@openmetadata/ui-core-components';
+import {
+  MobileNavigationHeader,
+  PageLayout,
+  useBreakpoint,
+} from '@openmetadata/ui-core-components';
+import classNames from 'classnames';
 import React, { PropsWithChildren, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAnalytics } from 'use-analytics';
@@ -53,7 +58,8 @@ const PersonaFullscreenPortal = withSuspenseFallback(
 export const AppShell = ({ children }: PropsWithChildren) => {
   const banners = useAppModeBanners();
   const overlays = useAppModeOverlays();
-  const { pathname, search, hash } = useLocation();
+  const { pathname, search, hash, key } = useLocation();
+  const hasDesktopSidebar = useBreakpoint('md');
   const analytics = useAnalytics();
   const { state: settingsHash } = useSettingsHash();
   useSettingsModalHost();
@@ -79,22 +85,30 @@ export const AppShell = ({ children }: PropsWithChildren) => {
   return (
     <>
       <PageLayout
-        className={`assistant-layout tw:p-0!${
-          isPersonaFullscreen ? ' tw:hidden!' : ''
-        }`}
+        className={classNames('assistant-layout tw:p-0!', {
+          'tw:hidden!': isPersonaFullscreen,
+        })}
         data-testid="app-shell">
-        <PageLayout.LeftPanel
-          bordered={false}
-          className="tw:p-0!"
-          data-testid="app-shell-sidebar"
-          width="auto">
-          <Sidebar />
-        </PageLayout.LeftPanel>
+        {hasDesktopSidebar ? (
+          <PageLayout.LeftPanel
+            bordered={false}
+            className="tw:p-0!"
+            data-testid="app-shell-sidebar"
+            width="auto">
+            <Sidebar />
+          </PageLayout.LeftPanel>
+        ) : (
+          <div className="tw:[grid-area:header]">
+            <MobileNavigationHeader key={key}>
+              <Sidebar />
+            </MobileNavigationHeader>
+          </div>
+        )}
 
         {/* Routed pages own the main landmark. A neutral grid cell here avoids
             nesting a second main around every PageLayout.Content. */}
         <div
-          className="assistant-content tw:my-1.5 tw:mr-1.5 tw:rounded-2xl"
+          className="assistant-content tw:m-1.5 tw:rounded-2xl tw:md:ml-0"
           data-testid="app-shell-content">
           {banners.map(({ key, component: Banner }) => (
             <Banner key={key} />

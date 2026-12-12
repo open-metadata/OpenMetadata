@@ -58,6 +58,7 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalOutcomeRecorder;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -748,6 +749,9 @@ public final class ChangeRequestService {
       dao().changeRequestDAO().update(locked.withStatus(status).withStatusReason(reason));
       ChangeRequestLifecycle.record(
           locked, ChangeRequestLifecycle.endedAs(status), from, actor, reason);
+      if (!isOpen(locked)) {
+        RegistryReviewNotes.clearHeld(locked);
+      }
       closeTaskAfterCommit(locked, status, reason);
     }
     return locked;

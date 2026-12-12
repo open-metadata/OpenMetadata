@@ -81,9 +81,8 @@ public final class CacheKeys {
   }
 
   /**
-   * Redis hash key holding cached listing totals for an entity type. Each ListFilter variant
-   * lives as a field (hash of its WHERE clause + bound params) under this single key, so a
-   * single DEL atomically clears every filter variant on create/delete/restore.
+   * Redis hash holding the current listing-count generation. Its deletion invalidates all
+   * filter counts for this entity type, including fills still in flight.
    */
   public String listCount(String entityType) {
     return ns + ":lc:" + entityType;
@@ -170,6 +169,8 @@ public final class CacheKeys {
    * Cached page of {@code /v1/&lt;entityType&gt;/name/{parentFqn}/children}. Keyed by the
    * parent's FQN hash + the per-parent version + page coordinates so a single version bump
    * orphans every cached page in one shot.
+   * The payload namespace separates reads from older servers that stamp pages after their query.
+   * Both server versions invalidate the same parent version key.
    *
    * <p>{@code includeTag} (a 1-2 char tag — "nd" / "a" / "d", derived from the
    * {@link org.openmetadata.schema.type.Include} enum value) is part of the key because the
@@ -181,7 +182,7 @@ public final class CacheKeys {
       String type, String parentFqn, String version, int limit, int offset, String includeTag) {
     String fqnHash = FullyQualifiedName.buildHash(parentFqn);
     return ns
-        + ":kids:"
+        + ":kids2:"
         + type
         + ":"
         + fqnHash

@@ -111,6 +111,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
           Entity.DATA_CONTRACT,
           Entity.PAGE,
           Entity.AI_APPLICATION,
+          Entity.AI_SKILL,
           Entity.LLM_MODEL,
           Entity.MCP_SERVER,
           Entity.PROMPT_TEMPLATE,
@@ -332,6 +333,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
             getNamespacedVariableName(GLOBAL_NAMESPACE, UPDATED_BY_VARIABLE), event.getUserName());
       }
 
+      AIAssetApprovalWorkflow.recordEventStatus(event, variables);
       if (event.getCurrentVersion() != null) {
         variables.put(
             getNamespacedVariableName(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),

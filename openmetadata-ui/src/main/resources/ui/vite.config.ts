@@ -376,6 +376,7 @@ export default defineConfig(async ({ mode }) => {
 
     optimizeDeps: {
       include: [
+        '@zip.js/zip.js/lib/zip-core-native.js',
         'antlr4',
         '@azure/msal-browser',
         '@azure/msal-react',

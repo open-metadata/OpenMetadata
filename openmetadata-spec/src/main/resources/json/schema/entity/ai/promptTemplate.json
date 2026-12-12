@@ -88,6 +88,8 @@
         },
         "successRate": {
           "type": "number",
+          "minimum": 0,
+          "maximum": 1,
           "description": "Success rate (0-1) of executions using this template"
         },
         "lastUsedAt": {
@@ -119,7 +121,9 @@
     },
     "templateContent": {
       "description": "The actual prompt template content with variables in {{variable}} format",
-      "type": "string"
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\s*\\S[\\s\\S]*$"
     },
     "systemPrompt": {
       "description": "System prompt to set the AI's behavior and context",
@@ -170,6 +174,14 @@
       "description": "Metadata version of the entity",
       "$ref": "../../type/entityHistory.json#/definitions/entityVersion"
     },
+    "reviewers": {
+      "description": "Users or teams responsible for reviewing this asset.",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "entityStatus": {
+      "description": "Lifecycle stage of the prompt template.",
+      "$ref": "../../type/status.json"
+    },
     "owners": {
       "description": "Owners of this Prompt Template",
       "$ref": "../../type/entityReferenceList.json"
@@ -189,6 +201,10 @@
     "updatedBy": {
       "description": "User who made the update",
       "type": "string"
+    },
+    "impersonatedBy": {
+      "description": "Bot user that performed the action on behalf of the actual user.",
+      "$ref": "../../type/basic.json#/definitions/impersonatedBy"
     },
     "href": {
       "description": "Link to this resource",
@@ -210,6 +226,10 @@
     "extension": {
       "description": "Entity extension data with custom attributes",
       "$ref": "../../type/basic.json#/definitions/entityExtension"
+    },
+    "dataProducts": {
+      "description": "Data products this prompt template is part of.",
+      "$ref": "../../type/entityReferenceList.json"
     },
     "domains": {
       "description": "Domains the Prompt Template belongs to",

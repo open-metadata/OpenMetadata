@@ -42,6 +42,7 @@ import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.ai.CreateAISkill;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.governance.WithdrawChangeRequest;
 import org.openmetadata.schema.api.services.CreateMcpService;
@@ -82,6 +83,66 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class ChangeRequestResourceIT {
+  @Test
+  void reviewerCanFindTheRegistryTaskWhileAMetadataEditIsHeld(TestNamespace ns) throws Exception {
+    final var skill =
+        ns.trackRoot(
+            Entity.AI_SKILL,
+            SdkClients.adminClient()
+                .aiSkills()
+                .create(
+                    new CreateAISkill()
+                        .withName(ns.shortPrefix("concurrentReviews"))
+                        .withInstructions("Review the documentation.")
+                        .withReviewers(List.of(SharedEntities.get().USER1_REF))));
+    final var submission =
+        sendAsAdmin(
+            "POST",
+            "/v1/aiGovernance/aiSkill/" + skill.getId() + "/submitForReview",
+            "application/json",
+            "{}");
+    assertEquals(200, submission.statusCode(), submission.body());
+    final Task registryReview = awaitOpenApprovalTask(skill.getFullyQualifiedName());
+
+    deployHookWorkflowFor(
+        ns,
+        Entity.AI_SKILL,
+        INCLUDE_DESCRIPTION,
+        "",
+        filterScopedTo(Entity.AI_SKILL, skill.getFullyQualifiedName()));
+    final var edit =
+        sendAsAdmin(
+            "PATCH",
+            "/v1/aiSkills/" + skill.getId(),
+            "application/json-patch+json",
+            """
+        [{"op":"add","path":"/description","value":"Proposed metadata edit"}]
+        """);
+    assertEquals(202, edit.statusCode(), edit.body());
+    awaitApprovalTaskCount(skill.getFullyQualifiedName(), 2);
+
+    final var page =
+        SdkClients.user1Client()
+            .tasks()
+            .listWithFilters(
+                Map.of(
+                    "aboutEntityIds",
+                    skill.getId().toString(),
+                    "status",
+                    "Open",
+                    "category",
+                    "Approval",
+                    "type",
+                    "RequestApproval",
+                    "limit",
+                    "1",
+                    "workflowDefinitionName",
+                    "AIAssetApprovalWorkflow"));
+    assertEquals(1, page.getTotal());
+    assertEquals(
+        List.of(registryReview.getId()), page.getData().stream().map(Task::getId).toList());
+  }
+
   @Test
   void mcpApprovalOutputsAreMaskedWhileTheApprovedConnectionIsPreserved(TestNamespace ns)
       throws Exception {

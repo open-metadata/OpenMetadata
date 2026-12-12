@@ -63,7 +63,7 @@ import { useFqn } from '../../../hooks/useFqn';
 import { FeedCounts } from '../../../interface/feed.interface';
 import { getEntityActivityByFqn } from '../../../rest/activityAPI';
 import { listConversations } from '../../../rest/conversationsAPI';
-import { getTaskCounts, TaskStatusGroup } from '../../../rest/tasksAPI';
+import { getTaskCounts, Task, TaskStatusGroup } from '../../../rest/tasksAPI';
 import { getCountBadge } from '../../../utils/EntityDisplayPureUtils';
 import {
   getEntityFeedLink,
@@ -98,6 +98,7 @@ import {
 } from './ActivityFeedTab.interface';
 import { isListLoadFailed } from './ActivityFeedTab.utils';
 import { useActivityFeedTabLists } from './useActivityFeedTabLists';
+import { useLinkedEntityTask } from './useLinkedEntityTask';
 
 const ActivityFeedEntityTab = withSuspenseFallback(
   lazy(() => import('../../activity-feed/ActivityFeed/ActivityFeedEntityTab'))
@@ -802,6 +803,29 @@ const ClassicActivityFeedTab = ({
     [setActiveActivity, setActiveThread]
   );
 
+  const {
+    taskList: listedTasks,
+    markTaskChosen,
+    clearPinnedTask,
+  } = useLinkedEntityTask({
+    entityType,
+    fqn,
+    isTaskActiveTab,
+    loading: taskList.isLoading,
+    tasks,
+    taskFilter,
+    setTaskFilter,
+    setActiveTask,
+  });
+
+  const handleTaskClick = useCallback(
+    (task: Task) => {
+      markTaskChosen(task);
+      setActiveTask(task);
+    },
+    [setActiveTask, markTaskChosen]
+  );
+
   const handleActivityClick = useCallback(
     (activity: ActivityEvent) => {
       setActiveActivity(activity);
@@ -826,9 +850,10 @@ const ClassicActivityFeedTab = ({
   }, []);
 
   const handleAfterTaskClose = useCallback(() => {
+    clearPinnedTask();
     refetchTasks();
     fetchFeedsCount();
-  }, [refetchTasks, fetchFeedsCount]);
+  }, [refetchTasks, fetchFeedsCount, clearPinnedTask]);
   const taskFilterOptions = useMemo(
     () => [
       {
@@ -965,13 +990,13 @@ const ClassicActivityFeedTab = ({
   // activity events count towards that on the All tab, the only one showing them.
   const hasListRows = useMemo(() => {
     if (isTaskActiveTab) {
-      return !isEmpty(tasks);
+      return !isEmpty(listedTasks);
     }
 
     return isAllTab
       ? !isEmpty(activityEvents) || !isEmpty(entityThread)
       : !isEmpty(entityThread);
-  }, [isTaskActiveTab, isAllTab, tasks, activityEvents, entityThread]);
+  }, [isTaskActiveTab, isAllTab, listedTasks, activityEvents, entityThread]);
   // Only a "load more" page keeps rows on screen, with its loader below them; a
   // first page, or a next page read while none are shown, loads in the list.
   const isFirstLoad = !activeList.isFetchingMore || !hasListRows;
@@ -1104,12 +1129,12 @@ const ClassicActivityFeedTab = ({
             selectedActivity={selectedActivity}
             selectedTask={selectedTask}
             selectedThread={selectedThread}
-            tasks={tasks}
+            tasks={listedTasks}
             onActivityClick={handleActivityClick}
             onAfterClose={handleAfterTaskClose}
             onFeedClick={handleFeedClick}
             onPanelResize={handlePanelResize}
-            onTaskClick={setActiveTask}
+            onTaskClick={handleTaskClick}
           />
         )}
         {!isFirstLoad && loader}

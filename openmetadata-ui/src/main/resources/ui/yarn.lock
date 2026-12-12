@@ -7370,6 +7370,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@zip.js/zip.js@npm:^2.25.1":
+  version: 2.25.1
+  resolution: "@zip.js/zip.js@npm:2.25.1"
+  checksum: 10c0/e4a1be7ea533f2fe5767ce8f9500221aa4a558cf600eaebc831e7e2e266f16c3c9330e4280effc7e6c35e8dadf2b5d4f28419217ad885ca6a502a007d3ce8655
+  languageName: node
+  linkType: hard
+
 "Base64@npm:1.1.0":
   version: 1.1.0
   resolution: "Base64@npm:1.1.0"
@@ -14915,6 +14922,7 @@ __metadata:
     "@vitest/browser-playwright": "npm:4.1.12"
     "@vitest/coverage-istanbul": "npm:4.1.12"
     "@windmillcode/quill-emoji": "npm:2.0.3000"
+    "@zip.js/zip.js": "npm:^2.25.1"
     analytics: "npm:^0.8.1"
     antlr4: "npm:4.9.3"
     autoprefixer: "npm:^10.7.1"

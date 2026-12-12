@@ -38,7 +38,9 @@ close was harmless. The 2.0 task model maps it to Cancelled.
   leaves the task closed, as before: a custom transition with no resolution type whose workflow
   takes the entity out of review, or a resolution that fails after the workflow step completed.
 - A close made outside any resolution re-reads the task and closes it only if it is still open, so
-  it never overwrites an outcome committed since the task was looked up.
+  it never overwrites an outcome committed since the task was looked up. Once cancellation commits,
+  it also ends the process waiting on that task under
+  ADR:2026-11-17-closing-a-workflow-task-ends-only-the-process-holding-it.
 - The scope is held per server, not per thread. A workflow step that the engine runs on its own
   thread while the resolution is in progress, such as the node after a parallel gateway (async by
   default), defers its close too.

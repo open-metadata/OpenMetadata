@@ -12,6 +12,7 @@
  */
 package org.openmetadata.service.resources.ai;
 
+import jakarta.json.Json;
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ import org.openmetadata.schema.api.ai.AIGovernancePolicyViolationsResponse;
 import org.openmetadata.schema.api.ai.IntakeChecksResponse;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.AIGovernanceRegistration;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.ai.GovernanceMetadata;
 import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.entity.ai.McpGovernanceMetadata;
@@ -39,13 +41,20 @@ import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
+import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
+import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ChangeActor;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityFieldUtils;
+import org.openmetadata.service.util.JsonPatchUtils;
+import org.openmetadata.service.util.RestUtil.PatchResponse;
 
 @Slf4j
 final class AIGovernanceWorkflowService {
@@ -57,9 +66,11 @@ final class AIGovernanceWorkflowService {
   private static final String STATUS_REJECTED = "Rejected";
 
   private final Authorizer authorizer;
+  private final ViewPermissionFilter viewPermissionFilter;
 
   AIGovernanceWorkflowService(Authorizer authorizer) {
     this.authorizer = authorizer;
+    this.viewPermissionFilter = new ViewPermissionFilter(authorizer);
   }
 
   IntakeChecksResponse getIntakeChecksByFqn(
@@ -68,10 +79,47 @@ final class AIGovernanceWorkflowService {
     return IntakeChecks.compute(loadEntityByFqn(entityType, fqn));
   }
 
-  EntityInterface<?> submitForReview(
-      SecurityContext securityContext, String entityType, String id, String user) {
-    return transitionRegistration(
-        securityContext, entityType, id, STATUS_PENDING_APPROVAL, user, null);
+  PatchResponse<?> submitForReview(
+      SecurityContext securityContext,
+      String entityType,
+      String id,
+      String ifMatch,
+      String comment) {
+    if (!AIAssetApprovalWorkflow.ASSET_TYPES.contains(entityType)) {
+      throw new IllegalArgumentException("Unsupported registry asset type '" + entityType + "'");
+    }
+    EntityRepository<?> repository = Entity.getEntityRepository(entityType);
+    EntityInterface<?> asset = repository.get(null, UUID.fromString(id), repository.getFields("*"));
+    ChangeActor actor = ChangeActor.fromRequest(securityContext);
+    EntityInterface<?> proposal = JsonUtils.deepCopy(asset, asset.getClass());
+    JsonPatch patch = transitionPatch(proposal, STATUS_PENDING_APPROVAL, actor.userName(), null);
+    authorizePatch(
+        securityContext,
+        entityType,
+        asset.getId(),
+        patch.toJsonArray().isEmpty()
+            ? Json.createPatchBuilder()
+                .replace("/" + Entity.FIELD_ENTITY_STATUS, EntityStatus.IN_REVIEW.value())
+                .build()
+            : patch);
+    AIAssetApprovalWorkflow.validateSubmission(entityType, asset, EntityStatusWorkflows.ACTIVE);
+    proposal.setUpdatedBy(actor.userName());
+    proposal.setImpersonatedBy(actor.impersonatedBy());
+    AIAssetApprovalWorkflow.requireReviewRoute(
+        entityType, proposal, JsonUtils.extractPatchedFields(patch));
+    PatchResponse<?> response =
+        RegistryReviewNotes.submit(repository, asset, actor, patch, ifMatch, comment);
+    if (response.entity() instanceof AISkill skill) {
+      response =
+          new PatchResponse<>(
+              response.status(),
+              AISkillVisibility.visibleCopy(skill, viewPermissionFilter, securityContext),
+              response.changeType(),
+              response.pendingChangeRequestId());
+    } else if (response.entity() instanceof McpServer server) {
+      McpServerMasker.mask(server);
+    }
+    return response;
   }
 
   EntityInterface<?> approve(
@@ -189,10 +237,7 @@ final class AIGovernanceWorkflowService {
       String user,
       String comment) {
     EntityInterface<?> entity = loadEntity(entityType, id);
-    String originalJson = JsonUtils.pojoToJson(entity);
-    applyStatusTransition(entity, newStatus, user, comment);
-    String updatedJson = JsonUtils.pojoToJson(entity);
-    JsonPatch patch = JsonUtils.getJsonPatch(originalJson, updatedJson);
+    JsonPatch patch = transitionPatch(entity, newStatus, user, comment);
     authorizePatch(securityContext, entityType, entity.getId(), patch);
 
     EntityRepository<? extends EntityInterface<?>> repository =
@@ -238,11 +283,18 @@ final class AIGovernanceWorkflowService {
 
   private void authorizePatch(
       SecurityContext securityContext, String entityType, UUID id, JsonPatch patch) {
-    assertSupported(entityType);
-    authorizer.authorize(
+    JsonPatchUtils.authorize(
+        authorizer,
         securityContext,
-        new OperationContext(entityType, patch),
-        new ResourceContext<>(entityType, id, null, ResourceContextInterface.Operation.PATCH));
+        new ResourceContext<>(entityType, id, null, ResourceContextInterface.Operation.PATCH),
+        patch);
+  }
+
+  private JsonPatch transitionPatch(
+      EntityInterface<?> entity, String newStatus, String user, String comment) {
+    String originalJson = JsonUtils.pojoToJson(entity);
+    applyStatusTransition(entity, newStatus, user, comment);
+    return JsonUtils.getJsonPatch(originalJson, JsonUtils.pojoToJson(entity));
   }
 
   private void applyStatusTransition(

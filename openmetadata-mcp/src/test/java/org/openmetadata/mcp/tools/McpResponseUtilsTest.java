@@ -25,6 +25,8 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
+import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.ai.AISkillFile;
 import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
@@ -67,10 +69,14 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.DatabaseServiceRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
+import org.openmetadata.service.resources.ai.AISkillVisibility;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class McpResponseUtilsTest {
 
@@ -122,6 +128,64 @@ class McpResponseUtilsTest {
             .withFieldsUpdated(List.of(new FieldChange().withName("description")))
             .withFieldsAdded(List.of(new FieldChange().withName("tags"))));
     return glossary;
+  }
+
+  @Test
+  void skillPatchConfirmationReportsOnlySchemaFieldNamesAndVisibleValues() {
+    final var caller = mock(SecurityContext.class);
+    final var admin = new SubjectContext(new User().withName("admin").withIsAdmin(true), null);
+    final var history =
+        new ChangeDescription()
+            .withFieldsAdded(
+                List.of(new FieldChange().withName("files.private-path").withNewValue("file-body")))
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange().withName("description").withOldValue("old-description"),
+                    new FieldChange().withName("instructions").withOldValue("former-body")))
+            .withFieldsDeleted(List.of(new FieldChange().withName("unrecognized-private-field")));
+    final var skill =
+        new AISkill()
+            .withName("review")
+            .withId(UUID.randomUUID())
+            .withDescription("Revised metadata")
+            .withInstructions("working-body")
+            .withFiles(List.of(new AISkillFile().withPath("private-path").withContent("file-body")))
+            .withChangeDescription(history)
+            .withIncrementalChangeDescription(history);
+    try (var auth = mockStatic(DefaultAuthorizer.class)) {
+      auth.when(() -> DefaultAuthorizer.getSubjectContext(caller)).thenReturn(admin);
+      final var visible = CommonUtils.withVisibleEvidence(skill, mock(Authorizer.class), caller);
+      final var confirmation =
+          McpResponseUtils.compactPatch(visible, Entity.AI_SKILL, EventType.ENTITY_UPDATED);
+      assertEquals(List.of("files", "description", "instructions"), confirmation.get("changed"));
+      assertEquals("Revised metadata", confirmation.get("description"));
+      assertFalse(confirmation.containsKey("instructions"));
+      assertFalse(confirmation.containsKey("files"));
+      final var serialized = JsonUtils.pojoToJson(visible);
+      for (final String value :
+          List.of(
+              "former-body",
+              "working-body",
+              "old-description",
+              "private-path",
+              "file-body",
+              "unrecognized-private-field")) {
+        assertFalse(serialized.contains(value), serialized);
+      }
+      assertFalse(
+          McpResponseUtils.compactPatch(visible, Entity.AI_SKILL, EventType.ENTITY_NO_CHANGE)
+              .containsKey("changed"));
+      final var editor = new SubjectContext(new User().withName("editor").withIsAdmin(false), null);
+      auth.when(() -> DefaultAuthorizer.getSubjectContext(caller)).thenReturn(editor);
+      final var restricted =
+          AISkillVisibility.metadataCopy(skill, mock(ViewPermissionFilter.class), caller);
+      assertEquals(
+          List.of("description"),
+          McpResponseUtils.compactPatch(restricted, Entity.AI_SKILL, EventType.ENTITY_UPDATED)
+              .get("changed"));
+      assertSame(history, skill.getChangeDescription());
+      assertEquals("working-body", skill.getInstructions());
+    }
   }
 
   @Test

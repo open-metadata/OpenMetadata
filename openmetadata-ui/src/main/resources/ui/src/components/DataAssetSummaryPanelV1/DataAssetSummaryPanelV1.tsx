@@ -124,6 +124,8 @@ const COMMON_LAYOUT_ENTITY_TYPES = new Set<EntityType>([
   EntityType.WORKFLOW_DEFINITION,
   EntityType.DATA_CONTRACT,
   EntityType.QUERY,
+  EntityType.AI_SKILL,
+  EntityType.PROMPT_TEMPLATE,
   EntityType.AI_APPLICATION,
   EntityType.LLM_MODEL,
   EntityType.MCP_SERVER,

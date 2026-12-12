@@ -19,6 +19,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -45,7 +46,7 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
               batchExecutionExpr, execution, varHandler, inputNamespaces),
           batchContinuingOutcomeExpr,
           entityLink -> checkEntity(entityLink, rules),
-          () -> checkRelatedEntity(varHandler, inputNamespaces, rules));
+          () -> checkRelatedEntity(execution, varHandler, inputNamespaces, rules));
     } catch (Exception exc) {
       LOG.error(
           "[{}] Failure: ", getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()), exc);
@@ -55,7 +56,10 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
   }
 
   private boolean checkRelatedEntity(
-      WorkflowVariableHandler varHandler, InputNamespaces inputNamespaces, String rules) {
+      DelegateExecution execution,
+      WorkflowVariableHandler varHandler,
+      InputNamespaces inputNamespaces,
+      String rules) {
     MessageParser.EntityLink entityLink =
         MessageParser.EntityLink.parse(
             (String)
@@ -63,7 +67,8 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
                     inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE),
                     RELATED_ENTITY_VARIABLE));
     EntityInterface<?> entity = varHandler.getRelatedEntity(entityLink, "*", Include.ALL);
-    return checkAttributes(entityLink, entity, rules);
+    return !AIAssetApprovalWorkflow.bypassesSkillReview(execution, entityLink.getEntityType())
+        && checkAttributes(entityLink, entity, rules);
   }
 
   private boolean checkEntity(String entityLinkValue, String rules) {

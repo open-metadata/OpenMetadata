@@ -128,15 +128,15 @@ public class McpServer implements McpServerProvider {
   /**
    * Advertises only the features this server can actually handle.
    *
-   * <p>Clients trust what we advertise and call it. If we claim a capability we have no handler for,
-   * the call comes back as MethodNotFound. So: no logging, because there is no logging/setLevel
-   * handler (VSCode used to call it), and no resources, because no resources are registered here.
-   * The resources flag would also advertise resources/subscribe, which protocol 2026-07-28 has
-   * replaced with subscriptions/listen. listChanged is false: a stateless server cannot send
-   * notifications/tools/list_changed, so a client sees a changed list when it lists again.
+   * <p>The stateless server can serve resource templates, but cannot send notifications or
+   * support subscriptions. Clients discover availability changes by listing again.
    */
   protected McpSchema.ServerCapabilities buildServerCapabilities() {
-    return McpSchema.ServerCapabilities.builder().tools(false).prompts(false).build();
+    return McpSchema.ServerCapabilities.builder()
+        .tools(false)
+        .prompts(false)
+        .resources(false, false)
+        .build();
   }
 
   /**
@@ -455,7 +455,14 @@ public class McpServer implements McpServerProvider {
   // rather than let the exception take down the whole /mcp endpoint.
   private void registerTool(McpStatelessSyncServer server, McpSchema.Tool tool) {
     try {
-      server.addTool(getTool(tool));
+      var specification = getTool(tool);
+      server.addTool(specification);
+      if (AiSkillResource.DETAILS_TOOL.equals(tool.name())
+          && server.getServerCapabilities().resources() != null) {
+        for (AiSkillResource resource : AiSkillResource.values()) {
+          server.addResourceTemplate(resource.template(specification));
+        }
+      }
     } catch (IllegalArgumentException e) {
       LOG.error("[MCP] Skipping tool '{}': {}", tool.name(), e.getMessage());
     }

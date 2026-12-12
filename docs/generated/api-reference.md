@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2017 endpoints** across 75 resource packages · 2007 carry a summary.
+**2058 endpoints** across 76 resource packages · 2048 carry a summary.
 
 ## (root)
 
@@ -84,7 +84,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `POST` | `/v1/aiGovernance/{entityType}/{id}/approve` | Approve a PendingApproval AI asset |
 | `GET` | `/v1/aiGovernance/{entityType}/{id}/policyStatus` | Evaluate AI governance policies attached to an asset |
 | `POST` | `/v1/aiGovernance/{entityType}/{id}/reject` | Reject a PendingApproval AI asset |
-| `POST` | `/v1/aiGovernance/{entityType}/{id}/submitForReview` | Flip an AI asset's registrationStatus to PendingApproval |
+| `POST` | `/v1/aiGovernance/{entityType}/{id}/submitForReview` | Submit a registry asset for review |
 | `GET` | `/v1/aiGovernanceFrameworks` | List frameworks |
 | `POST` | `/v1/aiGovernanceFrameworks` | Create a framework |
 | `PUT` | `/v1/aiGovernanceFrameworks` | Create or update a framework |
@@ -109,6 +109,22 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/aiGovernancePolicies/{id}/followers/{userId}` | Remove a follower |
 | `GET` | `/v1/aiGovernancePolicies/{id}/versions` | List AI governance policy versions |
 | `GET` | `/v1/aiGovernancePolicies/{id}/versions/{version}` | Get a version of the AI governance policy |
+| `GET` | `/v1/aiSkills` | List AI skills |
+| `POST` | `/v1/aiSkills` | Create an AI skill |
+| `PUT` | `/v1/aiSkills` | Create or update an AI skill |
+| `DELETE` | `/v1/aiSkills/name/{fqn}` | Delete an AI skill by fully qualified name |
+| `GET` | `/v1/aiSkills/name/{fqn}` | Get an AI skill by fully qualified name |
+| `PATCH` | `/v1/aiSkills/name/{fqn}` | Update an AI skill by fully qualified name |
+| `PUT` | `/v1/aiSkills/restore` | Restore a soft-deleted AI skill |
+| `DELETE` | `/v1/aiSkills/{id}` | Delete an AI skill by ID |
+| `GET` | `/v1/aiSkills/{id}` | Get an AI skill by ID |
+| `PATCH` | `/v1/aiSkills/{id}` | Update an AI skill by ID |
+| `PUT` | `/v1/aiSkills/{id}/followers` | Follow an AI skill |
+| `DELETE` | `/v1/aiSkills/{id}/followers/{userId}` | Unfollow an AI skill |
+| `GET` | `/v1/aiSkills/{id}/published` | Get the last approved skill package |
+| `GET` | `/v1/aiSkills/{id}/versions` | List AI skill versions |
+| `GET` | `/v1/aiSkills/{id}/versions/{version}` | Get an AI skill version |
+| `PUT` | `/v1/aiSkills/{id}/vote` | Update the caller's vote on an AI skill |
 | `GET` | `/v1/auditReports` | List audit reports |
 | `POST` | `/v1/auditReports` | Submit a new audit pack job |
 | `PUT` | `/v1/auditReports` | Create or update an audit report |
@@ -851,6 +867,8 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/contextCenter/drive/files/{id}/download` | Download a file by ID |
 | `POST` | `/v1/contextCenter/drive/files/{id}/extract` | Extract or retry a file's memories |
 | `PUT` | `/v1/contextCenter/drive/files/{id}/move` | Move a drive file to a different folder |
+| `GET` | `/v1/contextCenter/drive/files/{id}/passages` | Search a file's extracted text |
+| `GET` | `/v1/contextCenter/drive/files/{id}/passages/{index}` | Read a file passage by index |
 | `GET` | `/v1/contextCenter/drive/folders` | List folders |
 | `POST` | `/v1/contextCenter/drive/folders` | Create a folder |
 | `PUT` | `/v1/contextCenter/drive/folders` | Create or update a folder |
@@ -1371,6 +1389,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `PUT` | `/v1/ontologies/{id}/activation` | Activate an approved ontology release or roll back to an older release |
 | `GET` | `/v1/ontologies/{id}/dataGraph` | Get one page of bound concepts ranked by binding count, each with the assets the caller may view |
 | `POST` | `/v1/ontologies/{id}/dataGraph/pages` | Read a graph page with bounded topology over loaded concept prefixes |
+| `GET` | `/v1/ontologies/{id}/declinedDefinitions` | List the definitions declined for an ontology |
+| `POST` | `/v1/ontologies/{id}/declinedDefinitions` | Decline the definitions of operations of a change set |
+| `POST` | `/v1/ontologies/{id}/declinedDefinitions/match` | Match candidate operations against the declined definitions |
 | `GET` | `/v1/ontologies/{id}/export` | Export the unpublished working content of an ontology |
 | `POST` | `/v1/ontologies/{id}/imports/preview` | Preview a local RDF or native CSV file as native ontology draft operations |
 | `GET` | `/v1/ontologies/{id}/library/jobs/{jobId}` | Get a library install job of this ontology |
@@ -1443,6 +1464,11 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `DELETE` | `/v1/ontologyConcepts/{id}/bindings/{assetType}/{assetId}` | Remove one concept catalog association |
 | `GET` | `/v1/ontologyConcepts/{id}/deleteImpact` | List the children, relationships, rules and blockers that deleting a concept touches |
 | `POST` | `/v1/ontologyConcepts/{id}/query` | Generate SQL over the concept's bound tables, joined along search-around hops |
+| `GET` | `/v1/ontologyConcepts/{id}/shapeChecks` | Say how the shapes of a class are checked on its tables |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/aggregate` | Generate the SELECT that counts records of a class |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/expand` | Generate the SELECT that lists the records one record relates to |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/find` | Generate the SELECT that lists records of a class |
+| `POST` | `/v1/ontologyConcepts/{id}/statements/open` | Generate the SELECT that reads every bound column of one record |
 | `GET` | `/v1/ontologyConcepts/{id}/versions` | List ontology concept versions |
 | `GET` | `/v1/ontologyConcepts/{id}/versions/{version}` | Get an ontology concept version |
 | `POST` | `/v1/ontologyEditLocks/acquire` | Acquire an authoring lease |
@@ -1475,6 +1501,17 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/ontologyReleases/{id}/structure` | Check property declarations and axiom structure in a sealed release |
 | `GET` | `/v1/ontologyReleases/{id}/validation` | Validate a sealed ontology release |
 | `GET` | `/v1/ontologyReleases/{id}/versions/{version}` | Read the release header version submitted to an approval workflow |
+| `GET` | `/v1/ontologyShapes` | List ontology shapes |
+| `POST` | `/v1/ontologyShapes` | Create an ontology shape |
+| `PUT` | `/v1/ontologyShapes` | Create or update a shape |
+| `POST` | `/v1/ontologyShapes/import` | Import SHACL node shapes into an ontology's working draft |
+| `GET` | `/v1/ontologyShapes/name/{fqn}` | Get an ontology shape by name |
+| `PUT` | `/v1/ontologyShapes/restore` | Restore an ontology shape |
+| `DELETE` | `/v1/ontologyShapes/{id}` | Delete an ontology shape |
+| `GET` | `/v1/ontologyShapes/{id}` | Get an ontology shape |
+| `PATCH` | `/v1/ontologyShapes/{id}` | Patch an ontology shape |
+| `GET` | `/v1/ontologyShapes/{id}/versions` | List shape versions |
+| `GET` | `/v1/ontologyShapes/{id}/versions/{version}` | Get a shape version |
 | `GET` | `/v1/relationshipTypes` | List relationship types |
 | `POST` | `/v1/relationshipTypes` | Create a relationship type |
 | `PUT` | `/v1/relationshipTypes` | Create or update a relationship type |
@@ -1582,6 +1619,14 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `POST` | `/v1/queryCostRecord` | Create query cost record |
 | `GET` | `/v1/queryCostRecord/service/{serviceName}` | Get Query Cost By Service |
 | `GET` | `/v1/queryCostRecord/{id}` | Get query cost record by id |
+
+## rbac
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/v1/rbac/preferences` | Get RBAC preferences |
+| `PATCH` | `/v1/rbac/preferences` | Patch RBAC preferences |
+| `PUT` | `/v1/rbac/preferences` | Replace RBAC preferences |
 
 ## rdf
 

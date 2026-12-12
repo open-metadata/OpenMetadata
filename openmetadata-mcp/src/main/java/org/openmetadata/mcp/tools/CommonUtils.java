@@ -10,6 +10,10 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.ai.LLMModel;
+import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.teams.Team;
@@ -25,12 +29,18 @@ import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
 import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
+import org.openmetadata.service.resources.EntityResource.ReferenceListField;
+import org.openmetadata.service.resources.ai.AISkillVisibility;
+import org.openmetadata.service.resources.ai.LLMModelResource;
+import org.openmetadata.service.resources.ai.McpServerResource;
+import org.openmetadata.service.resources.ai.PromptTemplateResource;
 import org.openmetadata.service.resources.context.ContextMemoryDocumentAccess;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.resources.context.ContextMemoryVisibility;
 import org.openmetadata.service.resources.feeds.AnnouncementVisibility;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -72,8 +82,9 @@ public class CommonUtils {
       final Authorizer authorizer,
       final SecurityContext securityContext,
       final ResourceContextInterface resourceContext) {
+    final Include include = Entity.AI_SKILL.equals(entityType) ? Include.NON_DELETED : null;
     final EntityInterface<?> entity =
-        readVisibleEntity(entityType, fqn, "*", null, securityContext);
+        readVisibleEntity(entityType, fqn, "*", include, securityContext);
     return McpResponseUtils.maskSecretsForCaller(
         entity, authorizer, securityContext, resourceContext);
   }
@@ -97,23 +108,67 @@ public class CommonUtils {
    * caller cannot view keep only their id and type, as in every REST memory response ({@link
    * ContextMemoryEvidenceAccess}); the operations of an ontology change set keep only the evidence
    * about tables the caller may view, as in every REST change set response ({@link
-   * OntologyChangeEvidenceView}); a metric's or metric group's relations keep only the entities
+   * OntologyChangeEvidenceView}); a Skill supplies discovery metadata and authorized asset
+   * references; a metric's or metric group's relations keep only the entities
    * the caller may view ({@link MetricRelationVisibility}); every other entity type is returned as
    * is. Applied where a tool answers with the entity, not on reads it only checks.
    */
   public static EntityInterface<?> withVisibleEvidence(
       EntityInterface<?> entity, Authorizer authorizer, SecurityContext securityContext) {
-    if (entity instanceof ContextMemory memory) {
+    EntityInterface<?> visible = entity;
+    if (entity instanceof AISkill skill) {
+      visible =
+          AISkillVisibility.metadataCopy(
+              skill, new ViewPermissionFilter(authorizer), securityContext);
+    } else if (entity instanceof LLMModel model) {
+      visible =
+          visibleConsumers(
+              model, LLMModel.class, LLMModelResource.CONSUMERS, authorizer, securityContext);
+    } else if (entity instanceof PromptTemplate prompt) {
+      visible =
+          visibleConsumers(
+              prompt,
+              PromptTemplate.class,
+              PromptTemplateResource.CONSUMERS,
+              authorizer,
+              securityContext);
+    } else if (entity instanceof McpServer server) {
+      visible =
+          visibleConsumers(
+              server, McpServer.class, McpServerResource.CONSUMERS, authorizer, securityContext);
+    } else if (entity instanceof ContextMemory memory) {
       ContextMemory copy =
           ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
       ContextMemoryDocumentAccess.redactDocuments(List.of(copy), securityContext);
-      return copy;
+      visible = copy;
+    } else if (entity instanceof OntologyChangeSet changeSet) {
+      visible =
+          OntologyChangeEvidenceView.of(authorizer, new Access(null, securityContext))
+              .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
+    } else {
+      visible = MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
     }
-    if (entity instanceof OntologyChangeSet changeSet) {
-      return OntologyChangeEvidenceView.of(authorizer, new Access(null, securityContext))
-          .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
+    return visible;
+  }
+
+  private static <T> T visibleConsumers(
+      final T entity,
+      final Class<T> type,
+      final ReferenceListField<T> consumers,
+      final Authorizer authorizer,
+      final SecurityContext caller) {
+    T visible = entity;
+    final var refs = consumers.getter().apply(entity);
+    if (refs != null && !refs.isEmpty()) {
+      final var allowed = new ViewPermissionFilter(authorizer).viewableIds(caller, refs);
+      if (allowed.size() < refs.size()) {
+        visible = JsonUtils.deepCopy(entity, type);
+        consumers
+            .setter()
+            .accept(visible, refs.stream().filter(ref -> allowed.contains(ref.getId())).toList());
+      }
     }
-    return MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
+    return visible;
   }
 
   /**

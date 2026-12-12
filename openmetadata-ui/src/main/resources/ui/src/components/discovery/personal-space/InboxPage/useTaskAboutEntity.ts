@@ -142,8 +142,11 @@ export interface UseTaskAboutEntityResult {
  * drop their own tiles rather than failing the pane. Called once by the panel
  * and passed down, so the card and its tiles never fetch for themselves.
  */
-export const useTaskAboutEntity = (task?: Task): UseTaskAboutEntityResult => {
-  const target = getAboutTarget(task);
+export const useTaskAboutEntity = (
+  task?: Task,
+  enabled = true
+): UseTaskAboutEntityResult => {
+  const target = enabled ? getAboutTarget(task) : undefined;
 
   const { data, isPending } = useQuery({
     // An incident's severity is per task, and two incidents can share a test

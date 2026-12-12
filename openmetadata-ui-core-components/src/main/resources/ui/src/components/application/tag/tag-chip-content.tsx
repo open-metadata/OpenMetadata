@@ -25,6 +25,7 @@ const Icon = lazy(() =>
 );
 
 interface TagChipContentProps {
+  gap?: 'default' | 'wide';
   label: string;
   maxWidth: string | number;
   /** ICON_MAP key or image URL. When omitted, `defaultIcon` renders instead. */
@@ -48,6 +49,7 @@ interface TagChipContentProps {
  * knowledge of Badge/Tooltip/Link — those are composed by each variant.
  */
 export const TagChipContent: FC<TagChipContentProps> = ({
+  gap,
   label,
   maxWidth,
   icon,
@@ -78,7 +80,11 @@ export const TagChipContent: FC<TagChipContentProps> = ({
   );
 
   return (
-    <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-1">
+    <div
+      className={cx(
+        'tw:flex tw:min-w-0 tw:items-center',
+        gap === 'wide' ? 'tw:gap-1.25' : 'tw:gap-1'
+      )}>
       {iconNode && (
         <span
           aria-hidden

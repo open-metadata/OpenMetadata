@@ -10,6 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { ENTITY_PATH } from '../constants/constants';
+import { ENTITY_PATH_TO_SEARCH_INDEX } from '../constants/SearchSettings.constant';
 import { UIPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../enums/permissions.enum';
 import { AuthProvider } from '../generated/settings/settings';
@@ -18,6 +20,7 @@ import globalSettingsClassBase, {
   GlobalSettingsClassBase,
 } from './GlobalSettingsClassBase';
 import { userPermissions } from './PermissionsUtils';
+import { getSearchSettingCategories } from './SearchSettingsUtils';
 
 jest.mock('./i18next/LocalUtil', () => ({
   t: jest.fn((key: string) => key),
@@ -80,6 +83,26 @@ describe('GlobalSettingsClassBase', () => {
       ?.items?.find((item) => item.key === 'preferences.loginConfiguration');
 
   describe('getGlobalSettingsMenuWithPermission', () => {
+    it.each([
+      ['aiApplications', 'aiApplication'],
+      ['llmModels', 'llmModel'],
+      ['mcpServers', 'mcpServer'],
+      ['promptTemplates', 'promptTemplate'],
+      ['aiSkills', 'aiSkill'],
+    ] as const)(
+      'opens the %s search configuration and preview only for admins',
+      (path, index) => {
+        const categories = (admin: boolean) =>
+          getSearchSettingCategories(mockPermissions, admin)?.map(({ key }) =>
+            key.split('.').pop()
+          );
+
+        expect(categories(true)).toContain(path);
+        expect(categories(false)).not.toContain(path);
+        expect(ENTITY_PATH_TO_SEARCH_INDEX[ENTITY_PATH[path]]).toBe(index);
+      }
+    );
+
     it.each([true, false])(
       'requires admin access for glossary preferences (admin=%s)',
       (isAdmin) => {
