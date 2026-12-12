@@ -120,6 +120,22 @@ export const noEnumOnlyChunks = (): Plugin => ({
   },
 });
 
+const SERVICE_ICON = /^service-icon-/;
+
+/**
+ * Emits service logos as files. Vite inlines assets under 4 KiB as base64, so
+ * every route reaching the service icon map would carry every small logo.
+ */
+export const serviceIconsAsFiles = (): Plugin => ({
+  name: 'service-icons-as-files',
+  config: () => ({
+    build: {
+      assetsInlineLimit: (filePath: string) =>
+        SERVICE_ICON.test(path.basename(filePath)) ? false : undefined,
+    },
+  }),
+});
+
 export const htmlBasePathTransform = (): Plugin => ({
   name: 'html-transform',
   transformIndexHtml(html: string) {
