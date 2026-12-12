@@ -13,6 +13,7 @@
 import { expect } from '@playwright/test';
 import { get } from 'lodash';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { SidebarItem } from '../../../constant/sidebar';
 import { DashboardClass } from '../../../support/entity/DashboardClass';
 import { EntityClass } from '../../../support/entity/EntityClass';
@@ -49,6 +50,11 @@ import {
 } from '../../../utils/lineage';
 import { sidebarClick } from '../../../utils/sidebar';
 import { test } from '../../fixtures/pages';
+
+const LINEAGE_CANVAS_TEST =
+  'src/components/Lineage/EntityLineageCanvas/EntityLineageCanvas.browser.test.tsx';
+const LINEAGE_INTERACTIONS_TEST =
+  'src/components/Lineage/EntityLineageCanvas/EntityLineageCanvasInteractions.browser.test.tsx';
 
 test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
   const table1 = new TableClass();
@@ -127,23 +133,25 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
   });
 
   test.describe('Lineage Layers Toggle', () => {
-    test('Verify the column layer stays selected after reopening the menu', async ({
-      page,
-    }) => {
-      await table1.visitEntityPage(page);
-      await visitLineageTab(page);
+    test(
+      'Verify the column layer stays selected after reopening the menu',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        await table1.visitEntityPage(page);
+        await visitLineageTab(page);
 
-      await page.getByTestId('lineage-layer-btn').click();
+        await page.getByTestId('lineage-layer-btn').click();
 
-      const columnLayerBtn = page.getByTestId('lineage-layer-column-btn');
+        const columnLayerBtn = page.getByTestId('lineage-layer-column-btn');
 
-      await columnLayerBtn.click();
-      await expect(columnLayerBtn).toHaveAttribute('data-selected');
-      await clickOutside(page);
+        await columnLayerBtn.click();
+        await expect(columnLayerBtn).toHaveAttribute('data-selected');
+        await clickOutside(page);
 
-      await page.getByTestId('lineage-layer-btn').click();
-      await expect(columnLayerBtn).toHaveAttribute('data-selected');
-    });
+        await page.getByTestId('lineage-layer-btn').click();
+        await expect(columnLayerBtn).toHaveAttribute('data-selected');
+      }
+    );
   });
 
   test.describe('Edge Interaction', () => {
@@ -153,217 +161,237 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await fitToScreen(page);
     });
 
-    test('Verify edge click opens edge drawer', async ({ page }) => {
-      await clickEdgeBetweenNodes(page, table1, topic, false);
+    test(
+      'Verify edge click opens edge drawer',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        await clickEdgeBetweenNodes(page, table1, topic, false);
 
-      await expect(
-        page.getByTestId('edge-info-drawer-container')
-      ).toBeVisible();
-      await expect(page.getByTestId('edge-header-title')).toBeVisible();
-      await expect(page.getByTestId('edge-header-title')).toHaveText(
-        'Edge Information'
-      );
-    });
-
-    test('Verify edge delete button in drawer', async ({ page }) => {
-      test.slow();
-
-      const { apiContext, afterAction } = await getApiContext(page);
-      const sourceTable = new TableClass();
-      const targetTable = new TableClass();
-
-      try {
-        await Promise.all([
-          sourceTable.create(apiContext),
-          targetTable.create(apiContext),
-        ]);
-        const lineageResponse = await connectEdgeBetweenNodesViaAPI(
-          apiContext,
-          { id: sourceTable.entityResponseData.id, type: 'table' },
-          { id: targetTable.entityResponseData.id, type: 'table' }
+        await expect(
+          page.getByTestId('edge-info-drawer-container')
+        ).toBeVisible();
+        await expect(page.getByTestId('edge-header-title')).toBeVisible();
+        await expect(page.getByTestId('edge-header-title')).toHaveText(
+          'Edge Information'
         );
-        expect(lineageResponse.ok()).toBeTruthy();
-
-        await sourceTable.visitEntityPage(page);
-        await visitLineageTab(page);
-        await fitToScreen(page);
-
-        await clickEdgeBetweenNodes(page, sourceTable, targetTable, false);
-        await chooseEdgeDrawerAction(page, 'Delete');
-
-        await page
-          .getByTestId('delete-edge-confirmation-modal')
-          .getByTestId('confirm-button')
-          .click();
-
-        await waitForAllLoadersToDisappear(page);
-
-        const edgeDiv = page.getByTestId(
-          `edge-${sourceTable.entityResponseData.fullyQualifiedName}-${targetTable.entityResponseData.fullyQualifiedName}`
-        );
-        await expect(edgeDiv).not.toBeVisible();
-      } finally {
-        await Promise.all([
-          sourceTable.delete(apiContext),
-          targetTable.delete(apiContext),
-        ]);
-        await afterAction();
       }
-    });
+    );
 
-    test('Verify function data in edge drawer', async ({ page }) => {
-      test.slow();
+    test(
+      'Verify edge delete button in drawer',
+      migratedTo.browser(LINEAGE_CANVAS_TEST),
+      async ({ page }) => {
+        test.slow();
 
-      const { apiContext, afterAction } = await getApiContext(page);
-      const table1 = new TableClass();
-      const table2 = new TableClass();
+        const { apiContext, afterAction } = await getApiContext(page);
+        const sourceTable = new TableClass();
+        const targetTable = new TableClass();
 
-      try {
-        await Promise.all([
-          table1.create(apiContext),
-          table2.create(apiContext),
-        ]);
-        const sourceTableFqn = get(
-          table1,
-          'entityResponseData.fullyQualifiedName'
-        );
-        const sourceColName = `${sourceTableFqn}.${get(
-          table1,
-          'entityResponseData.columns[0].name'
-        )}`;
-
-        const targetTableFqn = get(
-          table2,
-          'entityResponseData.fullyQualifiedName'
-        );
-        const targetColName = `${targetTableFqn}.${get(
-          table2,
-          'entityResponseData.columns[0].name'
-        )}`;
-
-        await addPipelineBetweenNodes(page, table1, table2);
-        await activateColumnLayer(page);
-        await addColumnLineage(page, sourceColName, targetColName, table2);
-
-        // No reload here. The column edge only exists in the layer that
-        // addColumnLineage just rendered; reloading drops it, and re-activating
-        // the column layer does not bring that specific edge back. The pane
-        // above the marker swallows a trusted click, so dispatch it directly.
-        await page
-          .locator(
-            `[data-testid="column-edge-${sourceColName}-${targetColName}"]`
-          )
-          .dispatchEvent('click');
-
-        await page.locator('.sql-function-section').waitFor({
-          state: 'visible',
-        });
-
-        await page
-          .locator('.sql-function-section')
-          .getByTestId('edit-button')
-          .click();
-        await page.getByTestId('sql-function-input').fill('count');
-        const saveRes = page.waitForResponse('/api/v1/lineage');
-        await page.getByTestId('save').click();
-        await saveRes;
-
-        await expect(page.getByTestId('sql-function')).toContainText('count');
-
-        const persistedEdgeResponse = await apiContext.get(
-          `/api/v1/lineage/getLineageEdge/${table1.entityResponseData.id}/${table2.entityResponseData.id}`
-        );
-        expect(persistedEdgeResponse.ok()).toBeTruthy();
-
-        const persistedEdge = await persistedEdgeResponse.json();
-        expect(get(persistedEdge, 'edge.columnsLineage[0].function')).toBe(
-          'count'
-        );
-      } finally {
-        await Promise.all([
-          table1.delete(apiContext),
-          table2.delete(apiContext),
-        ]);
-        await afterAction();
-      }
-    });
-
-    test('Field path tracing responds to column selection and pane click', async ({
-      page,
-    }) => {
-      const { apiContext, afterAction } = await getApiContext(page);
-      const table1 = new TableClass();
-      const table2 = new TableClass();
-
-      try {
-        await Promise.all([
-          table1.create(apiContext),
-          table2.create(apiContext),
-        ]);
-
-        const table1Fqn = get(table1, 'entityResponseData.fullyQualifiedName');
-        const table2Fqn = get(table2, 'entityResponseData.fullyQualifiedName');
-
-        const sourceCol = `${table1Fqn}.${get(
-          table1,
-          'entityResponseData.columns[0].name'
-        )}`;
-        const targetCol = `${table2Fqn}.${get(
-          table2,
-          'entityResponseData.columns[0].name'
-        )}`;
-
-        await test.step('1. Create 2 tables and column level lineage between them', async () => {
-          await connectEdgeBetweenNodesViaAPI(
+        try {
+          await Promise.all([
+            sourceTable.create(apiContext),
+            targetTable.create(apiContext),
+          ]);
+          const lineageResponse = await connectEdgeBetweenNodesViaAPI(
             apiContext,
-            { id: table1.entityResponseData.id, type: 'table' },
-            { id: table2.entityResponseData.id, type: 'table' },
-            [{ fromColumns: [sourceCol], toColumn: targetCol }]
+            { id: sourceTable.entityResponseData.id, type: 'table' },
+            { id: targetTable.entityResponseData.id, type: 'table' }
           );
+          expect(lineageResponse.ok()).toBeTruthy();
 
-          await table1.visitEntityPage(page);
+          await sourceTable.visitEntityPage(page);
           await visitLineageTab(page);
-        });
+          await fitToScreen(page);
 
-        const sourceColumn = page.getByTestId(`column-${sourceCol}`);
-        const targetColumn = page.getByTestId(`column-${targetCol}`);
+          await clickEdgeBetweenNodes(page, sourceTable, targetTable, false);
+          await chooseEdgeDrawerAction(page, 'Delete');
 
-        await test.step('2. Turn on the column layer', async () => {
-          await activateColumnLayer(page);
+          await page
+            .getByTestId('delete-edge-confirmation-modal')
+            .getByTestId('confirm-button')
+            .click();
 
-          await expect(sourceColumn).toBeVisible();
-          await expect(targetColumn).toBeVisible();
-        });
+          await waitForAllLoadersToDisappear(page);
 
-        await test.step('3. Selecting a column traces the connected field path', async () => {
-          await sourceColumn.click();
-
-          await expect(sourceColumn).toHaveClass(
-            /custom-node-header-column-tracing/
+          const edgeDiv = page.getByTestId(
+            `edge-${sourceTable.entityResponseData.fullyQualifiedName}-${targetTable.entityResponseData.fullyQualifiedName}`
           );
-          await expect(targetColumn).toHaveClass(
-            /custom-node-header-column-tracing/
-          );
-        });
-
-        await test.step('4. Clicking the pane clears the traced field path', async () => {
-          await page.locator('.react-flow__pane').dispatchEvent('click');
-
-          await expect(sourceColumn).not.toHaveClass(
-            /custom-node-header-column-tracing/
-          );
-          await expect(targetColumn).not.toHaveClass(
-            /custom-node-header-column-tracing/
-          );
-        });
-      } finally {
-        await Promise.all([
-          table1.delete(apiContext),
-          table2.delete(apiContext),
-        ]);
-        await afterAction();
+          await expect(edgeDiv).not.toBeVisible();
+        } finally {
+          await Promise.all([
+            sourceTable.delete(apiContext),
+            targetTable.delete(apiContext),
+          ]);
+          await afterAction();
+        }
       }
-    });
+    );
+
+    test(
+      'Verify function data in edge drawer',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        test.slow();
+
+        const { apiContext, afterAction } = await getApiContext(page);
+        const table1 = new TableClass();
+        const table2 = new TableClass();
+
+        try {
+          await Promise.all([
+            table1.create(apiContext),
+            table2.create(apiContext),
+          ]);
+          const sourceTableFqn = get(
+            table1,
+            'entityResponseData.fullyQualifiedName'
+          );
+          const sourceColName = `${sourceTableFqn}.${get(
+            table1,
+            'entityResponseData.columns[0].name'
+          )}`;
+
+          const targetTableFqn = get(
+            table2,
+            'entityResponseData.fullyQualifiedName'
+          );
+          const targetColName = `${targetTableFqn}.${get(
+            table2,
+            'entityResponseData.columns[0].name'
+          )}`;
+
+          await addPipelineBetweenNodes(page, table1, table2);
+          await activateColumnLayer(page);
+          await addColumnLineage(page, sourceColName, targetColName, table2);
+
+          // No reload here. The column edge only exists in the layer that
+          // addColumnLineage just rendered; reloading drops it, and re-activating
+          // the column layer does not bring that specific edge back. The pane
+          // above the marker swallows a trusted click, so dispatch it directly.
+          await page
+            .locator(
+              `[data-testid="column-edge-${sourceColName}-${targetColName}"]`
+            )
+            .dispatchEvent('click');
+
+          await page.locator('.sql-function-section').waitFor({
+            state: 'visible',
+          });
+
+          await page
+            .locator('.sql-function-section')
+            .getByTestId('edit-button')
+            .click();
+          await page.getByTestId('sql-function-input').fill('count');
+          const saveRes = page.waitForResponse('/api/v1/lineage');
+          await page.getByTestId('save').click();
+          await saveRes;
+
+          await expect(page.getByTestId('sql-function')).toContainText('count');
+
+          const persistedEdgeResponse = await apiContext.get(
+            `/api/v1/lineage/getLineageEdge/${table1.entityResponseData.id}/${table2.entityResponseData.id}`
+          );
+          expect(persistedEdgeResponse.ok()).toBeTruthy();
+
+          const persistedEdge = await persistedEdgeResponse.json();
+          expect(get(persistedEdge, 'edge.columnsLineage[0].function')).toBe(
+            'count'
+          );
+        } finally {
+          await Promise.all([
+            table1.delete(apiContext),
+            table2.delete(apiContext),
+          ]);
+          await afterAction();
+        }
+      }
+    );
+
+    test(
+      'Field path tracing responds to column selection and pane click',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        const { apiContext, afterAction } = await getApiContext(page);
+        const table1 = new TableClass();
+        const table2 = new TableClass();
+
+        try {
+          await Promise.all([
+            table1.create(apiContext),
+            table2.create(apiContext),
+          ]);
+
+          const table1Fqn = get(
+            table1,
+            'entityResponseData.fullyQualifiedName'
+          );
+          const table2Fqn = get(
+            table2,
+            'entityResponseData.fullyQualifiedName'
+          );
+
+          const sourceCol = `${table1Fqn}.${get(
+            table1,
+            'entityResponseData.columns[0].name'
+          )}`;
+          const targetCol = `${table2Fqn}.${get(
+            table2,
+            'entityResponseData.columns[0].name'
+          )}`;
+
+          await test.step('1. Create 2 tables and column level lineage between them', async () => {
+            await connectEdgeBetweenNodesViaAPI(
+              apiContext,
+              { id: table1.entityResponseData.id, type: 'table' },
+              { id: table2.entityResponseData.id, type: 'table' },
+              [{ fromColumns: [sourceCol], toColumn: targetCol }]
+            );
+
+            await table1.visitEntityPage(page);
+            await visitLineageTab(page);
+          });
+
+          const sourceColumn = page.getByTestId(`column-${sourceCol}`);
+          const targetColumn = page.getByTestId(`column-${targetCol}`);
+
+          await test.step('2. Turn on the column layer', async () => {
+            await activateColumnLayer(page);
+
+            await expect(sourceColumn).toBeVisible();
+            await expect(targetColumn).toBeVisible();
+          });
+
+          await test.step('3. Selecting a column traces the connected field path', async () => {
+            await sourceColumn.click();
+
+            await expect(sourceColumn).toHaveClass(
+              /custom-node-header-column-tracing/
+            );
+            await expect(targetColumn).toHaveClass(
+              /custom-node-header-column-tracing/
+            );
+          });
+
+          await test.step('4. Clicking the pane clears the traced field path', async () => {
+            await page.locator('.react-flow__pane').dispatchEvent('click');
+
+            await expect(sourceColumn).not.toHaveClass(
+              /custom-node-header-column-tracing/
+            );
+            await expect(targetColumn).not.toHaveClass(
+              /custom-node-header-column-tracing/
+            );
+          });
+        } finally {
+          await Promise.all([
+            table1.delete(apiContext),
+            table2.delete(apiContext),
+          ]);
+          await afterAction();
+        }
+      }
+    );
   });
 
   test.describe('Node Interaction', () => {
@@ -373,71 +401,81 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await fitToScreen(page);
     });
 
-    test('Verify node click opens the entity panel', async ({ page }) => {
-      const tableFqn = get(table1, 'entityResponseData.fullyQualifiedName', '');
-
-      await clickLineageNode(page, tableFqn);
-
-      await expect(page.getByTestId('lineage-entity-panel')).toBeVisible();
-    });
-
-    test('Verify node full path is present as breadcrumb in lineage node', async ({
-      page,
-    }) => {
-      const { apiContext, afterAction } = await getApiContext(page);
-      const table = new TableClass();
-
-      await table.create(apiContext);
-
-      try {
-        await table.visitEntityPage(page);
-        await visitLineageTab(page);
-
+    test(
+      'Verify node click opens the entity panel',
+      migratedTo.browser(LINEAGE_CANVAS_TEST),
+      async ({ page }) => {
         const tableFqn = get(
-          table,
+          table1,
           'entityResponseData.fullyQualifiedName',
           ''
         );
-        const tableNode = page.locator(
-          `[data-testid="lineage-node-${tableFqn}"]`
-        );
 
-        await expect(tableNode).toBeVisible();
+        await clickLineageNode(page, tableFqn);
 
-        const breadcrumbContainer = tableNode.locator(
-          '[data-testid="lineage-breadcrumbs"]'
-        );
-        await expect(breadcrumbContainer).toBeVisible();
-
-        const breadcrumbItems = breadcrumbContainer.locator(
-          '.lineage-breadcrumb-item'
-        );
-        const breadcrumbCount = await breadcrumbItems.count();
-
-        expect(breadcrumbCount).toBeGreaterThan(0);
-
-        const fqnParts: Array<string> = tableFqn.split('.');
-        fqnParts.pop();
-
-        // Breadcrumbs use autoCollapse, so when the node is narrow the
-        // middle crumbs fold into a "..." menu. The visible items remain
-        // a contiguous prefix and suffix of the FQN path, so they must
-        // appear in the original order.
-        const visibleTexts = (await breadcrumbItems.allTextContents()).map(
-          (text) => text.trim()
-        );
-
-        let fqnCursor = 0;
-        for (const text of visibleTexts) {
-          const matchIndex = fqnParts.indexOf(text, fqnCursor);
-          expect(matchIndex).toBeGreaterThanOrEqual(0);
-          fqnCursor = matchIndex + 1;
-        }
-      } finally {
-        await table.delete(apiContext);
-        await afterAction();
+        await expect(page.getByTestId('lineage-entity-panel')).toBeVisible();
       }
-    });
+    );
+
+    test(
+      'Verify node full path is present as breadcrumb in lineage node',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        const { apiContext, afterAction } = await getApiContext(page);
+        const table = new TableClass();
+
+        await table.create(apiContext);
+
+        try {
+          await table.visitEntityPage(page);
+          await visitLineageTab(page);
+
+          const tableFqn = get(
+            table,
+            'entityResponseData.fullyQualifiedName',
+            ''
+          );
+          const tableNode = page.locator(
+            `[data-testid="lineage-node-${tableFqn}"]`
+          );
+
+          await expect(tableNode).toBeVisible();
+
+          const breadcrumbContainer = tableNode.locator(
+            '[data-testid="lineage-breadcrumbs"]'
+          );
+          await expect(breadcrumbContainer).toBeVisible();
+
+          const breadcrumbItems = breadcrumbContainer.locator(
+            '.lineage-breadcrumb-item'
+          );
+          const breadcrumbCount = await breadcrumbItems.count();
+
+          expect(breadcrumbCount).toBeGreaterThan(0);
+
+          const fqnParts: Array<string> = tableFqn.split('.');
+          fqnParts.pop();
+
+          // Breadcrumbs use autoCollapse, so when the node is narrow the
+          // middle crumbs fold into a "..." menu. The visible items remain
+          // a contiguous prefix and suffix of the FQN path, so they must
+          // appear in the original order.
+          const visibleTexts = (await breadcrumbItems.allTextContents()).map(
+            (text) => text.trim()
+          );
+
+          let fqnCursor = 0;
+          for (const text of visibleTexts) {
+            const matchIndex = fqnParts.indexOf(text, fqnCursor);
+            expect(matchIndex).toBeGreaterThanOrEqual(0);
+            fqnCursor = matchIndex + 1;
+          }
+        } finally {
+          await table.delete(apiContext);
+          await afterAction();
+        }
+      }
+    );
 
     test.describe('Field path interactions', () => {
       const table1 = new TableClass();
@@ -530,77 +568,85 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         await redirectToHomePage(page);
       });
 
-      test('highlights traced field edges when a field is selected', async ({
-        page,
-      }) => {
-        await table2.visitEntityPage(page);
-        await visitLineageTab(page);
-        await activateColumnLayer(page);
-        await fitToScreen(page);
+      test(
+        'highlights traced field edges when a field is selected',
+        migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+        async ({ page }) => {
+          await table2.visitEntityPage(page);
+          await visitLineageTab(page);
+          await activateColumnLayer(page);
+          await fitToScreen(page);
 
-        const table1Column = page.getByTestId(`column-${table1Col}`);
-        await table1Column.click();
+          const table1Column = page.getByTestId(`column-${table1Col}`);
+          await table1Column.click();
 
-        const tracedColumnEdge = page.getByTestId(
-          `column-edge-${table1Col}-${table2Col}`
-        );
+          const tracedColumnEdge = page.getByTestId(
+            `column-edge-${table1Col}-${table2Col}`
+          );
 
-        await expect(tracedColumnEdge).toBeVisible();
-        await expect(tracedColumnEdge).toHaveAttribute(
-          'data-edge-state',
-          'traced'
-        );
-      });
+          await expect(tracedColumnEdge).toBeVisible();
+          await expect(tracedColumnEdge).toHaveAttribute(
+            'data-edge-state',
+            'traced'
+          );
+        }
+      );
 
-      test('does not trace an unrelated field branch', async ({ page }) => {
-        await table2.visitEntityPage(page);
-        await visitLineageTab(page);
-        await activateColumnLayer(page);
-        await fitToScreen(page);
+      test(
+        'does not trace an unrelated field branch',
+        migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+        async ({ page }) => {
+          await table2.visitEntityPage(page);
+          await visitLineageTab(page);
+          await activateColumnLayer(page);
+          await fitToScreen(page);
 
-        const table3Column = page.getByTestId(`column-${table3Col}`);
-        const table4Column = page.getByTestId(`column-${table4Col}`);
-        // table3 and table4 sit on opposite sides of the graph; panning to one
-        // pushes the other out of the rendered viewport, so fire the click in place.
-        await table3Column.dispatchEvent('click');
+          const table3Column = page.getByTestId(`column-${table3Col}`);
+          const table4Column = page.getByTestId(`column-${table4Col}`);
+          // table3 and table4 sit on opposite sides of the graph; panning to one
+          // pushes the other out of the rendered viewport, so fire the click in place.
+          await table3Column.dispatchEvent('click');
 
-        await expect(table3Column).toHaveClass(
-          /custom-node-header-column-tracing/
-        );
-        await expect(table4Column).not.toHaveClass(
-          /custom-node-header-column-tracing/
-        );
-      });
+          await expect(table3Column).toHaveClass(
+            /custom-node-header-column-tracing/
+          );
+          await expect(table4Column).not.toHaveClass(
+            /custom-node-header-column-tracing/
+          );
+        }
+      );
 
-      test('clears field tracing when the pane is selected', async ({
-        page,
-      }) => {
-        await table2.visitEntityPage(page);
-        await visitLineageTab(page);
-        await activateColumnLayer(page);
-        await fitToScreen(page);
+      test(
+        'clears field tracing when the pane is selected',
+        migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+        async ({ page }) => {
+          await table2.visitEntityPage(page);
+          await visitLineageTab(page);
+          await activateColumnLayer(page);
+          await fitToScreen(page);
 
-        const table3Column = page.getByTestId(`column-${table3Col}`);
-        const table2Column = page.getByTestId(`column-${table2Col}`);
-        // The minimap can sit over table3 after fit, so fire the click in place.
-        await table3Column.dispatchEvent('click');
+          const table3Column = page.getByTestId(`column-${table3Col}`);
+          const table2Column = page.getByTestId(`column-${table2Col}`);
+          // The minimap can sit over table3 after fit, so fire the click in place.
+          await table3Column.dispatchEvent('click');
 
-        await expect(table3Column).toHaveClass(
-          /custom-node-header-column-tracing/
-        );
-        await expect(table2Column).toHaveClass(
-          /custom-node-header-column-tracing/
-        );
+          await expect(table3Column).toHaveClass(
+            /custom-node-header-column-tracing/
+          );
+          await expect(table2Column).toHaveClass(
+            /custom-node-header-column-tracing/
+          );
 
-        await page.locator('.react-flow__pane').dispatchEvent('click');
+          await page.locator('.react-flow__pane').dispatchEvent('click');
 
-        await expect(table3Column).not.toHaveClass(
-          /custom-node-header-column-tracing/
-        );
-        await expect(table2Column).not.toHaveClass(
-          /custom-node-header-column-tracing/
-        );
-      });
+          await expect(table3Column).not.toHaveClass(
+            /custom-node-header-column-tracing/
+          );
+          await expect(table2Column).not.toHaveClass(
+            /custom-node-header-column-tracing/
+          );
+        }
+      );
     });
   });
 
@@ -611,22 +657,24 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await fitToScreen(page);
     });
 
-    test('Verify a selected edge offers edge actions in the drawer', async ({
-      page,
-    }) => {
-      await clickEdgeBetweenNodes(page, table1, topic, false);
+    test(
+      'Verify a selected edge offers edge actions in the drawer',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        await clickEdgeBetweenNodes(page, table1, topic, false);
 
-      const drawer = page.getByTestId('lineage-entity-panel');
-      await expect(drawer.getByTestId('edge-header-title')).toBeVisible();
-      await drawer.getByTestId('edge-drawer-menu').click();
+        const drawer = page.getByTestId('lineage-entity-panel');
+        await expect(drawer.getByTestId('edge-header-title')).toBeVisible();
+        await drawer.getByTestId('edge-drawer-menu').click();
 
-      await expect(
-        page.getByRole('menuitem', { name: 'Edit Pipeline' })
-      ).toBeVisible();
-      await expect(
-        page.getByRole('menuitem', { name: 'Delete' })
-      ).toBeVisible();
-    });
+        await expect(
+          page.getByRole('menuitem', { name: 'Edit Pipeline' })
+        ).toBeVisible();
+        await expect(
+          page.getByRole('menuitem', { name: 'Delete' })
+        ).toBeVisible();
+      }
+    );
   });
 
   test.describe('Hierarchical map edit guards', () => {
@@ -698,22 +746,26 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await expect(page.getByTestId('lineage-column-menu')).toHaveCount(0);
     });
 
-    test('opening the node menu offers the add-lineage popover', async ({
-      page,
-    }) => {
-      await table1.visitEntityPage(page);
-      await visitLineageTab(page);
-      await fitToScreen(page);
+    test(
+      'opening the node menu offers the add-lineage popover',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        await table1.visitEntityPage(page);
+        await visitLineageTab(page);
+        await fitToScreen(page);
 
-      const topicFqn = get(topic, 'entityResponseData.fullyQualifiedName');
-      const topicNode = page.getByTestId(`lineage-node-${topicFqn}`);
+        const topicFqn = get(topic, 'entityResponseData.fullyQualifiedName');
+        const topicNode = page.getByTestId(`lineage-node-${topicFqn}`);
 
-      await openLineageMenu(page, topicNode, 'lineage-node-menu');
-      await page.getByRole('menuitem', { name: 'Edit Downstream' }).click();
+        await openLineageMenu(page, topicNode, 'lineage-node-menu');
+        await page.getByRole('menuitem', { name: 'Edit Downstream' }).click();
 
-      await expect(page.getByTestId('add-lineage-popover')).toBeVisible();
-      await expect(page.getByTestId('lineage-entity-panel')).not.toBeVisible();
-    });
+        await expect(page.getByTestId('add-lineage-popover')).toBeVisible();
+        await expect(
+          page.getByTestId('lineage-entity-panel')
+        ).not.toBeVisible();
+      }
+    );
   });
 
   test.describe('Edge removal persists across refresh', () => {
@@ -764,83 +816,92 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await afterAction();
     });
 
-    test('Node-to-node edge deletion persists across a page refresh', async ({
-      page,
-    }) => {
-      const { apiContext, afterAction } = await getApiContext(page);
+    test(
+      'Node-to-node edge deletion persists across a page refresh',
+      migratedTo.split(
+        LINEAGE_CANVAS_TEST,
+        'LineageIndexWriteOrderIT#deletionIsIndexedBeforeItsResponseAndAReplacementIsRetained'
+      ),
+      async ({ page }) => {
+        const { apiContext, afterAction } = await getApiContext(page);
 
-      try {
-        await connectEdgeBetweenNodesViaAPI(
-          apiContext,
-          { id: sourceTable.entityResponseData.id, type: 'table' },
-          { id: targetTable.entityResponseData.id, type: 'table' }
-        );
+        try {
+          await connectEdgeBetweenNodesViaAPI(
+            apiContext,
+            { id: sourceTable.entityResponseData.id, type: 'table' },
+            { id: targetTable.entityResponseData.id, type: 'table' }
+          );
 
-        await sourceTable.visitEntityPage(page);
-        await visitLineageTab(page);
-        await fitToScreen(page);
+          await sourceTable.visitEntityPage(page);
+          await visitLineageTab(page);
+          await fitToScreen(page);
 
-        await expect(
-          page.getByTestId(`edge-${sourceFqn}-${targetFqn}`)
-        ).toBeVisible();
+          await expect(
+            page.getByTestId(`edge-${sourceFqn}-${targetFqn}`)
+          ).toBeVisible();
 
-        await clickEdgeBetweenNodes(page, sourceTable, targetTable, false);
-        await chooseEdgeDrawerAction(page, 'Delete');
+          await clickEdgeBetweenNodes(page, sourceTable, targetTable, false);
+          await chooseEdgeDrawerAction(page, 'Delete');
 
-        const deleteRes = page.waitForResponse('/api/v1/lineage/**');
-        await page
-          .getByTestId('delete-edge-confirmation-modal')
-          .getByTestId('confirm-button')
-          .click();
-        await deleteRes;
+          const deleteRes = page.waitForResponse('/api/v1/lineage/**');
+          await page
+            .getByTestId('delete-edge-confirmation-modal')
+            .getByTestId('confirm-button')
+            .click();
+          await deleteRes;
 
-        // Reload to prove the server actually dropped the edge, not just
-        // that local state was optimistically updated.
-        const lineageRes = page.waitForResponse('/api/v1/lineage/getLineage?*');
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await lineageRes;
+          // Reload to prove the server actually dropped the edge, not just
+          // that local state was optimistically updated.
+          const lineageRes = page.waitForResponse(
+            '/api/v1/lineage/getLineage?*'
+          );
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await lineageRes;
 
-        await expect(
-          page.getByTestId(`edge-${sourceFqn}-${targetFqn}`)
-        ).not.toBeVisible();
-      } finally {
-        await afterAction();
+          await expect(
+            page.getByTestId(`edge-${sourceFqn}-${targetFqn}`)
+          ).not.toBeVisible();
+        } finally {
+          await afterAction();
+        }
       }
-    });
+    );
 
-    test('Column-level edge deletion persists across a page refresh', async ({
-      page,
-    }) => {
-      // Regression: before the fix in EntityLineageEdgeUtils.getColumnLineageData,
-      // this assertion would flip back to visible after the reload
-      // because the PUT body still contained the removed column pair.
-      const { apiContext, afterAction } = await getApiContext(page);
+    test(
+      'Column-level edge deletion persists across a page refresh',
+      migratedTo.browser(LINEAGE_CANVAS_TEST),
+      async ({ page }) => {
+        // Regression: before the fix in EntityLineageEdgeUtils.getColumnLineageData,
+        // this assertion would flip back to visible after the reload
+        // because the PUT body still contained the removed column pair.
+        const { apiContext, afterAction } = await getApiContext(page);
 
-      try {
-        await connectEdgeBetweenNodesViaAPI(
-          apiContext,
-          { id: sourceTable.entityResponseData.id, type: 'table' },
-          { id: targetTable.entityResponseData.id, type: 'table' },
-          [{ fromColumns: [sourceCol], toColumn: targetCol }]
-        );
+        try {
+          await connectEdgeBetweenNodesViaAPI(
+            apiContext,
+            { id: sourceTable.entityResponseData.id, type: 'table' },
+            { id: targetTable.entityResponseData.id, type: 'table' },
+            [{ fromColumns: [sourceCol], toColumn: targetCol }]
+          );
 
-        await sourceTable.visitEntityPage(page);
-        await visitLineageTab(page);
-        await activateColumnLayer(page);
-        await fitToScreen(page);
+          await sourceTable.visitEntityPage(page);
+          await visitLineageTab(page);
+          await activateColumnLayer(page);
+          await fitToScreen(page);
 
-        await expect(
-          page.getByTestId(`column-edge-${sourceCol}-${targetCol}`)
-        ).toBeVisible();
+          await expect(
+            page.getByTestId(`column-edge-${sourceCol}-${targetCol}`)
+          ).toBeVisible();
 
-        // removeColumnLineage reloads and re-asserts against a fresh
-        // getLineage response internally — that reload is the assertion
-        // that would have failed before the fix.
-        await removeColumnLineage(page, sourceCol, targetCol);
-      } finally {
-        await afterAction();
+          // removeColumnLineage reloads and re-asserts against a fresh
+          // getLineage response internally — that reload is the assertion
+          // that would have failed before the fix.
+          await removeColumnLineage(page, sourceCol, targetCol);
+        } finally {
+          await afterAction();
+        }
       }
-    });
+    );
   });
 
   test.describe('Lineage editing from node and column menus', () => {
@@ -849,357 +910,381 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     const getFirstColumnFqn = (entity: TableClass) =>
       `${getFqn(entity)}.${get(entity, 'entityResponseData.columns[0].name')}`;
 
-    test('adds an upstream table from the node menu', async ({ page }) => {
-      const { apiContext, afterAction } = await getApiContext(page);
-      const root = new TableClass();
-      const upstream = new TableClass();
+    test(
+      'adds an upstream table from the node menu',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        const { apiContext, afterAction } = await getApiContext(page);
+        const root = new TableClass();
+        const upstream = new TableClass();
 
-      try {
-        await Promise.all([
-          root.create(apiContext),
-          upstream.create(apiContext),
-        ]);
-        await root.visitEntityPage(page);
-        await visitLineageTab(page);
-        await fitToScreen(page);
+        try {
+          await Promise.all([
+            root.create(apiContext),
+            upstream.create(apiContext),
+          ]);
+          await root.visitEntityPage(page);
+          await visitLineageTab(page);
+          await fitToScreen(page);
 
-        await addLineageViaMenu(page, {
-          trigger: page.getByTestId(`lineage-node-${getFqn(root)}`),
-          direction: 'upstream',
-          toEntity: upstream,
-        });
+          await addLineageViaMenu(page, {
+            trigger: page.getByTestId(`lineage-node-${getFqn(root)}`),
+            direction: 'upstream',
+            toEntity: upstream,
+          });
 
-        await verifyNodePresent(page, upstream);
-        await expect(
-          page.getByTestId(`edge-${getFqn(upstream)}-${getFqn(root)}`)
-        ).toBeVisible();
-      } finally {
-        await Promise.all([
-          root.delete(apiContext),
-          upstream.delete(apiContext),
-        ]);
-        await afterAction();
+          await verifyNodePresent(page, upstream);
+          await expect(
+            page.getByTestId(`edge-${getFqn(upstream)}-${getFqn(root)}`)
+          ).toBeVisible();
+        } finally {
+          await Promise.all([
+            root.delete(apiContext),
+            upstream.delete(apiContext),
+          ]);
+          await afterAction();
+        }
       }
-    });
+    );
 
-    test('adds a downstream table from the node menu', async ({ page }) => {
-      const { apiContext, afterAction } = await getApiContext(page);
-      const root = new TableClass();
-      const downstream = new TableClass();
+    test(
+      'adds a downstream table from the node menu',
+      migratedTo.browser(LINEAGE_CANVAS_TEST),
+      async ({ page }) => {
+        const { apiContext, afterAction } = await getApiContext(page);
+        const root = new TableClass();
+        const downstream = new TableClass();
 
-      try {
-        await Promise.all([
-          root.create(apiContext),
-          downstream.create(apiContext),
-        ]);
-        await root.visitEntityPage(page);
-        await visitLineageTab(page);
-        await fitToScreen(page);
+        try {
+          await Promise.all([
+            root.create(apiContext),
+            downstream.create(apiContext),
+          ]);
+          await root.visitEntityPage(page);
+          await visitLineageTab(page);
+          await fitToScreen(page);
 
-        await addLineageViaMenu(page, {
-          trigger: page.getByTestId(`lineage-node-${getFqn(root)}`),
-          direction: 'downstream',
-          toEntity: downstream,
-        });
+          await addLineageViaMenu(page, {
+            trigger: page.getByTestId(`lineage-node-${getFqn(root)}`),
+            direction: 'downstream',
+            toEntity: downstream,
+          });
 
-        await verifyNodePresent(page, downstream);
-        await expect(
-          page.getByTestId(`edge-${getFqn(root)}-${getFqn(downstream)}`)
-        ).toBeVisible();
-      } finally {
-        await Promise.all([
-          root.delete(apiContext),
-          downstream.delete(apiContext),
-        ]);
-        await afterAction();
+          await verifyNodePresent(page, downstream);
+          await expect(
+            page.getByTestId(`edge-${getFqn(root)}-${getFqn(downstream)}`)
+          ).toBeVisible();
+        } finally {
+          await Promise.all([
+            root.delete(apiContext),
+            downstream.delete(apiContext),
+          ]);
+          await afterAction();
+        }
       }
-    });
+    );
 
-    test('adds a column-level edge from the column menu', async ({ page }) => {
-      const { apiContext, afterAction } = await getApiContext(page);
-      const root = new TableClass();
-      const downstream = new TableClass();
+    test(
+      'adds a column-level edge from the column menu',
+      migratedTo.browser(LINEAGE_CANVAS_TEST),
+      async ({ page }) => {
+        const { apiContext, afterAction } = await getApiContext(page);
+        const root = new TableClass();
+        const downstream = new TableClass();
 
-      try {
-        await Promise.all([
-          root.create(apiContext),
-          downstream.create(apiContext),
-        ]);
-        // The column menu connects to nodes already on the canvas.
-        await connectEdgeBetweenNodesViaAPI(
-          apiContext,
-          { id: root.entityResponseData.id, type: 'table' },
-          { id: downstream.entityResponseData.id, type: 'table' }
-        );
-        await root.visitEntityPage(page);
-        await visitLineageTab(page);
-        await activateColumnLayer(page);
-        await fitToScreen(page);
+        try {
+          await Promise.all([
+            root.create(apiContext),
+            downstream.create(apiContext),
+          ]);
+          // The column menu connects to nodes already on the canvas.
+          await connectEdgeBetweenNodesViaAPI(
+            apiContext,
+            { id: root.entityResponseData.id, type: 'table' },
+            { id: downstream.entityResponseData.id, type: 'table' }
+          );
+          await root.visitEntityPage(page);
+          await visitLineageTab(page);
+          await activateColumnLayer(page);
+          await fitToScreen(page);
 
-        // addColumnLineage asserts the column-edge-<from>-<to> marker.
-        await addColumnLineage(
-          page,
-          getFirstColumnFqn(root),
-          getFirstColumnFqn(downstream),
-          downstream
-        );
-      } finally {
-        await Promise.all([
-          root.delete(apiContext),
-          downstream.delete(apiContext),
-        ]);
-        await afterAction();
+          // addColumnLineage asserts the column-edge-<from>-<to> marker.
+          await addColumnLineage(
+            page,
+            getFirstColumnFqn(root),
+            getFirstColumnFqn(downstream),
+            downstream
+          );
+        } finally {
+          await Promise.all([
+            root.delete(apiContext),
+            downstream.delete(apiContext),
+          ]);
+          await afterAction();
+        }
       }
-    });
+    );
 
-    test('deletes a node from the node menu only after confirmation', async ({
-      page,
-    }) => {
-      const { apiContext, afterAction } = await getApiContext(page);
-      const root = new TableClass();
-      const downstream = new TableClass();
+    test(
+      'deletes a node from the node menu only after confirmation',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        const { apiContext, afterAction } = await getApiContext(page);
+        const root = new TableClass();
+        const downstream = new TableClass();
 
-      try {
-        await Promise.all([
-          root.create(apiContext),
-          downstream.create(apiContext),
-        ]);
-        await connectEdgeBetweenNodesViaAPI(
-          apiContext,
-          { id: root.entityResponseData.id, type: 'table' },
-          { id: downstream.entityResponseData.id, type: 'table' }
-        );
-        await root.visitEntityPage(page);
-        await visitLineageTab(page);
-        await fitToScreen(page);
+        try {
+          await Promise.all([
+            root.create(apiContext),
+            downstream.create(apiContext),
+          ]);
+          await connectEdgeBetweenNodesViaAPI(
+            apiContext,
+            { id: root.entityResponseData.id, type: 'table' },
+            { id: downstream.entityResponseData.id, type: 'table' }
+          );
+          await root.visitEntityPage(page);
+          await visitLineageTab(page);
+          await fitToScreen(page);
 
-        const downstreamNode = page.getByTestId(
-          `lineage-node-${getFqn(downstream)}`
-        );
-        const modal = page.getByTestId('delete-node-confirmation-modal');
+          const downstreamNode = page.getByTestId(
+            `lineage-node-${getFqn(downstream)}`
+          );
+          const modal = page.getByTestId('delete-node-confirmation-modal');
 
-        await test.step('Cancel keeps the node', async () => {
-          await openLineageMenu(page, downstreamNode, 'lineage-node-menu');
-          await page.getByRole('menuitem', { name: 'Delete' }).click();
+          await test.step('Cancel keeps the node', async () => {
+            await openLineageMenu(page, downstreamNode, 'lineage-node-menu');
+            await page.getByRole('menuitem', { name: 'Delete' }).click();
 
+            await expect(modal).toBeVisible();
+
+            await modal.getByTestId('cancel-button').click();
+
+            await expect(modal).not.toBeVisible();
+            await expect(downstreamNode).toBeVisible();
+          });
+
+          await test.step('Confirm removes the node', async () => {
+            await deleteNode(page, downstream);
+
+            await expect(downstreamNode).not.toBeVisible();
+          });
+        } finally {
+          await Promise.all([
+            root.delete(apiContext),
+            downstream.delete(apiContext),
+          ]);
+          await afterAction();
+        }
+      }
+    );
+
+    test(
+      'pressing Delete on a selected edge asks for confirmation',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        const { apiContext, afterAction } = await getApiContext(page);
+        const root = new TableClass();
+        const downstream = new TableClass();
+
+        try {
+          await Promise.all([
+            root.create(apiContext),
+            downstream.create(apiContext),
+          ]);
+          await connectEdgeBetweenNodesViaAPI(
+            apiContext,
+            { id: root.entityResponseData.id, type: 'table' },
+            { id: downstream.entityResponseData.id, type: 'table' }
+          );
+          await root.visitEntityPage(page);
+          await visitLineageTab(page);
+          await fitToScreen(page);
+
+          await clickEdgeBetweenNodes(page, root, downstream, false);
+          const drawer = page.getByTestId('lineage-entity-panel');
+          await drawer.getByTestId('drawer-close-icon').click();
+          await expect(drawer).not.toBeVisible();
+          await page.keyboard.press('Delete');
+
+          await expect(
+            page.getByTestId('delete-edge-confirmation-modal')
+          ).toBeVisible();
+        } finally {
+          await Promise.all([
+            root.delete(apiContext),
+            downstream.delete(apiContext),
+          ]);
+          await afterAction();
+        }
+      }
+    );
+
+    test(
+      'pressing Delete on a selected node asks for confirmation',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ page }) => {
+        const { apiContext, afterAction } = await getApiContext(page);
+        const root = new TableClass();
+        const downstream = new TableClass();
+
+        try {
+          await Promise.all([
+            root.create(apiContext),
+            downstream.create(apiContext),
+          ]);
+          await connectEdgeBetweenNodesViaAPI(
+            apiContext,
+            { id: root.entityResponseData.id, type: 'table' },
+            { id: downstream.entityResponseData.id, type: 'table' }
+          );
+          await root.visitEntityPage(page);
+          await visitLineageTab(page);
+          await fitToScreen(page);
+
+          await openLineageNodeDrawer(
+            page,
+            downstream.entityResponseData.fullyQualifiedName
+          );
+          const drawer = page.getByTestId('lineage-entity-panel');
+          await drawer.getByTestId('drawer-close-icon').click();
+          await expect(drawer).not.toBeVisible();
+          await page.keyboard.press('Delete');
+
+          const modal = page.getByTestId('delete-node-confirmation-modal');
           await expect(modal).toBeVisible();
-
           await modal.getByTestId('cancel-button').click();
-
           await expect(modal).not.toBeVisible();
-          await expect(downstreamNode).toBeVisible();
-        });
-
-        await test.step('Confirm removes the node', async () => {
-          await deleteNode(page, downstream);
-
-          await expect(downstreamNode).not.toBeVisible();
-        });
-      } finally {
-        await Promise.all([
-          root.delete(apiContext),
-          downstream.delete(apiContext),
-        ]);
-        await afterAction();
+          await expect(
+            page.getByTestId(
+              `lineage-node-${downstream.entityResponseData.fullyQualifiedName}`
+            )
+          ).toBeVisible();
+        } finally {
+          await Promise.all([
+            root.delete(apiContext),
+            downstream.delete(apiContext),
+          ]);
+          await afterAction();
+        }
       }
-    });
+    );
 
-    test('pressing Delete on a selected edge asks for confirmation', async ({
-      page,
-    }) => {
-      const { apiContext, afterAction } = await getApiContext(page);
-      const root = new TableClass();
-      const downstream = new TableClass();
-
-      try {
-        await Promise.all([
-          root.create(apiContext),
-          downstream.create(apiContext),
-        ]);
-        await connectEdgeBetweenNodesViaAPI(
-          apiContext,
-          { id: root.entityResponseData.id, type: 'table' },
-          { id: downstream.entityResponseData.id, type: 'table' }
-        );
-        await root.visitEntityPage(page);
-        await visitLineageTab(page);
-        await fitToScreen(page);
-
-        await clickEdgeBetweenNodes(page, root, downstream, false);
-        const drawer = page.getByTestId('lineage-entity-panel');
-        await drawer.getByTestId('drawer-close-icon').click();
-        await expect(drawer).not.toBeVisible();
-        await page.keyboard.press('Delete');
+    test(
+      'a user without EditLineage gets no node menu',
+      migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+      async ({ dataConsumerPage }) => {
+        await table1.visitEntityPage(dataConsumerPage);
+        await visitLineageTab(dataConsumerPage);
+        await fitToScreen(dataConsumerPage);
 
         await expect(
-          page.getByTestId('delete-edge-confirmation-modal')
+          dataConsumerPage.getByTestId(`lineage-node-${getFqn(table1)}`)
         ).toBeVisible();
-      } finally {
-        await Promise.all([
-          root.delete(apiContext),
-          downstream.delete(apiContext),
-        ]);
-        await afterAction();
-      }
-    });
-
-    test('pressing Delete on a selected node asks for confirmation', async ({
-      page,
-    }) => {
-      const { apiContext, afterAction } = await getApiContext(page);
-      const root = new TableClass();
-      const downstream = new TableClass();
-
-      try {
-        await Promise.all([
-          root.create(apiContext),
-          downstream.create(apiContext),
-        ]);
-        await connectEdgeBetweenNodesViaAPI(
-          apiContext,
-          { id: root.entityResponseData.id, type: 'table' },
-          { id: downstream.entityResponseData.id, type: 'table' }
-        );
-        await root.visitEntityPage(page);
-        await visitLineageTab(page);
-        await fitToScreen(page);
-
-        await openLineageNodeDrawer(
-          page,
-          downstream.entityResponseData.fullyQualifiedName
-        );
-        const drawer = page.getByTestId('lineage-entity-panel');
-        await drawer.getByTestId('drawer-close-icon').click();
-        await expect(drawer).not.toBeVisible();
-        await page.keyboard.press('Delete');
-
-        const modal = page.getByTestId('delete-node-confirmation-modal');
-        await expect(modal).toBeVisible();
-        await modal.getByTestId('cancel-button').click();
-        await expect(modal).not.toBeVisible();
         await expect(
-          page.getByTestId(
-            `lineage-node-${downstream.entityResponseData.fullyQualifiedName}`
-          )
+          dataConsumerPage.getByTestId(`lineage-node-${getFqn(topic)}`)
         ).toBeVisible();
-      } finally {
-        await Promise.all([
-          root.delete(apiContext),
-          downstream.delete(apiContext),
-        ]);
-        await afterAction();
+        await expect(
+          dataConsumerPage.getByTestId('lineage-node-menu')
+        ).toHaveCount(0);
       }
-    });
-
-    test('a user without EditLineage gets no node menu', async ({
-      dataConsumerPage,
-    }) => {
-      await table1.visitEntityPage(dataConsumerPage);
-      await visitLineageTab(dataConsumerPage);
-      await fitToScreen(dataConsumerPage);
-
-      await expect(
-        dataConsumerPage.getByTestId(`lineage-node-${getFqn(table1)}`)
-      ).toBeVisible();
-      await expect(
-        dataConsumerPage.getByTestId(`lineage-node-${getFqn(topic)}`)
-      ).toBeVisible();
-      await expect(
-        dataConsumerPage.getByTestId('lineage-node-menu')
-      ).toHaveCount(0);
-    });
+    );
   });
 
-  test('Verify cycle lineage should be handled properly', async ({ page }) => {
-    test.slow();
+  test(
+    'Verify cycle lineage should be handled properly',
+    migratedTo.browser(LINEAGE_INTERACTIONS_TEST),
+    async ({ page }) => {
+      test.slow();
 
-    const { apiContext, afterAction } = await getApiContext(page);
-    const table = new TableClass();
-    const topic = new TopicClass();
-    const dashboard = new DashboardClass();
+      const { apiContext, afterAction } = await getApiContext(page);
+      const table = new TableClass();
+      const topic = new TopicClass();
+      const dashboard = new DashboardClass();
 
-    try {
-      await Promise.all([
-        table.create(apiContext),
-        topic.create(apiContext),
-        dashboard.create(apiContext),
-      ]);
+      try {
+        await Promise.all([
+          table.create(apiContext),
+          topic.create(apiContext),
+          dashboard.create(apiContext),
+        ]);
 
-      const tableFqn = get(table, 'entityResponseData.fullyQualifiedName');
-      const topicFqn = get(topic, 'entityResponseData.fullyQualifiedName');
-      const dashboardFqn = get(
-        dashboard,
-        'entityResponseData.fullyQualifiedName'
-      );
+        const tableFqn = get(table, 'entityResponseData.fullyQualifiedName');
+        const topicFqn = get(topic, 'entityResponseData.fullyQualifiedName');
+        const dashboardFqn = get(
+          dashboard,
+          'entityResponseData.fullyQualifiedName'
+        );
 
-      // connect table to topic
-      await connectEdgeBetweenNodesViaAPI(
-        apiContext,
-        {
-          id: table.entityResponseData.id,
-          type: 'table',
-        },
-        {
-          id: topic.entityResponseData.id,
-          type: 'topic',
+        // connect table to topic
+        await connectEdgeBetweenNodesViaAPI(
+          apiContext,
+          {
+            id: table.entityResponseData.id,
+            type: 'table',
+          },
+          {
+            id: topic.entityResponseData.id,
+            type: 'topic',
+          }
+        );
+
+        // connect topic to dashboard
+        await connectEdgeBetweenNodesViaAPI(
+          apiContext,
+          {
+            id: topic.entityResponseData.id,
+            type: 'topic',
+          },
+          {
+            id: dashboard.entityResponseData.id,
+            type: 'dashboard',
+          }
+        );
+
+        // connect dashboard to table
+        await connectEdgeBetweenNodesViaAPI(
+          apiContext,
+          {
+            id: dashboard.entityResponseData.id,
+            type: 'dashboard',
+          },
+          {
+            id: table.entityResponseData.id,
+            type: 'table',
+          }
+        );
+
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await visitLineageTab(page);
+
+        await fitToScreen(page);
+
+        await expectLineageNodeVisible(page, tableFqn);
+        await expectLineageNodeVisible(page, topicFqn);
+        await expect(
+          page.getByTestId(`lineage-node-${dashboardFqn}`)
+        ).toBeVisible();
+
+        for (const [sourceFqn, targetFqn] of [
+          [tableFqn, topicFqn],
+          [topicFqn, dashboardFqn],
+          [dashboardFqn, tableFqn],
+        ]) {
+          const cycleEdge = page.getByTestId(`edge-${sourceFqn}-${targetFqn}`);
+
+          await expect(cycleEdge).toHaveCount(1);
+          await expect(cycleEdge).toBeVisible();
         }
-      );
-
-      // connect topic to dashboard
-      await connectEdgeBetweenNodesViaAPI(
-        apiContext,
-        {
-          id: topic.entityResponseData.id,
-          type: 'topic',
-        },
-        {
-          id: dashboard.entityResponseData.id,
-          type: 'dashboard',
-        }
-      );
-
-      // connect dashboard to table
-      await connectEdgeBetweenNodesViaAPI(
-        apiContext,
-        {
-          id: dashboard.entityResponseData.id,
-          type: 'dashboard',
-        },
-        {
-          id: table.entityResponseData.id,
-          type: 'table',
-        }
-      );
-
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await visitLineageTab(page);
-
-      await fitToScreen(page);
-
-      await expectLineageNodeVisible(page, tableFqn);
-      await expectLineageNodeVisible(page, topicFqn);
-      await expect(
-        page.getByTestId(`lineage-node-${dashboardFqn}`)
-      ).toBeVisible();
-
-      for (const [sourceFqn, targetFqn] of [
-        [tableFqn, topicFqn],
-        [topicFqn, dashboardFqn],
-        [dashboardFqn, tableFqn],
-      ]) {
-        const cycleEdge = page.getByTestId(`edge-${sourceFqn}-${targetFqn}`);
-
-        await expect(cycleEdge).toHaveCount(1);
-        await expect(cycleEdge).toBeVisible();
+      } finally {
+        await Promise.all([
+          table.delete(apiContext),
+          topic.delete(apiContext),
+          dashboard.delete(apiContext),
+        ]);
+        await afterAction();
       }
-    } finally {
-      await Promise.all([
-        table.delete(apiContext),
-        topic.delete(apiContext),
-        dashboard.delete(apiContext),
-      ]);
-      await afterAction();
     }
-  });
+  );
 });
