@@ -12,7 +12,7 @@
 DyanmoDB adaptor for the NoSQL profiler.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from metadata.generated.schema.entity.data.table import Column, Table
 from metadata.profiler.adaptors.nosql_adaptor import NoSQLAdaptor
@@ -21,6 +21,9 @@ if TYPE_CHECKING:
     from mypy_boto3_dynamodb.service_resource import DynamoDBServiceResource
 else:
     DynamoDBServiceResource = None  # pylint: disable=invalid-name
+
+
+MAX_EXPRESSION_BYTES = 4 * 1024
 
 
 class DynamoDB(NoSQLAdaptor):
@@ -35,5 +38,19 @@ class DynamoDB(NoSQLAdaptor):
 
     def scan(self, table: Table, columns: list[Column], limit: int) -> list[dict[str, any]]:
         table = self.client.Table(table.name.root)
-        response = table.scan(Limit=limit)
+        scan_kwargs: dict[str, Any] = {"Limit": limit}
+        if columns:
+            unique_names = dict.fromkeys(column.name.root for column in columns)
+            attribute_names = {f"#c{i}": name for i, name in enumerate(unique_names)}
+            projection = ", ".join(attribute_names)
+            if len(projection.encode("utf-8")) > MAX_EXPRESSION_BYTES:
+                requested_names = set(attribute_names.values())
+                return [
+                    {name: value for name, value in item.items() if name in requested_names}
+                    for item in table.scan(Limit=limit)["Items"]
+                ]
+
+            scan_kwargs["ProjectionExpression"] = projection
+            scan_kwargs["ExpressionAttributeNames"] = attribute_names
+        response = table.scan(**scan_kwargs)
         return response["Items"]
