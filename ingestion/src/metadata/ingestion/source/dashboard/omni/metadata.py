@@ -12,9 +12,11 @@
 dashboards with charts, and builds lineage from warehouse tables through
 topics to dashboards."""
 
+import re
 import traceback
 from collections import defaultdict
 from collections.abc import Iterable
+from typing import Any, cast
 
 from cachetools import LRUCache
 from pydantic import BaseModel
@@ -35,6 +37,7 @@ from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
     OmniConnection,
 )
+from metadata.generated.schema.entity.services.databaseService import DatabaseService
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
 )
@@ -50,6 +53,8 @@ from metadata.generated.schema.type.basic import (
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
+from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
+from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -90,6 +95,42 @@ DATAMODEL_CACHE_SIZE = 1000
 # independent of whether the instance has any dashboards.
 _DATAMODEL_LINEAGE_SENTINEL = object()
 
+OMNI_SQL_VIEW_REF = re.compile(r"\$\{([^}]+)\}")
+OMNI_SQL_VIEW_PLACEHOLDER = "omni_view_ref"
+OMNI_SQL_TABLE_CANDIDATES = 10
+OMNI_SQL_DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+OMNI_SQL_NUMBER = re.compile(r"0[xX][0-9A-Fa-f]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+OMNI_SQL_WORD_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$")
+OMNI_SQL_BACKSLASH_ESCAPE_DIALECTS = frozenset(
+    {
+        Dialect.BIGQUERY,
+        Dialect.CLICKHOUSE,
+        Dialect.DATABRICKS,
+        Dialect.HIVE,
+        Dialect.MARIADB,
+        Dialect.MYSQL,
+        Dialect.SNOWFLAKE,
+        Dialect.SPARKSQL,
+        Dialect.STARROCKS,
+    }
+)
+OMNI_SQL_BACKTICK_DIALECTS = frozenset(
+    {
+        Dialect.BIGQUERY,
+        Dialect.CLICKHOUSE,
+        Dialect.DATABRICKS,
+        Dialect.HIVE,
+        Dialect.MARIADB,
+        Dialect.MYSQL,
+        Dialect.SPARKSQL,
+        Dialect.STARROCKS,
+    }
+)
+OMNI_SQL_DOUBLE_QUOTE_STRING_DIALECTS = OMNI_SQL_BACKTICK_DIALECTS - {Dialect.CLICKHOUSE}
+OMNI_SQL_DOLLAR_QUOTE_DIALECTS = frozenset({Dialect.POSTGRES, Dialect.REDSHIFT, Dialect.SNOWFLAKE})
+OMNI_SQL_HASH_COMMENT_DIALECTS = frozenset({Dialect.BIGQUERY, Dialect.MARIADB, Dialect.MYSQL, Dialect.STARROCKS})
+OMNI_SQL_SLASH_COMMENT_DIALECTS = frozenset({Dialect.SNOWFLAKE})
+
 # Map Omni field data types to OpenMetadata column types.
 OMNI_DATATYPE_MAP = {
     "string": DataType.STRING,
@@ -103,6 +144,71 @@ OMNI_DATATYPE_MAP = {
     "datetime": DataType.DATETIME,
     "timestamp": DataType.TIMESTAMP,
 }
+
+
+def _quoted_end(sql: str, start: int, backslash_escapes: bool) -> int:
+    """Index just past the quoted string or identifier that opens at ``start``."""
+    quote, index = sql[start], start + 1
+    while index < len(sql):
+        if backslash_escapes and sql[index] == "\\":
+            index += 2
+        elif sql[index] != quote:
+            index += 1
+        elif sql.startswith(quote, index + 1):
+            index += 2
+        else:
+            return index + 1
+    return len(sql)
+
+
+def _number_end(sql: str, start: int) -> int | None:
+    """Index just past the numeric literal that opens at ``start``, or None when none does."""
+    if start and sql[start - 1] in OMNI_SQL_WORD_CHARS | {".", '"', "`", "]", ")"}:
+        return None
+    number = OMNI_SQL_NUMBER.match(sql, start)
+    if not number or (number.end() < len(sql) and sql[number.end()] in OMNI_SQL_WORD_CHARS):
+        return None
+    return number.end()
+
+
+def scan_omni_sql(sql: str, dialect: Dialect | None, mask_literals: bool = False) -> str:
+    """Blank out comments, and optionally literals, leaving identifiers and ``${}`` refs intact; None = unknown."""
+    quotes = "'\"" + ("`" if dialect is None or dialect in OMNI_SQL_BACKTICK_DIALECTS else "")
+    slash_comments = dialect is None or dialect in OMNI_SQL_SLASH_COMMENT_DIALECTS
+    out: list[str] = []
+    index = 0
+    while index < len(sql):
+        char = sql[index]
+        dollar = OMNI_SQL_DOLLAR_QUOTE.match(sql, index) if dialect in OMNI_SQL_DOLLAR_QUOTE_DIALECTS else None
+        number_end = _number_end(sql, index) if mask_literals else None
+        if number_end is not None:
+            end = number_end
+            out.append("0")
+        elif char in quotes:
+            is_string = char == "'" or (char == '"' and dialect in OMNI_SQL_DOUBLE_QUOTE_STRING_DIALECTS)
+            end = _quoted_end(sql, index, is_string and dialect in OMNI_SQL_BACKSLASH_ESCAPE_DIALECTS)
+            out.append("'?'" if mask_literals and is_string else sql[index:end])
+        elif dollar:
+            close = sql.find(dollar.group(), dollar.end())
+            end = len(sql) if close < 0 else close + len(dollar.group())
+            out.append("'?'" if mask_literals else sql[index:end])
+        elif sql.startswith("/*", index):
+            close = sql.find("*/", index + 2)
+            end = len(sql) if close < 0 else close + 2
+            out.append(" ")
+        elif (
+            sql.startswith("--", index)
+            or (slash_comments and sql.startswith("//", index))
+            or (dialect in OMNI_SQL_HASH_COMMENT_DIALECTS and char == "#")
+        ):
+            close = sql.find("\n", index)
+            end = len(sql) if close < 0 else close
+            out.append(" ")
+        else:
+            end = index + 1
+            out.append(char)
+        index = end
+    return "".join(out)
 
 
 def _fold_display_name(name: str | None) -> str:
@@ -151,6 +257,9 @@ class OmniSource(DashboardServiceSource):
         self._datamodel_table_lineage_prefixes: set = set()
         # Bounded cache of resolved data model entities (negative caching included).
         self._datamodel_cache: LRUCache = LRUCache(maxsize=DATAMODEL_CACHE_SIZE)
+        self._sql_dialects: dict[str, Dialect] = {}
+        self._logged_unscoped_sql_tiles = False
+        self._usable_db_service_prefixes: list[str] | None = None
 
     def prepare(self):
         """Fetch models and resolve their topics once, up front.
@@ -513,8 +622,9 @@ class OmniSource(DashboardServiceSource):
         dashboard_details: OmniDashboardDetails,
         db_service_prefix: str | None = None,
     ) -> Iterable[Either[AddLineageRequest]]:
-        """Yield warehouse-table -> topic -> dashboard lineage for this dashboard."""
-        if not dashboard_details:
+        """Yield warehouse-table -> topic -> dashboard lineage for this dashboard, once across all prefixes."""
+        db_service_prefixes = self.get_db_service_prefixes()
+        if not dashboard_details or db_service_prefix != next(iter(db_service_prefixes), None):
             return
 
         dashboard_fqn = fqn.build(
@@ -525,13 +635,42 @@ class OmniSource(DashboardServiceSource):
         )
         dashboard_entity = self.metadata.get_by_name(entity=Dashboard, fqn=dashboard_fqn)
 
+        warehouse_prefixes = self._warehouse_prefixes()
+        sql_tiles = self._sql_tiles(dashboard_details)
+        sql_tables: list[Table] = []
+        if sql_tiles and dashboard_entity and warehouse_prefixes:
+            sql_tables, unresolved = self._sql_tile_tables(dashboard_details, sql_tiles, warehouse_prefixes)
+            if unresolved:
+                keep_existing = bool(self.source_config.overrideLineage)
+                yield Either(
+                    left=StackTraceError(
+                        name=f"{dashboard_details.document.identifier} Lineage",
+                        error=(
+                            f"{unresolved} table reference(s) in the SQL tiles of document"
+                            f" {dashboard_details.document.identifier} could not be resolved completely"
+                            + ("; keeping its existing lineage" if keep_existing else "")
+                        ),
+                        stackTrace=None,
+                    ),
+                    right=None,
+                )
+                if keep_existing:
+                    return
+        elif sql_tiles and not warehouse_prefixes and not self._logged_unscoped_sql_tiles:
+            self._logged_unscoped_sql_tiles = True
+            logger.info(
+                "No usable dbServicePrefixes configured: Omni SQL tiles get lineage from the Omni views they"
+                " reference, not from the warehouse tables they name"
+            )
+
         # Data-model -> warehouse-table lineage is emitted from the bulk data-model
         # stage (see ``_yield_bulk_datamodel_lineage``) so it does not depend on a
         # dashboard being present. Here we only draw dashboard <- data-model edges
         # for the tiles of this dashboard.
+        dialect = self._prefix_dialect(warehouse_prefixes[0]) if warehouse_prefixes else None
         seen_topics = set()
         for tile in dashboard_details.dashboard.queryPresentations or []:
-            for topic in self._tile_topics(tile):
+            for topic in self._tile_topics(tile, dialect):
                 if self._datamodel_name(topic) in seen_topics:
                     continue
                 seen_topics.add(self._datamodel_name(topic))
@@ -553,7 +692,197 @@ class OmniSource(DashboardServiceSource):
                         right=None,
                     )
 
-    def _tile_topics(self, tile: QueryPresentation) -> Iterable[OmniTopic]:
+        if not dashboard_entity:
+            return
+        for table_entity in sql_tables:
+            lineage = self._get_add_lineage_request(to_entity=dashboard_entity, from_entity=table_entity)
+            if lineage:
+                yield lineage
+
+    def _sql_dialect(self, db_service_name: str | None) -> Dialect:
+        db_service = self.metadata.get_by_name(entity=DatabaseService, fqn=db_service_name) if db_service_name else None
+        return ConnectionTypeDialectMapper.dialect_of(db_service.serviceType.value) if db_service else Dialect.ANSI
+
+    def _warehouse_prefixes(self) -> list[str]:
+        """The dbServicePrefixes that name a service and no blank or wildcard-only part."""
+        if self._usable_db_service_prefixes is None:
+            prefixes = self.get_db_service_prefixes()
+            self._usable_db_service_prefixes = [
+                prefix for prefix in prefixes if all(part.strip(" *") for part in prefix.split("."))
+            ]
+            ignored = len(prefixes) - len(self._usable_db_service_prefixes)
+            if ignored:
+                logger.warning(
+                    "Ignoring %d blank or wildcard-only dbServicePrefixes for Omni SQL tile lineage", ignored
+                )
+        return self._usable_db_service_prefixes
+
+    def _prefix_dialect(self, db_service_prefix: str) -> Dialect | None:
+        """Dialect of a prefix's database service, or None when the service cannot be read."""
+        service_name = self.parse_db_service_prefix(db_service_prefix)[0] or ""
+        if service_name not in self._sql_dialects:
+            try:
+                self._sql_dialects[service_name] = self._sql_dialect(service_name)
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.debug(traceback.format_exc())
+                logger.warning("Could not read database service %r for Omni SQL tile lineage: %s", service_name, exc)
+                return None
+        return self._sql_dialects[service_name]
+
+    @staticmethod
+    def _sql_tiles(dashboard_details: OmniDashboardDetails) -> list[tuple[QueryPresentation, str]]:
+        return [
+            (tile, tile.query.userEditedSQL)
+            for tile in dashboard_details.dashboard.queryPresentations or []
+            if tile.query and tile.query.userEditedSQL and tile.query.userEditedSQL.strip()
+        ]
+
+    def _sql_tile_references(
+        self,
+        document_id: str,
+        sql_tiles: list[tuple[QueryPresentation, str]],
+        dialect: Dialect,
+    ) -> set[tuple[str | None, str, str]]:
+        """Qualified ``(database, schema, table)`` names read by the SQL tiles, parsed with literals masked."""
+        references: set[tuple[str | None, str, str]] = set()
+        for tile, sql in sql_tiles:
+            query_hash = LineageParser.get_query_hash(sql)
+            try:
+                parser = LineageParser(
+                    OMNI_SQL_VIEW_REF.sub(OMNI_SQL_VIEW_PLACEHOLDER, scan_omni_sql(sql, dialect, mask_literals=True)),
+                    dialect,
+                    parser_type=self.get_query_parser_type(),
+                )
+                source_tables = cast("list[Any]", parser.source_tables)
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.warning(
+                    "Could not parse SQL of tile %r in document %s (query %s, dialect %s): %s",
+                    tile.name,
+                    document_id,
+                    query_hash,
+                    dialect.value,
+                    type(exc).__name__,
+                )
+                continue
+            if not source_tables and not parser.query_parsing_success:
+                logger.warning(
+                    "Could not parse SQL of tile %r in document %s (query %s, dialect %s): unparsable",
+                    tile.name,
+                    document_id,
+                    query_hash,
+                    dialect.value,
+                )
+            for source_table in source_tables:
+                parts = fqn.split(str(source_table))
+                table_name = parts[-1]
+                schema_name = self.check_database_schema_name(parts[-2]) if len(parts) > 1 else None
+                database_name = self.check_database_schema_name(parts[-3]) if len(parts) > 2 else None
+                if schema_name and table_name != OMNI_SQL_VIEW_PLACEHOLDER:
+                    references.add((database_name, schema_name, table_name))
+        return references
+
+    def _prefix_admits(self, db_service_prefix: str, reference: tuple[str | None, str, str]) -> bool:
+        """Whether a prefix's database, schema and table filters admit a reference."""
+        _, prefix_database, prefix_schema, prefix_table = self.parse_db_service_prefix(db_service_prefix)
+        database_name, schema_name, table_name = reference
+        return not (
+            (prefix_table and prefix_table.lower() != table_name.lower())
+            or (prefix_schema and prefix_schema.lower() != schema_name.lower())
+            or (prefix_database and database_name and prefix_database.lower() != database_name.lower())
+        )
+
+    def _sql_table_candidates(
+        self, db_service_prefix: str, reference: tuple[str | None, str, str]
+    ) -> tuple[str, ...] | None:
+        """Every table FQN a prefix holds for a reference; None when the prefix cannot answer completely."""
+        service_name, prefix_database, prefix_schema, prefix_table = self.parse_db_service_prefix(db_service_prefix)
+        database_name, schema_name, table_name = reference
+        try:
+            found = self.metadata.search_fqn_candidates(
+                entity_type=Table,
+                value=build_es_fqn_search_string(
+                    service_name=service_name,
+                    database_name=prefix_database or database_name,
+                    schema_name=prefix_schema or schema_name,
+                    table_name=prefix_table or table_name,
+                ),
+                wildcard=True,
+                size=OMNI_SQL_TABLE_CANDIDATES + 1,
+            )
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.debug(traceback.format_exc())
+            logger.warning("Table search failed in %r for Omni SQL tile lineage: %s", db_service_prefix, exc)
+            return None
+        if len(found.fqns) < 2 and (not found.total_is_exact or found.total != len(found.fqns)):
+            return None
+        return found.fqns
+
+    def _sql_tile_tables(
+        self,
+        dashboard_details: OmniDashboardDetails,
+        sql_tiles: list[tuple[QueryPresentation, str]],
+        db_service_prefixes: list[str],
+    ) -> tuple[list[Table], int]:
+        """Tables matching exactly one table across every eligible prefix, and the count of unresolved references."""
+        document_id = dashboard_details.document.identifier
+        dialects = {prefix: self._prefix_dialect(prefix) for prefix in db_service_prefixes}
+        references_by_dialect = {
+            dialect: self._sql_tile_references(document_id, sql_tiles, dialect)
+            for dialect in set(dialects.values())
+            if dialect
+        }
+        references: set[tuple[str | None, str, str]] = set().union(*references_by_dialect.values())
+        unreadable = [prefix for prefix, dialect in dialects.items() if dialect is None]
+        unresolved = 0
+        if unreadable and Dialect.ANSI not in references_by_dialect:
+            unresolved += sum(
+                any(self._prefix_admits(prefix, reference) for prefix in unreadable)
+                for reference in self._sql_tile_references(document_id, sql_tiles, Dialect.ANSI) - references
+            )
+
+        tables: dict[str, Table] = {}
+        for reference in sorted(references, key=str):
+            table_fqns: set[str] = set()
+            complete = True
+            for prefix, dialect in dialects.items():
+                if not self._prefix_admits(prefix, reference):
+                    continue
+                found = (
+                    self._sql_table_candidates(prefix, reference)
+                    if dialect and reference in references_by_dialect[dialect]
+                    else None
+                )
+                if found is None:
+                    complete = False
+                else:
+                    table_fqns.update(found)
+            if len(table_fqns) > 1:
+                logger.warning(
+                    "Table %r in SQL of document %s matches %d tables across the db service prefixes; skipping lineage",
+                    ".".join(part for part in reference if part),
+                    document_id,
+                    len(table_fqns),
+                )
+                continue
+            if not complete:
+                unresolved += 1
+                continue
+            if not table_fqns:
+                continue
+            table_fqn = next(iter(table_fqns))
+            try:
+                table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.debug(traceback.format_exc())
+                logger.warning("Could not read table %r for Omni SQL tile lineage: %s", table_fqn, exc)
+                table = None
+            if table is None:
+                unresolved += 1
+                continue
+            tables.setdefault(str(table.id.root), table)
+        return list(tables.values()), unresolved
+
+    def _tile_topics(self, tile: QueryPresentation, dialect: Dialect | None = None) -> Iterable[OmniTopic]:
         """Resolve every data model a tile reads.
 
         A tile's ``query.table`` can name a workbook-local query view that is absent
@@ -566,6 +895,10 @@ class OmniSource(DashboardServiceSource):
             return
         refs = [tile.query.table]
         refs.extend(field.split(".")[0] for field in tile.query.fields or [] if "." in field)
+        refs.extend(
+            ref.split(".")[0]
+            for ref in OMNI_SQL_VIEW_REF.findall(scan_omni_sql(tile.query.userEditedSQL or "", dialect))
+        )
         # Distinct references can resolve to the same data model (a bare view name
         # and its schema-qualified handle), so dedupe on what they resolve to.
         seen: set[str] = set()
