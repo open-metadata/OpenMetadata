@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-11T03:13:17Z",
+  "generatedAt": "2026-12-12T03:23:07Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "46342111798",
-      "sourceSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
-      "recordedAt": "2026-11-30T03:13:54Z"
-    },
     {
       "runId": "46563430920",
       "sourceSha": "f7c8801b26e2a154ac53b89a5d8c82bbaac07e45",
@@ -53,6 +48,11 @@
       "runId": "48700179119",
       "sourceSha": "d77bdd5c1a86a0483b4fda3211d4719d3d5fe43e",
       "recordedAt": "2026-12-11T03:13:17Z"
+    },
+    {
+      "runId": "48920627538",
+      "sourceSha": "7917be8102460d7b8d8d5f685022bd995ba98441",
+      "recordedAt": "2026-12-12T03:23:07Z"
     }
   ],
   "entries": {
@@ -140,16 +140,6 @@
       "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
       "hardFailure": false
     },
-    "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it": {
-      "observations": [
-        "46342111798"
-      ],
-      "project": "Knowledge Graph",
-      "file": "Features/KnowledgeGraph.spec.ts",
-      "title": "Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it",
-      "lastSeenSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
-      "hardFailure": false
-    },
     "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved": {
       "observations": [
         "46563430920"
@@ -188,16 +178,6 @@
       "file": "Features/CuratedAssets.spec.ts",
       "title": "Curated Assets Widget \u203a Multiple entity types with OR conditions",
       "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
-      "hardFailure": false
-    },
-    "chromium :: Pages/DataContractInheritance.spec.ts :: Data Contract Inheritance \u203a Edit Asset Contract - Add SLA when inheriting SLA from Data Product (PATCH should use /add not /replace)": {
-      "observations": [
-        "46342111798"
-      ],
-      "project": "chromium",
-      "file": "Pages/DataContractInheritance.spec.ts",
-      "title": "Data Contract Inheritance \u203a Edit Asset Contract - Add SLA when inheriting SLA from Data Product (PATCH should use /add not /replace)",
-      "lastSeenSha": "6e7dae71e08f6b0c8faea6e0e80caf84edf3d343",
       "hardFailure": false
     },
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for mlModel -> dashboardDataModel": {
