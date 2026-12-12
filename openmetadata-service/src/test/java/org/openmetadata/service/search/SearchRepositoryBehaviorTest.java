@@ -4502,13 +4502,14 @@ class SearchRepositoryBehaviorTest {
     when(searchClient.searchPlatformLineage("alias", "{}", false)).thenReturn(lineageResult);
     when(searchClient.searchLineageWithDirection(lineageRequest)).thenReturn(lineageResult);
     when(searchClient.getLineagePaginationInfo(
-            "svc.db.orders", 1, 2, "{}", false, Entity.TABLE, null, null))
+            "svc.db.orders", 1, 2, "{}", false, Entity.TABLE, null, null, null))
         .thenReturn(paginationInfo);
     when(searchClient.searchLineageByEntityCount(entityCountRequest)).thenReturn(lineageResult);
     when(searchClient.searchEntityRelationship("svc.db.orders", 1, 2, "{}", false))
         .thenReturn(response);
     when(searchClient.searchDataQualityLineage(
             "svc.db.orders",
+            null,
             1,
             "{}",
             false,
@@ -4529,7 +4530,8 @@ class SearchRepositoryBehaviorTest {
         repository.getLineagePaginationInfo("svc.db.orders", 1, 2, "{}", false, Entity.TABLE));
     assertSame(lineageResult, repository.searchLineageByEntityCount(entityCountRequest));
     assertSame(response, repository.searchEntityRelationship("svc.db.orders", 1, 2, "{}", false));
-    assertSame(response, repository.searchDataQualityLineage("svc.db.orders", 1, "{}", false));
+    assertSame(
+        response, repository.searchDataQualityLineage("svc.db.orders", null, 1, "{}", false));
     assertSame(
         response, repository.searchSchemaEntityRelationship("svc.db.orders", 1, 2, "{}", false));
     assertSame(

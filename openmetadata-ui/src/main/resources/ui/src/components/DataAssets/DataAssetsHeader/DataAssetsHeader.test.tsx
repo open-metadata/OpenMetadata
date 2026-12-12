@@ -953,6 +953,7 @@ describe('DataAssetsHeader component', () => {
 
     expect(getDataQualityLineage).toHaveBeenCalledWith('fullyQualifiedName', {
       upstreamDepth: 1,
+      type: EntityType.CONTAINER,
     });
 
     mockIsAlertSupported = false;

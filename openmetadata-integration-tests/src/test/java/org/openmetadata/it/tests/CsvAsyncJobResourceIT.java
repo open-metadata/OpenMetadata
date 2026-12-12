@@ -416,7 +416,7 @@ public class CsvAsyncJobResourceIT {
             "GET",
             "/v1/lineage/exportAsync?fqn="
                 + metric.getFullyQualifiedName()
-                + "&entityType=metric&upstreamDepth=1&downstreamDepth=1",
+                + "&type=metric&upstreamDepth=1&downstreamDepth=1",
             null,
             adminToken());
 

@@ -36,6 +36,10 @@ export interface SearchLineageRequest {
      */
     endTime?: number;
     /**
+     * Entity type of the lineage root. Another entity type may share its FQN.
+     */
+    entityType?: string;
+    /**
      * Entity Fqn to search lineage
      */
     fqn: string;
@@ -68,6 +72,11 @@ export interface SearchLineageRequest {
      * Query Filter
      */
     queryFilter?: string;
+    /**
+     * Id of the lineage root. When set, the root is loaded by this id rather than by its FQN
+     * and entity type.
+     */
+    rootId?: string;
     /**
      * Filter lineage edges by observed time window (epoch millis), inclusive lower bound;
      * matched via range overlap on edge createdAt/updatedAt. Note: the window is applied as a

@@ -636,8 +636,8 @@ public class SubResourceAuthorizationIT {
   }
 
   /**
-   * Search lineage finds its root by FQN alone; {@code type} only shapes the traversal. The root
-   * check must hold whatever type is sent: none, a wrong one, or none on the other search endpoints.
+   * The root check must hold whatever type is sent: none (resolved from search), or none on the
+   * other search endpoints. A wrong type resolves no entity, so it is a 404, never the root's graph.
    */
   @Test
   void lineageSearch_checksTheIndexedRootWhateverTypeIsSent(TestNamespace ns) {
@@ -660,10 +660,15 @@ public class SubResourceAuthorizationIT {
         .ignoreExceptions()
         .until(() -> adminGet(untyped).contains(sensitive.getId().toString()));
 
+    assertHttpStatusFor(
+        denied,
+        404,
+        HttpMethod.GET,
+        "/v1/lineage/getLineage?type=dashboard&upstreamDepth=1&downstreamDepth=1&fqn=" + fqn,
+        null);
     for (String path :
         List.of(
             untyped,
-            "/v1/lineage/getLineage?type=dashboard&upstreamDepth=1&downstreamDepth=1&fqn=" + fqn,
             "/v1/lineage/getLineage/Downstream?fqn=" + fqn,
             "/v1/lineage/getPaginationInfo?fqn=" + fqn,
             "/v1/lineage/export?upstreamDepth=1&downstreamDepth=1&fqn=" + fqn)) {

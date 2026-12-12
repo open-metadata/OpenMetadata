@@ -168,6 +168,8 @@ public class SearchLineagePermissionFilter {
     boolean upstream = page.getDirection() == LineageDirection.UPSTREAM;
     return new SearchLineageRequest()
         .withFqn(page.getFqn())
+        .withEntityType(page.getEntityType())
+        .withRootId(page.getRootId())
         .withDirection(page.getDirection())
         .withUpstreamDepth(upstream ? depth : 0)
         .withDownstreamDepth(upstream ? 0 : depth)

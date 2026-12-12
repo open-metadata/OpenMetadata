@@ -34,6 +34,7 @@ class LineageSceneCountsTest {
         new LineageSceneRequest(
             "service.database",
             Entity.DATABASE,
+            null,
             LineageLens.SERVICE,
             LineageBand.ASSET,
             1,

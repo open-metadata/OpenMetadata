@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.mcp.util.McpParams;
 import org.openmetadata.mcp.util.McpResponseTrim;
@@ -27,6 +28,7 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.tests.type.TestCaseResult;
 import org.openmetadata.schema.type.EntityLineage;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
@@ -129,16 +131,25 @@ public class RootCauseAnalysisTool implements McpTool {
       Authorizer authorizer,
       LineagePermissionFilter lineagePermissionFilter) {}
 
+  /** The analysed entity's id, so the walk starts at it and not at another type sharing its FQN. */
+  private static UUID rootId(RcaRequest request) {
+    return Entity.hasEntityRepository(request.entityType())
+        ? Entity.getEntityReferenceByName(request.entityType(), request.fqn(), Include.ALL).getId()
+        : null;
+  }
+
   private Map<String, Object> analyze(RcaRequest request) throws IOException {
     Map<String, Object> result = new HashMap<>();
     result.put("fqn", request.fqn());
     result.put("upstreamDepth", request.upstreamDepth());
     result.put("downstreamDepth", request.downstreamDepth());
 
+    UUID rootId = rootId(request);
     Response upstreamResponse =
         Entity.getSearchRepository()
             .searchDataQualityLineage(
                 request.fqn(),
+                rootId,
                 request.upstreamDepth(),
                 request.queryFilter(),
                 request.includeDeleted(),
@@ -153,7 +164,7 @@ public class RootCauseAnalysisTool implements McpTool {
     boolean hasFailures = failureCount > 0 || rootFails;
     result.put(
         "downstreamAnalysis",
-        hasFailures ? buildDownstreamAnalysis(request) : noFailuresDownstream());
+        hasFailures ? buildDownstreamAnalysis(request, rootId) : noFailuresDownstream());
     result.put("status", hasFailures ? "failed" : "success");
     result.put("summary", summarize(request.fqn(), failureCount, rootFails));
     return enforceSizeBudget(result);
@@ -276,20 +287,26 @@ public class RootCauseAnalysisTool implements McpTool {
     return producer;
   }
 
-  private Map<String, Object> buildDownstreamAnalysis(RcaRequest request) {
+  @VisibleForTesting
+  static SearchLineageRequest downstreamRequest(RcaRequest request, UUID rootId) {
+    return new SearchLineageRequest()
+        .withFqn(request.fqn())
+        .withEntityType(request.entityType())
+        .withRootId(rootId)
+        .withDirection(LineageDirection.DOWNSTREAM)
+        .withUpstreamDepth(0)
+        .withDownstreamDepth(request.downstreamDepth())
+        .withQueryFilter(request.queryFilter())
+        .withIsConnectedVia(isConnectedVia(request.entityType()))
+        .withIncludeDeleted(request.includeDeleted());
+  }
+
+  private Map<String, Object> buildDownstreamAnalysis(RcaRequest request, UUID rootId) {
     Map<String, Object> downstreamAnalysis = new HashMap<>();
     downstreamAnalysis.put(
         "description", "Downstream entities that may be impacted by the identified failures");
     try {
-      SearchLineageRequest downstreamRequest =
-          new SearchLineageRequest()
-              .withFqn(request.fqn())
-              .withDirection(LineageDirection.DOWNSTREAM)
-              .withUpstreamDepth(0)
-              .withDownstreamDepth(request.downstreamDepth())
-              .withQueryFilter(request.queryFilter())
-              .withIsConnectedVia(isConnectedVia(request.entityType()))
-              .withIncludeDeleted(request.includeDeleted());
+      SearchLineageRequest downstreamRequest = downstreamRequest(request, rootId);
       SearchLineageResult downstreamResult =
           Entity.getSearchRepository()
               .searchLineageWithDirection(downstreamRequest, request.subject());

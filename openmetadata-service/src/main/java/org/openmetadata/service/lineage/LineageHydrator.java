@@ -338,7 +338,7 @@ public class LineageHydrator {
     return value == null ? null : value.toString();
   }
 
-  private static UUID uuidValue(Object value) {
+  static UUID uuidValue(Object value) {
     if (value instanceof UUID id) {
       return id;
     }
