@@ -53,8 +53,7 @@
   "properties": {
     "eventTime": {
       "description": "The time the event occurred, in ISO 8601 format (UTC).",
-      "type": "string",
-      "format": "date-time"
+      "type": "string"
     },
     "producer": {
       "description": "URI identifying the producer of this metadata.",
