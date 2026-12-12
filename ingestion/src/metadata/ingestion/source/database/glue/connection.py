@@ -27,15 +27,11 @@ from metadata.core.connections.test_connection.check import CheckError
 from metadata.core.connections.test_connection.checks.database import DatabaseStep
 from metadata.core.connections.test_connection.checks.summary import count, enumerated, more_suffix
 from metadata.core.connections.test_connection.records import Diagnosis, Evidence
-from metadata.generated.schema.entity.data.database import Database
-from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
-from metadata.generated.schema.entity.data.table import Table
+from metadata.core.connections.test_connection.scope import ProbeScope, probe_first
 from metadata.generated.schema.entity.services.connections.database.glueConnection import (
     GlueConnection as GlueConnectionConfig,
 )
 from metadata.ingestion.connections.connection import BaseConnection
-from metadata.utils import fqn
-from metadata.utils.filters import filter_by_database, filter_by_schema, filter_by_table
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -120,7 +116,10 @@ class GlueFilters:
     """The filter patterns the probe honors, matched as ingestion matches them: the
     database pattern against the catalog ID, the schema pattern against the Glue
     database name and the table pattern against the table name - or against their
-    fully qualified names when ``service_name`` is set (``useFqnForFiltering``)."""
+    fully qualified names when ``service_name`` is set (``useFqnForFiltering``).
+
+    Glue's mapping onto the shared ``ProbeScope``: a Glue database is a schema, and
+    its catalog ID (or ``databaseName``) is the database."""
 
     database: FilterPattern | None = None
     schema: FilterPattern | None = None
@@ -131,81 +130,50 @@ class GlueFilters:
     @classmethod
     def of(cls, connection: GlueConnectionConfig) -> GlueFilters:
         """The connection's default patterns, for a test run outside an ingestion pipeline."""
-        # With databaseName set, ingestion labels every catalog with it and skips the database filter.
-        return cls(
-            database=None if connection.databaseName else connection.databaseFilterPattern,
-            schema=connection.schemaFilterPattern,
-            table=connection.tableFilterPattern,
-            database_name=connection.databaseName,
-        )
+        return cls.from_scope(ProbeScope.of_connection(connection), connection)
 
     @classmethod
     def of_pipeline(
         cls, connection: GlueConnectionConfig, pipeline: DatabaseServiceMetadataPipeline, service_name: str | None
     ) -> GlueFilters:
         """The patterns an ingestion run filters by, which can differ from the connection's defaults."""
+        return cls.from_scope(ProbeScope.of_pipeline(pipeline, service_name), connection)
+
+    @classmethod
+    def from_scope(cls, scope: ProbeScope, connection: GlueConnectionConfig) -> GlueFilters:
+        # With databaseName set, ingestion labels every catalog with it and skips the database filter.
         return cls(
-            database=None if connection.databaseName else pipeline.databaseFilterPattern,
-            schema=pipeline.schemaFilterPattern,
-            table=pipeline.tableFilterPattern,
-            service_name=service_name if pipeline.useFqnForFiltering else None,
+            database=None if connection.databaseName else scope.database,
+            schema=scope.schema,
+            table=scope.table,
+            service_name=scope.service_name,
             database_name=connection.databaseName,
         )
 
     def excludes_database(self, database: dict[str, Any]) -> bool:
         catalog_id = database.get("CatalogId")
-        excluded_catalog = bool(catalog_id) and filter_by_database(
-            self.database, self._qualify(Database, catalog_id, database_name=catalog_id)
-        )
-        return excluded_catalog or filter_by_schema(
-            self.schema, self._qualify(DatabaseSchema, database["Name"], **self._schema_parts(database))
-        )
+        scope = self._scope()
+        excluded_catalog = bool(catalog_id) and not scope.keeps_database(catalog_id)
+        return excluded_catalog or not scope.keeps_schema(database["Name"], self._database_of(database))
 
     def excludes_table(self, database: dict[str, Any], table_name: str) -> bool:
-        table_name = table_name[:TABLE_NAME_MAX_LENGTH]
-        parts = {**self._schema_parts(database), "table_name": table_name, "skip_es_search": True}
-        return filter_by_table(self.table, self._qualify(Table, table_name, **parts))
+        return not self._scope().keeps_table(
+            table_name[:TABLE_NAME_MAX_LENGTH], database["Name"], self._database_of(database)
+        )
 
-    def _schema_parts(self, database: dict[str, Any]) -> dict[str, Any]:
-        return {"database_name": self.database_name or database.get("CatalogId"), "schema_name": database["Name"]}
+    def _database_of(self, database: dict[str, Any]) -> str | None:
+        return self.database_name or database.get("CatalogId")
 
-    def _qualify(self, entity_type: type, name: str, **parts: Any) -> str:
-        """The name a pattern is matched against: plain, or fully qualified as ingestion builds it."""
-        if self.service_name is None or parts.get("database_name") is None:
-            return name
-        return fqn.build(None, entity_type=entity_type, service_name=self.service_name, **parts) or name
+    def _scope(self) -> ProbeScope:
+        return ProbeScope(database=self.database, schema=self.schema, table=self.table, service_name=self.service_name)
 
 
-class _TargetedDatabases:
-    """Lazily yield the Glue databases ingestion would read, at most ``MAX_DATABASES_TO_PROBE``.
-
-    The filters apply while paging, not after a capped listing: the targeted
-    database can sort well past the cap, and a database the filters exclude - one
-    the identity may not even be allowed to read - must never be probed. Paging is
-    lazy so a database that proves access stops further requests; ``cut_short``
-    tells whether ``MAX_DATABASES_TO_SCAN`` ran out before the listing ended."""
-
-    def __init__(self, client: Any, filters: GlueFilters) -> None:
-        self._client = client
-        self._filters = filters
-        self.cut_short = False
-
-    def __iter__(self) -> Iterator[dict[str, Any]]:
-        targeted, scanned = 0, 0
-        # One past the budget, so reading it proves more databases exist.
-        config = {"MaxItems": MAX_DATABASES_TO_SCAN + 1}
-        for page in self._client.get_paginator("get_databases").paginate(PaginationConfig=config):
-            for database in page.get("DatabaseList", []):
-                if scanned >= MAX_DATABASES_TO_SCAN:
-                    self.cut_short = True
-                    return
-                scanned += 1
-                if self._filters.excludes_database(database):
-                    continue
-                yield database
-                targeted += 1
-                if targeted >= MAX_DATABASES_TO_PROBE:
-                    return
+def _databases(client: Any) -> Iterator[dict[str, Any]]:
+    """Page the Glue databases lazily, one past ``MAX_DATABASES_TO_SCAN`` so reading it
+    proves more databases exist."""
+    config = {"MaxItems": MAX_DATABASES_TO_SCAN + 1}
+    for page in client.get_paginator("get_databases").paginate(PaginationConfig=config):
+        yield from page.get("DatabaseList", [])
 
 
 def _targeted_tables(
@@ -234,42 +202,56 @@ def list_tables(client: Any, filters: GlueFilters | None = None, limit: int = DE
     """Prove tables can be listed, probing the databases the filters target until
     one exposes a table they keep, reading at most ``MAX_TABLES_TO_SCAN`` tables.
 
-    Stopping at the first database would report zero tables for a healthy catalog
-    that merely leads with an empty one. Nothing here fails the step: an empty
-    catalog is already flagged by ``list_databases``, and Lake Formation returns an
-    empty list rather than an error when grants are missing."""
+    The filters apply while paging, not after a capped listing: the targeted database
+    can sort well past the cap, and a database the filters exclude - one the identity
+    may not even be allowed to read - must never be probed. Stopping at the first
+    database would report zero tables for a healthy catalog that merely leads with an
+    empty one. Nothing here fails the step except a kept database that cannot be read:
+    an empty catalog is already flagged by ``list_databases``, and Lake Formation
+    returns an empty list rather than an error when grants are missing."""
     filters = filters or GlueFilters()
     command = "glue:GetDatabases"
-    probed, budget = 0, MAX_TABLES_TO_SCAN
-    databases = _TargetedDatabases(client, filters)
+    budget = MAX_TABLES_TO_SCAN
+
+    def probe(database: dict[str, Any]) -> Evidence | None:
+        nonlocal command, budget
+        name = database["Name"]
+        command = f"glue:GetTables (DatabaseName={name})"
+        tables, scanned = _targeted_tables(client, database, filters, limit, budget)
+        budget -= scanned
+        if tables:
+            return Evidence(summary=_tables_summary(tables, name, limit, budget_spent=budget <= 0), command=command)
+        if budget <= 0:
+            return Evidence(
+                summary=f"no kept table in the first {count(MAX_TABLES_TO_SCAN, 'table')} read",
+                command=command,
+                caveat=_scan_budget_caveat(
+                    f"The filters excluded every table among the first {MAX_TABLES_TO_SCAN} read",
+                    "tableFilterPattern keeps the tables",
+                ),
+            )
+        # Resuming may request the next GetDatabases page; a failure there must not name this probe.
+        command = "glue:GetDatabases"
+        return None
+
     try:
-        for database in databases:
-            probed += 1
-            name = database["Name"]
-            command = f"glue:GetTables (DatabaseName={name})"
-            tables, scanned = _targeted_tables(client, database, filters, limit, budget)
-            budget -= scanned
-            if tables:
-                return Evidence(summary=_tables_summary(tables, name, limit, budget_spent=budget <= 0), command=command)
-            if budget <= 0:
-                return Evidence(
-                    summary=f"no kept table in the first {count(MAX_TABLES_TO_SCAN, 'table')} read",
-                    command=command,
-                    caveat=_scan_budget_caveat(
-                        f"The filters excluded every table among the first {MAX_TABLES_TO_SCAN} read",
-                        "tableFilterPattern keeps the tables",
-                    ),
-                )
-            # Resuming the loop may request the next GetDatabases page; a failure there must not name this probe.
-            command = "glue:GetDatabases"
+        run = probe_first(
+            _databases(client),
+            keep=lambda database: not filters.excludes_database(database),
+            probe=probe,
+            scan_limit=MAX_DATABASES_TO_SCAN,
+            probe_limit=MAX_DATABASES_TO_PROBE,
+        )
     except Exception as cause:
         raise CheckError(cause, Evidence(command=command)) from cause
-    if databases.cut_short:
-        return _database_budget_spent(probed, command)
-    if not probed:
+    if run.found is not None:
+        return run.found[1]
+    if run.cut_short:
+        return _database_budget_spent(run.probed, command)
+    if not run.probed:
         return Evidence(summary="no databases available to probe", command=command, caveat=_no_tables_caveat())
     return Evidence(
-        summary=f"no tables in the first {count(probed, 'database')}",
+        summary=f"no tables in the first {count(run.probed, 'database')}",
         command=command,
         caveat=_no_tables_caveat(),
     )
@@ -343,19 +325,11 @@ class GlueChecks:
 
 
 class GlueConnection(BaseConnection[GlueConnectionConfig, Any]):
-    _filters: GlueFilters | None = None
-
     def _get_client(self) -> Any:
         return AWSClient(self.service_connection.awsConfig).get_glue_client()
-
-    def scope_to(self, filters: GlueFilters) -> None:
-        """Probe what an ingestion run reads, instead of the connection's default filters.
-
-        ADR:2026-10-27-glue-test-connection-probes-what-ingestion-reads"""
-        self._filters = filters
 
     def checks(self) -> ChecksProvider:
         return GlueChecks(
             catalog=self.borrow(),
-            filters=self._filters or GlueFilters.of(self.service_connection),
+            filters=GlueFilters.from_scope(self.probe_scope(), self.service_connection),
         )
