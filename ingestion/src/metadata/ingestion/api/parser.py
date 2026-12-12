@@ -12,6 +12,7 @@
 Helper to parse workflow configurations
 """
 
+from enum import Enum
 from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -115,6 +116,9 @@ from metadata.generated.schema.metadataIngestion.dbtPipeline import (
 from metadata.generated.schema.metadataIngestion.driveServiceMetadataPipeline import (
     DriveMetadataConfigType,
     DriveServiceMetadataPipeline,
+)
+from metadata.generated.schema.metadataIngestion.messagingServiceAutoClassificationPipeline import (
+    MessagingServiceAutoClassificationPipeline,
 )
 from metadata.generated.schema.metadataIngestion.messagingServiceMetadataPipeline import (
     MessagingMetadataConfigType,
@@ -473,14 +477,73 @@ def parse_workflow_source(config_dict: dict) -> None:
     parse_source_config(config_dict)
 
 
+SPACY_MODEL_ANY_LANGUAGE_ERROR = (
+    "'spacyModel' cannot be set when 'classificationLanguage' is 'any'. "
+    "Select a specific classification language or omit 'spacyModel' so each language uses its default model."
+)
+
+
+def _normalized_classification_language(value: object) -> str | None:
+    raw = value.value if isinstance(value, Enum) else value
+    if not isinstance(raw, str):
+        return None
+    normalized = raw.strip().lower()
+    return normalized or None
+
+
+def _validate_auto_classification_config(config_obj: object) -> None:
+    if isinstance(
+        config_obj,
+        (
+            DatabaseServiceAutoClassificationPipeline,
+            StorageServiceAutoClassificationPipeline,
+            MessagingServiceAutoClassificationPipeline,
+        ),
+    ):
+        language = config_obj.classificationLanguage
+        spacy_model = config_obj.spacyModel
+    elif isinstance(config_obj, dict) and (
+        config_obj.get("type") == "AutoClassification"
+        or "classificationLanguage" in config_obj
+        or "spacyModel" in config_obj
+    ):
+        language = config_obj.get("classificationLanguage")
+        spacy_model = config_obj.get("spacyModel")
+    else:
+        return
+
+    if _normalized_classification_language(language) == "any" and spacy_model is not None:
+        raise ParsingConfigurationError(SPACY_MODEL_ANY_LANGUAGE_ERROR)
+
+
+def _extract_workflow_source_config(config_dict: object) -> object:
+    if not isinstance(config_dict, dict):
+        return None
+    source = config_dict.get("source")
+    if not isinstance(source, dict):
+        return None
+    source_config = source.get("sourceConfig")
+    if not isinstance(source_config, dict):
+        return None
+    return source_config.get("config")
+
+
+def _extract_pipeline_source_config(config_dict: object) -> object:
+    if not isinstance(config_dict, dict):
+        return None
+    source_config = config_dict.get("sourceConfig")
+    if not isinstance(source_config, dict):
+        return None
+    return source_config.get("config")
+
+
 def _preprocess_auto_classification_config(config_dict: dict) -> None:
     """
     Preprocess AutoClassification configs to ensure correct type before Pydantic validation.
 
     When sourceConfig.config has type="AutoClassification", we need to determine if it's
-    a Storage or Database classification pipeline and pre-validate with the correct class.
-    This prevents Pydantic from defaulting to DatabaseServiceAutoClassificationPipeline
-    when it's actually a StorageServiceAutoClassificationPipeline.
+    a Storage, Messaging, or Database classification pipeline and pre-validate with the correct class.
+    This prevents Pydantic from defaulting to the wrong union member.
 
     :param config_dict: Workflow config dict (mutated in place)
     """
@@ -497,6 +560,8 @@ def _preprocess_auto_classification_config(config_dict: dict) -> None:
 
             if service_type == ServiceType.Storage:
                 pipeline_class = StorageServiceAutoClassificationPipeline
+            elif service_type == ServiceType.Messaging:
+                pipeline_class = MessagingServiceAutoClassificationPipeline
             elif service_type == ServiceType.Database:
                 pipeline_class = DatabaseServiceAutoClassificationPipeline
             else:
@@ -530,11 +595,17 @@ def parse_workflow_config_gracefully(
     :return:workflow config or scoped error
     """
 
+    _validate_auto_classification_config(_extract_workflow_source_config(config_dict))
     _preprocess_auto_classification_config(config_dict)
 
     try:
         workflow_config = OpenMetadataWorkflowConfig.model_validate(config_dict)
-        return workflow_config  # noqa: RET504, TRY300
+        _validate_auto_classification_config(
+            workflow_config.source.sourceConfig.config
+            if workflow_config.source and workflow_config.source.sourceConfig
+            else None
+        )
+        return workflow_config  # noqa: TRY300
 
     except ValidationError as original_error:
         try:
@@ -572,9 +643,14 @@ def parse_ingestion_pipeline_config_gracefully(
     :return:Ingestion Pipeline config or scoped error
     """
 
+    _validate_auto_classification_config(_extract_pipeline_source_config(config_dict))
+
     try:
         ingestion_pipeline = IngestionPipeline.model_validate(config_dict)
-        return ingestion_pipeline  # noqa: RET504, TRY300
+        _validate_auto_classification_config(
+            ingestion_pipeline.sourceConfig.config if ingestion_pipeline.sourceConfig else None
+        )
+        return ingestion_pipeline  # noqa: TRY300
 
     except ValidationError:
         source_config_type = config_dict["sourceConfig"]["config"].get("type")

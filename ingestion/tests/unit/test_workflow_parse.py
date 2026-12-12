@@ -13,8 +13,10 @@
 Test Workflow pydantic parsing
 """
 
+from copy import deepcopy
 from unittest import TestCase
 
+import pytest
 from pydantic import ValidationError
 
 from metadata.generated.schema.entity.automations.workflow import (
@@ -928,4 +930,95 @@ class TestWorkflowParse(TestCase):
         self.assertIn(
             "We encountered an error parsing the configuration of your DbtPipeline.\nYou might need to review your config based on the original cause of this failure:\n\t - Extra parameter 'extraParameter'",
             str(err.exception),
+        )
+
+
+def test_auto_classification_rejects_spacy_model_when_language_is_any():
+    """
+    Test AutoClassification YAML/dict configs reject spacyModel with classificationLanguage='any'
+    """
+    from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
+        DatabaseServiceAutoClassificationPipeline,
+    )
+    from metadata.generated.schema.metadataIngestion.messagingServiceAutoClassificationPipeline import (
+        MessagingServiceAutoClassificationPipeline,
+    )
+    from metadata.generated.schema.metadataIngestion.storageServiceAutoClassificationPipeline import (
+        StorageServiceAutoClassificationPipeline,
+    )
+
+    base_workflow = {
+        "source": {
+            "type": "mysql",
+            "serviceName": "svc",
+            "sourceConfig": {
+                "config": {
+                    "type": "AutoClassification",
+                    "classificationLanguage": "any",
+                }
+            },
+        },
+        "sink": {"type": "metadata-rest", "config": {}},
+        "workflowConfig": {
+            "openMetadataServerConfig": {
+                "hostPort": "http://localhost:8585/api",
+                "authProvider": "openmetadata",
+                "securityConfig": {"jwtToken": "jwt_token"},
+            }
+        },
+    }
+
+    expected_classes = {
+        "mysql": DatabaseServiceAutoClassificationPipeline,
+        "S3": StorageServiceAutoClassificationPipeline,
+        "Kafka": MessagingServiceAutoClassificationPipeline,
+    }
+    for source_type, expected_cls in expected_classes.items():
+        for bad_language in ("any", "ANY", " any "):
+            for bad_model in ("en_core_web_trf", "", "   "):
+                invalid_workflow = deepcopy(base_workflow)
+                invalid_workflow["source"]["type"] = source_type
+                invalid_workflow["source"]["sourceConfig"]["config"]["classificationLanguage"] = bad_language
+                invalid_workflow["source"]["sourceConfig"]["config"]["spacyModel"] = bad_model
+                with pytest.raises(ParsingConfigurationError) as err:
+                    parse_workflow_config_gracefully(invalid_workflow)
+                assert "spacyModel" in str(err.value)
+
+        for valid_model in (None, ...):
+            valid_workflow = deepcopy(base_workflow)
+            valid_workflow["source"]["type"] = source_type
+            if valid_model is None:
+                valid_workflow["source"]["sourceConfig"]["config"]["spacyModel"] = None
+            parsed = parse_workflow_config_gracefully(valid_workflow)
+            assert isinstance(parsed.source.sourceConfig.config, expected_cls)
+
+    base_pipeline = {
+        "id": "08868b3e-cd02-4257-a545-9080856371a0",
+        "name": "auto_classify_pipeline",
+        "pipelineType": "autoClassification",
+        "sourceConfig": {
+            "config": {
+                "type": "AutoClassification",
+                "classificationLanguage": "any",
+                "spacyModel": "en_core_web_trf",
+            }
+        },
+        "airflowConfig": {},
+    }
+    for bad_model in ("en_core_web_trf", ""):
+        invalid_pipeline = deepcopy(base_pipeline)
+        invalid_pipeline["sourceConfig"]["config"]["spacyModel"] = bad_model
+        with pytest.raises(ParsingConfigurationError) as err:
+            parse_ingestion_pipeline_config_gracefully(invalid_pipeline)
+        assert "spacyModel" in str(err.value)
+
+    for valid_model in (None, ...):
+        valid_pipeline = deepcopy(base_pipeline)
+        if valid_model is None:
+            valid_pipeline["sourceConfig"]["config"]["spacyModel"] = None
+        else:
+            del valid_pipeline["sourceConfig"]["config"]["spacyModel"]
+        assert isinstance(
+            parse_ingestion_pipeline_config_gracefully(valid_pipeline),
+            IngestionPipeline,
         )

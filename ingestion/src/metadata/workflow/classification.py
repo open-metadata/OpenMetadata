@@ -22,6 +22,14 @@ from metadata.generated.schema.metadataIngestion.messagingServiceAutoClassificat
 from metadata.generated.schema.metadataIngestion.storageServiceAutoClassificationPipeline import (
     StorageServiceAutoClassificationPipeline,
 )
+from metadata.generated.schema.metadataIngestion.workflow import OpenMetadataWorkflowConfig
+from metadata.generated.schema.type.classificationLanguages import (
+    ClassificationLanguage,
+)
+from metadata.ingestion.api.parser import (
+    SPACY_MODEL_ANY_LANGUAGE_ERROR,
+    InvalidWorkflowException,
+)
 from metadata.ingestion.api.step import Step
 from metadata.ingestion.api.steps import Processor
 from metadata.pii.base_processor import AutoClassificationProcessor
@@ -37,6 +45,23 @@ logger = profiler_logger()
 
 class AutoClassificationWorkflow(ProfilerWorkflow):
     """Auto Classification workflow implementation. Based on the Profiler logic with different steps"""
+
+    def __init__(self, config: OpenMetadataWorkflowConfig):
+        source_config = config.source.sourceConfig.config if config.source and config.source.sourceConfig else None
+        if (
+            isinstance(
+                source_config,
+                (
+                    DatabaseServiceAutoClassificationPipeline,
+                    StorageServiceAutoClassificationPipeline,
+                    MessagingServiceAutoClassificationPipeline,
+                ),
+            )
+            and source_config.classificationLanguage is ClassificationLanguage.any
+            and source_config.spacyModel is not None
+        ):
+            raise InvalidWorkflowException(SPACY_MODEL_ANY_LANGUAGE_ERROR)
+        super().__init__(config)
 
     @auto_classification_logging()
     def set_steps(self):
