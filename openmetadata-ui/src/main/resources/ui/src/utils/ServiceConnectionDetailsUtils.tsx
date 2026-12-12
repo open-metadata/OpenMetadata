@@ -66,7 +66,9 @@ const getSchemaText = (
 };
 
 const formatItemValue = (value: unknown) =>
-  isRecord(value) || isArray(value) ? JSON.stringify(value) : String(value);
+  isRecord(value) || Array.isArray(value)
+    ? JSON.stringify(value)
+    : String(value);
 
 // An object item, such as a mapping rule, reads as one labelled line per field:
 // a long pattern wraps inside its own box instead of stretching one badge.
