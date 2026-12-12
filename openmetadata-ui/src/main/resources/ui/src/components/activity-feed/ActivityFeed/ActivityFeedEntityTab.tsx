@@ -22,8 +22,8 @@ import {
 } from '../../ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
 import { isTaskAboutEntity } from '../../ActivityFeed/ActivityFeedTab/ActivityFeedTab.utils';
 import Loader from '../../common/Loader/Loader';
-import { INBOX_TASK_ID_PARAM } from '../../discovery/personal-space/personalSpace.constants';
 import { useLinkedTaskId } from '../../discovery/personal-space/InboxPage/useLinkedTaskId';
+import { INBOX_TASK_ID_PARAM } from '../../discovery/personal-space/personalSpace.constants';
 import ActivityFeed, { ActivityFeedView } from './ActivityFeed';
 import { useActivityDatePresetParam } from './useActivityDatePresetParam';
 import { useTaskStatusParam } from './useTaskStatusParam';
