@@ -51,7 +51,6 @@ import org.openmetadata.sdk.services.importexport.ImportExportAPI;
 import org.openmetadata.sdk.services.ingestion.IngestionPipelineService;
 import org.openmetadata.sdk.services.knowledge.PageService;
 import org.openmetadata.sdk.services.lineage.LineageAPI;
-import org.openmetadata.sdk.services.ontology.InferenceRuleService;
 import org.openmetadata.sdk.services.ontology.OntologyAiService;
 import org.openmetadata.sdk.services.ontology.OntologyAxiomService;
 import org.openmetadata.sdk.services.ontology.OntologyBulkService;
@@ -159,7 +158,6 @@ public class OpenMetadataClient {
   private final OntologyDeclinedDefinitionService ontologyDeclinedDefinitions;
   private final OntologyEditLockService ontologyEditLocks;
   private final OntologyImpactService ontologyImpacts;
-  private final InferenceRuleService inferenceRules;
   private final OntologyPackService ontologyPacks;
   private final OntologyPatternService ontologyPatterns;
   private final OntologyReasoningService ontologyReasoning;
@@ -306,7 +304,6 @@ public class OpenMetadataClient {
     this.ontologyDeclinedDefinitions = new OntologyDeclinedDefinitionService(httpClient);
     this.ontologyEditLocks = new OntologyEditLockService(httpClient);
     this.ontologyImpacts = new OntologyImpactService(httpClient);
-    this.inferenceRules = new InferenceRuleService(httpClient);
     this.ontologyPacks = new OntologyPackService(httpClient);
     this.ontologyPatterns = new OntologyPatternService(httpClient);
     this.ontologyReasoning = new OntologyReasoningService(httpClient);
@@ -560,10 +557,6 @@ public class OpenMetadataClient {
 
   public OntologyImpactService ontologyImpacts() {
     return ontologyImpacts;
-  }
-
-  public InferenceRuleService inferenceRules() {
-    return inferenceRules;
   }
 
   public OntologyPackService ontologyPacks() {
