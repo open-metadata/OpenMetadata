@@ -20,7 +20,6 @@
  */
 import { describe, expect, test } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
-import { queryClient } from '../../../queryClient';
 import {
   edgeBetween,
   LineageDoc,
@@ -431,8 +430,6 @@ describe('Lineage canvas interactions', () => {
   test(
     'a user without EditLineage gets no node menu',
     async () => {
-      // Permissions are cached on the app's query client across tests.
-      queryClient.clear();
       servePersona(DATA_CONSUMER);
       serveLineage({
         root: ROOT,
@@ -447,8 +444,6 @@ describe('Lineage canvas interactions', () => {
       expect(
         document.querySelectorAll('[data-testid="lineage-node-menu"]')
       ).toHaveLength(0);
-
-      queryClient.clear();
     },
     scaled(90_000)
   );
