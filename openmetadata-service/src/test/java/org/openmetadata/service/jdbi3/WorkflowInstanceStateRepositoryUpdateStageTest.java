@@ -9,6 +9,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -147,6 +148,27 @@ class WorkflowInstanceStateRepositoryUpdateStageTest {
     repository.updateStage(stageId, 10L, new HashMap<>());
 
     assertEquals(WorkflowStatus.FINISHED, storedState().getStatus());
+  }
+
+  @Test
+  void theTaskAStageOpenedIsRecordedOnTheStage() {
+    UUID taskId = UUID.randomUUID();
+
+    repository.updateStageWithTask(taskId, stageId);
+
+    assertEquals(List.of(taskId), storedState().getStage().getTasks());
+  }
+
+  @Test
+  void aTaskReopenedInTheSameStageIsRecordedOnce() {
+    // A partial-decision review that loops back re-opens its user task inside the same stage under
+    // the same task id, so the stage is told about that task again.
+    UUID taskId = UUID.randomUUID();
+
+    repository.updateStageWithTask(taskId, stageId);
+    repository.updateStageWithTask(taskId, stageId);
+
+    assertEquals(List.of(taskId), storedState().getStage().getTasks());
   }
 
   private void store(WorkflowStatus status) {

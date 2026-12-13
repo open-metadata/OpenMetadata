@@ -155,14 +155,18 @@ describe('VideoPlayer', () => {
   it.each([
     'javascript:alert(document.domain)',
     'data:text/html,<script>alert(1)</script>',
-  ])('should never load a non-web URL into the frame: %s', (url) => {
-    const { container } = render(
-      <VideoPlayer resource={createMockResource(url)} />
-    );
+    `${window.location.origin}/settings`,
+  ])(
+    'should never load a non-web or same-origin URL into the frame: %s',
+    (url) => {
+      const { container } = render(
+        <VideoPlayer resource={createMockResource(url)} />
+      );
 
-    expect(container.querySelector('iframe')).toBeNull();
-    expect(screen.getByText('label.invalid-url')).toBeInTheDocument();
-  });
+      expect(container.querySelector('iframe')).toBeNull();
+      expect(screen.getByText('label.invalid-url')).toBeInTheDocument();
+    }
+  );
 
   it('should reject URLs with youtube.com in path but different host', () => {
     const resource = createMockResource(

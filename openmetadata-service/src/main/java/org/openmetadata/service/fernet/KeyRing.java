@@ -118,6 +118,10 @@ public final class KeyRing {
     return !keys.isEmpty() && fingerprint(keys.getFirst()).equals(SHIPPED_DEFAULT_FINGERPRINT);
   }
 
+  public boolean holdsTheShippedDefault() {
+    return fingerprints().contains(SHIPPED_DEFAULT_FINGERPRINT);
+  }
+
   /** Opens {@code plainToken} with each key on its own. Never throws. */
   public Opening open(String plainToken) {
     if (plainToken == null

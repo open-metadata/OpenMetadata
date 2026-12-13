@@ -20,7 +20,8 @@
         "DISJOINT_WITH",
         "CLASS_ASSERTION",
         "OBJECT_PROPERTY_ASSERTION",
-        "DATA_PROPERTY_ASSERTION"
+        "DATA_PROPERTY_ASSERTION",
+        "OWL_AXIOM"
       ]
     }
   },
@@ -48,6 +49,12 @@
     },
     "subjectIri": {
       "$ref": "../../type/ontologyIri.json"
+    },
+    "functionalSyntax": {
+      "description": "One editable OWL axiom in Functional Syntax using absolute IRIs.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536
     },
     "expressions": {
       "description": "Class expressions participating in the axiom, ordered from left to right.",

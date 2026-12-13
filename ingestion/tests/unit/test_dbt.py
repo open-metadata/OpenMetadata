@@ -29,6 +29,10 @@ from metadata.generated.schema.entity.data.metric import Language
 from metadata.generated.schema.entity.data.mlmodel import MlModel
 from metadata.generated.schema.entity.data.table import Column, DataModel, DataType, Table
 from metadata.generated.schema.entity.domains.domain import Domain
+from metadata.generated.schema.entity.services.databaseService import (
+    DatabaseService,
+    DatabaseServiceType,
+)
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
@@ -44,8 +48,9 @@ from metadata.generated.schema.type.tagLabel import (
     TagSource,
 )
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper, Dialect
 from metadata.ingestion.models.ometa_lineage import OMetaDeleteLineageBySource, OMetaLineageRequest
-from metadata.ingestion.ometa.client import APIError
+from metadata.ingestion.ometa.client import APIError, RestTransportError
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.database.dbt.constants import DbtCommonEnum
@@ -947,6 +952,35 @@ class DbtUnitTest(TestCase):
                 )
             )
         )
+        # Other SQL expressions are not column identifiers either, while quoted and nested ones are
+        for expression in (
+            "CONCAT(a, CAST(b AS STRING))",
+            "LEFT(line, 19)",
+            "(a, b)",
+            "amount-fee",
+            "@threshold",
+            'JSON_VALUE(attributes, "$.uid")',
+        ):
+            for node in (
+                SimpleNamespace(column_name=expression),
+                SimpleNamespace(column_name=None, test_metadata=SimpleNamespace(kwargs={"column_name": expression})),
+            ):
+                self.assertIsNone(get_manifest_column_name(node))
+        # Backtick quoting is SQL syntax, so it resolves to the name OpenMetadata stores
+        for column, expected in (
+            ("`limit`", "limit"),
+            ("`a.b`", '"a.b"'),
+            ('"MyCol"', '"MyCol"'),
+            ("AMOUNT$USD", "AMOUNT$USD"),
+            ("ORDER#ID", "ORDER#ID"),
+            ("address.city", "address.city"),
+            ('`a"b`', "a__reserved__quote__b"),
+        ):
+            for node in (
+                SimpleNamespace(column_name=column),
+                SimpleNamespace(column_name=None, test_metadata=SimpleNamespace(kwargs={"column_name": column})),
+            ):
+                self.assertEqual(get_manifest_column_name(node), expected)
 
     def test_dbt_compiled_query(self):
         expected_query = "sample customers compile code"
@@ -1629,6 +1663,49 @@ class DbtUnitTest(TestCase):
             columns = self.dbt_source_obj.parse_data_model_columns(manifest_node=manifest_node, catalog_node=None)
         mock_fqn.split.assert_not_called()
         assert len(columns) == 1
+
+    def test_parse_data_model_columns_leaves_an_undescribed_column_without_description(self):
+        """dbt writes "" for a declared column with no description; that is no description at all"""
+        manifest_column = SimpleNamespace(name="col", tags=[], meta={}, description="", data_type="integer")
+        manifest_node = SimpleNamespace(columns={"col": manifest_column})
+
+        columns = self.dbt_source_obj.parse_data_model_columns(manifest_node=manifest_node, catalog_node=None)
+
+        assert columns[0].description is None
+
+    def test_process_dbt_descriptions_never_patches_an_empty_column_description(self):
+        """An empty dbt column description is no description: it is never sent to the table, forced or not"""
+        table = Table(
+            id="8fd84911-ad61-4a37-a8d0-1aaee6b7a009",
+            name="orders",
+            fullyQualifiedName="svc.db.schema.orders",
+            columns=[
+                Column(name="status", dataType=DataType.VARCHAR),
+                Column(name="customer_id", dataType=DataType.INT),
+            ],
+        )
+        data_model = DataModel(
+            modelType="DBT",
+            resourceType="model",
+            columns=[
+                Column(name="status", dataType=DataType.VARCHAR, description="Order status."),
+                Column(name="customer_id", dataType=DataType.INT, description=""),
+            ],
+        )
+        link = SimpleNamespace(table_entity=table, datamodel=data_model)
+
+        with (
+            patch.object(self.dbt_source_obj.source_config, "dbtUpdateDescriptions", True),
+            patch.object(self.dbt_source_obj.metadata, "patch_description"),
+            patch.object(self.dbt_source_obj.metadata, "patch_column_descriptions") as patch_columns,
+        ):
+            self.dbt_source_obj.process_dbt_descriptions(link)
+
+        patched = patch_columns.call_args.kwargs["column_descriptions"]
+        assert [(item.column_fqn, item.description.root) for item in patched] == [
+            ("svc.db.schema.orders.status", "Order status.")
+        ]
+        assert patch_columns.call_args.kwargs["force"] is True
 
     def test_parse_exposure_node_exposure_absent(self):
         _, dbt_objects = self.get_dbt_object_files(MOCK_SAMPLE_MANIFEST_V8)
@@ -3808,6 +3885,7 @@ class TestAddDbtTestResultSkipsCompiledOnly(TestCase):
     def _make_manifest_node(name="test_not_null_orders_id"):
         node = MagicMock()
         node.name = name
+        node.column_name = None
         return node
 
     @staticmethod
@@ -4664,6 +4742,8 @@ class TestDbtTestOnMissingColumn:
             fullyQualifiedName=self.TABLE_FQN,
             columns=[
                 Column(name="ORDER_TOTAL", dataType=DataType.INT),
+                Column(name="limit", dataType=DataType.INT),
+                Column(name='a"b', dataType=DataType.STRING),
                 Column(
                     name="ADDRESS",
                     dataType=DataType.STRUCT,
@@ -4717,6 +4797,27 @@ class TestDbtTestOnMissingColumn:
 
         assert len(results) == 1
         assert results[0].right is not None, results[0].left
+        assert source.status.warnings == []
+
+    @pytest.mark.parametrize(
+        "column_name, entity_link",
+        [
+            ("`limit`", f"<#E::table::{TABLE_FQN}::columns::limit>"),
+            ('`a"b`', f"<#E::table::{TABLE_FQN}::columns::a__reserved__quote__b>"),
+            ('JSON_VALUE(attributes, "$.uid")', f"<#E::table::{TABLE_FQN}>"),
+        ],
+        ids=["backtick_quoted_column", "backtick_quoted_column_with_double_quote", "sql_expression"],
+    )
+    def test_sql_column_name_is_resolved(self, column_name, entity_link):
+        source = self._source(self._table())
+        dbt_test = self._dbt_test(column_name)
+        dbt_test[DbtCommonEnum.MANIFEST_NODE.value].name = "not_null_orders"
+
+        results = list(source.create_dbt_test_case(dbt_test))
+
+        assert len(results) == 1
+        assert results[0].right is not None, results[0].left
+        assert results[0].right.entityLink.root == entity_link
         assert source.status.warnings == []
 
     @pytest.mark.parametrize("columns_known", [False, True], ids=["unknown_table", "table_without_columns"])
@@ -6457,3 +6558,117 @@ class TestDbtSourceIdentifiers:
         assert source.context.get().dbt_tests[self.SOURCE_KEY + "_freshness"][DbtCommonEnum.UPSTREAM.value] == [
             self.PHYSICAL_FQN
         ]
+
+
+class TestLineageDialectWithoutConnection:
+    """
+    The server returns a service connection only to bots and to users who can edit the
+    service, so a dbt run with any other token has no connection to take the SQL dialect from.
+    """
+
+    @pytest.fixture(autouse=True)
+    def clear_service_types(self):
+        database_service_type_cache.clear()
+        yield
+        database_service_type_cache.clear()
+
+    @staticmethod
+    def _source():
+        config = {
+            "type": "dbt",
+            "serviceName": "trino_svc",
+            "sourceConfig": {
+                "config": {
+                    "type": "DBT",
+                    "dbtConfigSource": {"dbtConfigType": "local", "dbtManifestFilePath": "/dbt/manifest.json"},
+                }
+            },
+        }
+        metadata = MagicMock()
+        metadata.es_search_from_fqn.return_value = None
+        return DbtSource.create(config, metadata)
+
+    def test_query_lineage_parses_with_the_dialect_of_the_service_type(self):
+        source = self._source()
+        source.metadata.get_by_name.return_value = SimpleNamespace(serviceType=DatabaseServiceType.Trino)
+        data_model_link = SimpleNamespace(
+            table_entity=Table(
+                id=uuid.uuid4(),
+                name="stg_customers",
+                columns=[],
+                fullyQualifiedName="trino_svc.hive.analytics.stg_customers",
+            ),
+            datamodel=SimpleNamespace(sql=SimpleNamespace(root="select id from hive.raw.customers"), upstream=[]),
+            parse_query_lineage=True,
+            upstream_table_ids={},
+        )
+
+        with patch(
+            "metadata.ingestion.source.database.dbt.metadata.get_lineage_by_query", return_value=[]
+        ) as lineage_by_query:
+            assert list(source.create_dbt_query_lineage(data_model_link)) == []
+
+        assert source.config.serviceConnection is None
+        assert lineage_by_query.call_args.kwargs["dialect"] == Dialect.TRINO
+        source.metadata.get_by_name.assert_called_once_with(entity=DatabaseService, fqn="trino_svc")
+
+    def test_an_unreadable_service_falls_back_to_ansi_and_is_read_once(self):
+        source = self._source()
+        source.metadata.get_by_name.side_effect = APIError({"code": 403, "message": "denied"})
+
+        dialects = [ConnectionTypeDialectMapper.dialect_of(source.lineage_connection_type) for _ in range(2)]
+
+        assert dialects == [Dialect.ANSI, Dialect.ANSI]
+        source.metadata.get_by_name.assert_called_once()
+
+    def test_explicit_connection_dialect_does_not_read_the_service(self):
+        source = self._source()
+        source.config = SimpleNamespace(
+            serviceConnection=SimpleNamespace(
+                root=SimpleNamespace(config=SimpleNamespace(type=DatabaseServiceType.Snowflake))
+            )
+        )
+
+        assert source.lineage_connection_type == "Snowflake"
+        source.metadata.get_by_name.assert_not_called()
+
+    def test_missing_service_falls_back_to_ansi(self):
+        source = self._source()
+        source.metadata.get_by_name.return_value = None
+
+        assert ConnectionTypeDialectMapper.dialect_of(source.lineage_connection_type) == Dialect.ANSI
+
+    def test_transport_timeout_uses_ansi_for_two_models_with_one_lookup(self):
+        from requests.exceptions import Timeout
+
+        source = self._source()
+        source.metadata.get_by_name.side_effect = RestTransportError(
+            "GET", "/services/databaseServices/name/trino_svc", Timeout("timed out")
+        )
+        with patch("metadata.ingestion.source.database.dbt.metadata.get_lineage_by_query", return_value=[]) as parse:
+            for name in ("customers", "orders"):
+                link = SimpleNamespace(
+                    table_entity=Table(
+                        id=uuid.uuid4(), name=name, columns=[], fullyQualifiedName=f"trino_svc.hive.analytics.{name}"
+                    ),
+                    datamodel=SimpleNamespace(sql=SimpleNamespace(root=f"select id from hive.raw.{name}"), upstream=[]),
+                    parse_query_lineage=True,
+                    upstream_table_ids={},
+                )
+                assert list(source.create_dbt_query_lineage(link)) == []
+
+        assert [call.kwargs["dialect"] for call in parse.call_args_list] == [Dialect.ANSI, Dialect.ANSI]
+        source.metadata.get_by_name.assert_called_once_with(entity=DatabaseService, fqn="trino_svc")
+        source.metadata.es_search_from_fqn.assert_called_once()
+
+    def test_table_binding_lookup_is_reused_with_canonical_bigquery_dialect(self):
+        from metadata.entity_resolution.table_search import get_table_binding_resolution
+
+        source = self._source()
+        source.metadata.get_by_name.return_value = SimpleNamespace(serviceType=DatabaseServiceType.BigQuery)
+
+        assert get_table_binding_resolution(source.metadata, "trino_svc").supports_wildcard_tables
+        assert source.lineage_connection_type == "BigQuery"
+        assert ConnectionTypeDialectMapper.dialect_of(source.lineage_connection_type) == Dialect.BIGQUERY
+        source.metadata.get_by_name.assert_called_once()
+        source.metadata.es_search_from_fqn.assert_called_once()

@@ -136,6 +136,51 @@ class SystemRepositorySecurityConfigPatchTest {
   }
 
   @Test
+  void anOidcBlockLeftFromAnEarlierSetupDoesNotBlockOtherProviders() {
+    for (AuthProvider provider :
+        List.of(AuthProvider.LDAP, AuthProvider.BASIC, AuthProvider.OPENMETADATA)) {
+      SecurityConfiguration leftover =
+          confidential(provider, OidcClientConfig.ClientAuthenticationMethod.PRIVATE_KEY_JWT);
+
+      assertNull(systemRepository.applicabilityError(leftover), provider.value());
+    }
+    SecurityConfiguration samlWithLeftover = saml();
+    samlWithLeftover
+        .getAuthenticationConfiguration()
+        .withClientType(ClientType.CONFIDENTIAL)
+        .withOidcConfiguration(
+            new OidcClientConfig()
+                .withClientAuthenticationMethod(
+                    OidcClientConfig.ClientAuthenticationMethod.PRIVATE_KEY_JWT));
+    assertNull(systemRepository.applicabilityError(samlWithLeftover));
+  }
+
+  @Test
+  void everyOidcProviderStillRefusesAnUnusableAuthenticationMethod() {
+    for (AuthProvider provider :
+        List.of(
+            AuthProvider.GOOGLE,
+            AuthProvider.OKTA,
+            AuthProvider.AUTH_0,
+            AuthProvider.AZURE,
+            AuthProvider.CUSTOM_OIDC,
+            AuthProvider.AWS_COGNITO)) {
+      SecurityConfiguration unusable =
+          confidential(provider, OidcClientConfig.ClientAuthenticationMethod.PRIVATE_KEY_JWT);
+
+      FieldError error = systemRepository.applicabilityError(unusable);
+
+      assertEquals(
+          FieldPaths.OIDC_CLIENT_AUTHENTICATION_METHOD, error.getField(), provider.value());
+      assertEquals(
+          "Client authentication method 'private_key_jwt' is not supported; use"
+              + " client_secret_basic or client_secret_post",
+          error.getError(),
+          provider.value());
+    }
+  }
+
+  @Test
   void samlMetadataSigningNeedsTheServiceProvidersKeys() {
     SecurityConfiguration signing = saml();
     signing
@@ -168,10 +213,15 @@ class SystemRepositorySecurityConfigPatchTest {
 
   private static SecurityConfiguration confidentialOidc(
       OidcClientConfig.ClientAuthenticationMethod method) {
+    return confidential(AuthProvider.CUSTOM_OIDC, method);
+  }
+
+  private static SecurityConfiguration confidential(
+      AuthProvider provider, OidcClientConfig.ClientAuthenticationMethod method) {
     return new SecurityConfiguration()
         .withAuthenticationConfiguration(
             new AuthenticationConfiguration()
-                .withProvider(AuthProvider.CUSTOM_OIDC)
+                .withProvider(provider)
                 .withClientType(ClientType.CONFIDENTIAL)
                 .withOidcConfiguration(
                     new OidcClientConfig().withClientAuthenticationMethod(method)));

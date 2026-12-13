@@ -31,4 +31,18 @@ describe('fetchDataProductsElasticSearch', () => {
       })
     );
   });
+
+  it('also offers data products of every ancestor of the asset domain', async () => {
+    await fetchDataProductsElasticSearch('', ['A.SubB.SubC'], 1);
+
+    const should = (searchQuery as jest.Mock).mock.calls.at(-1)[0].queryFilter
+      .query.bool.should;
+
+    expect(
+      should.map(
+        (clause: { term: Record<string, { value: string }> }) =>
+          clause.term['domains.fullyQualifiedName'].value
+      )
+    ).toEqual(['A', 'A.SubB', 'A.SubB.SubC']);
+  });
 });

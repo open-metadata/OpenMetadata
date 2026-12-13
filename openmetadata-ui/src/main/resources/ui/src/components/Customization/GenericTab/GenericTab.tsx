@@ -14,8 +14,10 @@ import classNames from 'classnames';
 import React, { useCallback, useMemo } from 'react';
 import RGL, { ReactGridLayoutProps, WidthProvider } from 'react-grid-layout';
 import {
+  CUSTOM_TAB_GRID_PADDING,
   GRID_ROW_HEIGHT,
   GRID_VERTICAL_MARGIN,
+  TAB_GRID_PADDING,
 } from '../../../constants/CustomizeWidgets.constants';
 import { DetailPageWidgetKeys } from '../../../enums/CustomizeDetailPage.enum';
 import { PageType } from '../../../generated/system/ui/page';
@@ -88,13 +90,9 @@ export const GenericTab = ({ type }: GenericTabProps) => {
         'height-auto': type === PageType.Glossary,
       })}
       cols={8}
-      // react-grid-layout rounds each item's `left` and `width` independently, so
-      // although the two exact values sum to the container width, each rounding
-      // can add just under half a pixel and the last column can land 1px past the
-      // container -- taking the widget card's right border with it. A 1px
-      // horizontal containerPadding pulls the exact right edge in to
-      // `width - 1`, which the rounding can never exceed.
-      containerPadding={[1, 0]}
+      containerPadding={
+        leftSideWidgetPresent ? TAB_GRID_PADDING : CUSTOM_TAB_GRID_PADDING
+      }
       isDraggable={false}
       isResizable={false}
       margin={[GRID_VERTICAL_MARGIN, GRID_VERTICAL_MARGIN]}

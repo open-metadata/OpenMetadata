@@ -88,7 +88,6 @@ import {
   QuickLinkFormModal,
   QuickLinkFormModalFormData,
 } from '../QuickLinkFormModal/QuickLinkFormModal';
-import './knowledge-page-list.less';
 
 interface KnowledgePageListComponentProps {
   onPageChange: (page: Partial<KnowledgeCenterPageProps>) => void;

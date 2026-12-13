@@ -1,0 +1,50 @@
+package org.openmetadata.service.security.listaccess;
+
+import java.util.Set;
+import java.util.UUID;
+
+/** The teams under a team, for conditions that read team membership of a row's owners. */
+public interface TeamTree {
+  /** The team and every team under it, or an incomplete subtree when there are too many to list. */
+  TeamSubtree subtreeOf(String teamName);
+
+  TeamSubtree subtreeOf(UUID teamId);
+
+  /** Live users belonging to any team in {@code teamIds}, bounded for non-SQL pushdown engines. */
+  default TeamMembers membersOf(Set<UUID> teamIds) {
+    return TeamMembers.unexpanded();
+  }
+
+  /**
+   * {@code complete} is false when the subtree is larger than the SQL may list. {@code allTeams} is
+   * true for the root {@code Organization} team, which contains every live team.
+   */
+  record TeamSubtree(Set<UUID> teams, boolean complete, boolean allTeams) {
+    public TeamSubtree {
+      teams = Set.copyOf(teams);
+    }
+
+    public TeamSubtree(Set<UUID> teams, boolean complete) {
+      this(teams, complete, false);
+    }
+
+    static TeamSubtree tooLarge() {
+      return new TeamSubtree(Set.of(), false, false);
+    }
+
+    static TeamSubtree ofAllTeams() {
+      return new TeamSubtree(Set.of(), false, true);
+    }
+  }
+
+  /** {@code complete} is true when every live member user of the teams is enumerated in {@code users}. */
+  record TeamMembers(Set<UUID> users, boolean complete) {
+    public TeamMembers {
+      users = Set.copyOf(users);
+    }
+
+    public static TeamMembers unexpanded() {
+      return new TeamMembers(Set.of(), false);
+    }
+  }
+}

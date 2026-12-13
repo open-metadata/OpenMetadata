@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { uniq } from 'lodash';
 import { EntityType } from '../enums/entity.enum';
 import type { Domain } from '../generated/entity/domains/domain';
 import type { EntityReference } from '../generated/entity/type';
@@ -19,6 +20,27 @@ import type {
   QueryFilterInterface,
 } from '../pages/ExplorePage/ExplorePage.interface';
 import { getEntityReferenceFromEntity } from './EntityReferenceUtils';
+import Fqn from './Fqn';
+
+export const getDomainSubtreeClauses = (
+  domainFqn: string
+): QueryFieldInterface[] => [
+  { term: { 'domains.fullyQualifiedName': domainFqn } },
+  { prefix: { 'domains.fullyQualifiedName': `${domainFqn}.` } },
+];
+
+/**
+ * The given domain FQNs plus every ancestor domain FQN: an asset in a
+ * subdomain may join a Data Product of any domain above it.
+ */
+export const getDomainFqnsWithAncestors = (domainFQNs: string[]): string[] =>
+  uniq(
+    domainFQNs.filter(Boolean).flatMap((fqn) => {
+      const parts = Fqn.split(fqn);
+
+      return parts.map((_, index) => parts.slice(0, index + 1).join('.'));
+    })
+  );
 
 export const getQueryFilterToIncludeDomain = (
   domainFqn: string | string[],
@@ -31,29 +53,20 @@ export const getQueryFilterToIncludeDomain = (
   // permits assigning assets from any domain, so the picker must not scope
   // results to the Data Product's own domain.
   if (requireDomain) {
-    // A Data Product can belong to multiple domains; scope to any of them with
-    // a `terms` query instead of forcing a single-value `term` match (which
-    // never matches a comma-joined FQN and would return zero assets).
+    // A Data Product can belong to multiple domains and owns the assets of each
+    // domain's whole subtree, as the domain's Assets tab lists them.
     const domainFQNs = (Array.isArray(domainFqn) ? domainFqn : [domainFqn])
       .map((fqn) => fqn?.trim())
       .filter((fqn): fqn is string => Boolean(fqn));
 
-    if (domainFQNs.length === 1) {
-      must.push({
-        term: {
-          'domains.fullyQualifiedName': domainFQNs[0],
-        },
-      });
-    } else {
-      // For 0 FQNs this is an empty `terms` query, which matches no documents.
-      // That keeps the rule fail-closed: a domainless Data Product scopes to
-      // zero assets rather than silently listing assets from every domain.
-      must.push({
-        terms: {
-          'domains.fullyQualifiedName': domainFQNs,
-        },
-      });
-    }
+    // An empty `terms` query matches no documents. That keeps the rule
+    // fail-closed: a domainless Data Product scopes to zero assets rather than
+    // silently listing assets from every domain.
+    must.push(
+      domainFQNs.length
+        ? { bool: { should: domainFQNs.flatMap(getDomainSubtreeClauses) } }
+        : { terms: { 'domains.fullyQualifiedName': [] } }
+    );
   }
 
   must.push(
@@ -155,24 +168,7 @@ export const getQueryFilterForDomain = (domainFqn: string) => {
   return {
     query: {
       bool: {
-        must: [
-          {
-            bool: {
-              should: [
-                {
-                  term: {
-                    'domains.fullyQualifiedName': domainFqn,
-                  },
-                },
-                {
-                  prefix: {
-                    'domains.fullyQualifiedName': `${domainFqn}.`,
-                  },
-                },
-              ],
-            },
-          },
-        ],
+        must: [{ bool: { should: getDomainSubtreeClauses(domainFqn) } }],
         must_not: [
           {
             terms: {
@@ -198,24 +194,7 @@ export const getQueryFilterForDataProducts = (domainFqn: string) => {
   return {
     query: {
       bool: {
-        must: [
-          {
-            bool: {
-              should: [
-                {
-                  term: {
-                    'domains.fullyQualifiedName': domainFqn,
-                  },
-                },
-                {
-                  prefix: {
-                    'domains.fullyQualifiedName': `${domainFqn}.`,
-                  },
-                },
-              ],
-            },
-          },
-        ],
+        must: [{ bool: { should: getDomainSubtreeClauses(domainFqn) } }],
       },
     },
   };

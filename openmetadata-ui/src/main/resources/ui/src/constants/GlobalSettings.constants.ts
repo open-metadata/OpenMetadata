@@ -108,6 +108,7 @@ export enum GlobalSettingOptions {
   WORKFLOW_DEFINITIONS = 'workflow-definitions',
   LEARNING_RESOURCES = 'learning-resources',
   COLUMN = 'column',
+  TOPIC_FIELDS = 'topicFields',
   APP_MODE = 'appMode',
   GLOSSARY = 'glossary',
   TIME_FORMAT = 'timeFormat',

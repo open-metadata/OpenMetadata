@@ -17,7 +17,9 @@ import {
   MainNavItem,
   MORE_NAV_KEY,
   MORE_NAV_LABEL_KEY,
+  SubNavConfig,
 } from '../../components/platform/ai-shell/Sidebar/navConfig';
+import { getSubNavItemId } from '../../components/platform/ai-shell/Sidebar/sidebarCustomization';
 import { NavigationItem } from '../../generated/system/ui/uiCustomization';
 import i18n from '../../utils/i18next/LocalUtil';
 
@@ -176,15 +178,65 @@ export const getSidebarHiddenKeys = (
   return [...collectHiddenIds(customization), ...missing];
 };
 
+const subNavItemsFor = (
+  item: MainNavItem | undefined,
+  subNavs: Record<string, SubNavConfig>
+) => {
+  const config = item?.subNav ? subNavs[item.subNav] : undefined;
+
+  return (config?.sections ?? [])
+    .flatMap((section) => section.items)
+    .map((subItem) => ({
+      id: getSubNavItemId(config?.key ?? '', subItem.key),
+      labelKey: subItem.labelKey,
+      icon: subItem.icon,
+    }));
+};
+
+/**
+ * Visibility-only editor rows for each module's sub-nav items, keyed by module.
+ * They are not part of the draggable tree: sub-items keep the order their
+ * module defines. Built once per item list, not per rendered row.
+ */
+export const getSidebarSubNavRows = (
+  items: MainNavItem[],
+  subNavs: Record<string, SubNavConfig>
+): Map<string, SidebarTreeNode[]> =>
+  new Map(
+    items.map((item) => [
+      item.key,
+      subNavItemsFor(item, subNavs).map((subItem) => ({
+        key: subItem.id,
+        title: i18n.t(subItem.labelKey) as string,
+        navIcon: subItem.icon,
+      })),
+    ])
+  );
+
+/**
+ * Modules with a hidden sub-item, which the editor opens expanded so the hide
+ * is visible without hunting for it.
+ */
+export const getModulesWithHiddenSubItems = (
+  subNavRows: Map<string, SidebarTreeNode[]>,
+  hiddenKeys: string[]
+): string[] =>
+  [...subNavRows].flatMap(([moduleKey, rows]) =>
+    rows.some((row) => hiddenKeys.includes(row.key)) ? [moduleKey] : []
+  );
+
 /**
  * Serializes the editor tree back to the persisted NavigationItem list,
- * recursing into the "More" node's children. Persists the i18n key (not the
- * localized text) as `title` so the document stays locale-independent.
+ * recursing into the "More" node's children. A module with a sub-nav stores
+ * its sub-items as `children` so a persona can hide them one by one.
+ * Persists the i18n key (not the localized text) as `title` so the document
+ * stays locale-independent.
  */
 export const getSidebarNavigationItems = (
   items: MainNavItem[],
   treeData: SidebarTreeNode[],
-  hiddenKeys: string[]
+  hiddenKeys: string[],
+  subNavs: Record<string, SubNavConfig>
 ): NavigationItem[] => {
   const map = itemsByKey(items);
 
@@ -198,8 +250,17 @@ export const getSidebarNavigationItems = (
         isHidden: hiddenKeys.includes(key),
       };
 
+      const subNavItems = subNavItemsFor(map.get(key), subNavs);
+
       if (node.children) {
         navItem.children = serialize(node.children);
+      } else if (subNavItems.length) {
+        navItem.children = subNavItems.map((subItem) => ({
+          id: subItem.id,
+          pageId: subItem.id,
+          title: subItem.labelKey,
+          isHidden: hiddenKeys.includes(subItem.id),
+        }));
       }
 
       return navItem;
@@ -327,6 +388,16 @@ export const moveSidebarNode = (
   // reject up front so the source is never detached-and-lost (insertNode's
   // "on" branch searches only the top level and would otherwise drop it).
   if (position === 'on' && targetKey !== MORE_NAV_KEY) {
+    return nodes;
+  }
+
+  // Sub-nav rows are not tree nodes; a drop beside one has no place to land
+  // and would otherwise detach the source and lose it.
+  const treeKeys = nodes.flatMap((node) => [
+    node.key,
+    ...(node.children ?? []).map((child) => child.key),
+  ]);
+  if (!treeKeys.includes(targetKey)) {
     return nodes;
   }
 

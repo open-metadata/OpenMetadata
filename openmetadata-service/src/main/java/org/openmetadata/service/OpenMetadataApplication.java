@@ -185,7 +185,6 @@ import org.openmetadata.service.resources.system.IndexResource;
 import org.openmetadata.service.search.SearchIndexRetryWorker;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepositoryFactory;
-import org.openmetadata.service.search.opensearch.OpenSearchSearchManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.AuthCallbackServlet;
@@ -217,6 +216,7 @@ import org.openmetadata.service.security.credentials.CredentialUnavailableExcept
 import org.openmetadata.service.security.credentials.CredentialVerifier;
 import org.openmetadata.service.security.credentials.Credentials;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
+import org.openmetadata.service.security.listaccess.PolicyPushdownCache;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.saml.OMMicrometerHttpFilter;
 import org.openmetadata.service.security.saml.SamlAssertionConsumerServlet;
@@ -369,6 +369,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     Entity.setJobDAO(jdbi.onDemand(JobDAO.class));
     Entity.setJdbi(jdbi);
     CsvAsyncJobManager.initialize(jdbi.onDemand(JobDAO.class));
+    CsvAsyncJobManager.configureLimits(catalogConfig.getBackgroundJobLimitsConfiguration());
 
     // Initialize bulk operation executor
     BulkExecutor.initialize(catalogConfig.getBulkOperationConfiguration());
@@ -385,7 +386,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     CacheConfiguration cacheConfig = catalogConfig.getCacheMemoryConfiguration();
     EntityRepository.initCaches(cacheConfig);
     SubjectCache.initCaches(cacheConfig.getAuthCacheMaxEntries());
-    OpenSearchSearchManager.initRbacCache(cacheConfig.getRbacCacheMaxEntries());
+    PolicyPushdownCache.resize(cacheConfig.getRbacCacheMaxEntries());
     auditLogRepository = new AuditLogRepository(Entity.getCollectionDAO());
     Entity.setAuditLogRepository(auditLogRepository);
     ResourceRegistry.addResource(

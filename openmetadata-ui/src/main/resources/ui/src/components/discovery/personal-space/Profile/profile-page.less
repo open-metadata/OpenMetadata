@@ -11,17 +11,6 @@
  *  limitations under the License.
  */
 
-// Fixed width for the left settings rail so the content column takes the rest.
-.ai-profile-page__sidenav {
-  width: 264px;
-}
-
-// Scope OSS UserPermissions container padding override to ProfilePage only.
-.ai-profile-page__user-permissions .user-permissions-container {
-  padding: 0;
-  max-width: 100%;
-}
-
 /* The OSS Explore asset list (AssetsTabs) hard-codes a light theme (legacy
    `bg-white`, `.black` text, `text-black` icons) and doesn't react to the tailwind `.dark-mode` toggle. Scope the
    overrides to the Explore container `.assets-tab-container` itself so they
@@ -74,31 +63,5 @@
   .pagination-button,
   .pagination-indicator {
     color: var(--color-text-secondary) !important;
-  }
-}
-
-/* The OSS global antd-select dark theme (openmetadata-ui styles/components/
-   select.less) darkens the dropdown menu surface + text but leaves antd's
-   light hover (`-option-active`) and selected (`-option-selected`) option
-   backgrounds — they stay light in dark mode across every Select (persona,
-   domains, teams, …). Dropdowns render in a body-level portal, so they can't be
-   scoped by an ancestor; `.dark-mode` on <html> covers the portal. Remap the
-   two light states (text is already handled by the OSS theme). */
-
-// The owned-assets card already provides its border; drop the nested
-// EntitySummaryPanel card borders so the right column isn't double-bordered.
-// The panel nests two cards: `.summary-panel-container` and `.content-area`.
-.ai-mydata-assets {
-  .summary-panel-container,
-  .summary-panel-container .content-area {
-    border: none !important;
-    border-radius: 0 !important;
-  }
-  .entity-summary-panel-container {
-    padding-right: 2px;
-  }
-  .entity-right-panel-vertical-nav {
-    margin-top: 4px;
-    margin-bottom: 4px;
   }
 }

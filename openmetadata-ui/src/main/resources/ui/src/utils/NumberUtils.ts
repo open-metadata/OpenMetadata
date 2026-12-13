@@ -85,7 +85,7 @@ export const calculatePercentage = (
 
   if (format) {
     // Convert to string and remove trailing zeros
-    return `${parseFloat(percentageValue.toFixed(precision))}%`;
+    return `${Number.parseFloat(percentageValue.toFixed(precision))}%`;
   }
 
   return percentageValue;

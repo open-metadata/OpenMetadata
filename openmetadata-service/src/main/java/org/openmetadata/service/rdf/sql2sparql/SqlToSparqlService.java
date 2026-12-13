@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.service.rdf.storage.RdfStorageFactory;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 @Slf4j
 @Singleton
@@ -44,11 +45,7 @@ public class SqlToSparqlService {
     }
   }
 
-  public String executeQuery(String sqlQuery) {
-    return executeQuery(sqlQuery, "application/sparql-results+json");
-  }
-
-  public String executeQuery(String sqlQuery, String acceptFormat) {
+  public String executeQuery(String sqlQuery, String acceptFormat, AccessScope scope) {
     if (!initialized) {
       throw new IllegalStateException("SQL-to-SPARQL service not initialized");
     }
@@ -58,7 +55,7 @@ public class SqlToSparqlService {
       String sparqlQuery = translator.translate(sqlQuery);
 
       // Execute SPARQL query
-      return rdfStorage.executeSparqlQuery(sparqlQuery, acceptFormat);
+      return rdfStorage.executeSparqlQuery(sparqlQuery, acceptFormat, scope);
 
     } catch (Exception e) {
       LOG.error("Failed to execute SQL query over RDF", e);

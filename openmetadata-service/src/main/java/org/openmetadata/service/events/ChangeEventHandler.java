@@ -118,11 +118,15 @@ public class ChangeEventHandler implements EventHandler {
         .withEntityId(changeEvent.getEntityId())
         .withEntityType(changeEvent.getEntityType())
         .withEntityFullyQualifiedName(changeEvent.getEntityFullyQualifiedName())
+        .withDomains(changeEvent.getDomains())
+        .withRecursive(changeEvent.getRecursive())
         .withUserName(changeEvent.getUserName())
         .withImpersonatedBy(changeEvent.getImpersonatedBy())
         .withTimestamp(changeEvent.getTimestamp())
         .withChangeDescription(changeEvent.getChangeDescription())
-        .withCurrentVersion(changeEvent.getCurrentVersion());
+        .withIncrementalChangeDescription(changeEvent.getIncrementalChangeDescription())
+        .withCurrentVersion(changeEvent.getCurrentVersion())
+        .withPreviousVersion(changeEvent.getPreviousVersion());
   }
 
   public void close() {

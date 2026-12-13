@@ -81,6 +81,7 @@ class RdfReindexerTest {
 
     assertEquals(List.of("t0", "t1", "t2", "t3"), writer.written("table"));
     assertEquals(List.of("table: t4 does not deserialize"), listener.dropped);
+    assertEquals(List.of("table: 1: t1 tags missing"), listener.storedDataOnly);
     assertEquals(1, listener.failed("table"));
     assertTrue(
         listener.failures.contains("table: 1: t4 does not deserialize"),
@@ -314,6 +315,7 @@ class RdfReindexerTest {
     private final List<String> failures = Collections.synchronizedList(new ArrayList<>());
     private final List<String> dropped = Collections.synchronizedList(new ArrayList<>());
     private final List<String> unreadableTypes = Collections.synchronizedList(new ArrayList<>());
+    private final List<String> storedDataOnly = Collections.synchronizedList(new ArrayList<>());
     private final AtomicInteger pagesRead = new AtomicInteger();
     private int stopAfterPages = Integer.MAX_VALUE;
     private final AtomicBoolean failNextBatchWritten = new AtomicBoolean();
@@ -357,6 +359,11 @@ class RdfReindexerTest {
     public void onEntityTypeUnreadable(
         final String entityType, final long rowsRead, final String reason) {
       unreadableTypes.add(entityType + " after " + rowsRead + " rows: " + reason);
+    }
+
+    @Override
+    public void onStoredDataOnly(final String entityType, final int entities, final String reason) {
+      storedDataOnly.add(entityType + ": " + entities + ": " + reason);
     }
 
     private int succeeded(final String entityType) {

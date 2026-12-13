@@ -122,6 +122,11 @@ final class OntologyPropertyRdfWriter {
           model, OntologyRdfVocabulary.IDENTIFIER_INTENT, EntityKind.ANNOTATION_PROPERTY);
       property.addLiteral(OntologyRdfVocabulary.IDENTIFIER_INTENT, true);
     }
+    if (Boolean.TRUE.equals(definition.getIsDisplayName())) {
+      OwlEntityDeclarations.declare(
+          model, OntologyRdfVocabulary.DISPLAY_NAME_INTENT, EntityKind.ANNOTATION_PROPERTY);
+      property.addLiteral(OntologyRdfVocabulary.DISPLAY_NAME_INTENT, true);
+    }
   }
 
   private static RDFNode enumLiteral(final Model model, final OntologyLiteral value) {

@@ -94,6 +94,12 @@ public class VectorSearchResource {
       int effectiveSize = Math.min(Math.max(request.size, 1), MAX_SIZE);
       int effectiveFrom = Math.max(request.from != null ? request.from : 0, 0);
       int effectiveK = Math.min(Math.max(request.k, 1), MAX_K);
+      // RBAC policies and context-memory visibility are pushed directly into knn.filter as a
+      // fail-closed LOWER_BOUND query compiled from the unified RowPredicate AST
+      // (ADR:2026-11-30-all-rbac-pushdowns-compile-from-one-policy-ast) so HNSW traversal avoids
+      // unauthorized neighbors. Retain the batched ViewPermissionFilter check on the final page
+      // because parent domain and owner changes propagate to entity indices independently of
+      // chunk restamping. Some entity types also authorize against additional parent owners.
       VectorSearchResponse response =
           vectorService.search(
               request.query,
@@ -105,7 +111,16 @@ public class VectorSearchResource {
               SearchUtils.searchPreferenceFor(subjectContext),
               subjectContext);
       if (!subjectContext.isAdmin()) {
+        int before = response.hits == null ? 0 : response.hits.size();
         response.hits = viewableHits(securityContext, response.hits);
+        int after = response.hits == null ? 0 : response.hits.size();
+        int dropped = before - after;
+        if (dropped > 0 && response.totalHits != null) {
+          response.totalHits = Math.max(0L, response.totalHits - dropped);
+          if (response.hasMore != null) {
+            response.hasMore = response.hasMore && (effectiveFrom + after < response.totalHits);
+          }
+        }
       }
       return Response.ok(response).build();
     } catch (Exception e) {
@@ -170,45 +185,52 @@ public class VectorSearchResource {
   }
 
   /**
-   * The hits whose entity the caller may view: a hit carries the indexed text of its entity, so it
-   * is decided as a read of that entity, in one batch per entity type, the way the MCP semantic
-   * search decides them (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads).
+   * Batched canonical authorization check on the final returned page
+   * (ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads): checks current inherited
+   * domains and owners, including parent-owner denies resolved by {@code
+   * ResourceContext.getOwners()}.
    */
   private List<Map<String, Object>> viewableHits(
       SecurityContext securityContext, List<Map<String, Object>> hits) {
-    if (hits == null || hits.isEmpty()) {
-      return hits;
-    }
-    List<EntityReference> entities = new ArrayList<>();
-    for (Map<String, Object> hit : hits) {
-      EntityReference entity = entityOf(hit);
-      if (entity != null) {
-        entities.add(entity);
+    List<Map<String, Object>> filtered = hits;
+    if (hits != null && !hits.isEmpty()) {
+      EntityReference[] refs = new EntityReference[hits.size()];
+      List<EntityReference> entities = new ArrayList<>(hits.size());
+      for (int i = 0; i < hits.size(); i++) {
+        EntityReference entity = entityOf(hits.get(i));
+        refs[i] = entity;
+        if (entity != null) {
+          entities.add(entity);
+        }
       }
+      Set<UUID> viewable =
+          new ViewPermissionFilter(authorizer).viewableIds(securityContext, entities);
+      List<Map<String, Object>> kept = new ArrayList<>(hits.size());
+      for (int i = 0; i < hits.size(); i++) {
+        if (refs[i] != null && viewable.contains(refs[i].getId())) {
+          kept.add(hits.get(i));
+        }
+      }
+      filtered = kept;
     }
-    Set<UUID> viewable =
-        new ViewPermissionFilter(authorizer).viewableIds(securityContext, entities);
-    return hits.stream()
-        .filter(
-            hit -> {
-              EntityReference entity = entityOf(hit);
-              return entity != null && viewable.contains(entity.getId());
-            })
-        .toList();
+    return filtered;
   }
 
   private static EntityReference entityOf(Map<String, Object> hit) {
+    EntityReference ref = null;
     Object type = hit.get("entityType");
     Object parentId = hit.get("parentId");
-    if (type == null || parentId == null) {
-      return null;
+    if (type != null && parentId != null) {
+      try {
+        ref =
+            new EntityReference()
+                .withType(type.toString())
+                .withId(UUID.fromString(parentId.toString()));
+      } catch (IllegalArgumentException e) {
+        LOG.warn(
+            "Dropping vector hit of type '{}' with malformed parentId '{}'", type, parentId, e);
+      }
     }
-    try {
-      return new EntityReference()
-          .withType(type.toString())
-          .withId(UUID.fromString(parentId.toString()));
-    } catch (IllegalArgumentException e) {
-      return null;
-    }
+    return ref;
   }
 }

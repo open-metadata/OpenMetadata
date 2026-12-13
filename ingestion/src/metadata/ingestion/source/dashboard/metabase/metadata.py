@@ -95,7 +95,7 @@ class MetabaseSource(DashboardServiceSource):
         self.dashboards_list: list[MetabaseDashboard] = []
         self.charts_dict: dict[str] = {}
         self.orphan_charts_id: list[str] = []
-        self._default_dashboard_added = False
+        self._dashboard_details: dict[str, MetabaseDashboardDetails] = {}
 
     def prepare(self):
         self.collections = self.client.get_collections_list()
@@ -105,12 +105,28 @@ class MetabaseSource(DashboardServiceSource):
 
     def get_dashboards_list(self) -> list[MetabaseDashboard] | None:
         """
-        Get List of all dashboards
+        Get List of all dashboards, followed by the default dashboard when any question sits on none
+
+        A question is orphaned only if no dashboard in Metabase holds it, so the details of every
+        listed dashboard are read here, before any dashboard filter applies: a question on an
+        excluded dashboard is not orphaned and must not surface under the default dashboard.
         """
         if not self.source_config.includeOwners:
             logger.debug("Skipping owner information as includeOwners is False")
         self.dashboards_list = self.client.get_dashboards_list(self.collections)
+        self._dashboard_details = {}
+        for dashboard in self.dashboards_list:
+            details = self.client.get_dashboard_details(dashboard.id, self.charts_dict, self.orphan_charts_id)
+            if details:
+                self._dashboard_details[dashboard.id] = details
+        self.orphan_charts_id = [chart_id for chart_id, chart in self.charts_dict.items() if not chart.dashboard_ids]
+        if any(self._is_ingested_chart(self.charts_dict[chart_id]) for chart_id in self.orphan_charts_id):
+            self.dashboards_list.append(MetabaseDashboard(name=DEFAULT_DASHBOARD, id=DEFAULT_DASHBOARD))
         return self.dashboards_list
+
+    def _is_ingested_chart(self, chart: MetabaseChart) -> bool:
+        """Whether yield_dashboard_chart would ingest the question."""
+        return bool(chart.id and chart.name and not filter_by_chart(self.source_config.chartFilterPattern, chart.name))
 
     def get_dashboard_name(self, dashboard: MetabaseDashboard) -> str:
         """
@@ -120,24 +136,11 @@ class MetabaseSource(DashboardServiceSource):
 
     def get_dashboard_details(self, dashboard: MetabaseDashboard) -> MetabaseDashboardDetails | None:
         """
-        Get Dashboard Details
+        Get Dashboard Details, read once per run by get_dashboards_list
         """
-        retrieved_dashboards = self.client.get_dashboard_details(dashboard.id, self.charts_dict, self.orphan_charts_id)
-        if retrieved_dashboards and dashboard == self.dashboards_list[-1] and not self._default_dashboard_added:
-            # If processing the last dashboard, identify any orphaned charts (not associated with dashboards)
-            # and create a default dashboard to maintain visibility of these charts
-            self.orphan_charts_id = [
-                chart_id for chart_id, chart in self.charts_dict.items() if not chart.dashboard_ids
-            ]
-            if self.orphan_charts_id:
-                # add the default dashboard to the dashboards list
-                default_dashboard = MetabaseDashboard(
-                    name=DEFAULT_DASHBOARD,
-                    id=DEFAULT_DASHBOARD,
-                )
-                self.dashboards_list.append(default_dashboard)
-                self._default_dashboard_added = True
-        return retrieved_dashboards
+        if dashboard.id == DEFAULT_DASHBOARD:
+            return self.client.get_dashboard_details(dashboard.id, self.charts_dict, self.orphan_charts_id)
+        return self._dashboard_details.get(dashboard.id)
 
     def get_project_name(self, dashboard_details: Any) -> str | None:
         """

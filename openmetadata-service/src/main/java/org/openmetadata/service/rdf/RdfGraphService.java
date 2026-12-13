@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /** Application service for RDF entity, graph, lineage, and glossary representations. */
 public final class RdfGraphService {
@@ -85,12 +86,12 @@ public final class RdfGraphService {
     return new Representation(body, mediaType);
   }
 
-  public String fullLineage(LineageRequest request) {
+  public String fullLineage(LineageRequest request, AccessScope scope) {
     String entityType = requireKnownEntityType(request.entityType());
     String query =
         buildLineageQuery(
             request.entityId(), entityType, request.direction(), repository.getBaseUri());
-    return repository.executeAssertedSparqlQuery(query, SPARQL_JSON);
+    return repository.executeAssertedSparqlQuery(query, SPARQL_JSON, scope);
   }
 
   public String glossaryGraph(GlossaryGraphRequest request) throws IOException {

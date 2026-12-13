@@ -23,7 +23,7 @@ public class DremioConnectionClassConverter extends ClassConverter {
     DremioConnection dremioConnection =
         (DremioConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(dremioConnection.getAuthType(), AUTH_TYPE_CLASSES)
+    tryToConvert("authType", dremioConnection.getAuthType(), AUTH_TYPE_CLASSES)
         .ifPresent(dremioConnection::setAuthType);
 
     return dremioConnection;

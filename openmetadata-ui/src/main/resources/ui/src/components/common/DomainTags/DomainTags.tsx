@@ -79,6 +79,7 @@ const DomainTags: FC<DomainTagsProps> = ({
             labelNode={labels?.[index]}
             maxWidth={maxWidth}
             size={size}
+            tooltip={getEntityName(domain)}
             onDelete={onRemove ? () => onRemove(domain) : undefined}
           />
         ))}

@@ -48,6 +48,7 @@ import {
 } from '../fixtures/services';
 import { worker } from '../msw';
 import { scaled, suiteTimeout } from '../timeouts';
+import { describeEveryOperation } from './entityDataConsumer.contract';
 import {
   addReplaceRemoveTeamOwner,
   addReplaceRemoveUserOwners,
@@ -230,7 +231,10 @@ const SERVICES: ServiceConfig[] = [
   },
 ];
 
-const serviceConfigOf = (label: ServiceLabel) =>
+/** Every service (and database / schema) type the contract serves. */
+export const SERVICE_LABELS = SERVICES.map((service) => service.label);
+
+export const serviceConfigOf = (label: ServiceLabel) =>
   SERVICES.find((s) => s.label === label) as ServiceConfig;
 
 /**
@@ -326,4 +330,8 @@ export const describeServiceEntityFlows = (label: ServiceLabel) => {
       }
     );
   });
+
+  if (label === 'Database') {
+    describeEveryOperation(label, config, 'database', true);
+  }
 };

@@ -16,6 +16,7 @@ import {
   GlossaryTag,
   Tooltip,
 } from '@openmetadata/ui-core-components';
+import classNames from 'classnames';
 import { startCase } from 'lodash';
 import type { CSSProperties } from 'react';
 import { SEMICOLON_SPLITTER } from '../../../../constants/regex.constants';
@@ -48,7 +49,11 @@ const CHIP_FALLBACK_COLORS: Record<string, string> = {
   tiers: '#5925dc',
 };
 
-const AVATAR_COLUMNS = ['owners', 'owner', 'reviewers'];
+// Grey pill; tier and domain chips repaint it through getChipStyle.
+const CHIP_CLASS =
+  'csv-chip tw:max-w-40 tw:shrink-0 tw:truncate tw:rounded-md tw:bg-utility-gray-100 tw:px-2 tw:py-0.5 tw:text-[length:var(--tw-text-xs)] tw:font-medium tw:text-utility-gray-700';
+
+const AVATAR_COLUMNS = new Set(['owners', 'owner', 'reviewers']);
 const HIERARCHY_SEPARATOR = ' / ';
 
 const AVATAR_PALETTE = [
@@ -153,7 +158,9 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
     .map((item) => removeOuterEscapes(item.trim()))
     .filter(Boolean);
 
-  let content = <span className="csv-cell-empty">—</span>;
+  let content = (
+    <span className="csv-cell-empty tw:text-utility-gray-400">—</span>
+  );
 
   if (column === 'extension') {
     const customPropertyItems = parseCustomPropertyItems(value);
@@ -170,16 +177,18 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
               excludeTriggerFromTabOrder
               key={item.key}
               title={`${item.label}: ${item.value}`}>
-              <span className="csv-chip csv-chip-prop">
+              <span className={classNames(CHIP_CLASS, 'csv-chip-prop')}>
                 {item.label}:{' '}
-                <span className="csv-chip-value">{item.value}</span>
+                <span className="csv-chip-value tw:font-semibold tw:text-utility-gray-900">
+                  {item.value}
+                </span>
               </span>
             </Tooltip>
           ))}
         </Box>
       );
     }
-  } else if (items.length && AVATAR_COLUMNS.includes(column)) {
+  } else if (items.length && AVATAR_COLUMNS.has(column)) {
     content = (
       <Box
         align="center"
@@ -190,11 +199,17 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
 
           return (
             <Tooltip excludeTriggerFromTabOrder key={item} title={label}>
-              <span className="csv-owner-chip">
-                <span className={`csv-owner-avatar ${getAvatarClass(label)}`}>
+              <span className="csv-owner-chip tw:inline-flex tw:max-w-45 tw:shrink-0 tw:items-center tw:gap-1.5">
+                <span
+                  className={classNames(
+                    'csv-owner-avatar tw:inline-flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:text-[11px] tw:font-semibold tw:text-white',
+                    getAvatarClass(label)
+                  )}>
                   {getInitials(label)}
                 </span>
-                <span className="csv-owner-name">{label}</span>
+                <span className="csv-owner-name tw:truncate tw:text-[13px] tw:text-utility-gray-800">
+                  {label}
+                </span>
               </span>
             </Tooltip>
           );
@@ -237,7 +252,7 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
           return (
             <Tooltip excludeTriggerFromTabOrder key={item} title={item}>
               <span
-                className={`csv-chip csv-chip-${variant}`}
+                className={classNames(CHIP_CLASS, `csv-chip-${variant}`)}
                 style={getChipStyle(column, item, itemStyles)}>
                 {label}
               </span>

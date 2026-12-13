@@ -109,7 +109,7 @@ class CollectMetadataImplTest {
 
     mockedEntity = mockStatic(Entity.class);
     mockedEntity
-        .when(() -> Entity.getEntity(any(EntityLink.class), eq("*"), eq(Include.NON_DELETED)))
+        .when(() -> Entity.getEntity(any(EntityLink.class), eq("*"), eq(Include.ALL)))
         .thenReturn(domain);
     mockedEntity
         .when(() -> Entity.getEntityRepository(Entity.TASK))

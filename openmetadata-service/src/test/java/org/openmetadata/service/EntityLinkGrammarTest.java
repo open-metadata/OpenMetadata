@@ -93,6 +93,7 @@ class EntityLinkGrammarTest {
           // Column entity types - sub-entity types for custom properties, not top-level
           Entity.TABLE_COLUMN,
           Entity.DASHBOARD_DATA_MODEL_COLUMN,
+          Entity.TOPIC_FIELD,
           // Sub-entity of Pipeline, not independently linkable
           Entity.TASK,
           // Plural alias for policy field, not an entity type

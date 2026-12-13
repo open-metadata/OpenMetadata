@@ -767,6 +767,15 @@ public interface EntityDataDAOs {
       return getCursorAtOffset(getTableName(), filter.getQueryParams(), condition, offset);
     }
 
+    @Override
+    default CursorRow getCursorAfter(
+        ListFilter filter, String afterName, String afterId, int offset) {
+      String condition =
+          addHierarchyCondition(filter, filter.getConditionForEntity(getTableName()));
+      return getCursorAfter(
+          getTableName(), filter.getQueryParams(), condition, afterName, afterId, offset);
+    }
+
     @ConnectionAwareSqlQuery(
         value =
             "SELECT DISTINCT customUnitOfMeasurement AS customUnit "
@@ -901,6 +910,179 @@ public interface EntityDataDAOs {
                 parts = {":fqnhash", ".%"},
                 hash = true)
             String fqnhash);
+
+    /**
+     * One keyset page of the terms below {@code fqnhash}, soft-deleted ones included. Callers pass
+     * the last id of the previous page, or an empty string for the first.
+     */
+    @SqlQuery(
+        "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+            + "AND id > :afterId ORDER BY id LIMIT :limit")
+    List<String> listSubtreeAfter(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
+    /** Terms below {@code fqnhash} that store an entry for a property, soft-deleted included. */
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND JSON_CONTAINS_PATH(json, 'one', :path)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND json #> ARRAY['propertyValues', :name] IS NOT NULL",
+        connectionType = POSTGRES)
+    int countPropertyEntries(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("path") String path,
+        @Bind("name") String name);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND JSON_CONTAINS_PATH(json, 'one', :path) ORDER BY fqnHash LIMIT :limit",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND json #> ARRAY['propertyValues', :name] IS NOT NULL "
+                + "ORDER BY fqnHash LIMIT :limit",
+        connectionType = POSTGRES)
+    List<String> listPropertyEntries(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("path") String path,
+        @Bind("name") String name,
+        @Bind("limit") int limit);
+
+    /**
+     * One page of the terms below {@code fqnhash} that store an entry for a property, soft-deleted
+     * ones included, with their rows locked until the transaction ends. Pages follow the name
+     * hash, the index the scan reads, so a page locks no row outside the subtree. Callers pass the
+     * hash of the last term of the previous page, or an empty string for the first.
+     */
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND fqnHash > :afterHash AND JSON_CONTAINS_PATH(json, 'one', :path) "
+                + "ORDER BY fqnHash LIMIT :limit FOR UPDATE",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND fqnHash > :afterHash AND json #> ARRAY['propertyValues', :name] IS NOT NULL "
+                + "ORDER BY fqnHash LIMIT :limit FOR UPDATE",
+        connectionType = POSTGRES)
+    List<String> lockPropertyEntriesAfter(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("path") String path,
+        @Bind("name") String name,
+        @Bind("afterHash") String afterHash,
+        @Bind("limit") int limit);
+
+    @SqlQuery(
+        "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+            + "AND deleted = FALSE")
+    int countLiveTermsBelow(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND deleted = FALSE AND JSON_CONTAINS_PATH(json, 'one', :path)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND deleted = FALSE AND json #> ARRAY['propertyValues', :name] IS NOT NULL",
+        connectionType = POSTGRES)
+    int countLivePropertyEntries(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("path") String path,
+        @Bind("name") String name);
+
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND deleted = FALSE AND NOT JSON_CONTAINS_PATH(json, 'one', :path) "
+                + "ORDER BY fqnHash LIMIT :limit",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :concatFqnhash "
+                + "AND deleted = FALSE AND json #> ARRAY['propertyValues', :name] IS NULL "
+                + "ORDER BY fqnHash LIMIT :limit",
+        connectionType = POSTGRES)
+    List<String> listLiveTermsMissingProperty(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("path") String path,
+        @Bind("name") String name,
+        @Bind("limit") int limit);
+
+    /** Marker rows of a property for the terms below {@code fqnhash}, removed with their values. */
+    @SqlUpdate(
+        "DELETE FROM custom_property_reference WHERE columnKey = :columnKey "
+            + "AND propertyName = :name AND id IN (SELECT id FROM glossary_term_entity "
+            + "WHERE fqnHash LIKE :concatFqnhash)")
+    int deletePropertyReferences(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("name") String name,
+        @Bind("columnKey") String columnKey);
+
+    /** Terms below {@code fqnhash} that reference an entity of a type the property no longer lists. */
+    @SqlQuery(
+        "SELECT t.json FROM glossary_term_entity t JOIN custom_property_reference r ON r.id = t.id "
+            + "WHERE t.fqnHash LIKE :concatFqnhash AND r.columnKey = :columnKey "
+            + "AND r.propertyName = :name AND r.targetType NOT IN (<types>) "
+            + "GROUP BY t.id, t.json ORDER BY t.id LIMIT :limit")
+    List<String> listTermsReferencingOutsideTypes(
+        @BindConcat(
+                value = "concatFqnhash",
+                parts = {":fqnhash", ".%"},
+                hash = true)
+            String fqnhash,
+        @Bind("name") String name,
+        @Bind("columnKey") String columnKey,
+        @BindList("types") List<String> types,
+        @Bind("limit") int limit);
+
+    /** The MySQL JSON path of a property's entry; a property name holds no quote or backslash. */
+    static String propertyEntryPath(String propertyName) {
+      return "$.propertyValues.\"" + propertyName + "\"";
+    }
 
     @SqlQuery(
         "SELECT COUNT(*) FROM glossary_term_entity WHERE fqnHash LIKE :glossaryHash AND LOWER(name) = LOWER(:termName)")
@@ -1446,7 +1628,7 @@ public interface EntityDataDAOs {
       if (!nullOrEmpty(entityId)) {
         condition =
             String.format(
-                "%s WHERE entity_relationship.fromId = :entityId and entity_relationship.relation = :relation and entity_relationship.toEntity = :toEntity and (query_entity.name > :afterName OR (query_entity.name = :afterName AND query_entity.name > :afterId))  order by query_entity.name ASC,query_entity.id ASC LIMIT :limit",
+                "%s WHERE entity_relationship.fromId = :entityId and entity_relationship.relation = :relation and entity_relationship.toEntity = :toEntity and (query_entity.name > :afterName OR (query_entity.name = :afterName AND query_entity.id > :afterId))  order by query_entity.name ASC,query_entity.id ASC LIMIT :limit",
                 condition);
 
         bindMap.put("entityId", entityId);
@@ -1494,14 +1676,8 @@ public interface EntityDataDAOs {
         ListFilter filter, int limit, String beforeName, String beforeId) {
       String status = filter.getQueryParam("status");
       if (status != null && !status.isEmpty()) {
-        // Remove status from filter to avoid SQL error
-        Map<String, String> params = new HashMap<>(filter.getQueryParams());
-        params.remove("status");
-        ListFilter cleanFilter = new ListFilter(filter.getInclude());
-        params.forEach(cleanFilter::addQueryParam);
-
-        // Build condition with status JOIN
-        String condition = cleanFilter.getCondition();
+        ListFilter cleanFilter = filter.copyWithoutQueryParam("status");
+        String condition = cleanFilter.getConditionForEntity(getTableName());
         String statusCondition =
             buildStatusJoinCondition(getTableName(), condition, status, beforeName, beforeId, true);
         return listBeforeWithStatus(
@@ -1514,14 +1690,8 @@ public interface EntityDataDAOs {
     default List<String> listAfter(ListFilter filter, int limit, String afterName, String afterId) {
       String status = filter.getQueryParam("status");
       if (status != null && !status.isEmpty()) {
-        // Remove status from filter to avoid SQL error
-        Map<String, String> params = new HashMap<>(filter.getQueryParams());
-        params.remove("status");
-        ListFilter cleanFilter = new ListFilter(filter.getInclude());
-        params.forEach(cleanFilter::addQueryParam);
-
-        // Build condition with status JOIN
-        String condition = cleanFilter.getCondition();
+        ListFilter cleanFilter = filter.copyWithoutQueryParam("status");
+        String condition = cleanFilter.getConditionForEntity(getTableName());
         String statusCondition =
             buildStatusJoinCondition(getTableName(), condition, status, afterName, afterId, false);
         return listAfterWithStatus(
@@ -1534,14 +1704,8 @@ public interface EntityDataDAOs {
     default int listCount(ListFilter filter) {
       String status = filter.getQueryParam("status");
       if (status != null && !status.isEmpty()) {
-        // Remove status from filter to avoid SQL error
-        Map<String, String> params = new HashMap<>(filter.getQueryParams());
-        params.remove("status");
-        ListFilter cleanFilter = new ListFilter(filter.getInclude());
-        params.forEach(cleanFilter::addQueryParam);
-
-        // Build condition with status JOIN
-        String condition = cleanFilter.getCondition();
+        ListFilter cleanFilter = filter.copyWithoutQueryParam("status");
+        String condition = cleanFilter.getConditionForEntity(getTableName());
         String statusCondition = buildStatusCountCondition(getTableName(), condition, status);
         return listCountWithStatus(statusCondition, getBindMap(cleanFilter, status, 0, null, null));
       }

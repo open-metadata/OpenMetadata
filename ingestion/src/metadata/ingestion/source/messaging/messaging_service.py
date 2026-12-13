@@ -60,6 +60,9 @@ from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
 
+# The fixed sample every messaging source took before the count was configurable.
+DEFAULT_SAMPLE_DATA_COUNT = 10
+
 
 class BrokerTopicDetails(BaseModel):
     """
@@ -154,6 +157,11 @@ class MessagingServiceSource(TopologyRunnerMixin, Source, ABC):
     @property
     def name(self) -> str:
         return self.service_connection.type.name
+
+    @property
+    def sample_data_count(self) -> int:
+        """Messages to sample from each topic; configurations written before the setting keep 10."""
+        return getattr(self.source_config, "sampleDataCount", None) or DEFAULT_SAMPLE_DATA_COUNT
 
     def _is_sample_data_storing_globally_disabled(self) -> bool:
         """Check if storing sample data is globally disabled via profiler configuration.

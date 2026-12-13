@@ -13,6 +13,7 @@ Integration tests for TagProcessor with multi-classification support.
 Tests scenarios from AUTO_CLASSIFICATION_REFACTOR_SOLUTION.md
 """
 
+import datetime
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -359,7 +360,7 @@ def test_luhn_valid_operational_lookalike_receives_conservative_sensitive_tag(sh
         ("ftp://10.0.0.1/123", {"IP_ADDRESS": "10.0.0.1"}, []),
         ("smb://10.0.0.1/123", {"IP_ADDRESS": "10.0.0.1"}, []),
         ("10.0.0.1/24foo", {"IP_ADDRESS": "10.0.0.1"}, []),
-        ("10.0.0.1/2025.json", {"IP_ADDRESS": "10.0.0.1"}, ["PII.NonSensitive"]),
+        ("10.0.0.1/2025.json", {"IP_ADDRESS": "10.0.0.1"}, []),
         ("10.0.0.1/8.1", {"IP_ADDRESS": "10.0.0.1"}, []),
         ("http://app.internal.local/path", {}, []),
     ],
@@ -1276,3 +1277,242 @@ def test_identifier_variants_keep_custom_tag_assignments_with_context(family, co
     )
     labels = processor.create_column_tag_labels(column, [value])
     assert [label.tagFQN.root for label in labels] == [f"{classification_name}.Identifier"]
+
+
+@pytest.mark.parametrize(
+    "column_name, value, expected_labels",
+    [
+        ("birth_date", "1990-04-12", ["PII.NonSensitive"]),
+        ("birth.date", "1990-04-12", ["PII.NonSensitive"]),
+        ("date.of.birth", "1990-04-12", ["PII.NonSensitive"]),
+        ("birth_timestamp", "1990-04-12", ["PII.NonSensitive"]),
+        ("birth_dt", "1990-04-12", ["PII.NonSensitive"]),
+        ("userDob", "1990-04-12", ["PII.NonSensitive"]),
+        ("notes", "date of birth: 1990-04-12", ["PII.NonSensitive"]),
+        ("notes", "1990-04-12", []),
+        ("event_timestamp", "1990-04-12", []),
+        ("event_start_date", "1990-04-12", []),
+        ("job_start_date", "1990-04-12", []),
+        ("adobe_timestamp", "1990-04-12", []),
+        ("created_at", "2024-01-01T10:30:45Z", []),
+        ("updated_at", "2024-01-01 10:30:45", []),
+        ("modified_date", "2024-01-01", []),
+        ("address_updated_at", "2024-01-01", []),
+        ("state_changed_date", "2024-01-01", []),
+    ],
+)
+def test_shipped_recognizers_tag_only_personal_dates(shipped_pii, column_name, value, expected_labels):
+    classification = _shipped_classification(shipped_pii)
+    tags = [_shipped_tag(shipped_pii, classification, tag_name) for tag_name in ("Sensitive", "NonSensitive")]
+    column = Column(
+        name=column_name,
+        fullyQualifiedName=f"db.schema.table.{column_name}",
+        dataType=DataType.VARCHAR,
+        tags=[],
+    )
+
+    processor = _processor(classification, tags, ClassificationLanguage.en)
+    assert [label.tagFQN.root for label in processor.create_column_tag_labels(column, [value])] == expected_labels
+
+
+@pytest.mark.parametrize(
+    "samples,expected",
+    [
+        ([{"dob": "1990-04-12"}], False),
+        (["DOB unavailable", "1990-04-12"], False),
+        (["DOB unavailable; created_at: 2025-01-01"], False),
+        (['{"dob":null,"created_at":"2025-01-01"}'], False),
+        (['{"dob":{"updated_at":"2024-01-01"}}'], False),
+        (['{"dob":"1990-04-12"}'], True),
+        (["date of birth: 1990-04-12; created_at: 2025-01-01"], True),
+    ],
+)
+def test_default_personal_date_processor_requires_own_text_context(shipped_pii, samples, expected):
+    classification = _shipped_classification(shipped_pii)
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
+    assert tag.recognizers and tag.recognizers[0].recognizerConfig.root.name == Name.PersonalDateRecognizer
+    column = Column(name="payload", fullyQualifiedName="db.schema.table.payload", dataType=DataType.JSON, tags=[])
+    labels = _processor(classification, [tag]).create_column_tag_labels(column, samples)
+    assert [label.tagFQN.root for label in labels] == (["PII.NonSensitive"] if expected else [])
+    if expected:
+        assert labels[0].metadata.recognizer.recognizerName == "PersonalDateRecognizer"
+        assert labels[0].metadata.recognizer.recognizerId == tag.recognizers[0].id
+
+
+@pytest.mark.parametrize("classification_name", ["PII", "General"])
+def test_explicit_generic_date_configuration_still_tags_operational_date(classification_name):
+    classification = ClassificationFactory.create(
+        fqn=classification_name,
+        autoClassificationConfig__enabled=True,
+        autoClassificationConfig__minimumConfidence=0.5,
+        autoClassificationConfig__requireExplicitMatch=True,
+    )
+    tag = TagFactory.create(
+        tag_name="Date",
+        tag_classification=classification,
+        autoClassificationEnabled=True,
+        recognizers=[
+            RecognizerFactory.create(
+                name="DateRecognizer",
+                recognizerConfig=PredefinedRecognizerFactory.create(name=Name.DateRecognizer, context=[]),
+                target=Target.content,
+            )
+        ],
+    )
+    column = Column(name="created_at", fullyQualifiedName="db.schema.table.created_at", dataType=DataType.STRING)
+    labels = _processor(classification, [tag]).create_column_tag_labels(column, ["1990-04-12"])
+    assert [label.tagFQN.root for label in labels] == [f"{classification_name}.Date"]
+
+
+@pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any, ClassificationLanguage.de])
+def test_configured_personal_date_language_uses_own_column_context(shipped_pii, language):
+    classification = _shipped_classification(shipped_pii)
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
+    config = tag.recognizers[0].recognizerConfig.root
+    config.supportedLanguage = language
+    config.context = ["geburtsdatum"]
+    column = Column(name="geburtsdatum", fullyQualifiedName="db.schema.table.geburtsdatum", dataType=DataType.STRING)
+    labels = _processor(classification, [tag], language).create_column_tag_labels(column, ["1990-04-12"])
+    assert [label.tagFQN.root for label in labels] == ["PII.NonSensitive"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        datetime.date(1990, 4, 12),
+        datetime.datetime(1990, 4, 12, 1, 2, 3),
+        datetime.datetime(1990, 4, 12, 1, 2, 3, tzinfo=datetime.timezone.utc),
+        "April 12, 1990",
+        "March 1990",
+        "1990-04-12T01:02:03Z",
+    ],
+)
+def test_default_processor_accepts_actual_personal_date_formats(shipped_pii, value):
+    classification = _shipped_classification(shipped_pii)
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
+    column = Column(name="dob", fullyQualifiedName="db.schema.table.dob", dataType=DataType.STRING)
+    labels = _processor(classification, [tag]).create_column_tag_labels(column, [value])
+    assert [label.tagFQN.root for label in labels] == ["PII.NonSensitive"]
+
+
+@pytest.mark.parametrize("column_name,expected", [("geburtsdatum", []), ("dob", ["PII.NonSensitive"])])
+def test_other_recognizer_context_does_not_qualify_personal_date(shipped_pii, column_name, expected):
+    classification = _shipped_classification(shipped_pii)
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive")
+    for entry in tag.recognizers:
+        if entry.recognizerConfig.root.name == Name.SpacyRecognizer:
+            entry.recognizerConfig.root.context.append("geburtsdatum")
+    column = Column(name=column_name, fullyQualifiedName=f"db.schema.table.{column_name}", dataType=DataType.STRING)
+    labels = _processor(classification, [tag]).create_column_tag_labels(column, ["1990-04-12"])
+    assert [label.tagFQN.root for label in labels] == expected
+
+
+def test_custom_spacy_date_configuration_remains_generic():
+    classification = ClassificationFactory.create(
+        fqn="General",
+        autoClassificationConfig__enabled=True,
+        autoClassificationConfig__minimumConfidence=0.5,
+        autoClassificationConfig__requireExplicitMatch=True,
+    )
+    tag = TagFactory.create(
+        tag_name="Date",
+        tag_classification=classification,
+        autoClassificationEnabled=True,
+        recognizers=[
+            RecognizerFactory.create(
+                name="SpacyRecognizer",
+                target=Target.content,
+                recognizerConfig=PredefinedRecognizerFactory.create(
+                    name=Name.SpacyRecognizer, supportedEntities=["DATE_TIME"], context=[]
+                ),
+            )
+        ],
+    )
+    column = Column(name="created_at", fullyQualifiedName="db.schema.table.created_at", dataType=DataType.STRING)
+    labels = _processor(classification, [tag]).create_column_tag_labels(column, ["April 12, 1990"])
+    assert [label.tagFQN.root for label in labels] == ["General.Date"]
+    assert labels[0].metadata.recognizer.recognizerName == "SpacyRecognizer"
+
+
+@pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any])
+def test_personal_dates_preserve_original_spans_and_runtime_identity(shipped_pii, language):
+    classification = _shipped_classification(shipped_pii)
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
+    tag.recognizers[0].recognizerConfig.root.supportedLanguage = language
+    column = Column(name="dob", fullyQualifiedName="db.schema.table.dob", dataType=DataType.STRING)
+    analyzer = TagAnalyzer(tag, column, load_nlp_engine(), language)
+    text = "1990-04-12T01:02:03Z"
+    analysis = analyzer.analyze([text])
+    assert analysis.recognizer_results
+    assert {text[r.start : r.end] for r in analysis.recognizer_results} == {text}
+    assert {r.recognition_metadata["recognizer_name"] for r in analysis.recognizer_results} == {
+        "PersonalDateRecognizer"
+    }
+    assert all(r.analysis_explanation.recognizer == "PersonalDateRecognizer" for r in analysis.recognizer_results)
+
+
+def test_invalid_personal_date_entity_configuration_does_not_abort_other_rules():
+    classification = ClassificationFactory.create(
+        fqn="General",
+        autoClassificationConfig__enabled=True,
+        autoClassificationConfig__minimumConfidence=0.5,
+        autoClassificationConfig__requireExplicitMatch=True,
+    )
+    tag = TagFactory.create(
+        tag_name="Contact",
+        tag_classification=classification,
+        autoClassificationEnabled=True,
+        recognizers=[
+            RecognizerFactory.create(
+                name=name.value,
+                target=Target.content,
+                recognizerConfig=PredefinedRecognizerFactory.create(name=name, context=[], supportedEntities=entities),
+            )
+            for name, entities in [(Name.PersonalDateRecognizer, ["PERSON"]), (Name.EmailRecognizer, [])]
+        ],
+    )
+    column = Column(name="notes", fullyQualifiedName="db.schema.table.notes", dataType=DataType.STRING)
+    labels = _processor(classification, [tag]).create_column_tag_labels(column, ["alice@example.com"])
+    assert [label.tagFQN.root for label in labels] == ["General.Contact"]
+    assert labels[0].metadata.recognizer.recognizerName == "EmailRecognizer"
+
+
+@pytest.mark.parametrize(
+    "timestamp",
+    [
+        "1990-04-12T01:02:xx",
+        "1990-04-12T01:02:03.abc",
+        "1990-04-12T01:02:03Z.invalid",
+        "1990-04-12 01:02:xx",
+        "1990-04-12T01:02:.abc",
+        "1990-04-12T01:02:dob",
+    ],
+)
+@pytest.mark.parametrize("evidence_source", ["label", "column"])
+def test_default_personal_date_processor_rejects_malformed_timestamp_tokens(shipped_pii, timestamp, evidence_source):
+    classification = _shipped_classification(shipped_pii)
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
+    column_name = "dob" if evidence_source == "column" else "notes"
+    sample = f"dob: {timestamp}" if evidence_source == "label" else timestamp
+    column = Column(name=column_name, fullyQualifiedName=f"db.schema.table.{column_name}", dataType=DataType.STRING)
+    assert _processor(classification, [tag]).create_column_tag_labels(column, [sample]) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1990-04-12:dob",
+        "1990-04-12:date of birth",
+        "1990-04-12=dob",
+        "dob:1990-04-12",
+        "date of birth:1990-04-12",
+        "dob=1990-04-12",
+    ],
+)
+def test_default_personal_date_processor_accepts_unspaced_label_separators(shipped_pii, text):
+    classification = _shipped_classification(shipped_pii)
+    tag = _shipped_tag(shipped_pii, classification, "NonSensitive", {"DateRecognizer"})
+    column = Column(name="notes", fullyQualifiedName="db.schema.table.notes", dataType=DataType.STRING)
+    labels = _processor(classification, [tag]).create_column_tag_labels(column, [text])
+    assert [label.tagFQN.root for label in labels] == ["PII.NonSensitive"]
+    assert labels[0].metadata.recognizer.recognizerName == "PersonalDateRecognizer"

@@ -34,13 +34,18 @@ const isTaskListAboutAssets = (config: InternalAxiosRequestConfig) =>
     Boolean(config.url?.startsWith(`${TASKS_PATH}/`))) &&
   ABOUT_ASSET_TASK_PARAMS.some((param) => Boolean(config.params?.[param]));
 
-// An asset's own activity (its Activity tab) is not narrowed either; the activity feed is.
+// An asset's own activity (its Activity tab, in either mode) is not narrowed either; the activity feed is.
+const ACTIVITY_PATH = '/activity/';
 const ASSET_ACTIVITY_PATH = '/activity/entity/';
+
+const isActivityAboutOneAsset = (config: InternalAxiosRequestConfig) =>
+  Boolean(config.url?.startsWith(ASSET_ACTIVITY_PATH)) ||
+  (Boolean(config.url?.startsWith(ACTIVITY_PATH)) &&
+    Boolean(config.params?.entityLink));
 
 const isAboutOneAsset = (config: InternalAxiosRequestConfig) =>
   config.method === 'get' &&
-  (isTaskListAboutAssets(config) ||
-    Boolean(config.url?.startsWith(ASSET_ACTIVITY_PATH)));
+  (isTaskListAboutAssets(config) || isActivityAboutOneAsset(config));
 
 // A request about one asset never carries the pick, even when its caller passed one.
 const withoutDomain = (
@@ -201,6 +206,13 @@ const scopeSearchFilter = (
   return JSON.stringify(filter);
 };
 
+// Natural-language search reads the same index and query_filter as /search/query but ignores a
+// `domain` param, so it is scoped through the filter too. Its aggregate takes no query_filter.
+const NLQ_SEARCH_PATH = '/hybrid/nlq/search';
+
+const isSearchWithQueryFilter = (url?: string) =>
+  Boolean(url?.includes('/search/query') || url?.endsWith(NLQ_SEARCH_PATH));
+
 const withDomainOnSearch = (
   config: InternalAxiosRequestConfig,
   activeDomain: string
@@ -276,7 +288,7 @@ export const withDomainFilter = (
     return config;
   }
 
-  if (config.url?.includes('/search/query')) {
+  if (isSearchWithQueryFilter(config.url)) {
     return withDomainOnSearch(config, activeDomain);
   }
   config.params = { ...config.params, domain: activeDomain };

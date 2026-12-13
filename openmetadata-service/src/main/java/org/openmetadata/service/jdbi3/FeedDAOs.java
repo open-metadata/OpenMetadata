@@ -144,6 +144,18 @@ public interface FeedDAOs {
       insertTask(task.getId().toString(), JsonUtils.pojoToJson(task), task.getFullyQualifiedName());
     }
 
+    /**
+     * The ids of the suggestion tasks that propose a test case, closed ones included. Reads the
+     * index on {@code testCaseClassId}, which is the class named by the proposal and is empty for
+     * every other task.
+     */
+    @SqlQuery("SELECT id FROM task_entity WHERE testCaseClassId IS NOT NULL")
+    List<String> findTestCaseSuggestionIds();
+
+    /** The ids of the suggestion tasks that propose a test case generated for the class. */
+    @SqlQuery("SELECT id FROM task_entity WHERE testCaseClassId = :classId")
+    List<String> findTestCaseSuggestionIdsOfClass(@Bind("classId") String classId);
+
     @ConnectionAwareSqlUpdate(
         value = "UPDATE task_entity SET json = :json WHERE id = :id",
         connectionType = MYSQL)
