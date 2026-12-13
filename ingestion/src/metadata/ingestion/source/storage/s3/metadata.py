@@ -12,7 +12,7 @@
 
 import json
 import traceback
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from copy import deepcopy
 from datetime import datetime, timedelta
 from enum import Enum
@@ -381,10 +381,17 @@ class S3Source(StorageServiceSource):
         sample_keys = iter(self._get_sample_file_paths(bucket_name=bucket_name, metadata_entry=metadata_entry))
         first_sample = next(sample_keys, None)
         if first_sample is not None:
+            attempted_keys: list[str] = []
+
+            def track_samples(keys: Iterable[str]) -> Iterator[str]:
+                for key in keys:
+                    attempted_keys.append(key)
+                    yield key
+
             try:
                 columns = self._get_columns_from_samples(
                     container_name=bucket_name,
-                    sample_keys=chain((first_sample,), sample_keys),
+                    sample_keys=track_samples(chain((first_sample,), sample_keys)),
                     metadata_entry=metadata_entry,
                     config_source=S3Config(securityConfig=self.service_connection.awsConfig),
                     client=self.s3_client,
@@ -394,7 +401,7 @@ class S3Source(StorageServiceSource):
                 self.status.failed(
                     error=StackTraceError(
                         name=f"{bucket_name}/{metadata_entry.dataPath}",
-                        error=f"Error extracting columns from [{bucket_name}] samples due to: [{err}]",
+                        error=f"Error extracting columns from [{bucket_name}] files {attempted_keys} due to: [{err}]",
                         stackTrace=traceback.format_exc(),
                     )
                 )

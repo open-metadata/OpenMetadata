@@ -704,6 +704,35 @@ class TestGenerateContainerDetails:
         source.status.failed.assert_called_once()
 
     @patch("metadata.ingestion.source.storage.s3.metadata.S3Config")
+    def test_reports_only_samples_consumed_before_extraction_fails(self, _):
+        source = self._bind()
+        first = "data/older/first.parquet"
+        second = "data/newer/second.parquet"
+
+        def sample_keys():
+            yield first
+            yield second
+            pytest.fail("diagnostics must not exhaust the remaining samples")
+
+        def fail_after_two_samples(*, sample_keys, **_):
+            assert next(sample_keys) == first
+            assert next(sample_keys) == second
+            raise ValueError("Parse error")
+
+        source._get_sample_file_paths.return_value = sample_keys()
+        source._get_columns_from_samples.side_effect = fail_after_two_samples
+        entry = MetadataEntry(dataPath="data", structureFormat="parquet")
+        bucket = S3BucketResponse(Name="bucket")
+
+        assert source._generate_container_details(bucket, entry) is None
+
+        source.status.failed.assert_called_once()
+        error = source.status.failed.call_args.kwargs["error"]
+        assert error.name == "bucket/data"
+        assert f"files {[first, second]}" in error.error
+        assert "Parse error" in error.error
+
+    @patch("metadata.ingestion.source.storage.s3.metadata.S3Config")
     def test_returns_none_when_no_columns(self, _):
         source = self._bind()
         source._get_sample_file_paths.return_value = ["data/file.parquet"]
