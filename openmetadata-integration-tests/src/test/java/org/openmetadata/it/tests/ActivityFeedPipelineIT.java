@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.ActivityEventType;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -60,14 +62,40 @@ class ActivityFeedPipelineIT {
             table.getId().toString(),
             fetched.withDescription("Description from the activity IT " + ns.uniqueShortId()));
 
-    Awaitility.await("DescriptionUpdated activity on " + table.getFullyQualifiedName())
+    awaitActivity(client, table, ActivityEventType.DESCRIPTION_UPDATED);
+  }
+
+  @Test
+  void updatingTagsRecordsATagsUpdatedActivity(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Table table = createTable(ns);
+    final Table fetched = client.tables().get(table.getId().toString(), "tags");
+
+    client
+        .tables()
+        .update(
+            table.getId().toString(),
+            fetched.withTags(
+                List.of(
+                    new TagLabel()
+                        .withTagFQN("PII.Sensitive")
+                        .withSource(TagLabel.TagSource.CLASSIFICATION)
+                        .withLabelType(TagLabel.LabelType.MANUAL)
+                        .withState(TagLabel.State.CONFIRMED))));
+
+    awaitActivity(client, table, ActivityEventType.TAGS_UPDATED);
+  }
+
+  private static void awaitActivity(
+      final OpenMetadataClient client, final Table table, final ActivityEventType type) {
+    Awaitility.await(type + " activity on " + table.getFullyQualifiedName())
         .atMost(CONSUMER_CATCH_UP)
         .pollInterval(Duration.ofSeconds(2))
         .untilAsserted(
             () ->
                 assertTrue(
-                    hasDescriptionUpdatedActivity(client, table.getId()),
-                    "the table's activity should record the description update"));
+                    hasActivity(client, table.getId(), type),
+                    "the table's activity should record " + type));
   }
 
   private static Table createTable(TestNamespace ns) {
@@ -76,7 +104,8 @@ class ActivityFeedPipelineIT {
     return TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "activity_pipeline");
   }
 
-  private static boolean hasDescriptionUpdatedActivity(OpenMetadataClient client, UUID tableId)
+  private static boolean hasActivity(
+      final OpenMetadataClient client, final UUID tableId, final ActivityEventType type)
       throws Exception {
     final String response =
         client
@@ -88,8 +117,6 @@ class ActivityFeedPipelineIT {
                 RequestOptions.builder().queryParam("days", "1").queryParam("limit", "50").build());
     return MAPPER.readValue(response, ActivityEventList.class).getData().stream()
         .anyMatch(
-            event ->
-                event.getEventType() == ActivityEventType.DESCRIPTION_UPDATED
-                    && tableId.equals(event.getEntity().getId()));
+            event -> event.getEventType() == type && tableId.equals(event.getEntity().getId()));
   }
 }

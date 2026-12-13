@@ -58,7 +58,7 @@ export const FEED_ACTIVITY_QUERY_KEY = 'feedActivity';
 export const ACTIVITY_PAGE_SIZE = 50;
 export const MAX_EMPTY_PAGES_READ_ON = 3;
 
-const TASK_LIST_FIELDS = 'assignees,createdBy,about,comments,payload';
+export const TASK_LIST_FIELDS = 'assignees,createdBy,about,comments,payload';
 
 type FeedListItem = { id?: string };
 type FeedListPage<T> = PagingResponse<T[]>;

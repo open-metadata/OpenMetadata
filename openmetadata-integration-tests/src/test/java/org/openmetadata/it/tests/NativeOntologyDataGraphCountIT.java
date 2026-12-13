@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.openmetadata.it.tests.NativeOntologyGraphScanProbe.fewestReads;
@@ -28,15 +29,20 @@ import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.binding;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.column;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.filter;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.health;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.join;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.objectProperty;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.put;
+import static org.openmetadata.it.tests.OntologyMappingFixtures.summary;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.table;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -45,12 +51,15 @@ import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTableProfile;
+import org.openmetadata.schema.api.data.InstallNativeOntologyPack;
 import org.openmetadata.schema.api.data.NativeOntologyAssetCluster;
 import org.openmetadata.schema.api.data.NativeOntologyClusterAsset;
 import org.openmetadata.schema.api.data.NativeOntologyConceptEdge;
 import org.openmetadata.schema.api.data.NativeOntologyCount;
 import org.openmetadata.schema.api.data.NativeOntologyCount.State;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraph;
+import org.openmetadata.schema.api.data.OntologyPackInstallJob;
+import org.openmetadata.schema.api.data.OntologyPackInstallJobStatus;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyConcept;
@@ -159,6 +168,20 @@ class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
   }
 
   @Test
+  void aLibraryPackAddsNoClassToTheCountsOrToMappingHealth(final TestNamespace ns) {
+    final World world = world(ns, "pack", OntologyJoinStatus.INFERRED, false, false);
+    final List<String> healthBefore = summary(health(admin(), world.ontology(), "").getEntries());
+    assertFalse(healthBefore.isEmpty());
+
+    installPack(world.ontology(), "epcis", Set.of("cbv", "epcis"));
+
+    final var expected =
+        world.expected(exact(100), exact(50), state(State.JOIN_NOT_CONFIRMED), true, true);
+    assertAllEndpoints(admin(), world, expected);
+    assertEquals(healthBefore, summary(health(admin(), world.ontology(), "").getEntries()));
+  }
+
+  @Test
   void theStatementsOfAReadDoNotGrowWithTheClassesAndRelations(final TestNamespace ns) {
     assumeFalse(OssTestServer.isExternalMode(), "Counts the embedded server's SQL statements");
     final World narrow = world(ns, "narrow", OntologyJoinStatus.CONFIRMED, false, false);
@@ -210,6 +233,42 @@ class NativeOntologyDataGraphCountIT extends BaseOntologyApprovalIT {
                                 "id")))),
         0L);
     profile(extras, columnProfile("id", 10, 0, 10), columnProfile("customer_id", 10, 0, 5));
+  }
+
+  private static void installPack(
+      final Ontology ontology, final String packId, final Set<String> moduleIds) {
+    final OntologyPackInstallJob started =
+        admin()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/ontologies/" + ontology.getId() + "/library/" + packId + "/install",
+                new InstallNativeOntologyPack().withModuleIds(moduleIds),
+                OntologyPackInstallJob.class);
+    final OntologyPackInstallJob done =
+        Awaitility.await()
+            .atMost(Duration.ofMinutes(3))
+            .pollInterval(Duration.ofMillis(500))
+            .until(() -> packJob(ontology, started.getId()), job -> isFinished(job.getStatus()));
+    assertEquals(OntologyPackInstallJobStatus.COMPLETED, done.getStatus(), done.getError());
+  }
+
+  private static OntologyPackInstallJob packJob(final Ontology ontology, final long jobId) {
+    return admin()
+        .getHttpClient()
+        .execute(
+            HttpMethod.GET,
+            "/v1/ontologies/" + ontology.getId() + "/library/jobs/" + jobId,
+            null,
+            OntologyPackInstallJob.class);
+  }
+
+  private static boolean isFinished(final OntologyPackInstallJobStatus status) {
+    return Set.of(
+            OntologyPackInstallJobStatus.COMPLETED,
+            OntologyPackInstallJobStatus.FAILED,
+            OntologyPackInstallJobStatus.CANCELLED)
+        .contains(status);
   }
 
   private static void assertAllEndpoints(

@@ -1,7 +1,7 @@
 # An image URL for a core icon comes from its published SVG file
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial)
+- **Revisions:** v1 2026-12-08 (initial) · v2 2026-12-10 (service logos are WebP files in OpenMetadata `assets/img`)
 - **Deciders:** Rohit Jain
 - **Guard:** reviewer; the OMD, Collate and collate-local-webserver builds fail on an import of a missing SVG
 - **Related:** open-metadata/OpenMetadata#40094, open-metadata/openmetadata-collate#9436, ADR:2026-11-05-a-core-icon-or-svg-is-deleted-only-after-no-repo-imports-it
@@ -27,3 +27,12 @@ collate-local-webserver import by path. Renaming or deleting one follows
 ADR:2026-11-05-a-core-icon-or-svg-is-deleted-only-after-no-repo-imports-it. Collate's Vite config
 needs an `@openmetadata/ui-core-components/svg` alias because its root alias points into `dist`.
 Revisit if logos have to follow the theme, which a static image cannot do.
+
+## Amendment
+v2 2026-12-10: service logos (`ServiceIconUtils`, `DataAssetServiceUtils`) are exempt. Every
+service logo is a WebP file in `openmetadata-ui/.../src/assets/img/service-icon-*.webp`, imported by
+relative path; svg service logos and the service svgs in core `icons-custom/` are no longer used for
+them. One file format and one folder means collate-ui and collate-local-webserver import the same
+file OpenMetadata renders instead of keeping copies that drift. The rule above still holds for every
+other image URL. The old service svgs stay until no repository imports them, per
+ADR:2026-11-05-a-core-icon-or-svg-is-deleted-only-after-no-repo-imports-it.

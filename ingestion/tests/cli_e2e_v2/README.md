@@ -570,7 +570,7 @@ v1 → v2 mapping:
 |---|---|
 | vanilla ingestion, no failures, ≥ 1 record | `catalog.metadata` (complete inventory, types, keys, view) |
 | table and column comments, column order (`test_table_metadata_contains_comments`) | `catalog.metadata` (exact descriptions on every declared entity) |
-| create table + profiler, `rowCount == 2` | `profile.metrics` (row counts of every owned table, numeric column metrics) |
+| create table + profiler, `rowCount == 2` | `profile.metrics` (row counts of every owned table; numeric, quartile, string-length and exact decimal-sum metrics), `profile.sample.rows` (a randomized ROWS sample profiles exactly that many rows) |
 | auto-classification, exactly 2 sample rows | `sample.values.original`, `sample.values.updated`, `sample.values.replacement`, `sample.limit`, `classification.tags` |
 | deleted table marked deleted | `deletion.tables` (the dependent view too) |
 | schema include / exclude filters | `filter.schema.include-one`, `filter.schema.exclude-wins` |

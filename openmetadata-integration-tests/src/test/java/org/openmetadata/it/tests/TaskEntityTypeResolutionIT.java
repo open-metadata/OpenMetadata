@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -104,6 +105,73 @@ class TaskEntityTypeResolutionIT {
     for (final TaskEntityType type : target.taskTypes()) {
       assertApplied(type, updated, description);
     }
+  }
+
+  /** Every asset page whose header offers an agent's description suggestion. */
+  static Stream<Arguments> suggestionTargets() {
+    return Stream.of(
+            suggestible("table", TableResourceIT::new),
+            suggestible("topic", TopicResourceIT::new),
+            suggestible("dashboard", DashboardResourceIT::new),
+            suggestible("pipeline", PipelineResourceIT::new),
+            suggestible("mlmodel", MlModelResourceIT::new),
+            suggestible("container", ContainerResourceIT::new),
+            suggestible("searchIndex", SearchIndexResourceIT::new),
+            suggestible("apiEndpoint", APIEndpointResourceIT::new),
+            suggestible("metric", MetricResourceIT::new),
+            suggestible("chart", ChartResourceIT::new),
+            suggestible("dashboardDataModel", DashboardDataModelResourceIT::new),
+            suggestible("apiCollection", APICollectionResourceIT::new),
+            suggestible("database", DatabaseResourceIT::new),
+            suggestible("databaseSchema", DatabaseSchemaResourceIT::new),
+            suggestible("storedProcedure", StoredProcedureResourceIT::new),
+            suggestible("directory", DirectoryResourceIT::new),
+            suggestible("file", FileResourceIT::new),
+            suggestible("spreadsheet", SpreadsheetResourceIT::new),
+            suggestible("worksheet", WorksheetResourceIT::new),
+            suggestible("dataProduct", DataProductResourceIT::new),
+            suggestible("glossaryTerm", GlossaryTermResourceIT::new))
+        .map(Arguments::of);
+  }
+
+  private static TaskTarget suggestible(
+      final String entityType, final Supplier<BaseEntityIT<?, ?>> entityIt) {
+    return new TaskTarget(entityType, entityIt, Set.of(TaskEntityType.Suggestion));
+  }
+
+  /** Approving an agent's description suggestion, as the page's Accept does, writes it. */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("suggestionTargets")
+  void approvedDescriptionSuggestionAppliesToEntity(
+      final TaskTarget target, final TestNamespace ns) {
+    final BaseEntityIT<?, ?> entityIt = target.entityIt().get();
+    final EntityInterface<?> entity = create(entityIt, ns);
+    final String about =
+        TaskResourceIT.entityLink(target.entityType(), entity.getFullyQualifiedName());
+    final String description = "Suggested description " + ns.uniqueShortId();
+    final Task task =
+        createTask(
+            ns,
+            about,
+            TaskEntityType.Suggestion,
+            Map.of(
+                "source", "Agent",
+                "suggestionType", "Description",
+                "fieldPath", "description",
+                "suggestedValue", description));
+    TaskResourceIT.awaitTaskReadyForWorkflowResolution(task.getId());
+
+    final Task resolved =
+        SdkClients.adminClient()
+            .tasks()
+            .resolve(
+                task.getId().toString(),
+                new ResolveTask()
+                    .withResolutionType(TaskResolutionType.Approved)
+                    .withNewValue(description));
+
+    assertEquals(TaskEntityStatus.Approved, resolved.getStatus(), "suggestion on " + about);
+    assertEquals(description, read(entityIt, entity).path("description").asText());
   }
 
   private static <T extends EntityInterface<?>, K> T create(

@@ -3118,6 +3118,20 @@ om:automationResponse a rdf:Property ;
     rdfs:domain om:Workflow ;
     rdfs:range xsd:string .
 
+om:functionalSyntax a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "functionalSyntax" ;
+    rdfs:comment "The OWL axiom in Functional Syntax." ;
+    rdfs:domain om:OntologyAxiom ;
+    rdfs:range xsd:string .
+
+om:textAnnotations a rdf:Property ;
+    om:projectionStatus om:Stored ;
+    rdfs:label "textAnnotations" ;
+    rdfs:comment "Text annotations with their predicates and language tags, serialized as JSON." ;
+    schema:domainIncludes om:OntologyConcept, om:OntologyProperty ;
+    rdfs:range xsd:string .
+
 om:axiomType a rdf:Property ;
     om:projectionStatus om:Stored ;
     rdfs:label "axiomType" ;

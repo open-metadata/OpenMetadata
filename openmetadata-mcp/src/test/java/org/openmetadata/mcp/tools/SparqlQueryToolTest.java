@@ -46,6 +46,7 @@ import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 class SparqlQueryToolTest {
 
@@ -81,7 +82,8 @@ class SparqlQueryToolTest {
 
     RdfToolAuthorization.assertSparqlGrantRequested(deniedAuthorizer, SECURITY_CONTEXT);
     subjects.verify(() -> DefaultAuthorizer.getSubjectContext(any(SecurityContext.class)), never());
-    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
+    verify(repository, never())
+        .executeAssertedSparqlQuery(anyString(), anyString(), any(AccessScope.class));
   }
 
   @Test
@@ -176,7 +178,8 @@ class SparqlQueryToolTest {
   void returnsTypedSelectResult() throws IOException {
     RdfRepository repository = enabledRepository();
     String query = "SELECT * WHERE { ?s ?p ?o } LIMIT 1";
-    when(repository.executeAssertedSparqlQuery(anyString(), eq("application/sparql-results+json")))
+    when(repository.executeAssertedSparqlQuery(
+            anyString(), eq("application/sparql-results+json"), any(AccessScope.class)))
         .thenReturn("{\"results\":{\"bindings\":[]}}");
 
     SparqlQueryTool.Result result =
@@ -191,7 +194,8 @@ class SparqlQueryToolTest {
   @Test
   void executesThroughTheGuardForTheCallerPrincipal() throws IOException {
     RdfRepository repository = enabledRepository();
-    when(repository.executeAssertedSparqlQuery(anyString(), eq("application/sparql-results+json")))
+    when(repository.executeAssertedSparqlQuery(
+            anyString(), eq("application/sparql-results+json"), any(AccessScope.class)))
         .thenReturn("{\"results\":{\"bindings\":[]}}");
     AtomicReference<String> guardedPrincipal = new AtomicReference<>();
     SparqlQueryTool.GuardedQueryExecutor guardedQueryExecutor =
@@ -210,7 +214,7 @@ class SparqlQueryToolTest {
   @Test
   void truncatesAtUtf8Boundary() throws IOException {
     RdfRepository repository = enabledRepository();
-    when(repository.executeAssertedSparqlQuery(anyString(), anyString()))
+    when(repository.executeAssertedSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
         .thenReturn("é".repeat(4_000));
 
     SparqlQueryTool.Result result =
@@ -228,7 +232,8 @@ class SparqlQueryToolTest {
   @Test
   void routesInferenceThroughTheSharedService() throws IOException {
     RdfRepository repository = enabledRepository();
-    when(repository.executeSparqlQueryWithInferenceResult(anyString(), anyString(), eq("custom")))
+    when(repository.executeSparqlQueryWithInferenceResult(
+            anyString(), anyString(), eq("custom"), any()))
         .thenReturn(new RdfRepository.InferenceQueryResult("{}", null));
 
     tool(repository)
@@ -239,13 +244,15 @@ class SparqlQueryToolTest {
 
     verify(repository)
         .executeSparqlQueryWithInferenceResult(
-            anyString(), eq("application/sparql-results+json"), eq("custom"));
+            anyString(), eq("application/sparql-results+json"), eq("custom"), any());
   }
 
   @Test
   void defaultsGraphQueriesToTurtleAndRejectsIncompatibleFormats() throws IOException {
     RdfRepository repository = enabledRepository();
-    when(repository.executeAssertedSparqlQuery(anyString(), eq("text/turtle"))).thenReturn("");
+    when(repository.executeAssertedSparqlQuery(
+            anyString(), eq("text/turtle"), any(AccessScope.class)))
+        .thenReturn("");
 
     SparqlQueryTool.Result result =
         tool(repository)

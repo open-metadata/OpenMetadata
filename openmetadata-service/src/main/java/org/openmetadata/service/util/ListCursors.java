@@ -26,6 +26,16 @@ public final class ListCursors {
             .encodeToString(fernet.encrypt(cursor).getBytes(StandardCharsets.UTF_8));
   }
 
+  /** Whether cursors are sealed here: an encryption key is configured. */
+  public static boolean sealsCursors() {
+    return Fernet.getInstance().isKeyDefined();
+  }
+
+  /** Whether {@code cursor} was sealed by {@link #seal} rather than written in plain. */
+  public static boolean isSealed(String cursor) {
+    return cursor != null && cursor.startsWith(SEALED_PREFIX);
+  }
+
   /** The plain cursor a sealed one stands for; any other cursor is returned as it is. */
   public static String unseal(String cursor) {
     if (cursor == null || !cursor.startsWith(SEALED_PREFIX)) {

@@ -171,6 +171,23 @@ const serviceLinkHandler = ({
 }: EntityLinkParams) =>
   getServiceDetailsPath(fullyQualifiedName, `${indexType}s`);
 
+// Types with no page in OpenMetadata: getEntityLink would give them its Table
+// fallback, a page that does not exist, so a reference to one keeps its hover
+// card but does not navigate.
+const PAGELESS_ENTITY_TYPES = new Set<string>([
+  EntityType.TEST_DEFINITION,
+  EntityType.INCIDENT,
+  EntityType.DATA_INSIGHT_CUSTOM_CHART,
+  EntityType.LLM_MODEL,
+  EntityType.MCP_SERVER,
+  EntityType.AI_APPLICATION,
+  EntityType.PROMPT_TEMPLATE,
+  EntityType.CONTEXT_MEMORY,
+  EntityType.TASK,
+  EntityType.ANNOUNCEMENT,
+  EntityType.LEARNING_RESOURCE,
+]);
+
 // Index/entity types whose link needs a dedicated builder.
 const ENTITY_LINK_HANDLERS: Record<
   string,
@@ -462,6 +479,17 @@ class EntityUtilClassBase {
       getOwnHandler(ENTITY_DETAILS_PATH_TYPE_MAP, indexType) !== undefined ||
       (indexType !== EntityType.INGESTION_PIPELINE &&
         getOwnHandler(ENTITY_LINK_HANDLERS, indexType) !== undefined)
+    );
+  }
+
+  /**
+   * Whether a reference to this type opens its hover card without navigating. A downstream build
+   * that routes a listed type gives it its page back through hasEntityLink, and one with pageless
+   * types of its own adds them by overriding this.
+   */
+  public isPagelessEntityType(entityType: string): boolean {
+    return (
+      PAGELESS_ENTITY_TYPES.has(entityType) && !this.hasEntityLink(entityType)
     );
   }
 
