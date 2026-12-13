@@ -105,6 +105,75 @@ public interface OntologyReferenceDAO {
       @BindList("iriHashes") List<String> iriHashes,
       @Bind("limit") int limit);
 
+  String SIBLINGS_SELECT = "SELECT p.json ";
+  String SIBLINGS_FROM_PG = "FROM ontology_property_entity p JOIN ontology_reference r ";
+  String SIBLINGS_FROM_MYSQL =
+      "FROM ontology_reference r FORCE INDEX (ontology_reference_target_index) "
+          + "STRAIGHT_JOIN ontology_property_entity p ";
+  String SIBLINGS_JOIN_ON =
+      "ON r.sourceId = p.id AND r.ontologyId = p.ontologyId "
+          + "WHERE p.ontologyId = :ontologyId AND p.deleted = FALSE AND ";
+  String SIBLINGS_WHERE =
+      " AND r.sourceType = 'ontologyProperty' AND r.role = 'DOMAIN' AND r.iriHash IN (<iriHashes>) "
+          + "ORDER BY p.id LIMIT :limit FOR UPDATE";
+
+  /**
+   * The undeleted properties flagged as a display name whose domain includes one of the classes,
+   * in one read, whatever else references those classes. It is a join with {@code FOR UPDATE}, so
+   * on MySQL both tables are read as current reads and locked, not as the transaction's snapshot.
+   * A property with several matching domain classes comes back once per match, and the caller drops
+   * the repeats, because Postgres rejects {@code FOR UPDATE} with {@code DISTINCT}.
+   */
+  // Two pins keep the locking read inside the ontology's rows. The index keeps the range on the
+  // reference target index, whose first column is the ontology. STRAIGHT_JOIN reads the reference
+  // table first, so that range decides which property rows are read. Without the order MySQL may
+  // start from the property table once the index is cached, and it then locks every property row
+  // of every ontology. Without the index it scans every ontology's references for a heavily
+  // referenced class and locks them all.
+  @ConnectionAwareSqlQuery(
+      value =
+          SIBLINGS_SELECT
+              + SIBLINGS_FROM_MYSQL
+              + SIBLINGS_JOIN_ON
+              + "JSON_UNQUOTE(JSON_EXTRACT(p.json, '$.isDisplayName')) = 'true'"
+              + SIBLINGS_WHERE,
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          SIBLINGS_SELECT
+              + SIBLINGS_FROM_PG
+              + SIBLINGS_JOIN_ON
+              + "p.json ->> 'isDisplayName' = 'true'"
+              + SIBLINGS_WHERE,
+      connectionType = POSTGRES)
+  List<String> displayNameSiblings(
+      @BindUUID("ontologyId") UUID ontologyId,
+      @BindList("iriHashes") List<String> iriHashes,
+      @Bind("limit") int limit);
+
+  @SqlQuery(
+      "SELECT s.name FROM ontology_shape_entity s JOIN ontology_reference r "
+          + "ON r.sourceId = s.id AND r.ontologyId = s.ontologyId "
+          + "WHERE s.ontologyId = :ontologyId AND s.deleted = FALSE "
+          + "AND r.sourceType = 'ontologyShape' AND r.iriHash = :iriHash "
+          + "ORDER BY s.name, s.id LIMIT :limit <locking>")
+  List<String> shapesNaming(
+      @BindUUID("ontologyId") UUID ontologyId,
+      @Bind("iriHash") String iriHash,
+      @Bind("limit") int limit,
+      @Define("locking") String locking);
+
+  @SqlQuery(
+      "SELECT s.json FROM ontology_shape_entity s JOIN ontology_reference r "
+          + "ON r.sourceId = s.id AND r.ontologyId = s.ontologyId "
+          + "WHERE s.ontologyId = :ontologyId AND s.deleted = FALSE "
+          + "AND r.sourceType = 'ontologyShape' AND r.role = 'CLASS_EXPRESSION' "
+          + "AND r.iriHash = :iriHash ORDER BY s.name, s.id LIMIT :limit")
+  List<String> shapesNamingClass(
+      @BindUUID("ontologyId") UUID ontologyId,
+      @Bind("iriHash") String iriHash,
+      @Bind("limit") int limit);
+
   @SqlQuery(
       "SELECT a.json FROM ontology_axiom_entity a JOIN ontology_reference r "
           + "ON r.sourceId = a.id AND r.ontologyId = a.ontologyId "

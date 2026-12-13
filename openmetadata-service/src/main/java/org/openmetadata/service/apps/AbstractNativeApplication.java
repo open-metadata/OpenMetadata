@@ -142,6 +142,14 @@ public class AbstractNativeApplication implements NativeApplication {
     LOG.warn("validateConfig is not implemented for this application. Skipping validation.");
   }
 
+  /**
+   * Check the configuration the server is about to store for this application. It reads only the
+   * configuration and has no side effect, so the server can call it on an instance that was never
+   * initialized. It is separate from {@link #validateConfig}, which an application may also use to
+   * refuse a run because of the server's state. By default every configuration is accepted.
+   */
+  public void validateConfigForSave(Map<String, Object> config) {}
+
   public void scheduleInternal() {
     // Validate Native Application
     AppRuntime runtime = JsonUtils.convertValue(app.getRuntime(), ScheduledExecutionContext.class);

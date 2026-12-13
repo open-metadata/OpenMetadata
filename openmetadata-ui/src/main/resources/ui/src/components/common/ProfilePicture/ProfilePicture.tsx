@@ -51,7 +51,7 @@ const TRANSPARENT_BACKGROUND: CSSProperties = {
   backgroundColor: 'transparent',
 };
 
-const SMALL_LOADER_SIZES: CoreAvatarSize[] = ['xxs', 'xs'];
+const SMALL_LOADER_SIZES: Set<CoreAvatarSize> = new Set(['xxs', 'xs']);
 
 // Resolve the effective Avatar size: prefer the defined `size`, otherwise map
 // the legacy numeric `width` to the nearest defined size (default `sm`).
@@ -77,7 +77,7 @@ function getLoaderPlaceholder(
 
   return (
     <Loader
-      size={SMALL_LOADER_SIZES.includes(size) ? 'x-small' : 'small'}
+      size={SMALL_LOADER_SIZES.has(size) ? 'x-small' : 'small'}
       type={isSolid ? 'white' : 'default'}
     />
   );

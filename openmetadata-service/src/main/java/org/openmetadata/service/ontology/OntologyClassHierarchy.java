@@ -5,6 +5,8 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import java.net.URI;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -29,6 +31,7 @@ import org.openmetadata.schema.type.OntologyProfileViolationCode;
 import org.openmetadata.schema.type.OntologyProfileViolationSeverity;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.service.rdf.OwlEntityDeclarations;
+import org.openmetadata.service.rdf.OwlSyntaxDocumentReader;
 
 /** Class roles and named subclass edges over one bounded working model or pinned release closure. */
 public final class OntologyClassHierarchy {
@@ -163,6 +166,13 @@ public final class OntologyClassHierarchy {
   public static List<ClassPosition> classPositions(
       final OntologyAxiom axiom, final Predicate<URI> isDataProperty, final Runnable onOverflow) {
     final List<ClassPosition> positions = new ArrayList<>(subjectPositions(axiom));
+    if (axiom.getFunctionalSyntax() != null) {
+      OwlSyntaxDocumentReader.singleAxiom(axiom.getFunctionalSyntax())
+          .classesInSignature()
+          .forEach(
+              entity ->
+                  positions.add(new ClassPosition("/functionalSyntax", entity.getIRI().toURI())));
+    }
     positions.addAll(expressionPositions(axiom.getExpressions(), isDataProperty, onOverflow));
     return positions;
   }
@@ -281,7 +291,23 @@ public final class OntologyClassHierarchy {
             .toList();
   }
 
-  private static Map<String, Set<String>> namedEdges(
+  /** Every IRI that a walk up the named parents reaches from {@code starts}, the starts included. */
+  public static Set<String> reachable(
+      final Map<String, Set<String>> parents, final Collection<String> starts) {
+    final Set<String> visited = new HashSet<>(starts);
+    final Deque<String> pending = new ArrayDeque<>(starts);
+    while (!pending.isEmpty()) {
+      for (final String parent : parents.getOrDefault(pending.pop(), Set.of())) {
+        if (visited.add(parent)) {
+          pending.push(parent);
+        }
+      }
+    }
+    return visited;
+  }
+
+  /** The named parents that the subclass axioms give each class, by the IRI of the class. */
+  public static Map<String, Set<String>> namedEdges(
       final List<? extends OntologyDefinition> definitions) {
     final Map<String, Set<String>> edges = new HashMap<>();
     definitions.stream()

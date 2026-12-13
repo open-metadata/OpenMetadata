@@ -43,6 +43,7 @@ const ExploreQueryFilterChips = ({
   browseFields = [],
   onRemoveValue,
   onRemoveBrowseLevel,
+  hasNonChipFilter = false,
   onClearAll,
   emptyText,
 }: ExploreQueryFilterChipsProps) => {
@@ -84,7 +85,8 @@ const ExploreQueryFilterChips = ({
     [fields, t]
   );
 
-  const hasFilterChips = !isEmpty(chips) || !isEmpty(browseFields);
+  const hasFilterChips =
+    !isEmpty(chips) || !isEmpty(browseFields) || hasNonChipFilter;
 
   if (!hasFilterChips && !emptyText) {
     return null;
@@ -170,6 +172,20 @@ const ExploreQueryFilterChips = ({
           <span>{option.label}</span>
         </BadgeWithButton>
       ))}
+
+      {hasNonChipFilter && (
+        <Badge
+          className={BADGE_CLASS}
+          color="gray"
+          data-testid="query-chip-non-chip-filter"
+          size="sm"
+          type="color">
+          <span className="tw:font-normal tw:text-tertiary">
+            {t('label.other')}
+          </span>
+          <span>{t('label.filter-plural')}</span>
+        </Badge>
+      )}
 
       {hasFilterChips && onClearAll && (
         <Button

@@ -333,9 +333,10 @@ const cutTextNode = (node: Text, remaining: number): Node => {
 
   const slicedText = node.data.slice(0, remaining);
   const lastSpaceIndex = slicedText.lastIndexOf(' ');
-  node.data = `${
-    lastSpaceIndex > 0 ? slicedText.slice(0, lastSpaceIndex) : slicedText
-  }...`;
+  const keptText =
+    lastSpaceIndex > 0 ? slicedText.slice(0, lastSpaceIndex) : slicedText;
+  // Trailing punctuation before the ellipsis reads as "Pylon...." or "a,...".
+  node.data = `${keptText.replace(/[\s.,;:]+$/, '')}...`;
 
   return node;
 };

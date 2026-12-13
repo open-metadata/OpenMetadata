@@ -15,10 +15,13 @@ import {
   Card,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Check, XClose } from '@openmetadata/ui-core-components/icons';
+import {
+  Check,
+  SuggestionsColoured as StarIcon,
+  XClose,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as StarIcon } from '../../../assets/svg/ic-suggestions-coloured.svg';
 import { SuggestionAction } from '../../../enums/Suggestion.enum';
 import { SuggestionType } from '../../../types/taskSuggestion';
 import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
@@ -64,7 +67,7 @@ const SuggestionsAlert = ({
         <div className="d-flex items-center gap-2 ">
           {showSuggestedBy && (
             <>
-              <StarIcon width={14} />
+              <StarIcon size={14} />
               <Typography className="font-italic" color="secondary">
                 {t('label.suggested-by')}
               </Typography>

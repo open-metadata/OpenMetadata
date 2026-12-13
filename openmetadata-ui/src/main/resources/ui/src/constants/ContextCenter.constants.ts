@@ -161,7 +161,7 @@ export const VISIBILITY_OPTIONS = [
     labelKey: 'label.entity',
     descriptionKey: 'message.visible-to-linked-entities',
     badgeColor: 'orange' as const,
-    iconName: 'Database01' as const,
+    iconName: 'Database' as const,
   },
   {
     id: ShareVisibility.Private,

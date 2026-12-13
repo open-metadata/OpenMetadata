@@ -33,8 +33,14 @@ import { EntityType } from '../../../../enums/entity.enum';
 import { File } from '../../../../generated/entity/data/file';
 import { Column, TagSource } from '../../../../generated/entity/data/table';
 import { TagLabel } from '../../../../generated/type/tagLabel';
+import { useColumnSearch } from '../../../../hooks/useColumnSearch';
 import { useTreeTagFilter } from '../../../../hooks/useTreeTagFilter';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
+import {
+  highlightSearchArrayElement,
+  highlightSearchText,
+  renderHighlightedText,
+} from '../../../../utils/EntitySearchUtils';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { columnFilterIcon } from '../../../../utils/TableColumn.util';
 import {
@@ -49,6 +55,7 @@ import {
 } from '../../../../utils/TableUtils';
 import withSuspenseFallback from '../../../AppRouter/withSuspenseFallback';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import NoSearchResultsPlaceholder from '../../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { EntityAttachmentProvider } from '../../../common/EntityDescription/EntityAttachmentProvider/EntityAttachmentProvider';
 import { ColumnsType } from '../../../common/Table/Table.interface';
 import Table from '../../../common/Table/TableV2';
@@ -76,6 +83,7 @@ function FileColumnsTable() {
   const [editFileColumnDescription, setEditFileColumnDescription] =
     useState<Column>();
 
+  const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
   const deleted = fileDetails?.deleted;
 
   // Consumer via useGenericContext(). Original local names kept (used throughout this
@@ -142,6 +150,10 @@ function FileColumnsTable() {
 
   const { tagFilterState, filteredData, handleTableChange } =
     useTreeTagFilter(prunedChildrenSchema);
+  const { searchText, searchedData, searchProps } = useColumnSearch(
+    filteredData,
+    setExpandedRowKeys
+  );
 
   const columns: ColumnsType<Column> = useMemo(
     () => [
@@ -168,14 +180,16 @@ function FileColumnsTable() {
                     'm-b-0 d-block break-word tw:text-primary'
                   )}
                   data-testid="column-name">
-                  {name}
+                  {renderHighlightedText(highlightSearchText(name, searchText))}
                 </Typography>
               </div>
               {isEmpty(displayName) ? null : (
                 <Typography
                   className="m-b-0 d-block break-word tw:text-primary"
                   data-testid="column-display-name">
-                  {getEntityName(record)}
+                  {renderHighlightedText(
+                    highlightSearchText(getEntityName(record), searchText)
+                  )}
                 </Typography>
               )}
             </div>
@@ -199,7 +213,10 @@ function FileColumnsTable() {
               title={toLower(dataTypeDisplay)}
               triggerClassName="tw:block tw:min-w-0">
               <Typography ellipsis className="cursor-pointer tw:text-primary">
-                {dataTypeDisplay ?? record.dataType}
+                {highlightSearchArrayElement(
+                  dataTypeDisplay ?? record.dataType,
+                  searchText
+                )}
               </Typography>
             </Tooltip>
           );
@@ -214,7 +231,7 @@ function FileColumnsTable() {
           <TableDescription
             columnData={{
               fqn: record.fullyQualifiedName ?? '',
-              field: record.description,
+              field: highlightSearchText(record.description, searchText),
             }}
             entityFqn={fileDetails?.fullyQualifiedName ?? ''}
             entityType={EntityType.FILE}
@@ -281,6 +298,7 @@ function FileColumnsTable() {
       editFileColumnDescription,
       getEntityName,
       handleFileColumnTagChange,
+      searchText,
       tagFilterState,
     ]
   );
@@ -299,15 +317,25 @@ function FileColumnsTable() {
         className="align-table-filter-left"
         columns={columns}
         data-testid="file-columns-table"
-        dataSource={filteredData}
+        dataSource={searchedData}
         defaultVisibleColumns={DEFAULT_WORKSHEET_DATA_MODEL_VISIBLE_COLUMNS}
         expandable={{
           ...getTableExpandableConfig<Column>(),
           rowExpandable: (record) => !isEmpty(record.children),
+          expandedRowKeys,
+          onExpandedRowsChange: (keys) => setExpandedRowKeys(keys as string[]),
+        }}
+        locale={{
+          emptyText: (
+            <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+              <NoSearchResultsPlaceholder data-testid="search-error-placeholder" />
+            </div>
+          ),
         }}
         pagination={false}
         rowKey="fullyQualifiedName"
         scroll={TABLE_SCROLL_VALUE}
+        searchProps={searchProps}
         size="small"
         staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
         onChange={handleTableChange}

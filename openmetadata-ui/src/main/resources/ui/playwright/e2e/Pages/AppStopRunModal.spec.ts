@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { expect, test } from '../../support/fixtures/base';
 import { redirectToHomePage } from '../../utils/common';
@@ -47,171 +48,194 @@ test.describe('App Stop Run Modal', () => {
     await redirectToHomePage(page);
   });
 
-  test('should show stop button for running app runs with supportsInterrupt=true', async ({
-    page,
-  }) => {
-    await page.route(`**/api/v1/apps/name/${MOCK_APP_NAME}*`, async (route) => {
-      await route.fulfill({ json: MOCK_APP });
-    });
+  test(
+    'should show stop button for running app runs with supportsInterrupt=true',
+    migratedTo.browser(
+      'src/test/browser/settings/AppRunsAndLiveIndexing.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.route(
+        `**/api/v1/apps/name/${MOCK_APP_NAME}*`,
+        async (route) => {
+          await route.fulfill({ json: MOCK_APP });
+        }
+      );
 
-    await page.route(
-      `**/api/v1/apps/name/${MOCK_APP_NAME}/status*`,
-      async (route) => {
+      await page.route(
+        `**/api/v1/apps/name/${MOCK_APP_NAME}/status*`,
+        async (route) => {
+          await route.fulfill({
+            json: {
+              data: [
+                {
+                  ...MOCK_RUNNING_RUN,
+                  id: `${MOCK_RUNNING_RUN.appId}-${MOCK_RUNNING_RUN.runType}-${MOCK_RUNNING_RUN.timestamp}`,
+                },
+              ],
+              paging: { total: 1 },
+            },
+          });
+        }
+      );
+
+      await page.route(/\/api\/v1\/apps\?/, async (route) => {
         await route.fulfill({
           json: {
-            data: [
-              {
-                ...MOCK_RUNNING_RUN,
-                id: `${MOCK_RUNNING_RUN.appId}-${MOCK_RUNNING_RUN.runType}-${MOCK_RUNNING_RUN.timestamp}`,
-              },
-            ],
+            data: [MOCK_APP],
             paging: { total: 1 },
           },
         });
-      }
-    );
-
-    await page.route(/\/api\/v1\/apps\?/, async (route) => {
-      await route.fulfill({
-        json: {
-          data: [MOCK_APP],
-          paging: { total: 1 },
-        },
       });
-    });
 
-    const appsResponse = page.waitForResponse(
-      `**/api/v1/apps?limit=12&include=non-deleted`
-    );
-    await settingClick(page, GlobalSettingOptions.APPLICATIONS);
-    await appsResponse;
+      const appsResponse = page.waitForResponse(
+        `**/api/v1/apps?limit=12&include=non-deleted`
+      );
+      await settingClick(page, GlobalSettingOptions.APPLICATIONS);
+      await appsResponse;
 
-    await page.click(
-      `[data-testid="data-insights-application-card"] [data-testid="config-btn"]`
-    );
+      await page.click(
+        `[data-testid="data-insights-application-card"] [data-testid="config-btn"]`
+      );
 
-    await page.getByRole('tab', { name: 'Recent Runs' }).click();
+      await page.getByRole('tab', { name: 'Recent Runs' }).click();
 
-    await expect(page.getByTestId('stop-button')).toBeVisible();
-  });
+      await expect(page.getByTestId('stop-button')).toBeVisible();
+    }
+  );
 
-  test('should open stop modal when stop button is clicked and call stop API with runId', async ({
-    page,
-  }) => {
-    let stopApiCalled = false;
-    let stopApiUrl = '';
+  test(
+    'should open stop modal when stop button is clicked and call stop API with runId',
+    migratedTo.browser(
+      'src/test/browser/settings/AppRunsAndLiveIndexing.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      let stopApiCalled = false;
+      let stopApiUrl = '';
 
-    await page.route(`**/api/v1/apps/name/${MOCK_APP_NAME}*`, async (route) => {
-      await route.fulfill({ json: MOCK_APP });
-    });
+      await page.route(
+        `**/api/v1/apps/name/${MOCK_APP_NAME}*`,
+        async (route) => {
+          await route.fulfill({ json: MOCK_APP });
+        }
+      );
 
-    await page.route(
-      `**/api/v1/apps/stop/${MOCK_APP_NAME}**`,
-      async (route) => {
-        stopApiCalled = true;
-        stopApiUrl = route.request().url();
-        await route.fulfill({ status: 200, json: {} });
-      }
-    );
+      await page.route(
+        `**/api/v1/apps/stop/${MOCK_APP_NAME}**`,
+        async (route) => {
+          stopApiCalled = true;
+          stopApiUrl = route.request().url();
+          await route.fulfill({ status: 200, json: {} });
+        }
+      );
 
-    await page.route(
-      `**/api/v1/apps/name/${MOCK_APP_NAME}/status*`,
-      async (route) => {
+      await page.route(
+        `**/api/v1/apps/name/${MOCK_APP_NAME}/status*`,
+        async (route) => {
+          await route.fulfill({
+            json: {
+              data: [
+                {
+                  ...MOCK_RUNNING_RUN,
+                  id: `${MOCK_RUNNING_RUN.appId}-${MOCK_RUNNING_RUN.runType}-${MOCK_RUNNING_RUN.timestamp}`,
+                },
+              ],
+              paging: { total: 1 },
+            },
+          });
+        }
+      );
+
+      await page.route(/\/api\/v1\/apps\?/, async (route) => {
         await route.fulfill({
           json: {
-            data: [
-              {
-                ...MOCK_RUNNING_RUN,
-                id: `${MOCK_RUNNING_RUN.appId}-${MOCK_RUNNING_RUN.runType}-${MOCK_RUNNING_RUN.timestamp}`,
-              },
-            ],
+            data: [MOCK_APP],
             paging: { total: 1 },
           },
         });
-      }
-    );
-
-    await page.route(/\/api\/v1\/apps\?/, async (route) => {
-      await route.fulfill({
-        json: {
-          data: [MOCK_APP],
-          paging: { total: 1 },
-        },
       });
-    });
 
-    const appsResponse = page.waitForResponse(
-      `**/api/v1/apps?limit=12&include=non-deleted`
-    );
-    await settingClick(page, GlobalSettingOptions.APPLICATIONS);
-    await appsResponse;
+      const appsResponse = page.waitForResponse(
+        `**/api/v1/apps?limit=12&include=non-deleted`
+      );
+      await settingClick(page, GlobalSettingOptions.APPLICATIONS);
+      await appsResponse;
 
-    await page.click(
-      `[data-testid="data-insights-application-card"] [data-testid="config-btn"]`
-    );
+      await page.click(
+        `[data-testid="data-insights-application-card"] [data-testid="config-btn"]`
+      );
 
-    await page.getByRole('tab', { name: 'Recent Runs' }).click();
+      await page.getByRole('tab', { name: 'Recent Runs' }).click();
 
-    await page.click('[data-testid="stop-button"]');
+      await page.click('[data-testid="stop-button"]');
 
-    await expect(page.getByTestId('stop-modal')).toBeVisible();
+      await expect(page.getByTestId('stop-modal')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Confirm' }).click();
+      await page.getByRole('button', { name: 'Confirm' }).click();
 
-    await expect.poll(() => stopApiCalled, { timeout: 5000 }).toBe(true);
+      await expect.poll(() => stopApiCalled, { timeout: 5000 }).toBe(true);
 
-    expect(stopApiUrl).toContain(`runId=${MOCK_RUN_ID}`);
-  });
+      expect(stopApiUrl).toContain(`runId=${MOCK_RUN_ID}`);
+    }
+  );
 
-  test('should close stop modal when cancel is clicked', async ({ page }) => {
-    await page.route(`**/api/v1/apps/name/${MOCK_APP_NAME}*`, async (route) => {
-      await route.fulfill({ json: MOCK_APP });
-    });
+  test(
+    'should close stop modal when cancel is clicked',
+    migratedTo.browser(
+      'src/test/browser/settings/AppRunsAndLiveIndexing.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.route(
+        `**/api/v1/apps/name/${MOCK_APP_NAME}*`,
+        async (route) => {
+          await route.fulfill({ json: MOCK_APP });
+        }
+      );
 
-    await page.route(
-      `**/api/v1/apps/name/${MOCK_APP_NAME}/status*`,
-      async (route) => {
+      await page.route(
+        `**/api/v1/apps/name/${MOCK_APP_NAME}/status*`,
+        async (route) => {
+          await route.fulfill({
+            json: {
+              data: [
+                {
+                  ...MOCK_RUNNING_RUN,
+                  id: `${MOCK_RUNNING_RUN.appId}-${MOCK_RUNNING_RUN.runType}-${MOCK_RUNNING_RUN.timestamp}`,
+                },
+              ],
+              paging: { total: 1 },
+            },
+          });
+        }
+      );
+
+      await page.route(/\/api\/v1\/apps\?/, async (route) => {
         await route.fulfill({
           json: {
-            data: [
-              {
-                ...MOCK_RUNNING_RUN,
-                id: `${MOCK_RUNNING_RUN.appId}-${MOCK_RUNNING_RUN.runType}-${MOCK_RUNNING_RUN.timestamp}`,
-              },
-            ],
+            data: [MOCK_APP],
             paging: { total: 1 },
           },
         });
-      }
-    );
-
-    await page.route(/\/api\/v1\/apps\?/, async (route) => {
-      await route.fulfill({
-        json: {
-          data: [MOCK_APP],
-          paging: { total: 1 },
-        },
       });
-    });
 
-    const appsResponse = page.waitForResponse(
-      `**/api/v1/apps?limit=12&include=non-deleted`
-    );
-    await settingClick(page, GlobalSettingOptions.APPLICATIONS);
-    await appsResponse;
+      const appsResponse = page.waitForResponse(
+        `**/api/v1/apps?limit=12&include=non-deleted`
+      );
+      await settingClick(page, GlobalSettingOptions.APPLICATIONS);
+      await appsResponse;
 
-    await page.click(
-      `[data-testid="data-insights-application-card"] [data-testid="config-btn"]`
-    );
+      await page.click(
+        `[data-testid="data-insights-application-card"] [data-testid="config-btn"]`
+      );
 
-    await page.getByRole('tab', { name: 'Recent Runs' }).click();
+      await page.getByRole('tab', { name: 'Recent Runs' }).click();
 
-    await page.click('[data-testid="stop-button"]');
+      await page.click('[data-testid="stop-button"]');
 
-    await expect(page.getByTestId('stop-modal')).toBeVisible();
+      await expect(page.getByTestId('stop-modal')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Cancel' }).click();
+      await page.getByRole('button', { name: 'Cancel' }).click();
 
-    await expect(page.getByTestId('stop-modal')).not.toBeVisible();
-  });
+      await expect(page.getByTestId('stop-modal')).not.toBeVisible();
+    }
+  );
 });

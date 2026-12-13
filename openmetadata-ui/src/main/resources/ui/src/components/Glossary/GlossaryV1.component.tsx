@@ -28,11 +28,11 @@ import { GlossaryTerm } from '../../generated/entity/data/glossaryTerm';
 import { PageType } from '../../generated/system/ui/page';
 import { refreshGlossaryProposals } from '../../hooks/governance/glossary/useGlossaryProposals';
 import { useCustomPages } from '../../hooks/useCustomPages';
+import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { VERSION_VIEW_GLOSSARY_PERMISSION } from '../../mocks/Glossary.mock';
 import {
   addGlossaryTerm,
   getFirstLevelGlossaryTermsPaginated,
-  ListGlossaryTermsParams,
   patchGlossaryTerm,
 } from '../../rest/glossaryAPI';
 import { updateGlossaryTermByFqn } from '../../utils/GlossaryPureUtils';
@@ -76,6 +76,22 @@ const getActiveGlossaryPermission = (
 const getActiveGlossaryEntityType = (isGlossaryActive: boolean) =>
   isGlossaryActive ? EntityType.GLOSSARY : EntityType.GLOSSARY_TERM;
 
+// A child added from a table row is created under that row's term, so its permission counts,
+// not the permission of the glossary or term the page shows.
+const useCanCreatePropertyUnder = (
+  drawerTermFqn: string | undefined,
+  isDrawerOpen: boolean,
+  canCreateUnderOpenEntity: boolean
+) => {
+  const { canCreateProperty } = useEntityPermissions(
+    ResourceEntity.GLOSSARY_TERM,
+    drawerTermFqn ?? '',
+    { enabled: isDrawerOpen && Boolean(drawerTermFqn) }
+  );
+
+  return drawerTermFqn ? canCreateProperty : canCreateUnderOpenEntity;
+};
+
 const GlossaryV1 = ({
   isGlossaryActive,
   selectedData,
@@ -102,7 +118,7 @@ const GlossaryV1 = ({
   const navigate = useNavigate();
   const [activeGlossaryTerm, setActiveGlossaryTerm] =
     useState<GlossaryTerm | null>(null);
-  const { getEntityPermission } = usePermissionProvider();
+  const { getEntityPermissionByFqn } = usePermissionProvider();
   const [isLoading, setIsLoading] = useState(true);
   const [isPermissionLoading, setIsPermissionLoading] = useState(false);
   const { setGlossaryFunctionRef } = useGlossaryStore();
@@ -125,59 +141,16 @@ const GlossaryV1 = ({
     glossaryChildTerms,
     setGlossaryChildTerms,
     insertNewGlossaryTermToChildTerms,
-    termsLoading,
     setTermsLoading,
   } = useGlossaryStore();
 
   const { id, fullyQualifiedName } = activeGlossary ?? {};
 
-  const [afterCursor, setAfterCursor] = useState<string | undefined>(undefined);
-  const [hasMore, setHasMore] = useState(true);
-
-  const fetchGlossaryTerm = async (
-    params?: ListGlossaryTermsParams,
-    refresh?: boolean,
-    append?: boolean
-  ) => {
-    if (!append) {
-      refresh ? setTermsLoading(true) : setIsLoading(true);
-    }
-
-    try {
-      const { data, paging } = await getFirstLevelGlossaryTermsPaginated(
-        params?.glossary ?? params?.parent ?? '',
-        PAGE_SIZE_LARGE,
-        append ? afterCursor : undefined
-      );
-
-      if (append) {
-        // Append to existing terms
-        const currentTerms = glossaryChildTerms || [];
-        const mergedTerms = [...currentTerms, ...(data as ModifiedGlossary[])];
-        setGlossaryChildTerms(mergedTerms);
-      } else {
-        // Replace terms
-        setGlossaryChildTerms(data as ModifiedGlossary[]);
-      }
-
-      // Update cursor for next page
-      setAfterCursor(paging?.after);
-      // Check if there are more terms to load
-      setHasMore(paging?.after !== undefined);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      if (!append) {
-        refresh ? setTermsLoading(false) : setIsLoading(false);
-      }
-    }
-  };
-
   const fetchGlossaryPermission = async () => {
     try {
-      const response = await getEntityPermission(
+      const response = await getEntityPermissionByFqn(
         ResourceEntity.GLOSSARY,
-        selectedData?.id as string
+        selectedData?.fullyQualifiedName as string
       );
       setGlossaryPermission(response);
 
@@ -191,9 +164,9 @@ const GlossaryV1 = ({
 
   const fetchGlossaryTermPermission = async () => {
     try {
-      const response = await getEntityPermission(
+      const response = await getEntityPermissionByFqn(
         ResourceEntity.GLOSSARY_TERM,
-        selectedData?.id as string
+        selectedData?.fullyQualifiedName as string
       );
       setGlossaryTermPermission(response);
 
@@ -215,24 +188,21 @@ const GlossaryV1 = ({
     setIsDelete(false);
   };
 
-  const loadGlossaryTerms = useCallback(
-    (refresh = false, append = false) => {
-      fetchGlossaryTerm(
-        isGlossaryActive
-          ? { glossary: fullyQualifiedName }
-          : { parent: fullyQualifiedName },
-        refresh,
-        append
+  // Refreshes the terms table after an owners edit, an import or a term move.
+  const loadGlossaryTerms = useCallback(async () => {
+    setTermsLoading(true);
+    try {
+      const { data } = await getFirstLevelGlossaryTermsPaginated(
+        fullyQualifiedName ?? '',
+        PAGE_SIZE_LARGE
       );
-    },
-    [fullyQualifiedName, isGlossaryActive, afterCursor]
-  );
-
-  const loadMoreTerms = useCallback(() => {
-    if (hasMore && !termsLoading) {
-      loadGlossaryTerms(false, true);
+      setGlossaryChildTerms(data as ModifiedGlossary[]);
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    } finally {
+      setTermsLoading(false);
     }
-  }, [hasMore, termsLoading, loadGlossaryTerms]);
+  }, [fullyQualifiedName, setGlossaryChildTerms, setTermsLoading]);
 
   const handleGlossaryTermModalAction = useCallback(
     (editMode: boolean, glossaryTerm: GlossaryTerm | null) => {
@@ -374,7 +344,7 @@ const GlossaryV1 = ({
     );
 
     await updateGlossary(newGlossary);
-    shouldRefreshTerms && loadGlossaryTerms(true);
+    shouldRefreshTerms && loadGlossaryTerms();
   };
 
   const initPermissions = async () => {
@@ -398,41 +368,21 @@ const GlossaryV1 = ({
     }
   };
 
+  // GlossaryTermTab loads its own rows, so the page waits only for the permission.
   const initializeGlossary = async () => {
     try {
-      const permission = await initPermissions();
-      // Derived from the just-fetched return value, not the `glossaryPermission`/
-      // `glossaryTermPermission` state: state updates are async, so reading state
-      // here would race the pending update and see the previous permission.
-      // `DEFAULT_ENTITY_PERMISSION` (all-false) fallback preserves the old
-      // `permission?.ViewAll || permission?.ViewBasic` behavior for an
-      // undefined/falsy return.
-      if (
-        getDerivedPermissionFlags(permission ?? DEFAULT_ENTITY_PERMISSION)
-          .hasViewAccess
-      ) {
-        // Only load terms if we're viewing a glossary term, not a glossary
-        // GlossaryTermTab handles pagination for glossaries
-        if (!isGlossaryActive) {
-          loadGlossaryTerms();
-        } else {
-          setIsLoading(false);
-        }
-      } else {
-        setIsLoading(false);
-      }
+      await initPermissions();
     } catch {
-      // Permission fetch already showed an error toast; ensure loading state is cleared
+      // Permission fetch already showed an error toast
+    } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
     if (id && !action) {
-      // Clear terms and reset pagination when switching entities
+      // Clear terms when switching entities
       setGlossaryChildTerms([]);
-      setAfterCursor(undefined);
-      setHasMore(true);
       initializeGlossary();
     }
 
@@ -448,10 +398,9 @@ const GlossaryV1 = ({
         handleGlossaryTermModalAction(false, term ?? null),
       onEditGlossaryTerm: (term) =>
         handleGlossaryTermModalAction(true, term ?? null),
-      refreshGlossaryTerms: () => loadGlossaryTerms(true),
-      loadMoreTerms: loadMoreTerms,
+      refreshGlossaryTerms: loadGlossaryTerms,
     });
-  }, [loadGlossaryTerms, handleGlossaryTermModalAction, loadMoreTerms]);
+  }, [loadGlossaryTerms, handleGlossaryTermModalAction]);
 
   const toggleTabExpanded = () => {
     setIsTabExpanded(!isTabExpanded);
@@ -467,6 +416,19 @@ const GlossaryV1 = ({
   const glossaryFlags = useMemo(
     () => getDerivedPermissionFlags(glossaryPermission),
     [glossaryPermission]
+  );
+
+  const canCreateProperty = useCanCreatePropertyUnder(
+    activeGlossaryTerm?.fullyQualifiedName,
+    isEditModalOpen,
+    getDerivedPermissionFlags(
+      getActiveGlossaryPermission(
+        isGlossaryActive,
+        glossaryPermission,
+        glossaryTermPermission
+      ),
+      selectedData?.deleted
+    ).canCreateProperty
   );
 
   const glossaryContent = useMemo(() => {
@@ -561,7 +523,12 @@ const GlossaryV1 = ({
 
       {isEditModalOpen && (
         <GlossaryTermDrawer
+          canCreateProperty={canCreateProperty}
           editMode={editMode}
+          glossaryFQN={
+            activeGlossaryTerm?.glossary?.fullyQualifiedName ??
+            (isGlossaryActive ? selectedData.fullyQualifiedName : undefined)
+          }
           glossaryTermFQN={activeGlossaryTerm?.fullyQualifiedName}
           onCancel={handleGlossaryTermDrawerClose}
           onSave={handleGlossaryTermSave}

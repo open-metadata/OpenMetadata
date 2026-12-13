@@ -93,7 +93,10 @@ public final class OntologyChangeOperationExecutor {
               UPSERT_PROPERTY,
               DELETE_PROPERTY,
               UPSERT_AXIOM,
-              DELETE_AXIOM -> nativeExecutor().execute(uriInfo, user, operation);
+              DELETE_AXIOM,
+              UPSERT_SHAPE -> nativeExecutor().execute(uriInfo, user, operation);
+          case UPSERT_BINDING -> throw new BadRequestException(
+              "A binding operation is written through the bindings of its class, as a caller");
         };
     return outcome;
   }
@@ -122,6 +125,10 @@ public final class OntologyChangeOperationExecutor {
   private OperationOutcome upsertTerm(
       final UriInfo uriInfo, final String user, final OntologyChangeOperation operation) {
     final GlossaryTerm term = JsonUtils.deepCopy(operation.getTerm(), GlossaryTerm.class);
+    // The change set is authorized as an edit of the glossary, which does not cover properties;
+    // a PUT keeps the stored definitions and values the term leaves out.
+    term.setPropertyDefinitions(null);
+    term.setPropertyValues(null);
     prepareTerm(term, user);
     final boolean isUpdate =
         operation.getOperationType() == OntologyChangeOperationType.UPDATE_TERM;

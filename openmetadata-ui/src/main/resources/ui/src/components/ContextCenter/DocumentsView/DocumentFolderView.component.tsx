@@ -240,7 +240,7 @@ const FolderFileRow = ({ file }: { file: ContextFile }) => (
       />
       <Typography
         ellipsis
-        className="tw:truncate tw:text-secondary tw:max-w-[70%]"
+        className="tw:text-secondary"
         size="text-sm"
         weight="medium">
         {getEntityName(file)}
@@ -313,8 +313,8 @@ const FolderTreeItem = ({
   } = deriveFolderFilesState({ folderState, isExpanded, isFolderLoading });
   const toggleLabel =
     isFolderFilesExpanded && !hasMore
-      ? t('label.show-less')
-      : t('label.view-more');
+      ? t('label.show-less-lowercase')
+      : t('label.show-more-lowercase');
 
   return (
     <Tree.Item

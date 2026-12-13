@@ -73,6 +73,8 @@ import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.approval.ChangeRequestKeys;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
 
 // Each test deploys its own Enforce workflow, which receives the signals of every event on its
 // entity type, so the class runs alone instead of beside the shared-lane tests.
@@ -505,6 +507,37 @@ class ChangeRequestResourceIT {
     ChangeRequest request = stageAsUser2(glossary);
     assertNotEquals(suspended.getId(), request.getWorkflowDefinitionId());
     awaitOpenApprovalTask(glossary.getFullyQualifiedName());
+  }
+
+  // A request admitted while its workflow was active can be delivered after a suspend: a delayed
+  // first attempt or a retry. The trigger stays active while suspended, so delivery must still find
+  // no workflow to take it and fail, which keeps the request queued for the resume to redeliver.
+  @Test
+  void aChangeRequestSignalFindsNoListenerWhileItsWorkflowIsSuspended(TestNamespace ns) {
+    Glossary glossary = gatedGlossary(ns);
+    WorkflowDefinition workflow =
+        deployWorkflow(
+            ns,
+            Entity.GLOSSARY,
+            "\"description\"",
+            "",
+            filterScopedTo(glossary.getFullyQualifiedName()));
+    String signal = ChangeRequestKeys.submittedSignalId(workflow.getName(), Entity.GLOSSARY);
+    assertTrue(
+        WorkflowHandler.getInstance()
+                .getRuntimeService()
+                .createEventSubscriptionQuery()
+                .eventType("signal")
+                .eventName(signal)
+                .count()
+            > 0,
+        "the workflow listens for " + signal);
+
+    suspendWorkflow(workflow);
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> WorkflowHandler.getInstance().triggerWithRequiredSignal(signal, Map.of()));
   }
 
   @Test

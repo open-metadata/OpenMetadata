@@ -64,12 +64,15 @@ interface ConditionBuilderValueControlProps {
 }
 
 // These fields hold glossary-term FQNs, so they get the tree picker.
-const GLOSSARY_TERM_CONDITION_FIELDS: string[] = ['glossary', 'relatedTerms'];
+const GLOSSARY_TERM_CONDITION_FIELDS: Set<string> = new Set([
+  'glossary',
+  'relatedTerms',
+]);
 
 const isGlossaryTermConditionField = (
   fieldDef: ConditionFieldDefinition | undefined
 ): boolean =>
-  Boolean(fieldDef && GLOSSARY_TERM_CONDITION_FIELDS.includes(fieldDef.value));
+  Boolean(fieldDef && GLOSSARY_TERM_CONDITION_FIELDS.has(fieldDef.value));
 
 // A chip has no room for supporting text, so the parent goes into its label.
 const getChipLabel = (option: ConditionBuilderOption | undefined) =>

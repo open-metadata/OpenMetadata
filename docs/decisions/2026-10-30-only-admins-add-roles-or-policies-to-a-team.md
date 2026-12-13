@@ -1,7 +1,7 @@
 # Only an admin adds roles or policies to a team
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-30 (initial) · v2 2026-11-13 (MCP `create_entity` applies the same check) · v3 2026-11-26 (user CSV import applies the closed-team rule)
+- **Revisions:** v1 2026-10-30 (initial) · v2 2026-11-13 (MCP `create_entity` applies the same check) · v3 2026-11-26 (user CSV import applies the closed-team rule) · v4 2026-12-03 (Guard adds the tests for leaving a closed team)
 - **Deciders:** Sonika Shah
 - **Guard:** `TeamResourceIT` (`test_ownerCannotAddRolesOrPoliciesToOwnTeam`,
   `test_ownerCannotAddRolesToOwnTeamThroughPut`, `test_ownerCanOnlyMoveOwnTeamUnderTeamTheyCanEdit`,
@@ -9,7 +9,10 @@
   `test_importCsv_ownerDryRunReimportsNestedHierarchy`),
   `BotImpersonationIT.test_impersonatedAdmin_cannotAddTeamRolesOrImportTeams`,
   `UserResourceIT`
-  (`test_patchUser_joinClosedTeamWithReplace_forbiddenForNonAdmin`),
+  (`test_patchUser_joinClosedTeamWithReplace_forbiddenForNonAdmin`,
+  `test_nonAdmin_cannotLeaveClosedTeam`),
+  `UserTeamAssignmentPrivilegeIT` (`test_selfUpdate_cannotLeaveClosedTeam`,
+  `test_selfUpdate_canLeaveOpenTeam`, `test_adminRemoval_fromClosedTeam_stillWorks`),
   `CreateEntityToolTest#aNonAdminCannotCreateATeamWithDefaultRoles`,
   `UserImportPrivilegeEscalationIT` (closed-team cases)
 
@@ -50,3 +53,8 @@ User CSV import, direct and `importAsync`, applies the same closed-team check as
 in, as a `PATCH` is. The check lives in `UserRepository.changesClosedTeamMembership`, which
 `UserResource` and the user importer both call, so the two cannot drift. A dry run reports the
 same rejection as a real run.
+
+## Amendment: Guard adds the tests for leaving a closed team (v4)
+
+No rule changes. The Guard list adds the tests that cover a user leaving a team that is
+not joinable.

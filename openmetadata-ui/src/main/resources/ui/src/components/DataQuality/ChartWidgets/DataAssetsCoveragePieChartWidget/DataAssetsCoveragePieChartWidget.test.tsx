@@ -197,7 +197,14 @@ describe('DataAssetsCoveragePieChartWidget', () => {
             { bool: { should: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }] } },
             { term: { 'service.name.keyword': 'mysql' } },
             { term: { deleted: false } },
-            { term: { 'domains.fullyQualifiedName': 'Finance' } },
+            {
+              bool: {
+                should: [
+                  { term: { 'domains.fullyQualifiedName': 'Finance' } },
+                  { prefix: { 'domains.fullyQualifiedName': 'Finance.' } },
+                ],
+              },
+            },
           ],
           must_not: [{ exists: { field: 'testSuite.id' } }],
         },

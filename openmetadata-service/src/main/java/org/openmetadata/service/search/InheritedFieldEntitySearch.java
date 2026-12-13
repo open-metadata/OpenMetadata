@@ -267,10 +267,14 @@ public interface InheritedFieldEntitySearch {
           .build();
     }
 
-    public static InheritedFieldQuery forDataProduct(String dataProductFqn, int offset, int limit) {
+    /**
+     * Matched by id, not name: a product deleted and created again under the same name has a new
+     * id, so asset documents the old product's asynchronous cleanup has not reached yet stay out.
+     */
+    public static InheritedFieldQuery forDataProduct(String dataProductId, int offset, int limit) {
       return builder()
-          .fieldPath("dataProducts.fullyQualifiedName")
-          .fieldValue(dataProductFqn)
+          .fieldPath("dataProducts.id")
+          .fieldValue(dataProductId)
           .supportsHierarchy(false)
           .filterType(QueryFilterType.GENERIC)
           .includeDeleted(false)

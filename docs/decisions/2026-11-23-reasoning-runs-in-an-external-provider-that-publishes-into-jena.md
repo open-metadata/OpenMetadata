@@ -1,7 +1,7 @@
 # Reasoning runs in an external provider that publishes its results into Jena
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-23 (initial)
+- **Revisions:** v1 2026-11-23 (initial) · v2 2026-12-11 (retire the legacy app and rule API)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** reviewer, until the `ReasoningProvider` interface and its contract tests land
 - **Related:** supersedes the [Fuseki-native reasoning plan](../plans/2026-10-07-fuseki-native-reasoning.md);
@@ -12,6 +12,19 @@
   [#37808](https://github.com/open-metadata/OpenMetadata/pull/37808),
   [open-metadata/jena#17](https://github.com/open-metadata/jena/pull/17),
   [open-metadata/jena#18](https://github.com/open-metadata/jena/pull/18)
+
+## Amendment 2026-12-11
+
+ADR:2026-12-10-retire-the-rdf-inference-app-and-rule-api retires the scheduled
+`RdfInferenceApp`, rule administration API, and validator. The upgrade keeps stored
+rule metadata and inferred graphs for historical reads, and the materialized inference
+setting controls SPARQL access to those graphs on Fuseki.
+
+This amendment supersedes the original assignments to `RdfInferenceApp` in the
+freshness and compaction clauses below. It also supersedes the decision to retain
+the rule CRUD API and validator and to deprecate the materialized inference setting. The
+retirement record defines the exclusion required for future refreshes and leaves
+refresh scheduling and lock ownership to the provider integration.
 
 ## Context
 

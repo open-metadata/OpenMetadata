@@ -60,7 +60,6 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
-import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.DatabaseSchemas;
 import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.sdk.models.ListParams;
@@ -578,13 +577,9 @@ public class AnnouncementResourceIT extends BaseEntityIT<Announcement, CreateAnn
 
     created.setCustomTypeName("x".repeat(200));
 
-    // Asserted on the cause, not the thrown type: unlike create, the SDK's update() wraps every
-    // failure in a bare OpenMetadataException, so the typed 400 only survives underneath it.
-    OpenMetadataException error =
-        assertThrows(
-            OpenMetadataException.class, () -> patchEntity(created.getId().toString(), created));
     InvalidRequestException rejected =
-        assertInstanceOf(InvalidRequestException.class, error.getCause());
+        assertThrows(
+            InvalidRequestException.class, () -> patchEntity(created.getId().toString(), created));
     assertTrue(rejected.getMessage().contains("64"));
     assertEquals("Release", getEntity(created.getId().toString()).getCustomTypeName());
   }

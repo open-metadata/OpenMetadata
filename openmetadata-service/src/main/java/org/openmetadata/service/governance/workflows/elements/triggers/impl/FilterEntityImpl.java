@@ -17,6 +17,7 @@ import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
@@ -28,9 +29,11 @@ import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
+import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.jdbi3.RecognizerFeedbackRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.slf4j.Logger;
@@ -83,7 +86,9 @@ public class FilterEntityImpl implements JavaDelegate {
 
     ChangeRequestRun changeRequest = ChangeRequestRun.from(varHandler).orElse(null);
     boolean passesFilter;
-    if (isTagFeedbackCreation(varHandler)) {
+    if (startsNoRun(execution)) {
+      passesFilter = false;
+    } else if (isTagFeedbackCreation(varHandler)) {
       // We skip the entity filtering for this special case
       passesFilter = true;
     } else if (changeRequest != null) {
@@ -113,6 +118,16 @@ public class FilterEntityImpl implements JavaDelegate {
         WorkflowHandler.getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     log.debug("Trigger {} - Entity {} passes filter: {}", workflowKey, entityLinkStr, passesFilter);
     execution.setVariable(PASSES_FILTER_VARIABLE, passesFilter);
+  }
+
+  // A suspended workflow starts no new run; the runs it already started keep going
+  // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started). A run its start
+  // listener marked as a suspended start stays stopped even if the workflow was resumed before this
+  // asynchronous step. Checked before any entity is read, so a suspended workflow costs no load.
+  private boolean startsNoRun(DelegateExecution execution) {
+    return Boolean.TRUE.equals(
+            execution.getVariable(WorkflowInstanceListener.SUSPENDED_START_VARIABLE))
+        || WorkflowHandler.stopsNewRuns(mainWorkflowName(execution));
   }
 
   private boolean isTagFeedbackCreation(WorkflowVariableHandler varHandler) {
@@ -191,8 +206,10 @@ public class FilterEntityImpl implements JavaDelegate {
     } else {
       List<FieldChange> changedFields = getAllChangedFields(change);
       fieldBasedFilter =
-          changedFields.isEmpty()
-              || passesFieldBasedFilter(entityType, changedFields, includeFields, excludedFilter);
+          !isPropertyRemoval(entity, change)
+              && (changedFields.isEmpty()
+                  || passesFieldBasedFilter(
+                      entityType, changedFields, includeFields, excludedFilter));
     }
 
     return fieldBasedFilter && !TriggerEntityFilter.excludes(filterLogic, entity);
@@ -214,6 +231,14 @@ public class FilterEntityImpl implements JavaDelegate {
     boolean mayCarryNoChange() {
       return TriggeringChange.mayCarryNoChange(type);
     }
+  }
+
+  // A term that lost values because their definition left was not edited; the definition change
+  // is what a workflow reviews, and a run here would hold or roll back a value with no property.
+  private boolean isPropertyRemoval(EntityInterface<?> entity, ChangeDescription change) {
+    return entity instanceof GlossaryTerm term
+        && ((GlossaryTermRepository) Entity.getEntityRepository(Entity.GLOSSARY_TERM))
+            .onlyLostUndeclaredValues(term, change);
   }
 
   private List<FieldChange> getAllChangedFields(ChangeDescription changeDescription) {

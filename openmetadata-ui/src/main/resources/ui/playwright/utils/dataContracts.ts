@@ -13,9 +13,8 @@
 import { expect, Locator, Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../constant/common';
 import {
-  DATA_CONTRACT_DETAILS,
-  DATA_CONTRACT_SECURITY_CONSUMER_DETAILS,
   DataContractSecuritySlaData,
+  DATA_CONTRACT_SECURITY_CONSUMER_DETAILS,
 } from '../constant/dataContracts';
 import { SidebarItem } from '../constant/sidebar';
 import { TableClass } from '../support/entity/TableClass';
@@ -561,14 +560,6 @@ export const fillContractName = async (page: Page, name: string) => {
   await page.getByTestId('contract-name').locator('input').fill(name);
 };
 
-export const selectContractStatus = async (page: Page, status: string) => {
-  await selectDropdownOption({
-    page,
-    testId: 'contract-status',
-    optionName: status,
-  });
-};
-
 /**
  * Picks through chooseSelectOption, which reopens a scroll-closed popover.
  * The typed filter is Autocomplete state, so its ArrowDown reopen keeps it.
@@ -608,7 +599,7 @@ export const selectContractOwners = async (page: Page, names: string[]) => {
  * A core Autocomplete does not select on Enter, and a single-select one
  * ignores a pick while it holds a chip, so a previous pick is removed first.
  */
-export const pickContractAutocompleteOption = async (
+const pickContractAutocompleteOption = async (
   page: Page,
   testId: string,
   value: string
@@ -631,10 +622,7 @@ export const pickContractAutocompleteOption = async (
 };
 
 /** The availability time is a segmented field: focus the hour, then type HHmm. */
-export const fillContractAvailabilityTime = async (
-  page: Page,
-  time: string
-) => {
+const fillContractAvailabilityTime = async (page: Page, time: string) => {
   await page.getByTestId('availability').locator('[data-type="hour"]').click();
   await page.keyboard.type(time.replace(':', ''));
 };
@@ -648,23 +636,6 @@ export const expectContractAvailabilityTime = async (
 
   await expect(field.locator('[data-type="hour"]')).toHaveText(hour);
   await expect(field.locator('[data-type="minute"]')).toHaveText(minute);
-};
-
-export const performInitialStepForRules = async (page: Page) => {
-  await page.click('[data-testid="contract"]');
-  await waitForAllLoadersToDisappear(page);
-
-  await expect(page.getByTestId('no-data-placeholder')).toBeVisible();
-  await expect(page.getByTestId('add-contract-button')).toBeVisible();
-
-  await page.getByTestId('add-contract-button').click();
-
-  await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-  await page.getByTestId('create-contract-button').click();
-
-  await expect(page.getByTestId('add-contract-card')).toBeVisible();
-
-  await fillContractName(page, DATA_CONTRACT_DETAILS.name);
 };
 
 export const navigateToContractTab = async (page: Page) => {

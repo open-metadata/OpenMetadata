@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.UriTestUtils.assertHttpStatusFor;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -755,6 +756,38 @@ public class IntakeFormResourceIT {
               InvalidRequestException.class,
               () -> SdkClients.adminClient().dataProducts().create(dpReq));
       assertEquals(400, ex.getStatusCode());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  /**
+   * The settings pages switch a form off with a PATCH of `/enabled` alone, so its fields must
+   * survive and enforcement must stop.
+   */
+  @Test
+  void intakeForm_patchEnabledOff_keepsFieldsAndStopsEnforcement(TestNamespace ns)
+      throws Exception {
+    Domain domain = createDomain(ns);
+    IntakeForm form =
+        createIntakeForm(
+            dataProductFormRequiring(
+                ns.prefix("intake-patch-off"), "dataProductType", "Type", FieldKind.NATIVE));
+    try {
+      patchEntity(
+          INTAKE_FORMS_PATH + "/" + form.getId(),
+          "[{\"op\":\"replace\",\"path\":\"/enabled\",\"value\":false}]");
+
+      IntakeForm patched = getIntakeFormById(form.getId());
+      assertFalse(patched.getEnabled());
+      assertEquals(
+          List.of("dataProductType"),
+          patched.getRequiredFields().stream().map(IntakeFormRequiredField::getFieldPath).toList());
+      assertNotNull(
+          SdkClients.adminClient()
+              .dataProducts()
+              .create(minimalDataProductRequest(ns, domain, "patched-off"))
+              .getId());
     } finally {
       deleteIntakeForm(form.getId());
     }
@@ -1852,6 +1885,86 @@ public class IntakeFormResourceIT {
     } finally {
       deleteIntakeForm(form.getId());
     }
+  }
+
+  /**
+   * The Add Data Product form sends each custom-property type in one shape (dates and times as
+   * formatted strings, numbers as JSON numbers, references as objects); the server must take all of
+   * them when every one is required.
+   */
+  @Test
+  void dataProduct_create_acceptsEveryCustomPropertyTypeTheFormSends(TestNamespace ns)
+      throws Exception {
+    Domain domain = createDomain(ns);
+    GlossaryTerm term =
+        SdkClients.adminClient().glossaryTerms().create(minimalGlossaryTermRequest(ns, "cp-ref"));
+    Map<String, Object> termRef = new LinkedHashMap<>();
+    termRef.put("id", term.getId().toString());
+    termRef.put("type", "glossaryTerm");
+    Map<String, Object> link = new LinkedHashMap<>();
+    link.put("url", "https://example.com/product");
+    link.put("displayText", "Product documentation");
+
+    Map<String, Object> ext = new LinkedHashMap<>();
+    ext.put(ensureTypedCustomProperty("entityReference", List.of("glossaryTerm")), termRef);
+    ext.put(ensureTypedCustomProperty("hyperlink-cp", null), link);
+    ext.put(ensureTypedCustomProperty("integer", null), 42);
+    ext.put(ensureTypedCustomProperty("number", null), 42.5);
+    ext.put(ensureTypedCustomProperty("date-cp", "yyyy-MM-dd"), "2026-01-23");
+    ext.put(ensureTypedCustomProperty("dateTime-cp", "yyyy-MM-dd HH:mm:ss"), "2026-01-23 09:30:00");
+    ext.put(ensureTypedCustomProperty("time-cp", "HH:mm:ss"), "08:45:00");
+    ext.put(ensureTypedCustomProperty("timestamp", null), 1706000000000L);
+    ext.put(
+        ensureTypedCustomProperty("entityReferenceList", List.of("glossaryTerm")),
+        List.of(termRef));
+
+    IntakeForm form =
+        createIntakeForm(
+            new CreateIntakeForm()
+                .withName(ns.prefix("intake-every-type"))
+                .withEntityType(TargetEntityType.DATA_PRODUCT)
+                .withEnabled(Boolean.TRUE)
+                .withFormFields(
+                    ext.keySet().stream()
+                        .map(name -> customPropertyFormField(name, true))
+                        .toList()));
+    try {
+      DataProduct created =
+          SdkClients.adminClient()
+              .dataProducts()
+              .create(minimalDataProductRequest(ns, domain, "every-type").withExtension(ext));
+
+      Map<String, Object> stored =
+          OBJECT_MAPPER.convertValue(created.getExtension(), new TypeReference<>() {});
+      assertEquals(ext.keySet(), stored.keySet());
+    } finally {
+      deleteIntakeForm(form.getId());
+    }
+  }
+
+  /** A dataProduct custom property of `typeName`, named after its type, created once. */
+  private static String ensureTypedCustomProperty(String typeName, Object config) throws Exception {
+    String propertyName = "intakeEvery" + typeName.replace("-cp", "").replace("-", "");
+    OpenMetadataClient client = SdkClients.adminClient();
+    Type type = getTypeByName(client, "dataProduct");
+    if (type.getCustomProperties() != null
+        && type.getCustomProperties().stream().anyMatch(cp -> propertyName.equals(cp.getName()))) {
+      return propertyName;
+    }
+    CustomProperty prop = new CustomProperty();
+    prop.setName(propertyName);
+    prop.setDescription("Custom property registered by IntakeFormResourceIT tests");
+    prop.setPropertyType(getTypeByName(client, typeName).getEntityReference());
+    if (config != null) {
+      CustomPropertyConfig propertyConfig = new CustomPropertyConfig();
+      propertyConfig.setConfig(config);
+      prop.setCustomPropertyConfig(propertyConfig);
+    }
+    client
+        .getHttpClient()
+        .execute(HttpMethod.PUT, "/v1/metadata/types/" + type.getId(), prop, Type.class);
+
+    return propertyName;
   }
 
   @Test

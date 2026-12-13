@@ -1,0 +1,28 @@
+{
+  "$id": "https://open-metadata.org/schema/api/data/declineOntologyDefinitions.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeclineOntologyDefinitionsRequest",
+  "description": "Record that the definitions carried by some operations of one change set are declined. The server reads the stored operations and computes each digest.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.data.DeclineOntologyDefinitions",
+  "properties": {
+    "changeSetId": {
+      "$ref": "../../type/basic.json#/definitions/uuid"
+    },
+    "operationIds": {
+      "type": "array",
+      "items": {
+        "$ref": "../../type/basic.json#/definitions/uuid"
+      },
+      "uniqueItems": true,
+      "minItems": 1,
+      "maxItems": 1000
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 2000
+    }
+  },
+  "required": ["changeSetId", "operationIds"],
+  "additionalProperties": false
+}

@@ -120,10 +120,13 @@ jest.mock('../../../utils/KnowledgePageUtils', () => ({
   updateKnowledgeCenterRecentViewed: jest.fn(),
 }));
 
-jest.mock('../../../utils/FeedUtilsPure', () => ({
-  fetchEntityTaskCountsInto: jest.fn(),
-  fetchEntityActivityCountInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 
 jest.mock('../../../utils/TagClassBase', () => ({

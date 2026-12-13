@@ -30,12 +30,17 @@ import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
+import java.net.URI;
+import java.security.Principal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,17 +50,21 @@ import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.OntologyBindingChange;
 import org.openmetadata.schema.type.OntologyChangeApplicationResult;
 import org.openmetadata.schema.type.OntologyChangeOperation;
 import org.openmetadata.schema.type.OntologyChangeOperationResult;
 import org.openmetadata.schema.type.OntologyChangeOperationResultStatus;
 import org.openmetadata.schema.type.OntologyChangeOperationType;
 import org.openmetadata.schema.type.OntologyChangeSetState;
+import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.OntologyChangeSetRepository;
+import org.openmetadata.service.ontology.OntologyChangeApplicationService.BindingWriter;
 import org.openmetadata.service.ontology.OntologyChangeApplicationService.ChangeTransaction;
 import org.openmetadata.service.ontology.OntologyChangeApplicationService.Dependencies;
 import org.openmetadata.service.ontology.OntologyChangeApplicationService.EntityCacheInvalidator;
 import org.openmetadata.service.ontology.OntologyChangeOperationExecutor.OperationOutcome;
+import org.openmetadata.service.ontology.OntologyConceptBindingService.Access;
 import org.openmetadata.service.util.RestUtil.PutResponse;
 
 class OntologyChangeApplicationServiceTest {
@@ -73,6 +82,9 @@ class OntologyChangeApplicationServiceTest {
   private final EntityCacheInvalidator cacheInvalidator = mock(EntityCacheInvalidator.class);
   private final Clock clock = Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC);
   private final OntologyChangeOperation operation = operation();
+  private final List<BindingWrite> bindingWrites = new ArrayList<>();
+  private BindingWriter bindingWriter = this::recordingAttempt;
+  private int bindingAttempts;
   private OntologyChangeSet changeSet;
   private OntologyChangeApplicationService service;
 
@@ -107,7 +119,8 @@ class OntologyChangeApplicationServiceTest {
             OntologyPackCatalog.bundled(),
             null,
             (install, user) -> {},
-            (jobId, ontologyId) -> null);
+            (jobId, ontologyId) -> null,
+            (caller, applied) -> bindingWriter.attempt(caller, applied));
     service = new OntologyChangeApplicationService(repository, dependencies, clock);
   }
 
@@ -204,6 +217,122 @@ class OntologyChangeApplicationServiceTest {
     verify(executor).execute(uriInfo, USER, operation);
   }
 
+  @Test
+  void writesABindingAsTheCallerWhoAppliesInsideTheTransaction() {
+    final OntologyChangeOperation binding = bindingOperation();
+    final UUID ontologyId = nativeDraftOf(binding);
+    final Access caller = caller();
+
+    final OntologyChangeSet applied = service.apply(caller, changeSetId).getEntity();
+
+    assertEquals(OntologyChangeSetState.APPLIED, applied.getState());
+    assertEquals(List.of(new BindingWrite(caller, ontologyId, binding, true)), bindingWrites);
+    assertEquals(
+        List.of(OntologyChangeOperationResultStatus.APPLIED),
+        applied.getApplicationResult().getResults().stream()
+            .map(OntologyChangeOperationResult::getStatus)
+            .toList());
+    assertEquals(USER, applied.getApplicationResult().getAppliedBy());
+    verify(executor, never()).execute(any(), any(), any());
+  }
+
+  @Test
+  void aRefusedBindingAnswersTheApplyAndRecordsNoFailedApplication() {
+    nativeDraftOf(bindingOperation());
+    bindingWriter =
+        (caller, applied) ->
+            written -> {
+              throw new PreconditionFailedException("the binding changed");
+            };
+
+    final PreconditionFailedException refused =
+        assertThrows(PreconditionFailedException.class, () -> service.apply(caller(), changeSetId));
+
+    assertEquals("the binding changed", refused.getMessage());
+    assertEquals(OntologyChangeSetState.DRAFT, changeSet.getState());
+    assertFalse(transaction.isActive());
+    verify(repository, never()).transition(any(), any(), any(), any(), any());
+    verify(eventPublisher, never()).publish(any(), any(), any());
+  }
+
+  @Test
+  void eachRunOfTheTransactionStartsItsOwnBindingWrites() {
+    final OntologyChangeOperation binding = bindingOperation();
+    final UUID ontologyId = nativeDraftOf(binding);
+    final Access caller = caller();
+    transaction.runTwiceAsAfterADeadlock();
+
+    final OntologyChangeSet applied = service.apply(caller, changeSetId).getEntity();
+
+    assertEquals(2, bindingAttempts);
+    assertEquals(
+        List.of(
+            new BindingWrite(caller, ontologyId, binding, true),
+            new BindingWrite(caller, ontologyId, binding, true)),
+        bindingWrites);
+    assertEquals(1, applied.getApplicationResult().getResults().size());
+  }
+
+  @Test
+  void anApplyWithNoCallerWritesNoBinding() {
+    final OntologyChangeOperation binding = bindingOperation();
+    nativeDraftOf(binding);
+
+    final BadRequestException refused =
+        assertThrows(BadRequestException.class, () -> service.apply(uriInfo, changeSetId, USER));
+
+    assertEquals(
+        "Ontology operation '"
+            + binding.getId()
+            + "' writes a binding, which only a caller of the change set API can apply",
+        refused.getMessage());
+    assertEquals(List.of(), bindingWrites);
+    verify(repository, never()).transition(any(), any(), any(), any(), any());
+  }
+
+  /** Turns the draft into one of an ontology that holds this one operation, and returns its id. */
+  private UUID nativeDraftOf(final OntologyChangeOperation only) {
+    final UUID ontologyId = UUID.randomUUID();
+    changeSet.setGlossaries(List.of());
+    changeSet.setOntology(new EntityReference().withId(ontologyId).withType("ontology"));
+    changeSet.setBaseWorkingRevision(0L);
+    changeSet.setOperations(List.of(only));
+    when(executor.inScope(eq(changeSet), any()))
+        .thenAnswer(invocation -> invocation.<Supplier<Object>>getArgument(1).get());
+    return ontologyId;
+  }
+
+  private Access caller() {
+    final SecurityContext securityContext = mock(SecurityContext.class);
+    final Principal principal = mock(Principal.class);
+    when(principal.getName()).thenReturn(USER);
+    when(securityContext.getUserPrincipal()).thenReturn(principal);
+    return new Access(uriInfo, securityContext);
+  }
+
+  private Function<OntologyChangeOperation, OperationOutcome> recordingAttempt(
+      final Access caller, final OntologyChangeSet applied) {
+    bindingAttempts++;
+    return written -> {
+      bindingWrites.add(
+          new BindingWrite(caller, applied.getOntology().getId(), written, transaction.isActive()));
+      return new OperationOutcome(new EntityReference().withId(UUID.randomUUID()), null);
+    };
+  }
+
+  private record BindingWrite(
+      Access caller, UUID ontologyId, OntologyChangeOperation operation, boolean inTransaction) {}
+
+  private static OntologyChangeOperation bindingOperation() {
+    return new OntologyChangeOperation()
+        .withId(UUID.randomUUID())
+        .withOperationType(OntologyChangeOperationType.UPSERT_BINDING)
+        .withBinding(
+            new OntologyBindingChange()
+                .withClassIri(URI.create("https://example.org/sales/Customer"))
+                .withTableId(UUID.randomUUID()));
+  }
+
   private OntologyChangeSet changeSet(final OntologyChangeApplicationResult result) {
     return new OntologyChangeSet()
         .withId(changeSetId)
@@ -233,19 +362,27 @@ class OntologyChangeApplicationServiceTest {
   private static final class RecordingTransaction implements ChangeTransaction {
     private boolean active;
     private int executionCount;
+    private int runs = 1;
 
     @Override
     public PutResponse<OntologyChangeSet> execute(
         final Supplier<PutResponse<OntologyChangeSet>> work) {
-      PutResponse<OntologyChangeSet> result;
+      PutResponse<OntologyChangeSet> result = null;
       active = true;
       executionCount++;
       try {
-        result = work.get();
+        for (int run = 0; run < runs; run++) {
+          result = work.get();
+        }
       } finally {
         active = false;
       }
       return result;
+    }
+
+    /** A transaction that loses a deadlock rolls back and runs its work again. */
+    private void runTwiceAsAfterADeadlock() {
+      runs = 2;
     }
 
     private boolean isActive() {

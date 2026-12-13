@@ -81,7 +81,10 @@ const TableQueryRightPanel = ({
   };
 
   return (
-    <Box className="query-right-panel tw:h-full tw:w-full" direction="col">
+    <Box
+      // Viewport minus the navbar, the 60px tab bar and an 8px gap.
+      className="tw:h-[calc(100vh-var(--navbar-height)-68px)] tw:w-full tw:overflow-x-hidden tw:overflow-y-scroll tw:rounded-xl tw:text-sm tw:[scrollbar-width:none]"
+      direction="col">
       {isLoading ? (
         <Loader />
       ) : (

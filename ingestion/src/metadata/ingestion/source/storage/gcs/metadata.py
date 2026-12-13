@@ -11,7 +11,6 @@
 """GCS object store extraction metadata"""
 
 import json
-import secrets
 import traceback
 from collections.abc import Iterable
 from copy import deepcopy
@@ -66,12 +65,14 @@ from metadata.readers.archive import (
     open_archive_reader,
 )
 from metadata.readers.dataframe.reader_factory import SupportedTypes
-from metadata.readers.file.base import ReadException
+from metadata.readers.file.base import FileMissingException
 from metadata.readers.file.config_source_factory import get_reader
 from metadata.utils import fqn
 from metadata.utils.filters import filter_by_container
 from metadata.utils.logger import ingestion_logger
+from metadata.utils.path_pattern import pick_sample_keys, sample_key_candidates
 from metadata.utils.schema_inference import InferenceReport
+from metadata.utils.storage_utils import is_excluded_artifact
 
 logger = ingestion_logger()
 
@@ -96,6 +97,8 @@ class GcsSource(StorageServiceSource):
             for project_id, client in self.gcs_clients.storage_client.clients.items()
         }
         self._bucket_cache: dict[str, Container] = {}
+        # Holds only the bucket being processed, for list_keys and _load_metadata_file
+        self._bucket_projects: dict[str, str] = {}
         self._unstructured_container_cache: dict[str, tuple[str, str]] = {}
 
     @classmethod
@@ -129,36 +132,23 @@ class GcsSource(StorageServiceSource):
                 parent_entity: EntityReference = EntityReference(
                     id=self._bucket_cache[bucket_name].id.root, type="container"
                 )
-                if self.global_manifest:
-                    manifest_entries_for_current_bucket = self._manifest_entries_to_metadata_entries_by_container(
-                        container_name=bucket_name, manifest=self.global_manifest
-                    )
-                    # Check if we have entries in the manifest file belonging to this bucket
-                    if manifest_entries_for_current_bucket:
-                        # ingest all the relevant valid paths from it
-                        yield from self._generate_structured_containers(
-                            bucket_response=bucket_response,
-                            entries=manifest_entries_for_current_bucket,
-                            parent=parent_entity,
-                        )
-                        yield from self._generate_unstructured_containers(
-                            bucket_response=bucket_response,
-                            entries=manifest_entries_for_current_bucket,
-                            parent=parent_entity,
-                        )
-                        # nothing else do to for the current bucket, skipping to the next
-                        continue
-                # If no global file, or no valid entries in the manifest, check for bucket level metadata file
-                metadata_config = self._load_metadata_file(bucket=bucket_response)
-                if metadata_config:
+                self._bucket_projects = {bucket_name: bucket_response.project_id}
+                manifest_entries = self._resolve_manifest_entries(bucket_name)
+                if manifest_entries:
+                    expanded_entries = self.expand_entries(bucket_name=bucket_name, entries=manifest_entries)
+                    # containerFilterPattern selects buckets only on GCS, unlike S3:
+                    # ADR:2026-12-02-gcs-container-filter-selects-buckets-only
+                    filtered_entries = [
+                        entry for entry in expanded_entries if not is_excluded_artifact(entry.dataPath or "")
+                    ]
                     yield from self._generate_structured_containers(
                         bucket_response=bucket_response,
-                        entries=metadata_config.entries,
+                        entries=filtered_entries,
                         parent=parent_entity,
                     )
                     yield from self._generate_unstructured_containers(
                         bucket_response=bucket_response,
-                        entries=metadata_config.entries,
+                        entries=filtered_entries,
                         parent=parent_entity,
                     )
 
@@ -166,6 +156,7 @@ class GcsSource(StorageServiceSource):
                 self._unstructured_container_cache.clear()
 
             except ValidationError as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -174,6 +165,7 @@ class GcsSource(StorageServiceSource):
                     )
                 )
             except Exception as err:
+                self._listing_incomplete = True
                 self.status.failed(
                     StackTraceError(
                         name=bucket_response.name,
@@ -331,12 +323,11 @@ class GcsSource(StorageServiceSource):
         if not metadata_entry.structureFormat:
             return None
 
-        sample_key = self._get_sample_file_path(bucket=bucket_response, metadata_entry=metadata_entry)
-        # if we have a sample file to fetch a schema from
-        if sample_key:
-            columns = self._get_columns(
+        sample_keys = self._get_sample_file_paths(bucket=bucket_response, metadata_entry=metadata_entry)
+        if sample_keys:
+            columns = self._get_columns_from_samples(
                 container_name=bucket_name,
-                sample_key=sample_key,
+                sample_keys=sample_keys,
                 metadata_entry=metadata_entry,
                 config_source=GCSConfig(securityConfig=self.service_connection.credentials),
                 client=self.gcs_clients.storage_client.clients[bucket_response.project_id],
@@ -394,6 +385,7 @@ class GcsSource(StorageServiceSource):
                     if structured_container:
                         yield structured_container
         except Exception as err:
+            self._listing_incomplete = True
             logger.warning(
                 f"Error while generating structured containers by depth for {metadata_entry.dataPath} - {err}"
             )
@@ -480,8 +472,9 @@ class GcsSource(StorageServiceSource):
                             )
                         )
         except Exception as err:
+            self._listing_incomplete = True
             logger.debug(traceback.format_exc())
-            logger.error(f"Failed to fetch buckets list - {err}")
+            logger.error("Failed to fetch buckets list - %s", err)
         return results
 
     def _get_time_interval(self, days: int = 2):
@@ -544,10 +537,10 @@ class GcsSource(StorageServiceSource):
 
         return full_path
 
-    def _get_sample_file_path(self, bucket: GCSBucketResponse, metadata_entry: MetadataEntry) -> str | None:
+    def _get_sample_file_paths(self, bucket: GCSBucketResponse, metadata_entry: MetadataEntry) -> list[str]:
         """
-        Given a bucket and a metadata entry, returns the full path key to a file which can then be used to infer schema
-        or None in the case of a non-structured metadata entry, or if no such keys can be found
+        Given a bucket and a metadata entry, returns a few random non-empty file keys to infer the schema from,
+        or an empty list for a non-structured metadata entry or when no such keys can be found
         """
         prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
         try:
@@ -558,20 +551,26 @@ class GcsSource(StorageServiceSource):
                     prefix=prefix,
                     max_results=1000,
                 )
-                candidate_keys = [
-                    entry.name for entry in response if entry.name.endswith(metadata_entry.structureFormat)
+                all_keys = [
+                    entry.name
+                    for entry in response
+                    if entry.name
+                    and entry.size != 0
+                    and not entry.name.endswith(KEY_SEPARATOR)
+                    and not is_excluded_artifact(entry.name)
                 ]
-                # pick a random key out of the candidates if any were returned
+                candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
                 if candidate_keys:
-                    result_key = secrets.choice(candidate_keys)
-                    logger.info(f"File {result_key} was picked to infer data structure from.")
-                    return result_key
-                logger.warning(f"No sample files found in {prefix} with {metadata_entry.structureFormat} extension")
-            return None  # noqa: TRY300
+                    result_keys = pick_sample_keys(candidate_keys)
+                    logger.info("Files %s were picked to infer data structure from.", result_keys)
+                    return result_keys
+                logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
+            return []  # noqa: TRY300
         except Exception:
             logger.debug(traceback.format_exc())
-            logger.warning(f"Error when trying to list objects in GCS bucket {bucket.name} at prefix {prefix}")
-            return None
+            self._listing_incomplete = True
+            logger.warning("Error when trying to list objects in GCS bucket %s at prefix %s", bucket.name, prefix)
+            return []
 
     def _get_bucket_source_url(self, bucket: GCSBucketResponse) -> str | None:
         """
@@ -743,24 +742,41 @@ class GcsSource(StorageServiceSource):
                     ),
                 )
 
-    def _load_metadata_file(self, bucket: GCSBucketResponse) -> StorageContainerConfig | None:
+    def list_keys(self, bucket_name: str, prefix: str) -> Iterable[tuple[str, int]]:
+        """List (key, size_bytes) for all files under prefix, skipping Spark/Delta artifacts."""
+        client = self.gcs_clients.storage_client.clients[self._bucket_projects[bucket_name]]
+        for blob in client.list_blobs(bucket_name, prefix=prefix):
+            key = blob.name
+            if key and not key.endswith(KEY_SEPARATOR) and not is_excluded_artifact(key):
+                yield key, blob.size or 0
+
+    def _load_metadata_file(self, bucket_name: str) -> StorageContainerConfig | None:
         """
         Load the metadata template file from the root of the bucket, if it exists
         """
         try:
-            logger.info(f"Looking for metadata template file at - gs://{bucket.name}/{OPENMETADATA_TEMPLATE_FILE_NAME}")
-            reader = self.gcs_readers.get(bucket.project_id)
+            logger.info(
+                "Looking for metadata template file at - gs://%s/%s", bucket_name, OPENMETADATA_TEMPLATE_FILE_NAME
+            )
+            reader = self.gcs_readers.get(self._bucket_projects[bucket_name])
             response_object = reader.read(
                 path=OPENMETADATA_TEMPLATE_FILE_NAME,
-                bucket_name=bucket.name,
+                bucket_name=bucket_name,
                 verbose=False,
             )
             content = json.loads(response_object)
             metadata_config = StorageContainerConfig.model_validate(content)
             return metadata_config  # noqa: RET504, TRY300
-        except ReadException:
-            logger.warning(f"No metadata file found at gs://{bucket.name}/{OPENMETADATA_TEMPLATE_FILE_NAME}")
+        except FileMissingException:
+            logger.warning("No metadata file found at gs://%s/%s", bucket_name, OPENMETADATA_TEMPLATE_FILE_NAME)
         except Exception as exc:
+            # The manifest may exist and list containers earlier runs ingested; deleting them now would be wrong
+            self._listing_incomplete = True
             logger.debug(traceback.format_exc())
-            logger.warning(f"Failed loading metadata file gs://{bucket.name}/{OPENMETADATA_TEMPLATE_FILE_NAME}-{exc}")
+            logger.warning(
+                "Failed loading metadata file gs://%s/%s, skipping container deletion for this run - %s",
+                bucket_name,
+                OPENMETADATA_TEMPLATE_FILE_NAME,
+                exc,
+            )
         return None

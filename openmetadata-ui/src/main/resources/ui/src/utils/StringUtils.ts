@@ -117,7 +117,7 @@ export const getQueryWithSlash = (query: string): string => {
   return result;
 };
 
-const SAFE_URL_PROTOCOLS = ['http:', 'https:'];
+const SAFE_URL_PROTOCOLS = new Set(['http:', 'https:']);
 
 /**
  * Returns the URL only when it is an absolute http(s) URL, otherwise undefined.
@@ -130,10 +130,24 @@ export const getSafeHttpUrl = (url?: string): string | undefined => {
   }
 
   try {
-    return SAFE_URL_PROTOCOLS.includes(new URL(url).protocol) ? url : undefined;
+    return SAFE_URL_PROTOCOLS.has(new URL(url).protocol) ? url : undefined;
   } catch {
     return undefined;
   }
+};
+
+/**
+ * Returns the URL only when it is an http(s) URL whose origin is not this app's,
+ * otherwise undefined. Use before setting an iframe `src`: a frame of this app's
+ * own origin keeps that origin, so a sandbox would not isolate it. Only the URL
+ * itself is checked, not where it redirects.
+ */
+export const getSafeEmbedUrl = (url?: string): string | undefined => {
+  const safeUrl = getSafeHttpUrl(url);
+
+  return safeUrl && new URL(safeUrl).origin !== window.location.origin
+    ? safeUrl
+    : undefined;
 };
 
 /**

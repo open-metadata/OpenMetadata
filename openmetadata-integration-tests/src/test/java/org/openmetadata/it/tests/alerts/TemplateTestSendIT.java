@@ -23,7 +23,6 @@ import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.type.Webhook;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
@@ -133,11 +132,7 @@ class TemplateTestSendIT {
       OpenMetadataException refused =
           assertThrows(
               OpenMetadataException.class, () -> send(creator, "<p>Not theirs</p>", masked));
-      int status =
-          refused.getCause() instanceof OpenMetadataException cause
-              ? cause.getStatusCode()
-              : refused.getStatusCode();
-      assertEquals(403, status, refused.getMessage());
+      assertEquals(403, refused.getStatusCode(), refused.getMessage());
       assertTrue(receiver.received().isEmpty(), "a refused send sends nothing");
 
       NotificationTemplateValidationResponse answer =
@@ -174,10 +169,6 @@ class TemplateTestSendIT {
 
   private static void assertRefused(ThrowingRequest request) {
     OpenMetadataException rejected = assertThrows(OpenMetadataException.class, request::run);
-    int status =
-        rejected.getCause() instanceof InvalidRequestException cause
-            ? cause.getStatusCode()
-            : rejected.getStatusCode();
-    assertEquals(400, status, rejected.getMessage());
+    assertEquals(400, rejected.getStatusCode(), rejected.getMessage());
   }
 }

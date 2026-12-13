@@ -265,6 +265,55 @@ class VectorDocBuilderTest {
   }
 
   @Test
+  void onlyChangedChunkListsInvalidateLegacyFingerprints() {
+    Table table =
+        new Table()
+            .withName("orders")
+            .withFullyQualifiedName("svc.db.schema.orders")
+            .withDescription("Orders placed online");
+    try (var holder = mockStatic(LlmConfigHolder.class)) {
+      assertEquals(
+          "12c022bd7a37c32de01e75aa6710ae49", VectorDocBuilder.computeFingerprintForEntity(table));
+      String japanese = "受注データを毎朝集計し、前日の配送状況を担当者が確認します。";
+      table.setDescription(japanese);
+      assertEquals(legacyFingerprint(table), VectorDocBuilder.computeFingerprintForEntity(table));
+      table.setDescription(japanese.repeat(23));
+      assertNotEquals(
+          legacyFingerprint(table), VectorDocBuilder.computeFingerprintForEntity(table));
+    }
+  }
+
+  @Test
+  void semanticOnlyChunkChangesInvalidateLegacyFingerprints() {
+    Database database =
+        new Database()
+            .withId(UUID.randomUUID())
+            .withName("warehouse")
+            .withDescription("Stores order records")
+            .withDatabaseSchemas(
+                List.of(new EntityReference().withDisplayName("注文履歴と配送実績の記録".repeat(34))));
+
+    try (var holder = mockStatic(LlmConfigHolder.class)) {
+      String fingerprint = VectorDocBuilder.computeFingerprintForEntity(database);
+      assertNotEquals(legacyFingerprint(database), fingerprint);
+      assertEquals(
+          fingerprint,
+          VectorDocBuilder.buildEmbeddingFields(database, MOCK_CLIENT).get("fingerprint"));
+      assertEquals(
+          fingerprint,
+          VectorDocBuilder.buildChunkFields(database, MOCK_CLIENT).getFirst().get("fingerprint"));
+    }
+  }
+
+  private static String legacyFingerprint(EntityInterface<?> entity) {
+    String type = entity.getEntityReference().getType();
+    return TextChunkManager.computeFingerprint(
+        VectorDocBuilder.buildMetaLightText(entity, type)
+            + "|"
+            + VectorDocBuilder.buildBodyText(entity, type));
+  }
+
+  @Test
   void liveAndReindexReadsOfTheSameCustomPropertiesShareOneFingerprint() {
     Map<String, Object> asWritten = new LinkedHashMap<>();
     asWritten.put("region", "emea");

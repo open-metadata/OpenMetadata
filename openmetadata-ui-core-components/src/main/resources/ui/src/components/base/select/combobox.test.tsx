@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComboBox } from './combobox';
+import type { SelectItemType } from './select';
 import { SelectItem } from './select-item';
 
 describe('ComboBox', () => {
@@ -76,5 +78,71 @@ describe('ComboBox', () => {
     );
 
     expect(screen.queryByTestId('combobox-clear')).not.toBeInTheDocument();
+  });
+});
+
+// Async callers grow the list a page at a time. Past the threshold the listbox, not the popover, is the scroller,
+// so the offset has to move with it or the list jumps back to the top when a page lands.
+describe('ComboBox – scroll position across the virtualization threshold', () => {
+  const ROW_HEIGHT = 40;
+  const OPTIONS = Array.from({ length: 150 }, (_, i) => ({
+    id: `value-${i}`,
+    label: `Option ${i}`,
+  }));
+
+  const renderWithItems = (items: SelectItemType[]) => (
+    <ComboBox aria-label="Destination" items={items}>
+      {(item) => <SelectItem id={item.id}>{item.label}</SelectItem>}
+    </ComboBox>
+  );
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(320);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(
+      ROW_HEIGHT
+    );
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(400);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('keeps the scroll position when a loaded page crosses the threshold', async () => {
+    const { rerender } = render(renderWithItems(OPTIONS.slice(0, 100)));
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    const popover = screen.getByRole('listbox').parentElement as HTMLElement;
+    const scrolledTo = 90 * ROW_HEIGHT;
+    popover.scrollTop = scrolledTo;
+    fireEvent.scroll(popover);
+
+    rerender(renderWithItems(OPTIONS));
+
+    expect(screen.getByRole('listbox').scrollTop).toBe(scrolledTo);
+  });
+
+  it('opens the list at the top when a cleared search takes it past the threshold', async () => {
+    const { rerender } = render(renderWithItems(OPTIONS.slice(0, 100)));
+    const input = screen.getByRole('combobox');
+
+    await userEvent.click(input);
+
+    const popover = screen.getByRole('listbox').parentElement as HTMLElement;
+    popover.scrollTop = 90 * ROW_HEIGHT;
+    fireEvent.scroll(popover);
+
+    await userEvent.type(input, 'Option 14');
+    rerender(
+      renderWithItems(
+        OPTIONS.filter((option) => option.label.includes('Option 14'))
+      )
+    );
+    await userEvent.clear(input);
+    rerender(renderWithItems(OPTIONS));
+
+    expect(screen.getByRole('listbox').scrollTop).toBe(0);
   });
 });

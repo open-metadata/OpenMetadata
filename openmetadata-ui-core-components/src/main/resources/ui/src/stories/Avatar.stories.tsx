@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Avatar } from '../components/base/avatar/avatar';
 import { AvatarLabelGroup } from '../components/base/avatar/avatar-label-group';
 import { AvatarProfilePhoto } from '../components/base/avatar/avatar-profile-photo';

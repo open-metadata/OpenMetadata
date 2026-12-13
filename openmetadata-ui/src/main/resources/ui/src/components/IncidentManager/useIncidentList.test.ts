@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { Table } from '../../generated/entity/data/table';
 import { Include } from '../../generated/type/include';
 import { usePaging } from '../../hooks/paging/usePaging';
@@ -62,9 +61,6 @@ const makeProps = (
 ): UseIncidentListProps => ({
   filters: {},
   setUsers: mockSetUsers,
-  commonTestCasePermission: {
-    ViewBasic: true,
-  } as unknown as OperationPermission,
   ...over,
 });
 
@@ -148,15 +144,17 @@ describe('useIncidentList', () => {
     ]);
   });
 
-  it('should not fetch and should stop loading without view permission', async () => {
-    const props = makeProps({ commonTestCasePermission: undefined });
+  it('should leave the list empty and stop loading when the list API refuses the caller', async () => {
+    mockGetList.mockRejectedValueOnce({ response: { status: 403 } });
+    const props = makeProps();
     const { result } = renderHook(() => useIncidentList(props));
 
     await waitFor(() =>
       expect(result.current.testCaseListData.isLoading).toBe(false)
     );
 
-    expect(mockGetList).not.toHaveBeenCalled();
+    expect(mockGetList).toHaveBeenCalledTimes(1);
+    expect(result.current.testCaseListData.data).toEqual([]);
   });
 
   it('should move to another page through handlePageChange without fetching it directly', async () => {

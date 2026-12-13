@@ -1,7 +1,7 @@
 # Backend CI gates integration-test lanes behind unit tests and builds once
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-25 (check names and stage reporting) · v3 2026-11-26 (merge-queue triggers) · v4 2026-11-26 (smoke image and dispatch) · v5 2026-11-27 (nightly runs every setup) · v6 2026-11-30 (the PR smoke test builds its own image)
+- **Revisions:** v1 2026-11-24 (initial) · v2 2026-11-25 (check names and stage reporting) · v3 2026-11-26 (merge-queue triggers) · v4 2026-11-26 (smoke image and dispatch) · v5 2026-11-27 (nightly runs every setup) · v6 2026-11-30 (the PR smoke test builds its own image) · v7 2026-12-02 (Java Sonar removed) · v8 2026-12-03 (lanes run offline)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests` in `.github/scripts/tests/test_ci_speed_java_and_cache.py`; `test_one_nightly_schedule_runs_java_without_waiting_for_python` in `.github/scripts/tests/test_ci_speed_workload_plan.py`
 - **Related:** PR #38624, ADR:2026-10-19-the-redis-cache-lane-gates-the-merge-queue, ADR:2026-11-24-ci-caches-live-in-ghcr-with-actions-cache-fallback
@@ -59,3 +59,16 @@ the same job builds from its own checkout with the `build-backend-image` composi
 artifact and no separate build job. The rule in the smoke image and dispatch amendment, that smoke
 tests use the run's shared `ci-backend-image` artifact, now applies to the merge queue and the
 nightly. Integration-test gating in the merge queue does not change.
+
+## Amendment: Java Sonar removed (2026-12-02)
+
+`maven-sonarcloud-ci` is no longer part of Stage 1 or of any workflow
+(ADR:2026-12-02-java-sonar-analysis-no-longer-runs-in-ci).
+
+## Amendment: lanes run offline (2026-12-03)
+
+The build job's artifact now carries the whole Maven repository the lanes need, checked offline
+for every database profile before upload, and the lanes no longer restore the Maven cache: they
+run Maven `--offline` from the artifact alone
+(ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle). The build job is the
+only integration-test job that reaches a Maven repository.

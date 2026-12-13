@@ -153,7 +153,7 @@
       "default": "https://open-metadata.org/"
     },
     "inferenceEnabled": {
-      "description": "[DEPRECATED: ignored] OpenMetadata no longer runs reasoners in its own process. Use materializedInferenceEnabled for rule-based inference inside the RDF store.",
+      "description": "[DEPRECATED: ignored] Use materializedInferenceEnabled to read saved inference graphs in Fuseki.",
       "type": "boolean",
       "default": false,
       "deprecated": true
@@ -178,7 +178,7 @@
       "deprecated": true
     },
     "materializedInferenceEnabled": {
-      "description": "Materialize inference rules into durable per-rule named graphs inside the RDF store, so SPARQL queries can request 'custom' inference. Requires FUSEKI storage.",
+      "description": "Allow SPARQL queries with 'custom' inference to read saved per-rule named graphs in Fuseki.",
       "type": "boolean",
       "default": false
     },

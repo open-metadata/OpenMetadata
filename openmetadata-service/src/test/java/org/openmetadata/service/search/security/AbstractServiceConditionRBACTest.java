@@ -93,6 +93,7 @@ abstract class AbstractServiceConditionRBACTest {
   @Test
   void denyOnServiceTag_hidesTheAssetsAndTheServiceItself() {
     resolveTo(serviceIdOne, serviceIdTwo);
+    givenRule(null, Rule.Effect.ALLOW);
     givenRule("matchAnyServiceTag('" + HIDDEN_TAG + "')", Rule.Effect.DENY);
 
     String query = serialize(evaluator.evaluateConditions(subjectContext));
@@ -104,6 +105,16 @@ abstract class AbstractServiceConditionRBACTest {
         "the service's own document is matched too, or a Deny would hide every table but leave "
             + "the service listed");
     assertTrue(query.contains(serviceIdOne) && query.contains(serviceIdTwo));
+  }
+
+  @Test
+  void denyOnlyWithoutAnyAllow_matchesNothing() {
+    resolveTo(serviceIdOne);
+    givenRule("matchAnyServiceTag('" + HIDDEN_TAG + "')", Rule.Effect.DENY);
+
+    String query = serialize(evaluator.evaluateConditions(subjectContext));
+
+    assertEquals(matchNoneJson(), query, "a caller with no Allow rule must match nothing");
   }
 
   @Test
@@ -127,6 +138,7 @@ abstract class AbstractServiceConditionRBACTest {
    */
   @Test
   void unresolvedServiceTag_deny_hidesNothing() {
+    givenRule(null, Rule.Effect.ALLOW);
     givenRule("matchAnyServiceTag('Environment.NoSuchTag')", Rule.Effect.DENY);
 
     String query = serialize(evaluator.evaluateConditions(subjectContext));
@@ -175,6 +187,7 @@ abstract class AbstractServiceConditionRBACTest {
   @Test
   void serviceType_filtersOnTheTypeFieldAndOnTheResolvedServiceIds() {
     resolveTo(serviceIdOne);
+    givenRule(null, Rule.Effect.ALLOW);
     givenRule("matchAnyServiceType('Snowflake', 'BigQuery')", Rule.Effect.DENY);
 
     String query = serialize(evaluator.evaluateConditions(subjectContext));
@@ -194,6 +207,7 @@ abstract class AbstractServiceConditionRBACTest {
    */
   @Test
   void serviceType_keepsTheTypeClauseWhenNoServiceResolves() {
+    givenRule(null, Rule.Effect.ALLOW);
     givenRule("matchAnyServiceType('Snowflake')", Rule.Effect.DENY);
 
     String query = serialize(evaluator.evaluateConditions(subjectContext));
@@ -205,6 +219,7 @@ abstract class AbstractServiceConditionRBACTest {
   @Test
   void serviceEnvironment_resolvesToServiceIds() {
     resolveTo(serviceIdOne);
+    givenRule(null, Rule.Effect.ALLOW);
     givenRule("matchAnyServiceEnvironment('Development')", Rule.Effect.DENY);
 
     String query = serialize(evaluator.evaluateConditions(subjectContext));
@@ -216,6 +231,7 @@ abstract class AbstractServiceConditionRBACTest {
 
   @Test
   void unresolvedServiceEnvironment_deny_hidesNothing() {
+    givenRule(null, Rule.Effect.ALLOW);
     givenRule("matchAnyServiceEnvironment('Production')", Rule.Effect.DENY);
 
     String query = serialize(evaluator.evaluateConditions(subjectContext));
@@ -227,6 +243,7 @@ abstract class AbstractServiceConditionRBACTest {
   @Test
   void serviceName_resolvesToServiceIds() {
     resolveTo(serviceIdOne);
+    givenRule(null, Rule.Effect.ALLOW);
     givenRule("matchAnyServiceName('snowflake-sandbox')", Rule.Effect.DENY);
 
     String query = serialize(evaluator.evaluateConditions(subjectContext));
@@ -241,6 +258,7 @@ abstract class AbstractServiceConditionRBACTest {
   @Test
   void scopedResources_keepBothTheIndexFilterAndTheServiceClause() {
     resolveTo(serviceIdOne);
+    givenRule(null, Rule.Effect.ALLOW);
     givenRule("matchAnyServiceTag('" + HIDDEN_TAG + "')", Rule.Effect.DENY, List.of("table"));
 
     String query = serialize(evaluator.evaluateConditions(subjectContext));
@@ -258,6 +276,7 @@ abstract class AbstractServiceConditionRBACTest {
    */
   @Test
   void argumentContainingAnApostrophe_isNotMangled() {
+    givenRule(null, Rule.Effect.ALLOW);
     givenRule("matchAnyTag('Business Glossary.Men''s Wear')", Rule.Effect.DENY);
 
     String query = serialize(evaluator.evaluateConditions(subjectContext));

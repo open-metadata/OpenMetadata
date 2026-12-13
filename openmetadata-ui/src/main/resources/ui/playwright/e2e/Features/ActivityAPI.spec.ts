@@ -12,6 +12,7 @@
  */
 import { expect } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import {
   FEED_ITEM_TIMEOUT,
@@ -69,40 +70,44 @@ test.describe(
     // is the representative case (its card body shows the seeded text); per-type delivery is
     // covered by the backend ActivityResourceIT, which has no AUT load contention.
 
-    test('renders a description-updated activity item in the feed', async ({
-      page,
-    }) => {
-      const summaryText = `Activity feed render ${uuid()}`;
+    test(
+      'renders a description-updated activity item in the feed',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/ActivityReplies.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        const summaryText = `Activity feed render ${uuid()}`;
 
-      await test.step('Seed a DescriptionUpdated activity event', async () => {
-        const { apiContext, afterAction } = await getApiContext(page);
+        await test.step('Seed a DescriptionUpdated activity event', async () => {
+          const { apiContext, afterAction } = await getApiContext(page);
 
-        try {
-          await insertActivityEventForTest(
-            apiContext,
-            entityChangesTable,
-            summaryText,
-            'DescriptionUpdated'
-          );
-        } finally {
-          await afterAction();
-        }
-      });
+          try {
+            await insertActivityEventForTest(
+              apiContext,
+              entityChangesTable,
+              summaryText,
+              'DescriptionUpdated'
+            );
+          } finally {
+            await afterAction();
+          }
+        });
 
-      await test.step('Verify the event renders with actor and entity link', async () => {
-        await visitTableActivityFeed(page, entityChangesTable);
+        await test.step('Verify the event renders with actor and entity link', async () => {
+          await visitTableActivityFeed(page, entityChangesTable);
 
-        const feedItem = await getFeedItemByText(page, summaryText);
-        const entityLink = feedItem.locator('a[href*="/table/"]').first();
-        const href = await entityLink.getAttribute('href');
+          const feedItem = await getFeedItemByText(page, summaryText);
+          const entityLink = feedItem.locator('a[href*="/table/"]').first();
+          const href = await entityLink.getAttribute('href');
 
-        await expect(feedItem).toContainText(/conversation/i);
-        await expect(feedItem).toContainText(adminDisplayName);
-        await expect(entityLink).toBeVisible();
-        expect(href).toContain('table');
-        expect(href).toContain(getTableLeafName(entityChangesTable));
-      });
-    });
+          await expect(feedItem).toContainText(/conversation/i);
+          await expect(feedItem).toContainText(adminDisplayName);
+          await expect(entityLink).toBeVisible();
+          expect(href).toContain('table');
+          expect(href).toContain(getTableLeafName(entityChangesTable));
+        });
+      }
+    );
   }
 );
 
@@ -143,40 +148,57 @@ test.describe(
       await waitForAllLoadersToDisappear(page);
     });
 
-    test('adds a reaction to a feed item', async ({ page }) => {
-      await test.step('Open the activity feed', async () => {
-        await visitTableActivityFeed(page, reactionsTable);
-      });
+    test(
+      'adds a reaction to a feed item',
+      migratedTo.split(
+        'src/test/browser/activity-feed/ActivityReplies.browser.test.tsx',
+        'ActivityResourceIT#test_addReaction_200'
+      ),
+      async ({ page }) => {
+        await test.step('Open the activity feed', async () => {
+          await visitTableActivityFeed(page, reactionsTable);
+        });
 
-      await test.step('Add thumbs-up reaction and verify it is visible', async () => {
-        const feedItem = await getFeedItemByText(page, addReactionFeedText);
+        await test.step('Add thumbs-up reaction and verify it is visible', async () => {
+          const feedItem = await getFeedItemByText(page, addReactionFeedText);
 
-        await toggleThumbsUpReaction(feedItem, page);
-        await expect(
-          feedItem.getByRole('button', { name: new RegExp(THUMBS_UP_EMOJI) })
-        ).toBeVisible({ timeout: 5_000 });
-      });
-    });
+          await toggleThumbsUpReaction(feedItem, page);
+          await expect(
+            feedItem.getByRole('button', { name: new RegExp(THUMBS_UP_EMOJI) })
+          ).toBeVisible({ timeout: 5_000 });
+        });
+      }
+    );
 
-    test('removes an existing reaction from a feed item', async ({ page }) => {
-      await test.step('Open the activity feed', async () => {
-        await visitTableActivityFeed(page, reactionsTable);
-      });
+    test(
+      'removes an existing reaction from a feed item',
+      migratedTo.split(
+        'src/test/browser/activity-feed/ActivityReplies.browser.test.tsx',
+        'ActivityResourceIT#test_removeReaction_200'
+      ),
+      async ({ page }) => {
+        await test.step('Open the activity feed', async () => {
+          await visitTableActivityFeed(page, reactionsTable);
+        });
 
-      await test.step('Add and then remove thumbs-up reaction', async () => {
-        const feedItem = await getFeedItemByText(page, removeReactionFeedText);
+        await test.step('Add and then remove thumbs-up reaction', async () => {
+          const feedItem = await getFeedItemByText(
+            page,
+            removeReactionFeedText
+          );
 
-        await toggleThumbsUpReaction(feedItem, page);
-        await expect(
-          feedItem.getByRole('button', { name: new RegExp(THUMBS_UP_EMOJI) })
-        ).toBeVisible({ timeout: 5_000 });
+          await toggleThumbsUpReaction(feedItem, page);
+          await expect(
+            feedItem.getByRole('button', { name: new RegExp(THUMBS_UP_EMOJI) })
+          ).toBeVisible({ timeout: 5_000 });
 
-        await toggleThumbsUpReaction(feedItem, page);
-        await expect(
-          feedItem.getByRole('button', { name: new RegExp(THUMBS_UP_EMOJI) })
-        ).not.toBeVisible({ timeout: 5_000 });
-      });
-    });
+          await toggleThumbsUpReaction(feedItem, page);
+          await expect(
+            feedItem.getByRole('button', { name: new RegExp(THUMBS_UP_EMOJI) })
+          ).not.toBeVisible({ timeout: 5_000 });
+        });
+      }
+    );
   }
 );
 
@@ -221,223 +243,248 @@ test.describe(
       await waitForAllLoadersToDisappear(page);
     });
 
-    test('adds a comment to a feed item', async ({ page }) => {
-      const commentText = `Test comment ${uuid()}`;
+    test(
+      'adds a comment to a feed item',
+      migratedTo.split(
+        'src/test/browser/activity-feed/ActivityReplies.browser.test.tsx',
+        'ActivityResourceIT#test_activityRepliesCreateLazilyAndRemainIsolatedByEventId'
+      ),
+      async ({ page }) => {
+        const commentText = `Test comment ${uuid()}`;
 
-      await test.step('Open the activity feed', async () => {
-        await visitTableActivityFeed(page, commentsTable);
-      });
+        await test.step('Open the activity feed', async () => {
+          await visitTableActivityFeed(page, commentsTable);
+        });
 
-      await test.step('Open the feed detail and post a comment', async () => {
-        const feedItem = await getFeedItemByText(page, commentFeedText);
+        await test.step('Open the feed detail and post a comment', async () => {
+          const feedItem = await getFeedItemByText(page, commentFeedText);
 
-        await feedItem.click();
-        await waitForAllLoadersToDisappear(page);
-        await postActivityComment(page, commentText);
-      });
-    });
+          await feedItem.click();
+          await waitForAllLoadersToDisappear(page);
+          await postActivityComment(page, commentText);
+        });
+      }
+    );
 
-    test('creates exactly one reply and isolates activities with the same about', async ({
-      page,
-    }) => {
-      const firstActivityText = `First isolated activity ${uuid()}`;
-      const secondActivityText = `Second isolated activity ${uuid()}`;
-      const firstReply = `First activity reply ${uuid()}`;
-      const subsequentReply = `Subsequent activity reply ${uuid()}`;
-      const editedFirstReply = `Edited activity reply ${uuid()}`;
-      let firstActivityId = '';
-      let secondActivityId = '';
+    test(
+      'creates exactly one reply and isolates activities with the same about',
+      migratedTo.split(
+        'src/test/browser/activity-feed/ActivityReplies.browser.test.tsx',
+        'ActivityResourceIT#test_activityRepliesSupportEditDeleteAndReactions'
+      ),
+      async ({ page }) => {
+        const firstActivityText = `First isolated activity ${uuid()}`;
+        const secondActivityText = `Second isolated activity ${uuid()}`;
+        const firstReply = `First activity reply ${uuid()}`;
+        const subsequentReply = `Subsequent activity reply ${uuid()}`;
+        const editedFirstReply = `Edited activity reply ${uuid()}`;
+        let firstActivityId = '';
+        let secondActivityId = '';
 
-      await test.step('Seed two activities for the same entity', async () => {
-        const { apiContext, afterAction } = await getApiContext(page);
+        await test.step('Seed two activities for the same entity', async () => {
+          const { apiContext, afterAction } = await getApiContext(page);
 
-        try {
-          firstActivityId = await insertActivityEventForTest(
-            apiContext,
-            commentsTable,
-            firstActivityText
-          );
-          secondActivityId = await insertActivityEventForTest(
-            apiContext,
-            commentsTable,
-            secondActivityText
-          );
-        } finally {
-          await afterAction();
-        }
-      });
-
-      await test.step('Post first and subsequent replies through the activity route', async () => {
-        const activityReplyRequests: string[] = [];
-        const conversationCreateRequests: string[] = [];
-
-        page.on('request', (request) => {
-          if (request.method() !== 'POST') {
-            return;
-          }
-          if (
-            request
-              .url()
-              .includes(`/api/v1/activity/${firstActivityId}/replies`)
-          ) {
-            activityReplyRequests.push(request.url());
-          }
-          if (/\/api\/v1\/conversations(?:\?|$)/.test(request.url())) {
-            conversationCreateRequests.push(request.url());
+          try {
+            firstActivityId = await insertActivityEventForTest(
+              apiContext,
+              commentsTable,
+              firstActivityText
+            );
+            secondActivityId = await insertActivityEventForTest(
+              apiContext,
+              commentsTable,
+              secondActivityText
+            );
+          } finally {
+            await afterAction();
           }
         });
 
-        await visitTableActivityFeed(page, commentsTable);
-        const firstActivity = await getFeedItemByText(page, firstActivityText);
-        await firstActivity.click();
-        await waitForAllLoadersToDisappear(page);
+        await test.step('Post first and subsequent replies through the activity route', async () => {
+          const activityReplyRequests: string[] = [];
+          const conversationCreateRequests: string[] = [];
 
-        await postActivityComment(page, firstReply);
-        await expect(
-          page.getByTestId('feed-reply-card').filter({ hasText: firstReply })
-        ).toHaveCount(1);
-        expect(activityReplyRequests).toHaveLength(1);
-        expect(conversationCreateRequests).toHaveLength(0);
+          page.on('request', (request) => {
+            if (request.method() !== 'POST') {
+              return;
+            }
+            if (
+              request
+                .url()
+                .includes(`/api/v1/activity/${firstActivityId}/replies`)
+            ) {
+              activityReplyRequests.push(request.url());
+            }
+            if (/\/api\/v1\/conversations(?:\?|$)/.test(request.url())) {
+              conversationCreateRequests.push(request.url());
+            }
+          });
 
-        await postActivityComment(page, subsequentReply);
-        await expect(
-          page
+          await visitTableActivityFeed(page, commentsTable);
+          const firstActivity = await getFeedItemByText(
+            page,
+            firstActivityText
+          );
+          await firstActivity.click();
+          await waitForAllLoadersToDisappear(page);
+
+          await postActivityComment(page, firstReply);
+          await expect(
+            page.getByTestId('feed-reply-card').filter({ hasText: firstReply })
+          ).toHaveCount(1);
+          expect(activityReplyRequests).toHaveLength(1);
+          expect(conversationCreateRequests).toHaveLength(0);
+
+          await postActivityComment(page, subsequentReply);
+          await expect(
+            page
+              .getByTestId('feed-reply-card')
+              .filter({ hasText: subsequentReply })
+          ).toHaveCount(1);
+          expect(activityReplyRequests).toHaveLength(2);
+          expect(conversationCreateRequests).toHaveLength(0);
+        });
+
+        await test.step('Edit, react to, and delete an activity reply', async () => {
+          const firstReplyCard = page
             .getByTestId('feed-reply-card')
-            .filter({ hasText: subsequentReply })
-        ).toHaveCount(1);
-        expect(activityReplyRequests).toHaveLength(2);
-        expect(conversationCreateRequests).toHaveLength(0);
-      });
+            .filter({ hasText: firstReply });
+          await firstReplyCard.getByTestId('conversation-actions').click();
+          await page.getByRole('menuitem', { name: 'Edit' }).click();
 
-      await test.step('Edit, react to, and delete an activity reply', async () => {
-        const firstReplyCard = page
-          .getByTestId('feed-reply-card')
-          .filter({ hasText: firstReply });
-        await firstReplyCard.getByTestId('conversation-actions').click();
-        await page.getByRole('menuitem', { name: 'Edit' }).click();
-
-        const editingReplyCard = page
-          .getByTestId('feed-reply-card')
-          .filter({ has: page.locator('.is_edit_post') });
-        const replyEditor = editingReplyCard.locator(
-          '[data-testid="editor-wrapper"] [contenteditable="true"]'
-        );
-        await replyEditor.fill(editedFirstReply);
-        const editResponse = page.waitForResponse(
-          (response) =>
-            response
-              .url()
-              .includes(`/api/v1/conversations/${firstActivityId}/replies/`) &&
-            response.request().method() === 'PATCH'
-        );
-        await editingReplyCard.getByTestId('send-button').click();
-        await editResponse;
-
-        const editedReplyCard = page
-          .getByTestId('feed-reply-card')
-          .filter({ hasText: editedFirstReply });
-        await expect(editedReplyCard).toHaveCount(1);
-        await editedReplyCard.getByTestId('add-reactions').click();
-        const reactionResponse = page.waitForResponse(
-          (response) =>
-            response
-              .url()
-              .includes(`/api/v1/conversations/${firstActivityId}/replies/`) &&
-            response.url().endsWith('/reaction/rocket') &&
-            response.request().method() === 'PUT'
-        );
-        await clickFeedReaction(page, 'rocket');
-        await reactionResponse;
-
-        await editedReplyCard.getByTestId('emoji-button').hover();
-        await expect(
-          page
-            .getByTestId('popover-content')
-            .filter({ hasText: adminDisplayName })
-            .last()
-        ).toContainText(adminDisplayName);
-
-        await editedReplyCard.getByTestId('conversation-actions').click();
-        await page.getByRole('menuitem', { name: 'Delete' }).click();
-        const deleteResponse = page.waitForResponse(
-          (response) =>
-            response
-              .url()
-              .includes(`/api/v1/conversations/${firstActivityId}/replies/`) &&
-            response.request().method() === 'DELETE'
-        );
-        // The reply delete confirm is ConfirmationModal, which is a core
-        // Dialog — scope by its own test id rather than `.ant-modal`.
-        await page
-          .getByTestId('confirmation-modal')
-          .getByTestId('save-button')
-          .click();
-        await deleteResponse;
-
-        await expect(editedReplyCard).toHaveCount(0);
-        await expect(
-          page
+          const editingReplyCard = page
             .getByTestId('feed-reply-card')
-            .filter({ hasText: subsequentReply })
-        ).toHaveCount(1);
-      });
-
-      await test.step('Verify the second activity has an independent reply container', async () => {
-        const { apiContext, afterAction } = await getApiContext(page);
-
-        try {
-          const firstResponse = await apiContext.get(
-            `/api/v1/activity/${firstActivityId}/replies`
+            .filter({ has: page.getByTestId('edit-message-editor') });
+          const replyEditor = editingReplyCard.locator(
+            '[data-testid="editor-wrapper"] [contenteditable="true"]'
           );
-          const secondResponse = await apiContext.get(
-            `/api/v1/activity/${secondActivityId}/replies`
+          await replyEditor.fill(editedFirstReply);
+          const editResponse = page.waitForResponse(
+            (response) =>
+              response
+                .url()
+                .includes(
+                  `/api/v1/conversations/${firstActivityId}/replies/`
+                ) && response.request().method() === 'PATCH'
           );
-          const firstPayload = await firstResponse.json();
-          const secondPayload = await secondResponse.json();
+          await editingReplyCard.getByTestId('send-button').click();
+          await editResponse;
 
-          expect(firstResponse.ok()).toBeTruthy();
-          expect(secondResponse.ok()).toBeTruthy();
-          expect(firstPayload.data).toHaveLength(1);
-          expect(firstPayload.data[0].message.replace(/\s+/g, ' ')).toBe(
-            subsequentReply
+          const editedReplyCard = page
+            .getByTestId('feed-reply-card')
+            .filter({ hasText: editedFirstReply });
+          await expect(editedReplyCard).toHaveCount(1);
+          await editedReplyCard.getByTestId('add-reactions').click();
+          const reactionResponse = page.waitForResponse(
+            (response) =>
+              response
+                .url()
+                .includes(
+                  `/api/v1/conversations/${firstActivityId}/replies/`
+                ) &&
+              response.url().endsWith('/reaction/rocket') &&
+              response.request().method() === 'PUT'
           );
-          expect(secondPayload.data).toHaveLength(0);
-        } finally {
-          await afterAction();
-        }
+          await clickFeedReaction(page, 'rocket');
+          await reactionResponse;
 
-        await visitTableActivityFeed(page, commentsTable);
-        const secondActivity = await getFeedItemByText(
-          page,
-          secondActivityText
-        );
-        await secondActivity.click();
-        await waitForAllLoadersToDisappear(page);
+          await editedReplyCard.getByTestId('emoji-button').hover();
+          await expect(
+            page
+              .getByTestId('popover-content')
+              .filter({ hasText: adminDisplayName })
+              .last()
+          ).toContainText(adminDisplayName);
 
-        await expect(page.getByText(editedFirstReply)).not.toBeVisible();
-        await expect(page.getByText(subsequentReply)).not.toBeVisible();
-      });
-    });
+          await editedReplyCard.getByTestId('conversation-actions').click();
+          await page.getByRole('menuitem', { name: 'Delete' }).click();
+          const deleteResponse = page.waitForResponse(
+            (response) =>
+              response
+                .url()
+                .includes(
+                  `/api/v1/conversations/${firstActivityId}/replies/`
+                ) && response.request().method() === 'DELETE'
+          );
+          // The reply delete confirm is ConfirmationModal, which is a core
+          // Dialog — scope by its own test id rather than `.ant-modal`.
+          await page
+            .getByTestId('confirmation-modal')
+            .getByTestId('save-button')
+            .click();
+          await deleteResponse;
 
-    test('shows the activity detail layout', async ({ page }) => {
-      await test.step('Open the activity feed', async () => {
-        await visitTableActivityFeed(page, commentsTable);
-      });
+          await expect(editedReplyCard).toHaveCount(0);
+          await expect(
+            page
+              .getByTestId('feed-reply-card')
+              .filter({ hasText: subsequentReply })
+          ).toHaveCount(1);
+        });
 
-      await test.step('Open the detail view and verify layout regions', async () => {
-        const feedItem = await getFeedItemByText(page, layoutFeedText);
+        await test.step('Verify the second activity has an independent reply container', async () => {
+          const { apiContext, afterAction } = await getApiContext(page);
 
-        await feedItem.click();
-        await waitForAllLoadersToDisappear(page);
+          try {
+            const firstResponse = await apiContext.get(
+              `/api/v1/activity/${firstActivityId}/replies`
+            );
+            const secondResponse = await apiContext.get(
+              `/api/v1/activity/${secondActivityId}/replies`
+            );
+            const firstPayload = await firstResponse.json();
+            const secondPayload = await secondResponse.json();
 
-        const activityPanel = page.locator('#activity-panel');
+            expect(firstResponse.ok()).toBeTruthy();
+            expect(secondResponse.ok()).toBeTruthy();
+            expect(firstPayload.data).toHaveLength(1);
+            expect(firstPayload.data[0].message.replace(/\s+/g, ' ')).toBe(
+              subsequentReply
+            );
+            expect(secondPayload.data).toHaveLength(0);
+          } finally {
+            await afterAction();
+          }
 
-        await expect(activityPanel).toBeVisible();
-        await expect(
-          activityPanel.getByTestId('comments-input-field')
-        ).toBeVisible();
-      });
-    });
+          await visitTableActivityFeed(page, commentsTable);
+          const secondActivity = await getFeedItemByText(
+            page,
+            secondActivityText
+          );
+          await secondActivity.click();
+          await waitForAllLoadersToDisappear(page);
+
+          await expect(page.getByText(editedFirstReply)).not.toBeVisible();
+          await expect(page.getByText(subsequentReply)).not.toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'shows the activity detail layout',
+      migratedTo.browser(
+        'src/test/browser/activity-feed/ActivityReplies.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Open the activity feed', async () => {
+          await visitTableActivityFeed(page, commentsTable);
+        });
+
+        await test.step('Open the detail view and verify layout regions', async () => {
+          const feedItem = await getFeedItemByText(page, layoutFeedText);
+
+          await feedItem.click();
+          await waitForAllLoadersToDisappear(page);
+
+          const activityPanel = page.locator('#activity-panel');
+
+          await expect(activityPanel).toBeVisible();
+          await expect(
+            activityPanel.getByTestId('comments-input-field')
+          ).toBeVisible();
+        });
+      }
+    );
   }
 );
 
@@ -497,22 +544,27 @@ test.describe(
     // All Activity / My Data / Following options, and the per-filter endpoint
     // routing they drove, went with the widget they belonged to. What the card
     // still owes a reader is the recent events themselves.
-    test('displays recent activity in the Team Activity widget', async ({
-      page,
-    }) => {
-      const feedWidget = await waitForLandingPageWidget(
-        page,
-        ACTIVITY_FEED_WIDGET_KEY
-      );
+    test(
+      'displays recent activity in the Team Activity widget',
+      migratedTo.split(
+        'src/test/browser/landing-page/CustomizeWidgets.browser.test.tsx',
+        'ActivityResourceIT#test_getMyFeed_200'
+      ),
+      async ({ page }) => {
+        const feedWidget = await waitForLandingPageWidget(
+          page,
+          ACTIVITY_FEED_WIDGET_KEY
+        );
 
-      // Pinned to the seeded event rather than to a non-zero row count: the
-      // card digests whatever the database happens to hold, so a count alone
-      // would pass on somebody else's activity.
-      await expect(
-        feedWidget
-          .getByTestId('team-activity-rows')
-          .getByText(homepageTable.entityResponseData.name)
-      ).toBeVisible({ timeout: FEED_ITEM_TIMEOUT });
-    });
+        // Pinned to the seeded event rather than to a non-zero row count: the
+        // card digests whatever the database happens to hold, so a count alone
+        // would pass on somebody else's activity.
+        await expect(
+          feedWidget
+            .getByTestId('team-activity-rows')
+            .getByText(homepageTable.entityResponseData.name)
+        ).toBeVisible({ timeout: FEED_ITEM_TIMEOUT });
+      }
+    );
   }
 );

@@ -20,6 +20,7 @@ java-unit:
   - '.github/actions/java-backend-report/**'
   - '.github/actions/hydrate-maven-cache/**'
   - '.github/scripts/summarize_surefire.py'
+  - 'specs/tla/**'
   - 'openmetadata-service/**'
   - 'openmetadata-spec/**'
   - 'openmetadata-shaded-deps/**'
@@ -34,7 +35,11 @@ java-operator:
 # Everything that ends up inside the server image or decides how it
 # is launched. Not 'openmetadata-service/**': the smoke test asserts
 # image properties, not application behaviour, so a Java-only change
-# has nothing new for it to find.
+# has nothing new for it to find. The poms of the modules the image
+# build compiles (python-backend's list) are in: no other PR check
+# resolves them with -Dmaven.test.skip=true. The merge queue builds the
+# image for them too, but only after review, and a merge that bypasses
+# the queue gets no such build.
 docker-smoke:
   - '.github/workflows/ci-pr.yml'
   - '.github/workflows/ci-merge-queue.yml'
@@ -52,6 +57,12 @@ docker-smoke:
   - 'openmetadata-dist/**'
   - 'conf/**'
   - 'bin/**'
+  - 'pom.xml'
+  - 'common/pom.xml'
+  - 'openmetadata-spec/pom.xml'
+  - 'openmetadata-shaded-deps/**/pom.xml'
+  - 'openmetadata-service/pom.xml'
+  - 'openmetadata-mcp/pom.xml'
 java-integration:
   - 'openmetadata-service/**'
   - 'openmetadata-integration-tests/**'
@@ -178,6 +189,7 @@ ui-unit:
   - openmetadata-ui/src/main/resources/ui/src/**
   - openmetadata-ui/src/main/resources/ui/scripts/sso-dev-server*
   - openmetadata-ui/src/main/resources/ui/scripts/emoji-shortcodes*
+  - openmetadata-ui/src/main/resources/ui/scripts/bundle-route-budget*
   - openmetadata-ui/src/main/resources/ui/jest.config.js
   - openmetadata-ui/src/main/resources/ui/package.json
   - openmetadata-ui/src/main/resources/ui/yarn.lock

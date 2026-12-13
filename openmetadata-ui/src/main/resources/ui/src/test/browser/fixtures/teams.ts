@@ -13,6 +13,7 @@
 import { applyPatch, Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';
 import { Team, TeamType } from '../../../generated/entity/teams/team';
+import { TeamHierarchy } from '../../../generated/entity/teams/teamHierarchy';
 import { User } from '../../../generated/entity/teams/user';
 import { EntityReference } from '../../../generated/type/entityReference';
 import Fqn from '../../../utils/Fqn';
@@ -274,4 +275,34 @@ export const serveTeamTree = (
       return id ? byId.get(id)?.fullyQualifiedName : undefined;
     },
   };
+};
+
+/** A node of `GET /teams/hierarchy`: a team and the teams under it. */
+export type HierarchyNode = Omit<TeamHierarchy, 'children'> & {
+  children: HierarchyNode[];
+};
+
+/**
+ * `GET /teams/hierarchy` the way TeamRepository.listHierarchy answers it:
+ * with `isJoinable=true` it leaves out private teams (and what is under
+ * them). Returns the `isJoinable` value of every request.
+ */
+export const serveTeamHierarchy = (nodes: HierarchyNode[]) => {
+  const requests: (string | null)[] = [];
+  const joinable = (list: HierarchyNode[]): HierarchyNode[] =>
+    list
+      .filter((node) => node.isJoinable !== false)
+      .map((node) => ({ ...node, children: joinable(node.children) }));
+  worker.use(
+    http.get('/api/v1/teams/hierarchy', ({ request }) => {
+      const isJoinable = new URL(request.url).searchParams.get('isJoinable');
+      requests.push(isJoinable);
+
+      return HttpResponse.json({
+        data: isJoinable === 'true' ? joinable(nodes) : nodes,
+      });
+    })
+  );
+
+  return requests;
 };
