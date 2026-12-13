@@ -33,6 +33,7 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -78,6 +79,8 @@ public class TestCaseResultResource
   public static final String COLLECTION_PATH = "/v1/dataQuality/testCases/testCaseResults";
   private final TestCaseResultMapper mapper = new TestCaseResultMapper();
   static final String FIELDS = "testCase,testDefinition";
+  private static final String SORT_FIELD = "timestamp";
+  private static final String SORT_ORDER = "desc";
 
   private final TestCaseRowAuthorization resultRows;
 
@@ -342,8 +345,9 @@ public class TestCaseResultResource
         .ifPresent(dqd -> searchListFilter.addQueryParam("dataQualityDimension", dqd));
 
     List<AuthRequest> authRequests = getAuthRequestsForListOps(testCaseFQN, testSuiteId);
+    boolean latestPerTestCase = latest.equals("true");
     final ResultList<TestCaseResult> results;
-    if (latest.equals("true")) {
+    if (latestPerTestCase) {
       results =
           listLatestFromSearch(
               securityContext,
@@ -353,8 +357,8 @@ public class TestCaseResultResource
               searchTerm,
               limit,
               offset,
-              "timestamp",
-              "desc",
+              SORT_FIELD,
+              SORT_ORDER,
               authRequests,
               AuthorizationLogic.ANY);
     } else {
@@ -365,15 +369,52 @@ public class TestCaseResultResource
               searchListFilter,
               limit,
               offset,
-              new SearchSortFilter("timestamp", "desc", null, null),
+              new SearchSortFilter(SORT_FIELD, SORT_ORDER, null, null),
               searchTerm,
               queryString,
               authRequests,
               AuthorizationLogic.ANY);
     }
-    results.setData(
-        resultRows.readable(securityContext, results.getData(), TestCaseResult::getTestCaseFQN));
-    return PIIMasker.getTestCaseResults(results, authorizer, securityContext);
+    return PIIMasker.getTestCaseResults(
+        resultRows.readablePage(
+            securityContext,
+            results,
+            TestCaseResult::getTestCaseFQN,
+            rows ->
+                firstSearchResults(
+                    latestPerTestCase, searchListFilter, searchTerm, queryString, rows)),
+        authorizer,
+        securityContext);
+  }
+
+  /** The first {@code rows} results a search listing returns, without fields, to count them. */
+  private List<TestCaseResult> firstSearchResults(
+      boolean latest, SearchListFilter filter, String q, String queryString, int rows) {
+    final ResultList<TestCaseResult> results;
+    try {
+      results =
+          latest
+              ? repository.listLatestFromSearch(
+                  EntityUtil.Fields.EMPTY_FIELDS,
+                  filter,
+                  TestCaseResultRepository.LATEST_PER_TEST_CASE,
+                  q,
+                  rows,
+                  0,
+                  SORT_FIELD,
+                  SORT_ORDER)
+              : repository.listFromSearchWithOffset(
+                  EntityUtil.Fields.EMPTY_FIELDS,
+                  filter,
+                  rows,
+                  0,
+                  new SearchSortFilter(SORT_FIELD, SORT_ORDER, null, null),
+                  q,
+                  queryString);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return results.getData();
   }
 
   @GET

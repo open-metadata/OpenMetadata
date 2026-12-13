@@ -8,10 +8,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Paging;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.resources.context.ContextMemoryResource;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.Authorizer;
@@ -26,7 +30,8 @@ import org.openmetadata.service.security.policyevaluator.TestCaseResourceContext
  * Such a listing is authorized with no test case in scope, which a condition on the test case, such
  * as hasDomain(), cannot refuse, so each row is checked as its item endpoint checks it, once per
  * test case on a page (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read). The page
- * is not refilled and its total still counts every row.
+ * is not refilled, and its total counts only readable rows, as the Context Center listings count
+ * theirs (ADR:2026-11-03-context-center-listings-show-and-count-only-what-the-caller-may-read).
  */
 final class TestCaseRowAuthorization {
   private record Grant(String resource, List<MetadataOperation> operations) {}
@@ -72,19 +77,56 @@ final class TestCaseRowAuthorization {
       SecurityContext securityContext, List<R> rows, Function<R, String> testCaseFQN) {
     List<R> readable = rows;
     if (!nullOrEmpty(rows) && rowsMayDiffer(securityContext)) {
-      Map<String, Boolean> readableByTestCase = new HashMap<>();
-      readable =
-          rows.stream()
-              .filter(
-                  row ->
-                      readableByTestCase.computeIfAbsent(
-                          testCaseFQN.apply(row),
-                          fqn ->
-                              viewPermissionFilter.isPermittedAny(
-                                  securityContext, () -> requestsForTestCase.apply(fqn))))
-              .toList();
+      readable = keepReadable(securityContext, rows, testCaseFQN, new HashMap<>());
     }
     return readable;
+  }
+
+  /**
+   * The page without the rows its item endpoint would refuse. Its total stands when the page shows
+   * every row it counted; otherwise the readable rows among the first {@link
+   * ContextMemoryResource#MAX_VISIBLE_COUNT_SCAN} that {@code firstRows} reads under the same
+   * filter are counted, never fewer than the page. The cursors are kept, so the next page still
+   * starts after the rows left out.
+   */
+  <R> ResultList<R> readablePage(
+      SecurityContext securityContext,
+      ResultList<R> page,
+      Function<R, String> testCaseFQN,
+      IntFunction<List<R>> firstRows) {
+    if (rowsMayDiffer(securityContext)) {
+      Map<String, Boolean> readableByTestCase = new HashMap<>();
+      page.setData(keepReadable(securityContext, page.getData(), testCaseFQN, readableByTestCase));
+      Paging paging = page.getPaging();
+      paging.setTotal(
+          ContextMemoryResource.listedTotal(
+              paging.getTotal(),
+              page.getData().size(),
+              () ->
+                  keepReadable(
+                          securityContext,
+                          firstRows.apply(ContextMemoryResource.MAX_VISIBLE_COUNT_SCAN),
+                          testCaseFQN,
+                          readableByTestCase)
+                      .size()));
+    }
+    return page;
+  }
+
+  private <R> List<R> keepReadable(
+      SecurityContext securityContext,
+      List<R> rows,
+      Function<R, String> testCaseFQN,
+      Map<String, Boolean> readableByTestCase) {
+    return rows.stream()
+        .filter(
+            row ->
+                readableByTestCase.computeIfAbsent(
+                    testCaseFQN.apply(row),
+                    fqn ->
+                        viewPermissionFilter.isPermittedAny(
+                            securityContext, () -> requestsForTestCase.apply(fqn))))
+        .toList();
   }
 
   /** The row if its item endpoint would return it, otherwise null. */

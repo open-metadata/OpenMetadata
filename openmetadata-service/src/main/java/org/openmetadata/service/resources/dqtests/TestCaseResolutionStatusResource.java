@@ -274,24 +274,19 @@ public class TestCaseResolutionStatusResource
       filter.addQueryParam("testDefinitionId", testDefinitionId.toString());
     }
     repository.addTestCaseOwnerFilter(filter, owner, unowned);
+    IncidentListRange range = new IncidentListRange(dateField, startTs, endTs);
     ResultList<TestCaseResolutionStatus> incidents =
         repository.listIncidentRecords(
-            cursorForPage(page, limitParam, offset),
-            limitParam,
-            filter,
-            latest,
-            new IncidentListRange(dateField, startTs, endTs));
-    return withReadableIncidents(securityContext, incidents);
+            cursorForPage(page, limitParam, offset), limitParam, filter, latest, range);
+    return incidentRows.readablePage(
+        securityContext,
+        incidents,
+        TestCaseResolutionStatusResource::testCaseFQNOf,
+        rows -> repository.listIncidentRecords(null, rows, filter, latest, range).getData());
   }
 
-  private ResultList<TestCaseResolutionStatus> withReadableIncidents(
-      SecurityContext securityContext, ResultList<TestCaseResolutionStatus> incidents) {
-    incidents.setData(
-        incidentRows.readable(
-            securityContext,
-            incidents.getData(),
-            incident -> incident.getTestCaseReference().getFullyQualifiedName()));
-    return incidents;
+  private static String testCaseFQNOf(TestCaseResolutionStatus incident) {
+    return incident.getTestCaseReference().getFullyQualifiedName();
   }
 
   @GET
@@ -491,9 +486,22 @@ public class TestCaseResolutionStatusResource
         buildViewAuthRequests(testCaseResourceContext, entityResourceContext);
     authorizer.authorizeRequests(securityContext, requests, AuthorizationLogic.ANY);
 
-    return withReadableIncidents(
-        securityContext,
-        repository.listTestCaseResolutionStatusesForStateId(stateId, limit, after));
+    return isHistoryRefused(securityContext, stateId)
+        ? new ResultList<>(List.of(), null, null, 0)
+        : repository.listTestCaseResolutionStatusesForStateId(stateId, limit, after);
+  }
+
+  /**
+   * Whether {@code GET /{id}} would refuse the incident this history belongs to. Every event of a
+   * history has the same test case, so a refused history is answered as an unknown one, before
+   * its page and count are read.
+   */
+  private boolean isHistoryRefused(SecurityContext securityContext, UUID stateId) {
+    TestCaseResolutionStatus latest = repository.getLatestRecordForStateId(stateId);
+    return latest != null
+        && incidentRows.readableOrNull(
+                securityContext, latest, TestCaseResolutionStatusResource::testCaseFQNOf)
+            == null;
   }
 
   @GET

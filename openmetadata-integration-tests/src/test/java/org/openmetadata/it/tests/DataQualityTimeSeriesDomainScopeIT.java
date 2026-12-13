@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -21,6 +22,7 @@ import java.util.Set;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
@@ -121,17 +123,36 @@ public class DataQualityTimeSeriesDomainScopeIT {
       assertFalse(
           unscoped.contains(fixture.foreign().resultText()),
           "the unscoped listing leaves out the other domain's result. Saw: " + unscoped);
+      List<Executable> totals = new ArrayList<>();
       for (boolean latest : List.of(false, true)) {
         Set<String> own = listedResultTexts(fixture.member(), byTable(fixture.own(), latest));
-        Set<String> foreign =
-            listedResultTexts(fixture.member(), byTable(fixture.foreign(), latest));
+        JsonNode foreignPage =
+            listPage(fixture.member(), RESULT_SEARCH_LIST_PATH, byTable(fixture.foreign(), latest));
+        Set<String> foreign = resultTexts(foreignPage);
         assertTrue(
             own.contains(fixture.own().resultText()),
             "own-domain result is listed (latest=" + latest + "). Saw: " + own);
         assertFalse(
             foreign.contains(fixture.foreign().resultText()),
             "other-domain result is left out (latest=" + latest + "). Saw: " + foreign);
+        JsonNode bothDomains =
+            listPage(fixture.member(), RESULT_SEARCH_LIST_PATH, bySchema(fixture, latest));
+        totals.add(
+            () ->
+                assertEquals(
+                    0,
+                    total(foreignPage),
+                    "the other domain's listing counts no result (latest=" + latest + ")"));
+        totals.add(
+            () ->
+                assertEquals(
+                    1,
+                    total(bothDomains),
+                    "a listing of both domains counts only the own-domain result (latest="
+                        + latest
+                        + ")"));
       }
+      assertAll("totals count only readable results", totals);
     } finally {
       drain(cleanup);
     }
@@ -175,6 +196,14 @@ public class DataQualityTimeSeriesDomainScopeIT {
       Fixture fixture = createFixture(admin, ns.shortPrefix(), cleanup);
       String ownFqn = fixture.own().testCase().getFullyQualifiedName();
       String foreignFqn = fixture.foreign().testCase().getFullyQualifiedName();
+      // A second event, so a one-event page of the other domain's history has an older page.
+      admin
+          .testCaseResolutionStatuses()
+          .create(
+              new CreateTestCaseResolutionStatus()
+                  .withTestCaseResolutionStatusType(TestCaseResolutionStatusTypes.Ack)
+                  .withTestCaseReference(foreignFqn));
+      List<Executable> paging = new ArrayList<>();
       for (boolean latest : List.of(false, true)) {
         assertTrue(
             incidentFqns(listIncidents(admin, fixture, byDomain(fixture.foreign()), latest))
@@ -184,9 +213,9 @@ public class DataQualityTimeSeriesDomainScopeIT {
             incidentFqns(listIncidents(fixture.member(), fixture, Map.of(), latest));
         Set<String> own =
             incidentFqns(listIncidents(fixture.member(), fixture, byDomain(fixture.own()), latest));
-        Set<String> foreign =
-            incidentFqns(
-                listIncidents(fixture.member(), fixture, byDomain(fixture.foreign()), latest));
+        JsonNode foreignPage =
+            listIncidents(fixture.member(), fixture, byDomain(fixture.foreign()), latest);
+        Set<String> foreign = incidentFqns(foreignPage);
         assertTrue(
             unscoped.contains(ownFqn) && own.contains(ownFqn),
             "own-domain incident is listed (latest=" + latest + "). Saw: " + unscoped);
@@ -202,15 +231,32 @@ public class DataQualityTimeSeriesDomainScopeIT {
                 + latest
                 + "). Saw: "
                 + foreign);
+        paging.add(
+            () ->
+                assertEquals(
+                    0,
+                    total(foreignPage),
+                    "domain=<other domain> counts no incident (latest=" + latest + ")"));
       }
       assertFalse(
           incidentHistory(fixture.member(), stateIdOf(admin, fixture, fixture.own())).isEmpty(),
           "the own-domain incident's history is listed");
-      List<JsonNode> foreignHistory =
-          incidentHistory(fixture.member(), stateIdOf(admin, fixture, fixture.foreign()));
+      JsonNode foreignHistory =
+          historyPage(fixture.member(), stateIdOf(admin, fixture, fixture.foreign()), 1);
       assertTrue(
-          foreignHistory.isEmpty(),
-          "the other domain's incident history is left out. Saw: " + foreignHistory);
+          foreignHistory.path("data").isEmpty(),
+          "the other domain's incident history is left out. Saw: " + foreignHistory.path("data"));
+      paging.add(
+          () ->
+              assertEquals(0, total(foreignHistory), "the other domain's history counts nothing"));
+      paging.add(
+          () ->
+              assertTrue(
+                  foreignHistory.path("paging").path("after").isNull()
+                      || foreignHistory.path("paging").path("after").isMissingNode(),
+                  "the other domain's history has no older page: "
+                      + foreignHistory.path("paging")));
+      assertAll("paging counts and cursors only readable incidents", paging);
     } finally {
       drain(cleanup);
     }
@@ -359,6 +405,15 @@ public class DataQualityTimeSeriesDomainScopeIT {
     return Map.of("testCaseFQN", domainCase.testCase().getFullyQualifiedName());
   }
 
+  /** Both domains' tables are in the fixture's one schema. */
+  private static Map<String, String> bySchema(Fixture fixture, boolean latest) {
+    return Map.of(
+        "entityFQN",
+        fixture.own().table().getDatabaseSchema().getFullyQualifiedName(),
+        "latest",
+        String.valueOf(latest));
+  }
+
   private static Map<String, String> byDomain(DomainCase domainCase) {
     return Map.of("domain", domainCase.domain().getFullyQualifiedName());
   }
@@ -430,14 +485,28 @@ public class DataQualityTimeSeriesDomainScopeIT {
   }
 
   private List<JsonNode> incidentHistory(OpenMetadataClient client, String stateId) {
-    String response =
+    List<JsonNode> records = new ArrayList<>();
+    historyPage(client, stateId, null).path("data").forEach(records::add);
+    return records;
+  }
+
+  private JsonNode historyPage(OpenMetadataClient client, String stateId, Integer limit) {
+    RequestOptions.Builder options = RequestOptions.builder();
+    if (limit != null) {
+      options.queryParam("limit", String.valueOf(limit));
+    }
+    return readTree(
         client
             .getHttpClient()
             .executeForString(
-                HttpMethod.GET, INCIDENT_LIST_PATH + "/stateId/" + stateId, null, null);
-    List<JsonNode> records = new ArrayList<>();
-    readTree(response).path("data").forEach(records::add);
-    return records;
+                HttpMethod.GET, INCIDENT_LIST_PATH + "/stateId/" + stateId, null, options.build()));
+  }
+
+  /** The page's total; a page that does not report one fails, rather than counting as zero. */
+  private static int total(JsonNode page) {
+    JsonNode total = page.path("paging").path("total");
+    assertTrue(total.isInt(), "the page reports a total: " + page.path("paging"));
+    return total.asInt();
   }
 
   /** A page of a listing; it must hold every row in scope, or a missing row would prove nothing. */
