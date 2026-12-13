@@ -417,6 +417,7 @@ export enum EventType {
     EntityHistory = "ENTITY_HISTORY",
     Profile = "PROFILE",
     TestCaseResults = "TEST_CASE_RESULTS",
+    TestCaseState = "TEST_CASE_STATE",
 }
 
 /**
