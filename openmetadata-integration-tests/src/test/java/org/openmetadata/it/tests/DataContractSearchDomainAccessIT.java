@@ -25,6 +25,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.SharedResourceLocks;
@@ -36,7 +37,6 @@ import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -54,8 +54,6 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.search.TopHits;
-import org.openmetadata.schema.settings.Settings;
-import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
@@ -68,8 +66,8 @@ import org.openmetadata.service.Entity;
 
 /**
  * Verifies that {@code data_contract_search_index} carries the governed entity's effective domains
- * so search RBAC ({@code enableAccessControl = true}) hides other domains' data contracts from
- * domain-only users across query, aggregate, and export endpoints, and keeps contract search
+ * so search RBAC (search enforcement on in RBAC preferences) hides other domains' data contracts
+ * from domain-only users across query, aggregate, and export endpoints, and keeps contract search
  * documents in sync across direct moves, ancestor moves, DataProduct moves, domain renames, and
  * domain deletes (#39191).
  */
@@ -777,44 +775,9 @@ public class DataContractSearchDomainAccessIT {
     admin.getHttpClient().executeForString(HttpMethod.PATCH, path, jsonPatch, JSON_PATCH);
   }
 
-  private static void enableSearchAccessControl(OpenMetadataClient admin, Deque<Runnable> cleanup)
-      throws Exception {
-    boolean original = setSearchAccessControl(admin, true);
+  private static void enableSearchAccessControl(OpenMetadataClient admin, Deque<Runnable> cleanup) {
     cleanup.push(
-        () -> {
-          try {
-            setSearchAccessControl(admin, original);
-          } catch (Exception ignored) {
-            // Best-effort restore.
-          }
-        });
-  }
-
-  private static boolean setSearchAccessControl(OpenMetadataClient admin, boolean enabled)
-      throws Exception {
-    String settingsJson =
-        admin
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/system/settings/" + SettingsType.SEARCH_SETTINGS.value(),
-                null);
-    Settings settings = MAPPER.readValue(settingsJson, Settings.class);
-    SearchSettings search = MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
-    boolean original = Boolean.TRUE.equals(search.getGlobalSettings().getEnableAccessControl());
-    if (original != enabled) {
-      search.getGlobalSettings().setEnableAccessControl(enabled);
-      admin
-          .getHttpClient()
-          .executeForString(
-              HttpMethod.PUT,
-              "/v1/system/settings",
-              MAPPER.writeValueAsString(
-                  new Settings()
-                      .withConfigType(SettingsType.SEARCH_SETTINGS)
-                      .withConfigValue(search)));
-    }
-    return original;
+        RbacPreferencesFixture.enforceUntilRestored(admin, RbacPreferencesFixture.Surface.SEARCH));
   }
 
   private static void assumeTheServerTrustsHarnessSignedTokens() {
