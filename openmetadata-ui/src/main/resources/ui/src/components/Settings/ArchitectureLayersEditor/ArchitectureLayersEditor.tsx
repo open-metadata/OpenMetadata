@@ -14,6 +14,7 @@ import {
   Box,
   Button,
   ButtonUtility,
+  Card,
   Input,
   TextArea,
   Typography,
@@ -110,98 +111,100 @@ const LayerCard = ({
     onChange({ ...draft, ...patch });
 
   return (
-    <Box
-      className="tw:rounded-lg tw:border tw:border-secondary tw:p-4"
-      data-testid={testId}
-      direction="col"
-      gap={3}>
-      <Box align="center" justify="between">
-        <Typography size="text-sm" weight="semibold">
-          {t('label.layer-number', { number: index + 1 })}
-        </Typography>
-        <Box gap={1}>
-          <ButtonUtility
-            data-testid={`${testId}-move-up`}
-            icon={ArrowUp}
-            isDisabled={index === 0}
-            size="sm"
-            tooltip={t('label.move-up')}
-            onPress={() => onMove(-1)}
+    <Card data-testid={testId}>
+      <Card.Content>
+        <Box direction="col" gap={3}>
+          <Box align="center" justify="between">
+            <Typography size="text-sm" weight="semibold">
+              {t('label.layer-number', { number: index + 1 })}
+            </Typography>
+            <Box gap={1}>
+              <ButtonUtility
+                data-testid={`${testId}-move-up`}
+                icon={ArrowUp}
+                isDisabled={index === 0}
+                size="sm"
+                tooltip={t('label.move-up')}
+                onPress={() => onMove(-1)}
+              />
+              <ButtonUtility
+                data-testid={`${testId}-move-down`}
+                icon={ArrowDown}
+                isDisabled={index === count - 1}
+                size="sm"
+                tooltip={t('label.move-down')}
+                onPress={() => onMove(1)}
+              />
+              <ButtonUtility
+                data-testid={`${testId}-remove`}
+                icon={Trash01}
+                size="sm"
+                tooltip={t('label.remove-entity', { entity: t('label.layer') })}
+                onPress={onRemove}
+              />
+            </Box>
+          </Box>
+          <Input
+            isRequired
+            hint={nameError}
+            inputDataTestId={`${testId}-name`}
+            isInvalid={Boolean(nameError)}
+            label={t('label.name')}
+            value={draft.name}
+            onChange={(name) => update({ name })}
           />
-          <ButtonUtility
-            data-testid={`${testId}-move-down`}
-            icon={ArrowDown}
-            isDisabled={index === count - 1}
-            size="sm"
-            tooltip={t('label.move-down')}
-            onPress={() => onMove(1)}
+          <Box direction="col" gap={2}>
+            <Typography size="text-sm" weight="medium">
+              {t('label.color')}
+            </Typography>
+            <HexColorField
+              isInvalid={Boolean(colorError)}
+              label={t('label.color')}
+              name={testId}
+              value={draft.color}
+              onChange={(color) => update({ color })}
+            />
+            {colorError && (
+              <Typography className="tw:text-error-primary" size="text-sm">
+                {colorError}
+              </Typography>
+            )}
+          </Box>
+          <TextArea
+            data-testid={`${testId}-fqn-patterns`}
+            hint={patternsError ?? t('message.fqn-patterns-hint')}
+            isInvalid={Boolean(patternsError)}
+            label={t('label.fqn-pattern-plural')}
+            placeholder="*.*.bronze.*"
+            rows={3}
+            value={draft.fqnPatterns}
+            onChange={(fqnPatterns) => update({ fqnPatterns })}
           />
-          <ButtonUtility
-            data-testid={`${testId}-remove`}
-            icon={Trash01}
-            size="sm"
-            tooltip={t('label.remove-entity', { entity: t('label.layer') })}
-            onPress={onRemove}
-          />
+          <Box direction="col" gap={1}>
+            <TagSuggestion
+              label={t('label.tag-plural')}
+              value={toTagLabels(draft.tags)}
+              onChange={(tags) =>
+                update({ tags: tags.map((tag) => tag.tagFQN) })
+              }
+            />
+            {tagsError && (
+              <Typography className="tw:text-error-primary" size="text-sm">
+                {tagsError}
+              </Typography>
+            )}
+          </Box>
+          {isLayerWithoutRules(draft) && !patternsError && (
+            <Typography
+              className="tw:text-warning-primary"
+              data-testid={`${testId}-no-rules`}
+              size="text-sm">
+              {t('message.architecture-layer-no-match-rule')}
+            </Typography>
+          )}
         </Box>
-      </Box>
-      <Input
-        isRequired
-        hint={nameError}
-        inputDataTestId={`${testId}-name`}
-        isInvalid={Boolean(nameError)}
-        label={t('label.name')}
-        value={draft.name}
-        onChange={(name) => update({ name })}
-      />
-      <Box direction="col" gap={2}>
-        <Typography size="text-sm" weight="medium">
-          {t('label.color')}
-        </Typography>
-        <HexColorField
-          isInvalid={Boolean(colorError)}
-          label={t('label.color')}
-          name={testId}
-          value={draft.color}
-          onChange={(color) => update({ color })}
-        />
-        {colorError && (
-          <Typography className="tw:text-error-primary" size="text-sm">
-            {colorError}
-          </Typography>
-        )}
-      </Box>
-      <TextArea
-        data-testid={`${testId}-fqn-patterns`}
-        hint={patternsError ?? t('message.fqn-patterns-hint')}
-        isInvalid={Boolean(patternsError)}
-        label={t('label.fqn-pattern-plural')}
-        placeholder="*.*.bronze.*"
-        rows={3}
-        value={draft.fqnPatterns}
-        onChange={(fqnPatterns) => update({ fqnPatterns })}
-      />
-      <Box direction="col" gap={1}>
-        <TagSuggestion
-          label={t('label.tag-plural')}
-          value={toTagLabels(draft.tags)}
-          onChange={(tags) => update({ tags: tags.map((tag) => tag.tagFQN) })}
-        />
-        {tagsError && (
-          <Typography className="tw:text-error-primary" size="text-sm">
-            {tagsError}
-          </Typography>
-        )}
-      </Box>
-      {isLayerWithoutRules(draft) && (
-        <Typography
-          className="tw:text-warning-primary"
-          data-testid={`${testId}-no-rules`}
-          size="text-sm">
-          {t('message.architecture-layer-no-match-rule')}
-        </Typography>
-      )}
-    </Box>
+      </Card.Content>
+    </Card>
   );
 };
 

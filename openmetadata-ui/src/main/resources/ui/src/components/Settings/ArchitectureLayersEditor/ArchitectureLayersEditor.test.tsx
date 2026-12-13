@@ -131,6 +131,24 @@ describe('ArchitectureLayersEditor', () => {
     ).toHaveTextContent('message.architecture-layer-no-match-rule');
   });
 
+  it('turns the empty-layer warning into an error after a save attempt', () => {
+    const empty = toLayerDrafts([{ name: 'gold' }]);
+    const { rerender } = render(<Harness initial={empty} />);
+
+    expect(
+      screen.getByTestId('architecture-layer-0-no-rules')
+    ).toBeInTheDocument();
+
+    rerender(<Harness showErrors initial={empty} />);
+
+    expect(
+      screen.queryByTestId('architecture-layer-0-no-rules')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId('architecture-layer-0-fqn-patterns')
+    ).toHaveTextContent('message.architecture-layer-no-match-rule');
+  });
+
   it('stops adding layers at the limit', () => {
     render(
       <Harness

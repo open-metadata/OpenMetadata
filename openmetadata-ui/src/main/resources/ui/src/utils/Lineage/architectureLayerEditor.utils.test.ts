@@ -133,6 +133,18 @@ describe('architectureLayerEditor.utils', () => {
     expect(errors.tags?.key).toBe('message.architecture-layer-tag-limit');
   });
 
+  it('rejects a layer with no pattern and no tag', () => {
+    const empty = draft({ name: 'gold', fqnPatterns: ' \n' });
+    const tagged = draft({ name: 'silver', fqnPatterns: '', tags: ['t.a'] });
+    const errors = getLayerDraftErrors([empty, tagged]);
+
+    expect(errors[empty.key].fqnPatterns?.key).toBe(
+      'message.architecture-layer-no-match-rule'
+    );
+    expect(errors[tagged.key].fqnPatterns).toBeUndefined();
+    expect(hasLayerDraftErrors([empty])).toBe(true);
+  });
+
   it('tells whether any layer has a problem', () => {
     expect(hasLayerDraftErrors([draft(), draft({ name: 'gold' })])).toBe(false);
     expect(hasLayerDraftErrors([draft(), draft()])).toBe(true);

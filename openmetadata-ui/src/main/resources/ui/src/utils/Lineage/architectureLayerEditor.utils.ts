@@ -108,6 +108,10 @@ export const toArchitectureLayersSetting = (
 ): ArchitectureLayer[] | undefined =>
   drafts.length > 0 ? toArchitectureLayers(drafts) : undefined;
 
+/** A layer with no pattern and no tag matches no asset. */
+export const isLayerWithoutRules = (draft: ArchitectureLayerDraft): boolean =>
+  splitFqnPatterns(draft.fqnPatterns).length === 0 && draft.tags.length === 0;
+
 const getNameError = (
   name: string,
   duplicateNames: Set<string>
@@ -141,7 +145,11 @@ const getDraftErrors = (
   if (color && !LAYER_COLOR_PATTERN.test(color)) {
     errors.color = { key: 'message.hex-color-validation' };
   }
-  if (splitFqnPatterns(draft.fqnPatterns).length > MAX_LAYER_FQN_PATTERNS) {
+  if (isLayerWithoutRules(draft)) {
+    errors.fqnPatterns = { key: 'message.architecture-layer-no-match-rule' };
+  } else if (
+    splitFqnPatterns(draft.fqnPatterns).length > MAX_LAYER_FQN_PATTERNS
+  ) {
     errors.fqnPatterns = {
       key: 'message.architecture-layer-pattern-limit',
       values: { count: MAX_LAYER_FQN_PATTERNS },
@@ -174,7 +182,9 @@ const findDuplicateNames = (drafts: ArchitectureLayerDraft[]) => {
 
 /**
  * The problems of every layer, by draft key. Names are compared ignoring case,
- * and every layer that shares a name is marked, not only the later ones.
+ * like patterns and tags, and every layer that shares a name is marked, not
+ * only the later ones. A layer needs a pattern or a tag: the schema cannot
+ * say "one of the two", so the editor checks it.
  */
 export const getLayerDraftErrors = (
   drafts: ArchitectureLayerDraft[]
@@ -193,10 +203,6 @@ export const hasLayerDraftErrors = (
   Object.values(getLayerDraftErrors(drafts)).some((errors) =>
     Object.values(errors).some(Boolean)
   );
-
-/** A layer with no pattern and no tag matches no asset. */
-export const isLayerWithoutRules = (draft: ArchitectureLayerDraft): boolean =>
-  splitFqnPatterns(draft.fqnPatterns).length === 0 && draft.tags.length === 0;
 
 /** Moves the item at `from` one step up (-1) or down (+1). */
 export const moveItem = <T>(items: T[], from: number, step: -1 | 1): T[] => {
