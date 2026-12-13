@@ -91,6 +91,20 @@ def test_failed_run_stores_a_bounded_sample_of_matching_rows_across_chunks():
     assert sorted(row_id for row_id, _ in sample.rows) == [*range(1, 31), *range(41, 61)]
 
 
+def test_sample_never_exceeds_the_limit_when_a_chunk_overshoots_it():
+    # 30 + 40 matching rows: the second chunk alone would take the sample past 50
+    chunks = [chunk(range(1, 41), negative=30), chunk(range(41, 81), negative=40)]
+    validator = build_validator(chunks, "{{ column_name }} < 0")
+
+    result = validator.run_validation()
+    response = TestCaseResultResponse(testCaseResult=result, testCase=validator.test_case)
+    validator.result_with_failed_samples(response)
+
+    sample = response.failedRowsSample
+    assert sample is not None
+    assert sorted(row_id for row_id, _ in sample.rows) == [*range(1, 31), *range(41, 61)]
+
+
 def test_unsafe_expression_never_reaches_query_in_the_sample_path(tmp_path):
     marker = tmp_path / "pwned"
     validator = build_validator(
