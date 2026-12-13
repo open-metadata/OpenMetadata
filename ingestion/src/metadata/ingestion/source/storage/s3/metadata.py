@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from copy import deepcopy
 from datetime import datetime, timedelta
 from enum import Enum
+from itertools import chain
 from urllib.parse import quote, urlparse
 
 from pydantic import ValidationError
@@ -82,6 +83,8 @@ from metadata.utils.storage_utils import COLD_STORAGE_CLASSES, is_excluded_artif
 logger = ingestion_logger()
 
 S3_CLIENT_ROOT_RESPONSE = "Contents"
+# ADR:2026-12-13-s3-schema-sampling-caps-listing-fallback
+MAX_SCHEMA_SAMPLE_PAGES = 3
 
 WILD_CARD = "*"
 
@@ -375,12 +378,13 @@ class S3Source(StorageServiceSource):
         if not metadata_entry.structureFormat:
             return None
 
-        sample_keys = self._get_sample_file_paths(bucket_name=bucket_name, metadata_entry=metadata_entry)
-        if sample_keys:
+        sample_keys = iter(self._get_sample_file_paths(bucket_name=bucket_name, metadata_entry=metadata_entry))
+        first_sample = next(sample_keys, None)
+        if first_sample is not None:
             try:
                 columns = self._get_columns_from_samples(
                     container_name=bucket_name,
-                    sample_keys=sample_keys,
+                    sample_keys=chain((first_sample,), sample_keys),
                     metadata_entry=metadata_entry,
                     config_source=S3Config(securityConfig=self.service_connection.awsConfig),
                     client=self.s3_client,
@@ -390,7 +394,7 @@ class S3Source(StorageServiceSource):
                 self.status.failed(
                     error=StackTraceError(
                         name=f"{bucket_name}/{metadata_entry.dataPath}",
-                        error=f"Error extracting columns from [{bucket_name}] files {sample_keys} due to: [{err}]",
+                        error=f"Error extracting columns from [{bucket_name}] samples due to: [{err}]",
                         stackTrace=traceback.format_exc(),
                     )
                 )
@@ -763,52 +767,58 @@ class S3Source(StorageServiceSource):
 
         return full_path
 
-    def _get_sample_file_paths(self, bucket_name: str, metadata_entry: MetadataEntry) -> list[str]:
-        """
-        Given a bucket and a metadata entry, returns a few random non-empty
-        file keys to infer the schema from, or an empty list if no suitable
-        file exists.
+    def _get_sample_file_paths(self, bucket_name: str, metadata_entry: MetadataEntry) -> Iterable[str]:
+        """Yield samples lazily, stopping after at most three S3 listings.
 
-        Spark/Delta artifacts (``_SUCCESS``, ``_SUCCESS.crc``,
-        ``_delta_log``, ``_temporary``, ``_spark_metadata``, ``.tmp``,
-        ``_committed_*``, ``_started_*``) are always skipped — these
-        sentinel files are commonly 0-byte or non-parquet and would
-        crash the schema-inference readers (see Issue #24823).
-
-        The entry's ``structureFormat`` (if set) is used to prefer a
-        matching extension so a ``.parquet`` table is not sampled from
-        a neighbouring ``.csv`` or ``.crc`` file.
+        A nonempty gzip file can decompress to no rows. Keep the next page available
+        until a sample actually yields columns, rather than judging by object size.
         """
         prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
         if not prefix:
-            return []
+            return
 
-        # this will look only in the first 1000 files under that path
-        # (default for list_objects_v2). Pagination would incur unwanted costs.
+        continuation = None
+        found = False
         try:
-            response = self.s3_client.list_objects_v2(Bucket=bucket_name, Prefix=prefix)
-            all_keys = [
-                entry["Key"]
-                for entry in response.get(S3_CLIENT_ROOT_RESPONSE, []) or []
-                if entry
-                and entry.get("Key")
-                and entry.get("Size") != 0
-                and not entry.get("Key").endswith("/")
-                and not is_excluded_artifact(entry.get("Key"))
-            ]
-            candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
+            for _ in range(MAX_SCHEMA_SAMPLE_PAGES):
+                if continuation is None:
+                    response = self.s3_client.list_objects_v2(Bucket=bucket_name, Prefix=prefix)
+                else:
+                    response = self.s3_client.list_objects_v2(
+                        Bucket=bucket_name, Prefix=prefix, ContinuationToken=continuation
+                    )
+                keys = [
+                    entry["Key"]
+                    for entry in response.get(S3_CLIENT_ROOT_RESPONSE, []) or []
+                    if entry
+                    and entry.get("Key")
+                    and entry.get("Size") != 0
+                    and not entry["Key"].endswith(KEY_SEPARATOR)
+                    and not is_excluded_artifact(entry["Key"])
+                ]
+                candidates = sample_key_candidates(keys, metadata_entry.structureFormat)
+                if candidates:
+                    found = True
+                    yield from pick_sample_keys(candidates)
 
-            if candidate_keys:
-                result_keys = pick_sample_keys(candidate_keys)
-                logger.info("Files %s were picked to infer data structure from.", result_keys)
-                return result_keys
-            logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
-            return []  # noqa: TRY300
+                continuation = response.get("NextContinuationToken") if response.get("IsTruncated") else None
+                if not continuation:
+                    break
+            else:
+                # Exhausted the budget without finding a schema. Do not delete containers
+                # that may still have live data beyond the sampled pages.
+                self._listing_incomplete = True
+                self.status.warning(
+                    f"{bucket_name}/{prefix.rstrip(KEY_SEPARATOR)}",
+                    f"Stopped schema sampling after {MAX_SCHEMA_SAMPLE_PAGES} S3 listing pages",
+                )
         except Exception:
             logger.debug(traceback.format_exc())
             self._listing_incomplete = True
             logger.warning("Error when trying to list objects in S3 bucket %s at prefix %s", bucket_name, prefix)
-            return []
+            return
+        if not found:
+            logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
 
     def get_aws_bucket_region(self, bucket_name: str) -> str:
         """

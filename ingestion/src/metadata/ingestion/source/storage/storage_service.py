@@ -610,7 +610,7 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
     def _get_columns_from_samples(
         self,
         container_name: str,
-        sample_keys: list[str],
+        sample_keys: Iterable[str],
         metadata_entry: MetadataEntry,
         config_source: ConfigSource,
         client: Any,
@@ -619,7 +619,9 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
         """Partition columns plus the columns of the first sample file that yields any"""
         extracted_cols: list[TableColumn] = []
         read_errors: list[Exception] = []
+        attempted_keys: list[str] = []
         for sample_key in sample_keys:
+            attempted_keys.append(sample_key)
             inference_report = InferenceReport()
             try:
                 extracted_cols = (
@@ -643,13 +645,13 @@ class StorageServiceSource(TopologyRunnerMixin, Source, ABC):
             inference_report.emit(self.status, f"{container_name}/{sample_key}", self.inference_limits)
             if extracted_cols:
                 break
-        if read_errors and len(read_errors) == len(sample_keys):
+        if read_errors and len(read_errors) == len(attempted_keys):
             # every sample failed to parse: surface it the way a single-file read failure always was
             raise read_errors[-1]
         if not extracted_cols:
             self.status.warning(
                 f"{container_name}/{metadata_entry.dataPath.strip(KEY_SEPARATOR)}",
-                f"No columns could be inferred from the sampled files {sample_keys}; they may be empty",
+                f"No columns could be inferred from the sampled files {attempted_keys}; they may be empty",
             )
         partition_cols = self._partition_columns_to_table_columns(metadata_entry.partitionColumns)
         return partition_cols + extracted_cols
