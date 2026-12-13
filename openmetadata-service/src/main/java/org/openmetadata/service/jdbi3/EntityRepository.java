@@ -1593,6 +1593,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   protected void validatePatch(T original, T updated, JsonPatch patch) {}
 
   /**
+   * Checks a PUT that restores a soft-deleted entity before the restore commits. The restore runs
+   * in its own transaction, so a rule the update breaks would otherwise leave the entity restored.
+   */
+  protected void validateBeforeRestore(T original, T updated) {}
+
+  /**
    * This function updates the Elasticsearch indexes wherever the specific entity is present.
    * It is typically invoked when there are changes in the entity that might affect its indexing in Elasticsearch.
    * The function ensures that the indexes are kept up-to-date with the latest state of the entity across all relevant Elasticsearch indexes.
@@ -5328,6 +5334,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private boolean restoreBeforeUpdate(T original, T updated, boolean requireCurrentVersion) {
     boolean restoredWithVersionCheck = false;
     if (Boolean.TRUE.equals(original.getDeleted())) {
+      validateBeforeRestore(original, updated);
       try (var ignored = phase("putRestoreEntity")) {
         PutResponse<T> restored = restoreEntity(updated.getUpdatedBy(), original.getId());
         if (requireCurrentVersion) {
@@ -5492,8 +5499,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final JsonPatch patch,
       final ChangeSource changeSource,
       final String ifMatchHeader) {
-    final Set<String> patchedFieldNames = JsonUtils.extractPatchedFields(patch);
-
     // Get only the fields relevant to this patch operation
     T original;
     try (var ignored = phase("patchLoadOriginal")) {
@@ -5515,14 +5520,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // Apply JSON patch to the original entity to get the updated entity
     return withInheritedTags(
         patchCommonWithOptimisticLocking(
-            original,
-            patch,
-            patchedFieldNames,
-            actor,
-            uriInfo,
-            changeSource,
-            useOptimisticLocking,
-            null));
+            original, patch, actor, uriInfo, changeSource, useOptimisticLocking, null));
   }
 
   /**
@@ -5579,8 +5577,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final JsonPatch patch,
       final ChangeSource changeSource,
       final String ifMatchHeader) {
-    final Set<String> patchedFieldNames = JsonUtils.extractPatchedFields(patch);
-
     // Get only the fields relevant to this patch operation
     T original;
     try (var ignored = phase("patchLoadOriginalByName")) {
@@ -5602,14 +5598,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // Apply JSON patch to the original entity to get the updated entity
     return withInheritedTags(
         patchCommonWithOptimisticLocking(
-            original,
-            patch,
-            patchedFieldNames,
-            actor,
-            uriInfo,
-            changeSource,
-            useOptimisticLocking,
-            null));
+            original, patch, actor, uriInfo, changeSource, useOptimisticLocking, null));
   }
 
   /**
@@ -5630,17 +5619,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   private PatchResponse<T> patchCommonWithOptimisticLocking(
       T original,
-      JsonPatch patch,
-      Set<String> patchedFieldNames,
+      JsonPatch sent,
       ChangeActor actor,
       UriInfo uriInfo,
       ChangeSource changeSource,
       boolean useOptimisticLocking,
       ApprovedApplication approval) {
-    // An approved change was checked when it was requested, as admitOrVerify does below.
-    if (approval == null) {
-      authorizePatchBeforeApply(original, patch, actor);
-    }
+    // An approved change was checked when it was requested, as admitOrVerify does below, and its
+    // patch is the one that check left.
+    final JsonPatch patch = approval == null ? authorizedPatch(original, sent, actor) : sent;
+    final Set<String> patchedFieldNames = JsonUtils.extractPatchedFields(patch);
     T updated = preparePatched(original, patch, actor.userName(), actor.impersonatedBy());
     Optional<StagedChange> staged =
         admitOrVerify(original, updated, actor, approval, patchedFieldNames);
@@ -5665,8 +5653,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * approval gating included.
    */
   final PatchResponse<T> patch(T original, JsonPatch patch, ChangeActor actor) {
-    return patchCommonWithOptimisticLocking(
-        original, patch, JsonUtils.extractPatchedFields(patch), actor, null, null, false, null);
+    return patchCommonWithOptimisticLocking(original, patch, actor, null, null, false, null);
   }
 
   /**
@@ -5683,8 +5670,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * the patch fields. It runs every check {@link #patch(EntityInterface, JsonPatch, ChangeActor)}
    * runs, and saves nothing.
    */
-  final Optional<StagedChange> previewPatch(T original, JsonPatch patch, ChangeActor actor) {
-    authorizePatchBeforeApply(original, patch, actor);
+  final Optional<StagedChange> previewPatch(T original, JsonPatch sent, ChangeActor actor) {
+    final JsonPatch patch = authorizedPatch(original, sent, actor);
     T updated = preparePatched(original, patch, actor.userName(), actor.impersonatedBy());
     authorizeDomainWrite(original, updated, actor, Edit.Kind.PATCH);
     final Edit edit = Edit.patch(JsonUtils.extractPatchedFields(patch));
@@ -5876,7 +5863,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         patchCommonWithOptimisticLocking(
             original,
             patch,
-            JsonUtils.extractPatchedFields(patch),
             ChangeActor.recorded(approval.requestedBy(), null),
             null,
             null,
@@ -11012,12 +10998,45 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   protected void authorizePatch(final T original, final JsonPatch patch, final ChangeActor actor) {}
 
-  private void authorizePatchBeforeApply(
+  /**
+   * The patch that makes, on {@code original} as stored, the change {@code patch} makes on the
+   * entity as its author was shown it. A repository whose reads hide part of a field from a caller
+   * overrides this, so an index, a {@code test} and a {@code copy} mean what the author saw and the
+   * write keeps what the author was not shown. PATCH, bulk edits and the patch preview apply the
+   * patch returned here and hand it to {@link #authorizePatch}; the default is the patch as sent.
+   * See ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view.
+   */
+  protected JsonPatch patchAsShownTo(
       final T original, final JsonPatch patch, final ChangeActor actor) {
+    return patch;
+  }
+
+  private JsonPatch authorizedPatch(
+      final T original, final JsonPatch sent, final ChangeActor actor) {
+    JsonPatch patch = sent;
     // preparePatched refuses a document-root patch with a 400, which must come before any check.
-    if (!replacesWholeDocument(patch)) {
+    if (!replacesWholeDocument(sent)) {
+      patch = patchAsShownTo(original, sent, actor);
       authorizePatch(original, patch, actor);
     }
+    return patch;
+  }
+
+  /**
+   * Whether the author of a write answers for it to the checks a repository adds. The author of a
+   * system write does not. REST and MCP record every write by the account named {@code admin} as
+   * one, so that account still answers when it exists and is not an admin.
+   */
+  protected static boolean answersForWrite(final ChangeActor actor) {
+    return !actor.system() || isAccountWithoutAdminRights(actor.userName());
+  }
+
+  private static boolean isAccountWithoutAdminRights(final String userName) {
+    final User account =
+        SecurityUtil.sameIdentifier(userName, ADMIN_USER_NAME)
+            ? findEntityByNameOrNull(USER, userName, ALL)
+            : null;
+    return account != null && !Boolean.TRUE.equals(account.getIsAdmin());
   }
 
   /** Authorizes the author of a write; without a registered authorizer the write is refused. */
@@ -12011,12 +12030,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       boolean[] firstAttempt = {true};
       boolean movesDomains = movesOwnDomains(importMode);
       boolean optimistic = useOptimisticStore || useOptimisticLocking;
+      final Runnable firstLocks = locksBeforeFlush();
       flushInOneTransaction(
           List.of(original),
           () -> {
             if (movesDomains) {
               LineageDomainCoordinator.lockDomainMoves();
             }
+            firstLocks.run();
             restoreUpdaterState(snapshot, !firstAttempt[0]);
             firstAttempt[0] = false;
             if (importMode && optimistic) {
@@ -12031,6 +12052,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           invalidateCachesAfterStore();
         }
       }
+    }
+
+    /**
+     * The row locks this write takes as the first statements of its transaction; none by default.
+     * It is decided here, before the transaction opens and before the flush rebases {@code
+     * original} and {@code updated}, for the reason {@link #movesOwnDomains} is: on MySQL a read
+     * made before the lock fixes a snapshot that hides what committed while the write waited.
+     */
+    protected Runnable locksBeforeFlush() {
+      return () -> {};
     }
 
     /**

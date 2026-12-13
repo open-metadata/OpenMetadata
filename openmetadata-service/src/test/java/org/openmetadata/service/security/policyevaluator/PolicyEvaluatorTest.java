@@ -132,7 +132,7 @@ class PolicyEvaluatorTest {
         getPermissions(OperationContext.getAllOperations(), Access.ALLOW);
     List<MetadataOperation> expectedOperations =
         Arrays.stream(MetadataOperation.values())
-            .filter(operation -> (!operation.value().startsWith("Edit")))
+            .filter(operation -> !OperationContext.isEditOperation(operation))
             .collect(Collectors.toList());
     expectedOperations.add(EDIT_ALL);
     updateAccess(permissions, VIEW_ALL, Access.NOT_ALLOW);
