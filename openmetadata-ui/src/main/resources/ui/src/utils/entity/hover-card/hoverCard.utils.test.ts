@@ -133,6 +133,15 @@ describe('getHoverCardViewFromFqn', () => {
     );
   });
 
+  it('names the type, not the stateId, for an incident', () => {
+    expect(
+      getHoverCardViewFromFqn(
+        EntityType.INCIDENT,
+        '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0440'
+      )
+    ).toEqual(expect.objectContaining({ title: 'label.incident', path: [] }));
+  });
+
   it('keeps quoted FQN parts together', () => {
     expect(
       getHoverCardViewFromFqn(EntityType.TABLE, 'svc.db."a.b".tbl').path

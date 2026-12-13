@@ -12,11 +12,15 @@
  */
 
 import { Locator, Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { COLLATE_SAAS_RUNNER } from '../../constant/serviceForm';
 import { expect, test } from '../../support/fixtures/base';
 import { redirectToHomePage } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { selectIngestionRunnerFromDropdown } from '../../utils/serviceFormUtils';
+
+const BROWSER_TEST =
+  'src/test/browser/service-connection/ConnectionConfigLayout.browser.test.tsx';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
@@ -224,267 +228,285 @@ test.describe('Connection config layout', () => {
     await redirectToHomePage(page);
   });
 
-  test('should render connector forms that previously stalled at loading', async ({
-    page,
-  }) => {
-    for (const connectorName of [
-      'Cassandra',
-      'Cockroach',
-      'Databricks',
-      'Glue',
-      'Greenplum',
-    ]) {
-      await expectConnectorConnectionForm(page, connectorName);
+  test(
+    'should render connector forms that previously stalled at loading',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      for (const connectorName of [
+        'Cassandra',
+        'Cockroach',
+        'Databricks',
+        'Glue',
+        'Greenplum',
+      ]) {
+        await expectConnectorConnectionForm(page, connectorName);
+      }
     }
-  });
+  );
 
-  test('should scroll the form when the wheel is over the blank margin beside it', async ({
-    page,
-  }) => {
-    // On a wide screen the form is capped at max-w-screen-lg and centred, leaving a blank strip on
-    // either side. Those strips belong to the panel, which must own the scroll — when the centred
-    // body owned it instead, wheeling over them did nothing.
-    // Wide enough to leave the blank margins, short enough that the connector grid overflows.
-    await page.setViewportSize({ width: 1920, height: 700 });
-    await openAddDatabaseServicePage(page);
+  test(
+    'should scroll the form when the wheel is over the blank margin beside it',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      // On a wide screen the form is capped at max-w-screen-lg and centred, leaving a blank strip on
+      // either side. Those strips belong to the panel, which must own the scroll — when the centred
+      // body owned it instead, wheeling over them did nothing.
+      // Wide enough to leave the blank margins, short enough that the connector grid overflows.
+      await page.setViewportSize({ width: 1920, height: 700 });
+      await openAddDatabaseServicePage(page);
 
-    const panel = page.locator('.resizable-first-panel');
-    const formBody = panel.locator('> div').first();
-    const panelBox = await getBox(panel);
-    const formBox = await getBox(formBody);
-    const marginWidth =
-      panelBox.x + panelBox.width - (formBox.x + formBox.width);
-    const overflow = await panel.evaluate(
-      (element) => element.scrollHeight - element.clientHeight
-    );
+      const panel = page.locator('.resizable-first-panel');
+      const formBody = panel.locator('> div').first();
+      const panelBox = await getBox(panel);
+      const formBox = await getBox(formBody);
+      const marginWidth =
+        panelBox.x + panelBox.width - (formBox.x + formBox.width);
+      const overflow = await panel.evaluate(
+        (element) => element.scrollHeight - element.clientHeight
+      );
 
-    expect(
-      marginWidth,
-      'no blank margin to test at this width'
-    ).toBeGreaterThan(40);
-    expect(
-      overflow,
-      'the panel is not the scroll port, so the margins cannot scroll'
-    ).toBeGreaterThan(0);
+      expect(
+        marginWidth,
+        'no blank margin to test at this width'
+      ).toBeGreaterThan(40);
+      expect(
+        overflow,
+        'the panel is not the scroll port, so the margins cannot scroll'
+      ).toBeGreaterThan(0);
 
-    await page.mouse.move(
-      formBox.x + formBox.width + marginWidth / 2,
-      panelBox.y + panelBox.height / 2
-    );
-    await page.mouse.wheel(0, 600);
+      await page.mouse.move(
+        formBox.x + formBox.width + marginWidth / 2,
+        panelBox.y + panelBox.height / 2
+      );
+      await page.mouse.wheel(0, 600);
 
-    await expect
-      .poll(() => panel.evaluate((element) => element.scrollTop))
-      .toBeGreaterThan(0);
-  });
+      await expect
+        .poll(() => panel.evaluate((element) => element.scrollTop))
+        .toBeGreaterThan(0);
+    }
+  );
 
-  test('should keep advanced fields aligned', async ({ page }) => {
-    await openSnowflakeConnectionConfig(page);
+  test(
+    'should keep advanced fields aligned',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      await openSnowflakeConnectionConfig(page);
 
-    const scopeSection = page.getByTestId('connection-section-scope');
-    await scopeSection.getByRole('button').click();
+      const scopeSection = page.getByTestId('connection-section-scope');
+      await scopeSection.getByRole('button').click();
 
-    const scopeBooleanGrid = scopeSection.locator(
-      '.connection-section-boolean-grid'
-    );
-    const includeTransientTables = scopeSection.locator(
-      '[data-field-name="includeTransientTables"]'
-    );
-    const includeStreams = scopeSection.locator(
-      '[data-field-name="includeStreams"]'
-    );
-    const includeStages = scopeSection.locator(
-      '[data-field-name="includeStages"]'
-    );
-    const clientSessionKeepAlive = scopeSection.locator(
-      '[data-field-name="clientSessionKeepAlive"]'
-    );
+      const scopeBooleanGrid = scopeSection.locator(
+        '.connection-section-boolean-grid'
+      );
+      const includeTransientTables = scopeSection.locator(
+        '[data-field-name="includeTransientTables"]'
+      );
+      const includeStreams = scopeSection.locator(
+        '[data-field-name="includeStreams"]'
+      );
+      const includeStages = scopeSection.locator(
+        '[data-field-name="includeStages"]'
+      );
+      const clientSessionKeepAlive = scopeSection.locator(
+        '[data-field-name="clientSessionKeepAlive"]'
+      );
 
-    expect(await getGridColumnCount(scopeBooleanGrid)).toBe(2);
-    await expect(
-      includeTransientTables.getByText(
-        'Ingest transient tables alongside permanent ones.'
-      )
-    ).toBeVisible();
-    await expect(
-      includeStreams.getByText('Ingest Snowflake streams as data assets.')
-    ).toBeVisible();
-    await expect(
-      includeStages.getByText('Ingest external and internal stages.')
-    ).toBeVisible();
-    await expect(
-      clientSessionKeepAlive.getByText(
-        'Keep the session alive for long-running scans.'
-      )
-    ).toBeVisible();
-    await expectNoOverlap(
-      includeTransientTables,
-      includeStreams,
-      'Include transient tables and streams controls overlap'
-    );
+      expect(await getGridColumnCount(scopeBooleanGrid)).toBe(2);
+      await expect(
+        includeTransientTables.getByText(
+          'Ingest transient tables alongside permanent ones.'
+        )
+      ).toBeVisible();
+      await expect(
+        includeStreams.getByText('Ingest Snowflake streams as data assets.')
+      ).toBeVisible();
+      await expect(
+        includeStages.getByText('Ingest external and internal stages.')
+      ).toBeVisible();
+      await expect(
+        clientSessionKeepAlive.getByText(
+          'Keep the session alive for long-running scans.'
+        )
+      ).toBeVisible();
+      await expectNoOverlap(
+        includeTransientTables,
+        includeStreams,
+        'Include transient tables and streams controls overlap'
+      );
 
-    const advancedSection = page.getByTestId('connection-section-advanced');
-    const primaryGrid = advancedSection.locator(
-      '.connection-advanced-primary-grid'
-    );
-    const useAccessHistory = advancedSection.locator(
-      '[data-field-name="useAccessHistory"]'
-    );
-    const accessHistoryChunk = advancedSection.locator(
-      '[data-field-name="accessHistoryChunkSize"]'
-    );
-    const connectionOptions = advancedSection.locator(
-      '[data-field-name="connectionOptions"]'
-    );
-    const addConnectionOption = page.getByTestId('add-item-Connection Options');
+      const advancedSection = page.getByTestId('connection-section-advanced');
+      const primaryGrid = advancedSection.locator(
+        '.connection-advanced-primary-grid'
+      );
+      const useAccessHistory = advancedSection.locator(
+        '[data-field-name="useAccessHistory"]'
+      );
+      const accessHistoryChunk = advancedSection.locator(
+        '[data-field-name="accessHistoryChunkSize"]'
+      );
+      const connectionOptions = advancedSection.locator(
+        '[data-field-name="connectionOptions"]'
+      );
+      const addConnectionOption = page.getByTestId(
+        'add-item-Connection Options'
+      );
 
-    expect(await getGridColumnCount(primaryGrid)).toBe(3);
-    await expectNoOverlap(
-      useAccessHistory,
-      accessHistoryChunk,
-      'Use Access History and chunk size fields overlap'
-    );
+      expect(await getGridColumnCount(primaryGrid)).toBe(3);
+      await expectNoOverlap(
+        useAccessHistory,
+        accessHistoryChunk,
+        'Use Access History and chunk size fields overlap'
+      );
 
-    const addButtonCenter = await addConnectionOption.evaluate((button) => {
-      const icon = button.querySelector('[data-icon]');
-      const buttonBox = button.getBoundingClientRect();
-      const iconBox = icon?.getBoundingClientRect();
+      const addButtonCenter = await addConnectionOption.evaluate((button) => {
+        const icon = button.querySelector('[data-icon]');
+        const buttonBox = button.getBoundingClientRect();
+        const iconBox = icon?.getBoundingClientRect();
 
-      return iconBox
-        ? {
-            x: Math.abs(
-              buttonBox.left +
-                buttonBox.width / 2 -
-                (iconBox.left + iconBox.width / 2)
-            ),
-            y: Math.abs(
-              buttonBox.top +
-                buttonBox.height / 2 -
-                (iconBox.top + iconBox.height / 2)
-            ),
-          }
-        : { x: Number.MAX_SAFE_INTEGER, y: Number.MAX_SAFE_INTEGER };
-    });
-
-    expect(addButtonCenter.x).toBeLessThan(1);
-    expect(addButtonCenter.y).toBeLessThan(1);
-
-    await addConnectionOption.click();
-
-    await expect(
-      connectionOptions.locator('.core-wrap-if-additional-key input')
-    ).toHaveAttribute('placeholder', 'key');
-
-    // The add button and each row's remove button share one right edge.
-    const addButtonBox = await addConnectionOption.boundingBox();
-    const removeButtonBox = await connectionOptions
-      .locator('.core-wrap-if-additional-remove-button')
-      .boundingBox();
-
-    expect(addButtonBox).not.toBeNull();
-    expect(removeButtonBox).not.toBeNull();
-    expect(
-      Math.abs(
-        (addButtonBox?.x ?? 0) +
-          (addButtonBox?.width ?? 0) -
-          ((removeButtonBox?.x ?? 0) + (removeButtonBox?.width ?? 0))
-      )
-    ).toBeLessThan(1);
-    await expect(
-      connectionOptions.locator(
-        '.core-wrap-if-additional-value .design-field-label'
-      )
-    ).toBeHidden();
-  });
-
-  test('should clear inactive Snowflake auth fields before test connection and unlock ingestion filters', async ({
-    page,
-  }) => {
-    await mockSuccessfulSnowflakeTestConnection(page);
-    await page.goto('/databaseServices/add-service', {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForAllLoadersToDisappear(page);
-    await page.getByTestId('Snowflake').click();
-
-    try {
-      await page.locator('#service-name').waitFor({
-        state: 'visible',
+        return iconBox
+          ? {
+              x: Math.abs(
+                buttonBox.left +
+                  buttonBox.width / 2 -
+                  (iconBox.left + iconBox.width / 2)
+              ),
+              y: Math.abs(
+                buttonBox.top +
+                  buttonBox.height / 2 -
+                  (iconBox.top + iconBox.height / 2)
+              ),
+            }
+          : { x: Number.MAX_SAFE_INTEGER, y: Number.MAX_SAFE_INTEGER };
       });
-    } catch {
-      await page.getByTestId('next-button').click();
-      await page.locator('#service-name').waitFor({ state: 'visible' });
+
+      expect(addButtonCenter.x).toBeLessThan(1);
+      expect(addButtonCenter.y).toBeLessThan(1);
+
+      await addConnectionOption.click();
+
+      await expect(
+        connectionOptions.locator('.core-wrap-if-additional-key input')
+      ).toHaveAttribute('placeholder', 'key');
+
+      // The add button and each row's remove button share one right edge.
+      const addButtonBox = await addConnectionOption.boundingBox();
+      const removeButtonBox = await connectionOptions
+        .locator('.core-wrap-if-additional-remove-button')
+        .boundingBox();
+
+      expect(addButtonBox).not.toBeNull();
+      expect(removeButtonBox).not.toBeNull();
+      expect(
+        Math.abs(
+          (addButtonBox?.x ?? 0) +
+            (addButtonBox?.width ?? 0) -
+            ((removeButtonBox?.x ?? 0) + (removeButtonBox?.width ?? 0))
+        )
+      ).toBeLessThan(1);
+      await expect(
+        connectionOptions.locator(
+          '.core-wrap-if-additional-value .design-field-label'
+        )
+      ).toBeHidden();
     }
+  );
 
-    await page.locator('#service-name').fill('pw-snowflake-auth-payload');
-    await selectIngestionRunnerFromDropdown(page, COLLATE_SAAS_RUNNER);
-    await expect(page.getByTestId('connection-schema-loader')).toBeHidden({
-      timeout: 10000,
-    });
-    await expect(page.locator('[id="root/account"]')).toBeVisible();
+  test(
+    'should clear inactive Snowflake auth fields before test connection and unlock ingestion filters',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      await mockSuccessfulSnowflakeTestConnection(page);
+      await page.goto('/databaseServices/add-service', {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(page);
+      await page.getByTestId('Snowflake').click();
 
-    await page.locator('[id="root/account"]').fill('fsad');
-    await page.locator('[id="root/username"]').fill('openmetadata');
-    await page.locator('[id="root/warehouse"]').fill('COMPUTE_WH');
-    await page.locator('[id="root/authType/password"]').fill('stale-secret');
-    await page.getByTestId('auth-method-1').click();
+      try {
+        await page.locator('#service-name').waitFor({
+          state: 'visible',
+        });
+      } catch {
+        await page.getByTestId('next-button').click();
+        await page.locator('#service-name').waitFor({ state: 'visible' });
+      }
 
-    await expect(page.locator('[id="root/authType/password"]')).toBeHidden();
-    await page.locator('[id="root/authType/privateKey"]').fill('pem-key');
+      await page.locator('#service-name').fill('pw-snowflake-auth-payload');
+      await selectIngestionRunnerFromDropdown(page, COLLATE_SAAS_RUNNER);
+      await expect(page.getByTestId('connection-schema-loader')).toBeHidden({
+        timeout: 10000,
+      });
+      await expect(page.locator('[id="root/account"]')).toBeVisible();
 
-    const workflowRequest = page.waitForRequest(
-      (request) =>
-        request.url().includes('/api/v1/automations/workflows') &&
-        request.method() === 'POST'
-    );
+      await page.locator('[id="root/account"]').fill('fsad');
+      await page.locator('[id="root/username"]').fill('openmetadata');
+      await page.locator('[id="root/warehouse"]').fill('COMPUTE_WH');
+      await page.locator('[id="root/authType/password"]').fill('stale-secret');
+      await page.getByTestId('auth-method-1').click();
 
-    await page.getByTestId('test-connection-btn').click();
+      await expect(page.locator('[id="root/authType/password"]')).toBeHidden();
+      await page.locator('[id="root/authType/privateKey"]').fill('pem-key');
 
-    const workflowPayload = (await workflowRequest).postDataJSON();
+      const workflowRequest = page.waitForRequest(
+        (request) =>
+          request.url().includes('/api/v1/automations/workflows') &&
+          request.method() === 'POST'
+      );
 
-    expect(workflowPayload.request.connection.config).toMatchObject({
-      account: 'fsad',
-      privateKey: 'pem-key',
-      type: 'Snowflake',
-      username: 'openmetadata',
-      warehouse: 'COMPUTE_WH',
-    });
-    expect(workflowPayload.request.connection.config.password).toBeUndefined();
-    expect(workflowPayload.request.connection.config.authType).toBeUndefined();
+      await page.getByTestId('test-connection-btn').click();
 
-    await expect(
-      page.getByTestId('test-connection-card-Successful')
-    ).toBeVisible();
-    await page.getByRole('button', { name: 'Done' }).click();
+      const workflowPayload = (await workflowRequest).postDataJSON();
 
-    const nextIngestionButton = page.getByRole('button', {
-      name: 'Next: what to ingest',
-    });
+      expect(workflowPayload.request.connection.config).toMatchObject({
+        account: 'fsad',
+        privateKey: 'pem-key',
+        type: 'Snowflake',
+        username: 'openmetadata',
+        warehouse: 'COMPUTE_WH',
+      });
+      expect(
+        workflowPayload.request.connection.config.password
+      ).toBeUndefined();
+      expect(
+        workflowPayload.request.connection.config.authType
+      ).toBeUndefined();
 
-    await expect(nextIngestionButton).toBeEnabled();
-    await nextIngestionButton.click();
+      await expect(
+        page.getByTestId('test-connection-card-Successful')
+      ).toBeVisible();
+      await page.getByRole('button', { name: 'Done' }).click();
 
-    await expect(page.getByTestId('filters-config-form')).toBeVisible();
+      const nextIngestionButton = page.getByRole('button', {
+        name: 'Next: what to ingest',
+      });
 
-    const tableSection = page.getByTestId('filter-section-tableFilterPattern');
+      await expect(nextIngestionButton).toBeEnabled();
+      await nextIngestionButton.click();
 
-    await tableSection.getByRole('button', { name: /Tables/ }).click();
-    await tableSection
-      .getByRole('button', { name: 'Only specific tables' })
-      .click();
-    await tableSection.getByPlaceholder('e.g. a table name').fill('orders');
-    await tableSection.getByRole('button', { name: 'Add' }).first().click();
+      await expect(page.getByTestId('filters-config-form')).toBeVisible();
 
-    await expect(
-      tableSection.getByText(
-        'Only tables matching 1 include rule are in scope.'
-      )
-    ).toBeVisible();
-    await tableSection
-      .getByRole('button', { name: 'Show equivalent regex' })
-      .click();
-    await expect(
-      tableSection.getByText('includes += .*orders.*')
-    ).toBeVisible();
-  });
+      const tableSection = page.getByTestId(
+        'filter-section-tableFilterPattern'
+      );
+
+      await tableSection.getByRole('button', { name: /Tables/ }).click();
+      await tableSection
+        .getByRole('button', { name: 'Only specific tables' })
+        .click();
+      await tableSection.getByPlaceholder('e.g. a table name').fill('orders');
+      await tableSection.getByRole('button', { name: 'Add' }).first().click();
+
+      await expect(
+        tableSection.getByText(
+          'Only tables matching 1 include rule are in scope.'
+        )
+      ).toBeVisible();
+      await tableSection
+        .getByRole('button', { name: 'Show equivalent regex' })
+        .click();
+      await expect(
+        tableSection.getByText('includes += .*orders.*')
+      ).toBeVisible();
+    }
+  );
 });

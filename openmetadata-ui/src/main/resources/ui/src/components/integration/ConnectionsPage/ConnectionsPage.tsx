@@ -19,6 +19,7 @@ import {
   PageLayout,
 } from '@openmetadata/ui-core-components';
 import {
+  AiConnections as ConnectorsIcon,
   LayoutGrid01,
   List,
   Search,
@@ -27,7 +28,6 @@ import { debounce } from 'lodash';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
-import { ReactComponent as ConnectorsIcon } from '../../../assets/svg/ask-collate-nav-bar/ai-connections.svg';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import {
   EXTENSION_POINTS,
@@ -213,7 +213,7 @@ const ConnectionsPage: React.FC = () => {
         }
         className="tw:mb-0!"
         density="comfortable"
-        icon={<ConnectorsIcon className="tw:size-12" />}
+        icon={<ConnectorsIcon size={48} />}
         subtitle={t('message.connections-subtitle')}
         title={t('label.connection-plural')}
         variant="gradient"

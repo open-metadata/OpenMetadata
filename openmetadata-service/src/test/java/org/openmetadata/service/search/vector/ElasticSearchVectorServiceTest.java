@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -32,6 +34,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.ResponseException;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -63,6 +66,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.client.EmbeddingUnavailableException;
 import org.openmetadata.service.search.vector.utils.DTOs;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -511,6 +515,20 @@ class ElasticSearchVectorServiceTest {
   }
 
   @Test
+  void aNonIoClientFailureIsWrappedWithItsCause() throws Exception {
+    final var cause = new IllegalStateException("search client is closed");
+    when(mockRestClient.performRequest(any(Request.class))).thenThrow(cause);
+
+    final var failure =
+        assertThrowsExactly(
+            RuntimeException.class,
+            () -> vectorService.executeGenericRequest("GET", "/_some/path", null));
+
+    assertEquals("Elasticsearch generic request failed", failure.getMessage());
+    assertSame(cause, failure.getCause());
+  }
+
+  @Test
   void theChunkIndexMapsTheEmbeddingAsADenseVector() throws Exception {
     when(mockEmbeddingClient.getDimension()).thenReturn(3);
     Response noSuchIndex = response(404, "{\"status\":404}");
@@ -553,6 +571,52 @@ class ElasticSearchVectorServiceTest {
     assertEquals(
         "[{\"term\":{\"deleted\":false}},{\"term\":{\"parentId\":\"parent-1\"}}]",
         knn.path("filter").path("bool").path("must").toString());
+  }
+
+  @Test
+  void strictPassageSearchPropagatesSearchRequestFailure() throws Exception {
+    answerByEndpointSuffix(Map.of("/_search", response(503, "{\"error\":\"unavailable\"}")));
+
+    assertEquals(
+        List.of(), vectorService.searchChunkHitsByParent("parent-1", "retention", 2, null));
+    final var failure =
+        assertThrows(
+            UncheckedIOException.class,
+            () -> vectorService.requireChunkHitsByParent("parent-1", "retention", 2, null));
+    assertEquals(
+        "Elasticsearch request failed with status 503: {\"error\":\"unavailable\"}",
+        failure.getCause().getMessage());
+  }
+
+  @Test
+  void strictPassageSearchPropagatesEmbeddingFailure() throws Exception {
+    answerByEndpointSuffix(Map.of());
+    final var failure = new EmbeddingUnavailableException("embedding circuit is open");
+    when(mockEmbeddingClient.embedQuery("retention")).thenThrow(failure);
+
+    assertEquals(
+        List.of(), vectorService.searchChunkHitsByParent("parent-1", "retention", 2, null));
+    assertSame(
+        failure,
+        assertThrows(
+            EmbeddingUnavailableException.class,
+            () -> vectorService.requireChunkHitsByParent("parent-1", "retention", 2, null)));
+  }
+
+  @Test
+  void providerFailureIsAnEmbeddingOutageForStrictPassageSearch() throws Exception {
+    answerByEndpointSuffix(Map.of());
+    final var cause = new IllegalStateException("embedding provider failed");
+    when(mockEmbeddingClient.embedQuery("retention")).thenThrow(cause);
+
+    assertEquals(
+        List.of(), vectorService.searchChunkHitsByParent("parent-1", "retention", 2, null));
+    final var failure =
+        assertThrows(
+            EmbeddingUnavailableException.class,
+            () -> vectorService.requireChunkHitsByParent("parent-1", "retention", 2, null));
+    assertSame(cause, failure.getCause());
+    assertTrue(failure.getMessage().contains(cause.getMessage()), failure.getMessage());
   }
 
   @Test

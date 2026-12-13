@@ -12,7 +12,7 @@
  */
 
 import { Box, Card } from '@openmetadata/ui-core-components';
-import { Bell01, Database01 } from '@openmetadata/ui-core-components/icons';
+import { Bell01, Database } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isEmpty } from 'lodash';
 import { useTranslation } from 'react-i18next';
@@ -125,7 +125,7 @@ function AddObservabilityPage({
         <NoDataPlaceholder
           data-testid="no-data-placeholder"
           description={t('message.system-alert-edit-message')}
-          icon={<Database01 />}
+          icon={<Database />}
         />
       </div>
     );

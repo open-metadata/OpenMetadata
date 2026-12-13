@@ -64,6 +64,7 @@ import { getRelativeTime } from '../../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { formatFormDataForSubmit } from '../../../../utils/JSONSchemaFormUtils';
 import { getSettingPath } from '../../../../utils/RouterUtils';
+import { getSafeHttpUrl } from '../../../../utils/StringUtils';
 import { showErrorToast, showSuccessToast } from '../../../../utils/ToastUtils';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import {
@@ -631,7 +632,8 @@ const AppDetails = () => {
   };
 
   const renderDeveloperUrl = () => {
-    if (!appData?.developerUrl) {
+    const developerUrl = getSafeHttpUrl(appData?.developerUrl);
+    if (!developerUrl) {
       return null;
     }
 
@@ -641,7 +643,7 @@ const AppDetails = () => {
         <Typography>
           <a
             className="text-xs"
-            href={appData?.developerUrl}
+            href={developerUrl}
             rel="noopener noreferrer"
             target="_blank">
             <Box

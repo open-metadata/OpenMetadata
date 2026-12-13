@@ -48,6 +48,34 @@ export type HoverCardFactState =
   | { state: 'error'; reason: string }
   | { state: 'success'; result: HoverCardFactResult };
 
+/** How a status value reads on the card: its dot colour and its label. */
+export interface StatusPresentation {
+  status: HoverCardStatus['status'];
+  labelKey: string;
+}
+
+/** The status a type's map gives `key`; none for a key the map does not list. */
+export const getMappedStatus = <K extends string>(
+  map: Partial<Record<K, StatusPresentation>>,
+  key: K | undefined,
+  t: TFunction,
+  time?: number
+): HoverCardStatus | undefined => {
+  const presentation = key ? map[key] : undefined;
+
+  return presentation
+    ? { status: presentation.status, label: t(presentation.labelKey), time }
+    : undefined;
+};
+
+/** A pill; the card hides it while its value is missing. */
+export const toPill = (
+  id: string,
+  label: string,
+  value: ContextCardPill['value'],
+  tone?: ContextCardPill['tone']
+): ContextCardPill => ({ id, label, value, tone });
+
 export const getHoverCardTypeLabel = (entityType: string): string =>
   EntityTypeName[entityType as keyof typeof EntityTypeName] ??
   startCase(entityType);
@@ -64,11 +92,19 @@ const NAME_ONLY_FQN_TYPES = new Set<string>([
   EntityType.BOT,
 ]);
 
+/**
+ * Types opened by an id rather than an FQN: an incident by its `stateId`. The
+ * header names the type until the entity loads, and when it cannot be read.
+ */
+const ID_KEYED_TYPES = new Set<string>([EntityType.INCIDENT]);
+
 // Quotes only keep a dotted name together in the FQN; the card shows the name.
 const getFqnParts = (entityType: string, fqn: string): string[] => {
   let parts: string[] = [];
 
-  if (NAME_ONLY_FQN_TYPES.has(entityType)) {
+  if (ID_KEYED_TYPES.has(entityType)) {
+    parts = [getHoverCardTypeLabel(entityType)];
+  } else if (NAME_ONLY_FQN_TYPES.has(entityType)) {
     parts = fqn ? [Fqn.unquoteName(fqn)] : [];
   } else if (fqn) {
     parts = Fqn.split(fqn).map((part) => Fqn.unquoteName(part));

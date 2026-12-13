@@ -12,9 +12,8 @@
  */
 
 import { Box } from '@openmetadata/ui-core-components';
+import { Plus, UpdatedIcon } from '@openmetadata/ui-core-components/icons';
 import { useMemo } from 'react';
-import { ReactComponent as AddIcon } from '../../../../../assets/svg/added-icon.svg';
-import { ReactComponent as UpdatedIcon } from '../../../../../assets/svg/updated-icon.svg';
 import { ActivityEvent } from '../../../../../generated/entity/activity/activityEvent';
 import { getFrontEndFormat } from '../../../../../utils/FeedUtilsPure';
 import RichTextEditorPreviewNew from '../../../../common/RichTextEditor/RichTextEditorPreviewNew';
@@ -38,9 +37,11 @@ function ActivityDescriptionFeed({
   }, [activity.oldValue, activity.newValue]);
 
   const operationIcon = useMemo(() => {
-    const Icon = isAdded ? AddIcon : UpdatedIcon;
-
-    return <Icon height={16} width={16} />;
+    return isAdded ? (
+      <Plus className="tw:text-fg-success-secondary" size={16} />
+    ) : (
+      <UpdatedIcon size={16} />
+    );
   }, [isAdded]);
 
   return (

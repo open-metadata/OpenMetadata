@@ -137,6 +137,45 @@ describe('AdvanceSearchProvider component', () => {
     expect(screen.queryByText('Apply Advance Search')).toBeNull();
   });
 
+  it('renders the loading fallback in place of the children until the config loads', async () => {
+    let finishLoading!: (value: Record<string, never>) => void;
+    jest.mocked(getAllCustomProperties).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishLoading = resolve;
+        })
+    );
+
+    await act(async () => {
+      render(
+        <AdvanceSearchProvider loadingFallback={null}>
+          <Children />
+        </AdvanceSearchProvider>
+      );
+    });
+
+    expect(screen.queryByText('Loader')).toBeNull();
+    expect(screen.queryByText('Open AdvanceSearch Modal')).toBeNull();
+
+    await act(async () => {
+      finishLoading({});
+    });
+
+    expect(screen.getByText('Open AdvanceSearch Modal')).toBeInTheDocument();
+  });
+
+  it('shows the default loader while the config loads', async () => {
+    jest
+      .mocked(getAllCustomProperties)
+      .mockImplementationOnce(() => new Promise(() => undefined));
+
+    await act(async () => {
+      render(<ComponentWithProvider />);
+    });
+
+    expect(screen.getByText('Loader')).toBeInTheDocument();
+  });
+
   it('should open the AdvanceSearchModal on call of toggleModal with true', async () => {
     const user = setupUser();
     await act(async () => {

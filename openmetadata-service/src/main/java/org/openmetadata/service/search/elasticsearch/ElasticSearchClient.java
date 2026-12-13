@@ -83,6 +83,7 @@ import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryDsl;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -190,6 +191,16 @@ public class ElasticSearchClient implements SearchClient {
     return rbacConditionEvaluator;
   }
 
+  @Override
+  public NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression)
+      throws IOException {
+    // The typed response drops the per-index failures, which decide whether the answer is usable.
+    RawSearchResponse response =
+        rawSearchRequest("GET", NonNestedOwnerIndexes.fieldCapsEndpoint(indexExpression), null);
+    return NonNestedOwnerIndexes.fromFieldCapsResponse(
+        indexExpression, response.statusCode(), response.body());
+  }
+
   private ElasticsearchClient createElasticSearchNewClient(Rest5Client lowLevelClient) {
     try {
       if (lowLevelClient == null) {
@@ -289,6 +300,11 @@ public class ElasticSearchClient implements SearchClient {
       }
     }
     return new RawSearchResponse(response.getStatusCode(), body);
+  }
+
+  @Override
+  public void refreshIndex(final String indexName) throws IOException {
+    indexManager.refreshIndex(indexName);
   }
 
   @Override
@@ -580,34 +596,33 @@ public class ElasticSearchClient implements SearchClient {
 
   public void reindexAcrossIndices(String matchingKey, EntityReference sourceRef) {
     if (isClientAvailable) {
-      getAsyncExecutor()
-          .submit(
-              () -> {
-                try {
-                  int from = 0;
-                  boolean hasMoreResults = true;
+      submitAsync(
+          () -> {
+            try {
+              int from = 0;
+              boolean hasMoreResults = true;
 
-                  while (hasMoreResults) {
-                    List<EntityReference> entities =
-                        ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-                            matchingKey,
-                            ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
-                            from);
+              while (hasMoreResults) {
+                List<EntityReference> entities =
+                    ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
+                        matchingKey,
+                        ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
+                        from);
 
-                    reindexEntities(entities);
+                reindexEntities(entities);
 
-                    from += entities.size();
-                    hasMoreResults = !entities.isEmpty();
-                  }
-                } catch (Exception ex) {
-                  LOG.error("Reindexing Across Entities Failed", ex);
-                  SearchIndexRetryQueue.enqueue(
-                      sourceRef.getId() != null ? sourceRef.getId().toString() : null,
-                      sourceRef.getFullyQualifiedName(),
-                      sourceRef.getType(),
-                      SearchIndexRetryQueue.failureReason("reindexAcrossIndices", ex));
-                }
-              });
+                from += entities.size();
+                hasMoreResults = !entities.isEmpty();
+              }
+            } catch (Exception ex) {
+              LOG.error("Reindexing Across Entities Failed", ex);
+              SearchIndexRetryQueue.enqueue(
+                  sourceRef.getId() != null ? sourceRef.getId().toString() : null,
+                  sourceRef.getFullyQualifiedName(),
+                  sourceRef.getType(),
+                  SearchIndexRetryQueue.failureReason("reindexAcrossIndices", ex));
+            }
+          });
     }
   }
 

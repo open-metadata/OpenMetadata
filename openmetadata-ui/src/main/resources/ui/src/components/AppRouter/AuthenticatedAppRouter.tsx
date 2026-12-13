@@ -298,6 +298,15 @@ const IncidentManagerDetailPage = withPageSuspenseFallback(
   )
 );
 
+const DataContractVersionPage = withPageSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../../pages/data-contract/DataContractVersionPage/DataContractVersionPage'
+      )
+  )
+);
+
 const TestCaseVersionPage = withPageSuspenseFallback(
   React.lazy(
     () => import('../../pages/TestCaseVersionPage/TestCaseVersionPage')
@@ -339,6 +348,14 @@ const ColumnBulkOperationsPage = withPageSuspenseFallback(
 
 const AuthenticatedAppRouter: FunctionComponent = () => {
   const { permissions } = usePermissionProvider();
+  const workflowViewPermission = useMemo(
+    () =>
+      userPermissions.hasViewPermissions(
+        ResourceEntity.WORKFLOW_DEFINITION,
+        permissions
+      ),
+    [permissions]
+  );
   const { t } = useTranslation();
   const { plugins } = useApplicationsProvider();
 
@@ -392,7 +409,7 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute>
+          <AdminProtectedRoute hasPermission={workflowViewPermission}>
             <WorkflowsListPage />
           </AdminProtectedRoute>
         }
@@ -400,7 +417,7 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute>
+          <AdminProtectedRoute hasPermission={workflowViewPermission}>
             <WorkflowBuilderPage />
           </AdminProtectedRoute>
         }
@@ -625,6 +642,11 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
           path={route}
         />
       ))}
+
+      <Route
+        element={<DataContractVersionPage />}
+        path={ROUTES.DATA_CONTRACT_VERSION}
+      />
 
       <Route
         element={<TestCaseVersionPage />}

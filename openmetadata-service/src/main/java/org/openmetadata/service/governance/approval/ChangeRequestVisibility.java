@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequest;
 import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
@@ -354,6 +355,12 @@ public final class ChangeRequestVisibility {
     SubjectContext subject = SubjectContext.getSubjectContext(caller);
     return subject.isAdmin()
         || subject.isOwner(entity.getOwners())
-        || subject.isReviewer(entity.getEntity().getReviewers());
+        || subject.isReviewer(reviewersOf(entity));
+  }
+
+  // A context finds no entity once it is hard-deleted; it then has no reviewers to grant the view.
+  private static List<EntityReference> reviewersOf(ResourceContext<?> entity) {
+    EntityInterface<?> found = entity.getEntity();
+    return found == null ? null : found.getReviewers();
   }
 }

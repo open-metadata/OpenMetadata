@@ -42,6 +42,7 @@ import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.RowPredicate;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
@@ -79,7 +80,6 @@ class OpenSearchAggregationRbacTest {
         CommonUtil.getResourceAsStream(EntityRepository.class.getClassLoader(), files.getFirst());
     aclOffSettings = JsonUtils.readValue(json, SearchSettings.class);
     aclOnSettings = JsonUtils.readValue(json, SearchSettings.class);
-    aclOnSettings.getGlobalSettings().setEnableAccessControl(true);
   }
 
   @BeforeEach
@@ -93,6 +93,7 @@ class OpenSearchAggregationRbacTest {
     settings
         .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
         .thenReturn(aclOnSettings);
+    PolicyEnforcementStubs.enforceSearch(settings, true);
     client = mock(OpenSearchClient.class);
     when(client.search(any(SearchRequest.class), eq(JsonData.class)))
         .thenAnswer(
@@ -157,6 +158,7 @@ class OpenSearchAggregationRbacTest {
     settings
         .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
         .thenReturn(aclOffSettings);
+    PolicyEnforcementStubs.enforceSearch(settings, false);
     OpenSearchAggregationManager manager = new OpenSearchAggregationManager(client, evaluator);
     aggregate(manager, evaluator, domainScopedSubject(false));
     JsonNode json = json(sent.getFirst());

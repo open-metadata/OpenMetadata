@@ -68,8 +68,9 @@ public class ResourceContext<T extends EntityInterface<?>> implements ResourceCo
 
   /**
    * A context for a request about the entity type itself, such as its custom property definitions.
-   * Conditional deny rules are skipped for it, so never use it for a request that returns asset
-   * data.
+   * Conditional deny rules are skipped for it, so a request that returns asset data may use it only
+   * as its entry check, and only when every entity it returns is then authorized on that entity, as
+   * {@code EntityTypeAccess} requires (ADR:2026-11-16-entity-type-reads-skip-conditional-deny-rules).
    */
   public static <T extends EntityInterface<?>> ResourceContext<T> forEntityType(
       @NonNull String resource) {

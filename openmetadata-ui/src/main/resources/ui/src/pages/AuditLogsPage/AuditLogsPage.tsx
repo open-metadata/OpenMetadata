@@ -34,7 +34,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import AuditLogFilters from '../../components/AuditLog/AuditLogFilters.component';
 import AuditLogList from '../../components/AuditLog/AuditLogList.component';
-import '../../components/common/atoms/filters/FilterSelection.less';
 import Banner from '../../components/common/Banner/Banner';
 import HeaderBreadcrumb from '../../components/common/HeaderBreadcrumb/HeaderBreadcrumb.component';
 import NextPrevious from '../../components/common/NextPrevious/NextPrevious';
@@ -74,7 +73,6 @@ import {
 import { CUSTOM_DATE_RANGE_KEY } from '../../utils/DatePickerMenuUtils';
 import { getSettingPath } from '../../utils/RouterUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
-import './AuditLogsPage.less';
 
 type CorePickerProps = Parameters<typeof DateRangePicker>[0];
 
@@ -435,7 +433,7 @@ const AuditLogsPage = () => {
 
   const renderExportProgress = () =>
     exportJob?.status === 'IN_PROGRESS' ? (
-      <div className="export-progress-container">
+      <div className="export-progress-container tw:rounded-md tw:bg-utility-gray-100 tw:p-3">
         <ProgressBar
           className="tw:h-1.5"
           value={

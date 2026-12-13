@@ -15,7 +15,7 @@ import { useState } from 'react';
 import {
   BarChart01,
   BookOpen01,
-  Database01,
+  Database,
   File06,
   Grid01,
   Home01,
@@ -48,7 +48,7 @@ const sampleNavItems = [
   {
     label: 'Data Assets',
     href: '/data-assets',
-    icon: Database01,
+    icon: Database,
     items: [
       { label: 'Tables', href: '/data-assets/tables' },
       { label: 'Topics', href: '/data-assets/topics' },
@@ -69,7 +69,7 @@ const sampleNavItemsCompact = [
   { label: 'Home', href: '/home', icon: Home01 },
   { label: 'Dashboard', href: '/dashboard', icon: BarChart01 },
   { label: 'Explore', href: '/explore', icon: Grid01 },
-  { label: 'Data Assets', href: '/data-assets', icon: Database01 },
+  { label: 'Data Assets', href: '/data-assets', icon: Database },
   { label: 'Governance', href: '/governance', icon: Tag01 },
   { label: 'Quality', href: '/quality', icon: PieChart03 },
   { label: 'Insights', href: '/insights', icon: File06 },

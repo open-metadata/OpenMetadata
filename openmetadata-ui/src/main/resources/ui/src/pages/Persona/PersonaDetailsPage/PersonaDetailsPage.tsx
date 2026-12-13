@@ -60,7 +60,6 @@ import {
   getSettingPath,
 } from '../../../utils/RouterUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
-import './persona-details-page.less';
 
 const CUSTOMIZE_UI_KEY = 'customize-ui';
 
@@ -355,7 +354,7 @@ export const PersonaDetailsPage = () => {
         style={getLayoutGutter(0, 16)}>
         <Grid.Item className="layout-column" span={24}>
           <div className="d-flex justify-between items-start">
-            <div className="persona-details-title-container">
+            <div className="persona-details-title-container tw:w-[95%]">
               <TitleBreadcrumb titleLinks={breadcrumb} />
               <EntityHeaderTitle
                 className="m-t-xs"

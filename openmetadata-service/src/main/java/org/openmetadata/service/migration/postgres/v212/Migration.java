@@ -19,6 +19,7 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v212.DashboardChartLineageBackfill;
+import org.openmetadata.service.migration.utils.v212.DataContractEntityIdIndex;
 import org.openmetadata.service.migration.utils.v212.DataProductLineageRebuild;
 import org.openmetadata.service.migration.utils.v212.DataProductLineageSelfLoopRepair;
 import org.openmetadata.service.migration.utils.v212.DomainLineageDiscoveryIndexes;
@@ -46,6 +47,13 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         LogicalTestSuitePipelineMigration.STEP_NAME,
         () -> LogicalTestSuitePipelineMigration.migrate(handle, POSTGRES));
+    // Contract lookups by entity id scanned every stored contract; validating a schema contract's
+    // tables stores one per table.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DataContractEntityIdIndex.STEP_NAME,
+        () -> DataContractEntityIdIndex.addOnPostgres(handle));
     runOnce(
         migrationDAO,
         getVersion(),

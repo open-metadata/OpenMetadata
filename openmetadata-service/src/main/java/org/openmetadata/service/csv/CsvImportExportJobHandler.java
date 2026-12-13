@@ -48,6 +48,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class CsvImportExportJobHandler implements JobHandler {
+  private static final int IMPORT_PROGRESS_MIN_ROW_DELTA = 500;
+  private static final long IMPORT_PROGRESS_MIN_INTERVAL_MS = 2000L;
+
   private final CsvAsyncJobManager jobManager;
 
   public CsvImportExportJobHandler(CsvAsyncJobManager jobManager) {
@@ -102,14 +105,26 @@ public class CsvImportExportJobHandler implements JobHandler {
 
     CsvImportProgressCallback progressCallback =
         new CsvImportProgressCallback() {
+          private int lastReportedRows = 0;
+          private long lastReportedAtMs = 0L;
+
           @Override
           public void onProgress(
               int rowsProcessed, int totalRows, int batchNumber, String message) {
-            jobManager.updateProgress(jobId, rowsProcessed, totalRows, message);
-            sendImportMessage(
-                job.getCreatedBy(),
-                new CSVImportMessage(
-                    jobId, "IN_PROGRESS", null, null, rowsProcessed, totalRows, message));
+            final long now = System.currentTimeMillis();
+            final boolean shouldPersistProgress =
+                rowsProcessed >= totalRows
+                    || rowsProcessed - lastReportedRows >= IMPORT_PROGRESS_MIN_ROW_DELTA
+                    || now - lastReportedAtMs >= IMPORT_PROGRESS_MIN_INTERVAL_MS;
+            if (shouldPersistProgress) {
+              lastReportedRows = rowsProcessed;
+              lastReportedAtMs = now;
+              jobManager.updateProgress(jobId, rowsProcessed, totalRows, message);
+              sendImportMessage(
+                  job.getCreatedBy(),
+                  new CSVImportMessage(
+                      jobId, "IN_PROGRESS", null, null, rowsProcessed, totalRows, message));
+            }
           }
 
           @Override

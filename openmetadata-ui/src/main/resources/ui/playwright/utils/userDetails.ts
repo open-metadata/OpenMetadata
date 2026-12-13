@@ -12,25 +12,7 @@
  */
 import { expect, Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../constant/common';
-import { clickOutside, redirectToHomePage } from './common';
 import { waitForResponseWithStatus } from './waitHelpers';
-
-export const redirectToUserPage = async (page: Page) => {
-  await redirectToHomePage(page);
-
-  await page.getByTestId('dropdown-profile').click();
-
-  await page.locator('.profile-dropdown').waitFor({ state: 'visible' });
-
-  const getUserDetails = page.waitForResponse(`/api/v1/users/name/*`);
-
-  await page.locator('.profile-dropdown').getByTestId('user-name').click();
-
-  await getUserDetails;
-
-  // Close the profile dropdown
-  await clickOutside(page);
-};
 
 export const openTeamEditorAndSelect = async (page: Page, teamName: string) => {
   const teamHierarchyResponse = waitForResponseWithStatus(

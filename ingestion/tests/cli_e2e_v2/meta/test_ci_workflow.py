@@ -34,12 +34,13 @@ _TEST_STEP_IDS = (
     "e2e-v2-snowflake-test",
     "e2e-v2-redshift-test",
     "e2e-v2-dbt-redshift-test",
+    "e2e-v2-dbt-cloud-test",
     "e2e-v2-powerbi-test",
     "e2e-v2-tableau-test",
 )
 _SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
-# Both Redshift-backed v2 suites own schemas on the same cluster with the same identity.
-_REDSHIFT_STEPS = ("e2e-v2-redshift-test", "e2e-v2-dbt-redshift-test")
+# The Redshift-backed v2 suites own schemas on the same cluster with the same identity.
+_REDSHIFT_STEPS = ("e2e-v2-redshift-test", "e2e-v2-dbt-redshift-test", "e2e-v2-dbt-cloud-test")
 
 
 def _workflows(caller):
@@ -147,6 +148,7 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload="")
         ("v2", "powerbi", 0, "v2", True),
         ("v2", "tableau", 0, "v2", True),
         ("v2", "dbt_redshift", 0, "v2", True),
+        ("v2", "dbt_cloud", 0, "v2", True),
         ("v2", "hive", 0, "v2", True),
     ],
 )
@@ -225,6 +227,12 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
             "E2E_REDSHIFT_USERNAME": "E2E_REDSHIFT_USERNAME",
             "E2E_REDSHIFT_PASSWORD": "E2E_REDSHIFT_PASSWORD",
         },
+        "e2e-v2-dbt-cloud-test": {
+            "E2E_DBT_CLOUD_URL": "E2E_DBT_CLOUD_URL",
+            "E2E_DBT_CLOUD_ACCOUNT_ID": "E2E_DBT_CLOUD_ACCOUNT_ID",
+            "E2E_DBT_CLOUD_TOKEN": "E2E_DBT_CLOUD_TOKEN",
+            "E2E_DBT_CLOUD_GITHUB_INSTALLATION_ID": "E2E_DBT_CLOUD_GITHUB_INSTALLATION_ID",
+        },
         "e2e-v2-tableau-test": {
             "E2E_TABLEAU_PAT_NAME": "E2E_TABLEAU_PAT_NAME",
             "E2E_TABLEAU_PAT_SECRET": "E2E_TABLEAU_PAT_SECRET",
@@ -250,6 +258,7 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
         "E2E_POWERBI_": {"e2e-v2-powerbi-test"},
         "E2E_TABLEAU_": {"e2e-v2-tableau-test"},
         "E2E_REDSHIFT_DBT_": set(),
+        "E2E_DBT_CLOUD_": {"e2e-v2-dbt-cloud-test"},
         "E2E_REDSHIFT_": {*_REDSHIFT_STEPS, "e2e-v2-powerbi-test", "e2e-v2-tableau-test"},
     }
     scopes = [("the job", {key: value for key, value in job.items() if key != "steps"})]
