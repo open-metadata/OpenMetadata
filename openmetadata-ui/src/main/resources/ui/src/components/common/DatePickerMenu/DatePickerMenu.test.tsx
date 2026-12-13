@@ -192,6 +192,12 @@ describe('DatePickerMenu', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('should show the placeholder, not a preset range, when no range is selected', () => {
+    render(<DatePickerMenu placeholder="Time" size="small" />);
+
+    expect(screen.getByTestId('date-picker-menu')).toHaveTextContent(/^Time$/);
+  });
+
   it('should not render the clear control by default', () => {
     render(
       <DatePickerMenu

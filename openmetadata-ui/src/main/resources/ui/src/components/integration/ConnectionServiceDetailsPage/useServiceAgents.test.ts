@@ -23,7 +23,7 @@ import {
   getAiAutomationsByService,
   triggerOnDemandApp,
 } from '../../../rest/applicationAPI';
-import { getIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
+import { getAllIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
 import { getWorkflowInstancesForApplication } from '../../../rest/workflowAPI';
 import { useServiceAgents } from './useServiceAgents';
 
@@ -54,7 +54,7 @@ jest.mock('../../../hooks/paging/usePaging', () => ({
 }));
 
 jest.mock('../../../rest/ingestionPipelineAPI', () => ({
-  getIngestionPipelines: jest.fn(),
+  getAllIngestionPipelines: jest.fn(),
 }));
 
 jest.mock('../../../rest/applicationAPI', () => ({
@@ -96,10 +96,7 @@ describe('useServiceAgents', () => {
     jest.clearAllMocks();
     mockAvailability.isPending = false;
     mockAvailability.isUnavailable = false;
-    (getIngestionPipelines as jest.Mock).mockResolvedValue({
-      data: [{ id: 'p1' }],
-      paging: { total: 2 },
-    });
+    (getAllIngestionPipelines as jest.Mock).mockResolvedValue([{ id: 'p1' }]);
     (getAiAutomationsByService as jest.Mock).mockResolvedValue({
       data: [{ id: 'a1' }],
     });
@@ -108,7 +105,7 @@ describe('useServiceAgents', () => {
     });
   });
 
-  it('counts the paged metadata total plus stream-discovered agents, and the AI agents', async () => {
+  it('counts every fetched metadata agent plus stream-discovered agents, and the AI agents', async () => {
     const { result } = renderAgents();
 
     await waitFor(() =>
@@ -121,7 +118,7 @@ describe('useServiceAgents', () => {
     expect(result.current.ingestionPipelines).toEqual([{ id: 'p1' }]);
     expect(result.current.collateAgentsList).toEqual([{ id: 'a1' }]);
     expect(result.current.agentCounts).toEqual({
-      [ServiceAgentSubTabs.METADATA]: 3,
+      [ServiceAgentSubTabs.METADATA]: 2,
       [ServiceAgentSubTabs.COLLATE_AI]: 1,
     });
   });
@@ -150,7 +147,7 @@ describe('useServiceAgents', () => {
   it('fetches nothing until the service has loaded', () => {
     renderAgents({} as ServicesType);
 
-    expect(getIngestionPipelines).not.toHaveBeenCalled();
+    expect(getAllIngestionPipelines).not.toHaveBeenCalled();
     expect(getWorkflowInstancesForApplication).not.toHaveBeenCalled();
   });
 
@@ -166,13 +163,13 @@ describe('useServiceAgents', () => {
     });
 
     expect(getAiAutomationsByService).toHaveBeenCalledTimes(1);
-    expect(getIngestionPipelines).not.toHaveBeenCalled();
+    expect(getAllIngestionPipelines).not.toHaveBeenCalled();
 
     await act(async () => {
       result.current.refreshAgentsList(ServiceAgentSubTabs.METADATA);
     });
 
-    expect(getIngestionPipelines).toHaveBeenCalledTimes(1);
+    expect(getAllIngestionPipelines).toHaveBeenCalledTimes(1);
     expect(getAiAutomationsByService).toHaveBeenCalledTimes(1);
   });
 
@@ -214,13 +211,13 @@ describe('useServiceAgents', () => {
 
   it("ignores a previous service's pipelines that land after the switch", async () => {
     let resolveA: (value: unknown) => void = noop;
-    (getIngestionPipelines as jest.Mock).mockImplementation(
+    (getAllIngestionPipelines as jest.Mock).mockImplementation(
       ({ serviceFilter }: { serviceFilter: string }) =>
         serviceFilter === 'service-a'
           ? new Promise((resolve) => {
               resolveA = resolve;
             })
-          : Promise.resolve({ data: [{ id: 'b1' }], paging: { total: 1 } })
+          : Promise.resolve([{ id: 'b1' }])
     );
     const { result, rerender } = renderHook(
       ({ serviceDetails }: { serviceDetails: ServicesType }) =>
@@ -244,9 +241,121 @@ describe('useServiceAgents', () => {
     );
 
     await act(async () => {
-      resolveA({ data: [{ id: 'a1' }], paging: { total: 1 } });
+      resolveA([{ id: 'a1' }]);
     });
 
+    expect(result.current.ingestionPipelines).toEqual([{ id: 'b1' }]);
+  });
+
+  it('keeps the pipelines loading until the latest refresh lands, and drops the older answer', async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    (getAllIngestionPipelines as jest.Mock).mockImplementation(
+      () => new Promise((resolve) => pending.push(resolve))
+    );
+    const { result } = renderAgents(SERVICE, false);
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    act(() => {
+      result.current.refreshAgentsList(ServiceAgentSubTabs.METADATA);
+    });
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    await act(async () => {
+      pending[0]([{ id: 'old' }]);
+    });
+
+    expect(result.current.isIngestionPipelineLoading).toBe(true);
+    expect(result.current.ingestionPipelines).toEqual([]);
+
+    await act(async () => {
+      pending[1]([{ id: 'new' }]);
+    });
+
+    expect(result.current.isIngestionPipelineLoading).toBe(false);
+    expect(result.current.ingestionPipelines).toEqual([{ id: 'new' }]);
+  });
+
+  it('keeps the AI agents loading until the latest refresh lands, and drops the older answer', async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    (getAiAutomationsByService as jest.Mock).mockImplementation(
+      () => new Promise((resolve) => pending.push(resolve))
+    );
+    const { result } = renderAgents();
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    act(() => {
+      result.current.refreshAgentsList(ServiceAgentSubTabs.COLLATE_AI);
+    });
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    await act(async () => {
+      pending[0]({ data: [{ id: 'old' }] });
+    });
+
+    expect(result.current.isCollateAgentLoading).toBe(true);
+    expect(result.current.collateAgentsList).toEqual([]);
+
+    await act(async () => {
+      pending[1]({ data: [{ id: 'new' }] });
+    });
+
+    expect(result.current.isCollateAgentLoading).toBe(false);
+    expect(result.current.collateAgentsList).toEqual([{ id: 'new' }]);
+  });
+
+  it("reports a first load only until the current service's pipelines land, not on a refetch", async () => {
+    const pending: Record<string, (value: unknown) => void> = {};
+    (getAllIngestionPipelines as jest.Mock).mockImplementation(
+      ({ serviceFilter }: { serviceFilter: string }) =>
+        new Promise((resolve) => {
+          pending[serviceFilter] = resolve;
+        })
+    );
+    const { result, rerender } = renderHook(
+      ({ serviceDetails }: { serviceDetails: ServicesType }) =>
+        useServiceAgents({
+          serviceCategory: ServiceCategory.DATABASE_SERVICES,
+          serviceDetails,
+          fetchAiAgents: false,
+        }),
+      {
+        initialProps: {
+          serviceDetails: { fullyQualifiedName: 'service-a' } as ServicesType,
+        },
+      }
+    );
+
+    expect(result.current.isIngestionPipelineFirstLoad).toBe(true);
+
+    await act(async () => {
+      pending['service-a']([{ id: 'a1' }]);
+    });
+
+    expect(result.current.isIngestionPipelineFirstLoad).toBe(false);
+
+    act(() => {
+      result.current.refreshAgentsList(ServiceAgentSubTabs.METADATA);
+    });
+
+    expect(result.current.isIngestionPipelineLoading).toBe(true);
+    expect(result.current.isIngestionPipelineFirstLoad).toBe(false);
+
+    await act(async () => {
+      pending['service-a']([{ id: 'a1' }]);
+    });
+
+    rerender({
+      serviceDetails: { fullyQualifiedName: 'service-b' } as ServicesType,
+    });
+
+    expect(result.current.isIngestionPipelineFirstLoad).toBe(true);
+    expect(result.current.ingestionPipelines).toEqual([{ id: 'a1' }]);
+
+    await act(async () => {
+      pending['service-b']([{ id: 'b1' }]);
+    });
+
+    expect(result.current.isIngestionPipelineFirstLoad).toBe(false);
     expect(result.current.ingestionPipelines).toEqual([{ id: 'b1' }]);
   });
 

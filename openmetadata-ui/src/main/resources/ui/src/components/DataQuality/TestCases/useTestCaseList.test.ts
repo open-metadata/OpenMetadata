@@ -13,7 +13,6 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import { TEST_CASE_FILTERS } from '../../../constants/profiler.constant';
-import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { DataQualityPageTabs } from '../../../enums/DataQuality.enum';
 import { TabSpecificField } from '../../../enums/entity.enum';
 import { TestCase, TestCaseStatus } from '../../../generated/tests/testCase';
@@ -51,10 +50,6 @@ const buildProps = (
   form: { setFieldsValue: jest.fn(), resetFields: jest.fn() },
   getInitialOptions: jest.fn(),
   tab: DataQualityPageTabs.TEST_CASES,
-  testCasePermission: {
-    ViewAll: true,
-    ViewBasic: true,
-  } as unknown as OperationPermission,
   currentPage: 1,
   pageSize: 10,
   paging: { after: '', before: '', total: 0 },
@@ -97,7 +92,7 @@ describe('useTestCaseList', () => {
     expect(result.current.showPagination).toBe(true);
   });
 
-  it('should fetch test cases on mount with the pinned request payload when permission and tab match', async () => {
+  it('should fetch test cases on mount with the pinned request payload on the test-cases tab', async () => {
     renderList();
 
     await waitFor(() =>
@@ -165,17 +160,17 @@ describe('useTestCaseList', () => {
     );
   });
 
-  it('should not fetch and should stop loading when the view permission is missing', async () => {
-    const { result } = renderList({
-      testCasePermission: {
-        ViewAll: false,
-        ViewBasic: false,
-      } as unknown as OperationPermission,
+  it('should leave the list empty and stop loading when the list API refuses the caller', async () => {
+    (getListTestCaseBySearch as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
     });
+
+    const { result } = renderList();
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(getListTestCaseBySearch).not.toHaveBeenCalled();
+    expect(getListTestCaseBySearch).toHaveBeenCalledTimes(1);
+    expect(result.current.testCase).toEqual([]);
   });
 
   it('should not fetch and should stop loading when the tab is not the test-cases tab', async () => {

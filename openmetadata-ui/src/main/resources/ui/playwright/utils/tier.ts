@@ -10,8 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { APIRequestContext, Page } from '@playwright/test';
-import { waitForAllLoadersToDisappear } from './entity';
+import { APIRequestContext } from '@playwright/test';
 import { setClassificationDisabled } from './tag';
 
 export { setTagDisabled, setTagDisabledByFqn } from './tag';
@@ -21,17 +20,4 @@ export const setTierClassificationDisabled = async (
   disabled: boolean
 ) => {
   await setClassificationDisabled(apiContext, 'Tier', disabled);
-};
-
-export const openTierDropdown = async (page: Page) => {
-  const tierResponse = page.waitForResponse('/api/v1/tags?*parent=Tier*');
-  await page.getByTestId('edit-tier').click();
-  await tierResponse;
-  await page.getByTestId('drop-down-menu').waitFor({ state: 'visible' });
-  await waitForAllLoadersToDisappear(page);
-};
-
-export const closeTierDropdown = async (page: Page) => {
-  await page.keyboard.press('Escape');
-  await page.getByTestId('drop-down-menu').waitFor({ state: 'hidden' });
 };

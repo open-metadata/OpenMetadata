@@ -56,6 +56,12 @@ export interface OntologyProperty {
      */
     iri: string;
     /**
+     * Marks a DATA property as the one whose value names its class's instances. This annotation
+     * does not assert functionality or uniqueness. A class has at most one such property, and
+     * the field is absent when unset.
+     */
+    isDisplayName?: boolean;
+    /**
      * Identifier intent for a DATA property. This annotation does not assert functionality, an
      * OWL key, or uniqueness in source data.
      */
@@ -86,6 +92,10 @@ export interface OntologyProperty {
      * links cannot form a cycle.
      */
     superProperties?: string[];
+    /**
+     * Text annotations for multilingual RDF labels and descriptions.
+     */
+    textAnnotations?: OntologyTextAnnotation[];
     /**
      * Unit IRI or display symbol for a DATA property, retained as an annotation without
      * implying conversion.
@@ -249,4 +259,22 @@ export enum ProviderType {
     Automation = "automation",
     System = "system",
     User = "user",
+}
+
+/**
+ * An RDF text annotation in its source language. An absent language represents a plain
+ * string.
+ */
+export interface OntologyTextAnnotation {
+    language?: string;
+    predicate: Predicate;
+    value:     string;
+}
+
+export enum Predicate {
+    HTTPWWWW3Org200001RDFSchemaComment = "http://www.w3.org/2000/01/rdf-schema#comment",
+    HTTPWWWW3Org200001RDFSchemaLabel = "http://www.w3.org/2000/01/rdf-schema#label",
+    HTTPWWWW3Org200402SkosCoreAltLabel = "http://www.w3.org/2004/02/skos/core#altLabel",
+    HTTPWWWW3Org200402SkosCoreDefinition = "http://www.w3.org/2004/02/skos/core#definition",
+    HTTPWWWW3Org200402SkosCorePrefLabel = "http://www.w3.org/2004/02/skos/core#prefLabel",
 }

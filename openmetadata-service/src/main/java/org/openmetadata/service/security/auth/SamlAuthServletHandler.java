@@ -537,7 +537,8 @@ public class SamlAuthServletHandler implements AuthServeletHandler {
     @Override
     public SamlResponse createSamlResponse(Saml2Settings settings, HttpRequest request)
         throws Exception {
-      response = new VerifiedAssertion(settings, request);
+      response =
+          SamlResponseValidator.atConfiguredAcs(new VerifiedAssertion(settings, request), settings);
       return response;
     }
   }

@@ -25,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.api.context.CreateContextMemory;
+import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
 import org.openmetadata.schema.api.data.CreateFolder;
 import org.openmetadata.schema.api.data.MoveContextFileRequest;
@@ -73,6 +74,50 @@ class ContextFileIT {
   private ContextFile getFile(RestClient rest, UUID id, String fields)
       throws HttpResponseException {
     return rest.getById(FILE_PATH, id, fields, ContextFile.class);
+  }
+
+  @Test
+  void testPassageReadUsesLegacyTextWithoutContentSnapshot(TestNamespace ns) throws Exception {
+    final RestClient rest = RestClient.admin();
+    final ContextFile file =
+        createFile(rest, new CreateContextFile().withName(ns.prefix("legacy-text")));
+    final String secondChunk = "The legacy archive is in Oslo.";
+    final String text = "background ".repeat(380) + secondChunk;
+    rest.patch(
+        FILE_PATH,
+        file.getId(),
+        JsonUtils.pojoToJson(file),
+        file.withExtractedText(text),
+        ContextFile.class);
+
+    final String path = FILE_PATH + "/" + file.getId() + "/passages";
+    final ContextFilePassages result = rest.get(path + "/1", ContextFilePassages.class);
+    assertEquals(2, result.getPassageCount());
+    assertEquals(1, result.getPassages().getFirst().getIndex());
+    assertEquals(secondChunk, result.getPassages().getFirst().getText());
+    assertEquals(
+        404,
+        assertThrows(HttpResponseException.class, () -> rest.get(path + "/2", String.class))
+            .getStatusCode());
+  }
+
+  @Test
+  void testPassageQueryValidation(TestNamespace ns) throws Exception {
+    final RestClient rest = RestClient.admin();
+    final ContextFile file =
+        createFile(rest, new CreateContextFile().withName(ns.prefix("text-validation")));
+    final String path = FILE_PATH + "/" + file.getId();
+    for (String invalid :
+        List.of(
+            "/passages",
+            "/passages?q=%20",
+            "/passages?q=word&limit=11",
+            "/passages?q=word&limit=0",
+            "/passages/-1")) {
+      final HttpResponseException error =
+          assertThrows(HttpResponseException.class, () -> rest.get(path + invalid, String.class));
+      assertEquals(400, error.getStatusCode(), invalid);
+    }
   }
 
   private Folder createFolder(RestClient rest, CreateFolder request) throws HttpResponseException {

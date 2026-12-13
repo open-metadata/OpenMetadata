@@ -11,27 +11,50 @@
 """
 MCP (Model Context Protocol) Client
 
-This module provides a client for communicating with MCP servers using
-the JSON-RPC 2.0 protocol over HTTP transports (SSE, Streamable HTTP).
+This module provides a client for communicating with MCP servers over HTTP
+transports (SSE, Streamable HTTP), built on the official MCP Python SDK.
 
 The Stdio transport (spawning a local subprocess) is not supported; MCP servers
 are reached over HTTP by URL instead.
 """
 
 import json
-import uuid
+from collections.abc import AsyncIterator
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import requests
+import httpx2
+from anyio.from_thread import BlockingPortal, start_blocking_portal
+from pydantic import BaseModel, ConfigDict
 
+from mcp import Client, ClientSession
+from mcp.client.sse import sse_client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.types import (
+    Implementation,
+    ListPromptsRequest,
+    ListResourcesRequest,
+    ListToolsRequest,
+    PaginatedRequestParams,
+)
 from metadata.utils.logger import ingestion_logger
 
 logger = ingestion_logger()
 
-# MCP Protocol Version
-MCP_PROTOCOL_VERSION = "2025-11-25"
+# A server that keeps sending a next cursor stops being read after this many pages.
+# ADR:2026-11-28-the-mcp-connector-reads-at-most-20-pages-per-listing
+MAX_LIST_PAGES = 20
+
+_LIST_REQUESTS = {"tools": ListToolsRequest, "resources": ListResourcesRequest, "prompts": ListPromptsRequest}
+
+
+class _RawResult(BaseModel):
+    """A result as the server sent it: with no declared fields, every key is kept as an extra."""
+
+    model_config = ConfigDict(extra="allow")
+
 
 # Client info sent during initialization
 CLIENT_INFO = {
@@ -72,116 +95,18 @@ class McpProtocolError(Exception):
 _CLIENT_NOT_INITIALIZED = "Client not initialized"
 
 
-class HttpTransport:
-    """Transport for communicating with MCP server via HTTP (SSE or Streamable HTTP)"""
-
-    def __init__(
-        self,
-        url: str,
-        api_key: str | None = None,
-        timeout: int = 30,
-    ):
-        self.url = url.rstrip("/")
-        self.api_key = api_key
-        self.timeout = timeout
-        self.session = requests.Session()
-        self._session_id: str | None = None
-        self._protocol_version: str | None = None
-
-    def connect(self) -> None:
-        """Initialize HTTP session"""
-        if self.api_key:
-            self.session.headers["Authorization"] = f"Bearer {self.api_key}"
-        self.session.headers["Content-Type"] = "application/json"
-        # StreamableHTTP servers may reply with either JSON or an SSE stream.
-        self.session.headers["Accept"] = "application/json, text/event-stream"
-
-    def _post(self, payload: dict[str, Any]) -> requests.Response:
-        """POST a JSON-RPC payload, carrying the MCP session id once the server assigns one."""
-        headers = {}
-        if self._session_id:
-            headers["Mcp-Session-Id"] = self._session_id
-        if self._protocol_version:
-            headers["MCP-Protocol-Version"] = self._protocol_version
-        response = self.session.post(
-            self.url,
-            json=payload,  # pyright: ignore[reportArgumentType]
-            headers=headers,
-            timeout=self.timeout,
-        )
-        session_id = response.headers.get("Mcp-Session-Id")
-        if session_id:
-            self._session_id = session_id
-        return response
-
-    @staticmethod
-    def _parse_jsonrpc(response: requests.Response) -> dict[str, Any]:
-        """Parse a JSON-RPC response that is plain JSON or an SSE stream.
-
-        An SSE stream may carry notifications before the response, and a single
-        event's payload can span multiple ``data:`` lines, so events are
-        reassembled and the first actual JSON-RPC response (carrying ``result``
-        or ``error``) is returned.
-        """
-        content_type = response.headers.get("Content-Type", "")
-        if "text/event-stream" not in content_type:
-            return response.json()
-
-        events = response.text.replace("\r\n", "\n").replace("\r", "\n").split("\n\n")
-        for event in events:
-            data = "\n".join(line[5:].lstrip() for line in event.splitlines() if line.startswith("data:"))
-            if not data:
-                continue
-            message = json.loads(data)
-            if "result" in message or "error" in message:
-                return message
-        raise McpProtocolError("No data in MCP event-stream response")
-
-    def send_notification(self, method: str, params: dict | None = None) -> None:
-        """Send a JSON-RPC notification via HTTP POST (no response expected)"""
-        notification: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
-        if params:
-            notification["params"] = params
-        try:
-            self._post(notification)
-        except Exception as e:
-            logger.error(f"Failed to send notification '{method}': {e}")
-
-    def send_request(self, method: str, params: dict | None = None) -> dict[str, Any]:
-        """Send a JSON-RPC request via HTTP POST"""
-        request: dict[str, Any] = {
-            "jsonrpc": "2.0",
-            "id": str(uuid.uuid4()),
-            "method": method,
-        }
-        if params:
-            request["params"] = params
-
-        try:
-            response = self._post(request)
-            response.raise_for_status()
-            result = self._parse_jsonrpc(response)
-        except (requests.RequestException, ValueError) as e:
-            raise McpProtocolError(f"HTTP request failed: {e}")  # noqa: B904
-
-        if "error" in result:
-            raise McpProtocolError(f"MCP error: {result['error'].get('message', 'Unknown error')}")
-        return result.get("result", {})
-
-    def close(self) -> None:
-        """Close the HTTP session"""
-        self.session.close()
-
-
 class McpClient:
     """
-    Client for communicating with MCP servers over HTTP.
+    Client for communicating with MCP servers over HTTP, on the official MCP Python SDK.
 
     Supported transport types:
-    - SSE: Uses Server-Sent Events over HTTP
-    - StreamableHTTP: Uses HTTP POST for requests
+    - SSE: the HTTP+SSE transport
+    - StreamableHTTP: the Streamable HTTP transport
 
     Stdio transport is not supported (see STDIO_TRANSPORT_REMOVED_MSG).
+
+    The SDK is async and this connector is not, so the SDK session runs on a blocking portal
+    (an event loop on a worker thread) from initialize() until close().
     """
 
     def __init__(
@@ -193,104 +118,160 @@ class McpClient:
         self.server_config = server_config
         self.connection_timeout = connection_timeout
         self.initialization_timeout = initialization_timeout
-        self._transport: HttpTransport | None = None
-        self._initialized = False
+        self._connected = False
+        self._exit_stack: ExitStack | None = None
+        self._portal: BlockingPortal | None = None
+        self._client: Client | None = None
 
     def connect(self) -> None:
-        """Connect to the MCP server"""
+        """Validate the server's transport and URL; the connection opens in initialize()."""
         transport_type = self.server_config.transport.lower()
 
-        if transport_type in ("sse", "streamablehttp"):
-            if not self.server_config.url:
-                raise McpProtocolError(f"URL required for {transport_type} transport")
-            self._transport = HttpTransport(
-                url=self.server_config.url,
-                api_key=self.server_config.api_key,
-                timeout=self.connection_timeout,
-            )
-        elif transport_type == "stdio":
+        if transport_type == "stdio":
             raise McpProtocolError(STDIO_TRANSPORT_REMOVED_MSG)
-        else:
+        if transport_type not in ("sse", "streamablehttp"):
             raise McpProtocolError(f"Unsupported transport type: {transport_type}")
-
-        self._transport.connect()
+        if not self.server_config.url:
+            raise McpProtocolError(f"URL required for {transport_type} transport")
+        self._connected = True
 
     def initialize(self) -> dict[str, Any]:
         """
-        Initialize the MCP connection.
+        Open the MCP session: the SDK negotiates the protocol version with the server.
 
-        Performs the protocol handshake and capabilities exchange.
         Returns server information and capabilities.
         """
-        if not self._transport:
+        if not self._connected:
             raise McpProtocolError("Not connected")
 
-        result = self._transport.send_request(
-            "initialize",
-            {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": CLIENT_INFO,
-            },
-        )
+        self._exit_stack = ExitStack()
+        try:
+            self._portal = self._exit_stack.enter_context(start_blocking_portal())
+            client = Client(
+                self._server(),
+                read_timeout_seconds=self.connection_timeout,
+                client_info=Implementation(name=CLIENT_INFO["name"], version=CLIENT_INFO["version"]),
+            )
+            self._client = self._exit_stack.enter_context(self._portal.wrap_async_context_manager(client))
+        except Exception as exc:
+            self.close()
+            raise McpProtocolError(f"Failed to initialize MCP session: {_reason(exc)}") from exc
 
-        self.server_config.server_info = result.get("serverInfo", {})
-        self.server_config.capabilities = result.get("capabilities", {})
-        self._transport._protocol_version = result.get("protocolVersion", MCP_PROTOCOL_VERSION)
+        info = self._client.server_info
+        self.server_config.server_info = {
+            **(info.model_dump(exclude_none=True) if info else {}),
+            "protocolVersion": self._client.protocol_version,
+        }
+        self.server_config.capabilities = self._client.server_capabilities.model_dump(by_alias=True, exclude_none=True)
+        return {
+            "protocolVersion": self._client.protocol_version,
+            "serverInfo": self.server_config.server_info,
+            "capabilities": self.server_config.capabilities,
+        }
 
-        self._transport.send_notification("notifications/initialized", {})
-        self._initialized = True
-
-        return result
+    def _server(self) -> Any:
+        """What the SDK client connects to: the HTTP transport for this server's URL."""
+        url = self.server_config.url
+        if not url:
+            raise McpProtocolError(f"URL required for {self.server_config.transport} transport")
+        headers = {"Authorization": f"Bearer {self.server_config.api_key}"} if self.server_config.api_key else {}
+        if self.server_config.transport.lower() == "sse":
+            # The SDK waits sse_read_timeout (300s, reset by keepalives) for the endpoint event.
+            return sse_client(
+                url,
+                headers=headers,
+                timeout=self.connection_timeout,
+                sse_read_timeout=self.connection_timeout,
+            )
+        return _streamable_http(url, headers, self.connection_timeout)
 
     def list_tools(self) -> list[dict[str, Any]]:
         """List all tools available on the MCP server"""
-        if not self._transport or not self._initialized:
-            raise McpProtocolError(_CLIENT_NOT_INITIALIZED)
-
-        capabilities = self.server_config.capabilities or {}
-        if not capabilities.get("tools"):
-            return []
-
-        result = self._transport.send_request("tools/list", {})
-        tools = result.get("tools", [])
+        tools = self._list("tools")
         self.server_config.tools = tools
         return tools
 
     def list_resources(self) -> list[dict[str, Any]]:
         """List all resources available on the MCP server"""
-        if not self._transport or not self._initialized:
-            raise McpProtocolError(_CLIENT_NOT_INITIALIZED)
-
-        capabilities = self.server_config.capabilities or {}
-        if not capabilities.get("resources"):
-            return []
-
-        result = self._transport.send_request("resources/list", {})
-        resources = result.get("resources", [])
+        resources = self._list("resources")
         self.server_config.resources = resources
         return resources
 
     def list_prompts(self) -> list[dict[str, Any]]:
         """List all prompts available on the MCP server"""
-        if not self._transport or not self._initialized:
-            raise McpProtocolError(_CLIENT_NOT_INITIALIZED)
-
-        capabilities = self.server_config.capabilities or {}
-        if not capabilities.get("prompts"):
-            return []
-
-        result = self._transport.send_request("prompts/list", {})
-        prompts = result.get("prompts", [])
+        prompts = self._list("prompts")
         self.server_config.prompts = prompts
         return prompts
 
+    def _list(self, kind: str) -> list[dict[str, Any]]:
+        """
+        Every page of one listing, as the server sent it.
+
+        Raw dicts keep the protocol's camelCase keys the converters read. The SDK still checks each
+        page against its models, so one item that breaks the schema fails the listing.
+        Stops after MAX_LIST_PAGES or on a repeated cursor, so a server that keeps answering with a
+        next cursor cannot hold the ingestion.
+        """
+        if not self._client or not self._portal:
+            raise McpProtocolError(_CLIENT_NOT_INITIALIZED)
+        if (self.server_config.capabilities or {}).get(kind) is None:
+            return []
+
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        seen: set[str] = set()
+        try:
+            for _ in range(MAX_LIST_PAGES):
+                request = _LIST_REQUESTS[kind](params=PaginatedRequestParams(cursor=cursor))
+                page = self._portal.call(_raw_request, self._client.session, request)
+                items.extend(page.get(kind) or [])
+                cursor = page.get("nextCursor")
+                if not cursor or cursor in seen:
+                    break
+                seen.add(cursor)
+            else:
+                logger.warning(
+                    "Stopped reading %s from '%s' after %d pages", kind, self.server_config.name, MAX_LIST_PAGES
+                )
+        except Exception as exc:
+            raise McpProtocolError(f"Failed to list {kind}: {_reason(exc)}") from exc
+        return items
+
     def close(self) -> None:
         """Close the MCP connection"""
-        if self._transport:
-            self._transport.close()
-            self._transport = None
-        self._initialized = False
+        if self._exit_stack:
+            try:
+                self._exit_stack.close()
+            except Exception as exc:
+                logger.debug("Error closing MCP session: %s", exc)
+        self._exit_stack = None
+        self._portal = None
+        self._client = None
+        self._connected = False
+
+
+@asynccontextmanager
+async def _streamable_http(url: str, headers: dict[str, str], timeout: int) -> AsyncIterator[Any]:
+    """The Streamable HTTP transport on an HTTP client that carries the server's credential."""
+    async with (
+        # A long read limit like the SDK's own client: a server may hold a reply stream open.
+        httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(timeout, read=300)) as http_client,
+        streamable_http_client(url, http_client=http_client) as streams,
+    ):
+        yield streams
+
+
+async def _raw_request(session: ClientSession, request: Any) -> dict[str, Any]:
+    """One request through the SDK session, its result as the server's raw dict."""
+    result = await session.send_request(request, _RawResult)
+    return result.model_extra or {}
+
+
+def _reason(exc: BaseException) -> str:
+    """The first concrete error: the SDK runs on anyio, which wraps failures in exception groups."""
+    while inner := getattr(exc, "exceptions", None):
+        exc = inner[0]
+    return str(exc) or type(exc).__name__
 
 
 def parse_claude_desktop_config(config_path: str, config: dict | None = None) -> list[McpServerInfo]:

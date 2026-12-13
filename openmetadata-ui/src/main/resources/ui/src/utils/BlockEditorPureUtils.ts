@@ -11,10 +11,9 @@
  *  limitations under the License.
  */
 
-import githubShortcodes from 'emojibase-data/en/shortcodes/github.json';
-import emojiHexcodes from 'emojibase-data/meta/hexcodes.json';
 import { findLastIndex, isEmpty, sumBy } from 'lodash';
 import { Marked, Renderer } from 'marked';
+import emojiShortcodes from '../constants/common/emojiShortcodes.json';
 import { ENTITY_URL_MAP } from '../constants/Feeds.constants';
 import {
   getEntityDetail,
@@ -181,24 +180,9 @@ export const isHTMLString = (content: string) => {
   }
 };
 
-const shortcodeEntries: [string, string | string[]][] =
-  Object.entries(githubShortcodes);
-const emojiVariants: Record<string, Record<string, number>> = emojiHexcodes;
-
-const emojiByShortcode = new Map(
-  shortcodeEntries.flatMap(([hexcode, names]) => {
-    // Use the fully qualified sequence so text-default characters render as emoji.
-    const fullyQualified = Object.entries(emojiVariants[hexcode] ?? {}).find(
-      ([, qualification]) => qualification === 0
-    )?.[0];
-    const codepoints = (fullyQualified ?? hexcode)
-      .split('-')
-      .map((value) => parseInt(value, 16));
-    const emoji = String.fromCodePoint(...codepoints);
-    const aliases = typeof names === 'string' ? [names] : names;
-
-    return aliases.map((name) => [name, emoji] as const);
-  })
+// Generated from emojibase-data by scripts/generate-emoji-shortcodes.mjs.
+const emojiByShortcode = new Map<string, string>(
+  Object.entries(emojiShortcodes)
 );
 const defaultMarkdownRenderer = new Renderer();
 
@@ -349,9 +333,10 @@ const cutTextNode = (node: Text, remaining: number): Node => {
 
   const slicedText = node.data.slice(0, remaining);
   const lastSpaceIndex = slicedText.lastIndexOf(' ');
-  node.data = `${
-    lastSpaceIndex > 0 ? slicedText.slice(0, lastSpaceIndex) : slicedText
-  }...`;
+  const keptText =
+    lastSpaceIndex > 0 ? slicedText.slice(0, lastSpaceIndex) : slicedText;
+  // Trailing punctuation before the ellipsis reads as "Pylon...." or "a,...".
+  node.data = `${keptText.replace(/[\s.,;:]+$/, '')}...`;
 
   return node;
 };
@@ -526,6 +511,32 @@ export const getTextFromHtmlString = (description?: string): string => {
   }
 
   return description.replace(/<[^>]{1,1000}>/g, '').trim();
+};
+
+const READABLE_BLOCK_END =
+  /<\/(p|li|h[1-6]|div|pre|blockquote|tr)>|<br\s*\/?>/gi;
+
+/**
+ * The text a reader sees, one line per block, whether the value is stored as
+ * Markdown (CSV import, API) or as editor HTML. Comparing two descriptions in
+ * different formats only shows the real edit once both are reduced to this.
+ */
+export const getReadableText = (content?: string): string => {
+  if (!content) {
+    return '';
+  }
+
+  const html = getHtmlStringFromMarkdownString(content).replace(
+    READABLE_BLOCK_END,
+    (tag) => `${tag}\n`
+  );
+  const text =
+    new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
+
+  return text
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ *\n\s*/g, '\n')
+    .trim();
 };
 
 export const stripPendingUploadNodes = (html: string): string => {

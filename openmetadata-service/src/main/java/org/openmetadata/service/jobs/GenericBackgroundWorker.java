@@ -19,6 +19,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 @Slf4j
 public class GenericBackgroundWorker implements Managed {
@@ -177,7 +178,8 @@ public class GenericBackgroundWorker implements Managed {
         if (isMemoryJob(job)) {
           memoryJobsInFlight.incrementAndGet();
         }
-        workerPool.submit(() -> runClaimedJob(job));
+        workerPool.submit(
+            () -> PerRequestContextCleaner.runInCleanContext(() -> runClaimedJob(job)));
         slotHandedToTask = true;
         dispatched = true;
       } else if (jobOpt.isEmpty()) {

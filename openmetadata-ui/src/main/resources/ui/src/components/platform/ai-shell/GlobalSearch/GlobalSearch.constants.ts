@@ -10,6 +10,16 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  KeyboardArrowDown,
+  KeyboardArrowUp,
+  KeyboardCommand,
+  KeyboardControl,
+  KeyboardEnter,
+  KeyboardEsc,
+  KeyboardK,
+  KeyboardTab,
+} from '@openmetadata/ui-core-components/icons';
 import { isAppleDevice } from '@react-aria/utils';
 import { EntityFields } from '../../../../enums/AdvancedSearch.enum';
 import { TaskStatus, TaskType } from '../../../../generated/entity/tasks/task';
@@ -49,16 +59,22 @@ export const TASK_TYPE_OPTIONS = Object.values(TaskType);
 
 const IS_APPLE = isAppleDevice();
 
-/** Key glyphs shown in shortcut hints; symbols, not translatable copy. */
+/** Key icons shown in shortcut hints. */
 export const KEY_HINT = {
-  mod: IS_APPLE ? '⌘' : 'Ctrl',
-  enter: '↵',
-  tab: 'Tab',
-  esc: 'esc',
+  mod: IS_APPLE ? KeyboardCommand : KeyboardControl,
+  enter: KeyboardEnter,
+  tab: KeyboardTab,
+  esc: KeyboardEsc,
+  up: KeyboardArrowUp,
+  down: KeyboardArrowDown,
 } as const;
 
 /** The handler accepts ⌘ or Ctrl; the label names the one this platform uses. */
 export const OPEN_SEARCH_SHORTCUT = IS_APPLE ? '⌘K' : 'Ctrl+K';
+/** The same shortcut as key icons, each drawn on a 20×20 canvas so they share one scale. */
+export const OPEN_SEARCH_KEYS = IS_APPLE
+  ? [KeyboardCommand, KeyboardK]
+  : [KeyboardControl, KeyboardK];
 export const OPEN_SCOPED_SEARCH_SHORTCUT = IS_APPLE ? '⌥⌘K' : 'Ctrl+Alt+K';
 
 export const QUERY_ACTION_OPTION_ID = 'global-search-query-action';

@@ -34,6 +34,12 @@ describe('TEAM_FIELDS', () => {
   it('requests the profile the subscription widget edits', () => {
     expect(TEAM_FIELDS.split(',')).toContain('profile');
   });
+
+  // Without the extension a custom-property save patches the whole
+  // `/extension` map and deletes every other stored team custom property.
+  it('requests the extension the custom properties tab edits', () => {
+    expect(TEAM_FIELDS.split(',')).toContain('extension');
+  });
 });
 
 describe('withTeamChildrenPlaceholder', () => {

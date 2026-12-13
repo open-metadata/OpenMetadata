@@ -33,7 +33,7 @@ import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
 import org.openmetadata.service.search.vector.client.DjlEmbeddingClient;
 import org.openmetadata.service.search.vector.client.DjlEmbeddingClient.EmbeddingInitializationException;
-import org.opensearch.testcontainers.OpensearchContainer;
+import org.opensearch.testcontainers.OpenSearchContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
@@ -49,8 +49,8 @@ class VectorEmbeddingIntegrationIT {
   private static final String TEST_INDEX = "table_search_index";
 
   @Container
-  static OpensearchContainer<?> opensearch =
-      new OpensearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+  static OpenSearchContainer<?> opensearch =
+      new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.10.1"))
           .withStartupTimeout(Duration.ofMinutes(5))
           .withEnv("discovery.type", "single-node")
           .withEnv("OPENSEARCH_INITIAL_ADMIN_PASSWORD", "Test@12345")
@@ -90,8 +90,9 @@ class VectorEmbeddingIntegrationIT {
       return;
     }
 
-    OpenSearchVectorService.init(openSearchClient, embeddingClient);
-    vectorService = OpenSearchVectorService.getInstance();
+    // Not init: that also sets the static instance and registers a handler on the server's
+    // dispatcher, both bound to this class's container, and later classes in the JVM keep them.
+    vectorService = new OpenSearchVectorService(openSearchClient, embeddingClient);
 
     mapper = new ObjectMapper();
   }

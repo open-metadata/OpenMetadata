@@ -1284,6 +1284,23 @@ describe('ServiceDocPanel Component', () => {
       });
     });
 
+    it('omits the entity summary block when showEntitySummary is false', async () => {
+      const { container } = render(
+        <ServiceDocPanel
+          {...defaultProps}
+          selectedEntity={mockSelectedEntity}
+          showEntitySummary={false}
+        />
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('.service-doc-content')).not.toBeNull();
+      });
+
+      expect(screen.queryByTestId('entity-summary-panel')).toBeNull();
+      expect(container.querySelector('.entity-summary-in-docs')).toBeNull();
+    });
+
     it('should handle complete integration with entity and highlighting', async () => {
       mockGetActiveFieldNameForAppDocs.mockReturnValue('application.config');
       mockFetchMarkdownFile.mockResolvedValue(

@@ -14,9 +14,11 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { act, SVGProps } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { ROUTES } from '../../../../constants/constants';
 import { type UIPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
+import { governModule } from '../../../governance/govern/govern.module';
 import { OBSERVABILITY_ROUTES } from '../../../observability/observability.constants';
 import ObservabilityLayout from '../../../observability/ObservabilityLayout/ObservabilityLayout';
 import { observabilityModule } from '../../../observability/ObservabilityModule/observability.module';
@@ -24,18 +26,24 @@ import { AppModule, Intent, SubNavItem } from '../AppModule.types';
 import { useActiveModuleStore } from '../state/useActiveModule';
 import { emitIntent } from '../useIntent';
 import Sidebar from './Sidebar';
+import { MainNavNode } from './sidebarCustomization';
 
 // Module-scoped values read by the hoisted jest.mock factories at call time
 // (i.e. during render), so per-test reassignment takes effect.
 let mockModules: AppModule[] = [];
 let mockPermissions: UIPermission | undefined;
+let mockHiddenSubNavIds = new Set<string>();
+let mockNodes: MainNavNode[] = [];
 
 jest.mock('../sharedAppModules', () => ({
   useAllAppModules: () => mockModules,
 }));
 
 jest.mock('./useCustomizedMainNav', () => ({
-  useCustomizedMainNav: () => ({ nodes: [] }),
+  useCustomizedMainNav: () => ({
+    nodes: mockNodes,
+    hiddenSubNavIds: mockHiddenSubNavIds,
+  }),
 }));
 
 jest.mock('./useContextCenterBadges', () => ({
@@ -44,7 +52,20 @@ jest.mock('./useContextCenterBadges', () => ({
 
 jest.mock('./MainPanel', () => ({
   __esModule: true,
-  default: () => <div data-testid="ask-main-panel" />,
+  default: ({ nodes }: { nodes: MainNavNode[] }) => (
+    <div data-testid="ask-main-panel">
+      {nodes.map((node) =>
+        node.type === 'item' ? (
+          <a
+            data-testid={`main-nav-${node.item.key}`}
+            href={node.item.action.path}
+            key={node.item.key}>
+            {node.item.key}
+          </a>
+        ) : null
+      )}
+    </div>
+  ),
 }));
 
 // The main nav is railed inside a sub-context; stub the Rail so this focused
@@ -163,6 +184,8 @@ const renderExpandedSidebar = () =>
 beforeEach(() => {
   mockModules = [observabilityModule];
   mockPermissions = permissionsWith(true);
+  mockHiddenSubNavIds = new Set();
+  mockNodes = [];
   useActiveModuleStore.setState({ activeModule: 'observability' });
   localStorage.clear();
   lastPathname = '';
@@ -352,5 +375,132 @@ describe('Sidebar expanded sub-panel intent CTAs', () => {
     expect(
       screen.getByTestId('ask-sub-panel-item-add-test-case')
     ).toBeInTheDocument();
+  });
+});
+
+describe('Sidebar sub-menu visibility', () => {
+  const renderGovern = () => {
+    mockModules = [governModule];
+    useActiveModuleStore.setState({ activeModule: 'govern' });
+
+    return render(
+      <MemoryRouter initialEntries={['/glossary']}>
+        <Sidebar />
+      </MemoryRouter>
+    );
+  };
+
+  it('shows every sub-item when the persona hid none', () => {
+    renderGovern();
+
+    expect(screen.getByTestId('ask-sub-panel-item-workflows')).toBeVisible();
+  });
+
+  it('drops the sub-items the persona hid from the panel and the rail', () => {
+    mockHiddenSubNavIds = new Set(['govern.workflows', 'govern.metrics']);
+    renderGovern();
+
+    expect(screen.getByTestId('ask-sub-panel-item-glossary')).toBeVisible();
+    expect(screen.getByTestId('ask-sub-panel-item-tags')).toBeVisible();
+    expect(screen.queryByTestId('ask-sub-panel-item-workflows')).toBeNull();
+    expect(screen.queryByTestId('ask-sub-panel-item-metrics')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('ask-sub-panel-collapse-btn'));
+
+    expect(screen.getByTestId('ask-sub-rail-item-glossary')).toBeVisible();
+    expect(screen.queryByTestId('ask-sub-rail-item-workflows')).toBeNull();
+  });
+
+  it('opens Governance on its first visible sub-item when Glossary is hidden', () => {
+    mockHiddenSubNavIds = new Set(['govern.glossary']);
+    mockNodes = [
+      {
+        type: 'item',
+        item: {
+          key: 'govern',
+          icon: governModule.icon as NonNullable<AppModule['icon']>,
+          labelKey: governModule.labelKey,
+          action: { kind: 'navigate', path: governModule.defaultPath },
+          subNav: 'govern',
+        },
+      },
+    ];
+    renderGovern();
+
+    expect(screen.getByTestId('main-nav-govern')).toHaveAttribute(
+      'href',
+      ROUTES.ONTOLOGY_EXPLORER
+    );
+  });
+
+  it('drops a section whose every item the user lacks permission for', () => {
+    mockPermissions = permissionsWith(false);
+    mockModules = [
+      {
+        ...governModule,
+        subNav: {
+          key: 'govern',
+          titleKey: 'label.governance',
+          rootPath: '/glossary',
+          sections: [
+            {
+              items: [
+                {
+                  key: 'glossary',
+                  labelKey: 'label.glossary',
+                  path: '/glossary',
+                },
+              ],
+            },
+            {
+              headerKey: 'label.quick-action-plural',
+              items: [
+                {
+                  key: 'add-bundle-suite',
+                  labelKey: 'label.add-bundle-suite',
+                  intent: Intent.AddBundleSuite,
+                  requiredPermission: {
+                    resource: ResourceEntity.TEST_SUITE,
+                    operation: Operation.Create,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+    useActiveModuleStore.setState({ activeModule: 'govern' });
+    render(
+      <MemoryRouter initialEntries={['/glossary']}>
+        <Sidebar />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('ask-sub-panel-item-glossary')).toBeVisible();
+    expect(screen.queryByText('label.quick-action-plural')).toBeNull();
+  });
+
+  it('drops Governance from the main nav when the persona hid every sub-item', () => {
+    mockHiddenSubNavIds = new Set(
+      governModule.subNav?.sections.flatMap((section) =>
+        section.items.map((item) => `govern.${item.key}`)
+      )
+    );
+    mockNodes = [
+      {
+        type: 'item',
+        item: {
+          key: 'govern',
+          icon: governModule.icon as NonNullable<AppModule['icon']>,
+          labelKey: governModule.labelKey,
+          action: { kind: 'navigate', path: governModule.defaultPath },
+          subNav: 'govern',
+        },
+      },
+    ];
+    renderGovern();
+
+    expect(screen.queryByTestId('main-nav-govern')).toBeNull();
   });
 });

@@ -11,35 +11,15 @@
  *  limitations under the License.
  */
 
-@import '../../styles/variables.less';
-
-@box-shadow-color: var(--om-legacy-color-0-0-0-0-06);
-@left-panel-border-color: var(--om-color-gray-neutral-200);
-
-.input-width {
-  width: 100%;
-}
-
-.edit-input {
-  padding: 0 0 var(--om-space-8);
-}
-
-.icon-buttons {
-  padding: var(--om-space-3_2) var(--om-space-3_2);
-  border-radius: var(--om-radius-3_2);
-  margin-right: var(--om-space-4_8);
-}
+// Kept as LESS: these rules style the term table's rows and cells and the
+// shared GenericTab and ActivityFeedTab layout from the glossary pages, which
+// no component prop exposes. They read the Tailwind bridge variables only.
 
 .manage-button {
   .layout-space-item:first-child {
     width: 40px;
     align-self: baseline;
   }
-}
-
-.glossary-name-column {
-  white-space: nowrap;
-  min-width: 300px;
 }
 
 .glossary-page-tabs {
@@ -93,13 +73,6 @@
     }
   }
 }
-.glossary-name-column {
-  .expand-loader {
-    width: '10px';
-    height: '10px';
-    display: inline-block;
-  }
-}
 
 .glossary-page-tabs .left-panel-content.layout-row {
   flex-direction: column;
@@ -119,29 +92,7 @@
   }
 }
 
-.glossary-terms-empty-container {
-  flex: 1 1 auto;
-  min-height: 360px;
-  overflow: auto;
-}
-
-// Background color for nested glossary terms
 .glossary-terms-table {
-  .glossary-term-drag-handle {
-    display: inline-flex;
-    align-items: center;
-    padding: 0;
-    line-height: 0;
-    color: inherit;
-    vertical-align: baseline;
-    background: transparent;
-    border: 0;
-  }
-
-  .glossary-term-drag-handle-hidden {
-    display: none;
-  }
-
   tbody > tr.glossary-term-draggable-row {
     cursor: move;
 
@@ -161,12 +112,13 @@
     }
   }
 
+  // Background for nested glossary terms.
   tbody > tr.glossary-nested-row > td {
-    background-color: @grey-50;
+    background-color: var(--tw-background-color-secondary);
   }
 
   tbody > tr.glossary-nested-row:hover > td {
-    background-color: @grey-100;
+    background-color: var(--tw-background-color-tertiary);
   }
 
   // Cell backgrounds, like the antd hover, paint over a row's, so an AI draft
@@ -224,11 +176,8 @@
 .glossary-terms-scroll-container.glossary-terms-scroll-container-drop-target {
   .glossary-terms-table {
     tbody {
-      border: 2px dashed var(--tw-color-border-brand, var(--color-border-brand));
-      background: var(
-        --tw-color-bg-brand-primary,
-        var(--color-bg-brand-primary)
-      ) !important;
+      border: 2px dashed var(--tw-border-color-brand);
+      background: var(--tw-background-color-brand-primary) !important;
 
       tr,
       td,

@@ -71,12 +71,14 @@ final class EmbeddingEnricher {
       List<EntityInterface<?>> entities, String indexName, ReindexContext reindexContext) {
     Map<String, JsonNode> reusable = Collections.emptyMap();
     VectorIndexService vectorService = searchRepository.getVectorIndexService();
-    if (vectorService != null && !entities.isEmpty()) {
+    List<EntityInterface<?>> embedded =
+        entities.stream().filter(EmbeddingEnricher::getsEmbedding).toList();
+    if (vectorService != null && !embedded.isEmpty()) {
       try {
         reusable =
             vectorService.getExistingEmbeddingsBatch(
-                storedEmbeddingsIndex(entities, indexName, reindexContext),
-                currentFingerprints(entities));
+                storedEmbeddingsIndex(embedded, indexName, reindexContext),
+                currentFingerprints(embedded));
       } catch (RuntimeException e) {
         LOG.warn("Failed to fetch existing embeddings (canonical index={})", indexName, e);
       }
@@ -138,9 +140,7 @@ final class EmbeddingEnricher {
       EntityInterface<?> entity, String json, VectorIndexService vectorService)
       throws JsonProcessingException {
     Optional<ObjectNode> doc = Optional.empty();
-    // The entity-type gate cannot see one instance opting out (a restricted context memory), so
-    // each entity is asked, as VectorEmbeddingHandler does for live updates.
-    if (vectorService != null && Entity.isVectorEmbeddable(entity)) {
+    if (vectorService != null && getsEmbedding(entity)) {
       if (MAPPER.readTree(json) instanceof ObjectNode object) {
         doc = Optional.of(object);
       } else {
@@ -150,6 +150,15 @@ final class EmbeddingEnricher {
       }
     }
     return doc;
+  }
+
+  /**
+   * A soft-deleted entity has no embedding and no chunks, as on a live soft delete; restoring it
+   * embeds it again. The entity-type gate cannot see one instance opting out (a restricted context
+   * memory), so each entity is asked, as VectorEmbeddingHandler does for live updates.
+   */
+  private static boolean getsEmbedding(EntityInterface<?> entity) {
+    return !Boolean.TRUE.equals(entity.getDeleted()) && Entity.isVectorEmbeddable(entity);
   }
 
   // A miss is counted once the retry decides it; the other outcomes are final now.
@@ -264,6 +273,16 @@ final class EmbeddingEnricher {
   }
 
   void logMissedChunksSummary() {
+    missedChunks.logSummary();
+  }
+
+  /**
+   * For a sink that is closing, once its documents are written: retries the misses of writes that
+   * ran without a partition, such as a live bulk update, then logs the summary. Misses of a
+   * partition that stopped before its end stay unretried, because the run was told to stop.
+   */
+  void retryMissesWithoutAPartitionAndLogTheSummary() {
+    retryMissedChunks(null);
     missedChunks.logSummary();
   }
 

@@ -22,6 +22,10 @@ export interface TreeSelectNode<T = unknown> {
   isLeaf?: boolean;
   disabled?: boolean;
   icon?: ReactNode;
+  /** Secondary line rendered under the label, e.g. the parent group of a flat result. */
+  description?: ReactNode;
+  /** Hover text for the row; defaults to `label`. */
+  title?: string;
   /** Additional class name for the icon wrapper. */
   iconClassName?: string;
   allowSelection?: boolean;
@@ -43,6 +47,14 @@ export interface TreeSelectNode<T = unknown> {
    * Use this on lazy-loaded parents whose children have `isParentMutuallyExclusive`.
    */
   hasExclusiveChildren?: boolean;
+  /**
+   * Marks a `disabled` selection as display-only: the lock still keeps the
+   * row and chip visible (no remove button, Enter/Backspace/Clear skip it),
+   * but a sibling pick in a mutually-exclusive group overrides it rather
+   * than freezing the group. Mirrors the backend's exclusion of DERIVED
+   * (inherited/implied) labels from mutual-exclusivity enforcement.
+   */
+  displayOnly?: boolean;
 }
 
 export interface TreeSelectDataFetcherParams {

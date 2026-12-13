@@ -25,6 +25,7 @@ import { Team, TeamType } from '../../../../../../generated/entity/teams/team';
 import { User } from '../../../../../../generated/entity/teams/user';
 import { EntityReference } from '../../../../../../generated/entity/type';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
+import { getUserRoleRefs } from '../../../../../../utils/UserRoleUtils';
 import { getUserIdentifier } from '../../../../../../utils/UsersPureUtils';
 import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import type { ColumnsType } from '../../../../../common/Table/Table.interface';
@@ -47,6 +48,9 @@ export const TEAM_FIELDS = [
   TabSpecificField.OWNERS,
   // The subscription widget reads and saves the team's webhook from it.
   TabSpecificField.PROFILE,
+  // Without it the first custom-property save diffs against no extension and
+  // sends a whole-map `/extension` patch that wipes every other stored value.
+  TabSpecificField.EXTENSION,
   // Resolved recursively on read (excludes the team itself); needed to scope the
   // users search to the whole subtree, mirroring the legacy UserTab search.
   TabSpecificField.DESCENDANT_TEAMS,
@@ -247,7 +251,7 @@ export const getUserColumns = (
       <EntityLinksCell
         emptyLabel={t('label.no-entity', { entity: t('label.role') })}
         goTo={goTo}
-        items={record.roles}
+        items={getUserRoleRefs(record, t('label.admin-superuser'))}
         targetFn={profileHash.role}
       />
     ),

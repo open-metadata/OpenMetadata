@@ -46,7 +46,6 @@ import { getQueryPath } from '../../../../utils/RouterUtils';
 import { pluralize } from '../../../../utils/StringUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import ConfirmationModal from '../../../Modals/ConfirmationModal/ConfirmationModal';
-import './query-card-extra-option.style.less';
 import { QueryCardExtraOptionProps } from './QueryCardExtraOption.interface';
 
 const QueryCardExtraOption = ({
@@ -160,7 +159,7 @@ const QueryCardExtraOption = ({
     <Box
       inline
       align="center"
-      className="layout-space layout-space-horizontal query-card-extra-option"
+      className="layout-space layout-space-horizontal"
       data-testid="extra-option-container"
       gap={2}
       itemClassName="layout-space-item">

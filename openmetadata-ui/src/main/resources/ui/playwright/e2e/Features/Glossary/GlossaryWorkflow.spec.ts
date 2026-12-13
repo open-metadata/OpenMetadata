@@ -294,10 +294,7 @@ test(
 
       const statusBadge = termRow.getByTestId('proposal-status-badge');
       await expect(statusBadge).toContainText('Proposed by');
-      await expect(statusBadge.getByText(/^Proposed by/)).toHaveCSS(
-        'border-style',
-        'dashed'
-      );
+      await expect(statusBadge.getByTestId('proposer-person')).toBeVisible();
       await expect(termRow.getByTestId('proposal-source-person')).toBeVisible();
       await statusBadge.hover();
       await expect(page.getByTestId('workflow-history-popover')).toBeVisible();

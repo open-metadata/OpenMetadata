@@ -20,6 +20,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.SharedResourceLocks;
@@ -27,7 +28,6 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.policies.CreatePolicy;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Table;
@@ -35,16 +35,11 @@ import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
-import org.openmetadata.schema.settings.Settings;
-import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.sdk.client.OpenMetadataClient;
-import org.openmetadata.sdk.exceptions.OpenMetadataException;
-import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.sdk.network.RequestOptions;
 
 /**
- * Search RBAC for regular (non-bot) users: with {@code enableAccessControl} on, the caller's
+ * Search RBAC for regular (non-bot) users: with search enforcement on in RBAC preferences, the caller's
  * policies are compiled into every search query, so an asset type a user is denied disappears from
  * search, explore and the per-type counts, while a type they are allowed stays visible.
  */
@@ -336,52 +331,9 @@ class SearchRbacIT {
   }
 
   private void enableSearchAccessControl(
-      final OpenMetadataClient admin, final Deque<Runnable> cleanup)
-      throws JsonProcessingException {
-    final SearchSettings settings = readSearchSettings(admin);
-    final Boolean original = settings.getGlobalSettings().getEnableAccessControl();
-    settings.getGlobalSettings().setEnableAccessControl(true);
-    writeSearchSettings(admin, settings);
-    cleanup.push(() -> restoreAccessControl(admin, original));
-  }
-
-  private void restoreAccessControl(final OpenMetadataClient admin, final Boolean original) {
-    try {
-      final SearchSettings settings = readSearchSettings(admin);
-      settings.getGlobalSettings().setEnableAccessControl(original);
-      writeSearchSettings(admin, settings);
-    } catch (JsonProcessingException | OpenMetadataException e) {
-      throw new IllegalStateException(
-          "Could not restore search enableAccessControl to " + original, e);
-    }
-  }
-
-  private SearchSettings readSearchSettings(final OpenMetadataClient admin)
-      throws JsonProcessingException {
-    final String json =
-        admin
-            .getHttpClient()
-            .executeForString(
-                HttpMethod.GET,
-                "/v1/system/settings/" + SettingsType.SEARCH_SETTINGS.value(),
-                null,
-                RequestOptions.builder().build());
-    final Settings settings = MAPPER.readValue(json, Settings.class);
-    return MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
-  }
-
-  private void writeSearchSettings(
-      final OpenMetadataClient admin, final SearchSettings searchSettings)
-      throws JsonProcessingException {
-    final Settings settings =
-        new Settings().withConfigType(SettingsType.SEARCH_SETTINGS).withConfigValue(searchSettings);
-    admin
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PUT,
-            "/v1/system/settings",
-            MAPPER.writeValueAsString(settings),
-            RequestOptions.builder().build());
+      final OpenMetadataClient admin, final Deque<Runnable> cleanup) {
+    cleanup.push(
+        RbacPreferencesFixture.enforceUntilRestored(admin, RbacPreferencesFixture.Surface.SEARCH));
   }
 
   /** Runs every cleanup step, so one failure cannot leave access control switched on. */

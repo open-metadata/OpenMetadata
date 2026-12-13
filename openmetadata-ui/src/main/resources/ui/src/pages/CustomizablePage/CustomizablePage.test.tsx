@@ -79,14 +79,20 @@ jest.mock('react-router-dom', () => ({
   useNavigate: jest.fn(),
 }));
 
+const mockReset = jest.fn();
+const mockSetDocument = jest.fn();
+const mockSetCurrentPageType = jest.fn();
+let mockStoreDocument: typeof mockDocumentData | null = mockDocumentData;
+
 jest.mock('./CustomizeStore', () => ({
   useCustomizeStore: jest.fn().mockImplementation(() => ({
-    document: mockDocumentData,
-    setDocument: jest.fn(),
+    document: mockStoreDocument,
+    reset: mockReset,
+    setDocument: mockSetDocument,
     getNavigation: jest.fn(),
     currentPage: {} as Page,
     getPage: jest.fn(),
-    setCurrentPageType: jest.fn(),
+    setCurrentPageType: mockSetCurrentPageType,
   })),
 }));
 
@@ -131,6 +137,7 @@ describe('CustomizablePage component', () => {
       fqn: mockPersonaName,
       pageFqn: PageType.LandingPage,
     });
+    mockStoreDocument = mockDocumentData;
     jest.clearAllMocks();
   });
 
@@ -246,5 +253,51 @@ describe('CustomizablePage component', () => {
     expect(
       screen.getByTestId('settings-navigation-persona-name')
     ).toHaveTextContent(mockPersonaName);
+  });
+
+  it('clears the store and does not render the customizer when the document fetch fails', async () => {
+    mockStoreDocument = null;
+    (getDocumentByFQN as jest.Mock).mockImplementationOnce(() =>
+      Promise.reject({ response: { status: 500 } })
+    );
+
+    await act(async () => {
+      renderCustomizablePage();
+    });
+
+    expect(mockReset).toHaveBeenCalled();
+    expect(mockShowErrorToast).toHaveBeenCalled();
+    expect(
+      screen.getByTestId('something-went-wrong-placeholder')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('customize-my-data')).toBeNull();
+    expect(updateDocument).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'label.reload' }));
+    });
+
+    expect(getDocumentByFQN).toHaveBeenCalledTimes(2);
+  });
+
+  it('reloads the store when the persona in the URL changes', async () => {
+    const { rerender } = await act(async () => renderCustomizablePage());
+
+    (useParams as jest.Mock).mockReturnValue({
+      fqn: 'other-persona',
+      pageFqn: PageType.LandingPage,
+    });
+
+    await act(async () => {
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <CustomizablePage />
+        </QueryClientProvider>
+      );
+    });
+
+    expect(mockReset).toHaveBeenCalledTimes(2);
+    expect(getPersonaByName).toHaveBeenLastCalledWith('other-persona');
+    expect(getDocumentByFQN).toHaveBeenLastCalledWith('persona.other-persona');
   });
 });

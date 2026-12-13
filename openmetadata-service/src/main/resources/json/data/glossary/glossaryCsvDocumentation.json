@@ -129,7 +129,7 @@
     {
       "name": "extension",
       "required": false,
-      "description": "Custom property values added to the glossary term. Each field value (property and its value) is separated by `;` and internal values can be separated by `|`. For `entityReferenceList` type property, pass `type1:fqn1|type2:fqn2`. For single `entityReference` type property, pass `type:fqn`. Similarly, for `enumMultiSelect`, pass values separated by `|`, and for `enumSingleSelect`, pass a single value along with the property name. For `timeInterval` property type, pass the `startTime:endTime` to the property name. If the field value itself contains delimiter values like `,` and `;` or newline they need to be quoted, and the quotation needs to be further escaped. In general, if passing multiple field values separated by `;`, the extension column value needs to be quoted.",
+      "description": "Custom property values added to the glossary term. Each field value (property and its value) is separated by `;` and internal values can be separated by `|`. For `entityReferenceList` type property, pass `type1:fqn1|type2:fqn2`. For single `entityReference` type property, pass `type:fqn`. Similarly, for `enumMultiSelect`, pass values separated by `|`, and for `enumSingleSelect`, pass a single value along with the property name. For `timeInterval` property type, pass the `startTime:endTime` to the property name. For a `hyperlink` property, pass its URL, optionally followed by `|` and its display text, e.g. `docsCp:https://example.com/docs|Payments documentation`. If the field value itself contains delimiter values like `,` and `;` or newline they need to be quoted, and the quotation needs to be further escaped. In general, if passing multiple field values separated by `;`, the extension column value needs to be quoted.",
       "examples": [
         "`customAttribute1:value1;customAttribute2:value2`",
         "`\"dateCp:18-09-2024;dateTimeCp:18-09-2024 01:09:34;durationCp:PT5H30M10S;emailCp:admin@open-metadata.org\"`",
@@ -141,6 +141,17 @@
         "`\"\"\"queryCp:select col,row from table where id ='30';\"\";stringcp:sample string content\"`",
         "`markdownCp:# Sample Markdown Text`",
         "\"\"\"tableCp:row_1_col1_Value,row_1_col2_Value,row_1_col3_Value\"\"\""
+      ]
+    },
+    {
+      "name": "properties",
+      "required": false,
+      "description": "Values of the properties the glossary term has, its own definitions, those of its ancestors and those of its glossary. Write `name:value` pairs separated by `;`, and separate the values of a multi-valued property by `|`. For an `entityReference` property pass `type:fqn`. A name or value that holds `;`, `|`, a double quote or a line break is wrapped in double quotes with each quote doubled. The cell names only the properties it sets: a property it leaves out keeps its stored value, an empty cell keeps every stored value, and `name:` with no value removes that property's value. Property definitions cannot be set here. Changing the values of an existing term needs the EditPropertyValues permission. A new term must carry a value for each required property. A file without this column is read as if the column were empty.",
+      "examples": [
+        "`region:EU`",
+        "`regulatoryScope:GDPR|CCPA;retentionDays:30`",
+        "`stewards:team:Data.Stewards|user:alice`",
+        "`\"notes:\"\"# Title\nBody; with a semicolon\"\"\"`"
       ]
     }
   ]

@@ -10,13 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { EntityStatus } from '../../../generated/entity/domains/domain';
 import { MOCK_DOMAIN } from '../../../mocks/Domains.mock';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -108,7 +110,10 @@ jest.mock('../../../hooks/useCustomPages', () => ({
 
 jest.mock('../../../utils/Domain/DomainClassBase', () => ({
   __esModule: true,
-  default: { getDomainDetailPageTabs: jest.fn().mockReturnValue([]) },
+  default: {
+    getDomainDetailPageTabs: jest.fn().mockReturnValue([]),
+    getCoverImageField: jest.fn().mockReturnValue(null),
+  },
 }));
 
 jest.mock('../../../rest/announcementsAPI', () => ({
@@ -117,10 +122,13 @@ jest.mock('../../../rest/announcementsAPI', () => ({
 jest.mock('../../../rest/searchAPI', () => ({
   searchQuery: jest.fn().mockResolvedValue({ hits: { total: { value: 0 } } }),
 }));
-jest.mock('../../../utils/FeedUtilsPure', () => ({
-  fetchEntityTaskCountsInto: jest.fn(),
-  fetchEntityActivityCountInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 
 jest.mock('../../common/atoms/drawer', () => ({
@@ -149,7 +157,9 @@ jest.mock('../../common/HeaderBreadcrumb/HeaderBreadcrumb.component', () => {
 });
 
 jest.mock('../../common/CoverImage/CoverImage.component', () => ({
-  CoverImage: jest.fn().mockReturnValue(<div>CoverImage</div>),
+  CoverImage: jest.fn(({ action }: { action?: ReactNode }) => (
+    <div>CoverImage{action}</div>
+  )),
 }));
 
 jest.mock('../../DataAssets/AssetsSelectionModal/AssetSelectionDrawer', () => ({
@@ -165,7 +175,18 @@ jest.mock('../../Modals/EntityNameModal/EntityNameModal.component', () =>
 );
 
 jest.mock('../../Modals/IconColorModal/IconColorModal', () =>
-  jest.fn().mockReturnValue(null)
+  jest.fn(
+    ({
+      onSubmit,
+    }: {
+      onSubmit: (style: { color?: string; iconURL?: string }) => void;
+    }) => (
+      <button
+        data-testid="icon-color-submit"
+        onClick={() => onSubmit({ color: '#ff0000', iconURL: 'new.svg' })}
+      />
+    )
+  )
 );
 
 // Captures the `createPermission` prop directly instead of driving antd's real Dropdown
@@ -195,9 +216,11 @@ const defaultProps = {
 };
 
 const renderComponent = (props = {}) =>
-  render(<DomainDetails {...defaultProps} {...props} />, {
-    wrapper: MemoryRouter,
-  });
+  renderWithQueryClient(
+    <MemoryRouter>
+      <DomainDetails {...defaultProps} {...props} />
+    </MemoryRouter>
+  );
 
 describe('DomainDetails permissions', () => {
   beforeEach(() => {
@@ -306,6 +329,45 @@ describe('DomainDetails permissions', () => {
       expect(screen.queryByTestId('manage-button')).not.toBeInTheDocument();
     });
 
+    it.each([
+      [true, { name: 'coverImage' }, true],
+      [false, { name: 'coverImage' }, false],
+      [true, null, false],
+    ])(
+      'with EditAll=%s and cover field %o, shows Edit cover: %s',
+      async (editAll, field, visible) => {
+        jest
+          .requireMock('../../../utils/Domain/DomainClassBase')
+          .default.getCoverImageField.mockReturnValue(field);
+        setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: editAll });
+
+        renderComponent();
+
+        await waitFor(() => {
+          expect(screen.getByText('EntityHeader')).toBeInTheDocument();
+        });
+
+        expect(Boolean(screen.queryByTestId('edit-cover-button'))).toBe(
+          visible
+        );
+      }
+    );
+
+    it('hides Edit cover in the versions view', async () => {
+      jest
+        .requireMock('../../../utils/Domain/DomainClassBase')
+        .default.getCoverImageField.mockReturnValue({ name: 'coverImage' });
+      setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: true });
+
+      renderComponent({ isVersionsView: true });
+
+      await waitFor(() => {
+        expect(screen.getByText('EntityHeader')).toBeInTheDocument();
+      });
+
+      expect(screen.queryByTestId('edit-cover-button')).not.toBeInTheDocument();
+    });
+
     it('wires editAllPermission (from canEditAll) into AnnouncementDrawer.createPermission', async () => {
       setMockPermissions({ ...ENTITY_PERMISSIONS, EditAll: true });
 
@@ -354,5 +416,29 @@ describe('DomainDetails lifecycle stage', () => {
     render(suffix);
 
     expect(screen.getByText('Draft')).toBeInTheDocument();
+  });
+});
+
+describe('DomainDetails style save', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setMockPermissions(ENTITY_PERMISSIONS);
+  });
+
+  it('keeps the cover image when the icon and color are saved', async () => {
+    const coverImage = { url: '/cover.png', position: '-10%' };
+    renderComponent({
+      domain: { ...MOCK_DOMAIN, style: { color: '#000000', coverImage } },
+    });
+
+    fireEvent.click(await screen.findByTestId('icon-color-submit'));
+
+    await waitFor(() =>
+      expect(mockOnUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          style: { color: '#ff0000', iconURL: 'new.svg', coverImage },
+        })
+      )
+    );
   });
 });

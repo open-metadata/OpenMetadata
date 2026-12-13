@@ -58,7 +58,7 @@ jest.mock('react-router-dom', () => ({
   }),
 }));
 
-jest.mock('./AdvanceSearchProvider/AdvanceSearchProvider.component', () => ({
+jest.mock('./AdvanceSearchProvider/useAdvanceSearch', () => ({
   useAdvanceSearch: () => mockUseAdvanceSearch(),
 }));
 

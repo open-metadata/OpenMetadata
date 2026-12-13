@@ -419,9 +419,13 @@ public final class ODPSConverter {
   // Enum mapping — OM ↔ ODPS
   // -------------------------------------------------------------------------
 
+  // ODPS requires product.details.<lang>.type, but dataProductType is optional and has no default,
+  // so an untyped product exports as DATASET, the broadest ODPS type.
+  // ADR:2026-12-01-odps-export-defaults-a-missing-data-product-type-to-dataset
   private static ODPSProductDetails.OdpsType toODPSType(CreateDataProduct.DataProductType t) {
-    if (t == null) return null;
-    return switch (t) {
+    CreateDataProduct.DataProductType type =
+        t == null ? CreateDataProduct.DataProductType.DATASET : t;
+    return switch (type) {
       case RAW_DATA -> ODPSProductDetails.OdpsType.RAW_DATA;
       case DERIVED_DATA -> ODPSProductDetails.OdpsType.DERIVED_DATA;
       case DATASET -> ODPSProductDetails.OdpsType.DATASET;

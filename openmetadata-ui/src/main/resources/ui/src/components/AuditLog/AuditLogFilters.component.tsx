@@ -355,6 +355,7 @@ const AuditLogFilters: FC<AuditLogFiltersProps> = ({
         handleDateRangeChange={handleTimeFilterChange}
         key={timeFilter?.value.key ?? 'no-time-filter'}
         options={auditTimeFilterRange}
+        placeholder={t('label.time')}
       />
       <FilterSelectDropdown
         hideCounts
