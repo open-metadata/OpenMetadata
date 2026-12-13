@@ -877,6 +877,14 @@ bulkOperation:
   # Timeout in seconds for entire bulk operation
   timeoutSeconds: ${BULK_OPERATION_TIMEOUT_SECONDS:-300}
 
+# Limits on import/export and ontology bulk background jobs. Past either, a submission gets 429.
+# (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall)
+backgroundJobLimits:
+  # Jobs one user may have queued or running
+  maxActiveJobsPerUser: ${BACKGROUND_JOB_MAX_ACTIVE_PER_USER:-5}
+  # Jobs that may be queued across all users
+  maxQueuedJobs: ${BACKGROUND_JOB_MAX_QUEUED:-100}
+
 alerting:
   # A tick of an alert stops after the event it is processing once it has run this long, commits,
   # and runs again at once, so one alert on a slow endpoint cannot keep a scheduler thread from the

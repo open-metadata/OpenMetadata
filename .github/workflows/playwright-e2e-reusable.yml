@@ -1466,6 +1466,8 @@ jobs:
       # long-lived storageState session the page fixtures rely on and 401 every request. Raise
       # the cap for E2E only; docker compose reads this for ${AUTHENTICATION_MAX_ACTIVE_SESSIONS_PER_USER:-5}.
       AUTHENTICATION_MAX_ACTIVE_SESSIONS_PER_USER: "10000"
+      # Same reason: admin's import/export jobs share one per-user job limit.
+      BACKGROUND_JOB_MAX_ACTIVE_PER_USER: "10000"
       PW_EXECUTION_MODE: ${{ needs.detect-changes.outputs.mode }}
       PW_ENTITY_MATRIX: ${{ needs.detect-changes.outputs.entity_matrix }}
       PW_DIRECT_CHANGED_SPECS: ${{ needs.detect-changes.outputs.direct_changed_specs }}
