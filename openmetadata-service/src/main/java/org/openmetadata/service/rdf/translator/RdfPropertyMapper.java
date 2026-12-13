@@ -33,9 +33,11 @@ import org.apache.jena.vocabulary.RDF;
 import org.apache.jena.vocabulary.RDFS;
 import org.apache.jena.vocabulary.SKOS;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfOwnedResources;
 import org.openmetadata.service.rdf.RdfUtils;
+import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -64,7 +66,7 @@ public class RdfPropertyMapper {
   private static final Set<String> STRUCTURED_PROPERTIES =
       Set.of("lifeCycle", "customProperties", "extension", "certification");
 
-  // Properties that never belong in the graph, for three reasons:
+  // Properties that never belong in the graph, for four reasons:
   //   1. Audit/helper data with no place in the graph: changeDescription, votes.
   //   2. Authentication material, which must not become SPARQL-queryable metadata:
   //      identityProviderSubject is the IdP's 'sub' claim, stored only to bind an account to one
@@ -75,6 +77,9 @@ public class RdfPropertyMapper {
   //      ADR:2026-10-30-the-rdf-projection-never-carries-stored-secrets
   //   3. Per-user UI state with no metadata meaning: isFirstTimeUser only decides whether the
   //      first-login welcome screen shows.
+  //   4. Glossary term properties are governance metadata with no IRI; glossary RDF stays SKOS
+  //      only.
+  //      ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values
   //
   // These must not be fetched at all — see isIndexableEntityField.
   static final Set<String> CREDENTIAL_PROPERTIES =
@@ -86,7 +91,13 @@ public class RdfPropertyMapper {
           "authenticationMechanism");
   private static final Set<String> NON_GRAPH_PROPERTIES =
       Stream.concat(
-              Stream.of("changeDescription", "votes", "isFirstTimeUser"),
+              Stream.of(
+                  "changeDescription",
+                  "votes",
+                  "isFirstTimeUser",
+                  "propertyDefinitions",
+                  "propertyValues",
+                  "effectiveProperties"),
               CREDENTIAL_PROPERTIES.stream())
           .collect(Collectors.toUnmodifiableSet());
 
@@ -1459,6 +1470,10 @@ public class RdfPropertyMapper {
         columnResource.addProperty(isUnique, model.createTypedLiteral(true));
       }
       case "UNIQUE" -> columnResource.addProperty(isUnique, model.createTypedLiteral(true));
+      case "NOT_NULL_UNIQUE" -> {
+        columnResource.addProperty(isUnique, model.createTypedLiteral(true));
+        columnResource.addProperty(isNullable, model.createTypedLiteral(false));
+      }
       case "NOT_NULL" -> columnResource.addProperty(isNullable, model.createTypedLiteral(false));
       case "NULL" -> columnResource.addProperty(isNullable, model.createTypedLiteral(true));
       default -> {
@@ -1529,6 +1544,27 @@ public class RdfPropertyMapper {
     if (entity.getVersion() != null) {
       resource.addProperty(
           model.createProperty(DCAT_NS, "version"), model.createTypedLiteral(entity.getVersion()));
+    }
+
+    // Project the complete canonical policy-tag set (root + nested child tags across all
+    // nested-tag entity types) so Fuseki AuthIndex matches ES/OS/Vector Policy AST evaluation.
+    List<String> policyTags = SearchIndexUtils.policyTagFqns(entity);
+    if (!policyTags.isEmpty()) {
+      Property policyTagProperty = model.createProperty(OM_NS, "policyTagFQN");
+      for (String tagFqn : policyTags) {
+        resource.addProperty(policyTagProperty, tagFqn);
+      }
+    }
+
+    // Project serviceAttributes.environment as a direct string literal so Fuseki AuthIndex can
+    // index and propagate matchAnyServiceEnvironment(...) without parsing JSON literals.
+    if (entity instanceof ServiceEntityInterface serviceEntity
+        && serviceEntity.getServiceAttributes() != null
+        && serviceEntity.getServiceAttributes().getEnvironment() != null) {
+      String environment = serviceEntity.getServiceAttributes().getEnvironment().value();
+      if (environment != null && !environment.isBlank()) {
+        resource.addProperty(model.createProperty(OM_NS, "serviceEnvironment"), environment);
+      }
     }
   }
 

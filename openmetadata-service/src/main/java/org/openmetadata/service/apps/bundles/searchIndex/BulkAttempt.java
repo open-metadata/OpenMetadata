@@ -11,7 +11,8 @@ import java.util.List;
  * false on the first send and stays false while the bulk only ever waits for a pooled connection
  * (those attempts never reach the cluster and never count), but flips to true once a real cluster
  * failure has been recorded, so one bulk's retries cannot open the circuit on their own — and a
- * pool-wait first attempt can no longer hide the real cluster error on the retry. ADR:2026-10-27.
+ * pool-wait first attempt can no longer hide the real cluster error on the retry.
+ * ADR:2026-10-27-bulk-requests-never-outnumber-search-connections.
  */
 record BulkAttempt<T>(
     List<T> operations,

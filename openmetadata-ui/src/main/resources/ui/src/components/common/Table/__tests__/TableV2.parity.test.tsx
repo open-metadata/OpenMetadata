@@ -70,7 +70,7 @@ const coreAdapter: ParityAdapter = {
       'td, th'
     ) as HTMLElement | null;
 
-    return cell ? parseFloat(cell.style.paddingLeft || '0') : 0;
+    return cell ? Number.parseFloat(cell.style.paddingLeft || '0') : 0;
   },
   openFilter: () => {
     press(screen.getByLabelText('filter'));

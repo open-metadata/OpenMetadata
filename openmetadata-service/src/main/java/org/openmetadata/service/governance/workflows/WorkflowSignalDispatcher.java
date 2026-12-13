@@ -3,6 +3,7 @@ package org.openmetadata.service.governance.workflows;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
+import static org.openmetadata.service.governance.workflows.elements.TriggerFactory.getMainWorkflowDefinitionNameFromTriggerProcess;
 
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
@@ -164,7 +165,7 @@ final class WorkflowSignalDispatcher {
     if (definition == null) {
       return false;
     }
-    if (definition.isSuspended()) {
+    if (!takesSignal(repository, subscription, definition)) {
       return true;
     }
     if (subscription.getExecutionId() == null) {
@@ -181,6 +182,35 @@ final class WorkflowSignalDispatcher {
       resume(subscription, signal, variables);
     }
     return true;
+  }
+
+  /**
+   * Whether the subscription's run may take the signal. A trigger stays active while its workflow
+   * is suspended so the runs it started can finish, so a start subscription also needs the
+   * workflow's main definition active
+   * (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+   */
+  static boolean takesSignal(
+      final RepositoryService repository,
+      final EventSubscription subscription,
+      final ProcessDefinition definition) {
+    boolean takes = !definition.isSuspended();
+    if (takes && subscription.getExecutionId() == null) {
+      final String workflow = getMainWorkflowDefinitionNameFromTriggerProcess(definition.getKey());
+      takes = workflow.equals(definition.getKey()) || !isSuspended(repository, workflow);
+    }
+    return takes;
+  }
+
+  /** Whether the latest main definition of {@code workflow} is suspended. */
+  static boolean isSuspended(final RepositoryService repository, final String workflow) {
+    final ProcessDefinition main =
+        repository
+            .createProcessDefinitionQuery()
+            .processDefinitionKey(workflow)
+            .latestVersion()
+            .singleResult();
+    return main != null && main.isSuspended();
   }
 
   private ProcessDefinition definitionOf(final EventSubscription subscription) {

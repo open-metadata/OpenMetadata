@@ -28,12 +28,16 @@ describe('StorylaneTour', () => {
     'javascript:alert(document.domain)',
     'data:text/html,<script>alert(1)</script>',
     'not-a-valid-url',
-  ])('should never load a non-web URL into the frame: %s', (url) => {
-    const { container } = render(<StorylaneTour title={TITLE} url={url} />);
+    `${window.location.origin}/settings`,
+  ])(
+    'should never load a non-web or same-origin URL into the frame: %s',
+    (url) => {
+      const { container } = render(<StorylaneTour title={TITLE} url={url} />);
 
-    expect(container.querySelector('iframe')).toBeNull();
-    expect(screen.getByText('label.invalid-url')).toBeInTheDocument();
-  });
+      expect(container.querySelector('iframe')).toBeNull();
+      expect(screen.getByText('label.invalid-url')).toBeInTheDocument();
+    }
+  );
 
   it('should render iframe with correct URL and title', () => {
     render(<StorylaneTour title={TITLE} url={DEMO_URL} />);

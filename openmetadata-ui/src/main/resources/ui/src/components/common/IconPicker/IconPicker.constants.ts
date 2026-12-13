@@ -23,7 +23,7 @@ import {
   Code01,
   CreditCard01,
   Cube01,
-  Database01,
+  Database,
   Dataflow04,
   File01,
   FileSearch01,
@@ -82,7 +82,8 @@ export const DEFAULT_TAG_ICON: IconDefinition = {
 export const AVAILABLE_ICONS: IconDefinition[] = [
   { name: 'Cube01', component: Cube01, category: 'default' },
   { name: 'Home02', component: Home02, category: 'icons' },
-  { name: 'Database01', component: Database01, category: 'icons' },
+  // Saved style.iconURL values still reference 'Database01'.
+  { name: 'Database01', component: Database, category: 'icons' },
   { name: 'Globe01', component: Globe01, category: 'icons' },
   { name: 'Users01', component: Users01, category: 'icons' },
   { name: 'Tag01', component: Tag01, category: 'icons' },

@@ -20,7 +20,6 @@ from copy import deepcopy
 import pytest
 
 from metadata.generated.schema.entity.data.storedProcedure import StoredProcedure
-from metadata.ingestion.source.database.database_service import DatabaseServiceSource
 from metadata.workflow.metadata import MetadataWorkflow
 
 
@@ -28,9 +27,6 @@ from metadata.workflow.metadata import MetadataWorkflow
 def routine(patch_passwords_for_db_services, run_workflow, ingestion_config, metadata, db_service):
     run_workflow(MetadataWorkflow, ingestion_config)
 
-    # A class-level set every source shares, so a second run in the same process would
-    # inherit add_two as "seen". Each Airflow run is its own process and starts empty.
-    DatabaseServiceSource.stored_procedure_source_state.clear()
     filtered = deepcopy(ingestion_config)
     filtered["source"]["sourceConfig"]["config"]["storedProcedureFilterPattern"] = {
         "excludes": ["^add_two$", r"^scale\(integer\)$"]

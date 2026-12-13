@@ -27,6 +27,7 @@ import { toString } from 'lodash';
 import { PagingWithoutTotal } from 'Models';
 import React, {
   FC,
+  lazy,
   ReactNode,
   useCallback,
   useEffect,
@@ -60,6 +61,7 @@ import { Include } from '../../../generated/type/include';
 import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import { useAuth } from '../../../hooks/authHooks';
 import { usePaging } from '../../../hooks/paging/usePaging';
+import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useTableFilters } from '../../../hooks/useTableFilters';
 import { ServicePageData } from '../../../interface/platform/service.interface';
@@ -94,18 +96,20 @@ import {
 } from '../../../utils/ServicePureUtils';
 import serviceUtilClassBase from '../../../utils/ServiceUtilClassBase';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../AppRouter/withSuspenseFallback';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import DeleteEntityModal from '../../common/DeleteWidget/DeleteEntityModal';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
 import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.component';
 import { HeaderVersionButton } from '../../common/HeaderVersionButton/HeaderVersionButton.component';
 import Loader from '../../common/Loader/Loader';
-import TestConnection from '../../common/TestConnection/TestConnection';
-import DataModelTable from '../../Dashboard/DataModel/DataModels/DataModelsTable';
+import TestConnection from '../../common/TestConnection/TestConnection.lazy';
+import DataModelTable from '../../Dashboard/DataModel/DataModels/DataModelsTable.lazy';
 import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
 import { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interface';
-import ServiceInsightsTab from '../../ServiceInsights/ServiceInsightsTab';
 import { useApplicationsProvider } from '../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import ServiceConnectionDetails from '../../Settings/Services/ServiceConnectionDetails/ServiceConnectionDetails.component';
 import { useSlotInset } from '../hooks/useSlotInset';
@@ -120,14 +124,8 @@ import {
 } from './connectionServiceChildren.utils';
 import DataAssetHeaderDetailsRow from './DataAssetHeaderDetailsRow/DataAssetHeaderDetailsRow';
 import DataAssetsTab from './DataAssetsTab';
-import ServiceAgentsTab from './ServiceAgentsTab';
 import ServiceAutoPilotButton from './ServiceAutoPilotButton';
-import {
-  ServiceFilesTab,
-  ServiceSpreadsheetsTab,
-} from './ServiceDriveAssetTabs';
 import { ServiceFollowButton } from './ServiceFollowButton';
-import { useActiveAnnouncements } from './useActiveAnnouncements';
 import { useServiceAgents } from './useServiceAgents';
 import {
   DATA_ASSETS_TAB_KEY,
@@ -136,6 +134,40 @@ import {
 
 type StaticTabKey = typeof DATA_ASSETS_TAB_KEY | 'connection';
 type TabKey = StaticTabKey | string;
+
+// Tab bodies other than data assets load when opened. Services with data assets open on that
+// eager tab. Metadata services have no data assets and open on Agents, so they show the tab
+// loader for one chunk request; that is accepted because an eager Agents tab would put the
+// ingestion workflow schemas and the log viewer back on every service page. Security services
+// open on Connection, whose body is eager (only the test-connection button loads lazily). A
+// plugin tab that sorts first renders the plugin's own component, which this file does not load.
+const ServiceInsightsTab = withSuspenseFallback(
+  lazy(() => import('../../ServiceInsights/ServiceInsightsTab')),
+  TAB_CONTENT_FALLBACK
+);
+
+const ServiceAgentsTab = withSuspenseFallback(
+  lazy(() => import('./ServiceAgentsTab')),
+  TAB_CONTENT_FALLBACK
+);
+
+const ServiceFilesTab = withSuspenseFallback(
+  lazy(() =>
+    import('./ServiceDriveAssetTabs').then((module) => ({
+      default: module.ServiceFilesTab,
+    }))
+  ),
+  TAB_CONTENT_FALLBACK
+);
+
+const ServiceSpreadsheetsTab = withSuspenseFallback(
+  lazy(() =>
+    import('./ServiceDriveAssetTabs').then((module) => ({
+      default: module.ServiceSpreadsheetsTab,
+    }))
+  ),
+  TAB_CONTENT_FALLBACK
+);
 
 interface DetailsTab {
   key: TabKey;

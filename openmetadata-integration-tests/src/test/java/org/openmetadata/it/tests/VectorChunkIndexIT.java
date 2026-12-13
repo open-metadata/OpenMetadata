@@ -6,6 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -41,9 +47,18 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.configuration.LLMConfiguration;
+import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
+import org.openmetadata.schema.configuration.LLMGoogleConfig;
+import org.openmetadata.schema.configuration.LLMGoogleEmbeddingConfig;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.clients.llm.LlmConfigHolder;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.vector.AbstractVectorIndexService;
 import org.openmetadata.service.search.vector.ChunkIndexCleanup;
 import org.openmetadata.service.search.vector.ChunkSetHealRunner;
@@ -51,13 +66,17 @@ import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.VectorEmbeddingHandler;
+import org.openmetadata.service.search.vector.VectorIndexService.ChunkHit;
 import org.openmetadata.service.search.vector.VectorIndexService.ChunkSetsBounded;
 import org.openmetadata.service.search.vector.VectorIndexService.DeletedEntityChunksRemoved;
 import org.openmetadata.service.search.vector.VectorIndexService.LiveEntities;
 import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
-import org.opensearch.testcontainers.OpensearchContainer;
+import org.openmetadata.service.security.policyevaluator.CompiledRule;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.security.policyevaluator.SubjectContext.PolicyContext;
+import org.opensearch.testcontainers.OpenSearchContainer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.elasticsearch.ElasticsearchContainer;
@@ -90,6 +109,7 @@ class VectorChunkIndexIT {
   private static final class CountingProvider extends EmbeddingClient {
     private final AtomicInteger textsEmbedded = new AtomicInteger();
     private volatile boolean failing;
+    private float marker = 0.5f;
 
     @Override
     protected float[] doEmbed(String text) {
@@ -97,7 +117,7 @@ class VectorChunkIndexIT {
         throw new IllegalStateException("provider rate limit");
       }
       textsEmbedded.incrementAndGet();
-      return new float[] {0.5f, 0.25f, 0.125f};
+      return new float[] {marker, 0.25f, 0.125f};
     }
 
     void failing(boolean failing) {
@@ -348,8 +368,8 @@ class VectorChunkIndexIT {
   @Execution(ExecutionMode.SAME_THREAD)
   class OnOpenSearch {
     private final CountingProvider provider = new CountingProvider();
-    private final OpensearchContainer<?> container =
-        new OpensearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+    private final OpenSearchContainer<?> container =
+        new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.10.1"))
             .withStartupTimeout(Duration.ofMinutes(5))
             .withEnv("DISABLE_SECURITY_PLUGIN", "true")
             .withEnv("DISABLE_INSTALL_DEMO_CONFIG", "true")
@@ -379,6 +399,16 @@ class VectorChunkIndexIT {
     void stop() throws Exception {
       client._transport().close();
       container.stop();
+    }
+
+    @Test
+    void capturedSearchDecisionControlsLegacyChunkVisibility() throws Exception {
+      assertCapturedSearchDecisionControlsLegacyChunks(service);
+    }
+
+    @Test
+    void switchingGoogleEmbeddingBackendsRefreshesBothEntityAndChunkVectors() {
+      assertSwitchingGoogleEmbeddingBackendsRefreshesBoth(service, provider);
     }
 
     @Test
@@ -521,6 +551,16 @@ class VectorChunkIndexIT {
     void stop() throws Exception {
       restClient.close();
       container.stop();
+    }
+
+    @Test
+    void capturedSearchDecisionControlsLegacyChunkVisibility() throws Exception {
+      assertCapturedSearchDecisionControlsLegacyChunks(service);
+    }
+
+    @Test
+    void switchingGoogleEmbeddingBackendsRefreshesBothEntityAndChunkVectors() {
+      assertSwitchingGoogleEmbeddingBackendsRefreshesBoth(service, provider);
     }
 
     @Test
@@ -801,6 +841,119 @@ class VectorChunkIndexIT {
         .atMost(Duration.ofSeconds(20))
         .pollInterval(Duration.ofMillis(200))
         .until(() -> parents.stream().allMatch(t -> storedChunkIds(service, index, t).isEmpty()));
+  }
+
+  private static void assertSwitchingGoogleEmbeddingBackendsRefreshesBoth(
+      AbstractVectorIndexService service, CountingProvider provider) {
+    Table orders = table("switch_orders", "order ".repeat(400));
+    String entityIndex = "table_search_index_vertex_switch";
+    String doc = "/" + entityIndex + "/_doc/" + id(orders);
+    LLMConfiguration config =
+        new LLMConfiguration()
+            .withGoogle(new LLMGoogleConfig())
+            .withEmbeddings(
+                new LLMEmbeddingsConfig()
+                    .withProvider(LLMEmbeddingsConfig.Provider.GOOGLE)
+                    .withGoogle(
+                        new LLMGoogleEmbeddingConfig()
+                            .withEmbeddingModelId(provider.getModelId())
+                            .withEmbeddingDimension(provider.getDimension())));
+    try (var holder = mockStatic(LlmConfigHolder.class)) {
+      holder.when(LlmConfigHolder::get).thenReturn(config);
+      service.executeGenericRequest("PUT", doc + "?refresh=true", "{\"name\":\"switch_orders\"}");
+      // Seed real search documents as AI Studio did before this option existed.
+      List<Map<String, Object>> original = VectorDocBuilder.fromEntity(orders, provider);
+      assertEquals(2, original.size());
+      assertTrue(
+          service.writeEntityEmbedding(
+              entityIndex,
+              id(orders),
+              VectorDocBuilder.legacyEmbeddingFields(original.getFirst())));
+      assertTrue(service.writeEntityChunks(id(orders), original, null));
+      refresh(service, entityIndex);
+      refresh(service, service.getChunkIndexName());
+      assertStoredMarker(service, doc, 0.5);
+      assertStoredMarker(service, chunkDocument(service, orders, 1), 0.5);
+      assertTrue(canReuse(service, entityIndex, orders));
+
+      config.getGoogle().setVertexProject("test-project");
+      provider.marker = 0.75f;
+      assertFalse(
+          canReuse(service, entityIndex, orders),
+          "The recreate must not splice the previous backend's entity vector");
+      assertStagedSwitchVectors(service, provider, orders, original.size());
+      int calls = provider.textsEmbedded();
+      service.updateEntityEmbeddings(orders, entityIndex);
+      refresh(service, entityIndex);
+      refresh(service, service.getChunkIndexName());
+      assertEquals(calls + original.size(), provider.textsEmbedded());
+      assertStoredMarker(service, doc, 0.75);
+      for (int chunk = 0; chunk < original.size(); chunk++) {
+        assertStoredMarker(service, chunkDocument(service, orders, chunk), 0.75);
+      }
+      assertTrue(canReuse(service, entityIndex, orders));
+      service.updateEntityEmbeddings(orders, entityIndex);
+      assertEquals(
+          calls + original.size(),
+          provider.textsEmbedded(),
+          "The next unchanged run reuses both types");
+
+      assertStagedSwitchVectors(service, provider, orders, 0);
+      config.getGoogle().setVertexProject("");
+      provider.marker = 0.5f;
+      assertFalse(
+          canReuse(service, entityIndex, orders),
+          "Turning Vertex off also crosses the backend boundary");
+      service.updateEntityEmbeddings(orders, entityIndex);
+      assertStoredMarker(service, doc, 0.5);
+      assertStoredMarker(service, chunkDocument(service, orders, 1), 0.5);
+    } finally {
+      provider.marker = 0.5f;
+      service.deleteEntityChunks(id(orders));
+      service.executeGenericRequest("DELETE", "/" + entityIndex, null);
+    }
+  }
+
+  private static void assertStagedSwitchVectors(
+      AbstractVectorIndexService service,
+      CountingProvider provider,
+      Table table,
+      int expectedNewVectors) {
+    String staged = service.beginStagedChunkRecreate();
+    assertNotNull(staged);
+    try {
+      int calls = provider.textsEmbedded();
+      assertTrue(service.backfillEntityChunks(table, staged));
+      assertEquals(expectedNewVectors, provider.textsEmbedded() - calls);
+      assertStoredMarker(service, "/" + staged + "/_doc/" + id(table) + "_0", provider.marker);
+      assertStoredMarker(service, "/" + staged + "/_doc/" + id(table) + "_1", provider.marker);
+    } finally {
+      service.clearStagedChunkState(staged);
+      service.executeGenericRequest("DELETE", "/" + staged, null);
+    }
+  }
+
+  private static boolean canReuse(
+      AbstractVectorIndexService service, String entityIndex, Table table) {
+    return service
+        .getExistingEmbeddingsBatch(
+            entityIndex,
+            Map.of(id(table), () -> VectorDocBuilder.computeFingerprintForEntity(table)))
+        .containsKey(id(table));
+  }
+
+  private static String chunkDocument(AbstractVectorIndexService service, Table table, int chunk) {
+    return "/" + service.getChunkIndexName() + "/_doc/" + id(table) + "_" + chunk;
+  }
+
+  private static void assertStoredMarker(
+      AbstractVectorIndexService service, String doc, double expected) {
+    JsonNode vector =
+        JsonUtils.readTree(
+                service.executeGenericRequest("GET", doc + "?_source_includes=embedding", null))
+            .at("/_source/embedding");
+    assertEquals(3, vector.size(), doc);
+    assertEquals(expected, vector.get(0).doubleValue(), 0.0001, doc);
   }
 
   /**
@@ -1451,6 +1604,122 @@ class VectorChunkIndexIT {
 
     assertEquals(1, passages.size(), passages::toString);
     assertTrue(passages.getFirst().contains(description), passages::toString);
+  }
+
+  private static void assertCapturedSearchDecisionControlsLegacyChunks(
+      AbstractVectorIndexService service) throws IOException {
+    User reader = new User().withId(UUID.randomUUID()).withName("chunk-reader").withIsAdmin(false);
+    SubjectContext caller = spy(new SubjectContext(reader, null));
+    PolicyContext policy = mock(PolicyContext.class);
+    when(policy.getEntityType()).thenReturn(Entity.USER);
+    when(policy.getEntityName()).thenReturn(reader.getName());
+    when(policy.getRules())
+        .thenReturn(
+            List.of(
+                new CompiledRule(
+                    new Rule()
+                        .withName("view-table-chunks")
+                        .withEffect(Rule.Effect.ALLOW)
+                        .withResources(List.of(Entity.TABLE))
+                        .withOperations(List.of(MetadataOperation.VIEW_BASIC)))));
+    doAnswer(ignored -> List.of(policy).iterator()).when(caller).getPolicies(any());
+
+    String parentId = UUID.randomUUID().toString();
+    service.writeEntityChunks(parentId, List.of(), null);
+    String index = service.getChunkIndexName();
+    float[] vector = service.getEmbeddingClient().embedQuery(QUESTION);
+    String legacyId = parentId + "_0";
+    String currentId = parentId + "_1";
+    try {
+      writeVersionedChunk(
+          service, index, legacyId, parentId, vector, 0, VectorDocBuilder.CHUNK_DOC_VERSION - 1);
+      writeVersionedChunk(
+          service, index, currentId, parentId, vector, 1, VectorDocBuilder.CHUNK_DOC_VERSION);
+      refresh(service, index);
+
+      Map<String, List<String>> filters = Map.of("parentId", List.of(parentId));
+      VectorSearchParameters defaults =
+          new VectorSearchParameters(QUESTION, filters, 10, 0, 10, 0, null, caller, null);
+      VectorSearchParameters capturedOff =
+          new VectorSearchParameters(
+              QUESTION,
+              filters,
+              10,
+              0,
+              10,
+              0,
+              null,
+              caller,
+              null,
+              SearchAccessDecision.NOT_ENFORCED);
+
+      assertEquals(Set.of(currentId), matchingChunkIds(service, index, vector, defaults));
+      assertEquals(
+          Set.of(legacyId, currentId), matchingChunkIds(service, index, vector, capturedOff));
+      assertEquals(
+          List.of(currentId),
+          service.requireChunkHitsByParent(parentId, QUESTION, 10, caller).stream()
+              .map(ChunkHit::textToLLMContext)
+              .toList());
+      assertEquals(
+          Set.of(legacyId, currentId),
+          service
+              .requireChunkHitsByParent(
+                  parentId, QUESTION, 10, caller, SearchAccessDecision.NOT_ENFORCED)
+              .stream()
+              .map(ChunkHit::textToLLMContext)
+              .collect(Collectors.toSet()));
+    } finally {
+      service.executeGenericRequest(
+          "POST",
+          "/" + index + "/_delete_by_query?refresh=true",
+          JsonUtils.pojoToJson(Map.of("query", Map.of("term", Map.of("parentId", parentId)))));
+    }
+  }
+
+  private static void writeVersionedChunk(
+      AbstractVectorIndexService service,
+      String index,
+      String chunkId,
+      String parentId,
+      float[] vector,
+      int ordinal,
+      int version) {
+    service.executeGenericRequest(
+        "PUT",
+        "/" + index + "/_doc/" + chunkId,
+        JsonUtils.pojoToJson(
+            Map.of(
+                "parentId",
+                parentId,
+                "entityType",
+                Entity.TABLE,
+                "deleted",
+                false,
+                "embedding",
+                vector,
+                "docVersion",
+                version,
+                "chunkIndex",
+                ordinal,
+                "chunkCount",
+                2,
+                "textToLLMContext",
+                chunkId)));
+  }
+
+  private static Set<String> matchingChunkIds(
+      AbstractVectorIndexService service,
+      String index,
+      float[] vector,
+      VectorSearchParameters parameters) {
+    String clause = service.knnQueryClause(vector, parameters);
+    JsonNode hits =
+        JsonUtils.readTree(
+                service.executeGenericRequest(
+                    "POST", "/" + index + "/_search", "{\"query\":" + clause + "}"))
+            .at("/hits/hits");
+    return hits.valueStream().map(hit -> hit.path("_id").asText()).collect(Collectors.toSet());
   }
 
   private static Set<String> parentsFound(AbstractVectorIndexService service) {

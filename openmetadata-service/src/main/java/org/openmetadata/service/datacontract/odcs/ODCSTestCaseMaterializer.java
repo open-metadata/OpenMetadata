@@ -17,11 +17,13 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.type.EntityReference;
@@ -29,16 +31,21 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.TestCaseOutcome;
 import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome.UnsupportedOutcome;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.EntityLockedException;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.resources.dqtests.TestCaseMapper;
+import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.util.EntityUtil.Fields;
 
 /**
  * Creates, or updates, the test cases {@link ODCSQualityRuleMapper} described. A test case with the
  * same name may already exist on the table. When the contract already owns it, or an earlier ODCS
  * import created it, it is updated in place. When it belongs to someone else it is not written: it
- * is linked if it already runs the same test with the same parameters, and the rule is skipped
- * otherwise. Once linked it is the contract's own, so later imports keep it in step with the rule.
+ * is linked if it already runs the same test with the same parameters and dynamic assertion, and
+ * the rule is skipped otherwise. Once linked it is the contract's own, so later imports keep it in step with the rule.
  */
 @Slf4j
 public final class ODCSTestCaseMaterializer {
@@ -47,7 +54,8 @@ public final class ODCSTestCaseMaterializer {
   /** Authorizes writing one test case before it is persisted; throws when the caller may not. */
   @FunctionalInterface
   public interface WriteGuard {
-    void authorize(TestCase testCase, boolean overwritesExisting);
+    /** The existing snapshot is null when the rule would create a test case. */
+    void authorize(TestCase testCase, TestCase existing);
   }
 
   /**
@@ -75,12 +83,12 @@ public final class ODCSTestCaseMaterializer {
     List<Step> planned = planAndAuthorize(request);
     List<Step> settled =
         planned.stream()
-            .map(step -> step instanceof Write write ? persist(write, request.user()) : step)
+            .map(step -> step instanceof Write write ? persist(write, request) : step)
             .toList();
     return new Result(
         settled.stream()
-            .filter(Linked.class::isInstance)
-            .map(step -> ((Linked) step).testCase())
+            .map(ODCSTestCaseMaterializer::linkedTestCase)
+            .filter(Objects::nonNull)
             .toList(),
         settled.stream()
             .filter(Skip.class::isInstance)
@@ -106,19 +114,31 @@ public final class ODCSTestCaseMaterializer {
     planned.stream()
         .filter(Write.class::isInstance)
         .map(Write.class::cast)
-        .forEach(write -> request.guard().authorize(write.testCase(), write.overwritesExisting()));
+        .forEach(write -> request.guard().authorize(write.testCase(), write.existing()));
     return planned;
   }
 
   /** What becomes of one rule's test case, decided before anything is written. */
   private sealed interface Step permits Write, Linked, Skip {}
 
-  private record Write(TestCaseOutcome outcome, TestCase testCase, boolean overwritesExisting)
+  private record Write(TestCaseOutcome outcome, TestCase testCase, TestCase existing)
       implements Step {}
 
   private record Linked(EntityReference testCase) implements Step {}
 
-  private record Skip(UnsupportedOutcome outcome) implements Step {}
+  private record Skip(UnsupportedOutcome outcome, EntityReference retainedLink) implements Step {
+    private Skip(UnsupportedOutcome outcome) {
+      this(outcome, null);
+    }
+  }
+
+  private static EntityReference linkedTestCase(Step step) {
+    return switch (step) {
+      case Linked linked -> linked.testCase();
+      case Skip skipped -> skipped.retainedLink();
+      case Write write -> throw new IllegalStateException("Test case write is still pending");
+    };
+  }
 
   private Step plan(TestCaseOutcome outcome, Request request) {
     TestCase testCase = mapper.createToEntity(outcome.testCase(), request.user());
@@ -136,24 +156,67 @@ public final class ODCSTestCaseMaterializer {
     if (existing != null) {
       testCase.setEntityStatus(existing.getEntityStatus());
     }
-    return new Write(outcome, testCase, existing != null);
+    return new Write(outcome, testCase, existing);
   }
 
-  private Step persist(Write write, String user) {
+  private Step persist(Write write, Request request) {
     Step settled;
     try {
-      repository.prepareInternal(write.testCase(), write.overwritesExisting());
+      settled = new Linked(save(write, request.user()).getEntityReference());
+    } catch (PreconditionFailedException | EntityLockedException e) {
+      LOG.debug(
+          "Test case for ODCS rule '{}' changed or is locked", write.outcome().rule().getName(), e);
       settled =
-          new Linked(
-              repository
-                  .createOrUpdate(null, write.testCase(), user)
-                  .getEntity()
-                  .getEntityReference());
+          new Skip(
+              new UnsupportedOutcome(write.outcome().rule(), rejectedReason(e)),
+              retainedLink(write.existing(), request.ownedTestCaseIds()));
     } catch (IllegalArgumentException | BadRequestException | EntityNotFoundException e) {
       LOG.debug("Test case for ODCS rule '{}' was rejected", write.outcome().rule().getName(), e);
       settled = new Skip(new UnsupportedOutcome(write.outcome().rule(), rejectedReason(e)));
+    } catch (UnableToExecuteStatementException e) {
+      if (write.existing() != null || !EntityRepository.isDuplicateKeyException(e)) {
+        throw e;
+      }
+      LOG.debug("Test case for ODCS rule '{}' conflicts", write.outcome().rule().getName(), e);
+      settled =
+          new Skip(
+              new UnsupportedOutcome(
+                  write.outcome().rule(),
+                  "A test case with this name was created during import. Retry the import."));
     }
     return settled;
+  }
+
+  private EntityReference retainedLink(TestCase existing, Set<UUID> ownedTestIds) {
+    EntityReference retained = null;
+    if (existing != null && ownedTestIds.contains(existing.getId())) {
+      retained =
+          repository
+              .getByNameOrNull(
+                  null,
+                  existing.getFullyQualifiedName(),
+                  Fields.EMPTY_FIELDS,
+                  Include.NON_DELETED,
+                  false)
+              .filter(current -> existing.getId().equals(current.getId()))
+              .map(TestCase::getEntityReference)
+              .orElse(null);
+    }
+    return retained;
+  }
+
+  private TestCase save(Write write, String user) {
+    TestCase saved;
+    if (write.existing() != null) {
+      EntityRepository.checkModificationAllowedByLock(write.existing());
+      repository.prepareInternal(write.testCase(), write.existing());
+      saved =
+          repository.updateIfCurrent(null, write.existing(), write.testCase(), user).getEntity();
+    } else {
+      saved =
+          repository.create(null, write.testCase(), user, ImpersonationContext.getImpersonatedBy());
+    }
+    return saved;
   }
 
   private TestCase findExisting(String fullyQualifiedName) {
@@ -162,13 +225,14 @@ public final class ODCSTestCaseMaterializer {
             null,
             fullyQualifiedName,
             repository.getFields(TEST_DEFINITION_FIELD),
-            Include.NON_DELETED,
+            Include.ALL,
             false)
         .orElse(null);
   }
 
   private static boolean isOwnedBySomeoneElse(TestCase existing, Request request) {
     return existing != null
+        && !Boolean.TRUE.equals(existing.getDeleted())
         && !request.ownedTestCaseIds().contains(existing.getId())
         && !existing.getName().startsWith(ODCSTestCaseNames.GENERATED_PREFIX);
   }
@@ -178,8 +242,13 @@ public final class ODCSTestCaseMaterializer {
     String wantedDefinition = wanted.getTestDefinition().getFullyQualifiedName();
     boolean sameTest =
         existingDefinition.equalsIgnoreCase(wantedDefinition)
-            && parameters(existing).equals(parameters(wanted));
+            && parameters(existing).equals(parameters(wanted))
+            && isDynamic(existing) == isDynamic(wanted);
     return sameTest ? Optional.of(existing.getEntityReference()) : Optional.empty();
+  }
+
+  private static boolean isDynamic(TestCase testCase) {
+    return Boolean.TRUE.equals(testCase.getUseDynamicAssertion());
   }
 
   private static Map<String, String> parameters(TestCase testCase) {
@@ -196,8 +265,8 @@ public final class ODCSTestCaseMaterializer {
     return new UnsupportedOutcome(
         outcome.rule(),
         String.format(
-            "A test case named '%s' with a different test or parameters already exists there"
-                + " and was left unchanged.",
+            "A test case named '%s' with a different test, parameters or dynamic assertion"
+                + " already exists there and was left unchanged.",
             outcome.testCase().getName()));
   }
 

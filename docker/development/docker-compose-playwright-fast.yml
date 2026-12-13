@@ -47,7 +47,7 @@ services:
         compress: "false"
 
   opensearch:
-    image: ${PW_SEARCH_IMAGE:-opensearchproject/opensearch:3.4.0}
+    image: ${PW_SEARCH_IMAGE:-opensearchproject/opensearch:3.10.1}
     restart: "no"
     environment:
       discovery.type: single-node

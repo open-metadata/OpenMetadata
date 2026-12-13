@@ -171,12 +171,7 @@ public final class DashboardServices {
   public static List<DashboardService> createBatch(CreateDashboardService... requests) {
     List<DashboardService> results = new ArrayList<>();
     for (CreateDashboardService request : requests) {
-      try {
-        results.add(create(request));
-      } catch (Exception e) {
-        // TODO: Better error handling with BatchResult
-        throw new RuntimeException("Batch creation failed", e);
-      }
+      results.add(create(request));
     }
     return results;
   }

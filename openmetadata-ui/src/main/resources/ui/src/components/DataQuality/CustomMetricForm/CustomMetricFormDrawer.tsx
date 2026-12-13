@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Grid } from '@openmetadata/ui-core-components';
+import { Grid } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { omit } from 'lodash';
 import QueryString from 'qs';
@@ -190,22 +190,19 @@ const CustomMetricFormDrawer = ({
             entity: isColumnMetric ? t('label.column') : t('label.table'),
           }),
       hookForm: form,
-      // pr-10 clears the header's absolutely positioned close button.
       headerActions: (
-        <Box className="tw:pr-10">
-          <ShowHintToggle isSelected={showHint} onChange={setShowHint} />
-        </Box>
+        <ShowHintToggle isSelected={showHint} onChange={setShowHint} />
       ),
       // Without the hint, narrow the drawer instead of stretching the form.
       width: showHint
         ? FORM_DRAWER_WIDTH_WITH_HINT
         : FORM_DRAWER_WIDTH_WITHOUT_HINT,
       // Columns scroll on their own: drop Content's padding, gap and stacking.
-      body: { className: 'tw:flex-row tw:gap-0 tw:px-0 tw:md:px-0' },
+      body: { className: 'tw:flex-row tw:gap-0 tw:p-0 tw:md:px-0' },
       form: (
         <Grid className="tw:size-full tw:min-h-0">
           <Grid.Item
-            className="drawer-form-content tw:min-h-0 tw:overflow-y-auto tw:px-4 tw:py-6 tw:md:px-6"
+            className="drawer-form-content tw:min-h-0 tw:overflow-y-auto tw:p-6"
             span={showHint ? 14 : 24}>
             <CustomMetricForm
               form={form}

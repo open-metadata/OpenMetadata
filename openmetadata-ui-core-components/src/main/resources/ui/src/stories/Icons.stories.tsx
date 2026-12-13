@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import React, { FC, useState } from 'react';
 import * as Icons from '../icons/index';
 import type { IconProps } from '../icons-static/types';

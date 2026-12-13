@@ -645,7 +645,9 @@ Important scenarios covered or expected from this suite:
    `AUTHENTICATION_MAX_ACTIVE_SESSIONS_PER_USER`; the default remains `5`.
 5. Secure, session-managed websocket handshakes now record a session ID from the JWT claim or
    `OM_SESSION` cookie. The validator checks those sockets on a configurable interval with a `60s`
-   default and `15s` minimum; sockets without session IDs are legacy/non-secure compatibility cases.
+   default and `15s` minimum; sockets without session IDs (public-client SSO, bot and personal access
+   tokens) are bounded by their token's `exp` and their user's continued existence, not a session
+   (ADR:2026-11-26-a-push-feed-socket-without-a-session-ends-when-its-token-expires-or-its-user-is-deleted).
 6. Cross-pod websocket revocation has two paths: cache invalidation pub/sub for immediate targeted
    disconnects when available, and the configurable websocket validator as the bounded-staleness
    fallback for JDBC-only deployments.

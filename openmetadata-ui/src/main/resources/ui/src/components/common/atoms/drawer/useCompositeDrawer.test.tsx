@@ -102,3 +102,13 @@ describe('useCompositeDrawer onBeforeClose', () => {
     expect(screen.getByTestId('composite-drawer')).toBeInTheDocument();
   });
 });
+
+describe('useCompositeDrawer accessible name', () => {
+  it('names the dialog after a string header title', () => {
+    renderComposite({ header: { title: 'Add Glossary' } });
+
+    expect(
+      screen.getByRole('dialog', { name: 'Add Glossary' })
+    ).toBeInTheDocument();
+  });
+});

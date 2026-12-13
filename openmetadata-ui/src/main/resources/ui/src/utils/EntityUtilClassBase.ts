@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import type { ContextCardFamily } from '@openmetadata/ui-core-components';
 import type { Operation } from 'fast-json-patch';
 import { capitalize } from 'lodash';
 import type { FC } from 'react';
@@ -56,9 +57,15 @@ import { patchTableDetails } from '../rest/tableAPI';
 import { patchClassification, patchTag } from '../rest/tagAPI';
 import { patchTeamDetail } from '../rest/teamsAPI';
 import { patchTopicDetails } from '../rest/topicsAPI';
+import contextCenterClassBase from './ContextCenterClassBase';
 import { ExtraDatabaseDropdownOptions } from './Database/DatabaseDropdownOptions';
 import { ExtraDatabaseSchemaDropdownOptions } from './DatabaseSchemaDropdownOptions';
 import { ExtraDatabaseServiceDropdownOptions } from './DatabaseServiceUtils';
+import {
+  DEFAULT_HOVER_CARD_FAMILY,
+  HOVER_CARD_FAMILY_BY_TYPE,
+} from './entity/hover-card/hoverCard.constants';
+import type { HoverCardConfig } from './entity/hover-card/hoverCard.types';
 import { getEntityByFqnUtil } from './EntityByFqnUtils';
 import { getEntityDetailComponent as getLazyEntityDetailComponent } from './EntityDetailComponentUtils';
 import { EntityTypeName } from './EntityNameUtils';
@@ -164,6 +171,23 @@ const serviceLinkHandler = ({
 }: EntityLinkParams) =>
   getServiceDetailsPath(fullyQualifiedName, `${indexType}s`);
 
+// Types with no page in OpenMetadata: getEntityLink would give them its Table
+// fallback, a page that does not exist, so a reference to one keeps its hover
+// card but does not navigate.
+const PAGELESS_ENTITY_TYPES = new Set<string>([
+  EntityType.TEST_DEFINITION,
+  EntityType.INCIDENT,
+  EntityType.DATA_INSIGHT_CUSTOM_CHART,
+  EntityType.LLM_MODEL,
+  EntityType.MCP_SERVER,
+  EntityType.AI_APPLICATION,
+  EntityType.PROMPT_TEMPLATE,
+  EntityType.CONTEXT_MEMORY,
+  EntityType.TASK,
+  EntityType.ANNOUNCEMENT,
+  EntityType.LEARNING_RESOURCE,
+]);
+
 // Index/entity types whose link needs a dedicated builder.
 const ENTITY_LINK_HANDLERS: Record<
   string,
@@ -227,6 +251,8 @@ const ENTITY_LINK_HANDLERS: Record<
   [EntityType.KPI]: ({ fullyQualifiedName }) => getKpiPath(fullyQualifiedName),
   [EntityType.KNOWLEDGE_PAGE]: ({ fullyQualifiedName, tab, subTab }) =>
     getKnowledgePagePath(fullyQualifiedName, tab, subTab),
+  [EntityType.CONTEXT_FILE]: () =>
+    contextCenterClassBase.getDocumentsListPath(),
   // No standalone detail page for a pipeline: route to the owning service's agents
   // tab. Callers without service context (prepareFeedLink) and unrecognised
   // categories fall back to the table-details default.
@@ -456,6 +482,17 @@ class EntityUtilClassBase {
     );
   }
 
+  /**
+   * Whether a reference to this type opens its hover card without navigating. A downstream build
+   * that routes a listed type gives it its page back through hasEntityLink, and one with pageless
+   * types of its own adds them by overriding this.
+   */
+  public isPagelessEntityType(entityType: string): boolean {
+    return (
+      PAGELESS_ENTITY_TYPES.has(entityType) && !this.hasEntityLink(entityType)
+    );
+  }
+
   public getEntityPatchAPI(entityType: EntityType): PatchAPIFunction {
     if (!entityType) {
       throw new Error('Entity type is required');
@@ -471,6 +508,33 @@ class EntityUtilClassBase {
   }
   public getEntityByFqn(entityType: string, fqn: string, fields?: string) {
     return getEntityByFqnUtil(entityType, fqn, fields);
+  }
+
+  /**
+   * The hover-card config for a type: the fields to fetch, how the entity maps
+   * onto the card and which facts load separately. A type with no config gets
+   * the minimal card (name, type, path, then what the entity has). The configs
+   * load on the first card a session opens, so no route carries them.
+   * Collate registers its own types by overriding this in EntityUtilClassCollate
+   * (ADR:2026-12-04-hover-card-types-register-through-get-hover-card-config).
+   */
+  public getHoverCardConfig(
+    entityType: string
+  ): Promise<HoverCardConfig | undefined> {
+    return import('./entity/hover-card/hoverCard.configs').then(
+      ({ HOVER_CARD_CONFIGS }) => getOwnHandler(HOVER_CARD_CONFIGS, entityType)
+    );
+  }
+
+  /**
+   * A type's family colour. Synchronous, unlike the config, because the card's
+   * frame is drawn before anything loads; Collate overrides it for its types.
+   */
+  public getHoverCardFamily(entityType: string): ContextCardFamily {
+    return (
+      getOwnHandler(HOVER_CARD_FAMILY_BY_TYPE, entityType) ??
+      DEFAULT_HOVER_CARD_FAMILY
+    );
   }
 
   public getEntityDetailComponent(entityType: string): FC | null {

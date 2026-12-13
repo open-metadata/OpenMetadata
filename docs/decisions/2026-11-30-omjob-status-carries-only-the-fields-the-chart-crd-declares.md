@@ -1,9 +1,9 @@
 # OMJob status carries only the fields the chart's CRD declares, and fabric8 and JOSDK move together
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-30 (initial)
+- **Revisions:** v1 2026-11-30 (initial) · v2 2026-11-30 (the CRD now lives in the operator module)
 - **Deciders:** Adrià Manero
-- **Guard:** `WireFormatTest.statusSerializesOnlyTheFieldsTheChartCrdDeclares`
+- **Guard:** `WireFormatTest.modelsSerializeExactlyTheFieldsTheCrdsDeclare`
   (openmetadata-k8s-operator)
 - **Related:** #38752
 
@@ -40,3 +40,11 @@ none of them was ever stored; with apply, every status write failed and every OM
   the CRD files under `openmetadata-k8s-operator/src/main/resources/crds` are not the deployed
   ones. Giving the CRD a single source would let the guard read it.
 - A fabric8 bump without a JOSDK release built on it waits; Dependabot cannot do that migration.
+
+## Amendment
+
+v2: the CRD this record means is now the one in `openmetadata-k8s-operator/src/main/resources/crds`,
+which the chart installs (ADR:2026-11-30-the-omjob-crds-live-in-the-operator-module). The guard
+reads that file instead of a copied field list, and covers spec fields as well as status. A new
+status field is added to that CRD, and the chart release that carries it ships, before the operator
+writes it.

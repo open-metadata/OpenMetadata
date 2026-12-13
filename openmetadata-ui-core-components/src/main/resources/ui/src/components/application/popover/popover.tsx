@@ -60,6 +60,11 @@ export const PopoverTrigger = (props: PopoverTriggerProps) => (
 /**
  * A general-purpose floating overlay panel built on react-aria Popover.
  * Must be used as a child of PopoverTrigger.
+ *
+ * **What it is:** a floating panel attached to a trigger.
+ *
+ * **Use for** small interactive panels (a context picker, a filter form). **Don't use** for menus
+ * (`Dropdown`), hints (`Tooltip`) or confirmations (`ConfirmPopover`).
  */
 export const Popover = ({
   children,

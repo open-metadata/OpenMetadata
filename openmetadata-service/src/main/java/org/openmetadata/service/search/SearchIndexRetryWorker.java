@@ -42,6 +42,7 @@ import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
@@ -165,7 +166,7 @@ public class SearchIndexRetryWorker implements Managed {
           if (!running.get()) {
             return;
           }
-          processRecord(record);
+          PerRequestContextCleaner.runInCleanContext(() -> processRecord(record));
         }
       } catch (Exception e) {
         LOG.error("Unexpected error in search index retry worker {}", workerId, e);

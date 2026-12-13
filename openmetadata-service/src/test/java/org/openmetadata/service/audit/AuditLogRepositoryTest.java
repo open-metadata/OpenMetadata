@@ -15,6 +15,8 @@ package org.openmetadata.service.audit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -28,6 +30,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -59,6 +62,8 @@ class AuditLogRepositoryTest {
 
   private static final String AUDIT_MARKER_NAME = "AUDIT";
   private static final String BOT_USER = "ingestion-bot";
+  private static final String SUMMARY_AS_LISTED = "Added steward: as listed";
+  private static final String RAW_JSON_AS_LISTED = "{\"listed\":true}";
 
   private CollectionDAO.AuditLogDAO auditLogDAO;
   private AuditLogRepository repository;
@@ -247,6 +252,71 @@ class AuditLogRepositoryTest {
     assertTrue(plain.toString(StandardCharsets.UTF_8).contains("alice@example.com"));
   }
 
+  @Test
+  void searchTextSplitsTagFqnsSoTheGlossaryNameMatches() {
+    String tags = "[{\"tagFQN\":\"Sales Glossary.Revenue\",\"source\":\"Glossary\"}]";
+    repository.write(
+        changeEvent()
+            .withEventType(EventType.ENTITY_UPDATED)
+            .withEntityFullyQualifiedName("svc.db.schema.orders")
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withFieldsAdded(
+                        List.of(
+                            new FieldChange().withName("tags").withNewValue(tags),
+                            new FieldChange()
+                                .withName("columns.amount.tags")
+                                .withNewValue(tags.replace("Sales", "Finance"))))
+                    .withFieldsUpdated(
+                        List.of(
+                            new FieldChange()
+                                .withName("description")
+                                .withOldValue("Old. Text")
+                                .withNewValue("New. Text")))));
+
+    ArgumentCaptor<AuditLogRecord> recordCaptor = ArgumentCaptor.forClass(AuditLogRecord.class);
+    verify(auditLogDAO).insert(recordCaptor.capture());
+    String searchText = recordCaptor.getValue().getSearchText();
+    assertTrue(searchText.contains("sales glossary.revenue sales glossary revenue"), searchText);
+    assertTrue(searchText.contains("finance glossary revenue"), searchText);
+    assertFalse(searchText.contains("new  text"), searchText);
+  }
+
+  @Test
+  void searchTextSplitsTheEntityFqnSoTheAssetNameMatches() {
+    repository.write(
+        changeEvent()
+            .withEventType(EventType.ENTITY_SOFT_DELETED)
+            .withEntityFullyQualifiedName("svc.db.schema.orders"));
+
+    ArgumentCaptor<AuditLogRecord> recordCaptor = ArgumentCaptor.forClass(AuditLogRecord.class);
+    verify(auditLogDAO).insert(recordCaptor.capture());
+    String searchText = recordCaptor.getValue().getSearchText();
+    assertTrue(searchText.contains("svc.db.schema.orders"), searchText);
+    assertTrue(searchText.endsWith(" svc db schema orders"), searchText);
+  }
+
+  @Test
+  void searchTextCapTrimsTheSplitFqnBeforeAnyFieldValue() {
+    List<FieldChange> fields = new ArrayList<>();
+    for (char c = 'a'; c <= 'i'; c++) {
+      fields.add(new FieldChange().withName("f" + c).withNewValue(String.valueOf(c).repeat(200)));
+    }
+    // 1996 chars without the split FQN: fits the 2000 cap only if the split FQN goes last
+    String lastValue = "j".repeat(60);
+    fields.add(new FieldChange().withName("fj").withNewValue(lastValue));
+    repository.write(
+        changeEvent()
+            .withEventType(EventType.ENTITY_UPDATED)
+            .withEntityFullyQualifiedName("service_name.database_name.schema_name.table_name")
+            .withChangeDescription(new ChangeDescription().withFieldsUpdated(fields)));
+
+    ArgumentCaptor<AuditLogRecord> recordCaptor = ArgumentCaptor.forClass(AuditLogRecord.class);
+    verify(auditLogDAO).insert(recordCaptor.capture());
+    String searchText = recordCaptor.getValue().getSearchText();
+    assertTrue(searchText.contains(lastValue), "len=" + searchText.length());
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void appRecordsUseTheSameProjectionForAllReaders(boolean readsUserEmails) throws Exception {
@@ -362,6 +432,62 @@ class AuditLogRepositoryTest {
             .getData()
             .getFirst();
     assertFalse(JsonUtils.pojoToJson(entry).contains("runtime-"));
+  }
+
+  @Test
+  void anEntryShownThroughAViewCarriesWhatTheViewShowsInItsEventSummaryAndRawJson() {
+    ChangeEvent shown = stewardsAdded("[\"shown-team\"]");
+    AuditLogEntry entry = entryRecording(stewardsAdded("[\"hidden-team\",\"shown-team\"]"));
+
+    repository.showThrough(entry, stored -> shown);
+
+    assertSame(shown, entry.getChangeEvent());
+    assertEquals("Added steward: shown-team", entry.getSummary());
+    assertFalse(entry.getRawEventJson().contains("hidden-team"), entry.getRawEventJson());
+    assertTrue(entry.getRawEventJson().contains("shown-team"), entry.getRawEventJson());
+  }
+
+  @Test
+  void anEntryWhoseViewShowsTheStoredEventKeepsItsSummaryAndRawJson() {
+    ChangeEvent stored = stewardsAdded("[\"hidden-team\",\"shown-team\"]");
+    AuditLogEntry entry = entryRecording(stored);
+
+    repository.showThrough(entry, event -> event);
+
+    assertSame(stored, entry.getChangeEvent());
+    assertEquals(SUMMARY_AS_LISTED, entry.getSummary());
+    assertEquals(RAW_JSON_AS_LISTED, entry.getRawEventJson());
+  }
+
+  @Test
+  void anEntryWithNoChangeEventIsShownAsItWasListed() {
+    AuditLogEntry entry = AuditLogEntry.builder().summary("User logged in").build();
+
+    repository.showThrough(entry, absent -> new ChangeEvent());
+
+    assertNull(entry.getChangeEvent());
+    assertEquals("User logged in", entry.getSummary());
+  }
+
+  private static AuditLogEntry entryRecording(ChangeEvent stored) {
+    return AuditLogEntry.builder()
+        .changeEvent(stored)
+        .summary(SUMMARY_AS_LISTED)
+        .rawEventJson(RAW_JSON_AS_LISTED)
+        .build();
+  }
+
+  private static ChangeEvent stewardsAdded(String stewards) {
+    return new ChangeEvent()
+        .withEventType(EventType.ENTITY_UPDATED)
+        .withEntityType(Entity.GLOSSARY_TERM)
+        .withChangeDescription(
+            new ChangeDescription()
+                .withFieldsAdded(
+                    List.of(
+                        new FieldChange()
+                            .withName("propertyValues.steward")
+                            .withNewValue(stewards))));
   }
 
   private Object appSnapshot() {

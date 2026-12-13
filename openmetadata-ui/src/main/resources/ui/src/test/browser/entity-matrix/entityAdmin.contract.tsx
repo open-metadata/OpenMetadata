@@ -92,6 +92,7 @@ const DELETE_TARGETS: Record<EntityLabel, () => DeleteTarget> = {
   Worksheet: () => landingOn('DriveService'),
 };
 
+/** Whether the project is past the header's first six properties, so behind Show more. */
 /** A deleted asset keeps its page but closes every edit (spec: deletedEntityCommonChecks). */
 const expectEditsClosed = async () => {
   // Anchor on the sections first, so an absent control means closed, not unrendered.
@@ -194,7 +195,9 @@ export const describeAdminFlows = (label: EntityLabel) => {
     test.runIf(['Dashboard', 'DashboardDataModel'].includes(label))(
       'header shows the project name',
       async () => {
-        await expect.element(page.getByText('pw_project')).toBeVisible();
+        await expect
+          .element(page.getByTestId('header-property-project'))
+          .toHaveTextContent('pw_project');
       }
     );
 

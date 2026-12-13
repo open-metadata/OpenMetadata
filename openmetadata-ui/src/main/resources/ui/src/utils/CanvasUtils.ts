@@ -66,7 +66,7 @@ export function setupCanvas(
   return ctx;
 }
 
-const BASE_HEIGHT_ENTITY_TYPES: string[] = [
+const BASE_HEIGHT_ENTITY_TYPES: Set<string> = new Set([
   EntityType.METRIC,
   EntityType.DRIVE_SERVICE,
   EntityType.DATABASE_SERVICE,
@@ -79,7 +79,7 @@ const BASE_HEIGHT_ENTITY_TYPES: string[] = [
   EntityType.SEARCH_SERVICE,
   EntityType.SECURITY_SERVICE,
   EntityType.API_SERVICE,
-];
+]);
 
 const getBaseNodeHeightFromType = (
   entityType: string,
@@ -90,7 +90,7 @@ const getBaseNodeHeightFromType = (
 
   let baseHeight = childrenPresent ? NODE_HEIGHT_WITH_CHILDREN : NODE_HEIGHT;
 
-  if (BASE_HEIGHT_ENTITY_TYPES.includes(entityType)) {
+  if (BASE_HEIGHT_ENTITY_TYPES.has(entityType)) {
     baseHeight = NODE_BASE_HEIGHT;
   }
 
@@ -248,10 +248,14 @@ function getColumnLineageCoordinates(
     targetData.isFilterActive
   );
 
+  const sourceX = sourceNode.position.x + NODE_WIDTH;
+
   return {
-    sourceX: sourceNode.position.x + NODE_WIDTH,
+    sourceX,
     sourceY: sourceNode.position.y + sourceY,
-    targetX: targetNode.position.x,
+    // Within one node, enter the target column beside its source so the edge
+    // can loop on the node's right side rather than cross the node body.
+    targetX: sourceNode.id === targetNode.id ? sourceX : targetNode.position.x,
     targetY: targetNode.position.y + targetY,
   };
 }

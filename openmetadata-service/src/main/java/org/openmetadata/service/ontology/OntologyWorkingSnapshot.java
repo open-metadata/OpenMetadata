@@ -36,6 +36,11 @@ public final class OntologyWorkingSnapshot {
   public record Entry(MemberKind kind, OntologyDefinition definition) {}
 
   public record Snapshot(OntologyState state, List<Entry> entries) {
+    public UUID draftId() {
+      final String key = "draft:" + root().getId() + ":" + state.getWorkingRevision();
+      return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+    }
+
     public Ontology root() {
       return (Ontology) entries.getFirst().definition();
     }
@@ -57,7 +62,9 @@ public final class OntologyWorkingSnapshot {
             MemberKind.PROPERTY,
             (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_PROPERTY),
             MemberKind.AXIOM,
-            (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM)));
+            (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_AXIOM),
+            MemberKind.SHAPE,
+            (OntologyEntityRepository<?>) Entity.getEntityRepository(Entity.ONTOLOGY_SHAPE)));
   }
 
   /** Reads under the `ontology_state` row lock, so the callback runs with every writer excluded. */

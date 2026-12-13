@@ -61,7 +61,7 @@ import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild.Change
 public class DomainLineageRebuildIT {
 
   private static final int UPSTREAM = Relationship.UPSTREAM.ordinal();
-  private static final String UNRELEASED_VERSION = "2.1.2";
+  private static final String REBUILD_VERSION = "2.1.2";
   private static final String LAST_RELEASED_VERSION = "2.1.1";
   private static final List<String> DISCOVERY_INDEXES =
       List.of(
@@ -87,24 +87,27 @@ public class DomainLineageRebuildIT {
 
   /**
    * 2.1.0 and 2.1.1 have shipped, so a database upgraded to 2.1.1 never reads their folders again.
-   * The migration log is set back to that state (2.1.1 the last version applied, nothing of 2.1.2
+   * The migration log is set back to that state (2.1.1 the last version applied, nothing after it
    * recorded) and the migration workflow, with the real native migration folders, recounts the
-   * domain edge such a database is missing.
+   * domain edge such a database is missing. Every later version is forgotten, not only 2.1.2, so
+   * the test keeps meaning "upgrade from 2.1.1" as new versions are added.
    */
   @Test
   void anUpgradeFrom211RunsTheRebuild(TestNamespace ns) {
     IssueTopology issue = IssueTopology.create(ns);
     assertEdgeAbsent(issue.d1(), issue.d2());
     Jdbi jdbi = TestSuiteBootstrap.getJdbi();
-    forgetVersion(jdbi, UNRELEASED_VERSION);
+    String latestVersion = lastAppliedVersion(jdbi);
+    forgetVersionsAfter(jdbi, LAST_RELEASED_VERSION);
     assertEquals(LAST_RELEASED_VERSION, lastAppliedVersion(jdbi));
 
     upgrade(jdbi);
 
     assertEquals(3, assetEdges(issue.d1(), issue.d2()));
-    assertEquals(UNRELEASED_VERSION, lastAppliedVersion(jdbi));
+    assertEquals(latestVersion, lastAppliedVersion(jdbi));
     assertTrue(
-        isRecorded(jdbi, "data-migration-step:2.1.2:" + DomainLineageRebuild.STEP_NAME),
+        isRecorded(
+            jdbi, "data-migration-step:" + REBUILD_VERSION + ":" + DomainLineageRebuild.STEP_NAME),
         "the rebuild step is recorded under 2.1.2");
     if (TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES) {
       DISCOVERY_INDEXES.forEach(
@@ -308,15 +311,18 @@ public class DomainLineageRebuildIT {
     return row.getJson();
   }
 
-  private static void forgetVersion(Jdbi jdbi, String version) {
+  // The 2.x versions sort as strings the same way they sort as versions.
+  private static void forgetVersionsAfter(Jdbi jdbi, String version) {
     jdbi.useHandle(
         handle -> {
           handle
-              .createUpdate("DELETE FROM SERVER_MIGRATION_SQL_LOGS WHERE version = :version")
+              .createUpdate(
+                  "DELETE FROM SERVER_MIGRATION_SQL_LOGS WHERE version LIKE '2.%' AND version > :version")
               .bind("version", version)
               .execute();
           handle
-              .createUpdate("DELETE FROM SERVER_CHANGE_LOG WHERE version = :version")
+              .createUpdate(
+                  "DELETE FROM SERVER_CHANGE_LOG WHERE version LIKE '2.%' AND version > :version")
               .bind("version", version)
               .execute();
         });

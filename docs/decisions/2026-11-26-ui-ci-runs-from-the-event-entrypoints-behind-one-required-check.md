@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-26 (initial), v2 2026-11-27 (shared planning and manual UI selection),
-  v3 2026-11-27 (one status gate for every component)
+  v3 2026-11-27 (one status gate for every component), v4 2026-12-01 (the ruleset requires
+  `ui-tests-status`; the `ui-checkstyle` and `ui-coverage` aliases are removed)
 - **Deciders:** Chirag Madlani
 - **Guard:** `.github/scripts/tests/test_ci_speed_status_gates.py`; actionlint
 - **Related:** ADR:2026-11-11-python-ci-selects-workloads-by-event,
@@ -59,3 +60,9 @@ on `ci-merge-queue`. Python's gates can move onto `ci-status-gate` the same way.
 ADR:2026-11-27-ci-components-share-one-status-gate-that-always-runs makes `ci-status-gate` the
 status gate of the Python and backend checks too. `ui-tests-status` keeps its shape. Its tests
 moved to `test_ci_speed_status_gates.py`, which runs on pull requests.
+
+## Amendment: the aliases are removed (2026-12-01)
+
+The `merge-rules` ruleset requires `ui-tests-status`, so the `ui-checkstyle` and `ui-coverage`
+alias jobs are deleted from both entrypoints and from `.github/ci/required-checks.txt`.
+`ui-tests-status` is the only required UI check.
