@@ -8,7 +8,7 @@
 
 ## Context
 
-`DataContract` does not have a `domains` field in its entity schema, so `SearchIndex.populateCommonFields` wrote `domains: []` into `data_contract_search_index`. Under search RBAC (`enableAccessControl = true`), `RBACConditionEvaluator.hasDomain()` treats documents with no `domains.id` as domainless and visible to everyone, allowing users confined by `DomainOnlyAccessRole` to discover other domains' data contracts through `/v1/search/query`, `/v1/search/aggregate`, `/v1/search/export`, and other search endpoints.
+`DataContract` does not have a `domains` field in its entity schema, so `SearchIndex.populateCommonFields` wrote `domains: []` into `data_contract_search_index`. Under search RBAC (`PolicyEnforcement.Surface.SEARCH` switched on through `/v1/rbac/preferences`, ADR:2026-12-04-rbac-preferences-hold-one-enforcement-toggle-per-surface), `RBACConditionEvaluator.hasDomain()` treats documents with no `domains.id` as domainless and visible to everyone, allowing users confined by `DomainOnlyAccessRole` to discover other domains' data contracts through `/v1/search/query`, `/v1/search/aggregate`, `/v1/search/export`, and other search endpoints.
 
 Post-filtering search responses was rejected because it skews `hits.total`, breaks pagination, cannot protect aggregations or CSV exports, and leaves hidden hit counts observable.
 
