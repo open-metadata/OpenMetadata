@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "Pour les entités qui ne prennent pas en charge les relecteurs, les propriétaires agiront comme approbateurs.",
     "approver-tooltip": "Sélectionnez qui peut approuver ce flux. Vous pouvez inclure les propriétaires, les relecteurs et des utilisateurs spécifiques.",
     "approver-users-helper": "Vous pouvez également ajouter des utilisateurs spécifiques comme approbateurs, en plus des propriétaires et relecteurs.",
+    "architecture-layer-default-color": "Laissez vide pour utiliser la couleur par défaut selon la position de la couche.",
     "architecture-layer-limit": "Vous pouvez ajouter jusqu'à {{count}} couches.",
     "architecture-layer-no-match-rule": "Cette couche n'a ni motif ni étiquette, donc aucun actif ne lui correspondra.",
     "architecture-layer-pattern-limit": "Une couche peut avoir jusqu'à {{count}} motifs.",

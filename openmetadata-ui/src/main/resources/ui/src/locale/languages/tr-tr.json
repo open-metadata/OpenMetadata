@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "İnceleyicileri desteklemeyen varlıklarda, sahipler onaylayıcı olarak hareket eder.",
     "approver-tooltip": "Bu iş akışını kimin onaylayabileceğini seçin. Sahipleri, İnceleyicileri ve belirli bireysel kullanıcıları dahil edebilirsiniz.",
     "approver-users-helper": "Sahipler ve İnceleyicilere ek olarak belirli kullanıcıları da onaylayıcı olarak ekleyebilirsiniz.",
+    "architecture-layer-default-color": "Katmanın konumuna göre varsayılan rengi kullanmak için boş bırakın.",
     "architecture-layer-limit": "En fazla {{count}} katman ekleyebilirsiniz.",
     "architecture-layer-no-match-rule": "Bu katmanın kalıbı ve etiketi yok, bu yüzden hiçbir varlık onunla eşleşmez.",
     "architecture-layer-pattern-limit": "Bir katmanın en fazla {{count}} kalıbı olabilir.",

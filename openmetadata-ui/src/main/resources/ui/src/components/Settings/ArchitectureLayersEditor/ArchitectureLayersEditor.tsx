@@ -164,9 +164,13 @@ const LayerCard = ({
               value={draft.color}
               onChange={(color) => update({ color })}
             />
-            {colorError && (
+            {colorError ? (
               <Typography className="tw:text-error-primary" size="text-sm">
                 {colorError}
+              </Typography>
+            ) : (
+              <Typography className="tw:text-tertiary" size="text-sm">
+                {t('message.architecture-layer-default-color')}
               </Typography>
             )}
           </Box>

@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "עבור ישויות שאינן תומכות בבודקים, הבעלים יפעלו כמאשרים.",
     "approver-tooltip": "בחר מי יכול לאשר את זרימת העבודה הזו. תוכל לכלול בעלים, בודקים ומשתמשים ספציפיים.",
     "approver-users-helper": "תוכל גם להוסיף משתמשים ספציפיים כמאשרים, בנוסף לבעלים ולבודקים.",
+    "architecture-layer-default-color": "השאר ריק כדי להשתמש בצבע ברירת המחדל לפי מיקום השכבה.",
     "architecture-layer-limit": "ניתן להוסיף עד {{count}} שכבות.",
     "architecture-layer-no-match-rule": "לשכבה זו אין תבנית ואין תגית, ולכן אף נכס לא יתאים לה.",
     "architecture-layer-pattern-limit": "שכבה יכולה לכלול עד {{count}} תבניות.",

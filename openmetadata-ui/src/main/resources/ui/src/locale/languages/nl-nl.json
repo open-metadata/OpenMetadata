@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "Voor entiteiten die geen beoordelaars ondersteunen, treden de eigenaren op als goedkeurders.",
     "approver-tooltip": "Selecteer wie deze workflow kan goedkeuren. U kunt eigenaren, beoordelaars en specifieke gebruikers opnemen.",
     "approver-users-helper": "U kunt ook specifieke gebruikers als goedkeurders toevoegen, naast eigenaren en beoordelaars.",
+    "architecture-layer-default-color": "Laat leeg om de standaardkleur voor de positie van de laag te gebruiken.",
     "architecture-layer-limit": "U kunt maximaal {{count}} lagen toevoegen.",
     "architecture-layer-no-match-rule": "Deze laag heeft geen patroon en geen label, dus geen enkel asset komt ermee overeen.",
     "architecture-layer-pattern-limit": "Een laag kan maximaal {{count}} patronen hebben.",

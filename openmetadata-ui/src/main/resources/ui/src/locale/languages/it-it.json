@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "Per le entità che non supportano i revisori, i proprietari faranno da approvatori.",
     "approver-tooltip": "Seleziona chi può approvare questo workflow. Puoi includere Proprietari, Revisori e singoli utenti specifici.",
     "approver-users-helper": "Oltre a Proprietari e Revisori, puoi aggiungere anche utenti specifici come approvatori.",
+    "architecture-layer-default-color": "Lascia vuoto per usare il colore predefinito in base alla posizione del livello.",
     "architecture-layer-limit": "Puoi aggiungere fino a {{count}} livelli.",
     "architecture-layer-no-match-rule": "Questo livello non ha pattern né tag, quindi nessun asset corrisponderà.",
     "architecture-layer-pattern-limit": "Un livello può avere fino a {{count}} pattern.",

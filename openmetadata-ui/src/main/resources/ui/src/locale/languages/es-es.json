@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "Para las entidades que no admiten revisores, los propietarios actuarán como aprobadores.",
     "approver-tooltip": "Seleccione quién puede aprobar este flujo. Puede incluir propietarios, revisores y usuarios específicos.",
     "approver-users-helper": "También puede agregar usuarios específicos como aprobadores, además de propietarios y revisores.",
+    "architecture-layer-default-color": "Déjalo vacío para usar el color predeterminado según la posición de la capa.",
     "architecture-layer-limit": "Puedes añadir hasta {{count}} capas.",
     "architecture-layer-no-match-rule": "Esta capa no tiene patrones ni etiquetas, así que ningún activo coincidirá con ella.",
     "architecture-layer-pattern-limit": "Una capa puede tener hasta {{count}} patrones.",

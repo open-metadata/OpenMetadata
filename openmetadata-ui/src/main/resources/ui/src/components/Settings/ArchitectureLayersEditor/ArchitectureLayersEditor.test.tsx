@@ -149,6 +149,33 @@ describe('ArchitectureLayersEditor', () => {
     ).toHaveTextContent('message.architecture-layer-no-match-rule');
   });
 
+  it('explains the default colour, and shows a colour error instead', () => {
+    const { unmount } = render(
+      <Harness initial={toLayerDrafts([{ name: 'gold', tags: ['t.a'] }])} />
+    );
+
+    expect(
+      screen.getByText('message.architecture-layer-default-color')
+    ).toBeInTheDocument();
+
+    unmount();
+    render(
+      <Harness
+        showErrors
+        initial={toLayerDrafts([
+          { name: 'gold', tags: ['t.a'], color: '#fff' },
+        ])}
+      />
+    );
+
+    expect(
+      screen.getByText('message.hex-color-validation')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('message.architecture-layer-default-color')
+    ).not.toBeInTheDocument();
+  });
+
   it('stops adding layers at the limit', () => {
     render(
       <Harness

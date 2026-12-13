@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "对于不支持审核者的实体，所有者将充当审批人。",
     "approver-tooltip": "选择谁可以审批此工作流。您可以包括所有者、审核者和特定用户。",
     "approver-users-helper": "您还可以除所有者和审核者之外添加特定用户作为审批人。",
+    "architecture-layer-default-color": "留空則依層的位置使用預設顏色。",
     "architecture-layer-limit": "最多可以新增 {{count}} 個層。",
     "architecture-layer-no-match-rule": "這個層沒有模式也沒有標籤，因此不會符合任何資產。",
     "architecture-layer-pattern-limit": "每個層最多可以有 {{count}} 個模式。",

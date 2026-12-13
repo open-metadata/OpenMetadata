@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "For entities that do not support reviewers, owners will act as approvers.",
     "approver-tooltip": "Select who can approve this workflow. You can include Owners, Reviewers, and specific individual users.",
     "approver-users-helper": "You can also add specific users as approvers, in addition to Owners and Reviewers.",
+    "architecture-layer-default-color": "Leave empty to use the default colour for the layer's position.",
     "architecture-layer-limit": "You can add up to {{count}} layers.",
     "architecture-layer-no-match-rule": "This layer has no pattern and no tag, so no asset will match it.",
     "architecture-layer-pattern-limit": "A layer can have up to {{count}} patterns.",

@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "Para entidades que não suportam revisores, os proprietários atuarão como aprovadores.",
     "approver-tooltip": "Selecione quem pode aprovar este fluxo. Pode incluir proprietários, revisores e utilizadores específicos.",
     "approver-users-helper": "Também pode adicionar utilizadores específicos como aprovadores, além de proprietários e revisores.",
+    "architecture-layer-default-color": "Deixe vazio para usar a cor predefinida da posição da camada.",
     "architecture-layer-limit": "Pode adicionar até {{count}} camadas.",
     "architecture-layer-no-match-rule": "Esta camada não tem padrões nem etiquetas, por isso nenhum ativo lhe corresponderá.",
     "architecture-layer-pattern-limit": "Uma camada pode ter até {{count}} padrões.",

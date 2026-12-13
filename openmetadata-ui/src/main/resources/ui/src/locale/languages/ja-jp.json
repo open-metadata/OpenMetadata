@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "レビュアーをサポートしていないエンティティでは、オーナーが承認者として機能します。",
     "approver-tooltip": "このワークフローを承認できるユーザーを選択します。オーナー、レビュアー、特定のユーザーを含めることができます。",
     "approver-users-helper": "オーナーとレビュアーに加えて、特定のユーザーを承認者として追加することもできます。",
+    "architecture-layer-default-color": "空欄にすると、レイヤーの位置に応じた既定の色が使われます。",
     "architecture-layer-limit": "レイヤーは最大 {{count}} 個まで追加できます。",
     "architecture-layer-no-match-rule": "このレイヤーにはパターンもタグもないため、どのアセットにも一致しません。",
     "architecture-layer-pattern-limit": "1 つのレイヤーに設定できるパターンは最大 {{count}} 個です。",

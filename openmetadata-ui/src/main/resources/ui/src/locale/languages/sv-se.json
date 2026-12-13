@@ -4616,6 +4616,7 @@
     "approver-no-reviewers-info": "För entiteter som inte stöder granskare fungerar ägarna som godkännare.",
     "approver-tooltip": "Välj vem som kan godkänna detta arbetsflöde. Du kan inkludera ägare, granskare och specifika enskilda användare.",
     "approver-users-helper": "Du kan också lägga till specifika användare som godkännare, utöver ägare och granskare.",
+    "architecture-layer-default-color": "Lämna tomt för att använda standardfärgen för lagrets position.",
     "architecture-layer-limit": "Du kan lägga till upp till {{count}} lager.",
     "architecture-layer-no-match-rule": "Det här lagret har inget mönster och ingen tagg, så ingen tillgång matchar det.",
     "architecture-layer-pattern-limit": "Ett lager kan ha upp till {{count}} mönster.",

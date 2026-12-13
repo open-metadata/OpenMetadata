@@ -35,7 +35,7 @@ Define the ordered layers of your data architecture, such as bronze, silver and 
 
 For each layer:
 - **Name**: Unique among the layers.
-- **Color**: Optional. The color of the layer on the lineage canvas, as a hex code.
+- **Color**: Optional. The color of the layer on the lineage canvas, as a hex code. Left empty, the layer gets a default color for its position.
 - **FQN Patterns**: One pattern per line, matched against the whole fully qualified name, ignoring case. `*` matches any characters, dots included. `?` matches one character. For example, `*.*.bronze.*` matches every asset in a `bronze` schema.
 - **Tags**: An asset with any of these tags belongs to the layer, for example a dbt tag.
 
