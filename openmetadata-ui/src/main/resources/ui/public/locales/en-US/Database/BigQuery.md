@@ -197,13 +197,7 @@ $$
 $$section
 ### System Metrics Lookback Days $(id="systemMetricsLookbackDays")
 
-Select 1–30 UTC calendar dates based on when jobs started. The default of 2 includes the UTC date the workflow starts and the preceding date. Use a longer window for less frequent profiling runs. The scan also reads two earlier creation-date partitions to account for jobs that waited in a queue.
-
-System profiles count the row effects reported by successful `INSERT`, `UPDATE`, `DELETE`, and `MERGE` statements. A successful statement inside an explicit transaction can appear even if the transaction rolls back. A scan that fails or exceeds the per-table limit of 50,000 job records or 10,000 timestamp-and-operation buckets omits that table's system metrics for the run. Ordinary profiler metrics can still be published.
-
-System profile writes replace matching timestamp-and-operation buckets. Use the same jobs projects and region for all writers profiling a table. To roll back to a smaller scope, pause system metrics for affected tables until the smaller scope's earliest eligible job start is later than the latest expanded-scope bucket. You can continue ordinary profiling with a nonempty `metrics` list that omits `system`. Replays that overlap existing expanded-scope buckets need the expanded scope.
-
-Upgrade the server before saving the new settings, then upgrade the canary ingestion agent. Before expanding the canary, compare query count, `total_bytes_billed`, and profiler duration for the default and expanded scopes. Each table submits one query, and that query scans each selected project's view.
+Number of UTC calendar dates, from 1 to 30, to scan for DML jobs when computing system metrics. The default is 2, which covers the current UTC date and the one before it. Use a longer window if you profile less often.
 $$
 
 $$section
