@@ -28,6 +28,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -36,7 +37,6 @@ import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
-import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCase;
@@ -49,8 +49,6 @@ import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
-import org.openmetadata.schema.settings.Settings;
-import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.type.Severity;
 import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
@@ -532,41 +530,9 @@ public class DataQualityTimeSeriesDomainScopeIT {
     }
   }
 
-  private void enableSearchAccessControl(OpenMetadataClient admin, Deque<Runnable> cleanup)
-      throws Exception {
-    String path = "/v1/system/settings/" + SettingsType.SEARCH_SETTINGS.value();
-    Settings settings =
-        MAPPER.readValue(
-            admin
-                .getHttpClient()
-                .executeForString(HttpMethod.GET, path, null, RequestOptions.builder().build()),
-            Settings.class);
-    SearchSettings searchSettings =
-        MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
-    boolean wasEnabled =
-        Boolean.TRUE.equals(searchSettings.getGlobalSettings().getEnableAccessControl());
-    searchSettings.getGlobalSettings().setEnableAccessControl(true);
-    admin
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PUT,
-            "/v1/system/settings",
-            MAPPER.writeValueAsString(
-                new Settings()
-                    .withConfigType(SettingsType.SEARCH_SETTINGS)
-                    .withConfigValue(searchSettings)),
-            RequestOptions.builder().build());
-    if (!wasEnabled) {
-      cleanup.push(
-          () ->
-              admin
-                  .getHttpClient()
-                  .executeForString(
-                      HttpMethod.PUT,
-                      "/v1/system/settings/reset/" + SettingsType.SEARCH_SETTINGS.value(),
-                      null,
-                      RequestOptions.builder().build()));
-    }
+  private void enableSearchAccessControl(OpenMetadataClient admin, Deque<Runnable> cleanup) {
+    cleanup.push(
+        RbacPreferencesFixture.enforceUntilRestored(admin, RbacPreferencesFixture.Surface.SEARCH));
   }
 
   private static void drain(Deque<Runnable> cleanup) {
