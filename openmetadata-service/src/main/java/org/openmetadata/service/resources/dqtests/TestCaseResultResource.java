@@ -3,6 +3,7 @@ package org.openmetadata.service.resources.dqtests;
 import static org.openmetadata.service.Entity.TABLE;
 import static org.openmetadata.service.Entity.TEST_CASE;
 import static org.openmetadata.service.Entity.TEST_SUITE;
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -382,14 +383,24 @@ public class TestCaseResultResource
             TestCaseResult::getTestCaseFQN,
             rows ->
                 firstSearchResults(
-                    latestPerTestCase, searchListFilter, searchTerm, queryString, rows)),
+                    securityContext,
+                    latestPerTestCase,
+                    searchListFilter,
+                    searchTerm,
+                    queryString,
+                    rows)),
         authorizer,
         securityContext);
   }
 
   /** The first {@code rows} results a search listing returns, without fields, to count them. */
   private List<TestCaseResult> firstSearchResults(
-      boolean latest, SearchListFilter filter, String q, String queryString, int rows) {
+      SecurityContext securityContext,
+      boolean latest,
+      SearchListFilter filter,
+      String q,
+      String queryString,
+      int rows) {
     final ResultList<TestCaseResult> results;
     try {
       results =
@@ -402,7 +413,8 @@ public class TestCaseResultResource
                   rows,
                   0,
                   SORT_FIELD,
-                  SORT_ORDER)
+                  SORT_ORDER,
+                  getSubjectContext(securityContext))
               : repository.listFromSearchWithOffset(
                   EntityUtil.Fields.EMPTY_FIELDS,
                   filter,
@@ -410,7 +422,8 @@ public class TestCaseResultResource
                   0,
                   new SearchSortFilter(SORT_FIELD, SORT_ORDER, null, null),
                   q,
-                  queryString);
+                  queryString,
+                  getSubjectContext(securityContext));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
