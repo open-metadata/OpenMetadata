@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from copy import deepcopy
 from datetime import datetime, timedelta
 from enum import Enum
+from itertools import chain
 
 from google.cloud.exceptions import NotFound
 from google.cloud.monitoring_v3.types import TimeInterval
@@ -77,6 +78,9 @@ from metadata.utils.storage_utils import is_excluded_artifact
 logger = ingestion_logger()
 
 WILD_CARD = "*"
+SAMPLE_LISTING_BATCH_SIZE = 1000
+# ADR:2026-12-13-gcs-schema-sampling-retries-one-listing-batch
+MAX_SAMPLE_LISTING_BATCHES = 2
 
 
 class GCSMetric(Enum):
@@ -323,11 +327,12 @@ class GcsSource(StorageServiceSource):
         if not metadata_entry.structureFormat:
             return None
 
-        sample_keys = self._get_sample_file_paths(bucket=bucket_response, metadata_entry=metadata_entry)
-        if sample_keys:
+        sample_keys = iter(self._get_sample_file_paths(bucket=bucket_response, metadata_entry=metadata_entry))
+        first_sample = next(sample_keys, None)
+        if first_sample is not None:
             columns = self._get_columns_from_samples(
                 container_name=bucket_name,
-                sample_keys=sample_keys,
+                sample_keys=chain((first_sample,), sample_keys),
                 metadata_entry=metadata_entry,
                 config_source=GCSConfig(securityConfig=self.service_connection.credentials),
                 client=self.gcs_clients.storage_client.clients[bucket_response.project_id],
@@ -537,19 +542,22 @@ class GcsSource(StorageServiceSource):
 
         return full_path
 
-    def _get_sample_file_paths(self, bucket: GCSBucketResponse, metadata_entry: MetadataEntry) -> list[str]:
-        """
-        Given a bucket and a metadata entry, returns a few random non-empty file keys to infer the schema from,
-        or an empty list for a non-structured metadata entry or when no such keys can be found
-        """
+    def _get_sample_file_paths(self, bucket: GCSBucketResponse, metadata_entry: MetadataEntry) -> Iterable[str]:
+        """Yield samples from a follow-up batch only if the first samples did not yield a schema."""
         prefix = self._get_sample_file_prefix(metadata_entry=metadata_entry)
+        if not prefix:
+            return
+
+        page_token = None
+        found_samples = False
         try:
-            if prefix:
-                client = self.gcs_clients.storage_client.clients[bucket.project_id]
+            client = self.gcs_clients.storage_client.clients[bucket.project_id]
+            for _ in range(MAX_SAMPLE_LISTING_BATCHES):
                 response = client.list_blobs(
                     bucket.name,
                     prefix=prefix,
-                    max_results=1000,
+                    max_results=SAMPLE_LISTING_BATCH_SIZE,
+                    page_token=page_token,
                 )
                 all_keys = [
                     entry.name
@@ -561,16 +569,29 @@ class GcsSource(StorageServiceSource):
                 ]
                 candidate_keys = sample_key_candidates(all_keys, metadata_entry.structureFormat)
                 if candidate_keys:
+                    found_samples = True
                     result_keys = pick_sample_keys(candidate_keys)
                     logger.info("Files %s were picked to infer data structure from.", result_keys)
-                    return result_keys
-                logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
-            return []  # noqa: TRY300
+                    yield from result_keys
+                # max_results caps the whole iterator, so a continuation can remain after it stops.
+                page_token = response.next_page_token
+                if not page_token:
+                    break
         except Exception:
             logger.debug(traceback.format_exc())
             self._listing_incomplete = True
             logger.warning("Error when trying to list objects in GCS bucket %s at prefix %s", bucket.name, prefix)
-            return []
+            return
+
+        if page_token:
+            self._listing_incomplete = True
+            self.status.warning(
+                f"{bucket.name}/{prefix.rstrip(KEY_SEPARATOR)}",
+                f"Schema sampling stopped after {SAMPLE_LISTING_BATCH_SIZE * MAX_SAMPLE_LISTING_BATCHES} "
+                "objects while more objects remained.",
+            )
+        if not found_samples:
+            logger.warning("No sample files found in %s with %s extension", prefix, metadata_entry.structureFormat)
 
     def _get_bucket_source_url(self, bucket: GCSBucketResponse) -> str | None:
         """
