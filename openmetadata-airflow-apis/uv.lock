@@ -5741,6 +5741,16 @@ requires-dist = [
     { name = "dnspython", marker = "python_full_version >= '3.11' and extra == 'all'", specifier = ">=2.9.2" },
     { name = "dnspython", marker = "python_full_version >= '3.11' and extra == 'all-dev-env'", specifier = ">=2.9.2" },
     { name = "dnspython", marker = "python_full_version >= '3.11' and extra == 'slim'", specifier = ">=2.9.2" },
+    { name = "duckdb", marker = "extra == 'all'", specifier = ">=1.1.0,<3" },
+    { name = "duckdb", marker = "extra == 'all-dev-env'", specifier = ">=1.1.0,<3" },
+    { name = "duckdb", marker = "extra == 'duckdb'", specifier = ">=1.1.0,<3" },
+    { name = "duckdb", marker = "extra == 'slim'", specifier = ">=1.1.0,<3" },
+    { name = "duckdb", marker = "extra == 'test'", specifier = ">=1.1.0,<3" },
+    { name = "duckdb-engine", marker = "extra == 'all'", specifier = "~=0.17" },
+    { name = "duckdb-engine", marker = "extra == 'all-dev-env'", specifier = "~=0.17" },
+    { name = "duckdb-engine", marker = "extra == 'duckdb'", specifier = "~=0.17" },
+    { name = "duckdb-engine", marker = "extra == 'slim'", specifier = "~=0.17" },
+    { name = "duckdb-engine", marker = "extra == 'test'", specifier = "~=0.17" },
     { name = "elasticsearch", marker = "extra == 'all'", specifier = ">=8.19.3,<9" },
     { name = "elasticsearch", marker = "extra == 'all-dev-env'", specifier = ">=8.19.3,<9" },
     { name = "elasticsearch", marker = "extra == 'data-insight'", specifier = ">=8.19.3,<9" },
@@ -6445,7 +6455,7 @@ requires-dist = [
     { name = "werkzeug", marker = "extra == 'airflow'", specifier = ">=3.0.6" },
     { name = "werkzeug", marker = "extra == 'playwright'", specifier = ">=3.0.6" },
 ]
-provides-extras = ["dev", "test", "test-unit", "e2e-test", "exasol-test", "data-insight", "airflow", "amundsen", "athena", "atlas", "azuresql", "azure-sso", "backup", "googledrive", "bigquery", "bigtable", "clickhouse", "clickzetta", "dagster", "dbt", "db2", "db2-ibmi", "databend", "databricks", "datalake-azure", "datalake-gcs", "datalake-s3", "s3", "gcs", "domo", "doris", "starrocks", "druid", "dynamodb", "elasticsearch", "opensearch", "exasol", "glue", "great-expectations", "greenplum", "cockroach", "hive", "informix", "iomete", "impala", "kafka", "kafkaconnect", "kinesis", "nats", "pubsub", "looker", "mcp", "mlflow", "mongo", "cassandra", "couchbase", "mssql", "mssql-odbc", "mysql", "neo4j", "nifi", "openlineage", "oracle", "pgspider", "pinotdb", "postgres", "powerbi", "prefect", "qliksense", "presto", "pymssql", "questdb", "quicksight", "redash", "redpanda", "redshift", "sagemaker", "salesforce", "data360", "data360pipeline", "sample-data", "sap-hana", "sas", "sftp", "singlestore", "sklearn", "snowflake", "ssrs", "superset", "tableau", "tableaupipeline", "teradata", "trino", "vertica", "pandas", "pyarrow", "pii-processor", "presidio-analyzer", "all-dev-env", "all", "playwright", "slim", "docs"]
+provides-extras = ["dev", "test", "test-unit", "e2e-test", "exasol-test", "data-insight", "airflow", "amundsen", "athena", "atlas", "azuresql", "azure-sso", "backup", "googledrive", "bigquery", "bigtable", "clickhouse", "clickzetta", "dagster", "dbt", "db2", "db2-ibmi", "databend", "databricks", "datalake-azure", "datalake-gcs", "datalake-s3", "s3", "gcs", "domo", "doris", "starrocks", "druid", "duckdb", "dynamodb", "elasticsearch", "opensearch", "exasol", "glue", "great-expectations", "greenplum", "cockroach", "hive", "informix", "iomete", "impala", "kafka", "kafkaconnect", "kinesis", "nats", "pubsub", "looker", "mcp", "mlflow", "mongo", "cassandra", "couchbase", "mssql", "mssql-odbc", "mysql", "neo4j", "nifi", "openlineage", "oracle", "pgspider", "pinotdb", "postgres", "powerbi", "prefect", "qliksense", "presto", "pymssql", "questdb", "quicksight", "redash", "redpanda", "redshift", "sagemaker", "salesforce", "data360", "data360pipeline", "sample-data", "sap-hana", "sas", "sftp", "singlestore", "sklearn", "snowflake", "ssrs", "superset", "tableau", "tableaupipeline", "teradata", "trino", "vertica", "pandas", "pyarrow", "pii-processor", "presidio-analyzer", "all-dev-env", "all", "playwright", "slim", "docs"]
 
 [package.metadata.requires-dev]
 bootstrap = [

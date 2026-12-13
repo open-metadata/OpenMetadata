@@ -77,10 +77,11 @@ const openAssets = async () => {
 };
 
 describe('A tag’s Assets tab right panel', suiteTimeout(150_000), () => {
-  test('lists what the tag is on, and opens the panel only once a card is picked', async () => {
+  // The Assets tab previews its first asset on load (AssetsTabs selects
+  // `hits[0]`), so the panel is not asserted closed before the pick.
+  test('lists what the tag is on, and opens the picked card in the panel', async () => {
     const { tagServer } = await openAssets();
 
-    expect(panel().query()).toBeNull();
     expect(
       tagServer.searches.some(
         (q) =>

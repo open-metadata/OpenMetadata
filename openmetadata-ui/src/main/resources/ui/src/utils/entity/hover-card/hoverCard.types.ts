@@ -37,6 +37,23 @@ export interface HoverCardBadge {
   color: 'blue' | 'gray' | 'success' | 'warning' | 'error';
 }
 
+/**
+ * A bar under the header, such as a test suite's pass rate or a KPI's progress
+ * towards its target. `value` is a share of `max`.
+ */
+export interface HoverCardProgress {
+  id: string;
+  /** Above the bar on the left; omitted, the value text sits beside the bar. */
+  label?: string;
+  valueText: string;
+  value: number;
+  max: number;
+  /** The bar's colour; the brand colour when omitted. */
+  tone?: 'success' | 'warning' | 'error';
+  /** A bar (the default), or a ring with the value text inside, such as a KPI's. */
+  shape?: 'bar' | 'circle';
+}
+
 /** A labelled row. Empty rows are hidden by the card, and only the first two stay. */
 export type HoverCardRow =
   | {
@@ -44,7 +61,7 @@ export type HoverCardRow =
       id: string;
       label: string;
       people: EntityReference[];
-      /** The owner row of a data asset stays and shows "—". */
+      /** The owner row of a data asset stays and shows "--". */
       showWhenEmpty?: boolean;
     }
   | {
@@ -66,6 +83,13 @@ export type HoverCardRow =
       metrics: EntityReference[];
     }
   | {
+      /** Plain name chips, such as a person's roles or persona. */
+      kind: 'refs';
+      id: string;
+      label: string;
+      refs: EntityReference[];
+    }
+  | {
       /** A single value such as a storage path. Omit the row when there is no value. */
       kind: 'text';
       id: string;
@@ -80,16 +104,33 @@ export type HoverCardRow =
 export interface HoverCardView {
   /** Picks the icon in the tile; the card component owns the type → icon map. */
   entityType: string;
+  /** A logo in the icon tile in place of the type glyph, such as a service's connector. */
+  iconSrc?: string;
+  /** A person's login: the card shows their avatar in place of the icon tile. */
+  avatarName?: string;
+  /** An app's name: the tile shows that app's own icon, as its settings page does. */
+  appName?: string;
   typeLabel: string;
   title: string;
+  /** Beside the title, such as a user's "Admin". */
+  titleBadge?: HoverCardBadge;
   path: string[];
   status?: HoverCardStatus;
+  /**
+   * The wash and icon tile take the status tone (error, warning, success) in
+   * place of the family colour, as the quality cards do: what failed is the
+   * first thing to see.
+   */
+  tintByStatus?: boolean;
   description?: string;
   badges?: HoverCardBadge[];
   /** Text beside the badges, such as an endpoint's path after its method. */
   visualText?: string;
+  /** Tag chips beside the badges, such as a tag card's own chip in its colour. */
+  visualTags?: TagLabel[];
   /** A one-line code preview, such as a query's SQL. */
   code?: string;
+  progress?: HoverCardProgress;
   pills: ContextCardPill[];
   rows: HoverCardRow[];
   strip?: HoverCardStrip;
@@ -131,8 +172,10 @@ export interface HoverCardConfig<E = unknown> {
   /**
    * Where View more leads, when it is not `getEntityLink(entityType, fqn)`
    * (a column opens its table's schema tab). Return undefined for no View more.
+   * `entity` is there once it has loaded, for a type whose page depends on it
+   * (an observability alert and a notification alert live on different pages).
    */
-  viewMoreHref?: (fqn: string) => string | undefined;
+  viewMoreHref?: (fqn: string, entity?: E) => string | undefined;
   toCard: (entity: E, fqn: string, t: TFunction) => HoverCardView;
   liveFacts?: Array<HoverCardLiveFact<E>>;
 }

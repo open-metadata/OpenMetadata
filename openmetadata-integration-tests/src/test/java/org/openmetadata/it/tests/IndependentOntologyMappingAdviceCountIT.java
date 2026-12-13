@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.CUSTOMER;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.binding;
@@ -49,8 +50,10 @@ class IndependentOntologyMappingAdviceCountIT extends BaseOntologyApprovalIT {
   private static final int FULL_PAGE = 100;
   private static final int SMALL_PAGE = 5;
 
-  private static final int SELECTS_WITH_IDENTITY_ON_PAGE = 53;
-  private static final int SELECTS_WITH_IDENTITY_OFF_PAGE = 53;
+  /** The selects without a cache; with the Redis cache on, some reads are answered from it. */
+  private static final int MAX_SELECTS_WITH_IDENTITY_ON_PAGE = 53;
+
+  private static final int MAX_SELECTS_WITH_IDENTITY_OFF_PAGE = 53;
 
   @Test
   void aPageOfOneHundredBindingsRunsNoMoreStatementsThanAPageOfFive(final TestNamespace ns) {
@@ -61,8 +64,13 @@ class IndependentOntologyMappingAdviceCountIT extends BaseOntologyApprovalIT {
     final int small = selects(ontology, SMALL_PAGE);
     final int full = selects(ontology, FULL_PAGE);
 
-    assertEquals(SELECTS_WITH_IDENTITY_ON_PAGE, full);
-    assertEquals(small, full);
+    assertTrue(
+        full <= MAX_SELECTS_WITH_IDENTITY_ON_PAGE,
+        "a page of %d ran %d selects".formatted(FULL_PAGE, full));
+    assertTrue(
+        full <= small,
+        "a page of %d ran %d selects, a page of %d ran %d"
+            .formatted(FULL_PAGE, full, SMALL_PAGE, small));
     assertEquals(
         3 * FULL_PAGE, health(admin(), ontology, "?limit=" + FULL_PAGE).getEntries().size());
   }
@@ -77,8 +85,13 @@ class IndependentOntologyMappingAdviceCountIT extends BaseOntologyApprovalIT {
     final int small = selects(ontology, SMALL_PAGE);
     final int full = selects(ontology, FULL_PAGE);
 
-    assertEquals(SELECTS_WITH_IDENTITY_OFF_PAGE, full);
-    assertEquals(small, full);
+    assertTrue(
+        full <= MAX_SELECTS_WITH_IDENTITY_OFF_PAGE,
+        "a page of %d ran %d selects".formatted(FULL_PAGE, full));
+    assertTrue(
+        full <= small,
+        "a page of %d ran %d selects, a page of %d ran %d"
+            .formatted(FULL_PAGE, full, SMALL_PAGE, small));
     assertEquals(
         2 * FULL_PAGE,
         health(admin(), ontology, "?limit=" + FULL_PAGE).getEntries().stream()

@@ -13,6 +13,7 @@
 import { http, HttpResponse, ws } from 'msw';
 import AppRouter from '../../../components/AppRouter/AppRouter';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
+import { DataQualityReportBatchRequest } from '../../../generated/tests/dataQualityReportBatchRequest';
 import {
   CONFIG_MODE_TO_RUNTIME,
   useAppModeStore,
@@ -45,19 +46,6 @@ export const serveShellChrome = () =>
       HttpResponse.json({})
     ),
     // The landing page's widgets, all empty.
-    http.get('/api/v1/limits/config', () =>
-      HttpResponse.json({ enable: false })
-    ),
-    http.get('/api/v1/system/settings/lineageSettings', () =>
-      HttpResponse.json({
-        config_type: 'lineageSettings',
-        config_value: {
-          upstreamDepth: 2,
-          downstreamDepth: 2,
-          lineageLayer: 'EntityLineage',
-        },
-      })
-    ),
     http.get('/api/v1/domains/hierarchy', () => HttpResponse.json(EMPTY_LIST)),
     http.get('/api/v1/domains/assets/counts', () => HttpResponse.json({})),
     http.get('/api/v1/dataProducts/assets/counts', () => HttpResponse.json({})),
@@ -94,4 +82,44 @@ export const mountApp = (url: string, mode: DefaultAppMode) => {
   useAppModeStore.setState({ currentMode: CONFIG_MODE_TO_RUNTIME[mode] });
 
   return renderApp(url, ADMIN_USER, { router: <AppRouter /> });
+};
+
+/**
+ * What the observability pages load: no reports, no incident groups, no
+ * glossaries.
+ */
+export const serveObservability = () => {
+  // Every dataQualityReport request, GET or the POST batch.
+  const reportRequests: string[] = [];
+  worker.use(
+    http.all(
+      '/api/v1/dataQuality/testSuites/dataQualityReport*',
+      ({ request }) => {
+        reportRequests.push(`${request.method} ${request.url}`);
+      }
+    ),
+    http.get('/api/v1/dataQuality/testSuites/dataQualityReport', () =>
+      HttpResponse.json({ data: [], metadata: {} })
+    ),
+    http.post(
+      '/api/v1/dataQuality/testSuites/dataQualityReport/batch',
+      async ({ request }) => {
+        const batch = (await request.json()) as DataQualityReportBatchRequest;
+
+        return HttpResponse.json({
+          results: batch.requests.map(({ key }) => ({
+            key,
+            report: { data: [], metadata: {} },
+          })),
+        });
+      }
+    ),
+    http.get(
+      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/incidentGroups',
+      () => HttpResponse.json(EMPTY_LIST)
+    ),
+    http.get('/api/v1/glossaries', () => HttpResponse.json(EMPTY_LIST))
+  );
+
+  return reportRequests;
 };

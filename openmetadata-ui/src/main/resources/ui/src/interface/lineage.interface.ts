@@ -90,7 +90,7 @@ export interface LineageNodeType
     Partial<
       Pick<
         TableSearchSource,
-        'entityType' | 'deleted' | 'testSuite' | 'columns'
+        'entityType' | 'deleted' | 'testSuite' | 'columns' | 'tableType'
       >
     > {
   serviceType?: string;

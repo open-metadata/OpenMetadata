@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  Badge,
   BadgeWithDot,
   Button,
   ButtonUtility,
@@ -19,11 +20,15 @@ import {
   SimpleModal,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Edit01, Key01, Trash01 } from '@openmetadata/ui-core-components/icons';
+import {
+  DotsVertical,
+  Edit01,
+  Key01,
+  Trash01,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as MenuDots } from '../../assets/svg/ic-menu-dots.svg';
 import { EntityType } from '../../enums/entity.enum';
 import {
   ChangePasswordRequest,
@@ -251,10 +256,11 @@ const ProfileSectionUserDetailsCard = ({
           isOpen={isPopoverVisible}
           onOpenChange={setisPopoverVisible}>
           <ButtonUtility
-            className="tw:absolute tw:top-2.5 tw:right-2.5"
+            className="tw:absolute tw:top-4 tw:right-4"
+            color="primary"
             data-testid="user-profile-manage-btn"
-            icon={MenuDots}
-            size="lg"
+            icon={DotsVertical}
+            size="xs"
             tooltip={t('label.manage-entity', {
               entity: t('label.profile'),
             })}
@@ -325,13 +331,15 @@ const ProfileSectionUserDetailsCard = ({
         />
       )}
       {userData.deleted && (
-        <span
-          className="user-profile-deleted-badge"
-          data-testid="deleted-badge">
+        <Badge
+          className="user-profile-deleted-badge tw:mt-2"
+          color="error"
+          data-testid="deleted-badge"
+          size="md"
+          type="pill-color">
           <Trash01 className="tw:mr-1 tw:shrink-0" size={14} />
-
           {t('label.deleted')}
-        </span>
+        </Badge>
       )}
 
       {showRestoreModal && (

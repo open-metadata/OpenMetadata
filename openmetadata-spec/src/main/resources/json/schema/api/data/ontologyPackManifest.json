@@ -80,6 +80,16 @@
       "description": "Whether every selected module can be installed from verified classpath content.",
       "type": "boolean"
     },
+    "namespaces": {
+      "description": "IRI prefixes of the classes and properties the pack declares. Generated from the pack content; an IRI that starts with one of them is a term of this pack. A manifest written before this field existed has none.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uri"
+      },
+      "uniqueItems": true,
+      "minItems": 1
+    },
     "modules": {
       "type": "array",
       "items": {

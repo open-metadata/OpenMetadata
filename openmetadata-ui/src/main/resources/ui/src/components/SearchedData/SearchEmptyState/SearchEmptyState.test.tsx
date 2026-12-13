@@ -79,4 +79,12 @@ describe('Test Error placeholder ingestion Component', () => {
 
     expect(searchFilterPlaceholder).toBeInTheDocument();
   });
+
+  it('shows filter guidance when only the custom property filter is set', () => {
+    render(
+      <SearchEmptyState query={{ customPropertyFilter: '{"query":{}}' }} />
+    );
+
+    expect(screen.getByTestId('no-search-results')).toBeInTheDocument();
+  });
 });

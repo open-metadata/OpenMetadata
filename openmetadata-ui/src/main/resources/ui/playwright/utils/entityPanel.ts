@@ -232,16 +232,6 @@ export const waitForPatchResponse = async (page: Page) => {
   return response;
 };
 
-export const navigateToEntityPanelTab = async (page: Page, tabName: string) => {
-  const summaryPanel = page.locator('.entity-summary-panel-container');
-  const tab = summaryPanel.getByRole('tab', {
-    name: new RegExp(tabName, 'i'),
-  });
-
-  await tab.click();
-  await waitForAllLoadersToDisappear(page);
-};
-
 export const editTags = async (page: Page, tagName: string) => {
   const editIcon = page.locator('[data-testid="edit-icon-tags"]');
   // Fallback for ML Model, which uses an 'Add' chip instead of the edit icon.

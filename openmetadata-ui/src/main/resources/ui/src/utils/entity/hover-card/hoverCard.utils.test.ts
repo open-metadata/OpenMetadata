@@ -133,11 +133,32 @@ describe('getHoverCardViewFromFqn', () => {
     );
   });
 
+  it('names the type, not the stateId, for an incident', () => {
+    expect(
+      getHoverCardViewFromFqn(
+        EntityType.INCIDENT,
+        '7b2f0c2e-4b0e-4c55-9a51-1f0a8c2f0440'
+      )
+    ).toEqual(expect.objectContaining({ title: 'label.incident', path: [] }));
+  });
+
   it('keeps quoted FQN parts together', () => {
     expect(
       getHoverCardViewFromFqn(EntityType.TABLE, 'svc.db."a.b".tbl').path
     ).toEqual(['svc', 'db', 'a.b']);
   });
+
+  it.each([EntityType.USER, EntityType.TEAM, EntityType.BOT])(
+    'never splits a %s name at its dots',
+    (entityType) => {
+      expect(getHoverCardViewFromFqn(entityType, 'john.doe')).toEqual(
+        expect.objectContaining({ title: 'john.doe', path: [] })
+      );
+      expect(getHoverCardViewFromFqn(entityType, '"john.doe"')).toEqual(
+        expect.objectContaining({ title: 'john.doe', path: [] })
+      );
+    }
+  );
 });
 
 describe('splitTagsBySource', () => {

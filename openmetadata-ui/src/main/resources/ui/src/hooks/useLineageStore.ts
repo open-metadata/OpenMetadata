@@ -247,7 +247,8 @@ export const useLineageStore = create<LineageState>((set, get) => ({
 
     if (
       activeLayer.includes(LineageLayer.ColumnLevelLineage) ||
-      activeLayer.includes(LineageLayer.DataObservability)
+      activeLayer.includes(LineageLayer.DataObservability) ||
+      activeLayer.includes(LineageLayer.ArchitectureLayer)
     ) {
       set({ platformView: LineagePlatformView.None });
     }

@@ -52,6 +52,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.SSLUtil;
 import org.slf4j.LoggerFactory;
@@ -270,12 +271,10 @@ class SearchUtilsTest {
   void rbacAndSslHelpersRespectConfiguration() throws Exception {
     SearchSettings enabledSettings = new SearchSettings();
     GlobalSettings enabledGlobalSettings = new GlobalSettings();
-    enabledGlobalSettings.setEnableAccessControl(true);
     enabledSettings.setGlobalSettings(enabledGlobalSettings);
 
     SearchSettings disabledSettings = new SearchSettings();
     GlobalSettings disabledGlobalSettings = new GlobalSettings();
-    disabledGlobalSettings.setEnableAccessControl(false);
     disabledSettings.setGlobalSettings(disabledGlobalSettings);
 
     SubjectContext subjectContext = mock(SubjectContext.class);
@@ -287,6 +286,7 @@ class SearchUtilsTest {
       settingsCache
           .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
           .thenReturn(enabledSettings);
+      PolicyEnforcementStubs.enforceSearch(settingsCache, true);
 
       assertTrue(SearchUtils.shouldApplyRbacConditions(subjectContext, evaluator));
 
@@ -312,6 +312,7 @@ class SearchUtilsTest {
       settingsCache
           .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
           .thenReturn(disabledSettings);
+      PolicyEnforcementStubs.enforceSearch(settingsCache, false);
       assertFalse(SearchUtils.shouldApplyRbacConditions(subjectContext, evaluator));
       when(subjectContext.isBot()).thenReturn(true);
       assertFalse(SearchUtils.shouldApplyRbacConditions(subjectContext, evaluator));

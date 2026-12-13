@@ -95,6 +95,29 @@ describe('EntityHoverCardDetails', () => {
     );
   });
 
+  it('draws a visual tag as its chip, by FQN, in the visual slot', () => {
+    renderBody({
+      view: {
+        ...VIEW,
+        badges: [],
+        visualTags: [
+          {
+            tagFQN: 'PII.Sensitive',
+            name: 'Sensitive',
+            style: { color: '#f04438' },
+            source: TagSource.Classification,
+            labelType: LabelType.Manual,
+            state: State.Confirmed,
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByTestId('context-card-visual')).toHaveTextContent(
+      'PII.Sensitive'
+    );
+  });
+
   it('draws a text row as its value and related metrics as metric chips', () => {
     renderBody({
       view: {

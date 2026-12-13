@@ -8,7 +8,7 @@
 | **Category** | Application / overlay |
 | **Status** | Stable |
 | **Styles** | [`src/styles/components/drawer.less`](../../src/styles/components/drawer.less) |
-| **Component** | `@openmetadata/ui-core-components` → `SlideoutMenu` (new work; create/edit forms through the app's `useFormDrawer`); Ant Design `Drawer` (legacy, `.feed-drawer` / `.custom-drawer-style`) |
+| **Component** | `@openmetadata/ui-core-components` → `SlideoutMenu` (create/edit forms through the app's `useFormDrawer`; replaced the removed Ant Design `Drawer`). Legacy `.feed-drawer` LESS remains |
 
 ## Overview
 

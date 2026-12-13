@@ -341,7 +341,7 @@ describe('data asset hover cards', () => {
 
       await expect
         .element(page.getByTestId('context-card-row-owners'))
-        .toHaveTextContent('—');
+        .toHaveTextContent('--');
       await expect
         .element(page.getByTestId('context-card-title'))
         .toHaveTextContent(nameOf(fqn));

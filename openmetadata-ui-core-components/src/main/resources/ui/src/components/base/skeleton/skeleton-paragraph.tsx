@@ -23,6 +23,12 @@ export interface SkeletonParagraphProps {
   animation?: SkeletonAnimation;
 }
 
+/**
+ * **What it is:** lines of loading placeholder text that keep the layout (`rows`, optional `title`).
+ *
+ * **Use for** text that is loading in place. For a card, row or avatar, use `Skeleton` instead;
+ * AI mode shapes it like what it replaces, usually `variant="rounded"`.
+ */
 export const SkeletonParagraph = ({
   rows = 3,
   title = true,

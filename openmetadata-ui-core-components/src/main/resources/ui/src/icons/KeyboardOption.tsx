@@ -33,7 +33,7 @@ export const KeyboardOption: FC<Props> = ({
     width={size}
     {...props}>
     <path
-      d="M4.5 6h4l3.5 8h3.5M12 6h3.5"
+      d="M5.416 6.668h2.917l3.333 6.667h2.917m-2.917-6.667h2.917"
       stroke="currentColor"
       strokeWidth={1.3}
     />

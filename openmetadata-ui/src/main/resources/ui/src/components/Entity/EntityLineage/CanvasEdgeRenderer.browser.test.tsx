@@ -34,7 +34,16 @@ import { CanvasEdgeRenderer } from './CanvasEdgeRenderer.component';
 import './entity-lineage.style.less';
 
 const CLOSE_DELAY_MARGIN = 100;
-const pipeline = makePipeline();
+// The card links to the pipeline only through View more, which shows once the
+// description outgrows its two clamped lines.
+const pipeline = {
+  ...makePipeline(),
+  description: Array.from(
+    { length: 4 },
+    () =>
+      'Loads the nightly orders extract, joins the customer and product dimensions and publishes the curated tables the dashboards read.'
+  ).join(' '),
+};
 const pipelinePath = `/pipeline/${pipeline.fullyQualifiedName}`;
 const nodes: Node[] = [
   {
@@ -134,7 +143,7 @@ const openPreviewFromCanvasIcon = async (suppliedEdges?: typeof edges) => {
     })
     .toHaveTextContent(StatusType.Successful);
 
-  const link = page.getByRole('link', { name: pipeline.name, exact: true });
+  const link = page.getByTestId('context-card-view-more');
 
   await expect.element(link).toHaveAttribute('href', pipelinePath);
 

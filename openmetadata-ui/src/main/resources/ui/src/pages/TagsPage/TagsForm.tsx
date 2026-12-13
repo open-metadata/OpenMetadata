@@ -250,10 +250,8 @@ const TagsForm = ({
     [isEditing, isClassification, permissions]
   );
 
-  const disableMutuallyExclusiveField = useMemo(
-    () => (isEditing ? !permissions?.editAll : !isClassification),
-    [isEditing, isClassification, permissions]
-  );
+  // The server keeps a classification's original value on update, so the toggle is create-only.
+  const disableMutuallyExclusiveField = isEditing || !isClassification;
 
   const fetchUserTeamOptions = useCallback(async (searchText = '') => {
     try {

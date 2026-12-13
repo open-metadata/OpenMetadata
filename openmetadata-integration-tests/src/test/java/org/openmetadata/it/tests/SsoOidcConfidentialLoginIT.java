@@ -194,6 +194,23 @@ class SsoOidcConfidentialLoginIT {
   }
 
   @Test
+  @DisplayName("OC-05 a configured prompt=none or max_age=0 never reaches the provider")
+  void configuredSilentPromptAndZeroMaxAgeAreNotSent(TestNamespace ns) throws Throwable {
+    signInAs(ns, "silentcfg");
+    securityConfig.withVariant(
+        config -> {
+          oidcOf(config).withPrompt("none").withMaxAge("0");
+          return config;
+        },
+        () -> {
+          idTokenFrom(login(new SsoBrowser()));
+          RecordedRequest authorize = provider.authorizeRequests().getFirst();
+          assertNull(authorize.parameter(PROMPT), "a configured prompt=none would loop");
+          assertNull(authorize.parameter("max_age"), "max_age=0 forces a fresh login");
+        });
+  }
+
+  @Test
   @DisplayName("OC-06 a silent login the provider cannot satisfy lands on the sign-in page")
   void silentLoginWithoutAProviderSessionLandsOnSignIn() {
     provider.signOut();

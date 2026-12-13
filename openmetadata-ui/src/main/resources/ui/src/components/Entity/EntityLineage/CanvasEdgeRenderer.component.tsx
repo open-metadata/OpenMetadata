@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import type { Edge, Node } from 'reactflow';
 import { useNodes, useReactFlow, useViewport } from 'reactflow';
 import { useTheme } from '../../../context/UntitledUIThemeProvider/theme-provider';
+import { useArchitectureLayers } from '../../../hooks/lineage/useArchitectureLayers';
 import { useCanvasEdgeRenderer } from '../../../hooks/useCanvasEdgeRenderer';
 import { useCanvasMouseEvents } from '../../../hooks/useCanvasMouseEvents';
 import { useLineageEdgeColors } from '../../../hooks/useLineageEdgeColors';
@@ -34,6 +35,7 @@ import {
 } from '../../../utils/CanvasButtonUtils';
 import { calculateEdgeMidpoints } from '../../../utils/EdgeMidpointUtils';
 import { clearEdgeStyleCache } from '../../../utils/EdgeStyleUtils';
+import { getLayerOrderIssueEdgeIds } from '../../../utils/Lineage/architectureLayer.utils';
 import { isPlaywrightEnv } from '../../../utils/PlaywrightUtils';
 import { getAbsolutePosition } from '../../../utils/ViewportUtils';
 import { CanvasButtonPopover } from './CanvasButtonPopover.component';
@@ -77,6 +79,15 @@ export const CanvasEdgeRenderer: React.FC<CanvasEdgeRendererProps> = ({
   const providerNodes = useLineageStore((s) => s.nodes);
   const edges = edgesOverride ?? providerEdges;
   const nodes = nodesOverride ?? providerNodes;
+  const { isEnabled: isArchitectureLayerEnabled, matchLayer } =
+    useArchitectureLayers();
+  const layerOrderIssueEdges = useMemo(
+    () =>
+      isArchitectureLayerEnabled
+        ? getLayerOrderIssueEdgeIds(edges, nodes, matchLayer)
+        : undefined,
+    [edges, nodes, isArchitectureLayerEnabled, matchLayer]
+  );
   const { getNode } = useReactFlow();
   const flowNodes = useNodes();
   const viewport = useViewport();
@@ -176,6 +187,7 @@ export const CanvasEdgeRenderer: React.FC<CanvasEdgeRendererProps> = ({
       canvasRef,
       edges,
       dqHighlightedEdges,
+      layerOrderIssueEdges,
       colors: edgeColors,
       hoverEdge,
       pathHighlightedEdgeIds,

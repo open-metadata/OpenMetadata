@@ -1,6 +1,8 @@
 import { cx as clx, sortCx } from '@/utils/cx';
 
 interface ProgressBarProps {
+  /** Names the progress bar when no visible label does. */
+  'aria-label'?: string;
   value: number;
   min?: number;
   max?: number;
@@ -73,6 +75,7 @@ const sizes = sortCx({
 });
 
 export const ProgressBarCircle = ({
+  'aria-label': ariaLabel,
   value,
   min = 0,
   max = 100,
@@ -102,6 +105,7 @@ export const ProgressBarCircle = ({
   return (
     <div className="tw:flex tw:flex-col tw:items-center tw:gap-0.5">
       <div
+        aria-label={ariaLabel}
         aria-valuemax={max}
         aria-valuemin={min}
         aria-valuenow={value}
