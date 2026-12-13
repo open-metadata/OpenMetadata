@@ -30,6 +30,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TagSource } from '../../../generated/entity/data/container';
 import { LabelType, State, TagLabel } from '../../../generated/type/tagLabel';
+import { createArchitectureLayerMatcher } from '../../../utils/Lineage/architectureLayer.utils';
 import {
   ArchitectureLayerDraft,
   ArchitectureLayerDraftErrors,
@@ -40,7 +41,6 @@ import {
   moveItem,
   toArchitectureLayers,
 } from '../../../utils/Lineage/architectureLayerEditor.utils';
-import { createArchitectureLayerMatcher } from '../../../utils/Lineage/architectureLayer.utils';
 import TagSuggestion from '../../common/TagSuggestion/TagSuggestion';
 import HexColorField from '../../discovery/personal-space/Profile/tabs/platform-settings/HexColorField';
 
