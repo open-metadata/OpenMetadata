@@ -421,6 +421,7 @@ $$section
 
 Mark the workflow as failed or avoid raising exceptions.
 $$
+
 $$section
 ### Include dbt Source Schema Metadata $(id="includeSchemaMetadata")
 
