@@ -19,6 +19,9 @@ from sqlalchemy import func, select, text
 from metadata.data_quality.validations.column.base.columnRuleLibrarySqlExpressionValidator import (
     ColumnRuleLibrarySqlExpressionValidator as BaseValidator,
 )
+from metadata.data_quality.validations.column.base.columnRuleLibrarySqlExpressionValidator import (
+    unwrap_quoted_column_placeholder,
+)
 from metadata.data_quality.validations.mixins.sqa_validator_mixin import (
     SQAValidatorMixin,
 )
@@ -61,6 +64,7 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
         if not sql_template:
             raise ValueError("Test definition does not have sqlExpression defined")
 
+        template_source = sql_template.root
         raw_params = self._get_raw_user_params()
 
         column_reference = column_name
@@ -70,7 +74,12 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
         segments = resolved_path if isinstance(resolved_path, tuple) else link_path
         if len(link_path) > 1 or segments != link_path or (segments and "." in segments[0]):
             dialect = runner.session.connection().dialect
-            column_reference = ".".join(dialect.identifier_preparer.quote_identifier(segment) for segment in segments)
+            preparer = dialect.identifier_preparer
+            if len(segments) == 1:
+                template_source = unwrap_quoted_column_placeholder(
+                    template_source, preparer.initial_quote, preparer.final_quote
+                )
+            column_reference = ".".join(preparer.quote_identifier(segment) for segment in segments)
             # TextClause applies DBAPI percent escaping when it compiles the final query.
             if dialect.paramstyle in {"format", "pyformat"}:
                 column_reference = column_reference.replace("%%", "%")
@@ -84,7 +93,7 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
             bind_params_template[param_name] = f":{param_name}"
 
         # User-authored template: sandboxed so it cannot reach Python internals.
-        template = SandboxedEnvironment().from_string(sql_template.root)
+        template = SandboxedEnvironment().from_string(template_source)
         compiled_sql = template.render(**bind_params_template)
 
         bound_names = set(text(compiled_sql)._bindparams)

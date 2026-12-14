@@ -21,6 +21,7 @@ from pyathena.sqlalchemy.base import AthenaDialect
 from sqlalchemy import Column as SAColumn
 from sqlalchemy import Integer, MetaData, String, create_engine, select
 from sqlalchemy import Table as SATable
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 from sqlalchemy_bigquery import BigQueryDialect
 
@@ -31,6 +32,9 @@ from metadata.data_quality.interface.sqlalchemy.databricks.test_suite_interface 
 from metadata.data_quality.interface.sqlalchemy.unity_catalog.test_suite_interface import UnityCatalogTestSuiteInterface
 from metadata.data_quality.processor.test_case_runner import TestCaseRunner
 from metadata.data_quality.runner.core import DataTestsRunner
+from metadata.data_quality.validations.column.pandas.columnRuleLibrarySqlExpressionValidator import (
+    ColumnRuleLibrarySqlExpressionValidator as PandasRuleValidator,
+)
 from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import SQARowSamplerMixin
 from metadata.data_quality.validations.mixins.pandas_validator_mixin import PandasValidatorMixin
 from metadata.data_quality.validations.mixins.sqa_validator_mixin import SQAValidatorMixin
@@ -133,14 +137,24 @@ def test_pandas_uses_catalog_boundaries_when_flat_label_collides(catalog):
 
 
 @pytest.mark.parametrize(
-    "path,flat_name,reference",
+    "path,flat_name,reference,sql_expression,dialect",
     [
-        ("address.details.select", "address.details.select", "`address.details.select`"),
-        ("address.details.select", None, "`address`.`details`.`select`"),
-        ("customerid", "CustomerId", "`CustomerId`"),
+        ("address.details.select", "address.details.select", "`address.details.select`", None, DatabricksDialect),
+        ("address.details.select", None, "`address`.`details`.`select`", None, DatabricksDialect),
+        ("customerid", "CustomerId", "`CustomerId`", None, DatabricksDialect),
+        ("a.b", "a.b", '"a.b"', 'SELECT "{{ column_name }}" FROM {{ table_name }}', postgresql.dialect),
+        (
+            "a.b",
+            "a.b",
+            '"a.b", "a.b"',
+            'SELECT "{{ column_name }}", {{ column_name }} FROM {{ table_name }}',
+            postgresql.dialect,
+        ),
     ],
 )
-def test_rule_library_builder_renders_resolved_physical_column(catalog, path, flat_name, reference):
+def test_rule_library_builder_renders_resolved_physical_column(
+    catalog, path, flat_name, reference, sql_expression, dialect
+):
     if flat_name is not None:
         catalog.columns = [Column(name=flat_name, dataType=DataType.INT)]
     physical = SATable("users", MetaData(), SAColumn(flat_name or "address", String))
@@ -151,7 +165,7 @@ def test_rule_library_builder_renders_resolved_physical_column(catalog, path, fl
         validatorClass="ColumnRuleLibrarySqlExpressionValidator",
         entityType=EntityType.COLUMN,
         testPlatforms=[TestPlatform.OpenMetadata],
-        sqlExpression="SELECT {{ column_name }} FROM {{ table_name }}",
+        sqlExpression=sql_expression or "SELECT {{ column_name }} FROM {{ table_name }}",
     )
     test_case = TestCase(
         name="customRule",
@@ -163,7 +177,7 @@ def test_rule_library_builder_renders_resolved_physical_column(catalog, path, fl
     metadata = MagicMock()
     metadata.get_by_name.return_value = definition
     session = MagicMock()
-    session.connection.return_value.dialect = DatabricksDialect()
+    session.connection.return_value.dialect = dialect()
     session.connection.return_value.get_execution_options.return_value = {}
     validator = _interface(catalog, physical, metadata, session)._get_validator_builder(test_case, "COLUMN").validator
     validator.runtime_params = SimpleNamespace(test_definition=definition)
@@ -171,6 +185,40 @@ def test_rule_library_builder_renders_resolved_physical_column(catalog, path, fl
     sql, _ = validator.compile_sql_expression(validator.get_column_name(), validator.get_table_name())
 
     assert sql == f"SELECT {reference} FROM users"
+
+
+@pytest.mark.parametrize("column_path", ["address.city", '"address.city"'])
+@pytest.mark.parametrize("expression", ["{{ column_name }} < 0", "`{{ column_name }}` < 0"])
+def test_pandas_rule_library_queries_literal_dotted_label(catalog, column_path, expression, monkeypatch):
+    catalog.columns = [Column(name="address.city", dataType=DataType.INT)]
+    runner = PandasRunner.from_dataframe(pd.DataFrame({"address.city": [-1, 1]}))
+    runner.table_entity = catalog
+    definition = TestDefinition(
+        id=uuid.uuid4(),
+        name="customRule",
+        fullyQualifiedName="customRule",
+        entityType=EntityType.COLUMN,
+        testPlatforms=[TestPlatform.OpenMetadata],
+        sqlExpression=expression,
+    )
+    test_case = TestCase(
+        name="customRule",
+        fullyQualifiedName="svc.db.schema.users.customRule",
+        entityLink=f"<#E::table::svc.db.schema.users::columns::{column_path}>",
+        testDefinition=EntityReference(id=definition.id.root, type="testDefinition"),
+        testSuite=EntityReference(id=uuid.uuid4(), type="testSuite"),
+    )
+    validator = PandasRuleValidator(runner, test_case, 0)
+    runtime_params = SimpleNamespace(
+        test_definition=definition,
+        conn_config=SimpleNamespace(config=SimpleNamespace(type=DatabaseServiceType.Datalake)),
+    )
+    monkeypatch.setattr(validator, "get_runtime_parameters", lambda _: runtime_params)
+
+    result = validator.run_validation()
+
+    assert result.testCaseStatus == TestCaseStatus.Failed
+    assert result.testResultValue[0].value == "1"
 
 
 def test_quoted_path_resolves_projected_leaf(catalog):
