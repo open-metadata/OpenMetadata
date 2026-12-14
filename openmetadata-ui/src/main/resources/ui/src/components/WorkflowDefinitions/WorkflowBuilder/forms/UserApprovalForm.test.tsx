@@ -243,9 +243,10 @@ describe('UserApprovalForm', () => {
     expect(strategyTrigger()).toHaveTextContent(
       'label.owners-then-assign-to-admins'
     );
-    expect(screen.getByText('message.cascade-owners-hint')).toBeInTheDocument();
     expect(
-      screen.getByText('message.empty-assignee-strategy-assign-admins-hint')
+      screen.getByText(
+        'message.cascade-owners-hint message.empty-assignee-strategy-assign-admins-hint'
+      )
     ).toBeInTheDocument();
   });
 
@@ -253,7 +254,7 @@ describe('UserApprovalForm', () => {
     renderForm(nodeWithStrategy(EmptyAssigneeStrategy.AssignAdmins));
 
     expect(
-      screen.queryByText('message.cascade-owners-hint')
+      screen.queryByText(/message\.cascade-owners-hint/)
     ).not.toBeInTheDocument();
   });
 
@@ -272,7 +273,7 @@ describe('UserApprovalForm', () => {
     ).toContain('label.owners-then-keep-open-unassigned');
   });
 
-  it('says a task workflow sends the service and domain owner default to the asset owners', () => {
+  it('says a task workflow keeps the task open when service and domain owners resolve no one', () => {
     const taskWorkflow = {
       name: 'SuggestionTaskWorkflow',
       description: 'Task workflow',
@@ -286,15 +287,21 @@ describe('UserApprovalForm', () => {
     );
 
     expect(strategyTrigger()).toHaveTextContent(
-      'label.owners-then-go-to-asset-owners'
+      'label.owners-then-keep-open-unassigned'
     );
+    expect(
+      screen.getByText(
+        'message.cascade-owners-hint message.empty-assignee-strategy-wait-hint'
+      )
+    ).toBeInTheDocument();
   });
 
   it.each([
+    ['none', 'label.approve-automatically', false, EmptyAssigneeStrategy.None],
     [
-      'owners-then-assignAdmins',
-      'label.owners-then-assign-to-admins',
-      true,
+      'assignAdmins',
+      'label.assign-to-admins',
+      false,
       EmptyAssigneeStrategy.AssignAdmins,
     ],
     [
@@ -303,11 +310,18 @@ describe('UserApprovalForm', () => {
       true,
       EmptyAssigneeStrategy.None,
     ],
+    [
+      'owners-then-assignAdmins',
+      'label.owners-then-assign-to-admins',
+      true,
+      EmptyAssigneeStrategy.AssignAdmins,
+    ],
   ])(
     'saves the %s option as both settings',
     async (optionId, label, cascadeOwners, strategy) => {
       const onSave = jest.fn();
-      renderForm(nodeWithStrategy(EmptyAssigneeStrategy.None), onSave);
+      // Starts from a stored choice none of the options match, so every pick is a change.
+      renderForm(nodeWithOwnersFirst(EmptyAssigneeStrategy.Wait), onSave);
 
       fireEvent.click(strategyTrigger());
       const option = await screen.findByRole('option', { name: label });
@@ -332,29 +346,6 @@ describe('UserApprovalForm', () => {
       );
     }
   );
-
-  it('turns the service and domain owner step off when a plain option is picked', async () => {
-    const onSave = jest.fn();
-    renderForm(nodeWithOwnersFirst(EmptyAssigneeStrategy.AssignAdmins), onSave);
-
-    fireEvent.click(strategyTrigger());
-    fireEvent.click(
-      await screen.findByRole('option', { name: 'label.assign-to-admins' })
-    );
-    fireEvent.click(screen.getByTestId('save-node-configuration-button'));
-
-    expect(onSave).toHaveBeenCalledWith(
-      'Approve0',
-      expect.objectContaining({
-        config: expect.objectContaining({
-          assignees: expect.objectContaining({
-            cascadeOwners: false,
-            emptyAssigneeStrategy: EmptyAssigneeStrategy.AssignAdmins,
-          }),
-        }),
-      })
-    );
-  });
 
   it('does not let the strategy change in view mode', () => {
     renderForm(
