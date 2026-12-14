@@ -378,6 +378,7 @@ jest.mock(
   '../../components/DataAssets/DataAssetsHeader/DataAssetsHeader.component',
   () => ({
     DataAssetsHeader: ({
+      dataAsset,
       onFollowClick,
       onDisplayNameUpdate,
       onRestoreDataAsset,
@@ -405,6 +406,7 @@ jest.mock(
         <button data-testid="follow-button" onClick={onFollowClick}>
           Follow
         </button>
+        <span data-testid="follower-count">{dataAsset?.followers?.length}</span>
         <button
           data-testid="update-name-button"
           onClick={() =>
@@ -1149,6 +1151,13 @@ describe('ServiceDetailsPage', () => {
   });
 
   describe('Follow/Unfollow Functionality', () => {
+    afterEach(() => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+    });
+
     it('should follow service successfully', async () => {
       await renderComponent();
 
@@ -1189,11 +1198,35 @@ describe('ServiceDetailsPage', () => {
           ServiceCategory.DASHBOARD_SERVICES
         );
       });
+    });
 
-      (useRequiredParams as jest.Mock).mockReturnValue({
-        serviceCategory: ServiceCategory.DATABASE_SERVICES,
-        tab: EntityTabs.INSIGHTS,
+    it('should count the user once after unfollowing and following again', async () => {
+      (getServiceByFQN as jest.Mock).mockImplementationOnce(() =>
+        Promise.resolve({
+          ...mockServiceDetails,
+          followers: [{ id: 'other-user-id' }, { id: 'test-user-id' }],
+        })
+      );
+
+      await renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('follower-count')).toHaveTextContent('2');
       });
+
+      fireEvent.click(screen.getByTestId('follow-button'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('follower-count')).toHaveTextContent('1');
+      });
+
+      fireEvent.click(screen.getByTestId('follow-button'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('follower-count')).toHaveTextContent('2');
+      });
+
+      expect(addServiceFollower).toHaveBeenCalledTimes(1);
     });
 
     it('should unfollow service successfully', async () => {
