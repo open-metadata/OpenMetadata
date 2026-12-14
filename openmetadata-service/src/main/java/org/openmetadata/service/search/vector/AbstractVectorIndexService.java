@@ -26,6 +26,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
@@ -1771,10 +1772,11 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   }
 
   /**
-   * Reads the chunk headers of the entities in one request and, in one bulk, writes the current
-   * access fields over the chunks of those whose header records other ones. The staged generation
-   * of a recreate in flight gets the same, as {@link #mirrorToStagedGeneration} does for an edit.
-   * An index that cannot be written yet is left for the entities' next update.
+   * Reads the chunk headers of the entities in one request and writes the current access fields over
+   * the chunks of those whose header records other ones, see {@link ChunkSetStore#updateChunkFields}.
+   * The staged generation of a recreate in flight gets the same, as {@link
+   * #mirrorToStagedGeneration} does for an edit. A chunk index that cannot be written throws, so the
+   * caller's retry carries the change once it can.
    */
   @Override
   public ChunkAccessRefresh refreshChunkAccess(List<? extends EntityInterface<?>> entities) {
@@ -1784,7 +1786,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
             .<EntityInterface<?>>map(entity -> entity)
             .toList();
     ChunkAccessRefresh refreshed = ChunkAccessRefresh.NONE;
-    if (!dataAssets.isEmpty() && isChunkIndexWritable()) {
+    if (!dataAssets.isEmpty()) {
+      requireChunkIndexForWrite();
       refreshed = refreshChunkAccessIn(getChunkIndexName(), dataAssets);
       mirrorChunkAccessToStagedGeneration(dataAssets);
     }
@@ -1799,25 +1802,34 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     List<ChunkSetStore.ChunkFieldsUpdate> updates = new ArrayList<>();
     int withChunks = 0;
     for (EntityInterface<?> entity : entities) {
-      ChunkHeader header = stored.get(entity.getId().toString()).header();
-      withChunks += header == null ? 0 : 1;
-      if (header != null && accessMetadataChanged(entity, header)) {
+      StoredChunks chunks = stored.get(entity.getId().toString());
+      withChunks += chunks.header() == null ? 0 : 1;
+      if (chunks.header() != null && accessMetadataChanged(entity, chunks.header())) {
         updates.add(
             new ChunkSetStore.ChunkFieldsUpdate(
                 entity.getId().toString(),
-                header.chunkCount(),
+                chunks.header().chunkCount(),
+                chunks.headerVersion(),
                 VectorDocBuilder.accessFields(entity)));
       }
     }
+    Set<String> changedMeanwhile;
     try {
-      chunkSets.updateChunkFields(indexName, updates);
+      changedMeanwhile = chunkSets.updateChunkFields(indexName, updates);
     } catch (IOException e) {
       throw new UncheckedIOException("Could not write chunk access fields into " + indexName, e);
     }
-    return new ChunkAccessRefresh(withChunks, updates.size());
+    return new ChunkAccessRefresh(
+        withChunks,
+        updates.size() - changedMeanwhile.size(),
+        changedMeanwhile.stream().map(UUID::fromString).toList());
   }
 
-  /** Like a missed edit mirror, a missed one leaves the generation for the entities' next update. */
+  /**
+   * Like a missed edit mirror, a missed one leaves the generation for the entities' next update. A
+   * chunk 0 the recreate rewrote meanwhile was written from its own read of the entity, so it is not
+   * compared again.
+   */
   private void mirrorChunkAccessToStagedGeneration(List<EntityInterface<?>> entities) {
     String staged = resolveChunkSinkTarget();
     if (staged != null) {

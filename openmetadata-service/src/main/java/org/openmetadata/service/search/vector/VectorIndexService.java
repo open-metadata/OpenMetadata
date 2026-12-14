@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Supplier;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.service.Entity;
@@ -122,9 +123,17 @@ public interface VectorIndexService {
     return ChunkAccessRefresh.NONE;
   }
 
-  /** Of the entities given, how many had stored chunks and how many of those were rewritten. */
-  record ChunkAccessRefresh(int stored, int rewritten) {
+  /**
+   * Of the entities given, how many had stored chunks and how many of those were rewritten, and the
+   * entities whose chunk 0 another writer changed after it was read: their headers were left as that
+   * writer wrote them, to be compared again with the entity read anew.
+   */
+  record ChunkAccessRefresh(int stored, int rewritten, List<UUID> changedMeanwhile) {
     public static final ChunkAccessRefresh NONE = new ChunkAccessRefresh(0, 0);
+
+    public ChunkAccessRefresh(int stored, int rewritten) {
+      this(stored, rewritten, List.of());
+    }
   }
 
   /**

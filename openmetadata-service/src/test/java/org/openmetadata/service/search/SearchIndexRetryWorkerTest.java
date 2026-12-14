@@ -320,7 +320,10 @@ class SearchIndexRetryWorkerTest {
     EntityInterface<?> softDeleted = table(true);
     Table loaded = new Table().withId(embedded.getId()).withName("orders");
 
-    try (MockedStatic<ChildChunkAccessRefresh> loads = mockStatic(ChildChunkAccessRefresh.class);
+    when(vectorService.refreshChunkAccess(anyList()))
+        .thenReturn(VectorIndexService.ChunkAccessRefresh.NONE);
+    try (MockedStatic<ChildChunkAccessRefresh> loads =
+            mockStatic(ChildChunkAccessRefresh.class, CALLS_REAL_METHODS);
         MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
       entities.when(() -> Entity.isVectorEmbeddable(any())).thenReturn(true);
       loads

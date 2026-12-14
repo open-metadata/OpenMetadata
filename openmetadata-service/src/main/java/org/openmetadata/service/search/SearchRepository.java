@@ -3373,7 +3373,7 @@ public class SearchRepository {
         if (hasScript(updates)) {
           propagateToDomainChildren(entityId, indexMapping, updates);
         }
-        refreshChildChunkAccess(changeDescription, domainChildren(entityId, indexMapping));
+        refreshChildChunkAccess(entity, changeDescription, domainChildren(entityId, indexMapping));
       } else {
         propagateToEntityChildren(entityType, entityId, changeDescription, indexMapping, entity);
       }
@@ -3414,20 +3414,22 @@ public class SearchRepository {
       propagateTagChangesToTimeSeriesChildren(indexMapping, parentMatch, updates);
     }
     refreshChildChunkAccess(
-        changeDescription,
-        List.of(
-            new ChildChunkAccessRefresh.Children(
-                withClusterAlias(embeddedChildAliases(indexMapping)),
-                parentMatch.getKey(),
-                entityId)));
+        entity, changeDescription, embeddedChildrenOf(entityType, entityId, indexMapping));
   }
 
   private void refreshChildChunkAccess(
-      ChangeDescription changeDescription, List<ChildChunkAccessRefresh.Children> children) {
+      EntityInterface<?> parent,
+      ChangeDescription changeDescription,
+      List<ChildChunkAccessRefresh.Children> children) {
     List<ChildChunkAccessRefresh.Children> withIndices =
         children.stream().filter(child -> !child.indices().isEmpty()).toList();
     if (ChildChunkAccessRefresh.changesChunkAccess(changeDescription)) {
-      childChunkAccess.schedule(withIndices);
+      childChunkAccess.schedule(
+          ChildChunkAccessRefresh.Refresh.ofChildren(
+              withIndices,
+              () ->
+                  SearchIndexRetryQueue.enqueueWithPropagation(
+                      parent, changeDescription, ChildChunkAccessRefresh.REQUEUE_REASON)));
     }
   }
 
@@ -3444,9 +3446,13 @@ public class SearchRepository {
       String domainId, IndexMapping indexMapping) {
     return List.of(
         new ChildChunkAccessRefresh.Children(
-            List.of(indexMapping.getIndexName(clusterAlias)), PARENT_ID, domainId),
+            List.of(indexMapping.getIndexName(clusterAlias)),
+            List.of(Entity.DOMAIN),
+            PARENT_ID,
+            domainId),
         new ChildChunkAccessRefresh.Children(
             List.of(entityIndexMap.get(Entity.DATA_PRODUCT).getIndexName(clusterAlias)),
+            List.of(Entity.DATA_PRODUCT),
             DOMAINS_ID,
             domainId));
   }
@@ -3659,7 +3665,50 @@ public class SearchRepository {
       assetIdsByType.forEach(
           (entityType, assetIds) ->
               propagateInheritedDomainsForType(entityType, assetIds, newDomains));
+      refreshMovedAssetsChunkAccess(assets);
     }
+  }
+
+  /**
+   * The moved assets' chunks, and those of their children that inherit the domain, keep their own
+   * copy of it. A refresh that cannot run replays each asset's domain change, whose propagation
+   * schedules the refresh of its children again and whose retry rewrites its own chunks.
+   */
+  private void refreshMovedAssetsChunkAccess(List<EntityReference> assets) {
+    List<ChildChunkAccessRefresh.Children> children =
+        assets.stream()
+            .flatMap(
+                asset ->
+                    embeddedChildrenOf(
+                        asset.getType(),
+                        asset.getId().toString(),
+                        entityIndexMap.get(asset.getType()))
+                        .stream())
+            .toList();
+    ChangeDescription domainsMoved =
+        new ChangeDescription()
+            .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
+    childChunkAccess.schedule(
+        new ChildChunkAccessRefresh.Refresh(
+            List.copyOf(assets),
+            children,
+            () ->
+                assets.forEach(
+                    asset ->
+                        SearchIndexRetryQueue.enqueueWithPropagation(
+                            asset, domainsMoved, ChildChunkAccessRefresh.REQUEUE_REASON))));
+  }
+
+  // The children of one entity whose documents carry chunks, matched on the parent field the
+  // update-by-query uses; none when its type has no embedded children.
+  private List<ChildChunkAccessRefresh.Children> embeddedChildrenOf(
+      String entityType, String entityId, IndexMapping indexMapping) {
+    List<String> types = indexMapping == null ? List.of() : embeddedChildAliases(indexMapping);
+    return types.isEmpty()
+        ? List.of()
+        : List.of(
+            new ChildChunkAccessRefresh.Children(
+                withClusterAlias(types), types, resolveParentFieldName(entityType), entityId));
   }
 
   private void propagateInheritedDomainsForType(

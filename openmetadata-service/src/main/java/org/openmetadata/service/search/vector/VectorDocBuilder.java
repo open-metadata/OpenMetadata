@@ -380,12 +380,10 @@ public class VectorDocBuilder {
       EntityInterface<?> entity, String entityType) {
     Map<String, Object> fields = new HashMap<>();
     fields.put("entityType", entityType);
-    fields.put("deleted", Boolean.TRUE.equals(entity.getDeleted()));
     fields.put("docVersion", CHUNK_DOC_VERSION);
     putIfPresent(fields, "name", entity.getName());
     putIfPresent(fields, "fullyQualifiedName", entity.getFullyQualifiedName());
     putIfPresent(fields, "displayName", entity.getDisplayName());
-    putIfPresent(fields, "serviceType", extractServiceType(entity));
 
     String description = removeHtml(entity.getDescription());
     if (!description.isBlank()) {
@@ -403,7 +401,6 @@ public class VectorDocBuilder {
                 fields.put(field, value);
               }
             });
-    addReferenceField(fields, entity, "service", "getService");
     addReferenceField(fields, entity, "database", "getDatabase");
     addReferenceField(fields, entity, "databaseSchema", "getDatabaseSchema");
 
@@ -419,6 +416,7 @@ public class VectorDocBuilder {
       addContextMemoryFields(fields, memory);
     }
     if (entity instanceof ContextFile file) {
+      // With its nulls, as the entity document stamps them.
       fields.putAll(ContextMemoryIndex.shareConfigFields(file.getShareConfig()));
     }
     return fields;
@@ -426,15 +424,20 @@ public class VectorDocBuilder {
 
   /**
    * The chunk fields access control filters on, from the entity as it is now, together with the
-   * {@link #ACCESS_FINGERPRINT_FIELD} that records them. A field the entity has no value for maps
-   * to null, so writing these over a stored chunk also clears a value the entity no longer has.
-   * Inherited owners, domains and tags are the entity's own once its repository resolved them, so
-   * a child with a value of its own keeps it.
+   * {@link #ACCESS_FINGERPRINT_FIELD} that records them. They are every value the fingerprint
+   * covers but the entity type, which an entity never changes, so a chunk these are written over is
+   * current when the fingerprint says so. A field the entity has no value for maps to null, so
+   * writing these over a stored chunk also clears a value the entity no longer has. Inherited
+   * owners, domains and tags are the entity's own once its repository resolved them, so a child
+   * with a value of its own keeps it.
    */
   public static Map<String, Object> accessFields(EntityInterface<?> entity) {
     String tier = extractTierLabel(entity);
     String certification = extractCertificationLabel(entity);
     Map<String, Object> fields = new LinkedHashMap<>();
+    fields.put("deleted", Boolean.TRUE.equals(entity.getDeleted()));
+    fields.put("serviceType", extractServiceType(entity));
+    fields.put("service", referenceValue(entity, "getService"));
     fields.put("tags", nullIfEmpty(tagFqnObjects(entity)));
     fields.put("domains", nullIfEmpty(domainNameObjects(entity)));
     fields.put("tier", tier == null ? null : Map.of("tagFQN", tier));
@@ -444,6 +447,9 @@ public class VectorDocBuilder {
     fields.put("owners", nullIfEmpty(ownerNameObjects(entity)));
     fields.put("reviewers", nullIfEmpty(reviewerIdObjects(entity)));
     fields.put("policyTags", nullIfEmpty(SearchIndexUtils.policyTagFqns(entity)));
+    if (entity instanceof ContextFile file) {
+      fields.putAll(ContextMemoryIndex.shareConfigFields(file.getShareConfig()));
+    }
     fields.put(ACCESS_FINGERPRINT_FIELD, computeAccessFingerprint(entity));
     return fields;
   }
@@ -583,26 +589,32 @@ public class VectorDocBuilder {
    */
   private static void addReferenceField(
       Map<String, Object> fields, EntityInterface<?> entity, String key, String getter) {
+    Map<String, Object> value = referenceValue(entity, getter);
+    if (value != null) {
+      fields.put(key, value);
+    }
+  }
+
+  /** The reference {@code getter} returns as a chunk stores it, or null when there is none. */
+  private static Map<String, Object> referenceValue(EntityInterface<?> entity, String getter) {
+    Map<String, Object> value = new HashMap<>();
     try {
       Method method = entity.getClass().getMethod(getter);
-      Object result = method.invoke(entity);
-      if (result instanceof EntityReference ref) {
-        Map<String, Object> value = new HashMap<>();
+      if (method.invoke(entity) instanceof EntityReference ref) {
         if (ref.getId() != null) {
           value.put("id", ref.getId().toString());
         }
         putIfPresent(value, "name", ref.getName());
         putIfPresent(value, "displayName", ref.getDisplayName());
-        if (!value.isEmpty()) {
-          fields.put(key, value);
-        }
       }
     } catch (NoSuchMethodException e) {
       // Expected: this entity type has no such reference; nothing to denormalize.
     } catch (ReflectiveOperationException e) {
       // A getter that exists but failed (e.g. threw) is a real problem worth surfacing.
-      LOG.debug("Failed to denormalize {} for entity {}: {}", key, entity.getId(), e.getMessage());
+      LOG.debug(
+          "Failed to denormalize {} for entity {}: {}", getter, entity.getId(), e.getMessage());
     }
+    return value.isEmpty() ? null : value;
   }
 
   private static void putIfPresent(Map<String, Object> fields, String key, String value) {

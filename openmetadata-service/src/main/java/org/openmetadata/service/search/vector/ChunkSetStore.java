@@ -10,6 +10,7 @@ import io.github.resilience4j.retry.RetryConfig;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,6 +52,9 @@ final class ChunkSetStore {
   private static final int CONFLICT_STATUS = 409;
   private static final int NOT_FOUND_STATUS = 404;
   private static final int HEADER_WRITE_ATTEMPTS = 3;
+  // A partial update reads the chunk and writes it back; the engine retries one another writer
+  // changed in between, which it can because the fields written do not depend on what was read.
+  private static final int UPDATE_CONFLICT_RETRIES = 3;
   private static final String FINGERPRINT_FIELD = "fingerprint";
   private static final String CHUNK_COUNT_FIELD = "chunkCount";
   private static final String INDEX_NOT_FOUND = "index_not_found_exception";
@@ -373,38 +377,97 @@ final class ChunkSetStore {
     bulk.append(MAPPER.writeValueAsString(doc)).append('\n');
   }
 
-  /** The fields to write over every stored chunk of one parent, below its header's bound. */
-  record ChunkFieldsUpdate(String parentId, int chunkCount, Map<String, Object> fields) {}
+  /**
+   * The fields to write over every stored chunk of one parent, below its header's bound, with the
+   * version chunk 0 was read at.
+   */
+  record ChunkFieldsUpdate(
+      String parentId, int chunkCount, DocVersion headerVersion, Map<String, Object> fields) {}
 
   /**
-   * Writes each update's fields over the parent's stored chunks in one bulk and leaves the rest of
-   * every chunk, its text and vector included, as it is. A null value clears the field. A chunk
-   * deleted since its header was read is skipped; any other item failure throws.
+   * Writes each update's fields over the parent's stored chunks and leaves the rest of every chunk,
+   * its text and vector included, as it is. A null value clears the field.
+   *
+   * <p>Chunk 0 records the access fingerprint the next update compares against, and a bulk is not
+   * atomic, so the other chunks go first and chunk 0 follows only for the parents whose other
+   * chunks all took the update, as {@link #writeChunkSet} orders a full write. The engine retries an
+   * other chunk that a writer changed between its read and its write. Chunk 0 is updated only over
+   * the version that was read: one another writer changed since is left as that writer wrote it,
+   * and its parent is returned, to be read again and compared. A chunk deleted since its header was
+   * read is skipped. Any other item failure throws, after the headers of the parents that succeeded
+   * are written.
    */
-  void updateChunkFields(String indexName, List<ChunkFieldsUpdate> updates) throws IOException {
+  Set<String> updateChunkFields(String indexName, List<ChunkFieldsUpdate> updates)
+      throws IOException {
+    String label = updates.size() + " parents";
+    List<JsonNode> failures = new ArrayList<>(updateOtherChunks(indexName, label, updates));
+    Set<String> failedParents = parentIdsOf(failures);
+    List<JsonNode> headerItems =
+        updateHeaders(
+            indexName,
+            label,
+            updates.stream().filter(update -> !failedParents.contains(update.parentId())).toList());
+    failedFieldUpdates(headerItems).stream()
+        .filter(item -> !isConflict(item))
+        .forEach(failures::add);
+    failOnItemErrors(indexName, label, failures);
+    return parentIdsOf(headerItems.stream().filter(ChunkSetStore::isConflict).toList());
+  }
+
+  /** The failed items of the updates of every chunk but chunk 0. */
+  private List<JsonNode> updateOtherChunks(
+      String indexName, String label, List<ChunkFieldsUpdate> updates) throws IOException {
     StringBuilder bulk = new StringBuilder();
     for (ChunkFieldsUpdate update : updates) {
-      for (int i = 0; i < update.chunkCount(); i++) {
-        appendChunkUpdate(bulk, indexName, update.parentId() + "_" + i, update.fields());
+      for (int i = 1; i < update.chunkCount(); i++) {
+        ObjectNode meta = chunkActionMeta(indexName, update.parentId() + "_" + i, null);
+        appendChunkUpdate(bulk, meta.put("retry_on_conflict", UPDATE_CONFLICT_RETRIES), update);
       }
     }
-    if (!bulk.isEmpty()) {
-      String label = updates.size() + " parents";
-      List<JsonNode> failures =
-          bulkItems(sendBulk(indexName, label, bulk)).stream()
-              .filter(item -> item.path("status").asInt() != NOT_FOUND_STATUS)
-              .toList();
-      failOnItemErrors(indexName, label, failures);
+    return failedFieldUpdates(sendFieldUpdates(indexName, label, bulk));
+  }
+
+  /** Every item of the updates of chunk 0, each over the version it was read at. */
+  private List<JsonNode> updateHeaders(
+      String indexName, String label, List<ChunkFieldsUpdate> updates) throws IOException {
+    StringBuilder bulk = new StringBuilder();
+    for (ChunkFieldsUpdate update : updates) {
+      String id = update.parentId() + "_0";
+      appendChunkUpdate(bulk, chunkActionMeta(indexName, id, update.headerVersion()), update);
     }
+    return sendFieldUpdates(indexName, label, bulk);
+  }
+
+  private static boolean isConflict(JsonNode item) {
+    return item.path("status").asInt() == CONFLICT_STATUS;
+  }
+
+  private List<JsonNode> sendFieldUpdates(String indexName, String label, StringBuilder bulk) {
+    return bulk.isEmpty() ? List.of() : bulkItems(sendBulk(indexName, label, bulk));
+  }
+
+  // A chunk deleted since its header was read went with its parent's set; that is not a failure.
+  private static List<JsonNode> failedFieldUpdates(List<JsonNode> items) {
+    return items.stream()
+        .filter(item -> item.has("error") && item.path("status").asInt() != NOT_FOUND_STATUS)
+        .toList();
+  }
+
+  private static Set<String> parentIdsOf(List<JsonNode> items) {
+    Set<String> parentIds = new LinkedHashSet<>();
+    for (JsonNode item : items) {
+      String chunkId = item.path("_id").asText();
+      parentIds.add(chunkId.substring(0, chunkId.lastIndexOf('_')));
+    }
+    return parentIds;
   }
 
   private static void appendChunkUpdate(
-      StringBuilder bulk, String indexName, String id, Map<String, Object> fields)
-      throws IOException {
+      StringBuilder bulk, ObjectNode meta, ChunkFieldsUpdate update) throws IOException {
     ObjectNode action = MAPPER.createObjectNode();
-    action.set("update", chunkActionMeta(indexName, id, null));
+    action.set("update", meta);
     bulk.append(action.toString()).append('\n');
-    bulk.append(MAPPER.writeValueAsString(Map.of("doc", fields))).append('\n');
+    bulk.append(MAPPER.writeValueAsString(Map.of("doc", update.fields()))).append('\n');
   }
 
   /** {@code expected} null deletes whatever is stored; a version deletes only that version. */

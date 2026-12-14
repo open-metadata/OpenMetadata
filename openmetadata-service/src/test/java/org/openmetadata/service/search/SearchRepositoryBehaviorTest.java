@@ -136,6 +136,7 @@ import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.ContextMemoryBodyTextContributor;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
@@ -1146,6 +1147,39 @@ class SearchRepositoryBehaviorTest {
         Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
 
     assertEquals(2, awaitChildListings(vector, 2).size(), "only the owner change lists them");
+  }
+
+  /**
+   * Moving a data product to another domain re-homes its assets, so the chunks of the moved assets
+   * and of the children that inherit their domain follow, as they do for a parent's own change.
+   */
+  @Test
+  void aDataProductDomainMoveRefreshesTheMovedAssetsAndTheirChildren() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    EntityReference service =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATABASE_SERVICE);
+    EntityReference table = new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE);
+    EntityReference sales =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.DOMAIN)
+            .withFullyQualifiedName("Sales");
+
+    repository.propagateInheritedDomainsToChildren(List.of(service, table), List.of(sales));
+
+    ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(List.of(service, table), scheduled.getValue().entities());
+    assertEquals(
+        List.of(
+            new ChildChunkAccessRefresh.Children(
+                List.of("cluster_database"),
+                List.of(Entity.DATABASE),
+                "service.id",
+                service.getId().toString())),
+        scheduled.getValue().children());
   }
 
   private VectorIndexService vectorSearchOn(SearchRepository target) throws Exception {

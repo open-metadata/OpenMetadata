@@ -477,8 +477,7 @@ public class EntityLifecycleEventDispatcher {
    * Runs {@code work} off the calling thread, after every task already queued for each of {@code
    * entities}: once per ordered lane, with the entities that lane serializes. A part that throws,
    * or that a full lane sheds, goes to the search retry queue for each of its entities. The future
-   * completes once every part has run, whether or not it threw; it never completes when a part is
-   * shed, so a caller that waits on it bounds the wait.
+   * completes once every part has run, whether or not it threw, or was shed to the retry queue.
    */
   public CompletableFuture<Void> submitInEntityOrder(
       List<EntityReference> entities, String operation, Consumer<List<EntityReference>> work) {
@@ -491,7 +490,8 @@ public class EntityLifecycleEventDispatcher {
           List<EntityReference> lane = laneIds.stream().map(byId::get).toList();
           CompletableFuture<Void> part = new CompletableFuture<>();
           parts.add(part);
-          return new OrderedLaneBatchTask(() -> runPart(work, lane, part), operation, lane);
+          return new OrderedLaneBatchTask(
+              () -> runPart(work, lane, part), operation, lane, () -> part.complete(null));
         });
     return CompletableFuture.allOf(parts.toArray(CompletableFuture[]::new));
   }

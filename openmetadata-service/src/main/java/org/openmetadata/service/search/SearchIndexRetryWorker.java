@@ -754,17 +754,17 @@ public class SearchIndexRetryWorker implements Managed {
   /**
    * A retried entity can hold chunks whose access fields are older than the entity, such as when
    * the refresh that follows a parent's owner, domain or tag change failed or was shed for it. They
-   * are rewritten from the entity, read with every field its chunks are filtered on; chunks that
-   * are already current are left alone.
+   * are rewritten from the entity read again, not from {@code entity}: the reindex read it without
+   * some of the fields its chunks are filtered on, and an entity whose chunk 0 another writer
+   * changed meanwhile has to be read again to be compared. Chunks already current are left alone.
    */
   void refreshChunkAccess(EntityInterface<?> entity) {
     VectorIndexService vectorService = searchRepository.getVectorIndexService();
     if (vectorService != null
         && searchRepository.isVectorEmbeddingEnabled()
         && holdsChunks(entity)) {
-      String entityType = entity.getEntityReference().getType();
-      vectorService.refreshChunkAccess(
-          ChildChunkAccessRefresh.loadWithInheritedFields(entityType, List.of(entity.getId())));
+      ChildChunkAccessRefresh.rewriteFromDatabase(
+          vectorService, entity.getEntityReference().getType(), List.of(entity.getId()));
     }
   }
 

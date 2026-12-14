@@ -2,6 +2,7 @@ package org.openmetadata.service.search.vector;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -15,10 +16,10 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.search.vector.ChildChunkAccessRefresh.Children;
 
 /**
- * Lists a parent's children from the entity indices with one scroll, a page at a time. The scroll
- * is kept open while a page is refreshed, which can wait for busy lanes, so its keep-alive covers
- * {@link ChildChunkAccessRefresh#PAGE_WAIT}; one refresh runs at a time, so at most one scroll is
- * open.
+ * Lists a parent's children of the given entity types from the entity indices with one scroll, a
+ * page at a time. The scroll is kept open while a page is refreshed, which can wait for busy lanes,
+ * so its keep-alive is {@link ChildChunkAccessRefresh#PAGE_WAIT} plus five minutes; one refresh
+ * runs at a time, so at most one scroll is open.
  */
 @Slf4j
 final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
@@ -66,12 +67,12 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
     ObjectNode body = MAPPER.createObjectNode().put("size", pageSize);
     body.putArray("_source").add("id").add("entityType");
     body.putArray("sort").add("_doc");
-    body.putObject("query")
-        .putObject("bool")
-        .putArray("filter")
+    ArrayNode filter = body.putObject("query").putObject("bool").putArray("filter");
+    filter.addObject().putObject("term").put(children.field(), children.parentId());
+    filter
         .addObject()
-        .putObject("term")
-        .put(children.field(), children.parentId());
+        .putObject("terms")
+        .set("entityType", MAPPER.valueToTree(children.entityTypes()));
     return body.toString();
   }
 
@@ -103,7 +104,9 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
         body.putArray("scroll_id").add(scrollId);
         service.executeGenericRequest("DELETE", "/_search/scroll", body.toString());
       } catch (RuntimeException e) {
-        LOG.debug("Could not clear a child scroll; it expires on its own: {}", e.getMessage());
+        // An open scroll holds resources until its keep-alive ends, and the engines cap how many
+        // are open, so a clear that keeps failing has to be seen.
+        LOG.warn("Could not clear a child scroll; it expires on its own: {}", e.getMessage());
       }
     }
   }
