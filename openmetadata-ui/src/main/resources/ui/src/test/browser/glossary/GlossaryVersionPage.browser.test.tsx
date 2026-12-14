@@ -259,14 +259,13 @@ describe('Glossary version page', suiteTimeout(150_000), () => {
     await expect
       .poll(currentUrl)
       .toContain(`/glossary/${GLOSSARY.id}/versions/0.1`);
-    // Version 0.2's description diff already shows 'First' as the old text, so the text alone can
-    // pass before version 0.1 is requested; wait for the request itself.
-    await expect.poll(() => fetched).toEqual(['0.2', '0.1']);
     await expect
       .element(
         page.getByTestId('asset-description-container').getByText('First')
       )
       .toBeVisible();
+
+    expect(fetched).toEqual(['0.2', '0.1']);
   });
 
   test('closing the history returns to the current glossary', async () => {
