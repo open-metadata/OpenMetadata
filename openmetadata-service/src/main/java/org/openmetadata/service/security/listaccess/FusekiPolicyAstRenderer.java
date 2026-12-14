@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.AnyTeamOwner;
@@ -49,14 +50,18 @@ import org.openmetadata.service.security.listaccess.RowPredicate.TaggedAny;
  * Serializes a compiled {@link RowPredicate} into the canonical JSON Policy AST evaluated by
  * Fuseki's in-memory {@code AuthIndex} (inverted attribute bitsets + TDB2 NodeId filter).
  *
- * <p>Protocol version 2 ({@link #withOwnerInTeam()}) refers to a team of more than {@link
- * #LISTED_MEMBERS_MAX} live members by its ids and member digest ({@code OWNER_IN_TEAM}) instead of
- * listing every member, and switches the largest listed teams to that form while the header exceeds
- * {@link #HEADER_BUDGET_BYTES} (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id).
+ * <p>Protocol version 2 ({@link #withOwnerInTeam()}) lists members exactly as version 1 while the
+ * header fits {@link #HEADER_BUDGET_BYTES}, Fuseki's own limit. It refers to a team by its ids and
+ * member digest ({@code OWNER_IN_TEAM}) only when its members cannot be listed: a team whose members
+ * were kept only as a digest, or the largest listed teams, one at a time, of a header over the
+ * budget. Fuseki narrows the leaf while its graph lags, so a plan with the leaf is not exact
+ * (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id).
  */
+@Slf4j
 public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
-  static final int LISTED_MEMBERS_MAX = 200;
-  static final int HEADER_BUDGET_BYTES = 96 * 1024;
+  /** {@code PolicyAstParser.MAX_HEADER_BYTES} in the Fuseki extension; it refuses a larger one. */
+  static final int HEADER_BUDGET_BYTES = 128 * 1024;
+
   private static final ObjectMapper MAPPER =
       JsonMapper.builder().enable(JsonWriteFeature.ESCAPE_NON_ASCII).build();
   private static final String OP_FIELD = "op";
@@ -111,6 +116,14 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
     while (bytes(fitted) > HEADER_BUDGET_BYTES && largestFirst.hasNext()) {
       byId.add(largestFirst.next());
       fitted = renderWith(predicate, new Exactness(first.bound, byId));
+    }
+    if (bytes(fitted) > HEADER_BUDGET_BYTES) {
+      LOG.warn(
+          "Policy AST header is {} bytes after referring {} team set(s) by id; Fuseki refuses"
+              + " headers over {} bytes",
+          bytes(fitted),
+          byId.size(),
+          HEADER_BUDGET_BYTES);
     }
     return fitted;
   }
@@ -183,6 +196,7 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
       OwnerUnderTeams underTeams, boolean negated, Bound bound, Exactness exactness) {
     ObjectNode result;
     if (refersById(underTeams, exactness)) {
+      exactness.exact = false;
       result = ownerInTeamLeaf(underTeams);
     } else {
       if (lists(underTeams, exactness)) {
@@ -199,9 +213,7 @@ public final class FusekiPolicyAstRenderer implements PolicyPushdown<String> {
    */
   private boolean refersById(OwnerUnderTeams underTeams, Exactness exactness) {
     return supportsLeaf(underTeams, exactness)
-        && (!underTeams.membersComplete()
-            || underTeams.members().size() > LISTED_MEMBERS_MAX
-            || exactness.byId.contains(underTeams));
+        && (!underTeams.membersComplete() || exactness.byId.contains(underTeams));
   }
 
   private boolean lists(OwnerUnderTeams underTeams, Exactness exactness) {

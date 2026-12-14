@@ -1,6 +1,7 @@
 package org.openmetadata.service.security.listaccess;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -28,6 +29,10 @@ class FusekiPolicyHeaderSizeTest {
   private static final int FUSEKI_HEADER_CAP = 128 * 1024;
   private static final UUID TEAM = new UUID(3L, 1L);
   private static final UUID CALLER = new UUID(3L, 2L);
+  private static final Rule ALLOW_TEAM = rule("team-rows", Rule.Effect.ALLOW, "matchTeam()");
+  private static final Rule ALLOW_ALL = rule("all-rows", Rule.Effect.ALLOW, null);
+  private static final Rule DENY_OUTSIDE_TEAM =
+      rule("outside-team", Rule.Effect.DENY, "!matchTeam()");
 
   @ParameterizedTest
   @CsvSource({"1679, true", "1680, false", "2000, false", "2001, true"})
@@ -35,31 +40,66 @@ class FusekiPolicyHeaderSizeTest {
     assertEquals(fits, headerBytes(size, false) <= FUSEKI_HEADER_CAP);
   }
 
+  /** Version 2 sends the leaf only where version 1 would be refused. */
   @ParameterizedTest
-  @ValueSource(ints = {1_679, 1_680, 2_000, 2_001, 5_000, 20_000})
-  void versionTwoStaysUnderThreeHundredBytesAtEverySize(int size) {
-    assertTrue(headerBytes(size, true) < 300, "" + headerBytes(size, true));
+  @ValueSource(ints = {1, 200, 201, 1_000, 1_679})
+  void versionTwoListsATeamThatFitsExactlyAsVersionOne(int size) {
+    PushdownPlan<String> listed = render(size, false, ALLOW_TEAM);
+    PushdownPlan<String> plan = render(size, true, ALLOW_TEAM);
+
+    assertEquals(listed, plan);
+    assertTrue(bytes(plan) <= FUSEKI_HEADER_CAP);
+    assertTrue(plan.exact());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1_680, 2_000, 2_001, 5_000, 20_000})
+  void versionTwoStaysUnderThreeHundredBytesWhereVersionOneCannotList(int size) {
+    PushdownPlan<String> plan = render(size, true, ALLOW_TEAM);
+
+    assertTrue(bytes(plan) < 300, "" + bytes(plan));
+    assertTrue(plan.query().contains("\"OWNER_IN_TEAM\""));
+    assertFalse(plan.exact());
+  }
+
+  /** A team-only policy denies {@code !matchTeam()}; the deny also refers to the team by id. */
+  @ParameterizedTest
+  @ValueSource(ints = {1_680, 5_000})
+  void aDenyOfNotMatchTeamAlsoSendsTheLeaf(int size) {
+    PushdownPlan<String> plan = render(size, true, ALLOW_ALL, DENY_OUTSIDE_TEAM);
+
+    assertTrue(bytes(plan) < 1_024, "" + bytes(plan));
+    assertTrue(plan.query().contains("\"OWNER_IN_TEAM\""), plan.query());
+    assertFalse(plan.exact());
   }
 
   private static int headerBytes(int size, boolean ownerInTeam) {
-    RowFilter filter =
-        new RowFilterCompiler(caller(), new OneTeam(size), List.of())
-            .compileForAllResources(List.of(MetadataOperation.VIEW_BASIC));
-    return ListAccess.renderFuseki(filter, ownerInTeam)
-        .query()
-        .getBytes(StandardCharsets.UTF_8)
-        .length;
+    return bytes(render(size, ownerInTeam, ALLOW_TEAM));
   }
 
-  private static Caller caller() {
-    Rule rule =
-        new Rule()
-            .withName("team-rows")
-            .withEffect(Rule.Effect.ALLOW)
-            .withOperations(List.of(MetadataOperation.VIEW_ALL))
-            .withResources(List.of("all"))
-            .withCondition("matchTeam()");
-    PolicyRules policy = new PolicyRules(Entity.TEAM, "Big", List.of(new CompiledRule(rule)));
+  private static int bytes(PushdownPlan<String> plan) {
+    return plan.query().getBytes(StandardCharsets.UTF_8).length;
+  }
+
+  private static PushdownPlan<String> render(int size, boolean ownerInTeam, Rule... rules) {
+    RowFilter filter =
+        new RowFilterCompiler(caller(List.of(rules)), new OneTeam(size), List.of())
+            .compileForAllResources(List.of(MetadataOperation.VIEW_BASIC));
+    return ListAccess.renderFuseki(filter, ownerInTeam);
+  }
+
+  private static Rule rule(String name, Rule.Effect effect, String condition) {
+    return new Rule()
+        .withName(name)
+        .withEffect(effect)
+        .withOperations(List.of(MetadataOperation.VIEW_ALL))
+        .withResources(List.of("all"))
+        .withCondition(condition);
+  }
+
+  private static Caller caller(List<Rule> rules) {
+    PolicyRules policy =
+        new PolicyRules(Entity.TEAM, "Big", rules.stream().map(CompiledRule::new).toList());
     return new Caller() {
       public UUID userId() {
         return CALLER;

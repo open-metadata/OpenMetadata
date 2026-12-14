@@ -23,9 +23,11 @@ import org.openmetadata.service.security.listaccess.RowPredicate.OwnerUnderTeams
 import org.openmetadata.service.security.listaccess.TeamTree.TeamMembers;
 
 /**
- * Protocol version 2 refers to a team of more than {@link
- * FusekiPolicyAstRenderer#LISTED_MEMBERS_MAX} live members by id and member digest ({@code
- * OWNER_IN_TEAM}); smaller teams are listed as in version 1.
+ * Protocol version 2 lists a team's live members exactly as version 1 while the header fits
+ * Fuseki's {@link FusekiPolicyAstRenderer#HEADER_BUDGET_BYTES}, and refers to a team by id and
+ * member digest ({@code OWNER_IN_TEAM}) only when its members cannot be listed: a digest-only team,
+ * or the largest listed teams of a header over the budget. A plan with the leaf is not exact,
+ * because Fuseki narrows it while its graph lags.
  */
 class FusekiOwnerInTeamRendererTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -34,10 +36,10 @@ class FusekiOwnerInTeamRendererTest {
   private static final UUID TEAM = new UUID(1L, 1L);
   private static final UUID SUB_TEAM = new UUID(1L, 2L);
 
-  @Test
-  void versionTwoListsATeamOfAtMostTwoHundredMembersExactlyAsVersionOne() {
-    OwnerUnderTeams team =
-        listed(Set.of(TEAM, SUB_TEAM), FusekiPolicyAstRenderer.LISTED_MEMBERS_MAX);
+  @ParameterizedTest
+  @ValueSource(ints = {200, 201, 1_000, 1_679})
+  void versionTwoListsEveryTeamThatFitsExactlyAsVersionOne(int size) {
+    OwnerUnderTeams team = listed(Set.of(TEAM), size);
 
     PushdownPlan<String> plan = V2.render(team, Bound.LOWER_BOUND);
 
@@ -45,15 +47,15 @@ class FusekiOwnerInTeamRendererTest {
     assertTrue(plan.exact());
   }
 
-  @Test
-  void versionTwoRefersToALargerTeamByIdAndMemberDigest() throws Exception {
-    OwnerUnderTeams team =
-        listed(Set.of(SUB_TEAM, TEAM), FusekiPolicyAstRenderer.LISTED_MEMBERS_MAX + 1);
+  @ParameterizedTest
+  @ValueSource(ints = {1_680, 2_000})
+  void versionTwoRefersToATeamThatCannotBeListedByIdAndMemberDigest(int size) throws Exception {
+    OwnerUnderTeams team = listed(Set.of(SUB_TEAM, TEAM), size);
 
     PushdownPlan<String> plan = V2.render(team, Bound.LOWER_BOUND);
 
     assertEquals(leaf(team.memberDigest(), TEAM, SUB_TEAM), MAPPER.readTree(plan.query()));
-    assertTrue(plan.exact());
+    assertFalse(plan.exact());
   }
 
   @Test
@@ -65,7 +67,7 @@ class FusekiOwnerInTeamRendererTest {
     JsonNode root = MAPPER.readTree(plan.query());
     assertEquals("NOT", root.get("op").asText());
     assertEquals(leaf(team.memberDigest(), TEAM), root.get("child"));
-    assertTrue(plan.exact());
+    assertFalse(plan.exact());
   }
 
   @Test
@@ -93,7 +95,7 @@ class FusekiOwnerInTeamRendererTest {
     assertEquals(V1.render(team, Bound.UPPER_BOUND), V2.render(team, Bound.UPPER_BOUND));
   }
 
-  /** Listed teams that together pass 96 KiB switch to the leaf, largest first, until it fits. */
+  /** Listed teams that together pass the budget switch to the leaf, largest first, until it fits. */
   @Test
   void versionTwoSwitchesTheLargestListedTeamsUntilTheHeaderFits() throws Exception {
     List<RowPredicate> teams = new ArrayList<>();
@@ -101,7 +103,9 @@ class FusekiOwnerInTeamRendererTest {
         .forEach(index -> teams.add(listed(Set.of(new UUID(2L, index)), 100 + index * 5)));
     OwnerUnderTeams smallest = (OwnerUnderTeams) teams.getFirst();
     OwnerUnderTeams largest = (OwnerUnderTeams) teams.getLast();
-    assertTrue(bytes(V1.render(new Or(teams), Bound.LOWER_BOUND)) > 96 * 1024);
+    assertTrue(
+        bytes(V1.render(new Or(teams), Bound.LOWER_BOUND))
+            > FusekiPolicyAstRenderer.HEADER_BUDGET_BYTES);
 
     PushdownPlan<String> plan = V2.render(new Or(teams), Bound.LOWER_BOUND);
 
@@ -109,12 +113,12 @@ class FusekiOwnerInTeamRendererTest {
     assertTrue(plan.query().contains(largest.memberDigest()));
     assertFalse(plan.query().contains(smallest.memberDigest()));
     assertTrue(plan.query().contains(smallest.members().iterator().next().toString()));
-    assertTrue(plan.exact());
+    assertFalse(plan.exact());
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {201, 1_679, 1_680, 2_000})
-  void versionTwoHeaderStaysSmallForAListedTeamOfAnySize(int size) {
+  @ValueSource(ints = {1_680, 2_000})
+  void versionTwoHeaderStaysSmallForAListedTeamThatDoesNotFit(int size) {
     assertTrue(bytes(V2.render(listed(Set.of(TEAM), size), Bound.LOWER_BOUND)) < 300);
   }
 
