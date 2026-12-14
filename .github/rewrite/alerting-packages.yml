@@ -97,7 +97,7 @@ recipeList:
       ignoreDefinition: false
   - org.openrewrite.java.ChangeType:
       oldFullyQualifiedTypeName: org.openmetadata.service.apps.bundles.changeEvent.TestLedgers
-      newFullyQualifiedTypeName: org.openmetadata.service.events.consumer.TestLedgers
+      newFullyQualifiedTypeName: org.openmetadata.service.events.consumer.LedgerFixtures
       ignoreDefinition: false
   - org.openrewrite.java.ChangeType:
       oldFullyQualifiedTypeName: org.openmetadata.service.apps.bundles.changeEvent.TickChannels

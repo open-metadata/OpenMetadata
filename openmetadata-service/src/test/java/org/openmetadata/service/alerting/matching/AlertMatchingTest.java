@@ -1,5 +1,6 @@
 package org.openmetadata.service.alerting.matching;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -11,6 +12,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.events.Effect;
 import org.openmetadata.schema.entity.events.EventFilterRule;
@@ -30,6 +33,23 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
 
 class AlertMatchingTest {
+
+  // The schema defaults a filter's prefix condition to AND; one sent without it joins with AND.
+  @ParameterizedTest(name = "prefix {0} joins with {1}")
+  @CsvSource(
+      nullValues = "none",
+      value = {"none, (a) && (b)", "AND, (a) && (b)", "OR, (a) || (b)"})
+  void aSecondFilterJoinsByItsPrefixCondition(PrefixCondition prefix, String expected) {
+    List<EventFilterRule> rules =
+        List.of(
+            new EventFilterRule().withCondition("a").withEffect(Effect.INCLUDE),
+            new EventFilterRule()
+                .withCondition("b")
+                .withEffect(Effect.INCLUDE)
+                .withPrefixCondition(prefix));
+
+    assertEquals(expected, AlertMatching.buildCompleteCondition(rules), "the joined condition");
+  }
 
   // ---- shouldTriggerAlert: null / "all" resource ----------------------------
 

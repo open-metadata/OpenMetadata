@@ -21,6 +21,7 @@ import org.openmetadata.service.events.consumer.runtime.metrics.MicrometerRuntim
 import org.openmetadata.service.events.consumer.runtime.store.JdbiClaimStore;
 import org.openmetadata.service.events.consumer.runtime.store.JdbiConsumerStates;
 import org.openmetadata.service.events.consumer.runtime.store.JdbiLogReader;
+import org.openmetadata.service.events.consumer.runtime.store.JdbiOldScheduler;
 import org.openmetadata.service.events.consumer.runtime.store.JdbiPositionStore;
 
 /**
@@ -78,11 +79,11 @@ public final class ConsumerRuntimeAssembly {
     LOG.info("Change event consumer sources: {}", sources.stream().map(Object::getClass).toList());
     ConsumerRuntime runtime =
         new ConsumerRuntime(
-            // No handover yet: this release's servers still run the Quartz alert scheduler.
             new ConsumerRuntime.Stores(
                 new JdbiClaimStore(server.context().jdbi(), settings.lease()),
                 new JdbiPositionStore(server.context().jdbi()),
-                new JdbiLogReader(server.context().jdbi())),
+                new JdbiLogReader(server.context().jdbi()),
+                new JdbiOldScheduler(server.context().jdbi())),
             sources,
             new ConsumerRuntime.Wiring(
                 settings,

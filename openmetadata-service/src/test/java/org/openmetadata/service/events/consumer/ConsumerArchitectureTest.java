@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplication;
+import org.openmetadata.service.alerting.consumer.AlertConsumerFactory;
 import org.openmetadata.service.events.consumer.api.ChangeEventConsumer;
 import org.openmetadata.service.events.consumer.runtime.port.PositionStore;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
@@ -41,13 +42,6 @@ class ConsumerArchitectureTest {
   static final String QUARTZ = "org.quartz..";
   static final String APPS = "org.openmetadata.service.apps..";
   static final String HEALTH_CHECK = "org.openmetadata.service.monitoring..";
-  static final String AUDIT = "org.openmetadata.service.audit..";
-  static final String WORKFLOW_TRIGGER = "org.openmetadata.service.governance.workflows.trigger..";
-  static final String WORKFLOW_READ = "org.openmetadata.service.governance.workflows.read..";
-  // While the Quartz alert scheduler still runs alerts, rule 5 holds for what runs on the runtime.
-  static final String[] ON_THE_RUNTIME = {
-    API + "..", RUNTIME + "..", BOOTSTRAP + "..", AUDIT, WORKFLOW_TRIGGER, WORKFLOW_READ
-  };
 
   /** 1. Other distributions compile against the contract, so it depends on nothing of the server. */
   @ArchTest
@@ -119,8 +113,6 @@ class ConsumerArchitectureTest {
           .that()
           .resideOutsideOfPackages(APPS, HEALTH_CHECK)
           .and()
-          .resideInAnyPackage(ON_THE_RUNTIME)
-          .and()
           .doNotBelongToAnyOf(
               OpenMetadataApplication.class,
               AppResource.class,
@@ -146,14 +138,7 @@ class ConsumerArchitectureTest {
   static final ArchRule consumersAndAlertsImportNoQuartz =
       noClasses()
           .that()
-          .resideInAnyPackage(
-              API + "..",
-              RUNTIME + "..",
-              BOOTSTRAP + "..",
-              AUDIT,
-              WORKFLOW_TRIGGER,
-              WORKFLOW_READ,
-              "org.openmetadata.service.alerting..")
+          .resideInAnyPackage(CONSUMER + "..", "org.openmetadata.service.alerting..")
           .should()
           .dependOnClassesThat()
           .resideInAPackage(QUARTZ);
@@ -167,6 +152,8 @@ class ConsumerArchitectureTest {
       noClasses()
           .that()
           .areAssignableTo(ChangeEventConsumer.class)
+          .or()
+          .areAssignableTo(AlertConsumerFactory.class)
           .should()
           .dependOnClassesThat()
           .belongToAnyOf(
@@ -187,6 +174,8 @@ class ConsumerArchitectureTest {
       noClasses()
           .that()
           .areAssignableTo(ChangeEventConsumer.class)
+          .or()
+          .areAssignableTo(AlertConsumerFactory.class)
           .should()
           .dependOnClassesThat()
           .areAssignableTo(ChangeEventDAO.class);

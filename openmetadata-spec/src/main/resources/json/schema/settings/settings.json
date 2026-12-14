@@ -43,6 +43,7 @@
         "mcpConfiguration",
         "glossaryTermRelationSettings",
         "glossarySettings",
+        "alertDeliverySettings",
         "sparqlQuerySettings",
         "appConfiguration",
         "startupChecksums",
@@ -125,6 +126,9 @@
         },
         {
           "$ref": "../configuration/glossarySettings.json"
+        },
+        {
+          "$ref": "../configuration/alertDeliverySettings.json"
         },
         {
           "$ref": "../configuration/sparqlQuerySettings.json"

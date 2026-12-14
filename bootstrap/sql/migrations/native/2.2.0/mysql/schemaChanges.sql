@@ -179,6 +179,37 @@ SET @change_event_scan_ddl = (
 PREPARE change_event_scan_stmt FROM @change_event_scan_ddl;
 EXECUTE change_event_scan_stmt;
 DEALLOCATE PREPARE change_event_scan_stmt;
+
+-- Which alerts are switched on, and when each last changed, read without loading their JSON.
+SET @event_subscription_enabled_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = DATABASE() AND table_name = 'event_subscription_entity'
+        AND column_name = 'enabled'
+    ),
+    'SELECT 1',
+    'ALTER TABLE event_subscription_entity ADD COLUMN enabled BOOLEAN GENERATED ALWAYS AS (COALESCE(json_unquote(json_extract(json, ''$.enabled'')), ''true'') <> ''false'') VIRTUAL, ADD COLUMN updatedAt BIGINT GENERATED ALWAYS AS (json_unquote(json_extract(json, ''$.updatedAt''))) VIRTUAL'
+  )
+);
+PREPARE event_subscription_enabled_stmt FROM @event_subscription_enabled_ddl;
+EXECUTE event_subscription_enabled_stmt;
+DEALLOCATE PREPARE event_subscription_enabled_stmt;
+
+SET @event_subscription_enabled_idx_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1 FROM information_schema.statistics
+      WHERE table_schema = DATABASE() AND table_name = 'event_subscription_entity'
+        AND index_name = 'idx_event_subscription_enabled'
+    ),
+    'SELECT 1',
+    'CREATE INDEX idx_event_subscription_enabled ON event_subscription_entity (enabled, id, updatedAt)'
+  )
+);
+PREPARE event_subscription_enabled_idx_stmt FROM @event_subscription_enabled_idx_ddl;
+EXECUTE event_subscription_enabled_idx_stmt;
+DEALLOCATE PREPARE event_subscription_enabled_idx_stmt;
 -- End of change event consumers.
 
 -- Governance workflow starts (ADR:2026-12-09-a-workflow-run-starts-once-per-event).

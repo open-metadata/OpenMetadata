@@ -18,6 +18,7 @@ import static org.openmetadata.schema.entity.events.SubscriptionDestination.Subs
 import org.openmetadata.schema.type.profile.SubscriptionConfig;
 import org.openmetadata.service.alerting.channel.Channel;
 import org.openmetadata.service.alerting.channel.ComposedChannel;
+import org.openmetadata.service.alerting.channel.DocumentedRate;
 import org.openmetadata.service.alerting.channel.webhook.HttpWebhookTransport;
 import org.openmetadata.service.alerting.channel.webhook.SecretWebhookConfigRules;
 import org.openmetadata.service.alerting.channel.webhook.WebhookAddresses;
@@ -25,17 +26,22 @@ import org.openmetadata.service.alerting.channel.webhook.WebhookConfigRules;
 
 /** Google Chat messages, posted through an incoming webhook as cards. */
 public final class GChatChannel {
+  // Google Chat's webhook quickstart: webhooks share the space's quota of one write a second.
+  private static final double MESSAGES_PER_SECOND = 1.0;
+
   private GChatChannel() {}
 
   public static Channel create() {
-    return new ComposedChannel(
-        G_CHAT.value(),
-        GChatCardRenderer::create,
-        HttpWebhookTransport.shared(),
-        new WebhookAddresses(SubscriptionConfig::getgChat),
-        new SecretWebhookConfigRules(),
-        (alert, destination, renderer) ->
-            new GChatPublisher(
-                alert, destination, WebhookConfigRules.stored(destination), renderer));
+    return new DocumentedRate(
+        new ComposedChannel(
+            G_CHAT.value(),
+            GChatCardRenderer::create,
+            HttpWebhookTransport.shared(),
+            new WebhookAddresses(SubscriptionConfig::getgChat),
+            new SecretWebhookConfigRules(),
+            (alert, destination, renderer) ->
+                new GChatPublisher(
+                    alert, destination, WebhookConfigRules.stored(destination), renderer)),
+        MESSAGES_PER_SECOND);
   }
 }

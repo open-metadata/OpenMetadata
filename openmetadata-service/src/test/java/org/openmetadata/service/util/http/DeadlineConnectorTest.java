@@ -1,6 +1,7 @@
 package org.openmetadata.service.util.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -25,6 +26,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeoutException;
 import org.glassfish.jersey.client.ClientRequest;
 import org.glassfish.jersey.client.spi.Connector;
 import org.junit.jupiter.api.Test;
@@ -75,6 +77,27 @@ class DeadlineConnectorTest {
       assertTrue(failed.getMessage().contains("Timed out"), failed.getMessage());
       testIsOver.countDown();
     }
+  }
+
+  // The exchange is cancelled at the deadline, which interrupts the receiver's wait.
+  @Test
+  void aSendEndedAtTheDeadlineCarriesTheTimeoutAsItsCause() {
+    Connector neverAnswers = mock(Connector.class);
+    when(neverAnswers.apply(any(ClientRequest.class)))
+        .thenAnswer(
+            call -> {
+              new CountDownLatch(1).await();
+              return null;
+            });
+    DeadlineConnector connector = new DeadlineConnector(neverAnswers, Duration.ofMillis(1));
+
+    ProcessingException failed =
+        assertThrows(ProcessingException.class, () -> connector.apply(mock(ClientRequest.class)));
+
+    assertInstanceOf(
+        TimeoutException.class,
+        failed.getCause(),
+        "the deadline's timeout is the cause, so the target reads as one that did not answer");
   }
 
   @Test

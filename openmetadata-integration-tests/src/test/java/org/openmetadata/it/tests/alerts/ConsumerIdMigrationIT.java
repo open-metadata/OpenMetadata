@@ -13,7 +13,7 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.events.consumer.Consumers;
+import org.openmetadata.service.alerting.consumer.AlertConsumerFactories;
 import org.openmetadata.service.jdbi3.MigrationDAO;
 import org.openmetadata.service.migration.utils.DataMigrationStep;
 import org.openmetadata.service.migration.utils.v210.ConsumerIdMigration;
@@ -37,7 +37,8 @@ class ConsumerIdMigrationIT {
 
     ConsumerIdMigration.storeConsumerIds(Entity.getCollectionDAO());
 
-    assertEquals(Consumers.DEFAULT, AlertFixtures.stored(byClass.getId()).getClassName());
+    assertEquals(
+        AlertConsumerFactories.DEFAULT, AlertFixtures.stored(byClass.getId()).getClassName());
     assertEquals(NOTHING_ANSWERS, AlertFixtures.stored(byNobody.getId()).getClassName());
   }
 
@@ -56,12 +57,12 @@ class ConsumerIdMigrationIT {
     assertEquals(0, runs.get(), "the upgrade already stored the ids, a re-run must not");
   }
 
-  // As a previous release stored it, behind the server, and switched off so no tick runs it.
+  // As a previous release stored it, behind the server, and switched off so no turn runs it.
   private static EventSubscription storedNaming(TestNamespace ns, String name, String className) {
     EventSubscription alert =
         AlertFixtures.tableAlert(
             ns, name, null, List.of(AlertFixtures.external(WEBHOOK, "http://localhost:9/unused")));
-    QuietAlert.settle(alert);
+    QuietAlert.pause(alert);
     return AlertFixtures.writeBehindTheServer(alert.withClassName(className).withEnabled(false));
   }
 }

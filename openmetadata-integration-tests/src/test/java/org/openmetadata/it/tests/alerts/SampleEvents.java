@@ -28,7 +28,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
 /**
- * A fixed set of change events for tests that drive a tick. Their entities are not stored, so a
+ * A fixed set of change events for tests that drive a turn. Their entities are not stored, so a
  * condition that reads the store falls back to what the event carries; the one real thing is the
  * admin user, who owns them.
  */

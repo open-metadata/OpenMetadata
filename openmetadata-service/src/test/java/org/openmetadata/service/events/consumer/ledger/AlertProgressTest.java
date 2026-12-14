@@ -35,7 +35,7 @@ class AlertProgressTest {
   void switchedOffAlertHasNothingToReadAndReportsWhereItStopped() {
     EventSubscription alert = alert(false);
 
-    AlertProgress progress = withRows(alert, AlertProgress::of);
+    AlertProgress progress = withRows(alert, a -> AlertProgress.of(a, true));
 
     assertEquals(STOPPED_AT, progress.currentOffset());
     assertEquals(LATEST, progress.latestOffset());
@@ -55,14 +55,14 @@ class AlertProgressTest {
     when(changeEvents.countFailedEvents(alert.getId().toString())).thenReturn(2L);
     when(subscriptions.countEventsBothDeliveredAndFailed(alert.getId().toString())).thenReturn(1L);
 
-    AlertProgress.Counts counts = withRows(alert, a -> AlertProgress.of(a).counts());
+    AlertProgress.Counts counts = withRows(alert, a -> AlertProgress.of(a, true).counts());
 
     assertEquals(new AlertProgress.Counts(6L, 5L, 2L), counts);
   }
 
   @Test
   void enabledAlertReadsFromItsPosition() {
-    AlertProgress progress = withRows(alert(true), AlertProgress::of);
+    AlertProgress progress = withRows(alert(true), a -> AlertProgress.of(a, true));
 
     assertEquals(STOPPED_AT, progress.currentOffset());
     assertEquals(LATEST - STOPPED_AT, progress.unread());
@@ -72,7 +72,7 @@ class AlertProgressTest {
   // Read between the commit that creates the alert and the write of its first position.
   @Test
   void enabledAlertWithNoPositionRowReadsAsAtTheLatestOffset() {
-    AlertProgress progress = withNoRow(alert(true), AlertProgress::of);
+    AlertProgress progress = withNoRow(alert(true), a -> AlertProgress.of(a, true));
 
     assertEquals(LATEST, progress.currentOffset());
     assertEquals(LATEST, progress.startingOffset());

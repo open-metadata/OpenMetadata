@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.resources.settings;
 
+import static org.openmetadata.schema.settings.SettingsType.ALERT_DELIVERY_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.ASSET_CERTIFICATION_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.CUSTOM_UI_THEME_PREFERENCE;
 import static org.openmetadata.schema.settings.SettingsType.EMAIL_CONFIGURATION;
@@ -55,6 +56,7 @@ import org.openmetadata.schema.api.search.AssetTypeConfiguration;
 import org.openmetadata.schema.api.search.FieldBoost;
 import org.openmetadata.schema.api.search.GlobalSettings;
 import org.openmetadata.schema.api.search.SearchSettings;
+import org.openmetadata.schema.configuration.AlertDeliverySettings;
 import org.openmetadata.schema.configuration.AssetCertificationSettings;
 import org.openmetadata.schema.configuration.EntityRulesSettings;
 import org.openmetadata.schema.configuration.ExecutorConfiguration;
@@ -584,6 +586,12 @@ public class SettingsCache {
       LOG.error("Failed to fetch Settings . Setting {}", settingName, ex);
     }
     return result;
+  }
+
+  /** How fast alerts may send to one target, by channel type; defaults until an admin sets them. */
+  public static AlertDeliverySettings alertDeliverySettings() {
+    return getSettingOrDefault(
+        ALERT_DELIVERY_SETTINGS, AlertDeliveryDefaults.settings(), AlertDeliverySettings.class);
   }
 
   public static boolean isGlossaryTagPropagationEnabled() {

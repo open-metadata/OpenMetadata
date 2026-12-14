@@ -88,7 +88,7 @@ public final class TargetResolver {
     }
   }
 
-  // Resolvers answer with sets, and a tick must send in the same order every time it runs.
+  // Resolvers answer with sets, and a turn must send in the same order every time it runs.
   private static List<Recipient> inAStableOrder(Iterable<Recipient> recipients) {
     List<Recipient> ordered = new ArrayList<>();
     recipients.forEach(ordered::add);

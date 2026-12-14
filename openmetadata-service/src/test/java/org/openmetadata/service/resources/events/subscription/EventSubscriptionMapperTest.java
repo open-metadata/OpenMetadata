@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.EventSubscription;
-import org.openmetadata.service.events.consumer.Consumers;
+import org.openmetadata.service.alerting.consumer.AlertConsumerFactories;
 
 class EventSubscriptionMapperTest {
 
@@ -45,7 +45,7 @@ class EventSubscriptionMapperTest {
 
   @Test
   void aRequestNamingNoConsumerIsSentByTheAlertConsumer() {
-    assertEquals(Consumers.DEFAULT, toEntity(request()).getClassName());
+    assertEquals(AlertConsumerFactories.DEFAULT, toEntity(request()).getClassName());
   }
 
   @Test
@@ -53,7 +53,8 @@ class EventSubscriptionMapperTest {
     String storedBeforeIds = "org.openmetadata.service.apps.bundles.changeEvent.AlertPublisher";
 
     assertEquals(
-        Consumers.DEFAULT, toEntity(request().withClassName(storedBeforeIds)).getClassName());
+        AlertConsumerFactories.DEFAULT,
+        toEntity(request().withClassName(storedBeforeIds)).getClassName());
   }
 
   @Test

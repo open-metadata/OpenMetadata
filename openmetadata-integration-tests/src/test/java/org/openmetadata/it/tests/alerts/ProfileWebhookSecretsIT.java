@@ -8,15 +8,14 @@ import static org.openmetadata.schema.entity.events.SubscriptionDestination.Subs
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.it.alerts.AlertScope;
+import org.openmetadata.it.alerts.AlertTrail;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -24,6 +23,7 @@ import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.Argument;
 import org.openmetadata.schema.entity.events.ArgumentsInput;
@@ -48,12 +48,11 @@ import org.openmetadata.service.jdbi3.AccessControlDAOs.UserDAO;
 /**
  * The webhooks a user or a team keeps on its profile carry the secrets of an alert destination's
  * webhook, and keep them the same way: stored encrypted, never read back, restored when the mask is
- * sent back, and decrypted only to send.
+ * sent back, and decrypted only to send. The server's runtime sends the alert, which lets through
+ * only the tables of the test's own schema.
  */
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class ProfileWebhookSecretsIT {
-  private static final String TABLE_FQN = "golden_service.golden_db.golden_schema.orders";
   private static final int ONE_DAY_SECONDS = 86400;
   private static final String TOKEN_URL = "https://login.example.com/token";
 
@@ -237,29 +236,35 @@ class ProfileWebhookSecretsIT {
                                   .withEndpoint(URI.create(receiver.url("/team")))
                                   .withAuthType(
                                       Map.of("type", "bearer", "secretKey", signingKey)))));
+      AlertScope scope = AlertScope.of(ns);
       EventSubscription alert =
           createAlert(
               ns,
+              scope.fqn(),
               new SubscriptionDestination()
                   .withType(WEBHOOK)
                   .withCategory(SubscriptionDestination.SubscriptionCategory.TEAMS)
                   .withConfig(Map.of("receivers", List.of(team.getName()))));
-      QuietAlert.settle(alert);
 
-      FixtureEvents.insert(FixtureEvents.tableEvents());
-      DirectTick.run(alert);
+      Table table = scope.table(ns, "delivery");
+      AlertTrail.awaitOnRecord(alert.getId(), table.getId());
 
-      Awaitility.await("the team webhook receives the alert")
-          .atMost(Duration.ofSeconds(60))
-          .until(() -> receiver.received().stream().anyMatch(it -> "/team".equals(it.path())));
-      receiver.received().stream()
-          .filter(it -> "/team".equals(it.path()))
-          .forEach(
-              received ->
-                  assertEquals(
-                      "sha256=" + CommonUtil.calculateHMAC(signingKey, received.body()),
-                      headerOf(received, "X-OM-Signature")));
+      List<RecordingReceiver.Received> sends = sendsAbout(receiver, table);
+      assertEquals(1, sends.size(), "the team webhook receives the table's event once: " + sends);
+      RecordingReceiver.Received received = sends.getFirst();
+      assertEquals(
+          "sha256=" + CommonUtil.calculateHMAC(signingKey, received.body()),
+          headerOf(received, "X-OM-Signature"),
+          "the message is signed with the team's key");
     }
+  }
+
+  private static List<RecordingReceiver.Received> sendsAbout(
+      RecordingReceiver receiver, Table table) {
+    return receiver.received().stream()
+        .filter(send -> "/team".equals(send.path()))
+        .filter(send -> send.body().contains(table.getId().toString()))
+        .toList();
   }
 
   private static String headerOf(RecordingReceiver.Received received, String name) {
@@ -271,19 +276,19 @@ class ProfileWebhookSecretsIT {
   }
 
   private static EventSubscription createAlert(
-      TestNamespace ns, SubscriptionDestination destination) {
-    ArgumentsInput onlyTheFixtureTable =
+      TestNamespace ns, String scopeFqn, SubscriptionDestination destination) {
+    ArgumentsInput onlyTheScope =
         new ArgumentsInput()
             .withName("filterByFqn")
             .withEffect(Effect.INCLUDE)
             .withArguments(
-                List.of(new Argument().withName("fqnList").withInput(List.of(TABLE_FQN))));
+                List.of(new Argument().withName("fqnList").withInput(List.of(scopeFqn))));
     CreateEventSubscription request =
         new CreateEventSubscription()
             .withName(ns.prefix("profile_webhook_alert"))
             .withAlertType(AlertType.NOTIFICATION)
             .withResources(List.of(Entity.TABLE))
-            .withInput(new AlertFilteringInput().withFilters(List.of(onlyTheFixtureTable)))
+            .withInput(new AlertFilteringInput().withFilters(List.of(onlyTheScope)))
             .withEnabled(true)
             .withBatchSize(100)
             .withPollInterval(ONE_DAY_SECONDS)

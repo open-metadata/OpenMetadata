@@ -126,6 +126,7 @@ import org.openmetadata.service.logstorage.LogStorageFactory;
 import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.monitoring.ServicesStatusJobHandler;
+import org.openmetadata.service.resources.settings.AlertDeliverySettingsCheck;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
 import org.openmetadata.service.search.IndexMappingVersionTracker.MappingDriftState;
@@ -871,6 +872,8 @@ public class SystemRepository implements DeploymentSettingPreparer {
       } catch (IllegalArgumentException ex) {
         throw new BadRequestException("Invalid glossary settings", ex);
       }
+    } else if (setting.getConfigType() == SettingsType.ALERT_DELIVERY_SETTINGS) {
+      setting.setConfigValue(AlertDeliverySettingsCheck.validated(setting.getConfigValue()));
     } else if (setting.getConfigType() == SettingsType.SCIM_CONFIGURATION) {
       ScimConfiguration scimConfig =
           JsonUtils.convertValue(setting.getConfigValue(), ScimConfiguration.class);
