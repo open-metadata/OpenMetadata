@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -87,6 +88,18 @@ class SystemRepositoryEmbeddingsValidationTest {
 
     assertTrue(result.getPassed());
     assertTrue(result.getMessage().contains("working correctly"));
+  }
+
+  @Test
+  void reportsIncompatibleMappingsWhenTheProviderIsAvailable() {
+    when(searchRepository.getVectorIndexService()).thenReturn(mock(VectorIndexService.class));
+    String message = "Recreate OpenSearch indexes with incompatible embeddings: table_search_index";
+    when(searchRepository.getEmbeddingMappingError()).thenReturn(Optional.of(message));
+
+    StepValidation result = systemRepository.getEmbeddingsValidation(appConfig);
+
+    assertFalse(result.getPassed());
+    assertTrue(result.getMessage().contains(message));
   }
 
   @Test

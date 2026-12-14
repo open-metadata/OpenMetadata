@@ -187,6 +187,7 @@ import org.openmetadata.service.search.lineage.LineageFilterClassifier;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
+import org.openmetadata.service.search.opensearch.OpenSearchEmbeddingMappings;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
@@ -1015,9 +1016,9 @@ public class SearchRepository {
       this.embeddingClient = createEmbeddingClient(llmConfig);
 
       if (cfg.getSearchType() == ElasticSearchConfiguration.SearchType.OPENSEARCH) {
-        os.org.opensearch.client.opensearch.OpenSearchClient osClient =
-            ((OpenSearchClient) getSearchClient()).getNewClient();
-        OpenSearchVectorService.init(osClient, embeddingClient);
+        OpenSearchClient openSearch = (OpenSearchClient) getSearchClient();
+        openSearchEmbeddingMappings(openSearch).check(true).ifPresent(LOG::error);
+        OpenSearchVectorService.init(openSearch.getNewClient(), embeddingClient);
         this.vectorIndexService = OpenSearchVectorService.getInstance();
       } else {
         var esClient = ((ElasticSearchClient) getSearchClient()).getNewClient();
@@ -1040,6 +1041,25 @@ public class SearchRepository {
       this.vectorServiceInitError = e.toString();
       LOG.error("Failed to initialize vector search service: {}", e.getMessage(), e);
     }
+  }
+
+  public Optional<String> getEmbeddingMappingError() {
+    Optional<String> error = Optional.empty();
+    if (embeddingClient != null && getSearchClient() instanceof OpenSearchClient openSearch) {
+      error = openSearchEmbeddingMappings(openSearch).check(false);
+    }
+    return error;
+  }
+
+  private OpenSearchEmbeddingMappings openSearchEmbeddingMappings(OpenSearchClient client) {
+    List<String> indexNames =
+        managedIndexMappings().values().stream()
+            .map(mapping -> mapping.getIndexName(clusterAlias))
+            .distinct()
+            .sorted()
+            .toList();
+    return new OpenSearchEmbeddingMappings(
+        client.getNewClient(), indexNames, embeddingClient.getDimension());
   }
 
   private static int resolveKnnNumCandidatesMultiplier(ElasticSearchConfiguration cfg) {
