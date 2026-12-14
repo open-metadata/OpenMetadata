@@ -926,10 +926,9 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             .getData()
             .size());
 
+    // The typed helper: the 2.1 SDK returns this list untyped.
     final List<Long> lastThreeHours =
-        client
-            .pipelines()
-            .listPipelineStatuses(fqn, now - Duration.ofHours(3).toMillis(), now)
+        listPipelineStatuses(client, fqn, now - Duration.ofHours(3).toMillis(), now, "")
             .getData()
             .stream()
             .map(PipelineStatus::getTimestamp)
