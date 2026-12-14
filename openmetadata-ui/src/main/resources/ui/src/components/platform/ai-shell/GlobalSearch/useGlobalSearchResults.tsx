@@ -272,7 +272,9 @@ type SectionHandler = (
 /**
  * Which entity types the server's `dataAsset` alias holds. A query only narrows
  * which of them match, so the set is loaded once per user with a match-all
- * query instead of a second count request on every keystroke.
+ * query instead of a second count request on every keystroke. A type with no
+ * visible documents at that load is listed as its own tab until reload:
+ * ADR:2026-12-14-ai-mode-global-search-shows-sections-as-they-land
  */
 let assetEntityTypes:
   | { user?: string; types: Promise<Set<string>> }
