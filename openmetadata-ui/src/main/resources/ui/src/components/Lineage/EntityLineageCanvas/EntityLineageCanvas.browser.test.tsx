@@ -61,7 +61,22 @@ const LINEAGE_TYPES: EntityLabel[] = [
   'File',
   'Spreadsheet',
   'Worksheet',
+  'Chart',
 ];
+
+// The types LineageRightPanel.spec.ts checks the drawer's Custom Properties tab for.
+const CUSTOM_PROPERTY_TYPES = new Set<EntityLabel>([
+  'Table',
+  'Topic',
+  'Dashboard',
+  'Pipeline',
+  'MlModel',
+  'Container',
+  'SearchIndex',
+  'ApiEndpoint',
+  'Metric',
+  'Chart',
+]);
 
 const node = (doc: LineageDoc) =>
   page.getByTestId(`lineage-node-${doc.fullyQualifiedName}`);
@@ -288,6 +303,13 @@ describe('Lineage canvas', () => {
       await expect
         .element(drawer().getByTestId('entity-header-title'))
         .toHaveTextContent(downstream.displayName ?? '');
+      await expect.element(drawer().getByTestId('overview-tab')).toBeVisible();
+
+      if (CUSTOM_PROPERTY_TYPES.has(label)) {
+        await expect
+          .element(drawer().getByTestId('custom-properties-tab'))
+          .toBeVisible();
+      }
 
       await userEvent.click(drawer().getByTestId('drawer-close-icon'));
 
