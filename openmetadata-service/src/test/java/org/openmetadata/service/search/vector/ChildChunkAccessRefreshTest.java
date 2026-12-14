@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -171,7 +172,7 @@ class ChildChunkAccessRefreshTest {
   void aRewriteThatFailsFailsItsLanePart() {
     Table orders = table();
     VectorIndexService failing = Mockito.mock(VectorIndexService.class);
-    Mockito.when(failing.refreshChunkAccess(Mockito.anyList()))
+    Mockito.when(failing.refreshChunkAccess(Mockito.anyList(), Mockito.anySet()))
         .thenThrow(new IllegalStateException("bulk refused"));
     ChildChunkAccessRefresh children =
         new ChildChunkAccessRefresh(
@@ -281,7 +282,7 @@ class ChildChunkAccessRefreshTest {
     Table orders = table();
     List<List<UUID>> loads = new ArrayList<>();
     VectorIndexService changedOnce = Mockito.mock(VectorIndexService.class);
-    Mockito.when(changedOnce.refreshChunkAccess(Mockito.anyList()))
+    Mockito.when(changedOnce.refreshChunkAccess(Mockito.anyList(), Mockito.anySet()))
         .thenReturn(new ChunkAccessRefresh(1, 0, List.of(orders.getId())))
         .thenReturn(new ChunkAccessRefresh(1, 1));
 
@@ -295,13 +296,16 @@ class ChildChunkAccessRefreshTest {
         List.of(orders.getId()));
 
     assertEquals(List.of(List.of(orders.getId()), List.of(orders.getId())), loads);
+    Mockito.verify(changedOnce).refreshChunkAccess(Mockito.anyList(), Mockito.eq(Set.of()));
+    Mockito.verify(changedOnce)
+        .refreshChunkAccess(Mockito.anyList(), Mockito.eq(Set.of(orders.getId())));
   }
 
   @Test
   void aChildWhoseChunkHeaderKeepsChangingFailsItsLanePart() {
     Table orders = table();
     VectorIndexService alwaysChanged = Mockito.mock(VectorIndexService.class);
-    Mockito.when(alwaysChanged.refreshChunkAccess(Mockito.anyList()))
+    Mockito.when(alwaysChanged.refreshChunkAccess(Mockito.anyList(), Mockito.anySet()))
         .thenReturn(new ChunkAccessRefresh(1, 0, List.of(orders.getId())));
 
     assertThrows(
@@ -313,7 +317,7 @@ class ChildChunkAccessRefreshTest {
                 Entity.TABLE,
                 List.of(orders.getId())));
     Mockito.verify(alwaysChanged, Mockito.times(ChildChunkAccessRefresh.REWRITE_ATTEMPTS))
-        .refreshChunkAccess(Mockito.anyList());
+        .refreshChunkAccess(Mockito.anyList(), Mockito.anySet());
   }
 
   @Test
@@ -382,7 +386,7 @@ class ChildChunkAccessRefreshTest {
 
   private VectorIndexService recordingVectorService() {
     VectorIndexService service = Mockito.mock(VectorIndexService.class);
-    Mockito.when(service.refreshChunkAccess(Mockito.anyList()))
+    Mockito.when(service.refreshChunkAccess(Mockito.anyList(), Mockito.anySet()))
         .thenAnswer(
             call -> {
               List<? extends EntityInterface<?>> entities = call.getArgument(0);

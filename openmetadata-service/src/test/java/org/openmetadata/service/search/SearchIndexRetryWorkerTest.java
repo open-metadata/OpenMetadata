@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Answers.CALLS_REAL_METHODS;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
@@ -320,7 +321,7 @@ class SearchIndexRetryWorkerTest {
     EntityInterface<?> softDeleted = table(true);
     Table loaded = new Table().withId(embedded.getId()).withName("orders");
 
-    when(vectorService.refreshChunkAccess(anyList()))
+    when(vectorService.refreshChunkAccess(anyList(), anySet()))
         .thenReturn(VectorIndexService.ChunkAccessRefresh.NONE);
     try (MockedStatic<ChildChunkAccessRefresh> loads =
             mockStatic(ChildChunkAccessRefresh.class, CALLS_REAL_METHODS);
@@ -338,8 +339,8 @@ class SearchIndexRetryWorkerTest {
       retryWorker.refreshChunkAccess(null);
     }
 
-    verify(vectorService).refreshChunkAccess(List.of(loaded));
-    verify(vectorService, times(1)).refreshChunkAccess(anyList());
+    verify(vectorService).refreshChunkAccess(List.of(loaded), Set.of());
+    verify(vectorService, times(1)).refreshChunkAccess(anyList(), anySet());
   }
 
   @Test
@@ -353,7 +354,7 @@ class SearchIndexRetryWorkerTest {
 
     retryWorker.refreshChunkAccess(table(false));
 
-    verify(vectorService, never()).refreshChunkAccess(anyList());
+    verify(vectorService, never()).refreshChunkAccess(anyList(), anySet());
   }
 
   private static EntityInterface<?> table(boolean deleted) {

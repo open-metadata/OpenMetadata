@@ -325,14 +325,21 @@ public final class ChildChunkAccessRefresh {
 
   /**
    * An entity whose chunk 0 another writer changed after it was read is read again and compared
-   * with what that writer left, so an older read never overwrites a newer write. One that keeps
-   * changing throws, and its caller's retry reads it later.
+   * with what that writer left, so an older read never overwrites a newer write. Its other chunks
+   * may by then hold the older values, though, so on the pass after a conflict every chunk is written
+   * again whatever the header says. One that keeps changing throws, and its caller's retry reads it
+   * later.
    */
   static void rewriteFromDatabase(
       VectorIndexService service, EntityLoader loader, String entityType, List<UUID> ids) {
     List<UUID> pending = ids;
+    Set<UUID> conflicted = Set.of();
     for (int attempt = 0; attempt < REWRITE_ATTEMPTS && !pending.isEmpty(); attempt++) {
-      pending = service.refreshChunkAccess(loader.load(entityType, pending)).changedMeanwhile();
+      pending =
+          service
+              .refreshChunkAccess(loader.load(entityType, pending), conflicted)
+              .changedMeanwhile();
+      conflicted = Set.copyOf(pending);
     }
     if (!pending.isEmpty()) {
       throw new IllegalStateException(

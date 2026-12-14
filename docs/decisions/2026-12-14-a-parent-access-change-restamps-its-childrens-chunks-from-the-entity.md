@@ -61,7 +61,10 @@ chunks of a table with an owner of its own.
   (with `retry_on_conflict`), and chunk 0 only for children whose other chunks all succeeded, over
   the version read. A failure leaves the old fingerprint, so the retry sees the child as stale. A
   chunk 0 another writer changed since it was read is left as written and the child is read again
-  from the database and compared, up to three times; then the lane part fails.
+  from the database and compared, up to three times; then the lane part fails. The other chunks
+  were written before chunk 0 conflicted, possibly with values older than what the other writer
+  left, so on the pass after a conflict every chunk of that child is written again whatever its
+  header's fingerprint now says.
 - The refresh thread waits at most 10 minutes for a page's lane parts. A part a full lane sheds
   completes at once, since its children are already on the retry queue. A page still queued past
   the wait keeps running while the next page is listed. The child scroll's keep-alive is that wait

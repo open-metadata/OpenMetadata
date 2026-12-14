@@ -788,6 +788,32 @@ class ChunkSetBoundTest {
   }
 
   /**
+   * A newer writer rewrites every chunk after the rewrite read the entity but before it writes, and
+   * the rewrite's older values then land on chunks 1..n while chunk 0 answers 409. The entity read
+   * anew matches the newer writer's header, so only forcing the rewrite of every chunk clears them.
+   */
+  @Test
+  void aRewriteWhoseHeaderConflictedWritesEveryChunkAgainWhateverTheHeaderNowSays() {
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.beforeEachBulk(
+        bulk -> {
+          if (bulk == 1) {
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(LIVE, chunks(3)));
+          }
+        });
+
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service, (type, ids) -> List.of(table), Entity.TABLE, List.of(table.getId()));
+
+    for (String id : cluster.chunkIds(LIVE, parentId)) {
+      assertEquals(
+          "bob", cluster.docs(LIVE).get(id).path("owners").get(0).path("name").asText(), id);
+    }
+  }
+
+  /**
    * A context file's sharing is part of its access fingerprint, not of its text, so a narrowed
    * share must reach every chunk through the access rewrite.
    */

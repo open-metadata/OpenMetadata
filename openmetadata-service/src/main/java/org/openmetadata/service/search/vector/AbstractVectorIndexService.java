@@ -1779,7 +1779,8 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
    * caller's retry carries the change once it can.
    */
   @Override
-  public ChunkAccessRefresh refreshChunkAccess(List<? extends EntityInterface<?>> entities) {
+  public ChunkAccessRefresh refreshChunkAccess(
+      List<? extends EntityInterface<?>> entities, Set<UUID> conflicted) {
     List<EntityInterface<?>> dataAssets =
         entities.stream()
             .filter(entity -> !OntologyTermSearch.isTerm(entity.getEntityReference().getType()))
@@ -1788,14 +1789,14 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     ChunkAccessRefresh refreshed = ChunkAccessRefresh.NONE;
     if (!dataAssets.isEmpty()) {
       requireChunkIndexForWrite();
-      refreshed = refreshChunkAccessIn(getChunkIndexName(), dataAssets);
-      mirrorChunkAccessToStagedGeneration(dataAssets);
+      refreshed = refreshChunkAccessIn(getChunkIndexName(), dataAssets, conflicted);
+      mirrorChunkAccessToStagedGeneration(dataAssets, conflicted);
     }
     return refreshed;
   }
 
   private ChunkAccessRefresh refreshChunkAccessIn(
-      String indexName, List<EntityInterface<?>> entities) {
+      String indexName, List<EntityInterface<?>> entities, Set<UUID> conflicted) {
     Map<String, StoredChunks> stored =
         chunkSets.readStoredChunks(
             indexName, entities.stream().map(entity -> entity.getId().toString()).toList());
@@ -1804,7 +1805,9 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     for (EntityInterface<?> entity : entities) {
       StoredChunks chunks = stored.get(entity.getId().toString());
       withChunks += chunks.header() == null ? 0 : 1;
-      if (chunks.header() != null && accessMetadataChanged(entity, chunks.header())) {
+      if (chunks.header() != null
+          && (conflicted.contains(entity.getId())
+              || accessMetadataChanged(entity, chunks.header()))) {
         updates.add(
             new ChunkSetStore.ChunkFieldsUpdate(
                 entity.getId().toString(),
@@ -1830,11 +1833,12 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
    * chunk 0 the recreate rewrote meanwhile was written from its own read of the entity, so it is not
    * compared again.
    */
-  private void mirrorChunkAccessToStagedGeneration(List<EntityInterface<?>> entities) {
+  private void mirrorChunkAccessToStagedGeneration(
+      List<EntityInterface<?>> entities, Set<UUID> conflicted) {
     String staged = resolveChunkSinkTarget();
     if (staged != null) {
       try {
-        refreshChunkAccessIn(staged, entities);
+        refreshChunkAccessIn(staged, entities, conflicted);
       } catch (RuntimeException e) {
         logMissedMirror(staged, entities.getFirst().getId().toString(), e);
       }

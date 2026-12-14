@@ -120,6 +120,18 @@ public interface VectorIndexService {
    * the old values until the entity's next update or a reindex re-embeds them.
    */
   default ChunkAccessRefresh refreshChunkAccess(List<? extends EntityInterface<?>> entities) {
+    return refreshChunkAccess(entities, Set.of());
+  }
+
+  /**
+   * As {@link #refreshChunkAccess(List)}, and the chunks of every entity in {@code conflicted} are
+   * written again whatever their header's access fingerprint says. These are the entities whose
+   * chunk 0 conflicted on the previous pass: another writer had rewritten them in between, while
+   * this rewrite's older values had already landed on their other chunks, so a header that now
+   * matches says nothing about those chunks.
+   */
+  default ChunkAccessRefresh refreshChunkAccess(
+      List<? extends EntityInterface<?>> entities, Set<UUID> conflicted) {
     return ChunkAccessRefresh.NONE;
   }
 
