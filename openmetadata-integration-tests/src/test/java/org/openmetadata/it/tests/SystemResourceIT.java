@@ -536,6 +536,45 @@ public class SystemResourceIT {
     }
   }
 
+  @Test
+  void contextHealthSettingsRoundTripAdminOnly() throws Exception {
+    String path = "/v1/system/settings/" + SettingsType.CONTEXT_HEALTH_SETTINGS.value();
+    String body =
+        MAPPER.writeValueAsString(
+            Map.of(
+                "config_type",
+                SettingsType.CONTEXT_HEALTH_SETTINGS.value(),
+                "config_value",
+                Map.of(
+                    "schedule",
+                    "0 3 * * *",
+                    "fixThresholds",
+                    Map.of("minConversations", 25, "minUsers", 4),
+                    "privacy",
+                    Map.of("sampleVisibility", "NOBODY"))));
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT, "/v1/system/settings", body, RequestOptions.builder().build());
+
+    String stored =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, path, null, RequestOptions.builder().build());
+    JsonNode sent = MAPPER.readTree(body).path("config_value");
+    JsonNode returned = MAPPER.readTree(stored).path("config_value");
+    sent.fieldNames().forEachRemaining(field -> assertEquals(sent.get(field), returned.get(field)));
+    assertEquals(
+        403,
+        statusOf(
+            () ->
+                SdkClients.user1Client()
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET, path, null, RequestOptions.builder().build())));
+  }
+
   private static String otherAppMode(String appConfigurationJson) throws Exception {
     String current =
         MAPPER.readTree(appConfigurationJson).path("config_value").path("defaultAppMode").asText();
