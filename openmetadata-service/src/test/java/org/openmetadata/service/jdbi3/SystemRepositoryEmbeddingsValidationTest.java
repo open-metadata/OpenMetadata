@@ -87,14 +87,14 @@ class SystemRepositoryEmbeddingsValidationTest {
     StepValidation result = systemRepository.getEmbeddingsValidation(appConfig);
 
     assertTrue(result.getPassed());
-    assertTrue(result.getMessage().contains("working correctly"));
+    assertTrue(result.getMessage().contains("Embedding generation succeeded."));
   }
 
   @Test
   void reportsIncompatibleMappingsWhenTheProviderIsAvailable() {
     when(searchRepository.getVectorIndexService()).thenReturn(mock(VectorIndexService.class));
     String message = "Recreate OpenSearch indexes with incompatible embeddings: table_search_index";
-    when(searchRepository.getEmbeddingMappingError()).thenReturn(Optional.of(message));
+    when(searchRepository.reconcileEmbeddingMappings()).thenReturn(Optional.of(message));
 
     StepValidation result = systemRepository.getEmbeddingsValidation(appConfig);
 
@@ -235,7 +235,7 @@ class SystemRepositoryEmbeddingsValidationTest {
     StepValidation result = systemRepository.getEmbeddingsValidation(appConfig);
 
     assertTrue(result.getPassed(), "ES embeddings validation should pass when the client works");
-    assertTrue(result.getMessage().startsWith("Embeddings are working correctly."));
+    assertTrue(result.getMessage().startsWith("Embedding generation succeeded."));
     assertFalse(
         result.getMessage().contains("pipeline"), "no engine has a search pipeline to report on");
   }

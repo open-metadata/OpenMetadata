@@ -109,6 +109,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.Getter;
@@ -1017,7 +1018,7 @@ public class SearchRepository {
 
       if (cfg.getSearchType() == ElasticSearchConfiguration.SearchType.OPENSEARCH) {
         OpenSearchClient openSearch = (OpenSearchClient) getSearchClient();
-        openSearchEmbeddingMappings(openSearch).check(true).ifPresent(LOG::error);
+        reconcileEmbeddingMappings().ifPresent(LOG::error);
         OpenSearchVectorService.init(openSearch.getNewClient(), embeddingClient);
         this.vectorIndexService = OpenSearchVectorService.getInstance();
       } else {
@@ -1043,23 +1044,40 @@ public class SearchRepository {
     }
   }
 
-  public Optional<String> getEmbeddingMappingError() {
+  public Optional<String> reconcileEmbeddingMappings() {
+    return reconcileEmbeddingMappings(this::embeddingMappingTargets);
+  }
+
+  void reconcileStagedEmbeddingMapping(String index) {
+    reconcileEmbeddingMappings(() -> List.of(index)).ifPresent(LOG::error);
+  }
+
+  private Optional<String> reconcileEmbeddingMappings(Supplier<List<String>> targets) {
     Optional<String> error = Optional.empty();
-    if (embeddingClient != null && getSearchClient() instanceof OpenSearchClient openSearch) {
-      error = openSearchEmbeddingMappings(openSearch).check(false);
+    try {
+      if (embeddingClient != null && getSearchClient() instanceof OpenSearchClient openSearch) {
+        error =
+            new OpenSearchEmbeddingMappings(
+                    openSearch.getNewClient(), targets.get(), embeddingClient.getDimension())
+                .reconcile();
+      }
+    } catch (RuntimeException failure) {
+      LOG.warn("Could not prepare OpenSearch embedding mapping inspection", failure);
+      error =
+          Optional.of(
+              "Could not inspect OpenSearch embedding mappings. Check the server logs and rerun Semantic Search validation.");
     }
     return error;
   }
 
-  private OpenSearchEmbeddingMappings openSearchEmbeddingMappings(OpenSearchClient client) {
-    List<String> indexNames =
-        managedIndexMappings().values().stream()
-            .map(mapping -> mapping.getIndexName(clusterAlias))
-            .distinct()
-            .sorted()
-            .toList();
-    return new OpenSearchEmbeddingMappings(
-        client.getNewClient(), indexNames, embeddingClient.getDimension());
+  private List<String> embeddingMappingTargets() {
+    return Stream.concat(
+            managedIndexMappings().values().stream()
+                .map(mapping -> mapping.getIndexName(clusterAlias)),
+            activeStagedIndices.values().stream())
+        .distinct()
+        .sorted()
+        .toList();
   }
 
   private static int resolveKnnNumCandidatesMultiplier(ElasticSearchConfiguration cfg) {
@@ -1144,6 +1162,7 @@ public class SearchRepository {
           entityType);
       return;
     }
+    reconcileStagedEmbeddingMapping(stagedIndex);
     activeStagedIndices.put(canonical, stagedIndex);
     LOG.info(
         "Routing live writes for canonical index '{}' (entity '{}') to staged index '{}' until reindex promotes it",

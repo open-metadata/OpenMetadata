@@ -8,10 +8,10 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.TreeSet;
 import lombok.extern.slf4j.Slf4j;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
-import os.org.opensearch.client.opensearch._types.OpenSearchException;
 import os.org.opensearch.client.opensearch._types.mapping.Property;
 import os.org.opensearch.client.opensearch.indices.GetIndexResponse;
 import os.org.opensearch.client.opensearch.indices.IndexState;
@@ -38,45 +38,61 @@ public final class OpenSearchEmbeddingMappings {
     this.dimension = dimension;
   }
 
-  public Optional<String> check(boolean reconcile) {
-    Optional<String> error;
-    try {
-      Set<String> incompatible = new TreeSet<>();
-      for (List<String> batch : Lists.partition(indexNames, INDEX_BATCH_SIZE)) {
-        inspectBatch(batch, reconcile, incompatible);
+  public Optional<String> reconcile() {
+    Report report = new Report();
+    for (List<String> batch : Lists.partition(indexNames, INDEX_BATCH_SIZE)) {
+      try {
+        getIndices(batch).result().forEach((name, index) -> inspect(name, index, report));
+      } catch (IOException | RuntimeException failure) {
+        LOG.warn(
+            "Could not inspect OpenSearch embedding mappings for {}: {}",
+            batch,
+            failure.getMessage(),
+            failure);
+        report.uninspected.addAll(batch);
       }
-      error =
-          incompatible.isEmpty()
-              ? Optional.empty()
-              : Optional.of(
-                  "OpenSearch embedding mappings are missing or incompatible on "
-                      + incompatible
-                      + ". Recreate the affected indexes with the Search Indexing application.");
-    } catch (IOException | OpenSearchException failure) {
-      LOG.debug("Could not inspect OpenSearch embedding mappings", failure);
-      error =
-          Optional.of(
-              "Could not inspect OpenSearch embedding mappings. Check search cluster access.");
     }
-    return error;
+    return report.error();
   }
 
-  private void inspectBatch(List<String> batch, boolean reconcile, Set<String> incompatible)
-      throws IOException {
-    for (var entry : getIndices(batch).result().entrySet()) {
-      IndexState index = entry.getValue();
-      if (index.mappings() != null
-          && index.mappings().properties().containsKey(FINGERPRINT_FIELD)) {
-        Action action =
-            action(
-                hasKnnEnabled(index),
-                index.mappings().properties().get(EMBEDDING_FIELD),
-                dimension);
-        if (action == Action.REINDEX
-            || (action == Action.ADD && (!reconcile || !addEmbeddingField(entry.getKey())))) {
-          incompatible.add(entry.getKey());
-        }
+  private void inspect(String name, IndexState index, Report report) {
+    if (index.mappings() != null && index.mappings().properties().containsKey(FINGERPRINT_FIELD)) {
+      Property embedding = index.mappings().properties().get(EMBEDDING_FIELD);
+      Action action = action(hasKnnEnabled(index), embedding, dimension);
+      if (action == Action.REINDEX) {
+        report.recreate.add(name);
+      } else if (action == Action.ADD && !addEmbeddingField(name)) {
+        report.repairable.add(name);
       }
+    }
+  }
+
+  private static final class Report {
+    private final Set<String> repairable = new TreeSet<>();
+    private final Set<String> recreate = new TreeSet<>();
+    private final Set<String> uninspected = new TreeSet<>();
+
+    private Optional<String> error() {
+      StringJoiner message = new StringJoiner(" ");
+      if (!repairable.isEmpty()) {
+        message.add(
+            "Missing OpenSearch embedding fields repairable in place "
+                + repairable
+                + ". Resolve the mapping warning and rerun Semantic Search validation to retry.");
+      }
+      if (!recreate.isEmpty()) {
+        message.add(
+            "OpenSearch indexes that need a recreate reindex "
+                + recreate
+                + ". Ensure compatible k-NN support, then run the Search Indexing application once for these entities.");
+      }
+      if (!uninspected.isEmpty()) {
+        message.add(
+            "Could not inspect OpenSearch embedding mappings for "
+                + uninspected
+                + ". Check cluster access and rerun Semantic Search validation.");
+      }
+      return message.length() == 0 ? Optional.empty() : Optional.of(message.toString());
     }
   }
 
@@ -109,8 +125,15 @@ public final class OpenSearchEmbeddingMappings {
                           .index(index)
                           .properties(EMBEDDING_FIELD, OsUtils.embeddingProperty(dimension)))
               .acknowledged();
-    } catch (IOException | OpenSearchException failure) {
-      LOG.debug("Could not add the embedding mapping to OpenSearch index {}", index, failure);
+      if (!added) {
+        LOG.warn("OpenSearch did not acknowledge the embedding mapping for {}", index);
+      }
+    } catch (IOException | RuntimeException failure) {
+      LOG.warn(
+          "Could not add the embedding mapping to OpenSearch index {}: {}",
+          index,
+          failure.getMessage(),
+          failure);
     }
     return added;
   }

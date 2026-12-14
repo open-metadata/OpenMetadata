@@ -906,7 +906,7 @@ class OsUtilsTest {
     JsonNode root =
         org.openmetadata.schema.utils.JsonUtils.readTree(
             """
-            {"settings":{"index":{}},"mappings":{"properties":{"fingerprint":{"type":"keyword"}}}}
+            {"mappings":{"properties":{"fingerprint":{"type":"keyword"}}}}
             """);
 
     try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {

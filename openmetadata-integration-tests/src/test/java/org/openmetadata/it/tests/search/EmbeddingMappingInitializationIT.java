@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executors;
 import org.apache.commons.lang3.reflect.FieldUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -31,7 +32,11 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.handlers.SearchIndexHandler;
+import org.openmetadata.service.search.DefaultRecreateHandler;
+import org.openmetadata.service.search.EntityReindexContext;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.opensearch.OpenSearchClient;
+import org.openmetadata.service.search.opensearch.OpenSearchEmbeddingMappings;
 import org.openmetadata.service.search.vector.ChunkIndexCleanup;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
@@ -66,6 +71,8 @@ class EmbeddingMappingInitializationIT {
     String legacyIndex = indexName(repository, Entity.TOPIC);
     String canonicalAlias = indexName(repository, Entity.DATABASE_SCHEMA);
     String unmappedPopulatedIndex = canonicalAlias + "_rebuild_probe";
+    String wrongDimension = indexName(repository, Entity.DASHBOARD);
+    String staged = legacyIndex + "_rebuild_probe";
     try (HttpClient http = HttpClient.newHttpClient();
         var cleanup = mockStatic(ChunkIndexCleanup.class)) {
       cleanup
@@ -98,26 +105,43 @@ class EmbeddingMappingInitializationIT {
       send(http, cluster, "PUT", "/" + canonicalAlias + "/_doc/1", "{\"name\":\"stored\"}");
       JsonNode populatedBefore = embeddingMapping(http, cluster, populatedIndex);
 
+      if (openSearch) {
+        send(
+            http,
+            cluster,
+            "PUT",
+            "/" + wrongDimension,
+            """
+          {"settings":{"index":{"knn":true}},"mappings":{"properties":{
+            "fingerprint":{"type":"keyword"},"embedding":{"type":"knn_vector","dimension":512}}}}
+          """);
+      }
       repository.initializeVectorSearchService();
+      var initialized = repository.getVectorIndexService();
+      repository.initializeVectorSearchService();
+      assertThat(repository.getVectorIndexService()).isSameAs(initialized);
 
       assertThat(repository.getVectorIndexService()).isNotNull();
       if (openSearch) {
         assertKnn(embeddingMapping(http, cluster, emptyIndex));
         assertKnn(embeddingMapping(http, cluster, unmappedPopulatedIndex));
         assertThat(populatedBefore.path("type").asText()).isEqualTo("float");
-        assertThat(repository.getEmbeddingMappingError())
+        assertThat(repository.reconcileEmbeddingMappings())
             .hasValueSatisfying(
                 message ->
                     assertThat(message)
-                        .contains(populatedIndex, legacyIndex)
+                        .contains(populatedIndex, legacyIndex, wrongDimension)
                         .doesNotContain(emptyIndex, unmappedPopulatedIndex));
+        assertThat(embeddingMapping(http, cluster, wrongDimension).path("dimension").asInt())
+            .isEqualTo(512);
+        assertSearchable(http, cluster, emptyIndex);
       } else {
         assertThat(populatedBefore.path("type").asText()).isEqualTo("dense_vector");
         assertThat(populatedBefore.path("dims").asInt()).isEqualTo(DIMENSION);
         assertThat(embeddingMapping(http, cluster, emptyIndex)).isEqualTo(emptyBefore);
         assertThat(embeddingMapping(http, cluster, unmappedPopulatedIndex).isMissingNode())
             .isTrue();
-        assertThat(repository.getEmbeddingMappingError()).isEmpty();
+        assertThat(repository.reconcileEmbeddingMappings()).isEmpty();
       }
       assertThat(embeddingMapping(http, cluster, legacyIndex).isMissingNode()).isTrue();
       assertThat(embeddingMapping(http, cluster, populatedIndex)).isEqualTo(populatedBefore);
@@ -131,9 +155,26 @@ class EmbeddingMappingInitializationIT {
                   .path("found")
                   .asBoolean())
           .isTrue();
+      if (openSearch) {
+        assertStagedPromotion(http, cluster, legacyIndex, staged);
+        for (String index : List.of(populatedIndex, wrongDimension)) {
+          send(http, cluster, "DELETE", "/" + index, null);
+          send(http, cluster, "PUT", "/" + index, reservedMapping());
+        }
+        assertConcurrentRepair(repository, populatedIndex);
+        assertThat(repository.reconcileEmbeddingMappings()).isEmpty();
+        assertKnn(embeddingMapping(http, cluster, populatedIndex));
+        assertKnn(embeddingMapping(http, cluster, wrongDimension));
+      }
     } finally {
       for (String index :
-          List.of(emptyIndex, populatedIndex, unmappedPopulatedIndex, legacyIndex)) {
+          List.of(
+              emptyIndex,
+              populatedIndex,
+              unmappedPopulatedIndex,
+              staged,
+              wrongDimension,
+              legacyIndex)) {
         repository.getSearchClient().deleteIndex(index);
       }
       repository.getSearchClient().close();
@@ -147,6 +188,55 @@ class EmbeddingMappingInitializationIT {
       FieldUtils.writeStaticField(vectorServiceClass, "instance", previousVectorService, true);
       Entity.setSearchRepository(previous);
     }
+  }
+
+  private static void assertConcurrentRepair(SearchRepository repository, String index)
+      throws Exception {
+    var client = ((OpenSearchClient) repository.getSearchClient()).getNewClient();
+    var first = new OpenSearchEmbeddingMappings(client, List.of(index), DIMENSION);
+    var second = new OpenSearchEmbeddingMappings(client, List.of(index), DIMENSION);
+    try (var tasks = Executors.newVirtualThreadPerTaskExecutor()) {
+      var left = tasks.submit(first::reconcile);
+      var right = tasks.submit(second::reconcile);
+      assertThat(left.get()).isEmpty();
+      assertThat(right.get()).isEmpty();
+    }
+  }
+
+  private static void assertStagedPromotion(
+      HttpClient http, URI cluster, String legacyIndex, String staged) throws Exception {
+    send(http, cluster, "PUT", "/" + staged, reservedMapping());
+    var context =
+        EntityReindexContext.builder()
+            .entityType(Entity.TOPIC)
+            .canonicalIndex(legacyIndex)
+            .stagedIndex(staged)
+            .build();
+    assertThat(new DefaultRecreateHandler().promoteEntityIndex(context, true)).isTrue();
+    assertKnn(embeddingMapping(http, cluster, staged));
+    assertThat(send(http, cluster, "GET", "/_alias/" + legacyIndex, null).has(staged)).isTrue();
+  }
+
+  private static String reservedMapping() {
+    return """
+        {"settings":{"index":{"knn":true}},"mappings":{"properties":{"fingerprint":{"type":"keyword"}}}}
+        """;
+  }
+
+  private static void assertSearchable(HttpClient http, URI cluster, String index)
+      throws Exception {
+    var vector = Collections.nCopies(DIMENSION, 1.0);
+    send(
+        http,
+        cluster,
+        "PUT",
+        "/" + index + "/_doc/probe?refresh=true",
+        JsonUtils.pojoToJson(Map.of("embedding", vector)));
+    var query =
+        Map.of("query", Map.of("knn", Map.of("embedding", Map.of("vector", vector, "k", 1))));
+    var result = send(http, cluster, "POST", "/" + index + "/_search", JsonUtils.pojoToJson(query));
+    assertThat(result.at("/_shards/failed").asInt(-1)).isZero();
+    assertThat(result.at("/hits/hits/0/_id").asText()).isEqualTo("probe");
   }
 
   private static String indexName(SearchRepository repository, String entityType) {

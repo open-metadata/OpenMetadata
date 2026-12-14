@@ -41,6 +41,7 @@ import os.org.opensearch.client.json.JsonData;
 import os.org.opensearch.client.json.jackson.JacksonJsonpMapper;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.opensearch._types.FieldValue;
+import os.org.opensearch.client.opensearch._types.OpenSearchException;
 import os.org.opensearch.client.opensearch._types.SortOrder;
 import os.org.opensearch.client.opensearch._types.aggregations.Aggregation;
 import os.org.opensearch.client.opensearch._types.mapping.FieldType;
@@ -707,6 +708,41 @@ public class OsUtils {
    * @return Transformed index mapping content for OpenSearch
    */
   public static String enrichIndexMappingForOpenSearch(String indexMappingContent) {
+    JsonNode root = transformIndexMapping(indexMappingContent);
+    addKnnVectorSettings(root);
+    return root.toString();
+  }
+
+  @FunctionalInterface
+  interface MappingWriter {
+    void write(String mapping) throws IOException;
+  }
+
+  static final class TemplateRejected extends IOException {
+    TemplateRejected(String reason) {
+      super(reason);
+    }
+  }
+
+  static void provisionEntityMapping(String name, String content, MappingWriter writer)
+      throws IOException {
+    JsonNode root = transformIndexMapping(content);
+    boolean enriched = addKnnVectorSettings(root);
+    try {
+      writer.write(root.toString());
+    } catch (OpenSearchException | TemplateRejected rejection) {
+      if (!enriched || (rejection instanceof OpenSearchException error && error.status() != 400)) {
+        throw rejection;
+      }
+      LOG.warn(
+          "OpenSearch rejected {} with vector settings ({}). Retrying without vectors. Enable compatible k-NN support and recreate affected indexes.",
+          name,
+          rejection.getMessage());
+      writer.write(transformIndexMapping(content).toString());
+    }
+  }
+
+  private static JsonNode transformIndexMapping(String indexMappingContent) {
     if (nullOrEmpty(indexMappingContent)) {
       throw new IllegalArgumentException("Empty Index Mapping Content.");
     }
@@ -726,10 +762,7 @@ public class OsUtils {
       ((ObjectNode) rootNode).set("mappings", transformedMappings);
     }
 
-    // Add knn_vector settings for embedding-enabled indexes
-    addKnnVectorSettings(rootNode);
-
-    return rootNode.toString();
+    return rootNode;
   }
 
   public static ObjectNode loadVectorIndexMapping() {
@@ -743,13 +776,15 @@ public class OsUtils {
     }
   }
 
-  static void addKnnVectorSettings(JsonNode rootNode) {
+  static boolean addKnnVectorSettings(JsonNode rootNode) {
+    boolean enriched = false;
     SearchRepository searchRepository = Entity.getSearchRepository();
     JsonNode mappings = rootNode.path("mappings");
     if (searchRepository != null
         && searchRepository.isVectorEmbeddingEnabled()
         && mappings.path("properties") instanceof ObjectNode properties
         && properties.has(FINGERPRINT_FIELD)) {
+      enriched = true;
       // index.knn is final. Reserve it at creation even when the provider is unavailable.
       applyKnnIndexSettings(((ObjectNode) rootNode).withObject("/settings/index"));
       EmbeddingClient client = searchRepository.getEmbeddingClient();
@@ -760,6 +795,7 @@ public class OsUtils {
             EMBEDDING_FIELD, JsonUtils.readTree(embeddingProperty(dimension).toJsonString()));
       }
     }
+    return enriched;
   }
 
   private static void applyKnnIndexSettings(ObjectNode indexSettings) {

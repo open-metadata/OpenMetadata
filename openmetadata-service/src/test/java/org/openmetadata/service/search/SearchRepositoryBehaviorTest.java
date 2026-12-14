@@ -4286,6 +4286,8 @@ class SearchRepositoryBehaviorTest {
     OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
 
     when(openSearchClient.getNewClient()).thenReturn(rawClient);
+    when(rawClient._transport().options())
+        .thenThrow(new IllegalStateException("inspection unavailable"));
     lenient()
         .when(openSearchClient.getBulkConnectionBudget())
         .thenReturn(BulkConnectionBudget.forPoolCapacity(1_000));

@@ -1416,7 +1416,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private StepValidation validateInitializedEmbeddings(
       SearchRepository searchRepository, String description, String configMessage) {
     StepValidation result = new StepValidation().withDescription(description);
-    Optional<String> mappingError = searchRepository.getEmbeddingMappingError();
+    Optional<String> mappingError = searchRepository.reconcileEmbeddingMappings();
     if (mappingError.isPresent()) {
       result.withMessage(mappingError.get()).withPassed(false);
     } else {
@@ -1495,7 +1495,10 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
     return embeddingsValidation
         .withDescription(description)
-        .withMessage(String.format("Embeddings are working correctly. %s", configMessage))
+        .withMessage(
+            String.format(
+                "Embedding generation succeeded. Historical vector coverage was not checked. %s",
+                configMessage))
         .withPassed(true);
   }
 

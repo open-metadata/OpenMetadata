@@ -138,8 +138,15 @@ public class OpenSearchGenericManager implements GenericClient {
     if (!isClientAvailable) {
       throw new IOException("OpenSearch client is not available. Cannot create index template.");
     }
+    OsUtils.provisionEntityMapping(
+        templateName,
+        mappingContent,
+        content -> putIndexTemplate(templateName, indexPattern, content));
+  }
+
+  private void putIndexTemplate(String templateName, String indexPattern, String transformedContent)
+      throws IOException {
     try {
-      String transformedContent = OsUtils.enrichIndexMappingForOpenSearch(mappingContent);
       ObjectMapper mapper = new ObjectMapper();
       ObjectNode body = mapper.createObjectNode();
       body.putArray("index_patterns").add(indexPattern);
@@ -160,6 +167,10 @@ public class OpenSearchGenericManager implements GenericClient {
                   .build())) {
         int statusCode = response.getStatus();
         String responseBody = response.getBody().map(Body::bodyAsString).orElse("");
+        if (statusCode == 400) {
+          throw new OsUtils.TemplateRejected(
+              mapper.readTree(responseBody).path("error").path("reason").asText("HTTP 400"));
+        }
         boolean acknowledged = mapper.readTree(responseBody).path("acknowledged").asBoolean(false);
         if (statusCode == 200 && acknowledged) {
           LOG.debug("Successfully created/updated index template: {}", templateName);
@@ -177,7 +188,6 @@ public class OpenSearchGenericManager implements GenericClient {
         }
       }
     } catch (OpenSearchException e) {
-      LOG.error("Failed to create/update index template: {}", templateName, e);
       throw e;
     } catch (IOException e) {
       throw e;
