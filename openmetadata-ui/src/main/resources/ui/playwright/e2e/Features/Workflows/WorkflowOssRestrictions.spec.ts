@@ -191,7 +191,7 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
     });
 
     test.describe('Test workflow — edit mode: task node config', () => {
-      test('editing the threshold and the no-approver strategy then saving fires PUT API with both', async ({
+      test('editing the threshold, the owner fallback and the no-approver strategy then saving fires PUT API with all three', async ({
         page,
       }) => {
         await navigateToWorkflowDetailPage(page, workflowName);
@@ -217,6 +217,14 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
           ),
           strategyTrigger.filter({ hasText: 'Assign to admins' })
         );
+
+        const cascadeOwnersSwitch = sidebar
+          .getByTestId('user-approval-cascade-owners')
+          .getByRole('switch');
+
+        await expect(cascadeOwnersSwitch).not.toBeChecked();
+        await sidebar.getByTestId('user-approval-cascade-owners').click();
+        await expect(cascadeOwnersSwitch).toBeChecked();
 
         await sidebar.getByTestId('save-node-configuration-button').click();
         await expect(sidebar).not.toBeVisible();
@@ -247,12 +255,16 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
             name: string;
             config?: {
               approvalThreshold?: number;
-              assignees?: { emptyAssigneeStrategy?: string };
+              assignees?: {
+                cascadeOwners?: boolean;
+                emptyAssigneeStrategy?: string;
+              };
             };
           }>
         ).find((node) => node.name === 'ApprovalTask');
 
         expect(savedApprovalNode?.config?.approvalThreshold).toBe(2);
+        expect(savedApprovalNode?.config?.assignees?.cascadeOwners).toBe(true);
         expect(
           savedApprovalNode?.config?.assignees?.emptyAssigneeStrategy
         ).toBe('assignAdmins');
@@ -270,6 +282,11 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
             .getByTestId('user-approval-empty-assignee-strategy-select')
             .getByRole('button')
         ).toContainText('Assign to admins');
+        await expect(
+          reopenedSidebar
+            .getByTestId('user-approval-cascade-owners')
+            .getByRole('switch')
+        ).toBeChecked();
       });
     });
 
