@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-11 (initial)
 - **Deciders:** manerow
-- **Guard:** reviewer; for pipeline runs, `PipelineStatusTableSqlIT`
+- **Guard:** reviewer; for pipeline runs, `PipelineStatusTableSqlIT` (including
+  `#pipelineIdTakesTheCollationOfPipelineIdsOnMysql`)
 - **Related:** ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time,
   ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration,
   ADR:2026-11-11-a-data-migration-carries-its-own-logic
@@ -26,7 +27,10 @@ Every kind of time series follows one contract:
 - **Its own table**, holding that kind only. A migration never rewrites a table that holds other
   kinds.
 - **Owner by id.** The owning entity's id, never its FQN. A kind with no owning entity uses a
-  stable key of its own.
+  stable key of its own. On MySQL the owner id column takes the character set and collation of the
+  owner table's `id`, set by the migration that creates the table while it is still empty: MySQL
+  refuses to compare two columns with different collations, and an install keeps on its entity
+  tables the collation its database had when it was first set up (`PipelineRunIdCollationAlignment`).
 - **A primary key** on the event's real key, for example `(pipelineId, timestamp)`.
 - **A wall-clock time column**, the time ordering, date ranges and retention use, separate from any
   key a source chooses.

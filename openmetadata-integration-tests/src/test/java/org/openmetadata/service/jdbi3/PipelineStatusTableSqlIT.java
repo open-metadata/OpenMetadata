@@ -1,7 +1,10 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -16,6 +19,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlStatements;
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.jdbi.v3.sqlobject.SqlObjects;
 import org.junit.jupiter.api.Test;
@@ -33,6 +37,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareAnnotationSqlLocator;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
+import org.openmetadata.service.migration.utils.v220.PipelineRunIdCollationAlignment;
 import org.openmetadata.service.migration.utils.v220.PipelineStatusTableMigration;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.PipelineStatusUtils;
@@ -124,6 +129,45 @@ class PipelineStatusTableSqlIT {
   void runsMoveAndRankByTheirStartOnPostgres() {
     assumeTrue(ScratchDatabase.dialect() == ConnectionType.POSTGRES, "PostgreSQL only");
     ScratchDatabase.withJdbi(scratch -> check(scratch, ConnectionType.POSTGRES));
+  }
+
+  /**
+   * An install first set up with another default collation keeps it on pipeline_entity.id, and
+   * MySQL refuses to compare it with the run table's pipelineId. The migration gives pipelineId the
+   * collation of pipeline_entity.id before runs move, so every join of runs to pipelines works.
+   */
+  @Test
+  void pipelineIdTakesTheCollationOfPipelineIdsOnMysql() {
+    assumeTrue(ScratchDatabase.dialect() == ConnectionType.MYSQL, "MySQL only");
+    ScratchDatabase.withJdbi(
+        scratch -> {
+          try (Handle handle = scratch.open()) {
+            PipelineStatusTables.create(handle, ConnectionType.MYSQL);
+            handle.execute(
+                "ALTER TABLE pipeline_entity MODIFY id VARCHAR(36) "
+                    + "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+            PipelineStatusTables.addPipeline(handle, ConnectionType.MYSQL, FQN);
+            assertThrows(
+                UnableToExecuteStatementException.class,
+                () -> countPipelinesJoinedToRuns(handle),
+                "an older install's pipeline ids do not compare with the new table's");
+
+            assertTrue(PipelineRunIdCollationAlignment.alignOnMySql(handle));
+            assertEquals(1, countPipelinesJoinedToRuns(handle));
+            assertFalse(
+                PipelineRunIdCollationAlignment.alignOnMySql(handle),
+                "a second run changes nothing");
+          }
+        });
+  }
+
+  private static int countPipelinesJoinedToRuns(Handle handle) {
+    return handle
+        .createQuery(
+            "SELECT COUNT(*) FROM pipeline_entity pe "
+                + "LEFT JOIN pipeline_status_time_series pst ON pst.pipelineId = pe.id")
+        .mapTo(Integer.class)
+        .one();
   }
 
   @SuppressWarnings("unchecked")
