@@ -42,6 +42,23 @@ WHERE event_subscription_id IN
   (SELECT id FROM event_subscription_entity WHERE name = 'WorkflowEventConsumer');
 DELETE FROM event_subscription_entity WHERE name = 'WorkflowEventConsumer';
 
+-- The audit log's Quartz job goes with its class; the rest of the alert scheduler still runs. Its
+-- rows go children first, before the trigger and the job they reference.
+DELETE FROM QRTZ_FIRED_TRIGGERS
+WHERE SCHED_NAME = 'OMEventSubScheduler' AND JOB_GROUP = 'OMAuditLogJobGroup';
+DELETE FROM QRTZ_SIMPLE_TRIGGERS
+WHERE SCHED_NAME = 'OMEventSubScheduler' AND TRIGGER_GROUP = 'OMAuditLogJobGroup';
+DELETE FROM QRTZ_CRON_TRIGGERS
+WHERE SCHED_NAME = 'OMEventSubScheduler' AND TRIGGER_GROUP = 'OMAuditLogJobGroup';
+DELETE FROM QRTZ_SIMPROP_TRIGGERS
+WHERE SCHED_NAME = 'OMEventSubScheduler' AND TRIGGER_GROUP = 'OMAuditLogJobGroup';
+DELETE FROM QRTZ_BLOB_TRIGGERS
+WHERE SCHED_NAME = 'OMEventSubScheduler' AND TRIGGER_GROUP = 'OMAuditLogJobGroup';
+DELETE FROM QRTZ_TRIGGERS
+WHERE SCHED_NAME = 'OMEventSubScheduler' AND JOB_GROUP = 'OMAuditLogJobGroup';
+DELETE FROM QRTZ_JOB_DETAILS
+WHERE SCHED_NAME = 'OMEventSubScheduler' AND JOB_GROUP = 'OMAuditLogJobGroup';
+
 -- END change event consumers
 
 -- Remove persisted Quartz jobs before the app so startup cannot load its retired class.
