@@ -2224,13 +2224,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@emnapi/core@npm:1.11.2":
-  version: 1.11.2
-  resolution: "@emnapi/core@npm:1.11.2"
+"@emnapi/core@npm:2.0.0-beta.3":
+  version: 2.0.0-beta.3
+  resolution: "@emnapi/core@npm:2.0.0-beta.3"
   dependencies:
-    "@emnapi/wasi-threads": "npm:1.2.2"
+    "@emnapi/wasi-threads": "npm:2.2.0"
     tslib: "npm:^2.4.0"
-  checksum: 10c0/424ca1607f498e524eb58db1095e6cc2082986edfd84a74b116d4e2c6e43b5e9d557ea7f0d7b9adf7f6d5023e25ac2ed6bd08caf0043d3d8602598d79579c2cd
+  checksum: 10c0/24f093e7ce2d827ecc357f94f4ffb62f7c3354c0cae44280cdfe54e3566c2ce47b6fb3e3b8c0ab1f4094ed7551a8785cc7212721daaf766a62dd93c7828d4b56
   languageName: node
   linkType: hard
 
@@ -2244,12 +2244,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@emnapi/runtime@npm:1.11.2":
-  version: 1.11.2
-  resolution: "@emnapi/runtime@npm:1.11.2"
+"@emnapi/runtime@npm:2.0.0-beta.3":
+  version: 2.0.0-beta.3
+  resolution: "@emnapi/runtime@npm:2.0.0-beta.3"
   dependencies:
     tslib: "npm:^2.4.0"
-  checksum: 10c0/d8d500059fe9c0864571c79ce29439c1b6fb44d7ec4ac865a2aaaa7469194e5d91ebdc820cabd37c3d373478b725a8b60771733e4743cfef41fc86d9a1f2eab0
+  checksum: 10c0/d6ddee4458aacaaff5e83762e72adb369470319ffd3fe2ebf13db0750aecca026e84786ed67cf209afb94c4318d265e937276bcafd8b7e8a169e547a541e2df1
   languageName: node
   linkType: hard
 
@@ -2262,21 +2262,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@emnapi/wasi-threads@npm:1.2.2":
-  version: 1.2.2
-  resolution: "@emnapi/wasi-threads@npm:1.2.2"
-  dependencies:
-    tslib: "npm:^2.4.0"
-  checksum: 10c0/f0dc8269d6b20ae5a7c7b36e7a6a333452009d461038ef4febb29da2f3f78c1e2b1576d7e8970a5c5789ed3caedc1f80f5b0c2a5373bdaf8d03b20432bb55747
-  languageName: node
-  linkType: hard
-
 "@emnapi/wasi-threads@npm:1.2.3, @emnapi/wasi-threads@npm:^1.2.3":
   version: 1.2.3
   resolution: "@emnapi/wasi-threads@npm:1.2.3"
   dependencies:
     tslib: "npm:^2.4.0"
   checksum: 10c0/5aed84bc5dbe867973b20406ca1ed95661a4892ecaef80378fdf2d37424b3f7b9c428df8a3e1d82b783a3345a530032bf049e699e1f113ea52203c3e9b4e6ce5
+  languageName: node
+  linkType: hard
+
+"@emnapi/wasi-threads@npm:2.2.0":
+  version: 2.2.0
+  resolution: "@emnapi/wasi-threads@npm:2.2.0"
+  dependencies:
+    tslib: "npm:^2.4.0"
+  checksum: 10c0/27c6574fecf7bdb3db0f1da61833b61311ec98d9b6910b629da663ade5cae97fb1bc10ae39902d7771210d845e0e7039378138a1f892b2753a496b899be3c378
   languageName: node
   linkType: hard
 
@@ -2631,24 +2631,24 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@fontsource-variable/geist-mono@npm:^5.3.0":
-  version: 5.3.0
-  resolution: "@fontsource-variable/geist-mono@npm:5.3.0"
-  checksum: 10c0/21a4097b3ccce08cbc181199f68a9193adc17d997ef8d883eab7565c6d79a82b2f8d7656f32f97b66f1f0b4ebba78a1a822c6318d55e0c5f572d74683ab036ee
-  languageName: node
-  linkType: hard
-
-"@fontsource-variable/inter@npm:^5.3.0":
-  version: 5.3.0
-  resolution: "@fontsource-variable/inter@npm:5.3.0"
-  checksum: 10c0/46fbe41e8482a718f99634c8254346c6081d615415059be12e177224c903d688199125967825e75d4b8122668fd83f70880e11d4e02d08c20b503c65fe2a96d1
-  languageName: node
-  linkType: hard
-
-"@fontsource/source-code-pro@npm:^5.3.1":
+"@fontsource-variable/geist-mono@npm:^5.3.1":
   version: 5.3.1
-  resolution: "@fontsource/source-code-pro@npm:5.3.1"
-  checksum: 10c0/1519574b40bcbad04a4f62d523e15b1b6b3c20e786175e950ddfcfa6bca6518a38b1657c97d3c3119a65e2dca623d08fbfcb6458b188f4a9dba0bda0033be38f
+  resolution: "@fontsource-variable/geist-mono@npm:5.3.1"
+  checksum: 10c0/cba6ea25010edf12d17ca6a70470b1590589612042ba071d9af31e6af8be071279cdf3dbeaf290a46c0d220e8e31e7f8d6c6b952669abff3affdffa87c9d5ba0
+  languageName: node
+  linkType: hard
+
+"@fontsource-variable/inter@npm:^5.3.1":
+  version: 5.3.1
+  resolution: "@fontsource-variable/inter@npm:5.3.1"
+  checksum: 10c0/2a60ab350b2f0c7dad7efd85eafb8bfa9040dc090cb4c9bf09b5f2f3eea8298a5bf846fb8b7d9eb49ce8981eb42f543bfb629d6fd11ab0057b702bde5041e18a
+  languageName: node
+  linkType: hard
+
+"@fontsource/source-code-pro@npm:^5.3.2":
+  version: 5.3.2
+  resolution: "@fontsource/source-code-pro@npm:5.3.2"
+  checksum: 10c0/599701b01ee8c0cab66c8d45918b5f941b8201ec47be88b4e793122ec991b3c4ec81cc79842915be9a9a89c92a81612855370ad2a5aa29c5d771aff65f1c17d0
   languageName: node
   linkType: hard
 
@@ -2700,64 +2700,65 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@inquirer/ansi@npm:^2.1.0":
-  version: 2.1.0
-  resolution: "@inquirer/ansi@npm:2.1.0"
-  checksum: 10c0/e3712ba46f4141ef5fc3418773ad25a597494246f90e02d1264636f0ec76e478488b86b2db24ddcc17b9bcae0e1c95c16c1b779bd8e86f668cffb643a27be70d
+"@inquirer/ansi@npm:^2.1.2":
+  version: 2.1.2
+  resolution: "@inquirer/ansi@npm:2.1.2"
+  checksum: 10c0/dc5e6c77f98fc013a54b9781f33e6e18a35df66c9df2e5b178e7e1fcb5c9e1bfae41828a23f38912852382ab55fd4baaf43261b5879e37567a493deca01f6cd1
   languageName: node
   linkType: hard
 
-"@inquirer/confirm@npm:^6.0.11":
-  version: 6.4.0
-  resolution: "@inquirer/confirm@npm:6.4.0"
+"@inquirer/confirm@npm:^6.4.1":
+  version: 6.4.2
+  resolution: "@inquirer/confirm@npm:6.4.2"
   dependencies:
-    "@inquirer/core": "npm:^12.1.0"
-    "@inquirer/type": "npm:4.3.0"
+    "@inquirer/core": "npm:^12.1.2"
+    "@inquirer/type": "npm:4.3.2"
   peerDependencies:
     "@types/node": ">=18"
   peerDependenciesMeta:
     "@types/node":
       optional: true
-  checksum: 10c0/4f7c71fef404498a5b5687d77a70b5c2654e6e04667813f9ed6a75f700017e759d711e634201235b4315926bffb48af2a115abc14e00526b9e92b93cb2df7179
+  checksum: 10c0/6e5a857f4e0f5d738efbfb1f6a764b7b4311672c5b8c044915e7d083e882da287aa8a9a3971b1cdf20f0523e804c43450915f9ea38cbaeb95e06205c8e523d01
   languageName: node
   linkType: hard
 
-"@inquirer/core@npm:^12.1.0":
-  version: 12.1.0
-  resolution: "@inquirer/core@npm:12.1.0"
+"@inquirer/core@npm:^12.1.2":
+  version: 12.1.2
+  resolution: "@inquirer/core@npm:12.1.2"
   dependencies:
-    "@inquirer/ansi": "npm:^2.1.0"
-    "@inquirer/figures": "npm:^2.1.0"
-    "@inquirer/type": "npm:4.3.0"
+    "@inquirer/ansi": "npm:^2.1.2"
+    "@inquirer/figures": "npm:^2.1.1"
+    "@inquirer/type": "npm:4.3.2"
     cli-width: "npm:^4.1.0"
+    fast-string-width: "npm:^3.0.2"
     fast-wrap-ansi: "npm:^0.2.0"
-    mute-stream: "npm:^4.0.0"
+    mute-stream: "npm:^3.0.0"
     signal-exit: "npm:^4.1.0"
   peerDependencies:
     "@types/node": ">=18"
   peerDependenciesMeta:
     "@types/node":
       optional: true
-  checksum: 10c0/72c719eddd441f5c788e99654fbd63f4bf464ab1792fcd4cec160992ccfe95589abd180b6ca0812e8a953027534d42710db17ebb66a78e6dc84d25c827a9ee1d
+  checksum: 10c0/c7ceff4d0e94ec99800ffcd40c442a77b0766b173c318b0a68f889ad3d45e735d286702f8103062f545631381bef72fecf9f802edee8563f47217f96a15ce09a
   languageName: node
   linkType: hard
 
-"@inquirer/figures@npm:^2.1.0":
-  version: 2.1.0
-  resolution: "@inquirer/figures@npm:2.1.0"
-  checksum: 10c0/56c069a6e1dfa713befddc1c174b097181d5573ac165ef0c959fb344de9e07da8d320a2bba5401db1791392dfdbc3a09cff7220095aefa4f0ee7b48857dbf0e0
+"@inquirer/figures@npm:^2.1.1":
+  version: 2.1.1
+  resolution: "@inquirer/figures@npm:2.1.1"
+  checksum: 10c0/44a4de8f981499bdb5df3064c9ae12185ae7a0619afecbb130c195a7b3f02b9e433350b25122c990e9b9a1a8e2ce47bd9ca1dd070b7a545a88f53388a30fdcb0
   languageName: node
   linkType: hard
 
-"@inquirer/type@npm:4.3.0":
-  version: 4.3.0
-  resolution: "@inquirer/type@npm:4.3.0"
+"@inquirer/type@npm:4.3.2":
+  version: 4.3.2
+  resolution: "@inquirer/type@npm:4.3.2"
   peerDependencies:
     "@types/node": ">=18"
   peerDependenciesMeta:
     "@types/node":
       optional: true
-  checksum: 10c0/7d8732bf25189845676797ec0a17107f0935ac96d3a1165f974b06ec190e19d15ec9655ff27b81f5d37c7a5e44c22c81e4a1f181bfec45cc5aa6d9e77a8939f5
+  checksum: 10c0/2d0840d98ed955f288baead8ec26865604a33479ae05120996328e91998387b55c6fc26983b43d076f9b85e2b59993c8cb84de7ca6ed74adbdb1212e7a5e651a
   languageName: node
   linkType: hard
 
@@ -3335,9 +3336,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@mswjs/interceptors@npm:^0.45.11":
-  version: 0.45.14
-  resolution: "@mswjs/interceptors@npm:0.45.14"
+"@mswjs/interceptors@npm:^0.45.15":
+  version: 0.45.15
+  resolution: "@mswjs/interceptors@npm:0.45.15"
   dependencies:
     "@open-draft/until": "npm:^3.0.1"
     "@types/debug": "npm:^4.1.13"
@@ -3345,7 +3346,7 @@ __metadata:
     is-node-process: "npm:^1.2.0"
     outvariant: "npm:^1.4.3"
     rettime: "npm:^0.11.12"
-  checksum: 10c0/c01eb5271e706e2a7d3562869a647a79642726f94be74e0121d9f7b4feacdf24e0c4dc4a54dd49d37bbed8ec25bc7e9eac6b4dfb60fb8e6c121321c4fd1ff5ac
+  checksum: 10c0/948e9a5542ca65ae3003c041ca98ef34ce03ccde68230ec5a441e8a97c87b63c9b25a05f483fa9c5e68bdf938664aaa10a9c3bbe9b60081ed1966021a9ac215b
   languageName: node
   linkType: hard
 
@@ -3472,7 +3473,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@napi-rs/wasm-runtime@npm:^1.1.6, @napi-rs/wasm-runtime@npm:^1.2.2":
+"@napi-rs/wasm-runtime@npm:^1.2.2, @napi-rs/wasm-runtime@npm:~1.2.7":
   version: 1.2.7
   resolution: "@napi-rs/wasm-runtime@npm:1.2.7"
   dependencies:
@@ -3709,146 +3710,146 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@oxc-project/types@npm:^0.161.0":
+"@oxc-project/types@npm:0.161.0, @oxc-project/types@npm:=0.161.0, @oxc-project/types@npm:^0.161.0":
   version: 0.161.0
   resolution: "@oxc-project/types@npm:0.161.0"
   checksum: 10c0/2272648b7ef9b05dda3a06a3f2e43e64926636036d0d799be4f8ae0809fa49886f5bd530c71d6bda066e369e8a0dc3808ca0d5666e34d43aa9e98b167de5bf05
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-android-arm-eabi@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-android-arm-eabi@npm:11.24.2"
+"@oxc-resolver/binding-android-arm-eabi@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-android-arm-eabi@npm:11.25.0"
   conditions: os=android & cpu=arm
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-android-arm64@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-android-arm64@npm:11.24.2"
+"@oxc-resolver/binding-android-arm64@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-android-arm64@npm:11.25.0"
   conditions: os=android & cpu=arm64
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-darwin-arm64@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-darwin-arm64@npm:11.24.2"
+"@oxc-resolver/binding-darwin-arm64@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-darwin-arm64@npm:11.25.0"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-darwin-x64@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-darwin-x64@npm:11.24.2"
+"@oxc-resolver/binding-darwin-x64@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-darwin-x64@npm:11.25.0"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-freebsd-x64@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-freebsd-x64@npm:11.24.2"
+"@oxc-resolver/binding-freebsd-x64@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-freebsd-x64@npm:11.25.0"
   conditions: os=freebsd & cpu=x64
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-linux-arm-gnueabihf@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-linux-arm-gnueabihf@npm:11.24.2"
+"@oxc-resolver/binding-linux-arm-gnueabihf@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-linux-arm-gnueabihf@npm:11.25.0"
   conditions: os=linux & cpu=arm
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-linux-arm-musleabihf@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-linux-arm-musleabihf@npm:11.24.2"
+"@oxc-resolver/binding-linux-arm-musleabihf@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-linux-arm-musleabihf@npm:11.25.0"
   conditions: os=linux & cpu=arm
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-linux-arm64-gnu@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-linux-arm64-gnu@npm:11.24.2"
+"@oxc-resolver/binding-linux-arm64-gnu@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-linux-arm64-gnu@npm:11.25.0"
   conditions: os=linux & cpu=arm64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-linux-arm64-musl@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-linux-arm64-musl@npm:11.24.2"
+"@oxc-resolver/binding-linux-arm64-musl@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-linux-arm64-musl@npm:11.25.0"
   conditions: os=linux & cpu=arm64 & libc=musl
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-linux-ppc64-gnu@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-linux-ppc64-gnu@npm:11.24.2"
+"@oxc-resolver/binding-linux-ppc64-gnu@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-linux-ppc64-gnu@npm:11.25.0"
   conditions: os=linux & cpu=ppc64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-linux-riscv64-gnu@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-linux-riscv64-gnu@npm:11.24.2"
+"@oxc-resolver/binding-linux-riscv64-gnu@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-linux-riscv64-gnu@npm:11.25.0"
   conditions: os=linux & cpu=riscv64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-linux-riscv64-musl@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-linux-riscv64-musl@npm:11.24.2"
+"@oxc-resolver/binding-linux-riscv64-musl@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-linux-riscv64-musl@npm:11.25.0"
   conditions: os=linux & cpu=riscv64 & libc=musl
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-linux-s390x-gnu@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-linux-s390x-gnu@npm:11.24.2"
+"@oxc-resolver/binding-linux-s390x-gnu@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-linux-s390x-gnu@npm:11.25.0"
   conditions: os=linux & cpu=s390x & libc=glibc
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-linux-x64-gnu@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-linux-x64-gnu@npm:11.24.2"
+"@oxc-resolver/binding-linux-x64-gnu@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-linux-x64-gnu@npm:11.25.0"
   conditions: os=linux & cpu=x64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-linux-x64-musl@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-linux-x64-musl@npm:11.24.2"
+"@oxc-resolver/binding-linux-x64-musl@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-linux-x64-musl@npm:11.25.0"
   conditions: os=linux & cpu=x64 & libc=musl
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-openharmony-arm64@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-openharmony-arm64@npm:11.24.2"
+"@oxc-resolver/binding-openharmony-arm64@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-openharmony-arm64@npm:11.25.0"
   conditions: os=openharmony & cpu=arm64
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-wasm32-wasi@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-wasm32-wasi@npm:11.24.2"
+"@oxc-resolver/binding-wasm32-wasi@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-wasm32-wasi@npm:11.25.0"
   dependencies:
-    "@emnapi/core": "npm:1.11.2"
-    "@emnapi/runtime": "npm:1.11.2"
-    "@napi-rs/wasm-runtime": "npm:^1.1.6"
+    "@emnapi/core": "npm:2.0.0-beta.3"
+    "@emnapi/runtime": "npm:2.0.0-beta.3"
+    "@napi-rs/wasm-runtime": "npm:~1.2.7"
   conditions: cpu=wasm32
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-win32-arm64-msvc@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-win32-arm64-msvc@npm:11.24.2"
+"@oxc-resolver/binding-win32-arm64-msvc@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-win32-arm64-msvc@npm:11.25.0"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@oxc-resolver/binding-win32-x64-msvc@npm:11.24.2":
-  version: 11.24.2
-  resolution: "@oxc-resolver/binding-win32-x64-msvc@npm:11.24.2"
+"@oxc-resolver/binding-win32-x64-msvc@npm:11.25.0":
+  version: 11.25.0
+  resolution: "@oxc-resolver/binding-win32-x64-msvc@npm:11.25.0"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
@@ -4157,9 +4158,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rolldown/binding-android-arm-eabi@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-android-arm-eabi@npm:1.4.0"
+  conditions: os=android & cpu=arm
+  languageName: node
+  linkType: hard
+
 "@rolldown/binding-android-arm64@npm:1.3.4":
   version: 1.3.4
   resolution: "@rolldown/binding-android-arm64@npm:1.3.4"
+  conditions: os=android & cpu=arm64
+  languageName: node
+  linkType: hard
+
+"@rolldown/binding-android-arm64@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-android-arm64@npm:1.4.0"
   conditions: os=android & cpu=arm64
   languageName: node
   linkType: hard
@@ -4171,9 +4186,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rolldown/binding-darwin-arm64@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-darwin-arm64@npm:1.4.0"
+  conditions: os=darwin & cpu=arm64
+  languageName: node
+  linkType: hard
+
 "@rolldown/binding-darwin-x64@npm:1.3.4":
   version: 1.3.4
   resolution: "@rolldown/binding-darwin-x64@npm:1.3.4"
+  conditions: os=darwin & cpu=x64
+  languageName: node
+  linkType: hard
+
+"@rolldown/binding-darwin-x64@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-darwin-x64@npm:1.4.0"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
@@ -4185,9 +4214,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rolldown/binding-freebsd-x64@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-freebsd-x64@npm:1.4.0"
+  conditions: os=freebsd & cpu=x64
+  languageName: node
+  linkType: hard
+
 "@rolldown/binding-linux-arm-gnueabihf@npm:1.3.4":
   version: 1.3.4
   resolution: "@rolldown/binding-linux-arm-gnueabihf@npm:1.3.4"
+  conditions: os=linux & cpu=arm
+  languageName: node
+  linkType: hard
+
+"@rolldown/binding-linux-arm-gnueabihf@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-linux-arm-gnueabihf@npm:1.4.0"
   conditions: os=linux & cpu=arm
   languageName: node
   linkType: hard
@@ -4199,9 +4242,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rolldown/binding-linux-arm64-gnu@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-linux-arm64-gnu@npm:1.4.0"
+  conditions: os=linux & cpu=arm64 & libc=glibc
+  languageName: node
+  linkType: hard
+
 "@rolldown/binding-linux-arm64-musl@npm:1.3.4":
   version: 1.3.4
   resolution: "@rolldown/binding-linux-arm64-musl@npm:1.3.4"
+  conditions: os=linux & cpu=arm64 & libc=musl
+  languageName: node
+  linkType: hard
+
+"@rolldown/binding-linux-arm64-musl@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-linux-arm64-musl@npm:1.4.0"
   conditions: os=linux & cpu=arm64 & libc=musl
   languageName: node
   linkType: hard
@@ -4213,9 +4270,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rolldown/binding-linux-ppc64-gnu@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-linux-ppc64-gnu@npm:1.4.0"
+  conditions: os=linux & cpu=ppc64 & libc=glibc
+  languageName: node
+  linkType: hard
+
 "@rolldown/binding-linux-s390x-gnu@npm:1.3.4":
   version: 1.3.4
   resolution: "@rolldown/binding-linux-s390x-gnu@npm:1.3.4"
+  conditions: os=linux & cpu=s390x & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@rolldown/binding-linux-s390x-gnu@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-linux-s390x-gnu@npm:1.4.0"
   conditions: os=linux & cpu=s390x & libc=glibc
   languageName: node
   linkType: hard
@@ -4227,6 +4298,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rolldown/binding-linux-x64-gnu@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-linux-x64-gnu@npm:1.4.0"
+  conditions: os=linux & cpu=x64 & libc=glibc
+  languageName: node
+  linkType: hard
+
 "@rolldown/binding-linux-x64-musl@npm:1.3.4":
   version: 1.3.4
   resolution: "@rolldown/binding-linux-x64-musl@npm:1.3.4"
@@ -4234,9 +4312,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rolldown/binding-linux-x64-musl@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-linux-x64-musl@npm:1.4.0"
+  conditions: os=linux & cpu=x64 & libc=musl
+  languageName: node
+  linkType: hard
+
 "@rolldown/binding-openharmony-arm64@npm:1.3.4":
   version: 1.3.4
   resolution: "@rolldown/binding-openharmony-arm64@npm:1.3.4"
+  conditions: os=openharmony & cpu=arm64
+  languageName: node
+  linkType: hard
+
+"@rolldown/binding-openharmony-arm64@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-openharmony-arm64@npm:1.4.0"
   conditions: os=openharmony & cpu=arm64
   languageName: node
   linkType: hard
@@ -4250,6 +4342,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rolldown/binding-wasm32-wasi@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-wasm32-wasi@npm:1.4.0"
+  dependencies:
+    "@oxc-project/types": "npm:0.161.0"
+  conditions: cpu=wasm32
+  languageName: node
+  linkType: hard
+
 "@rolldown/binding-win32-arm64-msvc@npm:1.3.4":
   version: 1.3.4
   resolution: "@rolldown/binding-win32-arm64-msvc@npm:1.3.4"
@@ -4257,9 +4358,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@rolldown/binding-win32-arm64-msvc@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-win32-arm64-msvc@npm:1.4.0"
+  conditions: os=win32 & cpu=arm64
+  languageName: node
+  linkType: hard
+
 "@rolldown/binding-win32-x64-msvc@npm:1.3.4":
   version: 1.3.4
   resolution: "@rolldown/binding-win32-x64-msvc@npm:1.3.4"
+  conditions: os=win32 & cpu=x64
+  languageName: node
+  linkType: hard
+
+"@rolldown/binding-win32-x64-msvc@npm:1.4.0":
+  version: 1.4.0
+  resolution: "@rolldown/binding-win32-x64-msvc@npm:1.4.0"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
@@ -5155,9 +5270,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@swc/core-darwin-arm64@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-darwin-arm64@npm:1.16.30"
+  conditions: os=darwin & cpu=arm64
+  languageName: node
+  linkType: hard
+
 "@swc/core-darwin-x64@npm:1.16.22":
   version: 1.16.22
   resolution: "@swc/core-darwin-x64@npm:1.16.22"
+  conditions: os=darwin & cpu=x64
+  languageName: node
+  linkType: hard
+
+"@swc/core-darwin-x64@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-darwin-x64@npm:1.16.30"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
@@ -5169,9 +5298,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@swc/core-linux-arm-gnueabihf@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-linux-arm-gnueabihf@npm:1.16.30"
+  conditions: os=linux & cpu=arm
+  languageName: node
+  linkType: hard
+
 "@swc/core-linux-arm64-gnu@npm:1.16.22":
   version: 1.16.22
   resolution: "@swc/core-linux-arm64-gnu@npm:1.16.22"
+  conditions: os=linux & cpu=arm64 & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@swc/core-linux-arm64-gnu@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-linux-arm64-gnu@npm:1.16.30"
   conditions: os=linux & cpu=arm64 & libc=glibc
   languageName: node
   linkType: hard
@@ -5183,9 +5326,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@swc/core-linux-arm64-musl@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-linux-arm64-musl@npm:1.16.30"
+  conditions: os=linux & cpu=arm64 & libc=musl
+  languageName: node
+  linkType: hard
+
 "@swc/core-linux-ppc64-gnu@npm:1.16.22":
   version: 1.16.22
   resolution: "@swc/core-linux-ppc64-gnu@npm:1.16.22"
+  conditions: os=linux & cpu=ppc64 & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@swc/core-linux-ppc64-gnu@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-linux-ppc64-gnu@npm:1.16.30"
   conditions: os=linux & cpu=ppc64 & libc=glibc
   languageName: node
   linkType: hard
@@ -5197,9 +5354,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@swc/core-linux-s390x-gnu@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-linux-s390x-gnu@npm:1.16.30"
+  conditions: os=linux & cpu=s390x & libc=glibc
+  languageName: node
+  linkType: hard
+
 "@swc/core-linux-x64-gnu@npm:1.16.22":
   version: 1.16.22
   resolution: "@swc/core-linux-x64-gnu@npm:1.16.22"
+  conditions: os=linux & cpu=x64 & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@swc/core-linux-x64-gnu@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-linux-x64-gnu@npm:1.16.30"
   conditions: os=linux & cpu=x64 & libc=glibc
   languageName: node
   linkType: hard
@@ -5211,9 +5382,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@swc/core-linux-x64-musl@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-linux-x64-musl@npm:1.16.30"
+  conditions: os=linux & cpu=x64 & libc=musl
+  languageName: node
+  linkType: hard
+
 "@swc/core-win32-arm64-msvc@npm:1.16.22":
   version: 1.16.22
   resolution: "@swc/core-win32-arm64-msvc@npm:1.16.22"
+  conditions: os=win32 & cpu=arm64
+  languageName: node
+  linkType: hard
+
+"@swc/core-win32-arm64-msvc@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-win32-arm64-msvc@npm:1.16.30"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
@@ -5225,6 +5410,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@swc/core-win32-ia32-msvc@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-win32-ia32-msvc@npm:1.16.30"
+  conditions: os=win32 & cpu=ia32
+  languageName: node
+  linkType: hard
+
 "@swc/core-win32-x64-msvc@npm:1.16.22":
   version: 1.16.22
   resolution: "@swc/core-win32-x64-msvc@npm:1.16.22"
@@ -5232,7 +5424,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@swc/core@npm:^1.15.46, @swc/core@npm:^1.16.22":
+"@swc/core-win32-x64-msvc@npm:1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core-win32-x64-msvc@npm:1.16.30"
+  conditions: os=win32 & cpu=x64
+  languageName: node
+  linkType: hard
+
+"@swc/core@npm:^1.15.46":
   version: 1.16.22
   resolution: "@swc/core@npm:1.16.22"
   dependencies:
@@ -5281,6 +5480,58 @@ __metadata:
     "@swc/helpers":
       optional: true
   checksum: 10c0/1fecb6764b2b9ad3b5e5ce14fcc78ba8eb6226ef23e51df28f485f3ca207d9587732a61a4a4ec3c439e3fe80955128d9d4780f1976757b7d05f40d803f106781
+  languageName: node
+  linkType: hard
+
+"@swc/core@npm:^1.16.30":
+  version: 1.16.30
+  resolution: "@swc/core@npm:1.16.30"
+  dependencies:
+    "@swc/core-darwin-arm64": "npm:1.16.30"
+    "@swc/core-darwin-x64": "npm:1.16.30"
+    "@swc/core-linux-arm-gnueabihf": "npm:1.16.30"
+    "@swc/core-linux-arm64-gnu": "npm:1.16.30"
+    "@swc/core-linux-arm64-musl": "npm:1.16.30"
+    "@swc/core-linux-ppc64-gnu": "npm:1.16.30"
+    "@swc/core-linux-s390x-gnu": "npm:1.16.30"
+    "@swc/core-linux-x64-gnu": "npm:1.16.30"
+    "@swc/core-linux-x64-musl": "npm:1.16.30"
+    "@swc/core-win32-arm64-msvc": "npm:1.16.30"
+    "@swc/core-win32-ia32-msvc": "npm:1.16.30"
+    "@swc/core-win32-x64-msvc": "npm:1.16.30"
+    "@swc/counter": "npm:^0.1.3"
+    "@swc/types": "npm:^0.1.28"
+  peerDependencies:
+    "@swc/helpers": ">=0.5.17"
+  dependenciesMeta:
+    "@swc/core-darwin-arm64":
+      optional: true
+    "@swc/core-darwin-x64":
+      optional: true
+    "@swc/core-linux-arm-gnueabihf":
+      optional: true
+    "@swc/core-linux-arm64-gnu":
+      optional: true
+    "@swc/core-linux-arm64-musl":
+      optional: true
+    "@swc/core-linux-ppc64-gnu":
+      optional: true
+    "@swc/core-linux-s390x-gnu":
+      optional: true
+    "@swc/core-linux-x64-gnu":
+      optional: true
+    "@swc/core-linux-x64-musl":
+      optional: true
+    "@swc/core-win32-arm64-msvc":
+      optional: true
+    "@swc/core-win32-ia32-msvc":
+      optional: true
+    "@swc/core-win32-x64-msvc":
+      optional: true
+  peerDependenciesMeta:
+    "@swc/helpers":
+      optional: true
+  checksum: 10c0/07510c244f75c75d120a12c0a301c26b58a81175bc13c8b5d3d06aca000ed70e69a9724b48d21bd073a57a020b16a9c3a59902b016edd0f3f18a3ca2e63fb677
   languageName: node
   linkType: hard
 
@@ -5497,25 +5748,25 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tanstack/query-core@npm:5.108.4":
-  version: 5.108.4
-  resolution: "@tanstack/query-core@npm:5.108.4"
-  checksum: 10c0/3ea20c613e0800b82ccee872a3946b8030156003b8cc15a9c6615b6ce1bd49e4c77935585353f7409a2168c52fc2c02f2d0b619637e77d4f0028f270fb64f17e
+"@tanstack/query-core@npm:5.108.7":
+  version: 5.108.7
+  resolution: "@tanstack/query-core@npm:5.108.7"
+  checksum: 10c0/9205cbd14ecd24cdfa2efd7b3a849d4718d636588f0ee5f6c35a329535335021305a708a5b09bdb72ada636cf55d834594541c07897e1dd9e6ee6945c3543aa7
   languageName: node
   linkType: hard
 
-"@tanstack/react-query@npm:^5.108.4":
-  version: 5.108.4
-  resolution: "@tanstack/react-query@npm:5.108.4"
+"@tanstack/react-query@npm:^5.108.7":
+  version: 5.108.7
+  resolution: "@tanstack/react-query@npm:5.108.7"
   dependencies:
-    "@tanstack/query-core": "npm:5.108.4"
+    "@tanstack/query-core": "npm:5.108.7"
   peerDependencies:
     "@types/react": ^18 || ^19
     react: ^18 || ^19
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/63c2f6c4f99b0c023c26b4b851b25170c402d15001cb6d4c5821dd389a108ea7c1d7ffd91d8d833fde6d8ce011ef01a2dcd3f00a3b8a8870db4b933279a7756b
+  checksum: 10c0/43890f46444d0da6f26cd310b5acca50b4c2678e80657621097f1a7f0a75e82b6a59bc7281ed8f0c4561f1cca3f22b9fe47c54f5fe5088c250bd184bd269ed66
   languageName: node
   linkType: hard
 
@@ -5592,16 +5843,25 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@testing-library/user-event@npm:^14.6.14":
-  version: 14.6.14
-  resolution: "@testing-library/user-event@npm:14.6.14"
+"@testing-library/user-event@npm:^14.6.15":
+  version: 14.6.15
+  resolution: "@testing-library/user-event@npm:14.6.15"
   peerDependencies:
     "@testing-library/dom": ">=7.21.4"
-  checksum: 10c0/98eb0926471aa6c5db751d7338aa5f64cd92281499be54fa7208a49a86c150f8c0fdf38112af9b3c05cc40d2e0f9eaa2f3351e6fef285b36d2cfd8ca24b01b57
+  checksum: 10c0/2575772f3a554c1e54dc1b4e5830d7798a7b755921b6f0fbf98b728bba9a00e37a99decd7ade0efc31311dd59a3ab9c028ddc70e538f77b2f0cea3c0212dc4cb
   languageName: node
   linkType: hard
 
-"@tiptap/core@npm:3.35.1, @tiptap/core@npm:^3.35.1":
+"@tiptap/core@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/core@npm:3.35.2"
+  peerDependencies:
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/fa28a88b1f2ab35be4477ec1994b422f58afaa0f105a199c0dd6fb0328cec0bf458263101a1620c74bb771f76859b83218a762e90fb1944701f3baaffe049cff
+  languageName: node
+  linkType: hard
+
+"@tiptap/core@npm:^3.35.1":
   version: 3.35.1
   resolution: "@tiptap/core@npm:3.35.1"
   peerDependencies:
@@ -5610,302 +5870,302 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tiptap/extension-blockquote@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-blockquote@npm:3.35.1"
+"@tiptap/extension-blockquote@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-blockquote@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
-  checksum: 10c0/83c8d29281eba6596e91ec904e06945460c32f6e770fa77d9437e7f75f60efdcdbdd05e68f0f9b5ea7fb36be6d71b7f220c455641d4ffaa8fdb87543eb7653f6
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/1b1790aee9085b8df11c77879f65527d47cc42a1522e39da7f5772b9f83c8c078afbc7c7ef047fc24c3d187e4dea74ae6b2ff537e7accce1f991a516de06ffd7
   languageName: node
   linkType: hard
 
-"@tiptap/extension-bold@npm:3.35.1, @tiptap/extension-bold@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-bold@npm:3.35.1"
+"@tiptap/extension-bold@npm:3.35.2, @tiptap/extension-bold@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-bold@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-  checksum: 10c0/d78b47b7989d98b2ccb57d94a5ed483c0d31bf371d589919bfabc61b0f69b3f5c2239959da5fc05ddd3eaf67149168699d46b4bde6e349d88bf7246e3b8f0427
+    "@tiptap/core": 3.35.2
+  checksum: 10c0/f9fc8f499e81e51783e231d46120b4f4c51f16754e1458b2538fca5d199f3994bb6c348d777cbce7c6b27cd7b1f722fc5fc288e5a069aacc00fe889d15c71529
   languageName: node
   linkType: hard
 
-"@tiptap/extension-bubble-menu@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-bubble-menu@npm:3.35.1"
+"@tiptap/extension-bubble-menu@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-bubble-menu@npm:3.35.2"
   dependencies:
     "@floating-ui/dom": "npm:^1.0.0"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
-  checksum: 10c0/5267e573a4ca3ded74fabd26ca6ac6193bbfbd21215f1b33cfba92a8b2331bac93b67c42870c3a802cc7d12e288863ff7f8a6d61abc8796c6661b998d77020af
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/52ff5d0669c08b90cf593c201f2be4e653583c1bb10819fe4906b39288b60572bc97b61c6980bbc62177605d33d0f41a7d35d97681c0b66f8f3e70f53b50af7a
   languageName: node
   linkType: hard
 
-"@tiptap/extension-bullet-list@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-bullet-list@npm:3.35.1"
+"@tiptap/extension-bullet-list@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-bullet-list@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extension-list": 3.35.1
-  checksum: 10c0/77701c8f39dc58563f8b5552ed17d4b7d8a7781edf7475cdd9655e3844aac8373ab8dce04cf56f34dfc60448f91198be0711a09a70f81fc055c20c11cea2d8dd
+    "@tiptap/extension-list": 3.35.2
+  checksum: 10c0/2b37a87ff7562036af78f603cdac0647ca362ced263fb4b6bb3bb64bc8b426bf78ed9039775d68053f4a312a3fd78092c94fe8f2a2c738685e91327cc10d40ed
   languageName: node
   linkType: hard
 
-"@tiptap/extension-code-block@npm:3.35.1, @tiptap/extension-code-block@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-code-block@npm:3.35.1"
+"@tiptap/extension-code-block@npm:3.35.2, @tiptap/extension-code-block@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-code-block@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
-  checksum: 10c0/c021e31b2fc96555690e6922da30c4aa9ca55a6d15fff59ea3a23ee4a3a236369069e1b32df56f213baf033c11459734d1e85ae5916acf79dcfa01f6c7208ba0
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/01399d5881853a32d0bbc2f1c71119a67f9e322c148807723d1c74d4835926053c382d18bd47a63280ea764650640b7b5f1546feb197d83dbcc934240eb967b9
   languageName: node
   linkType: hard
 
-"@tiptap/extension-code@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-code@npm:3.35.1"
+"@tiptap/extension-code@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-code@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-  checksum: 10c0/886c9f35ebb845d774369a3ac028a983bb39a8c55a16864d4894e4a998536e50ce6e8c6ce4b4e7656eccdfbad5dbb71d9a3840a76bd2591dba1f79734aa45b48
+    "@tiptap/core": 3.35.2
+  checksum: 10c0/099d488b22ae61b0356b64f62af9cfbde8eb3045caaa4fbc019484430bfb4d833bd5600a3122a986e8153ccdcd820b3e4d2e6a4efd3a897f88cf32ec9f1bf123
   languageName: node
   linkType: hard
 
-"@tiptap/extension-document@npm:3.35.1, @tiptap/extension-document@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-document@npm:3.35.1"
+"@tiptap/extension-document@npm:3.35.2, @tiptap/extension-document@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-document@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-  checksum: 10c0/79cdda0d6bbd352df8ee5bfe076438cce658bd74e43c347b97303161ff6c1f6a74f75a60431316aae8fe2f401f1f13bdba010944b591968bf90204a976d63ef6
+    "@tiptap/core": 3.35.2
+  checksum: 10c0/818d6ca79b6f6dc45bbdabb1b3db3e8fd25fc6440d31e668bf99e57a45d97814d917db838e94a25b1bb75eeebf8f1766bac35d59f98a63b16b8a0e334830e1c1
   languageName: node
   linkType: hard
 
-"@tiptap/extension-dropcursor@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-dropcursor@npm:3.35.1"
+"@tiptap/extension-dropcursor@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-dropcursor@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extensions": 3.35.1
-  checksum: 10c0/a64f430d51ae7c4e3e9fcd95dc7d7c398e4fee8a91b7f14a445f59781ce7e1368c4427e177a9ec4304877041bece16a30f2be9f12031b4a78435bc8f7c205f1e
+    "@tiptap/extensions": 3.35.2
+  checksum: 10c0/d109b7aa3af371fec0420a0d45d5397a8d9dca188d773f656934d0e6be992a5f46eee6df74aa39666b62335d98ec6481073c807ad65073ee5d2d2d91e1cde8ac
   languageName: node
   linkType: hard
 
-"@tiptap/extension-floating-menu@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-floating-menu@npm:3.35.1"
+"@tiptap/extension-floating-menu@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-floating-menu@npm:3.35.2"
   peerDependencies:
     "@floating-ui/dom": ^1.0.0
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
-  checksum: 10c0/d68f794fc0ad8f189e8d867773cab74b1728eece97c29d1b14300d2fbb738f22d78cdec2c063e85665a658a9be38e867926fef8bea487a2e61b3b7cd95f7737c
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/11fb220e2184f3de2771fa74628747575bd5d6be25c7d776593df371a14d9cf3b51f8c759ebb3cfd1f74a98969bb2a2c2d30fe8aa7162657283047e0d8889fa9
   languageName: node
   linkType: hard
 
-"@tiptap/extension-gapcursor@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-gapcursor@npm:3.35.1"
+"@tiptap/extension-gapcursor@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-gapcursor@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extensions": 3.35.1
-  checksum: 10c0/238f8d7513e8c34d7e5cd4c3da5078d17df282e37f732cb8b20024006e6b2e95e5951b3d748e4f547631a98b2f1439e54731487a619588629af24a2dfb117f47
+    "@tiptap/extensions": 3.35.2
+  checksum: 10c0/c4bd7d41d15902745a55df7524fa1d8e4be1c5b093b39c51a5d77af1994a7059b5a653c138b99920f1204fe078fa7037be51409d586a99547f44066d7b8d1ed5
   languageName: node
   linkType: hard
 
-"@tiptap/extension-hard-break@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-hard-break@npm:3.35.1"
+"@tiptap/extension-hard-break@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-hard-break@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-  checksum: 10c0/1330819c8806b9ceaa81d9932689c8f3a2aa4da2bc250d45622fdb0daaa8cbb4733fa4ed9941e60193ab0ca6c2cc2abe22b3bd6d9b1146e127da31f7de3ce6e9
+    "@tiptap/core": 3.35.2
+  checksum: 10c0/aaa8fb7f7fac1f2323902ac29ca281d6fc5ed98eaa1f95272fa54c6c39345fe3ea2b8ebf3fe43bfe437bfe3f7f058af1abc8f37ce7a788af06420fb787cbc6f0
   languageName: node
   linkType: hard
 
-"@tiptap/extension-heading@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-heading@npm:3.35.1"
+"@tiptap/extension-heading@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-heading@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-  checksum: 10c0/4e43e01e84dd555c5709d83bfedb5caa7ec0109fd385d9b63f47a56b098197bf54fda26fedf5fcec76bef70823773240dd2f90506841621e92ffc6bd566c747f
+    "@tiptap/core": 3.35.2
+  checksum: 10c0/fe6e7605935879e9b7f7acc5beab26ce4e07315f7ff22defc5cf0d971d0714520fe75b5f4c7d1c92f43330a8693f22b5360a14d8aeeb2cbd0532aebc4ce661c4
   languageName: node
   linkType: hard
 
-"@tiptap/extension-horizontal-rule@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-horizontal-rule@npm:3.35.1"
+"@tiptap/extension-horizontal-rule@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-horizontal-rule@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
-  checksum: 10c0/0a07380d329b36a885a3d9c19c8e14b62b0ffd7304fe62a45d37cb9efacbae1f003be45aca109f09f5fb63b95a32a518028cf46cb68fbbb62574bcce3b7ece12
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/14ffa355373a56a50f0a4a8652258ae631e3b03764f388a5d9633217419af53d90e6496c55ea74dd8f1df415a6a7708e166190c099879838ce73a6b1a2e9a1e0
   languageName: node
   linkType: hard
 
-"@tiptap/extension-italic@npm:3.35.1, @tiptap/extension-italic@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-italic@npm:3.35.1"
+"@tiptap/extension-italic@npm:3.35.2, @tiptap/extension-italic@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-italic@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-  checksum: 10c0/997c8515f80a62d31f343b6c2c00c64c6f955a73d4c5bb9e4d59b88579b4628aec517b53082aeb682790e59b4b3ef482784184a925f70927f52ae0410d422cc8
+    "@tiptap/core": 3.35.2
+  checksum: 10c0/1397a5ce9fb517ee7b0965b292787642bb6ea1d9462b5318f5dbf28bb0c0b7708dd62755512d00ad50ac7abf7cdb4b72b042fb723aadcbe9c0cf6e38dc1aab77
   languageName: node
   linkType: hard
 
-"@tiptap/extension-link@npm:3.35.1, @tiptap/extension-link@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-link@npm:3.35.1"
+"@tiptap/extension-link@npm:3.35.2, @tiptap/extension-link@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-link@npm:3.35.2"
   dependencies:
     linkifyjs: "npm:^4.3.3"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
-  checksum: 10c0/5c808fd87f3d60ac62adf1c87341010ca9deed09aff1cb8820b3b5069b102f85477ba266bdee44dc71ae1ce21a589d9db5ee2c9bc565822cff839772aeab2613
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/dc0b86cd3ac237059957ae45633d0799d147c9a2acccc4b92f6718d65f484d391626fab7a7f52ba3f32c738736e56ef34658f2c9dc850ac7b96d82c758f6bce4
   languageName: node
   linkType: hard
 
-"@tiptap/extension-list-item@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-list-item@npm:3.35.1"
+"@tiptap/extension-list-item@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-list-item@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extension-list": 3.35.1
-  checksum: 10c0/b98087cbf143158144e698aff9dcb39ad1188f9c5d148c758f41bed13894ae7a1c067a86e29a68c1a4e94fd930a699d0c9c30f601b7e46acfc402a3a3e3b8ed5
+    "@tiptap/extension-list": 3.35.2
+  checksum: 10c0/ab4bab0963e32bd9a3a5a300cac461f979debad8dd8e17f9c3c6779debd26fb7d2a0d3ac3b9aef84a30674eb2624f6d81f264d4c0e3dc0237daf73e3db4ef62a
   languageName: node
   linkType: hard
 
-"@tiptap/extension-list-keymap@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-list-keymap@npm:3.35.1"
+"@tiptap/extension-list-keymap@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-list-keymap@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extension-list": 3.35.1
-  checksum: 10c0/706a1710582eb83d9f2f3fba796ba1c45266fb7765e6787dfaa7b061143074bcb81d47d74bab6402a99b87a309b7df7a698609cd18c863a3c9094bc6e9c24cb8
+    "@tiptap/extension-list": 3.35.2
+  checksum: 10c0/82249c2d0e696a1fb438970ab398888a6e4e03f76eeb938335ca13570dca1c2a919328ea3a4839a73906e0adbc1a5db4c4ea0c025900a58c7389b00c9281c7a1
   languageName: node
   linkType: hard
 
-"@tiptap/extension-list@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-list@npm:3.35.1"
+"@tiptap/extension-list@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-list@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
-  checksum: 10c0/731bdf85e2b833d0352c193ee47f6eaa93ee33b99cc4e79f2064a027ed05e0c2bdbb73f675efbd43dff73a23840fbe1ddf308451260e6de4c3e92a90c2a82d5b
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/278a95e6bd7b710ab33654e81451a670014b586255e847bb501d90f95b7a0455e0910658079da78f3f83001bd551c36716834fadb146a0e249c78c57a8c17460
   languageName: node
   linkType: hard
 
-"@tiptap/extension-ordered-list@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-ordered-list@npm:3.35.1"
+"@tiptap/extension-ordered-list@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-ordered-list@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extension-list": 3.35.1
-  checksum: 10c0/3e031b997bdf7aba429f58034f85b9048855994e7b50c604575601c720fdf968bb4ab671ec6e61ea29f86cd2515619381d5c3b9d16bc07080259f84e8627a8f3
+    "@tiptap/extension-list": 3.35.2
+  checksum: 10c0/ee53b45d0f736d28538615dc9c48afd46e8b32fc345ab850e7f788fcf975eb816ad0d4da87130b674f987681f2ff055f999140c02b9ae7d91c99d35aae4b060b
   languageName: node
   linkType: hard
 
-"@tiptap/extension-paragraph@npm:3.35.1, @tiptap/extension-paragraph@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-paragraph@npm:3.35.1"
+"@tiptap/extension-paragraph@npm:3.35.2, @tiptap/extension-paragraph@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-paragraph@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-  checksum: 10c0/8cbd4b7cd8710ebfd5f7e27f9eceb1c9c2574661abdf45f7e29f5f14526bb71d693185a4e15a91c2c8e7450c55e024a08a989066eb5ff6018e5915968c755684
+    "@tiptap/core": 3.35.2
+  checksum: 10c0/4177fe580f39231b422a91d5c35e102b2b26249c19eb6e03e86c2ab9c25b0d620ebf57281ad808ef437f86071d071896d98b02b66b7b79535f989c9f0921e0b3
   languageName: node
   linkType: hard
 
-"@tiptap/extension-placeholder@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-placeholder@npm:3.35.1"
+"@tiptap/extension-placeholder@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-placeholder@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extensions": 3.35.1
-  checksum: 10c0/d90b31696c79c627a4d53817652b3120d77ced25cb7f2fb1d195bb5df1b356810e4abbedc65b262ebbea78514ed9d5ed60872585e07e924e10262eadabd8d4f9
+    "@tiptap/extensions": 3.35.2
+  checksum: 10c0/7444cf3203bad917a99bc788f25ba1d545592478441c64a9d80f3436b2086cd92c73a43fc11cb2890dca9885459cafb540afaad3fab337d1f1707960579e61c4
   languageName: node
   linkType: hard
 
-"@tiptap/extension-strike@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-strike@npm:3.35.1"
+"@tiptap/extension-strike@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-strike@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-  checksum: 10c0/c11832e04320a076a3a2e2e58dea4c93c42874982bd8b5de32a931aa087c365822589990eb402337360e3bf752b7de5ff5ccc7da4a47003bbd8632fe7d8e12c7
+    "@tiptap/core": 3.35.2
+  checksum: 10c0/d7a31160f63bfa2598b21fbe70c6cd51149296e5310316ac907bc2bb0065033f635402a77b1f247ab672bba9eb03402b78e13e9eb52d6556204f72bdc6a2ebf3
   languageName: node
   linkType: hard
 
-"@tiptap/extension-table-cell@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-table-cell@npm:3.35.1"
+"@tiptap/extension-table-cell@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-table-cell@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extension-table": 3.35.1
-  checksum: 10c0/14ccf4721d199348df6c2158d18fc8650cbf586ef8ce9e17e6055be8d43b2827261444edacca803ed9a0d8b9df2a1ababcc3aa56c6db8b4bdcc77d4187ae3ba9
+    "@tiptap/extension-table": 3.35.2
+  checksum: 10c0/0fee0d73765c83b43e6ee4f8eae244255747349f4d05e60aef83747d1c5ecd994e4dacc006f048d2602b1cc19061011f5a14cfedf4835149b5b26d6e871b57bb
   languageName: node
   linkType: hard
 
-"@tiptap/extension-table-header@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-table-header@npm:3.35.1"
+"@tiptap/extension-table-header@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-table-header@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extension-table": 3.35.1
-  checksum: 10c0/6221fc7c631746cc03f81e3869f00b0c014e04f5a49bf6e354f1e014dc57dbd6095a7ffc3bd7771c84a81b7015160ad3630cf7d9c7f6a771ef5e254b00b9c4e7
+    "@tiptap/extension-table": 3.35.2
+  checksum: 10c0/eb87ba45a411cf02083a281e4b69883e5270e84316706eb30e7d5c963dfbdb9e9da07656ce49cc6159782a0f6901aa73a20961ee6f5b76764c65da328af34c5f
   languageName: node
   linkType: hard
 
-"@tiptap/extension-table-row@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-table-row@npm:3.35.1"
+"@tiptap/extension-table-row@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-table-row@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extension-table": 3.35.1
-  checksum: 10c0/7d2aa5253444dc8007c8d6f5b31f925fcb0cd633a833c7a8dd723d7eaadfc59e419b5562b35d32dd3394b0e153fe1598a5300408a4715b21db547af1c6675dab
+    "@tiptap/extension-table": 3.35.2
+  checksum: 10c0/f5cb3c29768f14a8029231bc417e929cc3a49f4a54334aa91f5f1e03b2987444977873c952806bad8d8ac9e44c6657f4d1db04b33eec526f444d2ad117645507
   languageName: node
   linkType: hard
 
-"@tiptap/extension-table@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-table@npm:3.35.1"
+"@tiptap/extension-table@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-table@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
-  checksum: 10c0/a4322f1873f4cd3ad2f7de13b53e0af67fff93ae8fee60a47a8f425c5bd8a766d3a58d4b59bc5185ea40df7d5d75fb32557f2ddeb2cd62b0081683d43968f36f
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/43f43b6b94525d143820750c1509ff5d1f059531dc39b912d9167dd74bb63e54b289921089a0b6fd00644a22e7b1a8399b8f896bb539d781703d231303c3fddd
   languageName: node
   linkType: hard
 
-"@tiptap/extension-task-item@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-task-item@npm:3.35.1"
+"@tiptap/extension-task-item@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-task-item@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extension-list": 3.35.1
-  checksum: 10c0/76944cc0ab25699b14151273fd47b127255c4d07274bdbb7a61d5ad3602604b7d0cd163af6b100a00113c4ab2027491c5f53b7e0bbf2a50eb6586322d2dc3ac6
+    "@tiptap/extension-list": 3.35.2
+  checksum: 10c0/1dff03904baa45be3a64dc9252ef77cb4c2ada3f2315c46a4cec8098646847a68cf6f028351e6365991ff6a65404fefab60ef760e66bdffcfb05e30e830d67fb
   languageName: node
   linkType: hard
 
-"@tiptap/extension-task-list@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-task-list@npm:3.35.1"
+"@tiptap/extension-task-list@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-task-list@npm:3.35.2"
   peerDependencies:
-    "@tiptap/extension-list": 3.35.1
-  checksum: 10c0/19b55d25aca4421dd72bed1a540c6885717111b1706528eeae57b4d8e05ec786e8f4498d4fceff06503b6c2aa33eb64e23103ccb123c2dcced701fd85243697a
+    "@tiptap/extension-list": 3.35.2
+  checksum: 10c0/15d7bf1ea043f1f87aa7ef5d4fbb528d0e88c53e8b2c0bf872b538d8f50cdcda481bfdcd15e3fc2a31576bbbf5a5d95d5723ded9a55c29d1c164759172031dc4
   languageName: node
   linkType: hard
 
-"@tiptap/extension-text@npm:3.35.1, @tiptap/extension-text@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-text@npm:3.35.1"
+"@tiptap/extension-text@npm:3.35.2, @tiptap/extension-text@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-text@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-  checksum: 10c0/1b2d23330b35111f49049b85c1485097a4a8387b6df9547df888b54e7596abb596b68609446e2e7a2acd0c65d2994c7428ce14bde0b070f11e9efdfffbd81f9f
+    "@tiptap/core": 3.35.2
+  checksum: 10c0/f5ca20143e50bb2e1d3a5a731632f4cdca1a844cd6fec768ba43972c0fb670984a543a8bb9d1baeca80092f463123cc6e461364fe1d32f7642089757f8ca97e2
   languageName: node
   linkType: hard
 
-"@tiptap/extension-underline@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extension-underline@npm:3.35.1"
+"@tiptap/extension-underline@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extension-underline@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-  checksum: 10c0/ec834bca42934b5f7004a4844ec7397fb985ed4d3bf7e70fd8791af97f288c1425b103ead58abd2badfa726e8d5a3e71c958fbd26eba7d853a98eaedcdf8ac38
+    "@tiptap/core": 3.35.2
+  checksum: 10c0/ffe63e4373edaac9a85037fbba7da6cdd8db63080a1662196ff1579468548ac9f1680ae0287391186be88bdb405c052d3650745b335b5316e264541006aaae2e
   languageName: node
   linkType: hard
 
-"@tiptap/extensions@npm:3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/extensions@npm:3.35.1"
+"@tiptap/extensions@npm:3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/extensions@npm:3.35.2"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
-  checksum: 10c0/23656e4c26bc862b33f9588718585240adc58bb0a7cc2dd697203d2fd9e6764bafa86382594fd39d6736a89f021de0623bac4394215322edd82a2350ee376d07
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/b89302c689043be6ed60d34c0329a6120f39a20b5a491a21812ae06de9e144d8a260bc0f585e966c51b2ca5375610ef29c4dc626d353c13099f33e69ac84ce90
   languageName: node
   linkType: hard
 
-"@tiptap/pm@npm:3.35.1, @tiptap/pm@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/pm@npm:3.35.1"
+"@tiptap/pm@npm:3.35.2, @tiptap/pm@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/pm@npm:3.35.2"
   dependencies:
     prosemirror-changeset: "npm:^2.4.4"
     prosemirror-commands: "npm:^1.7.2"
@@ -5920,22 +6180,22 @@ __metadata:
     prosemirror-tables: "npm:^1.8.5"
     prosemirror-transform: "npm:^1.12.2"
     prosemirror-view: "npm:^1.42.6"
-  checksum: 10c0/956d53516ea5220d2892ff2e40e2f3d221a68cc27d309d1653b8695f381bc4098cc4da42af4549c8c1263b5581632690a0b83b2288a3f634333d3a99f039d44b
+  checksum: 10c0/bc4a4f974b7cbbe544fc7de9cd209dd4d128ad13d59e6fdf63a92d5c86774ab980d9ef799b6f2b4dab24b49e7328b9ad569cc195ab99c59c6c6fe44421a58f57
   languageName: node
   linkType: hard
 
-"@tiptap/react@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/react@npm:3.35.1"
+"@tiptap/react@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/react@npm:3.35.2"
   dependencies:
-    "@tiptap/extension-bubble-menu": "npm:3.35.1"
-    "@tiptap/extension-floating-menu": "npm:3.35.1"
+    "@tiptap/extension-bubble-menu": "npm:3.35.2"
+    "@tiptap/extension-floating-menu": "npm:3.35.2"
     "@types/use-sync-external-store": "npm:^0.0.6"
     fast-equals: "npm:^5.3.3"
     use-sync-external-store: "npm:^1.4.0"
   peerDependencies:
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
     "@types/react": ^17.0.0 || ^18.0.0 || ^19.0.0
     "@types/react-dom": ^17.0.0 || ^18.0.0 || ^19.0.0
     react: ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -5945,50 +6205,50 @@ __metadata:
       optional: true
     "@tiptap/extension-floating-menu":
       optional: true
-  checksum: 10c0/1f1a863770f852e12767874d278b49138b2989a26dff03ac539d7dd12aa79ea9d03abeabeb0605f7996269790e41c7fb7a107bc91d4f1cd4cf0fb49343e901c3
+  checksum: 10c0/1783e34c433d50dc07f4d89e0f65d1a023d5eff2ee0ffe01370a460d33dbe80242ffd7999ff255a501c35c7af6f71114bfb52654a83db499d8f063396897ca2e
   languageName: node
   linkType: hard
 
-"@tiptap/starter-kit@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/starter-kit@npm:3.35.1"
+"@tiptap/starter-kit@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/starter-kit@npm:3.35.2"
   dependencies:
-    "@tiptap/core": "npm:3.35.1"
-    "@tiptap/extension-blockquote": "npm:3.35.1"
-    "@tiptap/extension-bold": "npm:3.35.1"
-    "@tiptap/extension-bullet-list": "npm:3.35.1"
-    "@tiptap/extension-code": "npm:3.35.1"
-    "@tiptap/extension-code-block": "npm:3.35.1"
-    "@tiptap/extension-document": "npm:3.35.1"
-    "@tiptap/extension-dropcursor": "npm:3.35.1"
-    "@tiptap/extension-gapcursor": "npm:3.35.1"
-    "@tiptap/extension-hard-break": "npm:3.35.1"
-    "@tiptap/extension-heading": "npm:3.35.1"
-    "@tiptap/extension-horizontal-rule": "npm:3.35.1"
-    "@tiptap/extension-italic": "npm:3.35.1"
-    "@tiptap/extension-link": "npm:3.35.1"
-    "@tiptap/extension-list": "npm:3.35.1"
-    "@tiptap/extension-list-item": "npm:3.35.1"
-    "@tiptap/extension-list-keymap": "npm:3.35.1"
-    "@tiptap/extension-ordered-list": "npm:3.35.1"
-    "@tiptap/extension-paragraph": "npm:3.35.1"
-    "@tiptap/extension-strike": "npm:3.35.1"
-    "@tiptap/extension-text": "npm:3.35.1"
-    "@tiptap/extension-underline": "npm:3.35.1"
-    "@tiptap/extensions": "npm:3.35.1"
-    "@tiptap/pm": "npm:3.35.1"
-  checksum: 10c0/13941e09ffd3c5d381e6ffb4d72599fbab1a4b4d8ee6ece0a1187bd6ebf36d06a17d489a63e7fe9d2670d7e9f33fa7ae5f20114136f41130ab294edc0108804c
+    "@tiptap/core": "npm:3.35.2"
+    "@tiptap/extension-blockquote": "npm:3.35.2"
+    "@tiptap/extension-bold": "npm:3.35.2"
+    "@tiptap/extension-bullet-list": "npm:3.35.2"
+    "@tiptap/extension-code": "npm:3.35.2"
+    "@tiptap/extension-code-block": "npm:3.35.2"
+    "@tiptap/extension-document": "npm:3.35.2"
+    "@tiptap/extension-dropcursor": "npm:3.35.2"
+    "@tiptap/extension-gapcursor": "npm:3.35.2"
+    "@tiptap/extension-hard-break": "npm:3.35.2"
+    "@tiptap/extension-heading": "npm:3.35.2"
+    "@tiptap/extension-horizontal-rule": "npm:3.35.2"
+    "@tiptap/extension-italic": "npm:3.35.2"
+    "@tiptap/extension-link": "npm:3.35.2"
+    "@tiptap/extension-list": "npm:3.35.2"
+    "@tiptap/extension-list-item": "npm:3.35.2"
+    "@tiptap/extension-list-keymap": "npm:3.35.2"
+    "@tiptap/extension-ordered-list": "npm:3.35.2"
+    "@tiptap/extension-paragraph": "npm:3.35.2"
+    "@tiptap/extension-strike": "npm:3.35.2"
+    "@tiptap/extension-text": "npm:3.35.2"
+    "@tiptap/extension-underline": "npm:3.35.2"
+    "@tiptap/extensions": "npm:3.35.2"
+    "@tiptap/pm": "npm:3.35.2"
+  checksum: 10c0/ff9720fc4e89683a2ece8da984b98f01f4d9c852d7f0786cff7cc78193abf4170da0aedbf5c5f45732940e2ec45b6d2691616fea72dce8ffc020b6cd5602735e
   languageName: node
   linkType: hard
 
-"@tiptap/suggestion@npm:^3.35.1":
-  version: 3.35.1
-  resolution: "@tiptap/suggestion@npm:3.35.1"
+"@tiptap/suggestion@npm:^3.35.2":
+  version: 3.35.2
+  resolution: "@tiptap/suggestion@npm:3.35.2"
   peerDependencies:
     "@floating-ui/dom": ^1.0.0
-    "@tiptap/core": 3.35.1
-    "@tiptap/pm": 3.35.1
-  checksum: 10c0/855ad5bcedcfaae116c3a8681080829585ebdd126ea76629f879948ca5b67e1573fff58922148f84b04f327f7318a208b8d58d7931e8cd5eaa5d6d349ffb4760
+    "@tiptap/core": 3.35.2
+    "@tiptap/pm": 3.35.2
+  checksum: 10c0/18c479c9d2236afc6776059a7af76b8e046d3271a59edac4a2c6457cda4d0aa1c5fd8e0567ed6dc635657e730c854b84b93415811e7625790ea7b59987bf84c4
   languageName: node
   linkType: hard
 
@@ -6879,39 +7139,39 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@typescript-eslint/eslint-plugin@npm:8.74.0, @typescript-eslint/eslint-plugin@npm:^8.74.0":
-  version: 8.74.0
-  resolution: "@typescript-eslint/eslint-plugin@npm:8.74.0"
+"@typescript-eslint/eslint-plugin@npm:8.75.0, @typescript-eslint/eslint-plugin@npm:^8.75.0":
+  version: 8.75.0
+  resolution: "@typescript-eslint/eslint-plugin@npm:8.75.0"
   dependencies:
     "@eslint-community/regexpp": "npm:^4.12.2"
-    "@typescript-eslint/scope-manager": "npm:8.74.0"
-    "@typescript-eslint/type-utils": "npm:8.74.0"
-    "@typescript-eslint/utils": "npm:8.74.0"
-    "@typescript-eslint/visitor-keys": "npm:8.74.0"
+    "@typescript-eslint/scope-manager": "npm:8.75.0"
+    "@typescript-eslint/type-utils": "npm:8.75.0"
+    "@typescript-eslint/utils": "npm:8.75.0"
+    "@typescript-eslint/visitor-keys": "npm:8.75.0"
     ignore: "npm:^7.0.5"
     natural-compare: "npm:^1.4.0"
     ts-api-utils: "npm:^2.5.0"
   peerDependencies:
-    "@typescript-eslint/parser": ^8.74.0
+    "@typescript-eslint/parser": ^8.75.0
     eslint: ^8.57.0 || ^9.0.0 || ^10.0.0
     typescript: ">=4.8.4 <6.1.0"
-  checksum: 10c0/dd59788326d9dbb2b204a4ac55fcb6980fe90e94d6fb50e9ff6dd1538a481749b36e78dbd66825b66c63179ce87a1c583251d65f95ef5a40ef50273f2993c9b1
+  checksum: 10c0/8742ec29b0027773c5055bc4d22fb28eba664fff8d8a7b0955a2157a6ca90d9a18e5b1ba733980d997ba6fafdd17ffb0de2bf999335d1503edb4b8bc3b2cd94f
   languageName: node
   linkType: hard
 
-"@typescript-eslint/parser@npm:8.74.0, @typescript-eslint/parser@npm:^8.74.0":
-  version: 8.74.0
-  resolution: "@typescript-eslint/parser@npm:8.74.0"
+"@typescript-eslint/parser@npm:8.75.0, @typescript-eslint/parser@npm:^8.75.0":
+  version: 8.75.0
+  resolution: "@typescript-eslint/parser@npm:8.75.0"
   dependencies:
-    "@typescript-eslint/scope-manager": "npm:8.74.0"
-    "@typescript-eslint/types": "npm:8.74.0"
-    "@typescript-eslint/typescript-estree": "npm:8.74.0"
-    "@typescript-eslint/visitor-keys": "npm:8.74.0"
+    "@typescript-eslint/scope-manager": "npm:8.75.0"
+    "@typescript-eslint/types": "npm:8.75.0"
+    "@typescript-eslint/typescript-estree": "npm:8.75.0"
+    "@typescript-eslint/visitor-keys": "npm:8.75.0"
     debug: "npm:^4.4.3"
   peerDependencies:
     eslint: ^8.57.0 || ^9.0.0 || ^10.0.0
     typescript: ">=4.8.4 <6.1.0"
-  checksum: 10c0/76f117f7a241c9b362d64e9a17e741ed9c65a98605c58d4a1c197259c0bdce98d2999b3610d7cc45e2df8809caebfeae77a303f62c776c395dcebb7096144437
+  checksum: 10c0/0780d82628444fa8e972976d39dfa7d532b7b2ef739c6d2bbd859410363e00737996b7f54157847f954ad2fd7aea4ff4dbfc7178419f68884c96eed082bb4d89
   languageName: node
   linkType: hard
 
@@ -6928,6 +7188,19 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@typescript-eslint/project-service@npm:8.75.0":
+  version: 8.75.0
+  resolution: "@typescript-eslint/project-service@npm:8.75.0"
+  dependencies:
+    "@typescript-eslint/tsconfig-utils": "npm:^8.75.0"
+    "@typescript-eslint/types": "npm:^8.75.0"
+    debug: "npm:^4.4.3"
+  peerDependencies:
+    typescript: ">=4.8.4 <6.1.0"
+  checksum: 10c0/636190587ef5f9a4dac16835cb9731b4166d892714ac17d32b5b622488c261adcd44625242ead11cecdf16bc219345bf49fcec9ae68dddc994be521ed047480e
+  languageName: node
+  linkType: hard
+
 "@typescript-eslint/scope-manager@npm:8.74.0":
   version: 8.74.0
   resolution: "@typescript-eslint/scope-manager@npm:8.74.0"
@@ -6935,6 +7208,16 @@ __metadata:
     "@typescript-eslint/types": "npm:8.74.0"
     "@typescript-eslint/visitor-keys": "npm:8.74.0"
   checksum: 10c0/35039784e5f52cf4c76c23a7f975ec24d3ab4ba8a9f446711532a693d9644bda5f14efab5690aaed8a48353fe35519f6fe42823c61a3a4cc66cb62757e8f5270
+  languageName: node
+  linkType: hard
+
+"@typescript-eslint/scope-manager@npm:8.75.0":
+  version: 8.75.0
+  resolution: "@typescript-eslint/scope-manager@npm:8.75.0"
+  dependencies:
+    "@typescript-eslint/types": "npm:8.75.0"
+    "@typescript-eslint/visitor-keys": "npm:8.75.0"
+  checksum: 10c0/7943f0a73420ee1a2b69676aff8420d9736e1852bd7ee0c940a8da007ecf23b33e2cb5c7813dc0ffacda551da9cc6fb0a0b34b74bd753e2646bfe3ddff2f0439
   languageName: node
   linkType: hard
 
@@ -6947,19 +7230,28 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@typescript-eslint/type-utils@npm:8.74.0":
-  version: 8.74.0
-  resolution: "@typescript-eslint/type-utils@npm:8.74.0"
+"@typescript-eslint/tsconfig-utils@npm:8.75.0, @typescript-eslint/tsconfig-utils@npm:^8.75.0":
+  version: 8.75.0
+  resolution: "@typescript-eslint/tsconfig-utils@npm:8.75.0"
+  peerDependencies:
+    typescript: ">=4.8.4 <6.1.0"
+  checksum: 10c0/0e7e59cc79b2d9c60169eda7132dc0cef390fa875faa527f461f9afd9df2ef19ea7b116b01bd36a480496fb79a3ef59964c2bcc1cdc5a496f7747c813e5aaed1
+  languageName: node
+  linkType: hard
+
+"@typescript-eslint/type-utils@npm:8.75.0":
+  version: 8.75.0
+  resolution: "@typescript-eslint/type-utils@npm:8.75.0"
   dependencies:
-    "@typescript-eslint/types": "npm:8.74.0"
-    "@typescript-eslint/typescript-estree": "npm:8.74.0"
-    "@typescript-eslint/utils": "npm:8.74.0"
+    "@typescript-eslint/types": "npm:8.75.0"
+    "@typescript-eslint/typescript-estree": "npm:8.75.0"
+    "@typescript-eslint/utils": "npm:8.75.0"
     debug: "npm:^4.4.3"
     ts-api-utils: "npm:^2.5.0"
   peerDependencies:
     eslint: ^8.57.0 || ^9.0.0 || ^10.0.0
     typescript: ">=4.8.4 <6.1.0"
-  checksum: 10c0/791c3076ee1494ef4e033d7ae2dd1383e45ef091a5f21689bf06330f7bd24bc068e7793a4a7443d27b80e422fda28be384e78d4f4cef5372545e23a03e1c7b95
+  checksum: 10c0/667fba6cb1e8d88469242bf01ea8f05353c6f507687b9616debf9f692f13a504f3cac306fb77c477ed211e3bdaabe0d06394e9823badf677d0a68fca9bef56c8
   languageName: node
   linkType: hard
 
@@ -6967,6 +7259,13 @@ __metadata:
   version: 8.74.0
   resolution: "@typescript-eslint/types@npm:8.74.0"
   checksum: 10c0/211e96af23e34e61a2d545e9438366ed6c63663fea52d1d6150f293668924df7b76d362e8dcadf47d706fbb4b16159d7f752d1220c8a4ae93706c59f3bc7a123
+  languageName: node
+  linkType: hard
+
+"@typescript-eslint/types@npm:8.75.0, @typescript-eslint/types@npm:^8.75.0":
+  version: 8.75.0
+  resolution: "@typescript-eslint/types@npm:8.75.0"
+  checksum: 10c0/90a63a92ab00ae338ae6aaa9cfe65a2bc2aff154d7bf5e8b46feb723e771b1e62da8bd91a4f177e298105a80e52fb987abcd6bf53d778c2c6eb12e633de89594
   languageName: node
   linkType: hard
 
@@ -6993,7 +7292,45 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@typescript-eslint/utils@npm:8.74.0, @typescript-eslint/utils@npm:^8.0.0":
+"@typescript-eslint/typescript-estree@npm:8.75.0":
+  version: 8.75.0
+  resolution: "@typescript-eslint/typescript-estree@npm:8.75.0"
+  dependencies:
+    "@typescript-eslint/project-service": "npm:8.75.0"
+    "@typescript-eslint/tsconfig-utils": "npm:8.75.0"
+    "@typescript-eslint/types": "npm:8.75.0"
+    "@typescript-eslint/visitor-keys": "npm:8.75.0"
+    debug: "npm:^4.4.3"
+    minimatch: "npm:^11.0.1"
+    semver: "npm:^7.7.3"
+    tinyglobby: "npm:^0.2.15"
+    ts-api-utils: "npm:^2.5.0"
+  peerDependencies:
+    "@typescript/native": "*"
+    typescript: ">=4.8.4 <6.1.0"
+  peerDependenciesMeta:
+    "@typescript/native":
+      optional: true
+  checksum: 10c0/4ef1fd4857e7f920ffa936c00f4b9508bc837b0f50e7c31781913ded9e372facca6eaa2cbe1ec0314512f7b4622668d71b0632ec3e09d5f57f95e3a77d3a4eee
+  languageName: node
+  linkType: hard
+
+"@typescript-eslint/utils@npm:8.75.0":
+  version: 8.75.0
+  resolution: "@typescript-eslint/utils@npm:8.75.0"
+  dependencies:
+    "@eslint-community/eslint-utils": "npm:^4.9.1"
+    "@typescript-eslint/scope-manager": "npm:8.75.0"
+    "@typescript-eslint/types": "npm:8.75.0"
+    "@typescript-eslint/typescript-estree": "npm:8.75.0"
+  peerDependencies:
+    eslint: ^8.57.0 || ^9.0.0 || ^10.0.0
+    typescript: ">=4.8.4 <6.1.0"
+  checksum: 10c0/23b76b5c23c75dc64681285fdf27a3f8704ceae38e720adead5e4a7f680c414a6616c9775b4a263d9ea99ee19030e8ff452300692a58a854088b0f0f221cf818
+  languageName: node
+  linkType: hard
+
+"@typescript-eslint/utils@npm:^8.0.0":
   version: 8.74.0
   resolution: "@typescript-eslint/utils@npm:8.74.0"
   dependencies:
@@ -7015,6 +7352,16 @@ __metadata:
     "@typescript-eslint/types": "npm:8.74.0"
     eslint-visitor-keys: "npm:^5.0.0"
   checksum: 10c0/8003ed9ff1e00d5a6e44f9c2112b5b210e85e6580f611e8427124587ee85b7c71d66eebc8c52b8b5ad29d02be4e7db9ea5b47fc1f858d463cea1afb369f38999
+  languageName: node
+  linkType: hard
+
+"@typescript-eslint/visitor-keys@npm:8.75.0":
+  version: 8.75.0
+  resolution: "@typescript-eslint/visitor-keys@npm:8.75.0"
+  dependencies:
+    "@typescript-eslint/types": "npm:8.75.0"
+    eslint-visitor-keys: "npm:^5.0.0"
+  checksum: 10c0/9cf3e422719d4ab60f47aea801b5851c24e7af041ac01d1d1a27a9ed307ff332694d7d939e66a0f8cdd5e9152d4ca95103a581316a20704ce8465970996d0cc5
   languageName: node
   linkType: hard
 
@@ -8850,7 +9197,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cookie@npm:^2.0.1":
+"cookie@npm:^2.0.2":
   version: 2.0.2
   resolution: "cookie@npm:2.0.2"
   checksum: 10c0/66d33eaa2371c25ead26065d8f753d5e0a87e6cfcd7cc975c86dcd83b6ac961608be49302874d9c95b353275d4c289e32842770e4feb6ac5a7fdad0a65e2816e
@@ -8999,12 +9346,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cronstrue@npm:^3.59.0":
-  version: 3.59.0
-  resolution: "cronstrue@npm:3.59.0"
+"cronstrue@npm:^3.67.0":
+  version: 3.67.0
+  resolution: "cronstrue@npm:3.67.0"
   bin:
     cronstrue: bin/cli.js
-  checksum: 10c0/57fbd39ea123fb6aaaa7538cdf71761f79fe3781a74aaafb50596eeafe8db66d6778ab1407fd27ffe9047543cc64c9b907bde091beeede3d23cbc962683b7a03
+  checksum: 10c0/ee590ce603e27e9382a6e2005bd3a20692fba51f622d8d84bd5aa5377b41779f90f0aa5fe30b79860de3f27960b6c91a3fdc07264bcf2b7886b936ce02fda5bb
   languageName: node
   linkType: hard
 
@@ -10360,9 +10707,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"eslint-plugin-jest@npm:^29.17.2":
-  version: 29.17.2
-  resolution: "eslint-plugin-jest@npm:29.17.2"
+"eslint-plugin-jest@npm:^29.17.5":
+  version: 29.17.5
+  resolution: "eslint-plugin-jest@npm:29.17.5"
   dependencies:
     "@typescript-eslint/utils": "npm:^8.0.0"
   peerDependencies:
@@ -10377,7 +10724,7 @@ __metadata:
       optional: true
     typescript:
       optional: true
-  checksum: 10c0/24c13ab2a38c717c5bf16355e2a275ae9a58137c3584b44609ade395aa0ba94119193e891a0fe694c3d3ab22cde741d442f1f55704eba0f9e36b18f2bee03803
+  checksum: 10c0/185ac79c64450aa29afd1b6b4204cdb61cf3cbdd4928776004c16e0f9ade18e42ab804e525ba312ad047851de073162afaf7ee91041d324204ea956ed42258ac
   languageName: node
   linkType: hard
 
@@ -10851,10 +11198,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"fast-json-patch@npm:^3.0.0-1, fast-json-patch@npm:^3.1.2":
+"fast-json-patch@npm:^3.0.0-1":
   version: 3.1.2
   resolution: "fast-json-patch@npm:3.1.2"
   checksum: 10c0/502afeb726d7e5993b725641691a1929acac4177cfcba32571801d8ac7f6a8062564e6a7153f8726261a3b4c7bc3ef951652a7ec54d6299224c65e661e100b77
+  languageName: node
+  linkType: hard
+
+"fast-json-patch@npm:^3.1.3":
+  version: 3.1.3
+  resolution: "fast-json-patch@npm:3.1.3"
+  checksum: 10c0/a9f339593c1e2e2adb85d822b50aa021a25482addf945ade488ce1e3807f39470b1ef322226870d3973be1e2f5b1aee68d15b37218404eb89ac76e2c5c10be2f
   languageName: node
   linkType: hard
 
@@ -11280,12 +11634,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"get-tsconfig@npm:4.14.3":
-  version: 4.14.3
-  resolution: "get-tsconfig@npm:4.14.3"
+"get-tsconfig@npm:4.14.6":
+  version: 4.14.6
+  resolution: "get-tsconfig@npm:4.14.6"
   dependencies:
     resolve-pkg-maps: "npm:^1.0.0"
-  checksum: 10c0/22119bb5b7e37b922a973bfb50deac89ca845cef50a24cd27b6c628f314e91a2bccceb186e0b5183e231ad6480d7173738912975332caf60678af39b7236eeac
+  checksum: 10c0/c30bc12725942d0de55c06f5f73560fb66d8abcf6fc1ff47a16e1e4e0fee1cb77b1b1c761e5a89cff68361f77cead0647d552cdd91250c5be5c49569909e3941
   languageName: node
   linkType: hard
 
@@ -11612,13 +11966,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"html-dom-parser@npm:8.0.2":
-  version: 8.0.2
-  resolution: "html-dom-parser@npm:8.0.2"
+"html-dom-parser@npm:8.1.0":
+  version: 8.1.0
+  resolution: "html-dom-parser@npm:8.1.0"
   dependencies:
     domhandler: "npm:6.0.1"
     htmlparser2: "npm:12.0.0"
-  checksum: 10c0/817835d5aeb80df228e1167825a142273561c35bbbfdd57feb8072e5b675158b840d0455d219dc0defeef7adf2d6e05e6581704583df217c58a3086f39866b96
+  checksum: 10c0/aa46eb0099d478e8726e251092b2114c8a005d5010da6d3dc24ab270440681cab414c4cf363a77e55f9411cc8901331fd316541d449182e480ee8fb56e3e2854
   languageName: node
   linkType: hard
 
@@ -11647,12 +12001,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"html-react-parser@npm:^6.1.10":
-  version: 6.1.10
-  resolution: "html-react-parser@npm:6.1.10"
+"html-react-parser@npm:^6.1.12":
+  version: 6.1.12
+  resolution: "html-react-parser@npm:6.1.12"
   dependencies:
     domhandler: "npm:6.0.1"
-    html-dom-parser: "npm:8.0.2"
+    html-dom-parser: "npm:8.1.0"
     react-property: "npm:2.0.2"
     style-to-js: "npm:2.0.2"
   peerDependencies:
@@ -11661,7 +12015,7 @@ __metadata:
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/79a6051c15519f391f7cf85100f1e8d4fc620261b011c0fb50041e350b03b1349067f7a8e3caacbea6193d0465ba801649fa0a47a4876017152987be0ac6af63
+  checksum: 10c0/8532225d3df76e4574d1a914918289ed4eebc514d2fdde5ff980f2a2597e651c4061b0cf7775341d345b800fc1e4898512b270b5d8a08f1bac91f2bbd5a5f898
   languageName: node
   linkType: hard
 
@@ -11758,15 +12112,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"i18next@npm:27.2.10":
-  version: 27.2.10
-  resolution: "i18next@npm:27.2.10"
+"i18next@npm:27.2.12":
+  version: 27.2.12
+  resolution: "i18next@npm:27.2.12"
   peerDependencies:
     typescript: ^5 || ^6 || ^7
   peerDependenciesMeta:
     typescript:
       optional: true
-  checksum: 10c0/4430d71b4011f270b4c4fb7824a2fe2f5e91ed769ff2b5e40277927dc5916479941c62f2bcf7628b787771d4e055f54fdafc349e7f639b688af5550a1557f924
+  checksum: 10c0/9464185678b0f7c31bd99f290d62fb273698f57e92518a58d76727455c97aa6e6f1f3df49a7dc1e13fcaa336348452be8dfdcec5d63163a21bd969849b6311bd
   languageName: node
   linkType: hard
 
@@ -13059,14 +13413,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"js-yaml@npm:^5.5.0":
-  version: 5.5.0
-  resolution: "js-yaml@npm:5.5.0"
+"js-yaml@npm:^5.6.0":
+  version: 5.6.0
+  resolution: "js-yaml@npm:5.6.0"
   dependencies:
     argparse: "npm:^3.0.3"
   bin:
     js-yaml: bin/js-yaml.mjs
-  checksum: 10c0/311619f44dd788657e9b81d4b5c60ff367441f364045e3796bc604a41f25819852748fb173ae82f2553d53cb609d7fdb79e0a74148892cb2c085eebe91839b53
+  checksum: 10c0/ce17a1209c69bdba8725dda4e9a2067eba89461dda23ed24cdfec7dab968b39e5fe1610c5d3cf2ab28588a2c93744ca270bbeb6f50dc618f076e5bd10c94e7fd
   languageName: node
   linkType: hard
 
@@ -13312,16 +13666,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"knip@npm:^6.51.1":
-  version: 6.51.1
-  resolution: "knip@npm:6.51.1"
+"knip@npm:^6.55.0":
+  version: 6.55.0
+  resolution: "knip@npm:6.55.0"
   dependencies:
     formatly: "npm:^0.12.3"
-    get-tsconfig: "npm:4.14.3"
+    get-tsconfig: "npm:4.14.6"
     globster: "npm:^1.0.1"
     jiti: "npm:^2.7.0"
     oxc-parser: "npm:^0.161.0"
-    oxc-resolver: "npm:11.24.2"
+    oxc-resolver: "npm:11.25.0"
     picomatch: "npm:^4.0.7"
     smol-toml: "npm:^1.9.1"
     strip-json-comments: "npm:5.0.3"
@@ -13330,7 +13684,7 @@ __metadata:
   bin:
     knip: bin/knip.js
     knip-bun: bin/knip-bun.js
-  checksum: 10c0/879de51532c7d2efd4d5eddb5042fb2b9ec4b340402a13b3db8b924d94d5406c9da3649e12c457b0620956d53ec1387fd667367deb8a12166c7448caa95149fb
+  checksum: 10c0/b428e508023c5700c681cc9b3ac6f41c648e3793735bebe58a5a19b5dd8fdb9407bec8cede0805fa969ec3d9425ef03799c81ad3db56f769f479f9cb4321ef42
   languageName: node
   linkType: hard
 
@@ -13678,10 +14032,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lru-cache@npm:^11.5.4":
-  version: 11.5.4
-  resolution: "lru-cache@npm:11.5.4"
-  checksum: 10c0/695efc15b42b4e2bf7871dc4b326bad1d85b87c05a32175ccfa2813685db417a2b65fe4677c410d0cd86954c0673cab658c0228b4509890b8157dfa2de02e95f
+"lru-cache@npm:^11.6.0":
+  version: 11.6.0
+  resolution: "lru-cache@npm:11.6.0"
+  checksum: 10c0/ed8fa3a937130f927be3aca00c58293841bf516dea3fe1e7de11d685941fc9c090dc3345d8e664647af4d4b3c9d095913b7f7eb5ba345068903efb66c940c8a3
   languageName: node
   linkType: hard
 
@@ -14390,21 +14744,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"msw@npm:3.0.8":
-  version: 3.0.8
-  resolution: "msw@npm:3.0.8"
+"msw@npm:3.0.10":
+  version: 3.0.10
+  resolution: "msw@npm:3.0.10"
   dependencies:
-    "@inquirer/confirm": "npm:^6.0.11"
+    "@inquirer/confirm": "npm:^6.4.1"
     "@msw/url": "npm:^0.1.3"
-    "@mswjs/interceptors": "npm:^0.45.11"
-    cookie: "npm:^2.0.1"
+    "@mswjs/interceptors": "npm:^0.45.15"
+    cookie: "npm:^2.0.2"
     headers-polyfill: "npm:^5.0.1"
     is-node-process: "npm:^1.2.0"
     outvariant: "npm:^1.4.3"
-    rettime: "npm:^0.11.12"
-    tough-cookie: "npm:^6.0.2"
+    rettime: "npm:^0.11.13"
+    tough-cookie: "npm:^6.1.0"
     type-fest: "npm:^5.5.0"
-    until-async: "npm:^3.0.2"
+    until-async: "npm:^3.0.3"
     yargs: "npm:^18.2.0"
   peerDependencies:
     graphql: ">=16"
@@ -14419,14 +14773,14 @@ __metadata:
       optional: true
   bin:
     msw: cli/index.js
-  checksum: 10c0/fc96d54d0bafbb1b8c21c0eeebc126821ef1806aebe84a42ee01a84d53d1cf7d9532486d9204229bedeca70d12907b3057d354120e371ccc7596106deb25a604
+  checksum: 10c0/cf01685958d34294154f8be9e4e4e708260a87bb50aaec55738a4f79fb1cc6f66a825be0e0bce2d7c70d7efcbe5ee02cc295d8d9adfd8698d314ddd9548bc07d
   languageName: node
   linkType: hard
 
-"mute-stream@npm:^4.0.0":
-  version: 4.0.0
-  resolution: "mute-stream@npm:4.0.0"
-  checksum: 10c0/2c7c9a3da0534ff74d335ed64f5d76165773504d6c8ad6237639cf90f42103ab80b578c54318d869f5ae8bc7e9e2a65f1c11597892946090835969f1a42543bb
+"mute-stream@npm:^3.0.0":
+  version: 3.0.0
+  resolution: "mute-stream@npm:3.0.0"
+  checksum: 10c0/12cdb36a101694c7a6b296632e6d93a30b74401873cf7507c88861441a090c71c77a58f213acadad03bc0c8fa186639dec99d68a14497773a8744320c136e701
   languageName: node
   linkType: hard
 
@@ -14835,13 +15189,13 @@ __metadata:
     "@codemirror/language": "npm:^6.13.1"
     "@codemirror/legacy-modes": "npm:^6.5.5"
     "@codemirror/state": "npm:^6.7.6"
-    "@codemirror/view": "npm:^6.44.2"
+    "@codemirror/view": "npm:^6.44.3"
     "@dagrejs/dagre": "npm:^1.1.2"
     "@eslint/js": "npm:^9.18.0"
     "@estruyf/github-actions-reporter": "npm:^1.14.1"
-    "@fontsource-variable/geist-mono": "npm:^5.3.0"
-    "@fontsource-variable/inter": "npm:^5.3.0"
-    "@fontsource/source-code-pro": "npm:^5.3.1"
+    "@fontsource-variable/geist-mono": "npm:^5.3.1"
+    "@fontsource-variable/inter": "npm:^5.3.1"
+    "@fontsource/source-code-pro": "npm:^5.3.2"
     "@github/g-emoji-element": "npm:^1.1.5"
     "@internationalized/date": "npm:^3.12.4"
     "@melloware/react-logviewer": "npm:6.6.0"
@@ -14856,35 +15210,35 @@ __metadata:
     "@rjsf/core": "npm:5.24.13"
     "@rjsf/utils": "npm:5.24.13"
     "@rjsf/validator-ajv8": "npm:5.24.13"
-    "@swc/core": "npm:^1.16.22"
+    "@swc/core": "npm:^1.16.30"
     "@swc/jest": "npm:^0.2.39"
     "@tailwindcss/node": "npm:4.3.5"
     "@tailwindcss/typography": "npm:^0.5.20"
     "@tailwindcss/vite": "npm:^4.3.5"
-    "@tanstack/react-query": "npm:^5.108.4"
+    "@tanstack/react-query": "npm:^5.108.7"
     "@testing-library/jest-dom": "npm:^5.11.10"
     "@testing-library/react": "npm:^15.0.7"
     "@testing-library/react-hooks": "npm:^8.0.1"
-    "@testing-library/user-event": "npm:^14.6.14"
+    "@testing-library/user-event": "npm:^14.6.15"
     "@tiptap/core": "npm:^3.35.1"
-    "@tiptap/extension-bold": "npm:^3.35.1"
-    "@tiptap/extension-code-block": "npm:^3.35.1"
-    "@tiptap/extension-document": "npm:^3.35.1"
-    "@tiptap/extension-italic": "npm:^3.35.1"
-    "@tiptap/extension-link": "npm:^3.35.1"
-    "@tiptap/extension-paragraph": "npm:^3.35.1"
-    "@tiptap/extension-placeholder": "npm:^3.35.1"
-    "@tiptap/extension-table": "npm:^3.35.1"
-    "@tiptap/extension-table-cell": "npm:^3.35.1"
-    "@tiptap/extension-table-header": "npm:^3.35.1"
-    "@tiptap/extension-table-row": "npm:^3.35.1"
-    "@tiptap/extension-task-item": "npm:^3.35.1"
-    "@tiptap/extension-task-list": "npm:^3.35.1"
-    "@tiptap/extension-text": "npm:^3.35.1"
-    "@tiptap/pm": "npm:^3.35.1"
-    "@tiptap/react": "npm:^3.35.1"
-    "@tiptap/starter-kit": "npm:^3.35.1"
-    "@tiptap/suggestion": "npm:^3.35.1"
+    "@tiptap/extension-bold": "npm:^3.35.2"
+    "@tiptap/extension-code-block": "npm:^3.35.2"
+    "@tiptap/extension-document": "npm:^3.35.2"
+    "@tiptap/extension-italic": "npm:^3.35.2"
+    "@tiptap/extension-link": "npm:^3.35.2"
+    "@tiptap/extension-paragraph": "npm:^3.35.2"
+    "@tiptap/extension-placeholder": "npm:^3.35.2"
+    "@tiptap/extension-table": "npm:^3.35.2"
+    "@tiptap/extension-table-cell": "npm:^3.35.2"
+    "@tiptap/extension-table-header": "npm:^3.35.2"
+    "@tiptap/extension-table-row": "npm:^3.35.2"
+    "@tiptap/extension-task-item": "npm:^3.35.2"
+    "@tiptap/extension-task-list": "npm:^3.35.2"
+    "@tiptap/extension-text": "npm:^3.35.2"
+    "@tiptap/pm": "npm:^3.35.2"
+    "@tiptap/react": "npm:^3.35.2"
+    "@tiptap/starter-kit": "npm:^3.35.2"
+    "@tiptap/suggestion": "npm:^3.35.2"
     "@types/antlr4": "npm:4.7.2"
     "@types/classnames": "npm:^2.3.1"
     "@types/dagre": "npm:^0.7.47"
@@ -14908,8 +15262,8 @@ __metadata:
     "@types/tinycolor2": "npm:^1.4.6"
     "@types/turndown": "npm:^5.0.4"
     "@types/use-analytics": "npm:^0.0.3"
-    "@typescript-eslint/eslint-plugin": "npm:^8.74.0"
-    "@typescript-eslint/parser": "npm:^8.74.0"
+    "@typescript-eslint/eslint-plugin": "npm:^8.75.0"
+    "@typescript-eslint/parser": "npm:^8.75.0"
     "@uiw/react-codemirror": "npm:^4.25.14"
     "@vitejs/plugin-react-swc": "npm:^4.1.0"
     "@vitest/browser-playwright": "npm:4.1.12"
@@ -14924,7 +15278,7 @@ __metadata:
     classnames: "npm:^2.3.1"
     cookie-storage: "npm:^6.1.0"
     cron-parser: "npm:^5.10.7"
-    cronstrue: "npm:^3.59.0"
+    cronstrue: "npm:^3.67.0"
     crypto-random-string-with-promisify-polyfill: "npm:^5.0.0"
     diff: "npm:^8.0.3"
     dompurify: "npm:^3.5.1"
@@ -14937,7 +15291,7 @@ __metadata:
     eslint: "npm:^9.39.0"
     eslint-config-prettier: "npm:^9.1.0"
     eslint-plugin-i18next: "npm:^6.1.5"
-    eslint-plugin-jest: "npm:^29.17.2"
+    eslint-plugin-jest: "npm:^29.17.5"
     eslint-plugin-jest-formatting: "npm:^3.1.0"
     eslint-plugin-jsonc: "npm:^3.4.2"
     eslint-plugin-jsx-a11y: "npm:^6.10.2"
@@ -14948,30 +15302,30 @@ __metadata:
     eslint-plugin-sonarjs: "npm:4.2.3"
     eslint-plugin-unicorn: "npm:65.0.1"
     eventemitter3: "npm:^5.0.1"
-    fast-json-patch: "npm:^3.1.2"
+    fast-json-patch: "npm:^3.1.3"
     focus-trap: "npm:^8.2.6"
     fs-extra: "npm:^11.4.1"
-    html-react-parser: "npm:^6.1.10"
+    html-react-parser: "npm:^6.1.12"
     html-to-image: "npm:1.11.13"
     https-browserify: "npm:^1.0.0"
-    i18next: "npm:^27.2.10"
+    i18next: "npm:^27.2.12"
     i18next-browser-languagedetector: "npm:^8.3.1"
     i18next-json-sync: "npm:^3.1.2"
     input-otp: "npm:^1.5.0"
     jest: "npm:^29.7.0"
     jest-environment-jsdom: "npm:^29.7.0"
     jest-junit: "npm:^17.0.0"
-    js-yaml: "npm:^5.5.0"
+    js-yaml: "npm:^5.6.0"
     jwt-decode: "npm:^3.1.2"
     katex: "npm:^0.19.1"
-    knip: "npm:^6.51.1"
+    knip: "npm:^6.55.0"
     less: "npm:4.9.1"
     license-check-and-add: "npm:^4.0.5"
     lodash: "npm:4.18.1"
-    lru-cache: "npm:^11.5.4"
+    lru-cache: "npm:^11.6.0"
     luxon: "npm:^3.2.1"
     marked: "npm:12.0.2"
-    msw: "npm:3.0.8"
+    msw: "npm:3.0.10"
     oidc-client: "npm:^1.11.5"
     organize-imports-cli: "npm:^0.10.0"
     pdfjs-dist: "npm:^4"
@@ -14979,7 +15333,7 @@ __metadata:
     postcss: "npm:8.5.34"
     prettier: "npm:2.8.8"
     process: "npm:^0.11.10"
-    qs: "npm:6.17.1"
+    qs: "npm:6.17.2"
     quill-mention: "npm:^6.0.1"
     quilljs-markdown: "npm:^1.2.0"
     rapidoc: "npm:^9.3.8"
@@ -14991,7 +15345,7 @@ __metadata:
     react-dnd: "npm:^16.0.1"
     react-dnd-html5-backend: "npm:^16.0.1"
     react-dom: "npm:^18.2.0"
-    react-error-boundary: "npm:^6.1.6"
+    react-error-boundary: "npm:^6.1.7"
     react-grid-layout: "npm:^1.5.1"
     react-helmet-async: "npm:^1.3.0"
     react-hook-form: "npm:7.78.0"
@@ -15023,11 +15377,11 @@ __metadata:
     tsrs: "npm:0.18.0-ts7.1.0-dev.20260929"
     turndown: "npm:^7.2.5"
     typescript: "npm:5.9.3"
-    typescript-eslint: "npm:^8.74.0"
+    typescript-eslint: "npm:^8.75.0"
     typescript-native: "npm:typescript@7.0.2"
     use-analytics: "npm:1.1.0"
     uuid: "npm:^14.0.3"
-    vite: "npm:^8.4.1"
+    vite: "npm:^8.4.2"
     vite-plugin-compression: "npm:^0.5.1"
     vite-plugin-node-polyfills: "npm:^0.28.0"
     vite-plugin-style-import: "npm:^2.0.0"
@@ -15213,29 +15567,29 @@ __metadata:
   languageName: node
   linkType: hard
 
-"oxc-resolver@npm:11.24.2":
-  version: 11.24.2
-  resolution: "oxc-resolver@npm:11.24.2"
+"oxc-resolver@npm:11.25.0":
+  version: 11.25.0
+  resolution: "oxc-resolver@npm:11.25.0"
   dependencies:
-    "@oxc-resolver/binding-android-arm-eabi": "npm:11.24.2"
-    "@oxc-resolver/binding-android-arm64": "npm:11.24.2"
-    "@oxc-resolver/binding-darwin-arm64": "npm:11.24.2"
-    "@oxc-resolver/binding-darwin-x64": "npm:11.24.2"
-    "@oxc-resolver/binding-freebsd-x64": "npm:11.24.2"
-    "@oxc-resolver/binding-linux-arm-gnueabihf": "npm:11.24.2"
-    "@oxc-resolver/binding-linux-arm-musleabihf": "npm:11.24.2"
-    "@oxc-resolver/binding-linux-arm64-gnu": "npm:11.24.2"
-    "@oxc-resolver/binding-linux-arm64-musl": "npm:11.24.2"
-    "@oxc-resolver/binding-linux-ppc64-gnu": "npm:11.24.2"
-    "@oxc-resolver/binding-linux-riscv64-gnu": "npm:11.24.2"
-    "@oxc-resolver/binding-linux-riscv64-musl": "npm:11.24.2"
-    "@oxc-resolver/binding-linux-s390x-gnu": "npm:11.24.2"
-    "@oxc-resolver/binding-linux-x64-gnu": "npm:11.24.2"
-    "@oxc-resolver/binding-linux-x64-musl": "npm:11.24.2"
-    "@oxc-resolver/binding-openharmony-arm64": "npm:11.24.2"
-    "@oxc-resolver/binding-wasm32-wasi": "npm:11.24.2"
-    "@oxc-resolver/binding-win32-arm64-msvc": "npm:11.24.2"
-    "@oxc-resolver/binding-win32-x64-msvc": "npm:11.24.2"
+    "@oxc-resolver/binding-android-arm-eabi": "npm:11.25.0"
+    "@oxc-resolver/binding-android-arm64": "npm:11.25.0"
+    "@oxc-resolver/binding-darwin-arm64": "npm:11.25.0"
+    "@oxc-resolver/binding-darwin-x64": "npm:11.25.0"
+    "@oxc-resolver/binding-freebsd-x64": "npm:11.25.0"
+    "@oxc-resolver/binding-linux-arm-gnueabihf": "npm:11.25.0"
+    "@oxc-resolver/binding-linux-arm-musleabihf": "npm:11.25.0"
+    "@oxc-resolver/binding-linux-arm64-gnu": "npm:11.25.0"
+    "@oxc-resolver/binding-linux-arm64-musl": "npm:11.25.0"
+    "@oxc-resolver/binding-linux-ppc64-gnu": "npm:11.25.0"
+    "@oxc-resolver/binding-linux-riscv64-gnu": "npm:11.25.0"
+    "@oxc-resolver/binding-linux-riscv64-musl": "npm:11.25.0"
+    "@oxc-resolver/binding-linux-s390x-gnu": "npm:11.25.0"
+    "@oxc-resolver/binding-linux-x64-gnu": "npm:11.25.0"
+    "@oxc-resolver/binding-linux-x64-musl": "npm:11.25.0"
+    "@oxc-resolver/binding-openharmony-arm64": "npm:11.25.0"
+    "@oxc-resolver/binding-wasm32-wasi": "npm:11.25.0"
+    "@oxc-resolver/binding-win32-arm64-msvc": "npm:11.25.0"
+    "@oxc-resolver/binding-win32-x64-msvc": "npm:11.25.0"
   dependenciesMeta:
     "@oxc-resolver/binding-android-arm-eabi":
       optional: true
@@ -15275,7 +15629,7 @@ __metadata:
       optional: true
     "@oxc-resolver/binding-win32-x64-msvc":
       optional: true
-  checksum: 10c0/071454b010192d2d52108813df594532198e8eec3e530370ef55b8bba7e62dcd0cf00f723bbfdca3333284e47437e4b3de009c19beb2ec2d6d4c9bc9dcd7745b
+  checksum: 10c0/10ba369f79e7849a8f277025d5ea84890e47bba55ff639ff762189cd4a547c8bdff511c81ab63c8c38ac07eaf044e1e38e1846ab396439cc4ab820f30437c652
   languageName: node
   linkType: hard
 
@@ -16058,7 +16412,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"qs@npm:6.17.1, qs@npm:^6.12.3":
+"qs@npm:6.17.2":
+  version: 6.17.2
+  resolution: "qs@npm:6.17.2"
+  dependencies:
+    es-define-property: "npm:^1.0.1"
+    side-channel: "npm:^1.1.1"
+  checksum: 10c0/37133d66ea408180b7405cb6d58c9670f1711a83c26f695ef0b1fe516ff970ca4580c6cbdaf8f137f2e81353334b51763cb85f0823ff62efbcceb834fa4329be
+  languageName: node
+  linkType: hard
+
+"qs@npm:^6.12.3":
   version: 6.17.1
   resolution: "qs@npm:6.17.1"
   dependencies:
@@ -16354,16 +16718,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-error-boundary@npm:^6.1.6":
-  version: 6.1.6
-  resolution: "react-error-boundary@npm:6.1.6"
+"react-error-boundary@npm:^6.1.7":
+  version: 6.1.7
+  resolution: "react-error-boundary@npm:6.1.7"
   peerDependencies:
     "@types/react": ^18.0.0 || ^19.0.0
     react: ^18.0.0 || ^19.0.0
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/b9a8c3cd8e004c33cd892b16b4dcc947ff86657a4b6133219dfa4448183ae59d14341a5fc37632646b3e53bc53131a8fd6f86df7d91b80bbf674611c0201e410
+  checksum: 10c0/3ad8d6fc2e636a314f6540ecd93b15d58387e5fad330803c4f6b0e299a240afe308b3f3ab0b3770708ce8e662070276ad87e3f96dc9517eec9ddbd32423faca3
   languageName: node
   linkType: hard
 
@@ -17039,7 +17403,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"rettime@npm:^0.11.12":
+"rettime@npm:^0.11.12, rettime@npm:^0.11.13":
   version: 0.11.13
   resolution: "rettime@npm:0.11.13"
   checksum: 10c0/7782d10049fec4a8c5306a185a97ca21204e0852957a7b035ec6412db87682b0de2626becbcb46b20e23d64b4ccd84db21db652f740a17fbdbc6f37f1b5e5541
@@ -17063,7 +17427,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"rolldown@npm:~1.3.2, rolldown@npm:~1.3.4":
+"rolldown@npm:~1.3.2":
   version: 1.3.4
   resolution: "rolldown@npm:1.3.4"
   dependencies:
@@ -17121,6 +17485,67 @@ __metadata:
   bin:
     rolldown: ./bin/cli.mjs
   checksum: 10c0/5f225fbdec8f92128f237f8ad33a49c44777fc011e52e61daceb0f4ddbb091ce4f21949ccb6df0a7ba2da3a6bbf26ba2cec2e35e458b901c484517a01a907da0
+  languageName: node
+  linkType: hard
+
+"rolldown@npm:~1.4.0":
+  version: 1.4.0
+  resolution: "rolldown@npm:1.4.0"
+  dependencies:
+    "@oxc-project/types": "npm:=0.161.0"
+    "@rolldown/binding-android-arm-eabi": "npm:1.4.0"
+    "@rolldown/binding-android-arm64": "npm:1.4.0"
+    "@rolldown/binding-darwin-arm64": "npm:1.4.0"
+    "@rolldown/binding-darwin-x64": "npm:1.4.0"
+    "@rolldown/binding-freebsd-x64": "npm:1.4.0"
+    "@rolldown/binding-linux-arm-gnueabihf": "npm:1.4.0"
+    "@rolldown/binding-linux-arm64-gnu": "npm:1.4.0"
+    "@rolldown/binding-linux-arm64-musl": "npm:1.4.0"
+    "@rolldown/binding-linux-ppc64-gnu": "npm:1.4.0"
+    "@rolldown/binding-linux-s390x-gnu": "npm:1.4.0"
+    "@rolldown/binding-linux-x64-gnu": "npm:1.4.0"
+    "@rolldown/binding-linux-x64-musl": "npm:1.4.0"
+    "@rolldown/binding-openharmony-arm64": "npm:1.4.0"
+    "@rolldown/binding-wasm32-wasi": "npm:1.4.0"
+    "@rolldown/binding-win32-arm64-msvc": "npm:1.4.0"
+    "@rolldown/binding-win32-x64-msvc": "npm:1.4.0"
+    "@rolldown/pluginutils": "npm:^1.0.0"
+  dependenciesMeta:
+    "@rolldown/binding-android-arm-eabi":
+      optional: true
+    "@rolldown/binding-android-arm64":
+      optional: true
+    "@rolldown/binding-darwin-arm64":
+      optional: true
+    "@rolldown/binding-darwin-x64":
+      optional: true
+    "@rolldown/binding-freebsd-x64":
+      optional: true
+    "@rolldown/binding-linux-arm-gnueabihf":
+      optional: true
+    "@rolldown/binding-linux-arm64-gnu":
+      optional: true
+    "@rolldown/binding-linux-arm64-musl":
+      optional: true
+    "@rolldown/binding-linux-ppc64-gnu":
+      optional: true
+    "@rolldown/binding-linux-s390x-gnu":
+      optional: true
+    "@rolldown/binding-linux-x64-gnu":
+      optional: true
+    "@rolldown/binding-linux-x64-musl":
+      optional: true
+    "@rolldown/binding-openharmony-arm64":
+      optional: true
+    "@rolldown/binding-wasm32-wasi":
+      optional: true
+    "@rolldown/binding-win32-arm64-msvc":
+      optional: true
+    "@rolldown/binding-win32-x64-msvc":
+      optional: true
+  bin:
+    rolldown: ./bin/cli.mjs
+  checksum: 10c0/5c03e2ea6a6fc07ccc68650aed5999acecabc5e0ed61c819d694ffea9ce89a46edffc1e23e8174c5d8a17c2f23df22b63cecc369ce28c969939558bcfb0df615
   languageName: node
   linkType: hard
 
@@ -18367,7 +18792,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tough-cookie@npm:^6.0.2":
+"tough-cookie@npm:^6.1.0":
   version: 6.1.0
   resolution: "tough-cookie@npm:6.1.0"
   dependencies:
@@ -18667,18 +19092,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"typescript-eslint@npm:^8.74.0":
-  version: 8.74.0
-  resolution: "typescript-eslint@npm:8.74.0"
+"typescript-eslint@npm:^8.75.0":
+  version: 8.75.0
+  resolution: "typescript-eslint@npm:8.75.0"
   dependencies:
-    "@typescript-eslint/eslint-plugin": "npm:8.74.0"
-    "@typescript-eslint/parser": "npm:8.74.0"
-    "@typescript-eslint/typescript-estree": "npm:8.74.0"
-    "@typescript-eslint/utils": "npm:8.74.0"
+    "@typescript-eslint/eslint-plugin": "npm:8.75.0"
+    "@typescript-eslint/parser": "npm:8.75.0"
+    "@typescript-eslint/typescript-estree": "npm:8.75.0"
+    "@typescript-eslint/utils": "npm:8.75.0"
   peerDependencies:
     eslint: ^8.57.0 || ^9.0.0 || ^10.0.0
     typescript: ">=4.8.4 <6.1.0"
-  checksum: 10c0/ece57dc10de3052958ecf1319e6dde7c5650c68596e680c3cf9eaf7d32fbdda9d110ab3c8ca3762d555bd0325517fddc91993639d64d4c8551d9ed21fb07af97
+  checksum: 10c0/d28c5b73b73b8c0fb8e77a5312858b9f5ad935edfdbd8d4ab4185c231d01c1e42e3b210e7294f296a227bcbb33c9b14b08e9a13c56bbc40cbd10535e1bb59883
   languageName: node
   linkType: hard
 
@@ -18989,10 +19414,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"until-async@npm:^3.0.2":
-  version: 3.0.2
-  resolution: "until-async@npm:3.0.2"
-  checksum: 10c0/61c8b03895dbe18fe3d90316d0a1894e0c131ea4b1673f6ce78eed993d0bb81bbf4b7adf8477e9ff7725782a76767eed9d077561cfc9f89b4a1ebe61f7c9828e
+"until-async@npm:^3.0.3":
+  version: 3.0.3
+  resolution: "until-async@npm:3.0.3"
+  checksum: 10c0/0292c6524925cd881d2cf28759f0e70973fa8b1380e72792e2d72b437b10f6b102d2b94804dc22dd1ecc3c0955ea7bf2f6fdf1e421d1f18a5d5f7206dc345f12
   languageName: node
   linkType: hard
 
@@ -19352,20 +19777,20 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vite@npm:^8.4.1":
-  version: 8.4.1
-  resolution: "vite@npm:8.4.1"
+"vite@npm:^8.4.2":
+  version: 8.4.2
+  resolution: "vite@npm:8.4.2"
   dependencies:
     fsevents: "npm:~2.3.3"
     lightningcss: "npm:^1.33.0"
     napi-windows-process-start-time: "npm:^0.1.0"
     picomatch: "npm:^4.0.7"
     postcss: "npm:^8.5.34"
-    rolldown: "npm:~1.3.4"
+    rolldown: "npm:~1.4.0"
     tinyglobby: "npm:^0.2.17"
   peerDependencies:
     "@types/node": ^20.19.0 || >=22.12.0
-    "@vitejs/devtools": ^0.7.1 || ^0.8.0
+    "@vitejs/devtools": ^0.7.1 || ^0.8.0 || ^0.9.0
     esbuild: ^0.27.0 || ^0.28.0
     jiti: ">=1.21.0"
     less: ^4.0.0
@@ -19408,7 +19833,7 @@ __metadata:
       optional: true
   bin:
     vite: bin/vite.js
-  checksum: 10c0/f145f5b14fd70e10e6b748394c399b3768de13a04cdc0a14ad570a083c3a0969156530382118a2bfc6f8b0130ca17512e54471c5b10f49f3a7c62db23519c7b1
+  checksum: 10c0/9611054ef118f9dc8ff1799ed3a3fe596620d2b7c976bd3df4ba6ea2ae88c4a3ff4fa1f15e4b6b520a04893101c231152a8eec85c8584d14300cb760ace669a0
   languageName: node
   linkType: hard
 
