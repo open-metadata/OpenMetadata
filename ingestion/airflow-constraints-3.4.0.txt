@@ -287,7 +287,7 @@ comm==0.2.3
 confluent-kafka==2.16.1
 crcmod-plus==2.3.6
 cron_descriptor==2.2.1
-croniter==6.2.4
+croniter==7.0.0
 cryptography==50.0.2
 curlify==3.0.0
 darabonba-core==1.0.9
