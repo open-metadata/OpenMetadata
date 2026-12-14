@@ -130,7 +130,7 @@ class GenericBackgroundWorkerTest {
   @ParameterizedTest
   @EnumSource(
       value = BackgroundJob.JobType.class,
-      names = "CONTEXT_MEMORY_EXTRACTION",
+      names = {"CONTEXT_MEMORY_EXTRACTION", "INHERITED_CHANGE_FAN_OUT", "DERIVED_ASSIGNEE_REFRESH"},
       mode = EnumSource.Mode.EXCLUDE)
   void stopDuringAnotherJobStillMarksItFailed(BackgroundJob.JobType type)
       throws InterruptedException {
@@ -147,6 +147,8 @@ class GenericBackgroundWorkerTest {
     "CONTEXT_MEMORY_EXTRACTION, true, false, true",
     "CONTEXT_MEMORY_EXTRACTION, false, true, true",
     "CONTEXT_MEMORY_EXTRACTION, false, false, false",
+    "INHERITED_CHANGE_FAN_OUT, true, false, true",
+    "DERIVED_ASSIGNEE_REFRESH, true, false, true",
     "CUSTOM_PROPERTY_ENUM_CLEANUP, true, false, false",
     "CUSTOM_PROPERTY_ENUM_CLEANUP, false, true, false"
   })
