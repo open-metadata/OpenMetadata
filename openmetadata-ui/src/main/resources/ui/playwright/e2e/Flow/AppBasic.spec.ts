@@ -11,18 +11,21 @@
  *  limitations under the License.
  */
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 
 // use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
-test('should call installed app api and it should respond with 200', async ({
-  page,
-}) => {
-  const installedApp = page.waitForResponse('/api/v1/apps/installed');
+test(
+  'should call installed app api and it should respond with 200',
+  migratedTo.javaIT('AppsResourceIT#test_listInstalledApps_200'),
+  async ({ page }) => {
+    const installedApp = page.waitForResponse('/api/v1/apps/installed');
 
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
 
-  const response = await installedApp;
+    const response = await installedApp;
 
-  expect(response.status()).toBe(200);
-});
+    expect(response.status()).toBe(200);
+  }
+);
