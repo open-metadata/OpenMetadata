@@ -22,6 +22,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { InfoCircle } from '@openmetadata/ui-core-components/icons';
+import { omit } from 'lodash';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Node } from 'reactflow';
@@ -202,7 +203,12 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
         approvalThreshold,
         rejectionThreshold,
         assignees: {
-          ...(savedConfig.assignees as AssigneesConfigSlice | undefined),
+          // A definition stored or opened before 2.1.2 may still carry cascadeOwners, which the
+          // schema no longer accepts.
+          ...omit(
+            savedConfig.assignees as AssigneesConfigSlice,
+            'cascadeOwners'
+          ),
           addReviewers,
           addOwners,
           emptyAssigneeStrategy,
@@ -383,7 +389,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
             label={t('label.if-no-one-else-can-approve')}
             value={emptyAssigneeStrategy}
             onChange={(key) =>
-              setEmptyAssigneeStrategy(key as EmptyAssigneeStrategy)
+              key && setEmptyAssigneeStrategy(key as EmptyAssigneeStrategy)
             }>
             {strategyChoices.map((strategy) => (
               <Select.Item
