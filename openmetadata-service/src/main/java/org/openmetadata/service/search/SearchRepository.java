@@ -578,6 +578,19 @@ public class SearchRepository {
           "votes",
           "pipelineStatus");
 
+  /**
+   * A follow or unfollow changes the document's follower set, not its list: a repeated follow adds
+   * nothing, and follows by different users commute, because each write applies only its own
+   * follower to the document as it stands when the write lands. Writing the entity's whole list
+   * instead would let two concurrent follows, each reading only its own uncommitted row, drop one
+   * another's follower.
+   */
+  private static final String FOLLOWERS_UPDATE_SCRIPT =
+      "if (ctx._source.followers == null) { ctx._source.followers = []; }"
+          + "ctx._source.followers.removeAll(params.removedFollowers);"
+          + "for (def follower : params.addedFollowers) {"
+          + " if (!ctx._source.followers.contains(follower)) { ctx._source.followers.add(follower); } }";
+
   private static final String TESTS = "tests";
   private static final String TEST_SUITES_REVISION = "testSuitesRevision";
   private static final String TESTS_REVISION = "testsRevision";
@@ -4853,10 +4866,12 @@ public class SearchRepository {
     fieldAddParams.put("updatedAt", entity.getUpdatedAt());
     scriptTxt.append("ctx._source.updatedAt=params.updatedAt;");
     if (getChangedFieldNames(changeDescription).contains(FIELD_FOLLOWERS)) {
-      // The entity's whole follower list, not the one follower that changed: a repeated follow or a
-      // follower write the document missed would otherwise stay in the index until a reindex.
-      fieldAddParams.put(FIELD_FOLLOWERS, SearchIndexUtils.parseFollowers(entity.getFollowers()));
-      scriptTxt.append("ctx._source.followers = params.followers;");
+      fieldAddParams.put(
+          "addedFollowers", changedFollowerIds(fieldsAdded, FieldChange::getNewValue));
+      fieldAddParams.put(
+          "removedFollowers",
+          changedFollowerIds(changeDescription.getFieldsDeleted(), FieldChange::getOldValue));
+      scriptTxt.append(FOLLOWERS_UPDATE_SCRIPT);
     }
     for (FieldChange fieldChange : fieldsAdded) {
       if (fieldChange.getName().equalsIgnoreCase("extension")) {
@@ -4931,6 +4946,17 @@ public class SearchRepository {
       }
     }
     return scriptTxt.toString();
+  }
+
+  private static List<String> changedFollowerIds(
+      List<FieldChange> changes, Function<FieldChange, Object> value) {
+    return listOrEmpty(changes).stream()
+        .filter(change -> FIELD_FOLLOWERS.equals(change.getName()))
+        .flatMap(
+            change ->
+                JsonUtils.readOrConvertValues(value.apply(change), EntityReference.class).stream())
+        .map(follower -> follower.getId().toString())
+        .toList();
   }
 
   public ScriptedPartialUpdate buildBulkScriptedPartialUpdate(EntityInterface<?> entity) {
