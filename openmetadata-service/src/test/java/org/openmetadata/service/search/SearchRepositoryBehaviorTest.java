@@ -55,6 +55,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -139,6 +140,7 @@ import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.ContextMemoryBodyTextContributor;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
+import org.openmetadata.service.search.vector.InlineChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.VectorEmbeddingHandler;
@@ -1182,6 +1184,42 @@ class SearchRepositoryBehaviorTest {
         scheduled.getValue().children());
   }
 
+  /**
+   * The move runs inside the data product's update transaction. The moved assets' chunks must be
+   * rewritten from what the move committed, not from what the database answered before it did.
+   */
+  @Test
+  void aDataProductMoveRefreshesTheMovedAssetsFromWhatTheMoveCommitted() throws Exception {
+    EntityReference from = new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN);
+    EntityReference to = new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN);
+    UUID orders = UUID.randomUUID();
+    Map<UUID, List<EntityReference>> committedDomains = new ConcurrentHashMap<>();
+    committedDomains.put(orders, List.of(from));
+    List<List<EntityReference>> rewritten = new ArrayList<>();
+    setPrivateField(
+        repository,
+        "childChunkAccess",
+        InlineChildChunkAccessRefresh.recording(
+            (type, ids) ->
+                ids.stream()
+                    .map(id -> new Table().withId(id).withDomains(committedDomains.get(id)))
+                    .toList(),
+            entities -> entities.forEach(entity -> rewritten.add(entity.getDomains()))));
+
+    SearchRepository.beginSearchWriteDeferral();
+    try {
+      repository.propagateInheritedDomainsToChildren(
+          List.of(new EntityReference().withId(orders).withType(Entity.TABLE)), List.of(to));
+      committedDomains.put(orders, List.of(to));
+      SearchRepository.drainSearchWriteDeferred()
+          .forEach(SearchRepository.DeferredSearchWrite::run);
+    } finally {
+      SearchRepository.clearSearchWriteDeferred();
+    }
+
+    assertEquals(List.of(List.of(to)), rewritten);
+  }
+
   private VectorIndexService vectorSearchOn(SearchRepository target) throws Exception {
     VectorIndexService vector = mock(VectorIndexService.class);
     when(vector.executeGenericRequest(anyString(), anyString(), any()))
@@ -1206,7 +1244,8 @@ class SearchRepositoryBehaviorTest {
     List<String> listings = new ArrayList<>();
     for (int i = 0; i < endpoints.getAllValues().size(); i++) {
       JsonNode term =
-          JsonUtils.readTree(bodies.getAllValues().get(i)).at("/query/bool/filter/0/term");
+          JsonUtils.readTree(bodies.getAllValues().get(i))
+              .at("/query/bool/filter/0/bool/should/0/term");
       listings.add(endpoints.getAllValues().get(i) + " " + term.fieldNames().next());
     }
     return listings;

@@ -43,12 +43,12 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
               service.executeGenericRequest(
                   "POST", firstPageEndpoint(children), firstPage(children, pageSize)));
       scrollId = response.path("_scroll_id").asText(null);
-      List<EntityReference> references = references(response);
+      List<EntityReference> references = references(requireEveryShard(children, response));
       while (!references.isEmpty()) {
         page.accept(references);
         response = read(service.executeGenericRequest("POST", "/_search/scroll", next(scrollId)));
         scrollId = response.path("_scroll_id").asText(scrollId);
-        references = references(response);
+        references = references(requireEveryShard(children, response));
       }
     } finally {
       clear(service, scrollId);
@@ -68,12 +68,44 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
     body.putArray("_source").add("id").add("entityType");
     body.putArray("sort").add("_doc");
     ArrayNode filter = body.putObject("query").putObject("bool").putArray("filter");
-    filter.addObject().putObject("term").put(children.field(), children.parentId());
+    filter.add(parentMatch(children));
     filter
         .addObject()
         .putObject("terms")
         .set("entityType", MAPPER.valueToTree(children.entityTypes()));
     return body.toString();
+  }
+
+  /**
+   * The parent field, or its keyword subfield. A parent field missing from a static mapping, such as
+   * a domain's {@code parent.id} or an MCP server's {@code service.id}, is mapped dynamically as text
+   * with a keyword subfield, and a term on the text field never matches an id, so the
+   * update-by-query matches on either and the listing does the same.
+   */
+  private static ObjectNode parentMatch(Children children) {
+    ObjectNode match = MAPPER.createObjectNode();
+    ObjectNode bool = match.putObject("bool");
+    ArrayNode should = bool.putArray("should");
+    should.addObject().putObject("term").put(children.field(), children.parentId());
+    should.addObject().putObject("term").put(children.field() + ".keyword", children.parentId());
+    bool.put("minimum_should_match", 1);
+    return match;
+  }
+
+  /**
+   * A page answered while a shard fails or the search times out holds only the other shards'
+   * children. Taking it as complete would leave the missing children stale with nothing retried.
+   */
+  private static JsonNode requireEveryShard(Children children, JsonNode response) {
+    if (response.path("timed_out").asBoolean(false)
+        || response.path("_shards").path("failed").asInt(0) > 0) {
+      throw new IllegalStateException(
+          "A page of the children of "
+              + children.parentId()
+              + " was answered without every shard: "
+              + response.path("_shards"));
+    }
+    return response;
   }
 
   private static String next(String scrollId) {

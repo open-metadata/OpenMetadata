@@ -1,11 +1,15 @@
 # A parent's owner, domain or tag change restamps its children's chunks from the entity
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-14 (initial)
+- **Revisions:** v1 2026-12-14 (initial); v2 2026-12-14 (headers read before entities, a
+  conflicted header cleared, the move scheduled after commit, the listing's parent match and
+  shard check, stops and unexpected failures requeued)
 - **Deciders:** Search and vector search maintainers
-- **Guard:** `VectorChunkParentChangeIT` (both engine pairs), `ChildChunkAccessRefreshTest`,
+- **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domain and data product
+  move, multi-chunk children, restricted callers), `ChildChunkAccessRefreshTest`,
   `ScrolledChildPagesTest`, `ChunkSetBoundTest` (access refresh cases), `VectorDocBuilderTest`
-  (access fields), `OrderedLaneExecutorTest` (shed batches)
+  (access fields), `OrderedLaneExecutorTest` (shed batches), `SearchRepositoryBehaviorTest`
+  (data product move after commit)
 - **Related:** #40459, #36141, ADR:2026-11-03-a-failed-background-propagation-is-replayed
 
 ## Context
@@ -42,16 +46,24 @@ chunks of a table with an owner of its own.
 ## Decision
 
 - When a parent's change description touches `owners`, `domains` or `tags`, the server lists its
-  children from the data-asset child indices with the same parent match the update-by-query uses
-  (a domain: sub-domains by `parent.id`, data products by `domains.id`), narrowed by an `entityType`
-  filter to the child types that carry chunks, since an alias such as `table` also covers column
-  and test-result documents. The listing is a scroll of 500 a page. One change is refreshed at a
-  time on one background thread with room for 1,000 queued changes.
+  children from the data-asset child indices on the parent field the update-by-query uses (a
+  domain: sub-domains by `parent.id`, data products by `domains.id`), matching the field or its
+  `.keyword` subfield: a field missing from a static mapping, such as a domain's `parent.id` or an
+  MCP server's `service.id`, is mapped dynamically as text, where a `term` on an id matches
+  nothing. The listing is narrowed by an `entityType` filter to the child types that carry chunks,
+  since an alias such as `table` also covers column and test-result documents. It is a scroll of
+  500 a page; a page answered with a failed shard or a timeout fails the listing. One change is
+  refreshed at a time on one background thread with room for 1,000 queued changes.
 - When a data product moves to another domain, the moved assets are refreshed themselves and their
-  children are listed the same way.
+  children are listed the same way. The move runs inside the data product's update transaction,
+  so the refresh is scheduled after the commit, through the same deferral as the move's other
+  search writes, and dropped with a rollback.
 - Each page is handed to the lifecycle lanes (`submitInEntityOrder`), so a child's refresh runs
-  after every update already queued for that child. The lane reads the children with the reindex
-  fields plus every access field and reads their chunk headers in one multi-get. For each child
+  after every update already queued for that child. The lane reads the children's chunk headers in
+  one multi-get, then the children with the reindex fields plus every access field. Reading the
+  headers first means a writer that wrote a header before that read had committed its entity, so
+  the entity read sees it, and one that writes a header after it makes the version condition on
+  chunk 0 fail. For each child
   whose header records a different `accessFingerprint` it writes `VectorDocBuilder.accessFields`,
   every value the fingerprint covers (also `deleted`, `serviceType`, `service` and a context file's
   `visibility` and `sharedWithIds`), over every stored chunk as partial updates. A null clears a
@@ -63,14 +75,20 @@ chunks of a table with an owner of its own.
   chunk 0 another writer changed since it was read is left as written and the child is read again
   from the database and compared, up to three times; then the lane part fails. The other chunks
   were written before chunk 0 conflicted, possibly with values older than what the other writer
-  left, so on the pass after a conflict every chunk of that child is written again whatever its
-  header's fingerprint now says.
+  left, so chunk 0's `accessFingerprint` is then cleared with an unconditional partial update,
+  before anything else can fail the batch. No header then claims access fields its other chunks
+  may not hold: the next pass, the retry worker after a failed part, or the child's next write
+  after a restart sees the set as stale and writes every chunk. The obligation lives in the index,
+  not in memory.
 - The refresh thread waits at most 10 minutes for a page's lane parts. A part a full lane sheds
   completes at once, since its children are already on the retry queue. A page still queued past
   the wait keeps running while the next page is listed. The child scroll's keep-alive is that wait
   plus 5 minutes (15 minutes), so the scroll outlives a page.
 - A staged chunk generation being built by a recreate gets the same rewrite, best effort, as an
-  edit's mirror does.
+  edit's mirror does: its headers are read before the entities too, a conflict there clears the
+  staged header the same way and the child is read again with the live ones, so a mixed staged set
+  is not promoted reading as current. A staged write that throws is logged and left for the
+  child's next update, as a missed edit mirror is.
 - Failures:
   - A lane part that fails, or that a full lane sheds, goes to the search retry queue for each of
     its children. The retry worker, after it reindexes an entity, rewrites that entity's chunk
@@ -79,9 +97,21 @@ chunks of a table with an owner of its own.
   - A change the queue has no room for, or whose children cannot be listed, goes to the retry queue
     with its propagation context (`enqueueWithPropagation`); a data product move puts each moved
     asset there with a `domains` change. The replay re-runs the propagation, which schedules the
-    refresh again; the fingerprint check makes a repeat a no-op.
-  - A full queue, a failed listing and a page past its wait are counted in
-    `search.vector.chunk_access_refresh.missed` (tag `reason`) and logged.
+    refresh again; the fingerprint check makes a repeated chunk rewrite a no-op, though the replay
+    itself re-indexes the parent and up to 5,000 descendants and re-runs the entity-document
+    update-by-query.
+  - A refresh that throws something it did not expect goes to the retry queue the same way.
+  - At a server stop, the refresh thread is stopped before the lanes close: every change still
+    queued, and the one in progress (interrupted at its next page), goes to the retry queue. A
+    change scheduled after the stop goes there directly.
+  - A full queue, a failed listing (partial shard answers included), a page past its wait, an
+    unexpected failure and a stop are counted in `search.vector.chunk_access_refresh.missed`
+    (tag `reason`: `queue_full`, `listing_failed`, `page_timeout`, `failed`, `stopped`) and
+    logged.
+  - The retry queue tries an entity at most three times (`MAX_PROCESSING_ATTEMPTS`) and then
+    dead-letters it as `FAILED`. A child whose retry ends there keeps its chunks' old access
+    fields until its next write or a reindex; `search.retry.processed{result=exhausted}` counts
+    it.
   - A failed entity-document propagation that `InheritedFieldPropagationCheck` replays re-runs
     `propagateInheritedFieldsToChildren` too.
 - A table's owner, domain or tag change refreshes its test suites and test cases through the same
@@ -92,20 +122,28 @@ chunks of a table with an owner of its own.
 ## Consequences
 
 - The vector access filter normally follows a parent's change within one background pass, with no
-  embedding cost. A change that does not fit the queue, whose children cannot be listed, or whose
-  lane parts fail follows once the retry queue replays it. The per-result permission check on the
-  vector endpoint stays as the last check, as before.
+  embedding cost. A change that does not fit the queue, whose children cannot be listed in full,
+  whose lane parts fail, or that a stop or an unexpected failure ends, follows once the retry queue
+  replays it, unless the replay is dead-lettered after three attempts (then at the child's next
+  write or a reindex). A crash, unlike a stop, loses the changes in memory, and those children
+  follow at their next write or a reindex. The per-result permission check on the vector endpoint
+  stays as the last check, as before.
 - Until a child is written again or reindexed, its chunk text still names the old owner or domain:
   the text, not the filter, is stale.
-- Changes waiting in the refresh queue are in memory only. Any server stop, graceful included,
-  loses them, as it loses anything in memory at a crash; lane parts still queued at a graceful
-  shutdown are shed to the retry queue. Those children's chunks keep the old values until their
-  next update or a reindex.
+- Changes waiting in the refresh queue are in memory until they run. A graceful stop puts them on
+  the retry queue; a crash loses them, as it loses anything in memory, and those children's chunks
+  keep the old values until their next update or a reindex.
+- Soft-deleted children are not read (`NON_DELETED`), so their chunks keep the old access fields
+  while deleted. `deleted` is part of the access fingerprint, so a restore rewrites them through the
+  ordinary write path.
 - A child update whose request read the parent's old value before the parent's change committed,
   and whose lane task is queued after the refresh, writes the old value back; the entity-document
-  propagation has the same window. The retry worker's refresh runs off the lanes: the version
-  condition on chunk 0 stops it from overwriting a write made after its header read, but not one
-  made between its entity read and its header read, a window of milliseconds.
+  propagation has the same window. The rewrite reads headers before entities, so its own older
+  read is never written over a newer write, on the lanes or off them (the retry worker). A full
+  chunk write that reads its entity before its header off that entity's lane, such as another
+  server's lanes or the reindex, keeps that window for its own write, as before this change; with
+  several servers or a reindex running, a set can then hold values older than the entity until
+  its next write.
 - Out of scope, with the same gap on chunks before this change: a domain rename (only
   `domains.fullyQualifiedName` on entity documents is rewritten, by prefix); a tag or glossary-term
   rename; a test case's tags inherited from its column and its reviewers inherited from its test

@@ -3671,8 +3671,11 @@ public class SearchRepository {
 
   /**
    * The moved assets' chunks, and those of their children that inherit the domain, keep their own
-   * copy of it. A refresh that cannot run replays each asset's domain change, whose propagation
-   * schedules the refresh of its children again and whose retry rewrites its own chunks.
+   * copy of it. The move runs inside the data product's update transaction, and the refresh reads
+   * the assets from the database on another thread, so it is scheduled after the commit, as the
+   * sibling writes are, and dropped with a rollback. A refresh that cannot run replays each asset's
+   * domain change, whose propagation schedules the refresh of its children again and whose retry
+   * rewrites its own chunks.
    */
   private void refreshMovedAssetsChunkAccess(List<EntityReference> assets) {
     List<ChildChunkAccessRefresh.Children> children =
@@ -3688,7 +3691,7 @@ public class SearchRepository {
     ChangeDescription domainsMoved =
         new ChangeDescription()
             .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
-    childChunkAccess.schedule(
+    ChildChunkAccessRefresh.Refresh refresh =
         new ChildChunkAccessRefresh.Refresh(
             List.copyOf(assets),
             children,
@@ -3696,7 +3699,21 @@ public class SearchRepository {
                 assets.forEach(
                     asset ->
                         SearchIndexRetryQueue.enqueueWithPropagation(
-                            asset, domainsMoved, ChildChunkAccessRefresh.REQUEUE_REASON))));
+                            asset, domainsMoved, ChildChunkAccessRefresh.REQUEUE_REASON)));
+    deferIfFlushScopeActive(
+        () -> childChunkAccess.schedule(refresh),
+        "refreshMovedAssetsChunkAccess",
+        null,
+        null,
+        assets.getFirst().getType());
+  }
+
+  /**
+   * Stops the refresh of children's chunks at a server stop; the changes it had not carried go to
+   * the search retry queue.
+   */
+  public void closeChildChunkAccessRefresh() {
+    childChunkAccess.close();
   }
 
   // The children of one entity whose documents carry chunks, matched on the parent field the

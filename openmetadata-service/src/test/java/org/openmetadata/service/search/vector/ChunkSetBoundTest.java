@@ -53,6 +53,7 @@ import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.OntologyChunkIndex;
 import org.openmetadata.service.search.OntologyTermSearch;
@@ -811,6 +812,154 @@ class ChunkSetBoundTest {
       assertEquals(
           "bob", cluster.docs(LIVE).get(id).path("owners").get(0).path("name").asText(), id);
     }
+  }
+
+  /**
+   * The rewrite's older values land on chunks 1..n of one parent while its chunk 0 conflicts, and
+   * another parent of the same batch fails. The batch throws before a second pass, so the retry
+   * reads the parent anew and finds a header that matches it: the set must not read as current.
+   */
+  @Test
+  void aHeaderConflictNextToAnotherParentsFailureLeavesTheSetForTheRetryToRewrite() {
+    Table ledger = threeChunkTable("ledger");
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    ledger.withOwners(List.of(owner("alice")));
+    cluster.failUpdatesOf(ledger.getId() + "_1");
+    cluster.beforeEachBulk(
+        bulk -> {
+          if (bulk == 1) {
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(LIVE, chunks(3)));
+          }
+        });
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            ChildChunkAccessRefresh.rewriteFromDatabase(
+                service,
+                (type, ids) -> List.of(table, ledger),
+                Entity.TABLE,
+                List.of(table.getId(), ledger.getId())));
+
+    cluster.beforeEachBulk(bulk -> {});
+    cluster.acceptAllUpdates();
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service, (type, ids) -> List.of(table), Entity.TABLE, List.of(table.getId()));
+    assertEveryChunkOwnedBy(LIVE, parentId, "bob");
+  }
+
+  /** As above, with the pass after the conflict failing to read the entity. */
+  @Test
+  void aHeaderConflictWhoseNextPassThrowsLeavesTheSetForTheRetryToRewrite() {
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.beforeEachBulk(
+        bulk -> {
+          if (bulk == 1) {
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(LIVE, chunks(3)));
+          }
+        });
+    int[] loads = {0};
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            ChildChunkAccessRefresh.rewriteFromDatabase(
+                service,
+                (type, ids) -> {
+                  if (++loads[0] == 2) {
+                    throw new IllegalStateException("the database did not answer");
+                  }
+                  return List.of(table);
+                },
+                Entity.TABLE,
+                List.of(table.getId())));
+
+    cluster.beforeEachBulk(bulk -> {});
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service, (type, ids) -> List.of(table), Entity.TABLE, List.of(table.getId()));
+    assertEveryChunkOwnedBy(LIVE, parentId, "bob");
+  }
+
+  /**
+   * Another writer commits a newer owner and rewrites the chunks right after the rewrite read the
+   * entity. The older read must not end up on the chunks under a header that claims it.
+   */
+  @Test
+  void aWriteLandingRightAfterTheEntityReadIsNotOverwrittenByTheOlderRead() {
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    boolean[] written = {false};
+
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service,
+        (type, ids) -> {
+          Table read = JsonUtils.deepCopy(table, Table.class);
+          if (!written[0]) {
+            written[0] = true;
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(LIVE, chunks(3)));
+          }
+          return List.of(read);
+        },
+        Entity.TABLE,
+        List.of(table.getId()));
+
+    assertEveryChunkOwnedBy(LIVE, parentId, "bob");
+  }
+
+  /**
+   * A recreate rewrites the staged generation from its own, newer read while the rewrite's older
+   * values land on the staged chunks 1..n. The staged set must not be promoted reading as current.
+   */
+  @Test
+  void aStagedHeaderConflictLeavesNoStagedSetThatReadsAsCurrent() {
+    service.latchParticipantStagedTarget(STAGED);
+    assertTrue(write(LIVE, chunks(3)));
+    assertTrue(write(STAGED, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.beforeEachBulk(
+        bulk -> {
+          if (bulk == 3) {
+            table.withOwners(List.of(owner("bob")));
+            assertTrue(write(STAGED, chunks(3)));
+          }
+        });
+
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service, (type, ids) -> List.of(table), Entity.TABLE, List.of(table.getId()));
+
+    cluster.beforeEachBulk(bulk -> {});
+    ChildChunkAccessRefresh.rewriteFromDatabase(
+        service, (type, ids) -> List.of(table), Entity.TABLE, List.of(table.getId()));
+    assertEveryChunkOwnedBy(STAGED, parentId, "bob");
+  }
+
+  private void assertEveryChunkOwnedBy(String index, String id, String owner) {
+    Set<String> chunkIds = cluster.chunkIds(index, id);
+    assertEquals(3, chunkIds.size(), "the set keeps its three chunks");
+    for (String chunkId : chunkIds) {
+      assertEquals(
+          owner,
+          cluster.docs(index).get(chunkId).path("owners").get(0).path("name").asText(),
+          chunkId);
+    }
+  }
+
+  private Table threeChunkTable(String name) {
+    Table other =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName(name)
+            .withUpdatedAt(1L)
+            .withDescription("word ".repeat(380 * 3 - 200));
+    List<Map<String, Object>> chunkDocs = VectorDocBuilder.fromEntity(other, embeddingClient);
+    assertEquals(3, chunkDocs.size(), "the description spans three chunks");
+    assertTrue(service.writeEntityChunks(other.getId().toString(), chunkDocs, null));
+    return other;
   }
 
   /**

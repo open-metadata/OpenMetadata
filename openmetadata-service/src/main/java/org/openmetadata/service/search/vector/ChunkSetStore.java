@@ -9,6 +9,7 @@ import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -396,6 +397,10 @@ final class ChunkSetStore {
    * and its parent is returned, to be read again and compared. A chunk deleted since its header was
    * read is skipped. Any other item failure throws, after the headers of the parents that succeeded
    * are written.
+   *
+   * <p>The other chunks of a parent whose chunk 0 conflicted may by then hold this update's values
+   * under the other writer's header, so that header's access fingerprint is cleared before anything
+   * throws: every later rewrite, retry or update then sees the set as stale and writes all of it.
    */
   Set<String> updateChunkFields(String indexName, List<ChunkFieldsUpdate> updates)
       throws IOException {
@@ -407,11 +412,34 @@ final class ChunkSetStore {
             indexName,
             label,
             updates.stream().filter(update -> !failedParents.contains(update.parentId())).toList());
+    Set<String> conflicted =
+        parentIdsOf(headerItems.stream().filter(ChunkSetStore::isConflict).toList());
+    markAccessStale(indexName, label, conflicted);
     failedFieldUpdates(headerItems).stream()
         .filter(item -> !isConflict(item))
         .forEach(failures::add);
     failOnItemErrors(indexName, label, failures);
-    return parentIdsOf(headerItems.stream().filter(ChunkSetStore::isConflict).toList());
+    return conflicted;
+  }
+
+  /**
+   * Clears the access fingerprint of each parent's chunk 0 whatever its version, so no header
+   * claims access fields its other chunks may not hold. A chunk 0 deleted meanwhile is skipped.
+   */
+  private void markAccessStale(String indexName, String label, Set<String> parentIds)
+      throws IOException {
+    StringBuilder bulk = new StringBuilder();
+    for (String parentId : parentIds) {
+      ObjectNode meta = chunkActionMeta(indexName, parentId + "_0", null);
+      ObjectNode action = MAPPER.createObjectNode();
+      action.set("update", meta.put("retry_on_conflict", UPDATE_CONFLICT_RETRIES));
+      bulk.append(action.toString()).append('\n');
+      Map<String, Object> cleared = new HashMap<>();
+      cleared.put(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD, null);
+      bulk.append(MAPPER.writeValueAsString(Map.of("doc", cleared))).append('\n');
+    }
+    failOnItemErrors(
+        indexName, label, failedFieldUpdates(sendFieldUpdates(indexName, label, bulk)));
   }
 
   /** The failed items of the updates of every chunk but chunk 0. */

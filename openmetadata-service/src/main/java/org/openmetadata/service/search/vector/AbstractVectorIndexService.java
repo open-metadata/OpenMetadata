@@ -1772,42 +1772,73 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   }
 
   /**
-   * Reads the chunk headers of the entities in one request and writes the current access fields over
-   * the chunks of those whose header records other ones, see {@link ChunkSetStore#updateChunkFields}.
-   * The staged generation of a recreate in flight gets the same, as {@link
-   * #mirrorToStagedGeneration} does for an edit. A chunk index that cannot be written throws, so the
-   * caller's retry carries the change once it can.
+   * Writes the current access fields of the given entities over their chunks, see {@link
+   * #refreshChunkAccess(List, Function)}. Ontology terms have no access fields of their own.
    */
   @Override
-  public ChunkAccessRefresh refreshChunkAccess(
-      List<? extends EntityInterface<?>> entities, Set<UUID> conflicted) {
+  public ChunkAccessRefresh refreshChunkAccess(List<? extends EntityInterface<?>> entities) {
     List<EntityInterface<?>> dataAssets =
         entities.stream()
             .filter(entity -> !OntologyTermSearch.isTerm(entity.getEntityReference().getType()))
             .<EntityInterface<?>>map(entity -> entity)
             .toList();
+    List<UUID> ids = dataAssets.stream().map(EntityInterface::getId).toList();
+    return refreshChunkAccess(ids, read -> dataAssets);
+  }
+
+  /**
+   * Reads the chunk headers of {@code ids} in one request, then the entities, and writes the current
+   * access fields over the chunks of those whose header records other ones, see {@link
+   * ChunkSetStore#updateChunkFields}. The headers are read first: a writer that wrote a header
+   * before that read committed its entity before it, so the entity read sees it, and one that
+   * writes a header after it makes the version condition on chunk 0 fail. The staged generation of
+   * a recreate in flight gets the same, as {@link #mirrorToStagedGeneration} does for an edit, and
+   * its conflicts are reported with the live ones. A chunk index that cannot be written throws, so
+   * the caller's retry carries the change once it can.
+   */
+  @Override
+  public ChunkAccessRefresh refreshChunkAccess(
+      List<UUID> ids, Function<List<UUID>, List<? extends EntityInterface<?>>> read) {
     ChunkAccessRefresh refreshed = ChunkAccessRefresh.NONE;
-    if (!dataAssets.isEmpty()) {
+    if (!ids.isEmpty()) {
       requireChunkIndexForWrite();
-      refreshed = refreshChunkAccessIn(getChunkIndexName(), dataAssets, conflicted);
-      mirrorChunkAccessToStagedGeneration(dataAssets, conflicted);
+      List<String> parentIds = ids.stream().map(UUID::toString).toList();
+      String live = getChunkIndexName();
+      Map<String, StoredChunks> liveHeaders = chunkSets.readStoredChunks(live, parentIds);
+      StagedHeaders staged = readStagedHeaders(parentIds);
+      List<EntityInterface<?>> entities = List.copyOf(read.apply(ids));
+      refreshed = refreshChunkAccessIn(live, liveHeaders, entities);
+      refreshed = refreshed.withAlsoChanged(mirrorChunkAccessToStagedGeneration(staged, entities));
     }
     return refreshed;
   }
 
+  /** The headers of the staged generation of a recreate in flight, read before the entities. */
+  private record StagedHeaders(String index, Map<String, StoredChunks> headers) {
+    static final StagedHeaders NONE = new StagedHeaders(null, Map.of());
+  }
+
+  private StagedHeaders readStagedHeaders(List<String> parentIds) {
+    String staged = resolveChunkSinkTarget();
+    StagedHeaders headers = StagedHeaders.NONE;
+    if (staged != null) {
+      try {
+        headers = new StagedHeaders(staged, chunkSets.readStoredChunks(staged, parentIds));
+      } catch (RuntimeException e) {
+        logMissedMirror(staged, parentIds.getFirst(), e);
+      }
+    }
+    return headers;
+  }
+
   private ChunkAccessRefresh refreshChunkAccessIn(
-      String indexName, List<EntityInterface<?>> entities, Set<UUID> conflicted) {
-    Map<String, StoredChunks> stored =
-        chunkSets.readStoredChunks(
-            indexName, entities.stream().map(entity -> entity.getId().toString()).toList());
+      String indexName, Map<String, StoredChunks> stored, List<EntityInterface<?>> entities) {
     List<ChunkSetStore.ChunkFieldsUpdate> updates = new ArrayList<>();
     int withChunks = 0;
     for (EntityInterface<?> entity : entities) {
-      StoredChunks chunks = stored.get(entity.getId().toString());
+      StoredChunks chunks = stored.getOrDefault(entity.getId().toString(), StoredChunks.NONE);
       withChunks += chunks.header() == null ? 0 : 1;
-      if (chunks.header() != null
-          && (conflicted.contains(entity.getId())
-              || accessMetadataChanged(entity, chunks.header()))) {
+      if (chunks.header() != null && accessMetadataChanged(entity, chunks.header())) {
         updates.add(
             new ChunkSetStore.ChunkFieldsUpdate(
                 entity.getId().toString(),
@@ -1829,20 +1860,22 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   }
 
   /**
-   * Like a missed edit mirror, a missed one leaves the generation for the entities' next update. A
-   * chunk 0 the recreate rewrote meanwhile was written from its own read of the entity, so it is not
-   * compared again.
+   * Like a missed edit mirror, a missed one leaves the generation for the entities' next update.
+   * The entities whose staged chunk 0 a recreate rewrote meanwhile are returned, to be read again:
+   * their staged headers were cleared, so the set is not promoted reading as current.
    */
-  private void mirrorChunkAccessToStagedGeneration(
-      List<EntityInterface<?>> entities, Set<UUID> conflicted) {
-    String staged = resolveChunkSinkTarget();
-    if (staged != null) {
+  private List<UUID> mirrorChunkAccessToStagedGeneration(
+      StagedHeaders staged, List<EntityInterface<?>> entities) {
+    List<UUID> changedMeanwhile = List.of();
+    if (staged.index() != null && !entities.isEmpty()) {
       try {
-        refreshChunkAccessIn(staged, entities, conflicted);
+        changedMeanwhile =
+            refreshChunkAccessIn(staged.index(), staged.headers(), entities).changedMeanwhile();
       } catch (RuntimeException e) {
-        logMissedMirror(staged, entities.getFirst().getId().toString(), e);
+        logMissedMirror(staged.index(), entities.getFirst().getId().toString(), e);
       }
     }
+    return changedMeanwhile;
   }
 
   /**

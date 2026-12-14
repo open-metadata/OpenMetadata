@@ -20,7 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Answers.CALLS_REAL_METHODS;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
@@ -41,10 +40,12 @@ import static org.openmetadata.service.search.SearchIndexRetryQueue.STATUS_PENDI
 import es.co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -321,8 +322,14 @@ class SearchIndexRetryWorkerTest {
     EntityInterface<?> softDeleted = table(true);
     Table loaded = new Table().withId(embedded.getId()).withName("orders");
 
-    when(vectorService.refreshChunkAccess(anyList(), anySet()))
-        .thenReturn(VectorIndexService.ChunkAccessRefresh.NONE);
+    List<Object> rewritten = new ArrayList<>();
+    when(vectorService.refreshChunkAccess(anyList(), any(Function.class)))
+        .thenAnswer(
+            call -> {
+              Function<List<UUID>, List<?>> read = call.getArgument(1);
+              rewritten.addAll(read.apply(call.getArgument(0)));
+              return VectorIndexService.ChunkAccessRefresh.NONE;
+            });
     try (MockedStatic<ChildChunkAccessRefresh> loads =
             mockStatic(ChildChunkAccessRefresh.class, CALLS_REAL_METHODS);
         MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
@@ -339,8 +346,8 @@ class SearchIndexRetryWorkerTest {
       retryWorker.refreshChunkAccess(null);
     }
 
-    verify(vectorService).refreshChunkAccess(List.of(loaded), Set.of());
-    verify(vectorService, times(1)).refreshChunkAccess(anyList(), anySet());
+    assertEquals(List.of(loaded), rewritten);
+    verify(vectorService, times(1)).refreshChunkAccess(anyList(), any(Function.class));
   }
 
   @Test
@@ -354,7 +361,7 @@ class SearchIndexRetryWorkerTest {
 
     retryWorker.refreshChunkAccess(table(false));
 
-    verify(vectorService, never()).refreshChunkAccess(anyList(), anySet());
+    verify(vectorService, never()).refreshChunkAccess(anyList(), any(Function.class));
   }
 
   private static EntityInterface<?> table(boolean deleted) {

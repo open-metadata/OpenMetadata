@@ -14,6 +14,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -44,15 +45,17 @@ import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
  * its chunks get those values (see {@link VectorIndexService#refreshChunkAccess}). A child with a
  * value of its own keeps it, because the entity does.
  *
- * <p>The children are listed from the entity indices by the same parent match the update-by-query
- * uses, a page at a time, one change at a time on a background thread. Each page is handed to the
+ * <p>The children are listed from the entity indices on the parent field the update-by-query uses,
+ * matched on the field or its keyword subfield (see {@link ScrolledChildPages}), a page at a time,
+ * one change at a time on a background thread. Each page is handed to the
  * lifecycle lanes, so a child's refresh runs after every update already queued for that child. A
  * child update whose request read the parent's old value before the parent's change committed, and
  * whose lane task is queued after the refresh, still writes the old value back; the entity-document
  * propagation has the same window. A lane part that fails, or that a full lane sheds, goes to the
  * search retry queue for each of its children, whose retry refreshes their chunks too. A change that
- * cannot be queued, or whose children cannot be listed, goes to the retry queue itself, and its
- * replay schedules the refresh again; both are counted in {@value #MISSED_METRIC}.
+ * cannot be queued, whose children cannot be listed in full, that throws unexpectedly or that a
+ * server stop ends goes to the retry queue itself, and its replay schedules the refresh again; each
+ * is counted in {@value #MISSED_METRIC}.
  */
 @Slf4j
 public final class ChildChunkAccessRefresh {
@@ -69,6 +72,8 @@ public final class ChildChunkAccessRefresh {
   private static final String QUEUE_FULL = "queue_full";
   private static final String LISTING_FAILED = "listing_failed";
   private static final String PAGE_TIMEOUT = "page_timeout";
+  private static final String STOPPED = "stopped";
+  private static final String FAILED = "failed";
   private static final List<String> LOADED_ACCESS_FIELDS =
       List.of(
           Entity.FIELD_OWNERS,
@@ -216,14 +221,81 @@ public final class ChildChunkAccessRefresh {
   public void schedule(Refresh refresh) {
     if (vectorService.get() != null && !refresh.isEmpty()) {
       try {
-        executor.execute(() -> refresh(refresh));
+        executor.execute(new ScheduledRefresh(refresh));
       } catch (RejectedExecutionException full) {
         LOG.warn(
-            "Not refreshing the chunk access fields of {} now: {} changes are queued; it goes to "
-                + "the search retry queue",
+            "Not refreshing the chunk access fields of {} now: the queue of {} changes is full or "
+                + "stopped; it goes to the search retry queue",
             refresh.subject(),
             MAX_QUEUED_PARENTS);
         requeue(refresh, QUEUE_FULL);
+      }
+    }
+  }
+
+  /**
+   * Stops the refresh thread at a server stop. The changes still queued, and the one in progress,
+   * which the interrupt ends at its next page, go to the search retry queue, whose replay schedules
+   * them again on the next server; a change carried part way is rewritten again, which the
+   * fingerprint check makes cheap.
+   */
+  public void close() {
+    if (executor instanceof ExecutorService service) {
+      service.shutdownNow().stream()
+          .filter(ScheduledRefresh.class::isInstance)
+          .map(ScheduledRefresh.class::cast)
+          .forEach(queued -> requeue(queued.refresh(), STOPPED));
+    }
+  }
+
+  /** A queued change, kept so that one still queued at a stop can go to the retry queue. */
+  private final class ScheduledRefresh implements Runnable {
+    private final Refresh refresh;
+
+    ScheduledRefresh(Refresh refresh) {
+      this.refresh = refresh;
+    }
+
+    Refresh refresh() {
+      return refresh;
+    }
+
+    @Override
+    public void run() {
+      refreshOrRequeue(refresh);
+    }
+  }
+
+  /**
+   * Whatever ends a change early, an interrupt or anything the refresh did not expect to throw, puts
+   * it on the search retry queue instead of losing it with the task.
+   */
+  private void refreshOrRequeue(Refresh refresh) {
+    try {
+      refresh(refresh);
+    } catch (RefreshInterrupted e) {
+      LOG.warn(
+          "The chunk access refresh of {} was stopped; it goes to the search retry queue",
+          refresh.subject());
+      requeueWhileInterrupted(refresh);
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "The chunk access refresh of {} failed; it goes to the search retry queue: {}",
+          refresh.subject(),
+          e.getMessage(),
+          e);
+      requeue(refresh, FAILED);
+    }
+  }
+
+  // The retry queue writes to the database, which an interrupted thread may be refused.
+  private static void requeueWhileInterrupted(Refresh refresh) {
+    boolean interrupted = Thread.interrupted();
+    try {
+      requeue(refresh, STOPPED);
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
       }
     }
   }
@@ -324,22 +396,23 @@ public final class ChildChunkAccessRefresh {
   }
 
   /**
-   * An entity whose chunk 0 another writer changed after it was read is read again and compared
-   * with what that writer left, so an older read never overwrites a newer write. Its other chunks
-   * may by then hold the older values, though, so on the pass after a conflict every chunk is written
-   * again whatever the header says. One that keeps changing throws, and its caller's retry reads it
-   * later.
+   * Each pass reads the chunk headers before the entities, so a write that lands between the two
+   * reads is either in the entity read or makes chunk 0's version condition fail. An entity whose
+   * chunk 0 another writer changed after it was read has that header's access fingerprint cleared,
+   * since its other chunks may hold this pass's values, and is read again and written in full. One
+   * that keeps changing throws, and its caller's retry reads it later; its cleared header makes
+   * that retry, or any later write of the entity, rewrite every chunk. This holds for the rewrite's
+   * own reads. A full chunk write that reads its entity before its header, off this entity's lane
+   * (another server's lanes, the reindex), keeps that window for its own write.
    */
   static void rewriteFromDatabase(
       VectorIndexService service, EntityLoader loader, String entityType, List<UUID> ids) {
     List<UUID> pending = ids;
-    Set<UUID> conflicted = Set.of();
     for (int attempt = 0; attempt < REWRITE_ATTEMPTS && !pending.isEmpty(); attempt++) {
       pending =
           service
-              .refreshChunkAccess(loader.load(entityType, pending), conflicted)
+              .refreshChunkAccess(pending, toRead -> loader.load(entityType, toRead))
               .changedMeanwhile();
-      conflicted = Set.copyOf(pending);
     }
     if (!pending.isEmpty()) {
       throw new IllegalStateException(

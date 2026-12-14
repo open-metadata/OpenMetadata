@@ -12,18 +12,23 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
+import org.mockito.stubbing.Answer;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.StoredProcedure;
 import org.openmetadata.schema.entity.data.Table;
@@ -172,7 +177,7 @@ class ChildChunkAccessRefreshTest {
   void aRewriteThatFailsFailsItsLanePart() {
     Table orders = table();
     VectorIndexService failing = Mockito.mock(VectorIndexService.class);
-    Mockito.when(failing.refreshChunkAccess(Mockito.anyList(), Mockito.anySet()))
+    Mockito.when(failing.refreshChunkAccess(Mockito.anyList(), Mockito.any(Function.class)))
         .thenThrow(new IllegalStateException("bulk refused"));
     ChildChunkAccessRefresh children =
         new ChildChunkAccessRefresh(
@@ -282,9 +287,9 @@ class ChildChunkAccessRefreshTest {
     Table orders = table();
     List<List<UUID>> loads = new ArrayList<>();
     VectorIndexService changedOnce = Mockito.mock(VectorIndexService.class);
-    Mockito.when(changedOnce.refreshChunkAccess(Mockito.anyList(), Mockito.anySet()))
-        .thenReturn(new ChunkAccessRefresh(1, 0, List.of(orders.getId())))
-        .thenReturn(new ChunkAccessRefresh(1, 1));
+    Mockito.when(changedOnce.refreshChunkAccess(Mockito.anyList(), Mockito.any(Function.class)))
+        .thenAnswer(readingThenAnswering(new ChunkAccessRefresh(1, 0, List.of(orders.getId()))))
+        .thenAnswer(readingThenAnswering(new ChunkAccessRefresh(1, 1)));
 
     ChildChunkAccessRefresh.rewriteFromDatabase(
         changedOnce,
@@ -296,16 +301,13 @@ class ChildChunkAccessRefreshTest {
         List.of(orders.getId()));
 
     assertEquals(List.of(List.of(orders.getId()), List.of(orders.getId())), loads);
-    Mockito.verify(changedOnce).refreshChunkAccess(Mockito.anyList(), Mockito.eq(Set.of()));
-    Mockito.verify(changedOnce)
-        .refreshChunkAccess(Mockito.anyList(), Mockito.eq(Set.of(orders.getId())));
   }
 
   @Test
   void aChildWhoseChunkHeaderKeepsChangingFailsItsLanePart() {
     Table orders = table();
     VectorIndexService alwaysChanged = Mockito.mock(VectorIndexService.class);
-    Mockito.when(alwaysChanged.refreshChunkAccess(Mockito.anyList(), Mockito.anySet()))
+    Mockito.when(alwaysChanged.refreshChunkAccess(Mockito.anyList(), Mockito.any(Function.class)))
         .thenReturn(new ChunkAccessRefresh(1, 0, List.of(orders.getId())));
 
     assertThrows(
@@ -317,7 +319,7 @@ class ChildChunkAccessRefreshTest {
                 Entity.TABLE,
                 List.of(orders.getId())));
     Mockito.verify(alwaysChanged, Mockito.times(ChildChunkAccessRefresh.REWRITE_ATTEMPTS))
-        .refreshChunkAccess(Mockito.anyList(), Mockito.anySet());
+        .refreshChunkAccess(Mockito.anyList(), Mockito.any(Function.class));
   }
 
   @Test
@@ -354,6 +356,129 @@ class ChildChunkAccessRefreshTest {
         events);
   }
 
+  /** A listing that misses a shard's children goes to the retry queue, like one that fails. */
+  @Test
+  void aChildListingAnsweredWithoutEveryShardGoesToTheRetryQueue() {
+    VectorIndexService search = Mockito.mock(VectorIndexService.class);
+    Table orders = table();
+    Mockito.when(
+            search.executeGenericRequest(
+                Mockito.eq("POST"), Mockito.anyString(), Mockito.anyString()))
+        .thenReturn(
+            "{\"_scroll_id\":\"s1\",\"_shards\":{\"total\":2,\"successful\":1,\"failed\":1},"
+                + "\"hits\":{\"hits\":[{\"_source\":{\"id\":\""
+                + orders.getId()
+                + "\",\"entityType\":\"table\"}}]}}")
+        .thenReturn("{\"_scroll_id\":\"s1\",\"hits\":{\"hits\":[]}}");
+    ChildChunkAccessRefresh children =
+        refresh(new ScrolledChildPages(() -> search), (type, ids) -> List.of(orders), INLINE);
+
+    children.schedule(ofSchemaChildren());
+
+    assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+    assertEquals(1, missed("listing_failed"));
+  }
+
+  /** Anything a refresh throws that it did not expect still leaves the change on the retry queue. */
+  @Test
+  void aRefreshThatThrowsUnexpectedlyGoesToTheRetryQueue() {
+    List<RuntimeException> escaped = new ArrayList<>();
+    ChildChunkAccessRefresh children =
+        new ChildChunkAccessRefresh(
+            () -> vectorService,
+            pages(List.of()),
+            (entities, operation, work) -> {
+              throw new IllegalStateException("the lanes are closed");
+            },
+            (type, ids) -> List.of(),
+            asThePoolThreadRuns(escaped));
+
+    children.schedule(new Refresh(refs(table()), List.of(), requeued::incrementAndGet));
+
+    assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+    assertEquals(1, missed("failed"));
+  }
+
+  /** A refresh its thread is interrupted in, as at a stop, leaves the change on the retry queue. */
+  @Test
+  void anInterruptedRefreshGoesToTheRetryQueue() {
+    List<RuntimeException> escaped = new ArrayList<>();
+    ChildChunkAccessRefresh children =
+        new ChildChunkAccessRefresh(
+            () -> vectorService,
+            pages(List.of(refs(table()))),
+            (entities, operation, work) -> {
+              Thread.currentThread().interrupt();
+              return new CompletableFuture<>();
+            },
+            (type, ids) -> List.of(),
+            asThePoolThreadRuns(escaped));
+
+    try {
+      children.schedule(ofSchemaChildren());
+    } finally {
+      Thread.interrupted();
+    }
+
+    assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+    assertEquals(1, missed("stopped"));
+  }
+
+  /**
+   * At a server stop the change in progress and every queued one go to the retry queue, whose
+   * replay on the next server schedules them again.
+   */
+  @Test
+  void aStopPutsTheChangeInProgressAndTheQueuedOnesOnTheRetryQueue() throws Exception {
+    ThreadPoolExecutor pool =
+        new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
+    CountDownLatch waiting = new CountDownLatch(1);
+    ChildChunkAccessRefresh children =
+        new ChildChunkAccessRefresh(
+            () -> vectorService,
+            pages(List.of(refs(table()))),
+            (entities, operation, work) -> {
+              waiting.countDown();
+              return new CompletableFuture<>();
+            },
+            (type, ids) -> List.of(),
+            pool);
+    children.schedule(ofSchemaChildren());
+    assertTrue(waiting.await(10, TimeUnit.SECONDS), "the first change waits on its lanes");
+    children.schedule(ofSchemaChildren());
+    children.schedule(ofSchemaChildren());
+
+    children.close();
+
+    assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS), "the refresh thread ends");
+    assertEquals(3, requeued.get(), "every change goes to the durable retry queue");
+    assertEquals(3, missed("stopped"));
+  }
+
+  /** After a stop a change is not queued in memory, where nothing would run it. */
+  @Test
+  void aChangeAfterAStopGoesToTheRetryQueue() {
+    ThreadPoolExecutor pool =
+        new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
+    ChildChunkAccessRefresh children = refresh(pages(List.of()), (type, ids) -> List.of(), pool);
+    children.close();
+
+    children.schedule(ofSchemaChildren());
+
+    assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+  }
+
+  /** Runs a task as a pool thread does: what it throws ends the task, not the caller. */
+  private static Executor asThePoolThreadRuns(List<RuntimeException> escaped) {
+    return command -> {
+      try {
+        command.run();
+      } catch (RuntimeException e) {
+        escaped.add(e);
+      }
+    };
+  }
+
   private Refresh ofSchemaChildren() {
     return Refresh.ofChildren(List.of(SCHEMA_CHILDREN), requeued::incrementAndGet);
   }
@@ -384,12 +509,22 @@ class ChildChunkAccessRefreshTest {
     };
   }
 
+  /** Reads the entities as the service does, after their headers, and answers {@code result}. */
+  private static Answer<ChunkAccessRefresh> readingThenAnswering(ChunkAccessRefresh result) {
+    return call -> {
+      Function<List<UUID>, List<? extends EntityInterface<?>>> read = call.getArgument(1);
+      read.apply(call.getArgument(0));
+      return result;
+    };
+  }
+
   private VectorIndexService recordingVectorService() {
     VectorIndexService service = Mockito.mock(VectorIndexService.class);
-    Mockito.when(service.refreshChunkAccess(Mockito.anyList(), Mockito.anySet()))
+    Mockito.when(service.refreshChunkAccess(Mockito.anyList(), Mockito.any(Function.class)))
         .thenAnswer(
             call -> {
-              List<? extends EntityInterface<?>> entities = call.getArgument(0);
+              Function<List<UUID>, List<? extends EntityInterface<?>>> read = call.getArgument(1);
+              List<? extends EntityInterface<?>> entities = read.apply(call.getArgument(0));
               refreshed.add(entities.stream().map(entity -> entity.getId().toString()).toList());
               return new ChunkAccessRefresh(entities.size(), entities.size());
             });
