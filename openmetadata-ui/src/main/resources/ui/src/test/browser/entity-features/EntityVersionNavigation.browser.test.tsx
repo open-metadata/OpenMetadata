@@ -22,7 +22,6 @@ import { page, userEvent } from 'vitest/browser';
 import { DataType, Table } from '../../../generated/entity/data/table';
 import {
   entityConfig,
-  EntityLike,
   header,
   mountEntityPage,
   PageConfig,
@@ -35,8 +34,6 @@ import { ADMIN_USER } from '../fixtures/user';
 import { currentUrl } from '../renderWithApp';
 import { suiteTimeout } from '../timeouts';
 import { serveVersions } from './entityVersions';
-
-type Versioned = EntityLike & { version?: number };
 
 const pathname = () => currentUrl().split('?')[0];
 
