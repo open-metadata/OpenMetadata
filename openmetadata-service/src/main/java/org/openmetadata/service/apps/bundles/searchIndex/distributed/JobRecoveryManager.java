@@ -47,6 +47,18 @@ public class JobRecoveryManager {
    */
   private static final long ABANDONED_LOCK_THRESHOLD_MS = TimeUnit.MINUTES.toMillis(10);
 
+  /**
+   * How long a job running on this server may go without processing a batch or promoting an entity
+   * before this server's sweep stops vouching for it and judges it by its database signals alone.
+   * Bounds how long a wedged run can block new ones.
+   */
+  private static final long LOCAL_PROGRESS_STALL_MS = TimeUnit.MINUTES.toMillis(30);
+
+  /** Minimum gap between two stall warnings for the same job. */
+  private static final long STALL_WARNING_INTERVAL_MS = TimeUnit.MINUTES.toMillis(10);
+
+  private static final int STALL_WARNING_MAX_FRAMES = 12;
+
   /** Maximum time a job can stay in STOPPING state before being force-completed */
   private static final long STOPPING_GRACE_PERIOD_MS = TimeUnit.SECONDS.toMillis(30);
 
@@ -252,6 +264,10 @@ public class JobRecoveryManager {
    * @return true if the job is orphaned
    */
   private boolean isJobOrphaned(SearchIndexJob job, long now) {
+    if (isRunningOnThisServer(job, now)) {
+      return false;
+    }
+
     boolean orphaned;
 
     // Primary check: is job.updatedAt recent? Partition workers touch this every 2 min
@@ -278,6 +294,43 @@ public class JobRecoveryManager {
     }
 
     return orphaned;
+  }
+
+  /**
+   * Whether this server is running the job and it is still making progress here. Its database
+   * signals can stall behind a saturated connection pool while its workers keep indexing, so the
+   * sweep on this server must not read a stale {@code updatedAt} or an expired lock as a crash.
+   * See ADR:2026-11-18-the-reindex-orphan-sweep-fails-a-job-only-under-its-lock-and-unchanged.
+   */
+  private boolean isRunningOnThisServer(SearchIndexJob job, long now) {
+    Optional<LocalReindexRegistry.Activity> activity = LocalReindexRegistry.activity(job.getId());
+    if (activity.isEmpty() || !activity.get().ownerAlive()) {
+      return false;
+    }
+    long sinceProgress = now - activity.get().lastProgressAt();
+    if (sinceProgress > LOCAL_PROGRESS_STALL_MS) {
+      LOG.warn(
+          "Job {} is registered on this server as {} but has made no progress for {} ms; "
+              + "judging it by its database heartbeat",
+          job.getId(),
+          activity.get().role(),
+          sinceProgress);
+      return false;
+    }
+    boolean heartbeatStale = job.getUpdatedAt() < now - ABANDONED_LOCK_THRESHOLD_MS;
+    if (heartbeatStale
+        && LocalReindexRegistry.claimStallWarning(job.getId(), now, STALL_WARNING_INTERVAL_MS)) {
+      LOG.warn(
+          "Job {} is running on this server as {} (last progress {} ms ago) but its database "
+              + "heartbeat is {} ms old; not treating it as orphaned. Its lock-refresh and "
+              + "heartbeat threads are probably waiting on the database:\n{}",
+          job.getId(),
+          activity.get().role(),
+          sinceProgress,
+          now - job.getUpdatedAt(),
+          LocalReindexRegistry.describeHeartbeatThreads(job.getId(), STALL_WARNING_MAX_FRAMES));
+    }
+    return true;
   }
 
   /**

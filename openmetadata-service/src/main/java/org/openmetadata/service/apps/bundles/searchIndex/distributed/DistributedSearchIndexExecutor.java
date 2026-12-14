@@ -131,6 +131,8 @@ public class DistributedSearchIndexExecutor {
   private final Set<UUID> activePartitions = ConcurrentHashMap.newKeySet();
   private final List<PartitionWorker> activeWorkers = new ArrayList<>();
   private volatile Thread lockRefreshThread;
+  // Set when execute() takes over the job; finishRun() releases the lock exactly once.
+  private final AtomicBoolean runHoldsLock = new AtomicBoolean(false);
   private volatile Thread partitionHeartbeatThread;
   private Thread staleReclaimerThread;
 
@@ -430,6 +432,7 @@ public class DistributedSearchIndexExecutor {
       throw new IllegalStateException(
           "Job must be in RUNNING state to execute. Current: " + currentJob.getStatus());
     }
+    runHoldsLock.set(true);
 
     // Notify other servers that a job has started so they can participate
     if (startedJob && jobNotifier != null && currentJob.getStatus() == IndexJobStatus.RUNNING) {
@@ -515,6 +518,7 @@ public class DistributedSearchIndexExecutor {
         Thread.ofVirtual()
             .name("reindex-partition-heartbeat-" + jobId.toString().substring(0, 8))
             .start(this::runPartitionHeartbeatLoop);
+    LocalReindexRegistry.watchHeartbeatThreads(jobId, lockRefreshThread, partitionHeartbeatThread);
 
     // Apply CPU-budgeted pool sizes from auto-tune
     applyPoolSizes(reindexConfig, bulkSink);
@@ -611,7 +615,8 @@ public class DistributedSearchIndexExecutor {
       }
 
       interruptAndJoin(staleReclaimerThread, "stale-reclaimer");
-      interruptAndJoin(lockRefreshThread, "lock-refresh");
+      // The lock-refresh thread keeps renewing the lock and updatedAt while the strategy promotes
+      // the staged indexes; finishRun() stops it and releases the lock.
       interruptAndJoin(partitionHeartbeatThread, "partition-heartbeat");
 
       // Shutdown executor
@@ -686,19 +691,31 @@ public class DistributedSearchIndexExecutor {
       // Restore default pool sizes
       resetPoolSizes(bulkSink);
 
-      // Release lock
-      try {
-        coordinator.releaseReindexLock(jobId);
-      } catch (Exception e) {
-        LOG.warn("Error releasing reindex lock", e);
-      }
-
       // Remove from coordinated jobs set
       COORDINATED_JOBS.remove(jobId);
       LOG.debug("Removed job {} from coordinated jobs set", jobId);
     }
 
     return finalResult(jobId);
+  }
+
+  /**
+   * Stops renewing the reindex lock and the job's {@code updatedAt}, then releases the lock. The
+   * strategy calls this from its {@code finally} once promotion is done, so a job whose staged
+   * indexes are still being promoted keeps looking alive to every server's orphan sweep. Releases
+   * the lock at most once, and does nothing if {@link #execute} never took over the job.
+   */
+  public void finishRun() {
+    SearchIndexJob job = currentJob;
+    if (job == null || !runHoldsLock.compareAndSet(true, false)) {
+      return;
+    }
+    interruptAndJoin(lockRefreshThread, "lock-refresh");
+    try {
+      coordinator.releaseReindexLock(job.getId());
+    } catch (Exception e) {
+      LOG.warn("Error releasing reindex lock for job {}", job.getId(), e);
+    }
   }
 
   private boolean startJobIfReady(UUID jobId) {

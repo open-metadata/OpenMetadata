@@ -29,14 +29,28 @@ class DistributedReindexFinalizer {
   private final RecreateIndexHandler indexPromotionHandler;
   private final ReindexContext stagedIndexContext;
   private final PromotionPolicy promotionPolicy;
+  private final Runnable entityFinalized;
 
   DistributedReindexFinalizer(
       RecreateIndexHandler indexPromotionHandler,
       ReindexContext stagedIndexContext,
       PromotionPolicy promotionPolicy) {
+    this(indexPromotionHandler, stagedIndexContext, promotionPolicy, () -> {});
+  }
+
+  /**
+   * @param entityFinalized called after each entity's promotion attempt, so a promotion that takes
+   *     long against a slow search cluster still counts as progress for the orphan sweep
+   */
+  DistributedReindexFinalizer(
+      RecreateIndexHandler indexPromotionHandler,
+      ReindexContext stagedIndexContext,
+      PromotionPolicy promotionPolicy,
+      Runnable entityFinalized) {
     this.indexPromotionHandler = indexPromotionHandler;
     this.stagedIndexContext = stagedIndexContext;
     this.promotionPolicy = promotionPolicy;
+    this.entityFinalized = entityFinalized;
   }
 
   boolean finalizeRemainingEntities(
@@ -122,6 +136,8 @@ class DistributedReindexFinalizer {
       } catch (Exception ex) {
         allPromoted = false;
         LOG.error("Failed to finalize reindex for entity: {}", entityType, ex);
+      } finally {
+        entityFinalized.run();
       }
     }
     return allPromoted;

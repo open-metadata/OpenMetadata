@@ -224,6 +224,7 @@ public class PartitionWorker {
         if (stopped.get() || Thread.currentThread().isInterrupted()) {
           break;
         }
+        LocalReindexRegistry.recordProgress(partition.getJobId());
         counts.success().addAndGet(batchResult.successCount());
         counts.failed().addAndGet(batchResult.failedCount());
         counts.warnings().addAndGet(batchResult.warningsCount());

@@ -299,8 +299,18 @@ public class DistributedJobParticipant implements Managed {
 
   private record AppRunRecordContext(UUID appId, long startTime) {}
 
-  /** Process partitions for a job. */
+  /**
+   * Process partitions for a job. The job counts as running on this server meanwhile, so this
+   * server's orphan sweep does not fail it if its database heartbeat stalls.
+   */
   private void processJobPartitions(SearchIndexJob job) {
+    try (LocalReindexRegistry.Registration running =
+        LocalReindexRegistry.register(job.getId(), LocalReindexRegistry.Role.PARTICIPANT)) {
+      runPartitions(job);
+    }
+  }
+
+  private void runPartitions(SearchIndexJob job) {
     LOG.info("Server {} joining distributed job {} to process partitions", serverId, job.getId());
 
     BulkSink bulkSink = null;

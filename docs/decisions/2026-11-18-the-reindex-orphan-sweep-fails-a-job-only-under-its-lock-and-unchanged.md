@@ -1,11 +1,16 @@
 # The reindex orphan sweep fails a job only under the reindex lock, and only if the job is unchanged
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-18 (initial)
+- **Revisions:** v1 2026-11-18 (initial); v2 2026-12-14 (a job running on this server is never
+  failed by this server's sweep; the coordinator keeps its lock through promotion)
 - **Deciders:** Mohit Yadav
 - **Guard:** `DistributedSearchIndexExecutorTest#createJobRenewsTheJobsOwnLockWhileItsPartitionsAreBuilt`,
   `JobRecoveryManagerTest#testStartupRecovery_LeavesOrphanForALaterSweepWhileTheReindexLockIsHeld`,
   `JobRecoveryManagerTest#testStartupRecovery_DoesNotFailJobWrittenAfterTheSweepReadIt`,
+  `JobRecoveryManagerTest#testStartupRecovery_SparesJobThisServerIsRunningWhileItsHeartbeatIsStalled`,
+  `JobRecoveryManagerTest#testStartupRecovery_FailsJobRegisteredHereThatStoppedMakingProgress`,
+  `DistributedSearchIndexExecutorTest#executeRunsMinimalHappyPathAndCleansUpResources`,
+  `DistributedIndexingStrategyTest#executeReturnsCompletedResultForSuccessfulSinglePassDistributedRun`,
   `SearchReindexOrphanSweepIT`
 - **Related:** open-metadata/OpenMetadata#38016, open-metadata/OpenMetadata#29547
 
@@ -31,6 +36,20 @@ nothing, so it also cancelled partitions and ended the app run of a job that kep
 - Force-completing a job stuck in STOPPING (`checkForBlockingJob`) uses the same compare-and-swap
   but not the lock, which its stuck coordinator may still hold.
 - A coordinator marks a job READY only while it is still INITIALIZING.
+- (v2) Both signals live in the database, and the lock refresh and `touchJob` share the main
+  connection pool with the reindex's own reads. On a saturated database those writes stalled while
+  the job kept indexing, and the sweep on the same server failed it at 99.8% done. So a server
+  never treats a job it is running as orphaned: the coordinator (from `createJob` until promotion
+  is complete) and each participant register the job in `LocalReindexRegistry`, and the sweep
+  skips a registered job whose owning thread is alive and which made progress (a processed batch
+  or a promoted entity) in the last 30 minutes. It logs the stall, with the stacks of the job's
+  lock-refresh and heartbeat threads, instead. A registered job with no progress for 30 minutes
+  falls back to the database signals, so a wedged run cannot block new runs forever.
+- (v2) The coordinator keeps the reindex lock, and keeps renewing it and `updatedAt`, until the
+  strategy has finished promoting the staged indexes (`DistributedSearchIndexExecutor#finishRun`,
+  called from the strategy's `finally`). Before v2, `execute()` released the lock before promotion,
+  so a slow promotion left a PROMOTING job with neither signal, and any server's sweep could
+  terminalize it while it was still swapping aliases.
 
 ## Consequences
 A sweep acting on an old read never overwrites a live coordinator or another server's sweep. A job
@@ -39,3 +58,7 @@ in creating or running a job must keep one of the two signals fresh, or the swee
 after ten minutes. Moving the lock handoff after partition building brings #38016 back. The
 staged-index creation between `createJob()` and `execute()` is not renewed. Nothing stops the
 executor if the run fails there, so a renewal spanning that gap would keep the lock alive forever.
+(v2) The renewal now spans promotion, which is safe because `finishRun()` runs in the strategy's
+`finally`. The local check only protects a job from the sweep of the server running it; another
+server still judges it by the database signals, so a database stall on a multi-server deployment
+can still fail a live job from a peer's sweep.

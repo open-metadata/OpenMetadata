@@ -924,7 +924,14 @@ class DistributedSearchIndexExecutorTest {
       verify(metrics).recordJobStarted();
       verify(metrics).recordJobCompleted(timerSample);
       verify(coordinator, times(2)).checkAndUpdateJobCompletion(jobId);
-      verify(coordinator).releaseReindexLock(jobId);
+      // The strategy still promotes after execute() returns; the lock must outlive execute() so
+      // the job keeps looking alive to every server's orphan sweep until finishRun().
+      verify(coordinator, never()).releaseReindexLock(jobId);
+
+      executor.finishRun();
+      executor.finishRun();
+
+      verify(coordinator, times(1)).releaseReindexLock(jobId);
     }
   }
 

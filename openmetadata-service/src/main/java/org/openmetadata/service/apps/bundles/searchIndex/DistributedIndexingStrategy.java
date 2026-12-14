@@ -19,6 +19,7 @@ import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedSearchIndexExecutor;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.LocalReindexRegistry;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
 import org.openmetadata.service.apps.bundles.searchIndex.promotion.RatioPromotionPolicy;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -117,6 +118,19 @@ public class DistributedIndexingStrategy {
         distributedJob.getId(),
         distributedJob.getTotalRecords());
 
+    // Registered until promotion is done so this server's orphan sweep never fails the job while
+    // it is still working here, and finishRun() keeps the lock until then for every other server.
+    try (LocalReindexRegistry.Registration running =
+        LocalReindexRegistry.register(
+            distributedJob.getId(), LocalReindexRegistry.Role.COORDINATOR)) {
+      return runAndPromote(distributedJob, entityTypes, stats, startTime);
+    } finally {
+      distributedExecutor.finishRun();
+    }
+  }
+
+  private ExecutionResult runAndPromote(
+      SearchIndexJob distributedJob, Set<String> entityTypes, Stats stats, long startTime) {
     searchIndexSink =
         searchRepository.createBulkSink(
             config.batchSize(),
@@ -167,6 +181,7 @@ public class DistributedIndexingStrategy {
 
     boolean allPromoted =
         finalizeAllEntityReindex(
+            distributedJob.getId(),
             stagedIndexHandler,
             stagedIndexContext,
             !isStopped() && !hasIncompleteProcessing(stats));
@@ -318,6 +333,7 @@ public class DistributedIndexingStrategy {
   }
 
   private boolean finalizeAllEntityReindex(
+      UUID jobId,
       RecreateIndexHandler indexPromotionHandler,
       ReindexContext stagedIndexContext,
       boolean finalSuccess) {
@@ -328,7 +344,10 @@ public class DistributedIndexingStrategy {
     double minRatio =
         config != null ? config.minSuccessRatio() : RatioPromotionPolicy.DEFAULT_MIN_SUCCESS_RATIO;
     return new DistributedReindexFinalizer(
-            indexPromotionHandler, stagedIndexContext, new RatioPromotionPolicy(minRatio))
+            indexPromotionHandler,
+            stagedIndexContext,
+            new RatioPromotionPolicy(minRatio),
+            () -> LocalReindexRegistry.recordProgress(jobId))
         .finalizeRemainingEntities(getPromotedEntities(), getFinalEntityStats(), finalSuccess);
   }
 
