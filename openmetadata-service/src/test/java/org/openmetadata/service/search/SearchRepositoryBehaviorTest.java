@@ -29,6 +29,7 @@ import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -1094,6 +1095,95 @@ class SearchRepositoryBehaviorTest {
             eq("domains.id"),
             eq(List.of("domain-id")),
             any(Pair.class));
+  }
+
+  /**
+   * A parent's owner change lists its embedded children from their entity indices by the same
+   * parent match the update-by-query uses, so their chunks can be rewritten.
+   */
+  @Test
+  void anOwnerChangeListsTheChildrenWhoseChunksFollowIt() throws Exception {
+    VectorIndexService vector = vectorSearchOn(repository);
+    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "svc");
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DATABASE_SERVICE, "service-id", ownersAdded(), DATABASE_SERVICE_MAPPING, service);
+
+    assertEquals(
+        List.of("/cluster_database/_search?scroll=15m&ignore_unavailable=true service.id"),
+        awaitChildListings(vector, 1));
+  }
+
+  @Test
+  void aDomainOwnerChangeListsItsSubDomainsAndDataProducts() throws Exception {
+    VectorIndexService vector = vectorSearchOn(repository);
+    EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
+
+    assertEquals(
+        List.of(
+            "/cluster_domain_search_index/_search?scroll=15m&ignore_unavailable=true parent.id",
+            "/cluster_data_product_search_index/_search?scroll=15m&ignore_unavailable=true"
+                + " domains.id"),
+        awaitChildListings(vector, 2));
+  }
+
+  @Test
+  void aChangeChunksDoNotFilterOnListsNoChildren() throws Exception {
+    VectorIndexService vector = vectorSearchOn(repository);
+    EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+    ChangeDescription described =
+        changeDescription(
+            List.of(),
+            List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("new")),
+            List.of());
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", described, DOMAIN_MAPPING, domain);
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
+
+    assertEquals(2, awaitChildListings(vector, 2).size(), "only the owner change lists them");
+  }
+
+  private VectorIndexService vectorSearchOn(SearchRepository target) throws Exception {
+    VectorIndexService vector = mock(VectorIndexService.class);
+    when(vector.executeGenericRequest(anyString(), anyString(), any()))
+        .thenReturn("{\"hits\":{\"hits\":[]}}");
+    setPrivateField(target, "vectorIndexService", vector);
+    target
+        .getSearchConfiguration()
+        .setNaturalLanguageSearch(
+            new NaturalLanguageSearchConfiguration()
+                .withEnabled(true)
+                .withSemanticSearchEnabled(true));
+    return vector;
+  }
+
+  /** Each first child page requested, as its endpoint and the parent field it matches on. */
+  private static List<String> awaitChildListings(VectorIndexService vector, int expected)
+      throws Exception {
+    ArgumentCaptor<String> endpoints = ArgumentCaptor.forClass(String.class);
+    ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
+    verify(vector, timeout(10_000).times(expected))
+        .executeGenericRequest(eq("POST"), endpoints.capture(), bodies.capture());
+    List<String> listings = new ArrayList<>();
+    for (int i = 0; i < endpoints.getAllValues().size(); i++) {
+      JsonNode term =
+          JsonUtils.readTree(bodies.getAllValues().get(i)).at("/query/bool/filter/0/term");
+      listings.add(endpoints.getAllValues().get(i) + " " + term.fieldNames().next());
+    }
+    return listings;
+  }
+
+  private ChangeDescription ownersAdded() {
+    EntityReference owner = new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER);
+    return changeDescription(
+        List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue(List.of(owner))),
+        List.of(),
+        List.of());
   }
 
   @Test

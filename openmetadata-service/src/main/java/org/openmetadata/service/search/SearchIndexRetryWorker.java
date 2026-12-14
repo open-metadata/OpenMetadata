@@ -40,6 +40,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.util.PerRequestContextCleaner;
@@ -194,6 +195,7 @@ public class SearchIndexRetryWorker implements Managed {
         EntityInterface<?> rootEntity = reindexEntityCascade(root);
         propagateAfterRetry(rootEntity, record.getFailureReason());
         removeChunksUnlessEmbedded(normalize(record.getEntityId()), root.getType(), rootEntity);
+        refreshChunkAccess(rootEntity);
         completeClaim(record);
         return;
       }
@@ -747,6 +749,30 @@ public class SearchIndexRetryWorker implements Managed {
     if (!entityId.isEmpty() && !embedded) {
       removeChunksOf(entityId, entityType);
     }
+  }
+
+  /**
+   * A retried entity can hold chunks whose access fields are older than the entity, such as when
+   * the refresh that follows a parent's owner, domain or tag change failed or was shed for it. They
+   * are rewritten from the entity, read with every field its chunks are filtered on; chunks that
+   * are already current are left alone.
+   */
+  void refreshChunkAccess(EntityInterface<?> entity) {
+    VectorIndexService vectorService = searchRepository.getVectorIndexService();
+    if (vectorService != null
+        && searchRepository.isVectorEmbeddingEnabled()
+        && holdsChunks(entity)) {
+      String entityType = entity.getEntityReference().getType();
+      vectorService.refreshChunkAccess(
+          ChildChunkAccessRefresh.loadWithInheritedFields(entityType, List.of(entity.getId())));
+    }
+  }
+
+  private static boolean holdsChunks(EntityInterface<?> entity) {
+    return entity != null
+        && EmbeddedEntityTypes.isDataAsset(entity.getEntityReference().getType())
+        && !Boolean.TRUE.equals(entity.getDeleted())
+        && Entity.isVectorEmbeddable(entity);
   }
 
   private void removeChunksOf(String entityId, String entityType) {

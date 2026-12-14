@@ -190,6 +190,7 @@ import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
@@ -202,6 +203,7 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.GoogleEmbeddingClient;
 import org.openmetadata.service.search.vector.client.OpenAIEmbeddingClient;
 import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -226,6 +228,10 @@ public class SearchRepository {
   // Reads each background inherited-field propagation's status through whichever client is current.
   private final InheritedFieldPropagationCheck propagationCheck =
       new InheritedFieldPropagationCheck(taskId -> searchClient.childUpdateStatus(taskId));
+  // Vector chunks keep their own copy of the access fields, which the update-by-query above does
+  // not reach; the children's chunks are rewritten from the entities instead.
+  private final ChildChunkAccessRefresh childChunkAccess =
+      ChildChunkAccessRefresh.forServer(this::vectorServiceForChunkRefresh);
   private final Cache<String, Boolean> mappedFieldCache =
       Caffeine.newBuilder()
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
@@ -3367,6 +3373,7 @@ public class SearchRepository {
         if (hasScript(updates)) {
           propagateToDomainChildren(entityId, indexMapping, updates);
         }
+        refreshChildChunkAccess(changeDescription, domainChildren(entityId, indexMapping));
       } else {
         propagateToEntityChildren(entityType, entityId, changeDescription, indexMapping, entity);
       }
@@ -3406,6 +3413,46 @@ public class SearchRepository {
     if (hasScript(updates)) {
       propagateTagChangesToTimeSeriesChildren(indexMapping, parentMatch, updates);
     }
+    refreshChildChunkAccess(
+        changeDescription,
+        List.of(
+            new ChildChunkAccessRefresh.Children(
+                withClusterAlias(embeddedChildAliases(indexMapping)),
+                parentMatch.getKey(),
+                entityId)));
+  }
+
+  private void refreshChildChunkAccess(
+      ChangeDescription changeDescription, List<ChildChunkAccessRefresh.Children> children) {
+    List<ChildChunkAccessRefresh.Children> withIndices =
+        children.stream().filter(child -> !child.indices().isEmpty()).toList();
+    if (ChildChunkAccessRefresh.changesChunkAccess(changeDescription)) {
+      childChunkAccess.schedule(withIndices);
+    }
+  }
+
+  // The children whose documents carry chunks: the data-asset types that are embedded.
+  private List<String> embeddedChildAliases(IndexMapping indexMapping) {
+    return childAliasesWithCapability(
+            indexMapping, capability -> capability == null || !capability.isTimeSeries())
+        .stream()
+        .filter(EmbeddedEntityTypes::isDataAsset)
+        .toList();
+  }
+
+  private List<ChildChunkAccessRefresh.Children> domainChildren(
+      String domainId, IndexMapping indexMapping) {
+    return List.of(
+        new ChildChunkAccessRefresh.Children(
+            List.of(indexMapping.getIndexName(clusterAlias)), PARENT_ID, domainId),
+        new ChildChunkAccessRefresh.Children(
+            List.of(entityIndexMap.get(Entity.DATA_PRODUCT).getIndexName(clusterAlias)),
+            DOMAINS_ID,
+            domainId));
+  }
+
+  private VectorIndexService vectorServiceForChunkRefresh() {
+    return isVectorEmbeddingEnabled() ? vectorIndexService : null;
   }
 
   // Each propagated field adds a separator, so a change whose fields produced no statement leaves a

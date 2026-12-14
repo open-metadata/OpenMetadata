@@ -765,6 +765,67 @@ class VectorDocBuilderTest {
     assertTrue(body.contains("some desc"));
   }
 
+  @Test
+  void accessFieldsAreTheAccessFieldsEveryChunkCarries() {
+    Table table =
+        createTestTable("orders", "Orders", "Orders placed online.")
+            .withOwners(
+                List.of(
+                    new EntityReference()
+                        .withId(UUID.randomUUID())
+                        .withType("user")
+                        .withName("alice")))
+            .withDomains(
+                List.of(
+                    new EntityReference()
+                        .withId(UUID.randomUUID())
+                        .withType("domain")
+                        .withName("Sales")
+                        .withFullyQualifiedName("Sales")))
+            .withTags(
+                List.of(
+                    new TagLabel()
+                        .withTagFQN("PII.Sensitive")
+                        .withSource(TagLabel.TagSource.CLASSIFICATION)));
+
+    Map<String, Object> access = VectorDocBuilder.accessFields(table);
+
+    for (Map<String, Object> chunk : VectorDocBuilder.fromEntity(table, MOCK_CLIENT)) {
+      access.forEach(
+          (field, value) ->
+              assertEquals(
+                  JsonUtils.valueToTree(value), JsonUtils.valueToTree(chunk.get(field)), field));
+    }
+  }
+
+  @Test
+  void accessFieldsClearWhatTheEntityHasNoValueFor() {
+    Table table = createTestTable("orders", "Orders", "Orders placed online.");
+
+    Map<String, Object> access = VectorDocBuilder.accessFields(table);
+
+    access.forEach(
+        (field, value) -> {
+          if (!VectorDocBuilder.ACCESS_FINGERPRINT_FIELD.equals(field)) {
+            assertNull(value, field);
+          }
+        });
+    assertEquals(
+        VectorDocBuilder.computeAccessFingerprint(table),
+        access.get(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD));
+    assertEquals(
+        List.of(
+            "tags",
+            "domains",
+            "tier",
+            "certification",
+            "owners",
+            "reviewers",
+            "policyTags",
+            VectorDocBuilder.ACCESS_FINGERPRINT_FIELD),
+        List.copyOf(access.keySet()));
+  }
+
   private static List<Column> describedBlankNullAndLiteralNullColumns() {
     return List.of(
         column("order_id", "Order key"),

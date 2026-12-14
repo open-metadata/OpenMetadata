@@ -113,6 +113,21 @@ public interface VectorIndexService {
   record DeletedEntityChunksRemoved(String index, int parents) {}
 
   /**
+   * Writes the access fields of each entity, as it is now, over its stored chunks without
+   * re-embedding them, so a parent's owner, domain or tag change reaches the chunks of its children.
+   * Chunks whose access fingerprint is already current are left alone. Their text and vectors keep
+   * the old values until the entity's next update or a reindex re-embeds them.
+   */
+  default ChunkAccessRefresh refreshChunkAccess(List<? extends EntityInterface<?>> entities) {
+    return ChunkAccessRefresh.NONE;
+  }
+
+  /** Of the entities given, how many had stored chunks and how many of those were rewritten. */
+  record ChunkAccessRefresh(int stored, int rewritten) {
+    public static final ChunkAccessRefresh NONE = new ChunkAccessRefresh(0, 0);
+  }
+
+  /**
    * Strip the embedding fields from an entity document. Entity-doc embedding writes are partial
    * merges, so an entity whose repository stops considering it embeddable would otherwise keep a
    * stale {@code embedding} and stay matchable by kNN.

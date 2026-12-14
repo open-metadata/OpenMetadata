@@ -7,10 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -45,6 +48,7 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.OntologyChunkIndex;
 import org.openmetadata.service.search.OntologyTermSearch;
@@ -642,6 +646,98 @@ class ChunkSetBoundTest {
         "the failed write left chunks past the old count");
   }
 
+  @ParameterizedTest(name = "into {0}")
+  @ValueSource(strings = {LIVE, STAGED})
+  void anAccessRefreshWritesTheEntitysAccessFieldsOverEveryChunkWithoutEmbedding(String target) {
+    service.latchParticipantStagedTarget(STAGED);
+    assertTrue(write(target, chunks(3)));
+    String textFingerprint = cluster.header(target, parentId).path("fingerprint").asText();
+    clearInvocations(embeddingClient);
+    table.withOwners(List.of(owner("alice"))).withTags(List.of(tag("PII.Sensitive")));
+
+    VectorIndexService.ChunkAccessRefresh refreshed = service.refreshChunkAccess(List.of(table));
+
+    assertEquals(LIVE.equals(target) ? 1 : 0, refreshed.rewritten(), "only the live index counts");
+    for (String id : cluster.chunkIds(target, parentId)) {
+      JsonNode chunk = cluster.docs(target).get(id);
+      assertEquals("alice", chunk.path("owners").get(0).path("name").asText(), id);
+      assertEquals("PII.Sensitive", chunk.path("policyTags").get(0).asText(), id);
+    }
+    JsonNode header = cluster.header(target, parentId);
+    assertEquals(
+        VectorDocBuilder.computeAccessFingerprint(table),
+        header.path(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD).asText());
+    assertEquals(textFingerprint, header.path("fingerprint").asText(), "the text is not re-read");
+    verify(embeddingClient, never()).embed(any(String.class));
+    verify(embeddingClient, never()).embedBatch(any());
+  }
+
+  @Test
+  void anAccessRefreshClearsAValueTheEntityNoLongerHas() {
+    table.withOwners(List.of(owner("alice"))).withTags(List.of(tag("PII.Sensitive")));
+    assertTrue(write(LIVE, chunks(2)));
+    table.withOwners(List.of()).withTags(List.of());
+
+    service.refreshChunkAccess(List.of(table));
+
+    for (String id : cluster.chunkIds(LIVE, parentId)) {
+      JsonNode chunk = cluster.docs(LIVE).get(id);
+      assertTrue(chunk.path("owners").isNull(), id + " keeps no owner");
+      assertTrue(chunk.path("tags").isNull(), id + " keeps no tag");
+      assertTrue(chunk.path("policyTags").isNull(), id + " keeps no policy tag");
+    }
+  }
+
+  @Test
+  void anAccessRefreshLeavesCurrentChunksAndEntitiesWithoutChunksAlone() {
+    assertTrue(write(LIVE, chunks(2)));
+    Table withoutChunks = new Table().withId(UUID.randomUUID()).withName("ledger");
+    int bulksBefore = cluster.bulkRequests;
+
+    VectorIndexService.ChunkAccessRefresh refreshed =
+        service.refreshChunkAccess(List.of(table, withoutChunks));
+
+    assertEquals(new VectorIndexService.ChunkAccessRefresh(1, 0), refreshed);
+    assertEquals(bulksBefore, cluster.bulkRequests, "nothing is written");
+  }
+
+  @Test
+  void anAccessRefreshTheClusterRefusesFails() {
+    assertTrue(write(LIVE, chunks(2)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.rejectHeaderWritesTo(LIVE);
+
+    assertThrows(IllegalStateException.class, () -> service.refreshChunkAccess(List.of(table)));
+  }
+
+  @Test
+  void anAccessRefreshSkipsAChunkDeletedSinceItsHeaderWasRead() {
+    assertTrue(write(LIVE, chunks(3)));
+    table.withOwners(List.of(owner("alice")));
+    cluster.beforeNextBulk(() -> cluster.docs(LIVE).remove(parentId + "_2"));
+
+    service.refreshChunkAccess(List.of(table));
+
+    assertEquals(Set.of(parentId + "_0", parentId + "_1"), cluster.chunkIds(LIVE, parentId));
+    assertEquals(
+        "alice", cluster.header(LIVE, parentId).path("owners").get(0).path("name").asText());
+  }
+
+  private static EntityReference owner(String name) {
+    return new EntityReference()
+        .withId(UUID.randomUUID())
+        .withType(Entity.USER)
+        .withName(name)
+        .withFullyQualifiedName(name);
+  }
+
+  private static TagLabel tag(String fqn) {
+    return new TagLabel()
+        .withTagFQN(fqn)
+        .withSource(TagLabel.TagSource.CLASSIFICATION)
+        .withLabelType(TagLabel.LabelType.MANUAL);
+  }
+
   private boolean write(String target, List<Map<String, Object>> chunkDocs) {
     return service.writeEntityChunks(parentId, chunkDocs, LIVE.equals(target) ? null : target);
   }
@@ -1163,6 +1259,11 @@ class ChunkSetBoundTest {
       } else if ("delete".equals(action)) {
         docs(index).remove(id);
         item = MAPPER.createObjectNode().put("status", stored ? 200 : 404);
+      } else if ("update".equals(action)) {
+        item =
+            stored
+                ? merge(index, id, source.path("doc"))
+                : error(404, "document_missing_exception");
       } else {
         item = write(index, id, source);
       }
@@ -1185,6 +1286,13 @@ class ChunkSetBoundTest {
                 .put("_primary_term", 1);
       }
       return item;
+    }
+
+    /** A partial update: the given fields replace the stored ones, a null included. */
+    private ObjectNode merge(String index, String id, JsonNode fields) {
+      ObjectNode merged = ((ObjectNode) docs(index).get(id)).deepCopy();
+      merged.setAll((ObjectNode) fields);
+      return write(index, id, merged);
     }
 
     private void put(String index, String id, JsonNode source) {
@@ -1346,7 +1454,7 @@ class ChunkSetBoundTest {
       return response;
     }
 
-    private Map<String, JsonNode> docs(String index) {
+    Map<String, JsonNode> docs(String index) {
       return indices.computeIfAbsent(index, ignored -> new HashMap<>());
     }
 

@@ -1771,6 +1771,65 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   }
 
   /**
+   * Reads the chunk headers of the entities in one request and, in one bulk, writes the current
+   * access fields over the chunks of those whose header records other ones. The staged generation
+   * of a recreate in flight gets the same, as {@link #mirrorToStagedGeneration} does for an edit.
+   * An index that cannot be written yet is left for the entities' next update.
+   */
+  @Override
+  public ChunkAccessRefresh refreshChunkAccess(List<? extends EntityInterface<?>> entities) {
+    List<EntityInterface<?>> dataAssets =
+        entities.stream()
+            .filter(entity -> !OntologyTermSearch.isTerm(entity.getEntityReference().getType()))
+            .<EntityInterface<?>>map(entity -> entity)
+            .toList();
+    ChunkAccessRefresh refreshed = ChunkAccessRefresh.NONE;
+    if (!dataAssets.isEmpty() && isChunkIndexWritable()) {
+      refreshed = refreshChunkAccessIn(getChunkIndexName(), dataAssets);
+      mirrorChunkAccessToStagedGeneration(dataAssets);
+    }
+    return refreshed;
+  }
+
+  private ChunkAccessRefresh refreshChunkAccessIn(
+      String indexName, List<EntityInterface<?>> entities) {
+    Map<String, StoredChunks> stored =
+        chunkSets.readStoredChunks(
+            indexName, entities.stream().map(entity -> entity.getId().toString()).toList());
+    List<ChunkSetStore.ChunkFieldsUpdate> updates = new ArrayList<>();
+    int withChunks = 0;
+    for (EntityInterface<?> entity : entities) {
+      ChunkHeader header = stored.get(entity.getId().toString()).header();
+      withChunks += header == null ? 0 : 1;
+      if (header != null && accessMetadataChanged(entity, header)) {
+        updates.add(
+            new ChunkSetStore.ChunkFieldsUpdate(
+                entity.getId().toString(),
+                header.chunkCount(),
+                VectorDocBuilder.accessFields(entity)));
+      }
+    }
+    try {
+      chunkSets.updateChunkFields(indexName, updates);
+    } catch (IOException e) {
+      throw new UncheckedIOException("Could not write chunk access fields into " + indexName, e);
+    }
+    return new ChunkAccessRefresh(withChunks, updates.size());
+  }
+
+  /** Like a missed edit mirror, a missed one leaves the generation for the entities' next update. */
+  private void mirrorChunkAccessToStagedGeneration(List<EntityInterface<?>> entities) {
+    String staged = resolveChunkSinkTarget();
+    if (staged != null) {
+      try {
+        refreshChunkAccessIn(staged, entities);
+      } catch (RuntimeException e) {
+        logMissedMirror(staged, entities.getFirst().getId().toString(), e);
+      }
+    }
+  }
+
+  /**
    * Writes the entity's chunks into {@code chunkIndexName} when they are stale. Returns false,
    * without calling the provider, when they need re-embedding while the provider is unavailable.
    */

@@ -49,6 +49,7 @@ final class ChunkSetStore {
               .build());
   private static final Set<Integer> TRANSIENT_STATUSES = Set.of(429, 502, 503, 504);
   private static final int CONFLICT_STATUS = 409;
+  private static final int NOT_FOUND_STATUS = 404;
   private static final int HEADER_WRITE_ATTEMPTS = 3;
   private static final String FINGERPRINT_FIELD = "fingerprint";
   private static final String CHUNK_COUNT_FIELD = "chunkCount";
@@ -372,6 +373,40 @@ final class ChunkSetStore {
     bulk.append(MAPPER.writeValueAsString(doc)).append('\n');
   }
 
+  /** The fields to write over every stored chunk of one parent, below its header's bound. */
+  record ChunkFieldsUpdate(String parentId, int chunkCount, Map<String, Object> fields) {}
+
+  /**
+   * Writes each update's fields over the parent's stored chunks in one bulk and leaves the rest of
+   * every chunk, its text and vector included, as it is. A null value clears the field. A chunk
+   * deleted since its header was read is skipped; any other item failure throws.
+   */
+  void updateChunkFields(String indexName, List<ChunkFieldsUpdate> updates) throws IOException {
+    StringBuilder bulk = new StringBuilder();
+    for (ChunkFieldsUpdate update : updates) {
+      for (int i = 0; i < update.chunkCount(); i++) {
+        appendChunkUpdate(bulk, indexName, update.parentId() + "_" + i, update.fields());
+      }
+    }
+    if (!bulk.isEmpty()) {
+      String label = updates.size() + " parents";
+      List<JsonNode> failures =
+          bulkItems(sendBulk(indexName, label, bulk)).stream()
+              .filter(item -> item.path("status").asInt() != NOT_FOUND_STATUS)
+              .toList();
+      failOnItemErrors(indexName, label, failures);
+    }
+  }
+
+  private static void appendChunkUpdate(
+      StringBuilder bulk, String indexName, String id, Map<String, Object> fields)
+      throws IOException {
+    ObjectNode action = MAPPER.createObjectNode();
+    action.set("update", chunkActionMeta(indexName, id, null));
+    bulk.append(action.toString()).append('\n');
+    bulk.append(MAPPER.writeValueAsString(Map.of("doc", fields))).append('\n');
+  }
+
   /** {@code expected} null deletes whatever is stored; a version deletes only that version. */
   static void appendChunkDelete(
       StringBuilder bulk, String indexName, String id, DocVersion expected) {
@@ -509,7 +544,7 @@ final class ChunkSetStore {
     return reasons;
   }
 
-  private static final List<String> BULK_ACTIONS = List.of("index", "delete", "create");
+  private static final List<String> BULK_ACTIONS = List.of("index", "delete", "create", "update");
 
   /** The items of one bulk of chunk deletes or writes, sent as every chunk request is. */
   List<JsonNode> sendBulkItems(String indexName, String label, String body) {

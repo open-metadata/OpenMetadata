@@ -191,9 +191,7 @@ class VectorChunkParentChangeIT {
     patch("databaseSchemas", fixture.schemaId(), field, fixture.visibleValue());
 
     Set<String> expected =
-        field == Inherited.TAGS
-            ? Set.copyOf(fixture.tables())
-            : Set.copyOf(fixture.inheriting());
+        field == Inherited.TAGS ? Set.copyOf(fixture.tables()) : Set.copyOf(fixture.inheriting());
     awaitVectorSearchAgreesWithThePermissionCheck(fixture, expected);
   }
 
@@ -214,7 +212,8 @@ class VectorChunkParentChangeIT {
    * The tables the caller may view by the permission check are {@code expected}, and vector search
    * returns exactly those, with a total that counts only those, also on a page smaller than them.
    */
-  private void awaitVectorSearchAgreesWithThePermissionCheck(Fixture fixture, Set<String> expected) {
+  private void awaitVectorSearchAgreesWithThePermissionCheck(
+      Fixture fixture, Set<String> expected) {
     Awaitility.await("the permission check settles")
         .atMost(WAIT)
         .pollInterval(Duration.ofMillis(500))
@@ -371,10 +370,7 @@ class VectorChunkParentChangeIT {
     SdkClients.adminClient()
         .getHttpClient()
         .executeForString(
-            HttpMethod.PATCH,
-            "/v1/" + collection + "/" + id,
-            operations.toString(),
-            JSON_PATCH);
+            HttpMethod.PATCH, "/v1/" + collection + "/" + id, operations.toString(), JSON_PATCH);
   }
 
   private static String user(
@@ -394,8 +390,7 @@ class VectorChunkParentChangeIT {
   }
 
   /** Allows viewing everything, then denies it where {@code denyCondition} holds. */
-  private static String role(TestNamespace ns, String name, String denyCondition)
-      throws Exception {
+  private static String role(TestNamespace ns, String name, String denyCondition) throws Exception {
     ObjectNode policy = MAPPER.createObjectNode();
     policy.put("name", ns.shortPrefix(name + "_policy"));
     ArrayNode rules = policy.putArray("rules");
