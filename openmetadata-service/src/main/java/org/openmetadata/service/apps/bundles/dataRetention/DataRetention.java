@@ -27,6 +27,7 @@ import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.AbstractNativeApplication;
+import org.openmetadata.service.governance.workflows.trigger.JdbiStartRecords;
 import org.openmetadata.service.jdbi3.ActivityStreamRepository;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO;
@@ -350,8 +351,8 @@ public class DataRetention extends AbstractNativeApplication {
     LOG.info("Initiating governance workflow runs cleanup: Retention = {} days.", retentionPeriod);
     WorkflowRunRetention retention =
         new WorkflowRunRetention(
-            workflowRunDAO,
-            workflowRunStateDAO,
+            new JdbiWorkflowRunStore(
+                workflowRunDAO, workflowRunStateDAO, new JdbiStartRecords(Entity.getJdbi())),
             getRetentionCutoffMillis(retentionPeriod),
             WORKFLOW_RUN_PAGE_SIZE);
 

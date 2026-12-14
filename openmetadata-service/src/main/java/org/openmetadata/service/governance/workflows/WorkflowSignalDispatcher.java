@@ -25,7 +25,7 @@ import org.openmetadata.service.jdbi3.DeadlockRetry;
 
 /** Delivers each signal subscription in its own retryable Flowable transaction. */
 @Slf4j
-final class WorkflowSignalDispatcher {
+public final class WorkflowSignalDispatcher {
   private static final List<String> TRANSIENT_ERRORS =
       List.of(
           "deadlock",
@@ -147,7 +147,7 @@ final class WorkflowSignalDispatcher {
 
   private record Delivery(RuntimeException failure, Set<String> replacedStarts) {}
 
-  static boolean isTransientDatabaseError(final Throwable failure) {
+  public static boolean isTransientDatabaseError(final Throwable failure) {
     final String message = ExceptionUtils.getRootCauseMessage(failure).toLowerCase(Locale.ROOT);
     return DeadlockRetry.isDeadlock(failure)
         || TRANSIENT_ERRORS.stream().anyMatch(message::contains);
@@ -190,7 +190,7 @@ final class WorkflowSignalDispatcher {
    * workflow's main definition active
    * (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
    */
-  static boolean takesSignal(
+  public static boolean takesSignal(
       final RepositoryService repository,
       final EventSubscription subscription,
       final ProcessDefinition definition) {

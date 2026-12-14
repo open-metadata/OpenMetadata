@@ -29,19 +29,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.schema.entity.events.EventSubscription;
-import org.openmetadata.service.audit.AuditLogConsumer;
 import org.openmetadata.service.events.consumer.ConsumerJob;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.quartz.JobBuilder;
 import org.quartz.JobDetail;
-import org.quartz.JobKey;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.SimpleScheduleBuilder;
 import org.quartz.SimpleTrigger;
 import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
-import org.quartz.TriggerKey;
 import org.quartz.impl.StdSchedulerFactory;
 import org.quartz.spi.OperableTrigger;
 
@@ -69,90 +66,6 @@ class EventSubscriptionSchedulerTest {
         quartz.stringPropertyNames().stream()
             .noneMatch(name -> name.startsWith("org.quartz.dataSource.")),
         "the pool is the server's own, so Quartz is given no data source of its own to build");
-  }
-
-  @Test
-  @DisplayName("Audit log consumer is scheduled and firing when absent")
-  void testEnsureAuditLogConsumerSchedulesWhenAbsent() throws SchedulerException {
-    Scheduler scheduler = newStandbyScheduler("audit-absent");
-    try {
-      AuditLogSchedule.ensureScheduled(scheduler);
-
-      assertTrue(scheduler.checkExists(auditJobKey()), "Audit log consumer job should exist");
-      assertEquals(
-          Trigger.TriggerState.NORMAL,
-          scheduler.getTriggerState(auditTriggerKey()),
-          "Trigger should be firing");
-    } finally {
-      scheduler.shutdown(true);
-    }
-  }
-
-  @Test
-  @DisplayName("Audit log consumer re-arms an abandoned trigger frozen with a past next-fire-time")
-  void testEnsureAuditLogConsumerReArmsAbandonedTrigger() throws SchedulerException {
-    Scheduler scheduler = newStandbyScheduler("audit-abandoned");
-    try {
-      scheduleStaleAuditTrigger(scheduler);
-      Date staleNextFire = scheduler.getTrigger(auditTriggerKey()).getNextFireTime();
-      assertEquals(
-          Trigger.TriggerState.NORMAL,
-          scheduler.getTriggerState(auditTriggerKey()),
-          "Precondition: an abandoned trigger still reports as NORMAL/WAITING");
-
-      AuditLogSchedule.ensureScheduled(scheduler);
-
-      Date freshNextFire = scheduler.getTrigger(auditTriggerKey()).getNextFireTime();
-      assertTrue(
-          freshNextFire.after(staleNextFire),
-          "A NORMAL-but-frozen trigger must be re-armed with a fresh next-fire-time");
-    } finally {
-      scheduler.shutdown(true);
-    }
-  }
-
-  @Test
-  @DisplayName("Audit log consumer recovers a paused trigger")
-  void testEnsureAuditLogConsumerRecoversPausedTrigger() throws SchedulerException {
-    Scheduler scheduler = newStandbyScheduler("audit-paused");
-    try {
-      AuditLogSchedule.ensureScheduled(scheduler);
-      scheduler.pauseTrigger(auditTriggerKey());
-      assertEquals(
-          Trigger.TriggerState.PAUSED,
-          scheduler.getTriggerState(auditTriggerKey()),
-          "Precondition: trigger is paused");
-
-      AuditLogSchedule.ensureScheduled(scheduler);
-
-      assertEquals(
-          Trigger.TriggerState.NORMAL,
-          scheduler.getTriggerState(auditTriggerKey()),
-          "A paused trigger must be re-armed back to NORMAL");
-    } finally {
-      scheduler.shutdown(true);
-    }
-  }
-
-  @Test
-  @DisplayName("Repeated scheduling keeps a single firing job")
-  void testEnsureAuditLogConsumerIsIdempotent() throws SchedulerException {
-    Scheduler scheduler = newStandbyScheduler("audit-idempotent");
-    try {
-      AuditLogSchedule.ensureScheduled(scheduler);
-      AuditLogSchedule.ensureScheduled(scheduler);
-
-      assertEquals(
-          1,
-          scheduler.getTriggersOfJob(auditJobKey()).size(),
-          "Job should have exactly one trigger after repeated scheduling");
-      assertEquals(
-          Trigger.TriggerState.NORMAL,
-          scheduler.getTriggerState(auditTriggerKey()),
-          "Trigger should remain firing");
-    } finally {
-      scheduler.shutdown(true);
-    }
   }
 
   @Test
@@ -216,27 +129,6 @@ class EventSubscriptionSchedulerTest {
   }
 
   @Test
-  @DisplayName("The audit log consumer runs one interval after a run that ended past its slot")
-  void testLateAuditLogTriggerRestartsOneIntervalAfterTheRun() {
-    OperableTrigger stored =
-        (OperableTrigger)
-            AuditLogSchedule.restarted(behindBy(Duration.ofMinutes(2)), NOW).orElseThrow();
-
-    assertEquals(new Date(NOW + 5_000L), stored.getStartTime());
-    assertEquals(auditTriggerKey(), stored.getKey());
-    assertTrue(AuditLogSchedule.restarted(aheadBy(Duration.ofSeconds(3)), NOW).isEmpty());
-  }
-
-  @Test
-  @DisplayName("The audit log trigger a starting server re-armed during a run stays due at once")
-  void testAuditLogTriggerReArmedDuringTheRunStaysDueAtOnce() {
-    OperableTrigger reArmed = auditTrigger();
-    reArmed.setNextFireTime(new Date(NOW - 1_000L));
-
-    assertTrue(AuditLogSchedule.restarted(reArmed, NOW).isEmpty());
-  }
-
-  @Test
   @DisplayName("Quartz uses the server's pool for its clustered job store")
   void testQuartzPropertiesUseServerPoolForClusteredStore() {
     Properties quartz =
@@ -297,42 +189,6 @@ class EventSubscriptionSchedulerTest {
   }
 
   @Test
-  @DisplayName("The audit log trigger fires at once after a misfire")
-  void testAuditLogTriggerFiresNowAfterMisfire() throws SchedulerException {
-    Scheduler scheduler = newStandbyScheduler("audit-misfire");
-    try {
-      AuditLogSchedule.ensureScheduled(scheduler);
-
-      assertEquals(
-          SimpleTrigger.MISFIRE_INSTRUCTION_RESCHEDULE_NOW_WITH_EXISTING_REPEAT_COUNT,
-          scheduler.getTrigger(auditTriggerKey()).getMisfireInstruction());
-    } finally {
-      scheduler.shutdown(true);
-    }
-  }
-
-  @Test
-  @DisplayName("Re-arming the audit log consumer upgrades a stored trigger's misfire policy")
-  void testEnsureAuditLogConsumerUpgradesPersistedMisfirePolicy() throws SchedulerException {
-    Scheduler scheduler = newStandbyScheduler("audit-upgrade");
-    try {
-      scheduleStaleAuditTrigger(scheduler);
-      assertEquals(
-          Trigger.MISFIRE_INSTRUCTION_SMART_POLICY,
-          scheduler.getTrigger(auditTriggerKey()).getMisfireInstruction(),
-          "Precondition: a trigger stored by an older version uses the default policy");
-
-      AuditLogSchedule.ensureScheduled(scheduler);
-
-      assertEquals(
-          SimpleTrigger.MISFIRE_INSTRUCTION_RESCHEDULE_NOW_WITH_EXISTING_REPEAT_COUNT,
-          scheduler.getTrigger(auditTriggerKey()).getMisfireInstruction());
-    } finally {
-      scheduler.shutdown(true);
-    }
-  }
-
-  @Test
   @DisplayName("Rescheduling an alert replaces its stored trigger with one that fires at once")
   void testAlertTriggerReplacesPersistedTriggerInPlace() throws SchedulerException {
     Scheduler scheduler = newStandbyScheduler("alert-upgrade");
@@ -374,30 +230,6 @@ class EventSubscriptionSchedulerTest {
 
   private static final long NOW = Instant.parse("2026-09-29T12:00:00Z").toEpochMilli();
 
-  private static Trigger behindBy(Duration behind) {
-    return auditTriggerNextFiringAt(NOW - behind.toMillis());
-  }
-
-  private static Trigger aheadBy(Duration ahead) {
-    return auditTriggerNextFiringAt(NOW + ahead.toMillis());
-  }
-
-  // A trigger that has fired, as the one a run was started from.
-  private static Trigger auditTriggerNextFiringAt(long at) {
-    OperableTrigger trigger = auditTrigger();
-    trigger.setPreviousFireTime(new Date(at - 5_000L));
-    trigger.setNextFireTime(new Date(at));
-    return trigger;
-  }
-
-  private static OperableTrigger auditTrigger() {
-    return (OperableTrigger)
-        TriggerBuilder.newTrigger()
-            .withIdentity(auditTriggerKey())
-            .withSchedule(SimpleScheduleBuilder.repeatSecondlyForever(5))
-            .build();
-  }
-
   private static OperableTrigger firedAlertTrigger(EventSubscription subscription, long at) {
     OperableTrigger trigger = (OperableTrigger) AlertJobs.trigger(subscription);
     trigger.setPreviousFireTime(
@@ -408,29 +240,6 @@ class EventSubscriptionSchedulerTest {
 
   private static EventSubscription subscription(int pollSeconds) {
     return new EventSubscription().withId(UUID.randomUUID()).withPollInterval(pollSeconds);
-  }
-
-  private static void scheduleStaleAuditTrigger(Scheduler scheduler) throws SchedulerException {
-    JobDetail jobDetail =
-        JobBuilder.newJob(AuditLogConsumer.class)
-            .withIdentity(auditJobKey())
-            .storeDurably()
-            .build();
-    Trigger staleTrigger =
-        TriggerBuilder.newTrigger()
-            .withIdentity(auditTriggerKey())
-            .withSchedule(SimpleScheduleBuilder.repeatSecondlyForever(5))
-            .startAt(Date.from(Instant.now().minus(Duration.ofDays(60))))
-            .build();
-    scheduler.scheduleJob(jobDetail, staleTrigger);
-  }
-
-  private static JobKey auditJobKey() {
-    return new JobKey(AuditLogSchedule.AUDIT_LOG_JOB_ID, AuditLogSchedule.AUDIT_LOG_JOB_GROUP);
-  }
-
-  private static TriggerKey auditTriggerKey() {
-    return new TriggerKey(AuditLogSchedule.AUDIT_LOG_JOB_ID, AuditLogSchedule.AUDIT_LOG_JOB_GROUP);
   }
 
   private static Scheduler newStandbyScheduler(String instanceName) throws SchedulerException {

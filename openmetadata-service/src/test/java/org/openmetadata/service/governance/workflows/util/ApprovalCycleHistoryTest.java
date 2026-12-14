@@ -48,7 +48,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycleHistory.CycleChanges;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.CyclePreview;
@@ -532,7 +532,7 @@ class ApprovalCycleHistoryTest {
       GlossaryTerm automationWriteForListedBot =
           term(0.5, 0.4, status(EntityStatus.APPROVED, EntityStatus.IN_REVIEW))
               .withUpdatedBy("custom-bot")
-              .withImpersonatedBy(WorkflowEventConsumer.GOVERNANCE_BOT);
+              .withImpersonatedBy(WorkflowEventChecks.GOVERNANCE_BOT);
 
       assertTrue(ApprovalCycleHistory.isGovernedVersion(workflow, null, listedEdit));
       assertTrue(ApprovalCycleHistory.isGovernedVersion("OtherWorkflow", "custom-bot", listedEdit));

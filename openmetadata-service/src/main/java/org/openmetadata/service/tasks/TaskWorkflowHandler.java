@@ -76,7 +76,7 @@ import org.openmetadata.service.governance.approval.ChangeRequestTasks;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.OntologyWorkflowDecision;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
@@ -1377,7 +1377,7 @@ public class TaskWorkflowHandler {
           action.entityField(),
           value == null || value instanceof String ? (String) value : JsonUtils.pojoToJson(value),
           true,
-          WorkflowEventConsumer.GOVERNANCE_BOT);
+          WorkflowEventChecks.GOVERNANCE_BOT);
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply patchEntityField action for task '{}': {}",

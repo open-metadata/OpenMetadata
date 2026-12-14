@@ -331,11 +331,6 @@ public class EventSubscriptionScheduler {
     return Entity.getCollectionDAO().changeEventDAO().recordExists(id.toString()) > 0;
   }
 
-  /** Schedules the audit log consumer, which copies change events into the audit log. */
-  public void scheduleAuditLogConsumer() throws SchedulerException {
-    AuditLogSchedule.ensureScheduled(alertsScheduler);
-  }
-
   public static void shutDown() throws SchedulerException {
     LOG.info("Shutting Down Event Subscription Scheduler");
     if (instance != null) {

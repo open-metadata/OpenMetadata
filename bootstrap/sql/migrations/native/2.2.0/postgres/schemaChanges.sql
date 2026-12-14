@@ -142,3 +142,30 @@ BEGIN
   END IF;
 END $$;
 -- End of change event consumers.
+
+-- Governance workflow starts (ADR:2026-12-09-a-workflow-run-starts-once-per-event).
+-- One row per run, inserted before the run starts; the run id is derived from the event and the
+-- workflow, and is the run's Flowable business key.
+CREATE TABLE IF NOT EXISTS workflow_start (
+  runId VARCHAR(36) NOT NULL PRIMARY KEY,
+  workflowKey VARCHAR(256) NOT NULL,
+  entityId VARCHAR(36) NOT NULL,
+  createdAt BIGINT NOT NULL
+);
+
+-- Starts that failed their quick retries, retried with backoff; an entity's later starts wait
+-- behind its oldest here.
+CREATE TABLE IF NOT EXISTS workflow_pending_start (
+  runId VARCHAR(36) NOT NULL PRIMARY KEY,
+  workflowKey VARCHAR(256) NOT NULL,
+  entityId VARCHAR(36) NOT NULL,
+  eventOffset BIGINT NOT NULL,
+  attempts INT NOT NULL,
+  nextAttemptAt BIGINT NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  lastError TEXT,
+  variables JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS workflow_pending_start_due ON workflow_pending_start (status, nextAttemptAt);
+CREATE INDEX IF NOT EXISTS workflow_pending_start_entity ON workflow_pending_start (entityId, eventOffset);
+-- End of governance workflow starts.

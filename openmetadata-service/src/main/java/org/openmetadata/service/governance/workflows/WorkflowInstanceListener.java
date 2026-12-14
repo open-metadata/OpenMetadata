@@ -2,6 +2,7 @@ package org.openmetadata.service.governance.workflows;
 
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
+import java.util.Map;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -149,7 +150,7 @@ public class WorkflowInstanceListener implements JavaDelegate {
         workflowDefinitionName,
         workflowInstanceId,
         System.currentTimeMillis(),
-        execution.getVariables());
+        RecordedVariables.of(execution));
     LOG.debug(
         "[WORKFLOW_INSTANCE_CREATED] Workflow: {}, InstanceId: {}, ProcessInstance: {} - Workflow instance record created successfully",
         workflowDefinitionName,
@@ -171,7 +172,7 @@ public class WorkflowInstanceListener implements JavaDelegate {
     UUID workflowInstanceId = UUID.fromString(execution.getProcessInstanceBusinessKey());
 
     // Capture all variables including any failure indicators
-    java.util.Map<String, Object> variables = new java.util.HashMap<>(execution.getVariables());
+    Map<String, Object> variables = RecordedVariables.of(execution);
 
     WorkflowInstance.WorkflowStatus status = computeFinalStatus(variables);
     variables.put(STATUS_VARIABLE_KEY, status.value());

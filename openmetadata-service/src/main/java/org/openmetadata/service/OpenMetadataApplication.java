@@ -110,6 +110,8 @@ import org.openmetadata.service.apps.bundles.searchIndex.distributed.Distributed
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.ServerIdentityResolver;
 import org.openmetadata.service.apps.scheduler.AppScheduler;
 import org.openmetadata.service.audit.AuditLogRepository;
+import org.openmetadata.service.audit.AuditLogSource;
+import org.openmetadata.service.audit.StoredBotUsers;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.cache.CacheInvalidationPubSub;
 import org.openmetadata.service.clients.llm.LlmConfigHolder;
@@ -144,6 +146,7 @@ import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.governance.approval.ChangeRequestRecoveryScheduler;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowDispatcherSource;
 import org.openmetadata.service.jdbi3.BulkExecutor;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityCacheRepair;
@@ -392,7 +395,8 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     EntityRepository.initCaches(cacheConfig);
     SubjectCache.initCaches(cacheConfig.getAuthCacheMaxEntries());
     PolicyPushdownCache.resize(cacheConfig.getRbacCacheMaxEntries());
-    auditLogRepository = new AuditLogRepository(Entity.getCollectionDAO());
+    auditLogRepository =
+        new AuditLogRepository(Entity.getCollectionDAO().auditLogDAO(), new StoredBotUsers());
     Entity.setAuditLogRepository(auditLogRepository);
     ResourceRegistry.addResource(
         Entity.AUDIT_LOG, List.of(MetadataOperation.AUDIT_LOGS), Collections.emptySet());
@@ -1732,7 +1736,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
             Metrics.globalRegistry,
             PerRequestContextCleaner::clear,
             ServerStopping::isSet),
-        List.of());
+        List.of(new AuditLogSource(), new WorkflowDispatcherSource()));
   }
 
   public static class ManagedShutdown implements Managed {

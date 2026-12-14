@@ -1,3 +1,39 @@
+-- BEGIN change event consumers (tests run this section alone: PostDataScript)
+-- Change event consumers move onto the consumer runtime
+-- (ADR:2026-12-09-change-event-consumers-run-on-their-own-runtime). Each keeps its position under
+-- its new key; a position the runtime already holds is never overwritten.
+
+-- The audit log writer.
+INSERT INTO change_event_consumers (id, extension, jsonSchema, json)
+SELECT 'system.auditLog', 'eventSubscription.Offset', 'eventSubscriptionOffset',
+       jsonb_build_object(
+         'currentOffset', (json ->> 'currentOffset')::bigint,
+         'startingOffset', (json ->> 'currentOffset')::bigint,
+         'timestamp', COALESCE((json ->> 'timestamp')::bigint, (EXTRACT(EPOCH FROM now()) * 1000)::bigint))
+FROM change_event_consumers
+WHERE id = 'AUDIT_LOG_CONSUMER' AND extension = 'offset'
+ON CONFLICT (id, extension) DO NOTHING;
+DELETE FROM change_event_consumers WHERE id = 'AUDIT_LOG_CONSUMER' AND extension = 'offset';
+
+-- The governance workflow dispatcher takes the workflow trigger alert's position. The alert, its
+-- ledger rows and the records of what it delivered go: the dispatcher starts workflow runs now.
+INSERT INTO change_event_consumers (id, extension, jsonSchema, json)
+SELECT 'system.governanceWorkflows', 'eventSubscription.Offset', 'eventSubscriptionOffset', c.json
+FROM change_event_consumers c
+JOIN event_subscription_entity e ON c.id = e.id
+WHERE e.name = 'WorkflowEventConsumer' AND c.extension = 'eventSubscription.Offset'
+ON CONFLICT (id, extension) DO NOTHING;
+DELETE FROM change_event_consumers
+WHERE id IN (SELECT id FROM event_subscription_entity WHERE name = 'WorkflowEventConsumer');
+DELETE FROM consumers_dlq
+WHERE id IN (SELECT id FROM event_subscription_entity WHERE name = 'WorkflowEventConsumer');
+DELETE FROM successful_sent_change_events
+WHERE event_subscription_id IN
+  (SELECT id FROM event_subscription_entity WHERE name = 'WorkflowEventConsumer');
+DELETE FROM event_subscription_entity WHERE name = 'WorkflowEventConsumer';
+
+-- END change event consumers
+
 -- Remove persisted Quartz jobs before the app so startup cannot load its retired class.
 DELETE FROM QRTZ_SIMPLE_TRIGGERS
 WHERE (SCHED_NAME, TRIGGER_NAME, TRIGGER_GROUP) IN (

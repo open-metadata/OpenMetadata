@@ -1,6 +1,6 @@
 package org.openmetadata.service.governance.workflows;
 
-import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
+import static org.openmetadata.service.governance.workflows.WorkflowEventChecks.GOVERNANCE_BOT;
 
 import io.dropwizard.lifecycle.Managed;
 import java.time.Duration;
@@ -24,6 +24,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.WorkflowInstanceConflictException;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TerminationRequest;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
@@ -90,7 +91,7 @@ public final class OntologyReviewReconciler implements Managed {
     if (json == null) {
       return;
     }
-    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+    try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
       final TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
       final Task stored = tasks.findCommittedTask(taskId);
       if (stored == null) {
@@ -181,7 +182,7 @@ public final class OntologyReviewReconciler implements Managed {
       final TaskRepository tasks, final Task task, final String reason) {
     tasks.executeInTransaction(
         () -> {
-          try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+          try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
             dao.workflowDefinitionDAO()
                 .findJsonByIdForUpdate(task.getWorkflowDefinitionId(), Include.ALL);
             final Task current =

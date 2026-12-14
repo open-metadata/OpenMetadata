@@ -15,8 +15,8 @@ package org.openmetadata.service.governance.approval;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
-import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.isBotChange;
-import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.isWorkflowAutomation;
+import static org.openmetadata.service.governance.workflows.WorkflowEventChecks.isBotChange;
+import static org.openmetadata.service.governance.workflows.WorkflowEventChecks.isWorkflowAutomation;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;

@@ -38,6 +38,7 @@ import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.audit.AuditLogRepository;
+import org.openmetadata.service.audit.StoredBotUsers;
 
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
@@ -127,7 +128,7 @@ public class AppConfigurationIT {
     OpenMetadataClient client =
         SdkClients.createClient(reader.getName(), reader.getEmail(), new String[] {});
     String name = ns.prefix("app_record");
-    new AuditLogRepository(Entity.getCollectionDAO())
+    new AuditLogRepository(Entity.getCollectionDAO().auditLogDAO(), new StoredBotUsers())
         .write(
             new ChangeEvent()
                 .withId(UUID.randomUUID())

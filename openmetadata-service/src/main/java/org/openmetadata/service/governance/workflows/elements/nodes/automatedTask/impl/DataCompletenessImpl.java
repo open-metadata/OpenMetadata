@@ -18,11 +18,12 @@ import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
+import org.openmetadata.service.governance.workflows.read.DeclaredFields;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContextFactory;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
 @Slf4j
@@ -48,15 +49,13 @@ public class DataCompletenessImpl implements JavaDelegate {
         band.setMinimumScore(((Number) bandMap.get("minimumScore")).doubleValue());
         qualityBands.add(band);
       }
-      // Get the entity
-      MessageParser.EntityLink entityLink =
-          MessageParser.EntityLink.parse(
-              (String)
-                  varHandler.getNamespacedVariable(
-                      inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE),
-                      RELATED_ENTITY_VARIABLE));
-
-      EntityInterface<?> entity = Entity.getEntity(entityLink, "*", Include.ALL);
+      // The entity with the fields the completeness score checks
+      WorkflowReadContext context =
+          WorkflowReadContextFactory.related(
+              execution, varHandler, inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE));
+      MessageParser.EntityLink entityLink = context.link();
+      EntityInterface<?> entity =
+          (EntityInterface<?>) context.entity(DeclaredFields.of(fieldsToCheck));
       Map<String, Object> entityMap = JsonUtils.getMap(entity);
 
       // Calculate completeness

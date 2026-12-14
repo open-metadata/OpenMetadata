@@ -31,7 +31,11 @@ import org.openmetadata.schema.governance.changeRequest.DeliveryStatus;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
+import org.openmetadata.service.governance.workflows.trigger.RunId;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowStart;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowStarter;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowStarters;
 import org.openmetadata.service.jdbi3.GovernanceDAOs.ChangeRequestDAO;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
@@ -73,10 +77,7 @@ public final class ChangeRequestDelivery {
 
   private static void signal(ChangeRequest request, String workflowName, String token) {
     try {
-      WorkflowHandler.getInstance()
-          .triggerWithRequiredSignal(
-              ChangeRequestKeys.submittedSignalId(workflowName, request.getEntityType()),
-              variables(request, workflowName));
+      requireStarted(start(request, workflowName));
       dao().completeDelivery(request.getId(), token);
       ChangeRequestMetrics.delivery("delivered");
     } catch (Exception e) {
@@ -89,6 +90,29 @@ public final class ChangeRequestDelivery {
       dao().releaseDelivery(request.getId(), token, next.value(), nextAttemptAt(request));
       ChangeRequestMetrics.delivery(
           next == DeliveryStatus.ATTENTION_REQUIRED ? "attentionRequired" : "retrying");
+    }
+  }
+
+  // One run per revision of the request: a redelivery after a lost acknowledgement starts nothing.
+  private static WorkflowStarter.Outcome start(ChangeRequest request, String workflowName) {
+    return WorkflowStarters.current()
+        .start(
+            new WorkflowStart(
+                RunId.ofChangeRequest(
+                    request.getId(), request.getActiveRevisionNumber(), workflowName),
+                workflowName,
+                TriggerFactory.getTriggerWorkflowId(workflowName),
+                ChangeRequestKeys.submittedSignalId(workflowName, request.getEntityType()),
+                request.getEntityId(),
+                variables(request, workflowName),
+                Map.of()));
+  }
+
+  // A suspended workflow, or one not deployed, takes no request: it is retried until it does.
+  private static void requireStarted(WorkflowStarter.Outcome outcome) {
+    if (outcome == WorkflowStarter.Outcome.SUSPENDED
+        || outcome == WorkflowStarter.Outcome.NOT_LISTENING) {
+      throw new IllegalStateException("No active workflow takes the change request: " + outcome);
     }
   }
 

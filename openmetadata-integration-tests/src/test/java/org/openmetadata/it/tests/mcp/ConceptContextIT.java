@@ -169,10 +169,8 @@ class ConceptContextIT extends McpTestBase {
                 .withReviewers(reviewers),
             Metric.class);
 
-    // The workflow starts once WorkflowEventConsumer reaches this create event. It handles events
-    // one
-    // at a time, so concurrent tests can queue it for 30s or more; MetricResourceIT also waits 5
-    // min.
+    // The workflow starts once the workflow dispatcher reaches this create event. Concurrent tests
+    // can queue it behind their own events, so this waits as long as MetricResourceIT does.
     await()
         .atMost(Duration.ofMinutes(5))
         .pollInterval(Duration.ofSeconds(2))
