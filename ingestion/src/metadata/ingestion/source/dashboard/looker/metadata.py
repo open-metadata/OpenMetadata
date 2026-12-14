@@ -64,6 +64,7 @@ from metadata.generated.schema.entity.data.dashboardDataModel import (
     DashboardDataModel,
     DataModelType,
 )
+from metadata.generated.schema.entity.data.metric import Metric
 from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.connections.dashboard.lookerConnection import (
     LocalRepositoryPath,
@@ -702,6 +703,7 @@ class LookerSource(DashboardServiceSource):
                     description=(Markdown(view.description) if view.description else None),
                     service=self.context.get().dashboard_service,
                     tags=self._looker_tag_labels(
+                        entity_type=DashboardDataModel,
                         entity_fqn=fqn._build(
                             vars(self.context.get())["dashboard_service"], "model", datamodel_view_name
                         ),
@@ -774,13 +776,36 @@ class LookerSource(DashboardServiceSource):
                 classification_description="Tags associated with looker entities",
             )
 
-    def _looker_tag_labels(self, entity_fqn: str, tags: list[str] | None) -> list[TagLabel] | None:
+    def _looker_tag_labels(
+        self, entity_type: type[DashboardDataModel] | type[Metric], entity_fqn: str, tags: list[str] | None
+    ) -> list[TagLabel] | None:
         """Labels for LookML tags: `Tier.<name>` maps to the existing Tier tag, the rest to LookerTags."""
         native_tags, tier = split_tier_tags(tags or [])
+        if tier and not self.source_config.overrideMetadata:
+            tier = self._tier_unless_another_is_stored(entity_type, entity_fqn, tier)
         labels = (
             self.get_tag_labels(entity_fqn=entity_fqn, tags=native_tags, classification_name=LOOKER_TAG_CATEGORY) or []
         ) + (self.get_tag_labels(entity_fqn=entity_fqn, tags=tier, classification_name=TIER_CLASSIFICATION) or [])
         return labels or None
+
+    def _tier_unless_another_is_stored(
+        self, entity_type: type[DashboardDataModel] | type[Metric], entity_fqn: str, tier: list[str]
+    ) -> list[str]:
+        """A non-override PUT merges tags, and Tier is mutually exclusive: sending a Tier that differs
+        from the stored one makes the server reject the whole entity. Keep the stored Tier instead."""
+        stored = self.metadata.get_by_name(entity=entity_type, fqn=entity_fqn, fields=["tags"])
+        stored_tags = [label.tagFQN.root for label in (stored.tags if stored else None) or []]
+        stored_tier = next((tag for tag in stored_tags if tag.startswith(_TIER_PREFIX)), None)
+        if stored_tier and stored_tier != f"{_TIER_PREFIX}{tier[0]}":
+            logger.info(
+                "Keeping Tier %s on %s instead of LookML's %s%s; enable overrideMetadata to apply it",
+                stored_tier,
+                entity_fqn,
+                _TIER_PREFIX,
+                tier[0],
+            )
+            return []
+        return tier
 
     def yield_bulk_datamodel(self, model: LookmlModelExplore) -> Iterable[Either[CreateDashboardDataModelRequest]]:
         """
@@ -807,6 +832,7 @@ class LookerSource(DashboardServiceSource):
                     description=(Markdown(model.description) if model.description else None),
                     service=self.context.get().dashboard_service,
                     tags=self._looker_tag_labels(
+                        entity_type=DashboardDataModel,
                         entity_fqn=fqn._build(vars(self.context.get())["dashboard_service"], "model", datamodel_name),
                         tags=model.tags or [],
                     ),
@@ -1029,6 +1055,7 @@ class LookerSource(DashboardServiceSource):
                     assets=self._metric_assets(candidate),
                     related_metrics=related,
                     tag_labels=self._looker_tag_labels(
+                        entity_type=Metric,
                         entity_fqn=fqn.quote_name(
                             looker_metric_name(service, candidate.project, candidate.view, candidate.name)
                         ),
@@ -1154,6 +1181,7 @@ class LookerSource(DashboardServiceSource):
                     description=(Markdown(view.description) if view.description else None),
                     service=self.context.get().dashboard_service,
                     tags=self._looker_tag_labels(
+                        entity_type=DashboardDataModel,
                         entity_fqn=fqn._build(
                             vars(self.context.get())["dashboard_service"], "model", datamodel_view_name
                         ),
