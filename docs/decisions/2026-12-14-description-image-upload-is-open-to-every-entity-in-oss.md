@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-14 (initial)
 - **Deciders:** Harsha (product), Karan Hotchandani
-- **Guard:** `ImageClassBase.test.ts`, `GlossaryTermDescriptionImage.browser.test.tsx`, `AttachmentResourceIT` (upload, download, 403), `AttachmentResourceTest` (storage-off branches)
+- **Guard:** `ImageClassBase.test.ts`, `AttachmentResourceIT` (upload, download, 403), `AttachmentResourceTest` (storage-off branches)
 - **Related:** #40355, #30145, #27658
 
 ## Context
