@@ -116,6 +116,7 @@ import opensearch from '../assets/svg/open-search.svg';
 import alationsink from '../assets/img/service-icon-alation-sink.webp';
 import amundsen from '../assets/img/service-icon-amundsen.webp';
 import atlas from '../assets/img/service-icon-atlas.svg';
+import purview from '../assets/img/service-icon-purview.webp';
 
 // Drive services
 import googledrive from '../assets/svg/service-icon-google-drive.svg';
@@ -260,6 +261,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   atlas: atlas,
   alationsink: alationsink,
   openmetadata: openMetadataLogo,
+  purview: purview,
 
   // Drive services
   googledrive: googledrive,
