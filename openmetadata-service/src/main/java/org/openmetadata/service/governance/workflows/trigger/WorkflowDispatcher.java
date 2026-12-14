@@ -223,11 +223,13 @@ public final class WorkflowDispatcher implements LogConsumer {
     return index == null ? indexAt(parts.epoch().get()) : index;
   }
 
-  // A parent's change can derive the assignees of tasks under it again and start the workflows of
-  // entities that inherit from it, so the types the workflows' types inherit from are read too.
+  // A change can move the open tasks of any entity workflow, one that holds edits included, about
+  // the changed entity or what inherits from it, and start the workflows of what inherits from it:
+  // those types and the types they inherit from are read too.
   private static Set<String> typesOf(TriggerIndex index) {
     Set<String> types = new HashSet<>(index.entityTypes());
-    types.addAll(InheritedFields.ancestorsOf(index.entityTypes()));
+    types.addAll(index.reviewedTypes());
+    types.addAll(InheritedFields.ancestorsOf(types));
     types.addAll(INDEX_TYPES);
     return types;
   }

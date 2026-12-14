@@ -261,6 +261,18 @@ class WorkflowDispatcherTest {
         ((Interest.Types) fakes.dispatcher().interest()).entityTypes().contains(Entity.GLOSSARY));
   }
 
+  // A workflow that holds table edits starts from change requests, not change events, yet its open
+  // tasks follow the owners of the table and of the database above it, so both are read.
+  @Test
+  void theTypesOfAWorkflowThatHoldsEditsAndTheirParentsAreRead() {
+    fakes.definitions.set(
+        List.of(TriggerIndexTest.eventBased("Holds", Entity.TABLE, Set.of(), "Enforce")));
+
+    Set<String> read = ((Interest.Types) fakes.dispatcher().interest()).entityTypes();
+
+    assertTrue(read.containsAll(Set.of(Entity.TABLE, Entity.DATABASE)), read::toString);
+  }
+
   // Every event read goes to the parent-change step, also one that starts nothing, and a batch
   // read again because the definitions changed hands its events over once.
   @Test
