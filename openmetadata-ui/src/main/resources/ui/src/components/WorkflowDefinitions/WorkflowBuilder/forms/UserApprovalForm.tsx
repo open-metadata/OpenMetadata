@@ -45,10 +45,6 @@ import {
   NONE_IN_TASK_WORKFLOW_OPTION,
   SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES,
 } from './UserApprovalForm.constants';
-import {
-  keepsDeprecatedCascade,
-  readEmptyAssigneeStrategy,
-} from './UserApprovalForm.utils';
 
 interface UserApprovalFormProps {
   node: Node;
@@ -80,7 +76,6 @@ const DEFAULT_USER_APPROVAL_TRANSITIONS = [
 interface AssigneesConfigSlice {
   addReviewers?: boolean;
   addOwners?: boolean;
-  cascadeOwners?: boolean;
   emptyAssigneeStrategy?: EmptyAssigneeStrategy;
   candidates?: AssigneeCandidate[];
 }
@@ -100,7 +95,8 @@ interface UserApprovalInitialState {
 const buildAssigneesState = (assignees: AssigneesConfigSlice) => ({
   addReviewers: assignees.addReviewers ?? true,
   addOwners: assignees.addOwners ?? false,
-  emptyAssigneeStrategy: readEmptyAssigneeStrategy(assignees),
+  emptyAssigneeStrategy:
+    assignees.emptyAssigneeStrategy ?? EmptyAssigneeStrategy.None,
   candidates: Array.isArray(assignees.candidates) ? assignees.candidates : [],
 });
 
@@ -194,8 +190,6 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
     // Settings this form does not edit, such as domain-owner approvers or the task status, keep
     // their saved values.
     const savedConfig = (node?.data?.config ?? {}) as Record<string, unknown>;
-    const savedAssignees = (savedConfig.assignees ??
-      {}) as AssigneesConfigSlice;
     const config = createNodeConfig({
       displayName,
       description,
@@ -208,15 +202,9 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
         approvalThreshold,
         rejectionThreshold,
         assignees: {
-          ...savedAssignees,
+          ...(savedConfig.assignees as AssigneesConfigSlice | undefined),
           addReviewers,
           addOwners,
-          cascadeOwners: keepsDeprecatedCascade(
-            savedAssignees,
-            emptyAssigneeStrategy
-          )
-            ? true
-            : undefined,
           emptyAssigneeStrategy,
           candidates: candidatesPayload,
         },

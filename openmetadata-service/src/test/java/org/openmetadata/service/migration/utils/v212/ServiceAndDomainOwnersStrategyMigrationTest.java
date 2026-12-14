@@ -21,44 +21,46 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.utils.JsonUtils;
 
 class ServiceAndDomainOwnersStrategyMigrationTest {
 
-  @Test
-  void theCascadeWithTheAdminFallbackBecomesTheStrategy() {
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"none", "assignAdmins", "wait", "serviceAndDomainOwners"})
+  void aStepWithTheCascadeOnStoresTheStrategyWhateverItWasPairedWith(final String strategy) {
     final JsonNode assignees =
         approvalAssignees(
-            ServiceAndDomainOwnersStrategyMigration.withServiceAndDomainOwnersStrategy(
-                workflow(true, "assignAdmins")));
+            ServiceAndDomainOwnersStrategyMigration.withoutCascadeOwners(workflow(true, strategy)));
     assertFalse(assignees.has("cascadeOwners"));
     assertEquals("serviceAndDomainOwners", assignees.path("emptyAssigneeStrategy").asText());
     assertEquals(true, assignees.path("addReviewers").asBoolean());
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"none", "wait"})
-  void theCascadeWithAnotherStrategyIsKept(final String strategy) {
-    final ObjectNode stored = workflow(true, strategy);
-    assertEquals(
-        stored, ServiceAndDomainOwnersStrategyMigration.withServiceAndDomainOwnersStrategy(stored));
+  @ValueSource(strings = {"none", "assignAdmins", "wait"})
+  void aStepWithTheCascadeOffKeepsItsStrategy(final String strategy) {
+    final JsonNode assignees =
+        approvalAssignees(
+            ServiceAndDomainOwnersStrategyMigration.withoutCascadeOwners(
+                workflow(false, strategy)));
+    assertFalse(assignees.has("cascadeOwners"));
+    assertEquals(strategy, assignees.path("emptyAssigneeStrategy").asText());
   }
 
   @Test
-  void aStepWithoutTheCascadeIsLeftAsItIs() {
-    final ObjectNode stored = workflow(false, "assignAdmins");
-    assertEquals(
-        stored, ServiceAndDomainOwnersStrategyMigration.withServiceAndDomainOwnersStrategy(stored));
+  void aStepWithoutTheFlagIsLeftAsItIs() {
+    final ObjectNode stored = workflow(null, "assignAdmins");
+    assertEquals(stored, ServiceAndDomainOwnersStrategyMigration.withoutCascadeOwners(stored));
   }
 
   @Test
   void runningAgainChangesNothing() {
     final ObjectNode once =
-        ServiceAndDomainOwnersStrategyMigration.withServiceAndDomainOwnersStrategy(
-            workflow(true, "assignAdmins"));
-    assertEquals(
-        once, ServiceAndDomainOwnersStrategyMigration.withServiceAndDomainOwnersStrategy(once));
+        ServiceAndDomainOwnersStrategyMigration.withoutCascadeOwners(workflow(true, "none"));
+    assertEquals(once, ServiceAndDomainOwnersStrategyMigration.withoutCascadeOwners(once));
   }
 
   @Test
@@ -67,21 +69,21 @@ class ServiceAndDomainOwnersStrategyMigrationTest {
     final ObjectNode second = stored.path("nodes").get(1).deepCopy();
     second.put("name", "SecondReview");
     ((ArrayNode) stored.path("nodes")).add(second);
-    final JsonNode migrated =
-        ServiceAndDomainOwnersStrategyMigration.withServiceAndDomainOwnersStrategy(stored);
+    final JsonNode migrated = ServiceAndDomainOwnersStrategyMigration.withoutCascadeOwners(stored);
     migrated
         .path("nodes")
         .forEach(
             node -> {
               final JsonNode assignees = node.path("config").path("assignees");
               if (assignees.isObject()) {
+                assertFalse(assignees.has("cascadeOwners"));
                 assertEquals(
                     "serviceAndDomainOwners", assignees.path("emptyAssigneeStrategy").asText());
               }
             });
   }
 
-  private static ObjectNode workflow(final boolean cascadeOwners, final String strategy) {
+  private static ObjectNode workflow(final Boolean cascadeOwners, final String strategy) {
     final ObjectNode workflow =
         (ObjectNode)
             JsonUtils.readTree(
@@ -93,10 +95,12 @@ class ServiceAndDomainOwnersStrategyMigrationTest {
                 """);
     final ObjectNode assignees =
         (ObjectNode) workflow.path("nodes").get(1).path("config").path("assignees");
-    if (cascadeOwners) {
-      assignees.put("cascadeOwners", true);
+    if (cascadeOwners != null) {
+      assignees.put("cascadeOwners", cascadeOwners);
     }
-    assignees.put("emptyAssigneeStrategy", strategy);
+    if (strategy != null) {
+      assignees.put("emptyAssigneeStrategy", strategy);
+    }
     return workflow;
   }
 

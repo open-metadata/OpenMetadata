@@ -34,6 +34,10 @@ export const EMPTY_ASSIGNEE_STRATEGY_OPTIONS: Record<
     labelKey: 'label.service-and-domain-owners-then-admins',
     hintKey: 'message.empty-assignee-strategy-service-and-domain-owners-hint',
   },
+  [EmptyAssigneeStrategy.DomainOwners]: {
+    labelKey: 'label.domain-owners-then-admins',
+    hintKey: 'message.empty-assignee-strategy-domain-owners-hint',
+  },
   [EmptyAssigneeStrategy.Wait]: {
     labelKey: 'label.keep-open-unassigned',
     hintKey: 'message.empty-assignee-strategy-wait-hint',
@@ -53,4 +57,5 @@ export const SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES: EmptyAssigneeStrategy[] = [
   EmptyAssigneeStrategy.None,
   EmptyAssigneeStrategy.AssignAdmins,
   EmptyAssigneeStrategy.ServiceAndDomainOwners,
+  EmptyAssigneeStrategy.DomainOwners,
 ];

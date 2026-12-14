@@ -175,7 +175,7 @@ class SetApprovalAssigneesImplTest {
   }
 
   @Test
-  void withoutCascadeOwnersTheServiceAndDomainAreNeverAsked() {
+  void withTheAdminStrategyTheServiceAndDomainAreNeverAsked() {
     givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
     givenAdmins("root");
     when(assigneesExpr.getValue(execution))
@@ -213,19 +213,10 @@ class SetApprovalAssigneesImplTest {
   }
 
   @Test
-  void serviceAndDomainOwnersStrategyAssignsServiceOwnersFirst() {
-    givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
-    givenAdmins("root");
-    when(assigneesExpr.getValue(execution)).thenReturn(SERVICE_AND_DOMAIN_OWNERS);
-    delegate.execute(execution);
-    assertEquals("[\"<#E::user::svc_owner>\"]", capturedVars.get("ApprovalTask_assignees"));
-  }
-
-  @Test
   void serviceAndDomainOwnersStrategyFallsBackToDomainOwners() {
     givenUnownedTable(List.of(), List.of(user("steward")));
     givenAdmins("root");
-    when(assigneesExpr.getValue(execution)).thenReturn(SERVICE_AND_DOMAIN_OWNERS);
+    when(assigneesExpr.getValue(execution)).thenReturn(CASCADE);
     delegate.execute(execution);
     assertEquals("[\"<#E::user::steward>\"]", capturedVars.get("ApprovalTask_assignees"));
   }
@@ -234,27 +225,55 @@ class SetApprovalAssigneesImplTest {
   void serviceAndDomainOwnersStrategyFallsBackToAdminsWhenNoOwnerResolves() {
     givenUnownedTable(List.of(), List.of());
     givenAdmins("root");
-    when(assigneesExpr.getValue(execution)).thenReturn(SERVICE_AND_DOMAIN_OWNERS);
+    when(assigneesExpr.getValue(execution)).thenReturn(CASCADE);
     delegate.execute(execution);
     assertEquals("[\"<#E::user::root>\"]", capturedVars.get("ApprovalTask_assignees"));
     assertEquals(true, capturedVars.get("hasAssignees"));
   }
 
   @Test
-  void theDeprecatedCascadeFlagStillAsksOwnersBeforeAnotherStrategy() {
+  void domainOwnersStrategySkipsTheServiceOwners() {
+    givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
+    givenAdmins("root");
+    when(assigneesExpr.getValue(execution)).thenReturn(DOMAIN_OWNERS);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::steward>\"]", capturedVars.get("ApprovalTask_assignees"));
+  }
+
+  @Test
+  void domainOwnersStrategyFallsBackToAdminsWhenTheDomainHasNoOwner() {
+    givenUnownedTable(List.of(user("svc_owner")), List.of());
+    givenAdmins("root");
+    when(assigneesExpr.getValue(execution)).thenReturn(DOMAIN_OWNERS);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::root>\"]", capturedVars.get("ApprovalTask_assignees"));
+    assertEquals(true, capturedVars.get("hasAssignees"));
+  }
+
+  @Test
+  void domainOwnersStrategyLeavesAnOwnedAssetToItsOwners() {
+    givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
+    when(mockEntity.getOwners()).thenReturn(List.of(user("table_owner")));
+    when(assigneesExpr.getValue(execution)).thenReturn(DOMAIN_OWNERS);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::table_owner>\"]", capturedVars.get("ApprovalTask_assignees"));
+  }
+
+  @Test
+  void aProcessDeployedWithTheRemovedCascadeFlagStillAsksOwners() {
     givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
     when(assigneesExpr.getValue(execution))
         .thenReturn(
-            "{\"addReviewers\":true,\"cascadeOwners\":true,\"emptyAssigneeStrategy\":\"none\"}");
+            "{\"addReviewers\":true,\"cascadeOwners\":true,\"emptyAssigneeStrategy\":\"assignAdmins\"}");
     delegate.execute(execution);
     assertEquals("[\"<#E::user::svc_owner>\"]", capturedVars.get("ApprovalTask_assignees"));
   }
 
   private static final String CASCADE =
-      "{\"addReviewers\":true,\"cascadeOwners\":true,\"emptyAssigneeStrategy\":\"assignAdmins\"}";
-
-  private static final String SERVICE_AND_DOMAIN_OWNERS =
       "{\"addReviewers\":true,\"emptyAssigneeStrategy\":\"serviceAndDomainOwners\"}";
+
+  private static final String DOMAIN_OWNERS =
+      "{\"addReviewers\":true,\"emptyAssigneeStrategy\":\"domainOwners\"}";
 
   @Mock private DelegateExecution execution;
   @Mock private Expression assigneesExpr;

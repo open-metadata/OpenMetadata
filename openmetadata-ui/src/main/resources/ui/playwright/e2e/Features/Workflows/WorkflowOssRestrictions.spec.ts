@@ -249,18 +249,12 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
             name: string;
             config?: {
               approvalThreshold?: number;
-              assignees?: {
-                cascadeOwners?: boolean;
-                emptyAssigneeStrategy?: string;
-              };
+              assignees?: { emptyAssigneeStrategy?: string };
             };
           }>
         ).find((node) => node.name === 'ApprovalTask');
 
         expect(savedApprovalNode?.config?.approvalThreshold).toBe(2);
-        expect(
-          savedApprovalNode?.config?.assignees?.cascadeOwners
-        ).toBeUndefined();
         expect(
           savedApprovalNode?.config?.assignees?.emptyAssigneeStrategy
         ).toBe('serviceAndDomainOwners');

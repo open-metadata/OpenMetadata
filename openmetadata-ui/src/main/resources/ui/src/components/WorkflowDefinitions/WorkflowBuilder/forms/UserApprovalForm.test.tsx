@@ -55,21 +55,6 @@ const nodeWithStrategy = (strategy?: EmptyAssigneeStrategy): Node => ({
   },
 });
 
-const nodeWithDeprecatedCascade = (strategy: EmptyAssigneeStrategy): Node => ({
-  ...node,
-  data: {
-    ...node.data,
-    config: {
-      ...node.data.config,
-      assignees: {
-        ...node.data.config.assignees,
-        cascadeOwners: true,
-        emptyAssigneeStrategy: strategy,
-      },
-    },
-  },
-});
-
 const renderForm = (
   formNode: Node,
   onSave = jest.fn(),
@@ -174,7 +159,7 @@ describe('UserApprovalForm', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('offers approve automatically first, then assign to admins and service and domain owners, not keep open', async () => {
+  it('offers approve automatically first, then assign to admins and the owner fallbacks, not keep open', async () => {
     renderForm(nodeWithStrategy(EmptyAssigneeStrategy.None));
 
     fireEvent.click(strategyTrigger());
@@ -186,6 +171,7 @@ describe('UserApprovalForm', () => {
       'label.approve-automatically',
       'label.assign-to-admins',
       'label.service-and-domain-owners-then-admins',
+      'label.domain-owners-then-admins',
     ]);
   });
 
@@ -201,6 +187,7 @@ describe('UserApprovalForm', () => {
       'label.approve-automatically',
       'label.assign-to-admins',
       'label.service-and-domain-owners-then-admins',
+      'label.domain-owners-then-admins',
       'label.keep-open-unassigned',
     ]);
   });
@@ -235,93 +222,52 @@ describe('UserApprovalForm', () => {
     );
   });
 
-  it('shows a step that stores the service and domain owner strategy and explains it', () => {
-    renderForm(nodeWithStrategy(EmptyAssigneeStrategy.ServiceAndDomainOwners));
+  it.each([
+    [
+      EmptyAssigneeStrategy.ServiceAndDomainOwners,
+      'label.service-and-domain-owners-then-admins',
+      'message.empty-assignee-strategy-service-and-domain-owners-hint',
+    ],
+    [
+      EmptyAssigneeStrategy.DomainOwners,
+      'label.domain-owners-then-admins',
+      'message.empty-assignee-strategy-domain-owners-hint',
+    ],
+  ])(
+    'shows a step that stores the %s strategy and explains it',
+    (strategy, label, hint) => {
+      renderForm(nodeWithStrategy(strategy));
 
-    expect(strategyTrigger()).toHaveTextContent(
-      'label.service-and-domain-owners-then-admins'
-    );
-    expect(
-      screen.getByText(
-        'message.empty-assignee-strategy-service-and-domain-owners-hint'
-      )
-    ).toBeInTheDocument();
-  });
-
-  it('shows the deprecated cascade with the admin fallback as the service and domain owner strategy', () => {
-    renderForm(nodeWithDeprecatedCascade(EmptyAssigneeStrategy.AssignAdmins));
-
-    expect(strategyTrigger()).toHaveTextContent(
-      'label.service-and-domain-owners-then-admins'
-    );
-  });
-
-  it('saves the deprecated cascade with the admin fallback as the strategy, without the flag', () => {
-    const onSave = jest.fn();
-    renderForm(
-      nodeWithDeprecatedCascade(EmptyAssigneeStrategy.AssignAdmins),
-      onSave
-    );
-
-    fireEvent.click(screen.getByTestId('save-node-configuration-button'));
-
-    const assignees = onSave.mock.calls[0][1].config.assignees;
-
-    expect(assignees.emptyAssigneeStrategy).toBe(
-      EmptyAssigneeStrategy.ServiceAndDomainOwners
-    );
-    expect(assignees.cascadeOwners).toBeUndefined();
-  });
-
-  it('keeps the deprecated cascade paired with another strategy when the strategy is saved unchanged', () => {
-    const onSave = jest.fn();
-    renderForm(nodeWithDeprecatedCascade(EmptyAssigneeStrategy.None), onSave);
-
-    fireEvent.click(screen.getByTestId('save-node-configuration-button'));
-
-    expect(onSave).toHaveBeenCalledWith(
-      'Approve0',
-      expect.objectContaining({
-        config: expect.objectContaining({
-          assignees: expect.objectContaining({
-            cascadeOwners: true,
-            emptyAssigneeStrategy: EmptyAssigneeStrategy.None,
-          }),
-        }),
-      })
-    );
-  });
+      expect(strategyTrigger()).toHaveTextContent(label);
+      expect(screen.getByText(hint)).toBeInTheDocument();
+    }
+  );
 
   it.each([
-    ['label.approve-automatically', EmptyAssigneeStrategy.None],
-    ['label.assign-to-admins', EmptyAssigneeStrategy.AssignAdmins],
     [
       'label.service-and-domain-owners-then-admins',
       EmptyAssigneeStrategy.ServiceAndDomainOwners,
     ],
-  ])(
-    'saves the %s option as the strategy and drops the deprecated cascade',
-    async (label, strategy) => {
-      const onSave = jest.fn();
-      // Starts from a stored choice no option matches, so every pick is a change.
-      renderForm(nodeWithDeprecatedCascade(EmptyAssigneeStrategy.Wait), onSave);
+    ['label.domain-owners-then-admins', EmptyAssigneeStrategy.DomainOwners],
+  ])('saves the %s option as the strategy', async (label, strategy) => {
+    const onSave = jest.fn();
+    renderForm(nodeWithStrategy(EmptyAssigneeStrategy.None), onSave);
 
-      fireEvent.click(strategyTrigger());
-      const option = await screen.findByRole('option', { name: label });
+    fireEvent.click(strategyTrigger());
+    const option = await screen.findByRole('option', { name: label });
 
-      expect(
-        screen.getByTestId(`user-approval-empty-assignee-strategy-${strategy}`)
-      ).toBe(option);
+    expect(
+      screen.getByTestId(`user-approval-empty-assignee-strategy-${strategy}`)
+    ).toBe(option);
 
-      fireEvent.click(option);
-      fireEvent.click(screen.getByTestId('save-node-configuration-button'));
+    fireEvent.click(option);
+    fireEvent.click(screen.getByTestId('save-node-configuration-button'));
 
-      const assignees = onSave.mock.calls[0][1].config.assignees;
+    const assignees = onSave.mock.calls[0][1].config.assignees;
 
-      expect(assignees.emptyAssigneeStrategy).toBe(strategy);
-      expect(assignees.cascadeOwners).toBeUndefined();
-    }
-  );
+    expect(assignees.emptyAssigneeStrategy).toBe(strategy);
+    expect(assignees).not.toHaveProperty('cascadeOwners');
+  });
 
   it('does not let the strategy change in view mode', () => {
     renderForm(
