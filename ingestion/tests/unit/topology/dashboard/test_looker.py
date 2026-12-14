@@ -53,6 +53,7 @@ from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.filterPattern import FilterPattern
+from metadata.generated.schema.type.tagLabel import LabelType
 from metadata.generated.schema.type.usageDetails import UsageDetails, UsageStats
 from metadata.generated.schema.type.usageRequest import UsageRequest
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -1202,7 +1203,9 @@ class LookerUnitTest(TestCase):
         counter = self.looker.progress_tracking.registry._global["Dashboard"]
         self.assertGreaterEqual(counter.done, 1)
 
-    def _yield_explore_with_tags(self, tags, existing_tag_fqns, stored_tier=None):
+    def _yield_explore_with_tags(self, tags, existing_tag_fqns, stored_tier=None, label_type=LabelType.Manual):
+        explore_fqn = fqn._build(MOCK_DASHBOARD_SERVICE.fullyQualifiedName.root, "model", "my_model_tiered_explore")
+        stored = {explore_fqn: (stored_tier, label_type)} if stored_tier else {}
         explore = LookmlModelExplore(
             name="tiered_explore",
             model_name="my_model",
@@ -1218,18 +1221,21 @@ class LookerUnitTest(TestCase):
                 self.looker.metadata,
                 "get_by_name",
                 side_effect=lambda entity, fqn, include=None, **_: self._stored_or_tag(
-                    entity, fqn, include, existing_tag_fqns, stored_tier
+                    entity, fqn, include, existing_tag_fqns, stored
                 ),
             ),
         ):
             return [result.right for result in self.looker.yield_bulk_datamodel(explore) if result.right]
 
     @staticmethod
-    def _stored_or_tag(entity, fqn, include, existing_tag_fqns, stored_tier):
-        """Fake OpenMetadata reads: assets are only found with include="all", as a soft-deleted one would be."""
+    def _stored_or_tag(entity, fqn, include, existing_tag_fqns, stored):
+        """Fake OpenMetadata reads. `stored` maps an asset FQN to its (Tier, label type); an asset is
+        only found with include="all", as a soft-deleted one would be."""
         if entity in (DashboardDataModel, Metric):
-            found = stored_tier and include == "all"
-            return SimpleNamespace(tags=[SimpleNamespace(tagFQN=SimpleNamespace(root=stored_tier))]) if found else None
+            if fqn not in stored or include != "all":
+                return None
+            tier, label_type = stored[fqn]
+            return SimpleNamespace(tags=[SimpleNamespace(tagFQN=SimpleNamespace(root=tier), labelType=label_type)])
         return MagicMock() if fqn in existing_tag_fqns else None
 
     def test_split_tier_tags(self):
@@ -1282,6 +1288,15 @@ class LookerUnitTest(TestCase):
         data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
         assert [label.tagFQN.root for label in data_model.tags] == ["Tier.Tier1"]
 
+    def test_tier_inherited_from_the_service_does_not_block_the_lookml_tier(self):
+        """The server ignores a Derived (inherited) label on PUT, so it cannot conflict."""
+        results = self._yield_explore_with_tags(
+            ["Tier.Tier1"], existing_tag_fqns={"Tier.Tier1"}, stored_tier="Tier.Tier3", label_type=LabelType.Derived
+        )
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert [label.tagFQN.root for label in data_model.tags] == ["Tier.Tier1"]
+
     def test_stored_same_tier_is_sent_again(self):
         results = self._yield_explore_with_tags(
             ["Tier.Tier1"], existing_tag_fqns={"Tier.Tier1"}, stored_tier="Tier.Tier1"
@@ -1311,7 +1326,11 @@ class LookerUnitTest(TestCase):
                 self.looker.metadata,
                 "get_by_name",
                 side_effect=lambda entity, fqn, include=None, **_: self._stored_or_tag(
-                    entity, fqn, include, {"Tier.Tier1", "LookerTags.reputation"}, "Tier.Tier2"
+                    entity,
+                    fqn,
+                    include,
+                    {"Tier.Tier1", "LookerTags.reputation"},
+                    {"looker-abc": ("Tier.Tier2", LabelType.Manual)},
                 ),
             ):
                 labels = self.looker._looker_tag_labels(

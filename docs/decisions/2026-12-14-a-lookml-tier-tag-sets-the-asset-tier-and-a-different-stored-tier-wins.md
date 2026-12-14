@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-14 (initial)
 - **Deciders:** ulixius9
-- **Guard:** the `test_split_tier_tags`, `test_lookml_tier_*`, `test_stored_*`, `test_metric_keeps_stored_tier_even_with_override` and `test_tier_is_*` tests in `ingestion/tests/unit/topology/dashboard/test_looker.py`
+- **Guard:** the `test_split_tier_tags`, `test_lookml_tier_*`, `test_stored_*`, `test_metric_keeps_stored_tier_even_with_override` and `test_tier_is_*` tests in `ingestion/tests/unit/topology/dashboard/test_looker.py`, and `test_view_and_measure_tiers_go_through_their_own_stored_tier` in `test_looker_metric_stage.py`
 - **Related:** [Issue #40127](https://github.com/open-metadata/OpenMetadata/issues/40127)
 
 ## Context
@@ -26,7 +26,9 @@ Metrics are written by a single PUT, which never carries `overrideMetadata`.
   and never under `LookerTags`. A Tier missing in OpenMetadata is dropped with a warning. When an
   asset has several, the first is used. Every other tag stays in `LookerTags`.
 - Before sending a Tier, the connector reads the stored asset (including a soft-deleted one). If it
-  already has a different Tier, that Tier is kept and the LookML one is skipped, with an info log.
+  already has a different Tier of its own, that Tier is kept and the LookML one is skipped, with an
+  info log. A Tier inherited from the service (a Derived label) does not count: the server ignores it
+  on PUT.
   With `overrideMetadata` on, data models skip that read and the LookML Tier replaces the stored
   one; Metrics always read, since their PUT merges regardless. If the read fails, only the Tier is
   skipped.
