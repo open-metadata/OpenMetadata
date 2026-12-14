@@ -320,7 +320,9 @@ class DbtSource(DbtServiceSource):
         except Exception as exc:  # pylint: disable=broad-except
             logger.debug(traceback.format_exc())
             logger.warning(
-                f"Unable to read the certification settings, assuming {DEFAULT_CERTIFICATION_CLASSIFICATION!r}: {exc}"
+                "Unable to read the certification settings, assuming %r: %s",
+                DEFAULT_CERTIFICATION_CLASSIFICATION,
+                exc,
             )
         return DEFAULT_CERTIFICATION_CLASSIFICATION
 
