@@ -1003,7 +1003,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/events/subscriptions/id/{id}/listSuccessfullySentChangeEvents` | Get successfully sent change events for an alert |
 | `GET` | `/v1/events/subscriptions/id/{subscriptionId}/diagnosticInfo` | Get event subscription diagnostic info |
 | `GET` | `/v1/events/subscriptions/id/{subscriptionId}/eventsRecord` | Get event subscription events record |
-| `GET` | `/v1/events/subscriptions/id/{subscriptionId}/scheduling` | Get how an event subscription is scheduled |
+| `GET` | `/v1/events/subscriptions/id/{subscriptionId}/scheduling` | Get how an event subscription stands |
 | `GET` | `/v1/events/subscriptions/listAllFailedEvents` | Get all failed events |
 | `GET` | `/v1/events/subscriptions/name/{eventSubscriptionName}` | Get an Event Subscription by name |
 | `GET` | `/v1/events/subscriptions/name/{eventSubscriptionName}/destinations` | Get the destinations for a specific Event Subscription by its name |

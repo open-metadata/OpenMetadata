@@ -29,6 +29,7 @@ import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.events.SubscriptionStatus;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.alerting.consumer.AlertConsumerFactories;
 import org.openmetadata.service.alerting.matching.AlertMatching;
 import org.openmetadata.service.events.consumer.AlertRows;
 import org.openmetadata.service.events.consumer.ledger.AlertProgress;
@@ -46,7 +47,8 @@ public final class AlertDiagnostics {
 
   public static EventsRecord eventsRecord(UUID alertId) {
     EventSubscription alert = AlertRows.read(alertId);
-    AlertProgress progress = AlertProgress.of(alert);
+    AlertProgress progress =
+        AlertProgress.of(alert, AlertConsumerFactories.readsChangeEvents(alert));
     AlertProgress.Counts counts = progress.counts();
     PendingCount pending = pendingCount(alert, progress);
     return new EventsRecord()
@@ -61,7 +63,8 @@ public final class AlertDiagnostics {
   public static EventSubscriptionDiagnosticInfo diagnosticInfo(
       UUID alertId, int limit, int paginationOffset, boolean listCountOnly) {
     EventSubscription alert = AlertRows.read(alertId);
-    AlertProgress progress = AlertProgress.of(alert);
+    AlertProgress progress =
+        AlertProgress.of(alert, AlertConsumerFactories.readsChangeEvents(alert));
     AlertProgress.Counts counts = progress.counts();
     PendingCount pending = pendingCount(alert, progress);
     AlertProgress.UnreadPage page = unreadPage(progress, limit, paginationOffset, listCountOnly);
@@ -155,7 +158,7 @@ public final class AlertDiagnostics {
   }
 
   // Disabled is decided when read, from the alert and the destination as they are now, and never
-  // stored. Otherwise the last tick that reached the destination speaks, and Active before any has.
+  // stored. Otherwise the last turn that reached the destination speaks, and Active before any has.
   private static SubscriptionStatus statusToShow(
       EventSubscription alert,
       SubscriptionDestination destination,

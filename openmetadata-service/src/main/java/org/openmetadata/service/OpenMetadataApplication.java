@@ -102,7 +102,10 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.VersionUtils;
 import org.openmetadata.search.IndexMappingLoader;
+import org.openmetadata.service.alerting.AlertingLifecycle;
 import org.openmetadata.service.alerting.channel.Channels;
+import org.openmetadata.service.alerting.consumer.AlertConsumerSource;
+import org.openmetadata.service.alerting.consumer.AlertParts;
 import org.openmetadata.service.apps.ApplicationContext;
 import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.McpServerProvider;
@@ -134,7 +137,6 @@ import org.openmetadata.service.events.consumer.ServerStopping;
 import org.openmetadata.service.events.consumer.bootstrap.ConsumerRuntimeAssembly;
 import org.openmetadata.service.events.consumer.bootstrap.ServerContext;
 import org.openmetadata.service.events.consumer.runtime.ConsumerRuntime;
-import org.openmetadata.service.events.consumer.schedule.EventSubscriptionScheduler;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.CatalogGenericExceptionMapper;
 import org.openmetadata.service.exception.ConstraintViolationExceptionMapper;
@@ -1736,7 +1738,10 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
             Metrics.globalRegistry,
             PerRequestContextCleaner::clear,
             ServerStopping::isSet),
-        List.of(new AuditLogSource(), new WorkflowDispatcherSource()));
+        List.of(
+            new AuditLogSource(),
+            new AlertConsumerSource(server, AlertParts.stored()),
+            new WorkflowDispatcherSource()));
   }
 
   public static class ManagedShutdown implements Managed {
@@ -1752,7 +1757,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
       LOG.info("Cache with Id Stats {}", EntityRepository.CACHE_WITH_ID.stats());
       LOG.info("Cache with name Stats {}", EntityRepository.CACHE_WITH_NAME.stats());
       EntityCacheRepair.shutdown();
-      EventSubscriptionScheduler.shutDown();
+      AlertingLifecycle.shutDown();
       Channels.closeTransports();
       RdfUpdater.stop();
       AsyncService.getInstance().shutdown();

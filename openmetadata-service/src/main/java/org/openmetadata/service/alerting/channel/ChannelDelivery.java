@@ -16,14 +16,14 @@ package org.openmetadata.service.alerting.channel;
 import org.openmetadata.schema.type.ChangeEvent;
 
 /**
- * Sends an event through an alert's channels, as the tick does for every event it reads. A consumer
- * that makes its own work is handed one for its tick, and what it sends goes through the same
+ * Sends an event through an alert's channels, as an alert's turn does for every event it reads. A consumer
+ * that makes its own work is handed one for its turn, and what it sends goes through the same
  * channels, with the same isolation and the same health, as an event alert's changes do.
  */
 public interface ChannelDelivery {
   /**
    * Sends the event through every enabled destination of the alert, channel by channel, and never
-   * throws for a send. Each destination's health is written when the tick ends.
+   * throws for a send. Each destination's health is written when the turn ends.
    */
   Delivery deliver(ChangeEvent event);
 }

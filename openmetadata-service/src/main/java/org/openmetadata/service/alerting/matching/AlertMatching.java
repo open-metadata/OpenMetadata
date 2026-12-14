@@ -56,7 +56,7 @@ import org.springframework.expression.spel.support.SimpleEvaluationContext;
 public final class AlertMatching {
 
   // Reuse compiled filter expressions across events; the condition string is the cache key.
-  // Bounded + thread-safe — also evaluated from EventSubscriptionScheduler parallel streams.
+  // Bounded and thread-safe: also evaluated from the consumer runtime's workers.
   private static final Cache<String, Expression> COMPILED_CONDITIONS =
       Caffeine.newBuilder().maximumSize(1000).build();
 
@@ -126,8 +126,7 @@ public final class AlertMatching {
 
     // First Condition, no need to add prefix
     if (index != 0) {
-      String rawCondition = getRawCondition(rule.getPrefixCondition());
-      prefixCondition = nullOrEmpty(rawCondition) ? " && " : rawCondition;
+      prefixCondition = joinerOf(rule.getPrefixCondition());
     }
 
     StringBuilder builder = new StringBuilder();
@@ -142,14 +141,9 @@ public final class AlertMatching {
     return String.format("%s%s", prefixCondition, builder);
   }
 
-  private static String getRawCondition(PrefixCondition prefixCondition) {
-    if (prefixCondition.equals(PrefixCondition.AND)) {
-      return " && ";
-    } else if (prefixCondition.equals(PrefixCondition.OR)) {
-      return " || ";
-    } else {
-      return "";
-    }
+  // A filter that names no prefix condition joins with AND, the schema's default.
+  private static String joinerOf(PrefixCondition prefixCondition) {
+    return PrefixCondition.OR.equals(prefixCondition) ? " || " : " && ";
   }
 
   public static boolean shouldTriggerAlert(ChangeEvent event, FilteringRules config) {

@@ -19,7 +19,7 @@ import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.events.consumer.Consumers;
+import org.openmetadata.service.alerting.consumer.AlertConsumerFactories;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 
 /**
@@ -42,7 +42,7 @@ public final class ConsumerIdMigration {
     for (String json : dao.eventSubscriptionDAO().listAllEventsSubscriptions()) {
       EventSubscription alert = JsonUtils.readValue(json, EventSubscription.class);
       String named = alert.getClassName();
-      Optional<String> id = Consumers.idOf(named);
+      Optional<String> id = AlertConsumerFactories.idOf(named);
       if (named != null && id.isEmpty()) {
         LOG.warn(
             "Alert {} names consumer {}, which no registered consumer answers to; left as it is",

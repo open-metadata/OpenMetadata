@@ -32,22 +32,23 @@ WHERE event_subscription_id IN
   (SELECT id FROM event_subscription_entity WHERE name = 'WorkflowEventConsumer');
 DELETE FROM event_subscription_entity WHERE name = 'WorkflowEventConsumer';
 
--- The audit log's Quartz job goes with its class; the rest of the alert scheduler still runs. Its
--- rows go children first, before the trigger and the job they reference.
-DELETE FROM QRTZ_FIRED_TRIGGERS
-WHERE SCHED_NAME = 'OMEventSubScheduler' AND JOB_GROUP = 'OMAuditLogJobGroup';
-DELETE FROM QRTZ_SIMPLE_TRIGGERS
-WHERE SCHED_NAME = 'OMEventSubScheduler' AND TRIGGER_GROUP = 'OMAuditLogJobGroup';
-DELETE FROM QRTZ_CRON_TRIGGERS
-WHERE SCHED_NAME = 'OMEventSubScheduler' AND TRIGGER_GROUP = 'OMAuditLogJobGroup';
-DELETE FROM QRTZ_SIMPROP_TRIGGERS
-WHERE SCHED_NAME = 'OMEventSubScheduler' AND TRIGGER_GROUP = 'OMAuditLogJobGroup';
-DELETE FROM QRTZ_BLOB_TRIGGERS
-WHERE SCHED_NAME = 'OMEventSubScheduler' AND TRIGGER_GROUP = 'OMAuditLogJobGroup';
-DELETE FROM QRTZ_TRIGGERS
-WHERE SCHED_NAME = 'OMEventSubScheduler' AND JOB_GROUP = 'OMAuditLogJobGroup';
-DELETE FROM QRTZ_JOB_DETAILS
-WHERE SCHED_NAME = 'OMEventSubScheduler' AND JOB_GROUP = 'OMAuditLogJobGroup';
+-- The alert scheduler is gone: the consumer runtime drives every alert. Its Quartz rows go, children
+-- before the triggers and jobs they reference. Rows of the application scheduler stay.
+DELETE FROM QRTZ_FIRED_TRIGGERS WHERE SCHED_NAME = 'OMEventSubScheduler';
+DELETE FROM QRTZ_SIMPLE_TRIGGERS WHERE SCHED_NAME = 'OMEventSubScheduler';
+DELETE FROM QRTZ_CRON_TRIGGERS WHERE SCHED_NAME = 'OMEventSubScheduler';
+DELETE FROM QRTZ_SIMPROP_TRIGGERS WHERE SCHED_NAME = 'OMEventSubScheduler';
+DELETE FROM QRTZ_BLOB_TRIGGERS WHERE SCHED_NAME = 'OMEventSubScheduler';
+DELETE FROM QRTZ_PAUSED_TRIGGER_GRPS WHERE SCHED_NAME = 'OMEventSubScheduler';
+DELETE FROM QRTZ_TRIGGERS WHERE SCHED_NAME = 'OMEventSubScheduler';
+DELETE FROM QRTZ_JOB_DETAILS WHERE SCHED_NAME = 'OMEventSubScheduler';
+DELETE FROM QRTZ_CALENDARS WHERE SCHED_NAME = 'OMEventSubScheduler';
+DELETE FROM QRTZ_SCHEDULER_STATE WHERE SCHED_NAME = 'OMEventSubScheduler';
+DELETE FROM QRTZ_LOCKS WHERE SCHED_NAME = 'OMEventSubScheduler';
+
+-- The alert scheduler kept an alert's wait at a gap in the offsets in a row of its own; the runtime
+-- keeps that wait in memory, so the rows are no longer read.
+DELETE FROM change_event_consumers WHERE extension = 'eventSubscription.gap';
 
 -- END change event consumers
 

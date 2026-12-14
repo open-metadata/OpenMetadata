@@ -18,9 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
@@ -36,11 +36,6 @@ class DispatchTest {
           .withId(UUID.randomUUID())
           .withEnabled(true);
   private final String type = destination.getType().value();
-
-  @BeforeEach
-  void forgetWhatWasSent() {
-    RecordingChannels.SENT.clear();
-  }
 
   @Test
   void typeDecidesWhenNothingIsNamed() {
@@ -59,8 +54,10 @@ class DispatchTest {
     publisher.sendMessage(event, Set.of());
 
     assertEquals(RecordingChannels.ID, ChannelResolution.of(named).channelId());
-    assertEquals(1, RecordingChannels.SENT.size());
-    assertEquals(event.getId(), RecordingChannels.SENT.getFirst().getId());
+    assertEquals(
+        List.of(event),
+        ((RecordingChannels.RecordingPublisher) publisher).sent(),
+        "sent through the recording channel's publisher");
   }
 
   @Test
@@ -87,7 +84,9 @@ class DispatchTest {
 
     assertTrue(served.channel().isEmpty());
     assertFalse(publisher.requiresRecipients());
-    assertTrue(RecordingChannels.SENT.isEmpty());
+    assertFalse(
+        publisher instanceof RecordingChannels.RecordingPublisher,
+        "the channel of another name served it");
     assertThrows(EventPublisherException.class, publisher::sendTestMessage);
   }
 }

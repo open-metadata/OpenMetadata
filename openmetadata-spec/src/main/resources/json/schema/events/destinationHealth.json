@@ -7,15 +7,15 @@
   "javaType": "org.openmetadata.schema.entity.events.DestinationHealth",
   "properties": {
     "status": {
-      "description": "The status of the most recent tick that produced a target for this destination.",
+      "description": "The status of the most recent turn that produced a target for this destination.",
       "$ref": "./subscriptionStatus.json"
     },
     "failingSince": {
-      "description": "When the current run of failing ticks started. Absent while the destination is healthy.",
+      "description": "When the current run of failing turns started. Absent while the destination is healthy.",
       "$ref": "../type/basic.json#/definitions/timestamp"
     },
     "consecutiveFailedTicks": {
-      "description": "Ticks in a row in which this destination failed.",
+      "description": "Turns in a row in which this destination failed. The name is the one released when alerts ran on ticks.",
       "type": "integer",
       "default": 0
     }

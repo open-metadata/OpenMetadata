@@ -15,21 +15,22 @@
  */
 export interface DestinationHealth {
     /**
-     * Ticks in a row in which this destination failed.
+     * Turns in a row in which this destination failed. The name is the one released when alerts
+     * ran on ticks.
      */
     consecutiveFailedTicks?: number;
     /**
-     * When the current run of failing ticks started. Absent while the destination is healthy.
+     * When the current run of failing turns started. Absent while the destination is healthy.
      */
     failingSince?: number;
     /**
-     * The status of the most recent tick that produced a target for this destination.
+     * The status of the most recent turn that produced a target for this destination.
      */
     status: SubscriptionStatus;
 }
 
 /**
- * The status of the most recent tick that produced a target for this destination.
+ * The status of the most recent turn that produced a target for this destination.
  *
  * Current status of the subscription, including details on the last successful and failed
  * attempts, and retry information.

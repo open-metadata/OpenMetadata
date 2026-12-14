@@ -26,6 +26,14 @@ public interface Transport {
    */
   void deliver(NotificationMessage message, SubscriptionDestination destination);
 
+  /**
+   * True when every target of the channel is reached through one server, as every mailbox is
+   * through the mail server: when it times out for one target, it will for the next.
+   */
+  default boolean oneServerForEveryTarget() {
+    return false;
+  }
+
   /** Empty while it can send, otherwise the reason it cannot, such as a mail server switched off. */
   default Optional<String> unavailableBecause() {
     return Optional.empty();

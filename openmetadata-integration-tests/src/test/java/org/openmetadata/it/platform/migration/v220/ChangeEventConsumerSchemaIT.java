@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -24,8 +25,9 @@ import org.openmetadata.service.migration.utils.MigrationFile;
 /**
  * The change event consumers' part of the 2.2.0 schema changes, run twice on a database that
  * already holds change events and alerts, as an upgrade meets it: the claim table, the size column
- * and its indexes appear, and the rows already there keep their data with no size. Every test runs
- * the section twice, so each also shows the second run changes nothing it checks. The query plans of the scan and of a read by type are written to
+ * and its indexes appear, the rows already there keep their data with no size, and the alerts'
+ * enabled flag follows their JSON. Every test runs the section twice, so each also shows the second
+ * run changes nothing it checks. The query plans of the scan and of a read by type are written to
  * {@code target/explain-<database>.txt}.
  */
 class ChangeEventConsumerSchemaIT {
@@ -74,6 +76,16 @@ class ChangeEventConsumerSchemaIT {
                 readByTypeIndexes(mysql),
                 indexesOf(handle, mysql, readByTypeIndexes(mysql).keySet()),
                 "the indexes a read by type may use"));
+  }
+
+  @Test
+  void anAlertIsEnabledUnlessItsJsonSaysItIsNot() {
+    afterTwoRuns(
+        (handle, mysql, alerts) ->
+            assertEquals(
+                Set.of(alerts.on(), alerts.unset()),
+                Set.copyOf(enabledAlerts(handle)),
+                "the alerts enabled or with no enabled member, not the one switched off"));
   }
 
   // An interrupted CONCURRENTLY build leaves an invalid index that IF NOT EXISTS skips; the next
@@ -214,6 +226,17 @@ class ChangeEventConsumerSchemaIT {
           .add();
     }
     batch.execute();
+  }
+
+  private static List<String> enabledAlerts(Handle handle) {
+    return handle
+        .createQuery(
+            "SELECT id FROM event_subscription_entity WHERE enabled = TRUE ORDER BY updatedAt, id")
+        .mapTo(String.class)
+        .list()
+        .stream()
+        .sorted()
+        .toList();
   }
 
   private static void writePlans(Handle handle, boolean mysql) {

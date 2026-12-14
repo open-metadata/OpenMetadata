@@ -14,6 +14,7 @@
 package org.openmetadata.service.alerting.channel;
 
 import java.util.Optional;
+import java.util.OptionalDouble;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -49,7 +50,15 @@ public interface Channel {
   }
 
   /**
-   * How content becomes this channel's message. Every caller shares it, alert ticks and template
+   * The most messages a second the provider documents for one target of this channel, which paces
+   * it until an admin sets another rate; empty when the provider documents none.
+   */
+  default OptionalDouble documentedMessagesPerSecond() {
+    return OptionalDouble.empty();
+  }
+
+  /**
+   * How content becomes this channel's message. Every caller shares it, alert turns and template
    * previews at the same time, so it must be safe to use from many threads. Empty for a channel
    * that sends the event as it is.
    */

@@ -11,7 +11,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
 /** Literal change events, so a fixture never changes because a generated class gained a default. */
-final class FixtureEvents {
+public final class FixtureEvents {
 
   private static final Path TABLE_EVENTS =
       Path.of("src", "test", "resources", "alerts", "table-events.json");
@@ -19,7 +19,7 @@ final class FixtureEvents {
   private FixtureEvents() {}
 
   /** A table created, the same table described again, and a topic created. */
-  static List<String> tableEvents() {
+  public static List<String> tableEvents() {
     List<String> events = new ArrayList<>();
     try {
       for (JsonNode event : JsonUtils.readTree(Files.readString(TABLE_EVENTS))) {
@@ -31,7 +31,7 @@ final class FixtureEvents {
     return events;
   }
 
-  static void insert(List<String> events) {
+  public static void insert(List<String> events) {
     events.forEach(event -> Entity.getCollectionDAO().changeEventDAO().insert(event));
   }
 }

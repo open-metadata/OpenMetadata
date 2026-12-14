@@ -1,12 +1,9 @@
 package org.openmetadata.service.alerting.channel;
 
-import java.io.IOException;
 import java.util.Collection;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.type.ChangeEvent;
-import org.openmetadata.service.events.consumer.AlertTelemetry;
-import org.openmetadata.service.events.consumer.AlertingSettings;
 import org.openmetadata.service.events.consumer.EventPublisherException;
 
 /** Attempts every target of one channel, so one failing endpoint cannot silence the rest. */
@@ -33,33 +30,17 @@ public final class IsolatedSends {
   /** Sends to one target and answers what went wrong, if anything did. */
   public static <T> Optional<Exception> attemptOne(T target, Send<T> send) {
     Exception failure = null;
-    if (givenUpForThisTick(target)) {
-      failure = new IOException("Not attempted: unreachable earlier in this tick");
-    } else {
-      try {
-        send.to(target);
-      } catch (Exception e) {
-        // Cause-agnostic on purpose: whatever one target throws must not cost the others.
-        failure = e;
-        if (ConnectionFailures.neverReachedTheTarget(e)) {
-          DeliveryMemory.rememberUnreachable(target);
-        }
-      }
+    try {
+      send.to(target);
+    } catch (Exception e) {
+      // Cause-agnostic on purpose: whatever one target throws must not cost the others.
+      failure = e;
     }
     return Optional.ofNullable(failure);
   }
 
   private static <T> void attempt(T target, Send<T> send, Failures failures) {
     attemptOne(target, send).ifPresent(failures::add);
-  }
-
-  private static boolean givenUpForThisTick(Object target) {
-    boolean failedBefore = DeliveryMemory.isUnreachable(target);
-    boolean skip = failedBefore && AlertingSettings.current().skipUnreachableTargetWithinTick();
-    if (failedBefore) {
-      AlertTelemetry.attemptOnUnreachableTarget(skip);
-    }
-    return skip;
   }
 
   private static final class Failures {

@@ -141,6 +141,16 @@ BEGIN
     CREATE INDEX change_event_scan ON change_event ("offset") INCLUDE (entityType, eventTime, bytes);
   END IF;
 END $$;
+
+-- Which alerts are switched on, and when each last changed, read without loading their JSON.
+ALTER TABLE event_subscription_entity
+  ADD COLUMN IF NOT EXISTS enabled BOOLEAN
+    GENERATED ALWAYS AS (COALESCE((json ->> 'enabled')::boolean, true)) STORED;
+ALTER TABLE event_subscription_entity
+  ADD COLUMN IF NOT EXISTS updatedAt BIGINT
+    GENERATED ALWAYS AS ((json ->> 'updatedAt')::bigint) STORED;
+CREATE INDEX IF NOT EXISTS idx_event_subscription_enabled
+  ON event_subscription_entity (enabled, id, updatedAt);
 -- End of change event consumers.
 
 -- Governance workflow starts (ADR:2026-12-09-a-workflow-run-starts-once-per-event).

@@ -6,7 +6,7 @@ import org.openmetadata.schema.entity.events.DestinationHealth;
 import org.openmetadata.schema.entity.events.SubscriptionStatus;
 
 /**
- * Counts, per destination, the ticks in a row that failed and since when. A tick that delivered,
+ * Counts, per destination, the turns in a row that failed and since when. A turn that delivered,
  * or in which the destination was not attempted, ends the run: not being attempted is not failing.
  */
 public final class HealthStreak {
@@ -14,13 +14,13 @@ public final class HealthStreak {
   private HealthStreak() {}
 
   public static DestinationHealth after(
-      DestinationHealth previous, DestinationOutcome outcomeOfThisTick) {
-    SubscriptionStatus statusOfThisTick = outcomeOfThisTick.status();
-    DestinationHealth result = new DestinationHealth().withStatus(statusOfThisTick);
-    if (outcomeOfThisTick.kind() == DestinationOutcome.Kind.FAILED) {
+      DestinationHealth previous, DestinationOutcome outcomeOfThisTurn) {
+    SubscriptionStatus statusOfThisTurn = outcomeOfThisTurn.status();
+    DestinationHealth result = new DestinationHealth().withStatus(statusOfThisTurn);
+    if (outcomeOfThisTurn.kind() == DestinationOutcome.Kind.FAILED) {
       result
-          .withConsecutiveFailedTicks(failedTicksBefore(previous) + 1)
-          .withFailingSince(failingSince(previous, statusOfThisTick));
+          .withConsecutiveFailedTicks(failedTurnsBefore(previous) + 1)
+          .withFailingSince(failingSince(previous, statusOfThisTurn));
       sayForHowLong(result);
     } else {
       result.withConsecutiveFailedTicks(0);
@@ -28,11 +28,11 @@ public final class HealthStreak {
     return result;
   }
 
-  // The status is the last tick's, as its shape expects, so an endpoint that fails every tick
+  // The status is the last turn's, as its shape expects, so an endpoint that fails every turn
   // would read like one that failed once. The reason says for how long it has been failing.
   private static void sayForHowLong(DestinationHealth failing) {
-    boolean notTheFirstTick = failing.getConsecutiveFailedTicks() > 1;
-    if (notTheFirstTick && failing.getFailingSince() != null) {
+    boolean notTheFirstTurn = failing.getConsecutiveFailedTicks() > 1;
+    if (notTheFirstTurn && failing.getFailingSince() != null) {
       String since =
           Instant.ofEpochMilli(failing.getFailingSince())
               .truncatedTo(ChronoUnit.MINUTES)
@@ -40,12 +40,12 @@ public final class HealthStreak {
       SubscriptionStatus status = failing.getStatus();
       status.withLastFailedReason(
           String.format(
-              "%s, failing for %d ticks since %s",
+              "%s, failed %d times in a row since %s",
               status.getLastFailedReason(), failing.getConsecutiveFailedTicks(), since));
     }
   }
 
-  private static int failedTicksBefore(DestinationHealth previous) {
+  private static int failedTurnsBefore(DestinationHealth previous) {
     boolean wasFailing = previous != null && previous.getConsecutiveFailedTicks() != null;
     return wasFailing ? previous.getConsecutiveFailedTicks() : 0;
   }

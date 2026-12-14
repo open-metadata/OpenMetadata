@@ -87,6 +87,9 @@ eventHandlerConfiguration:
     - "org.openmetadata.service.events.AuditEventHandler"
     - "org.openmetadata.service.events.ChangeEventHandler"
 
+# The burst benchmark's control run reads every alert to the head: ALERTING_READ_TO_HEAD_FOR=all.
+alerting:
+
 eventMonitoringConfiguration:
   eventMonitor: "prometheus"
   batchSize: 10

@@ -24,10 +24,13 @@ import org.openmetadata.service.alerting.audience.AddressDirectory;
 import org.openmetadata.service.alerting.audience.Recipient;
 import org.openmetadata.service.alerting.content.render.ChannelRenderer;
 
-/** A channel found through the service loader, as one from another module would be. */
+/**
+ * A channel found through the service loader, as one from another module would be. Each publisher
+ * it builds keeps what was sent through it, so a test reads what it sent from the publisher the
+ * registry built for it.
+ */
 public final class RecordingChannels implements ChannelProvider {
   public static final String ID = "test.recording";
-  public static final List<ChangeEvent> SENT = new CopyOnWriteArrayList<>();
 
   @Override
   public List<Channel> channels() {
@@ -67,11 +70,17 @@ public final class RecordingChannels implements ChannelProvider {
     }
   }
 
-  private record RecordingPublisher(EventSubscription alert, SubscriptionDestination destination)
+  /** A publisher of the recording channel, which keeps what was sent through it. */
+  public record RecordingPublisher(
+      EventSubscription alert, SubscriptionDestination destination, List<ChangeEvent> sent)
       implements Destination<ChangeEvent> {
+    RecordingPublisher(EventSubscription alert, SubscriptionDestination destination) {
+      this(alert, destination, new CopyOnWriteArrayList<>());
+    }
+
     @Override
     public void sendMessage(ChangeEvent event, Set<Recipient> recipients) {
-      SENT.add(event);
+      sent.add(event);
     }
 
     @Override

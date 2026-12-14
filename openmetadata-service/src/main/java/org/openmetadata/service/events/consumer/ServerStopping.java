@@ -3,9 +3,9 @@ package org.openmetadata.service.events.consumer;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Set as soon as the JVM is asked to stop. The scheduler's own shutdown runs much later and only
- * waits for running ticks, so without this a tick would go on through its whole batch and be
- * killed in the middle of it when the grace period ends.
+ * Set as soon as the JVM is asked to stop. The server's own shutdown stops the consumer runtime
+ * much later, so without this a turn would go on through its whole batch and be killed in the
+ * middle of it when the grace period ends; with it, each turn ends after its event in progress.
  */
 public final class ServerStopping {
 
@@ -25,7 +25,7 @@ public final class ServerStopping {
   public static void registerShutdownHook() {
     if (HOOK_REGISTERED.compareAndSet(false, true)) {
       Runtime.getRuntime()
-          .addShutdownHook(new Thread(() -> STOPPING.set(true), "alert-ticks-stop-early"));
+          .addShutdownHook(new Thread(() -> STOPPING.set(true), "consumer-turns-stop-early"));
     }
   }
 }

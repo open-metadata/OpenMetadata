@@ -1,24 +1,27 @@
 package org.openmetadata.service.events.consumer.ledger;
 
 import java.util.List;
+import org.openmetadata.service.events.consumer.api.ConsumerRows;
 
-/** The keys of `change_event_consumers` that only the ledger writes. */
+/**
+ * The keys of an alert's rows in `change_event_consumers`: its own records, the counters and the
+ * destinations' health, beside the runtime's rows for it.
+ */
 public final class LedgerKeys {
-  public static final String POSITION = "eventSubscription.Offset";
-  public static final String COUNTERS = "eventSubscription.metrics";
-  public static final String GAP_WAIT = "eventSubscription.gap";
-  public static final String HEALTH = "eventSubscription.health";
-  public static final String IN_PROGRESS = "eventSubscription.inProgress";
+  /** The runtime's position row, where an alert also keeps the time it started from. */
+  public static final String POSITION = ConsumerRows.POSITION;
 
-  static final String POSITION_SCHEMA = "eventSubscriptionOffset";
+  public static final String COUNTERS = "eventSubscription.metrics";
+  public static final String HEALTH = "eventSubscription.health";
+
+  static final String POSITION_SCHEMA = ConsumerRows.POSITION_SCHEMA;
   static final String COUNTERS_SCHEMA = "alertMetrics";
-  static final String GAP_WAIT_SCHEMA = "alertGapWait";
   static final String HEALTH_SCHEMA = "alertHealth";
-  static final String IN_PROGRESS_SCHEMA = "alertEventInProgress";
 
   private LedgerKeys() {}
 
+  /** Every row an alert has, the runtime's and its own. */
   public static List<String> all() {
-    return List.of(POSITION, COUNTERS, GAP_WAIT, HEALTH, IN_PROGRESS);
+    return List.of(POSITION, ConsumerRows.IN_PROGRESS, COUNTERS, HEALTH);
   }
 }

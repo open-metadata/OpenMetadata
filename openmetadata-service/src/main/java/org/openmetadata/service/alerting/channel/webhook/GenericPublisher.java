@@ -37,7 +37,7 @@ import org.openmetadata.service.alerting.audience.Recipient;
 import org.openmetadata.service.alerting.audience.WebhookRecipient;
 import org.openmetadata.service.alerting.channel.Destination;
 import org.openmetadata.service.alerting.channel.IsolatedSends;
-import org.openmetadata.service.events.consumer.AlertingSettings;
+import org.openmetadata.service.alerting.channel.SendFailed;
 import org.openmetadata.service.events.consumer.EventPublisherException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.util.OAuth2TokenManager;
@@ -125,14 +125,10 @@ public class GenericPublisher implements Destination<ChangeEvent> {
     }
   }
 
-  // Deliveries have always been a POST whatever the destination configures. The setting makes
-  // them follow the configuration, as test sends already do.
-  private Webhook.HttpMethod methodOfADelivery() {
-    boolean configured =
-        AlertingSettings.current().sending().honourWebhookMethod()
-            && webhook != null
-            && webhook.getHttpMethod() != null;
-    return configured ? webhook.getHttpMethod() : Webhook.HttpMethod.POST;
+  // A delivery is a POST whatever the destination configures, as it has always been; only test
+  // sends follow the configured method. Changing that would switch released receivers to PUT.
+  private static Webhook.HttpMethod methodOfADelivery() {
+    return Webhook.HttpMethod.POST;
   }
 
   private void postOrMarkUnknownHost(
@@ -146,7 +142,10 @@ public class GenericPublisher implements Destination<ChangeEvent> {
             "Unknown Host Exception for Generic Publisher : {} , WebhookEndpoint : {}",
             subscriptionDestination.getId(),
             webhook.getEndpoint());
-        setErrorStatus(System.currentTimeMillis(), 400, "UnknownHostException");
+        throw new SendFailed(
+            ex.getMessage(),
+            ex,
+            setErrorStatus(System.currentTimeMillis(), 400, "UnknownHostException"));
       }
       throw ex;
     }

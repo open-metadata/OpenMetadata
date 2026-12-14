@@ -44,6 +44,7 @@ import freemarker.template.TemplateException;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.text.SimpleDateFormat;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -72,6 +73,9 @@ import org.simplejavamail.mailer.MailerBuilder;
 
 @Slf4j
 public class EmailUtil {
+  /** The mail library's own wait on a mail server that does not answer, for account mail. */
+  private static final Duration ACCOUNT_MAIL_SESSION_TIMEOUT = Duration.ofSeconds(60);
+
   private static Mailer mailer;
   private static Mailer notificationMailer;
   private static SmtpSettings storedSmtpSettings;
@@ -96,7 +100,8 @@ public class EmailUtil {
     }
   }
 
-  private static Mailer createMailer(SmtpSettings smtpServerSettings, ExecutorService senders) {
+  private static Mailer createMailer(
+      SmtpSettings smtpServerSettings, ExecutorService senders, Duration sessionTimeout) {
     if (Boolean.TRUE.equals(smtpServerSettings.getEnableSmtpServer())) {
       TransportStrategy strategy =
           switch (smtpServerSettings.getTransportationStrategy()) {
@@ -119,6 +124,7 @@ public class EmailUtil {
               password)
           .withTransportStrategy(strategy)
           .withExecutorService(senders)
+          .withSessionTimeout(Math.toIntExact(sessionTimeout.toMillis()))
           .buildMailer();
     }
     return null;
@@ -396,8 +402,9 @@ public class EmailUtil {
         SettingsCache.getSetting(SettingsType.EMAIL_CONFIGURATION, SmtpSettings.class);
     if (!emailConfig.equals(storedSmtpSettings)) {
       storedSmtpSettings = emailConfig;
-      mailer = createMailer(emailConfig, MailQueues.ACCOUNT_MAIL);
-      notificationMailer = createMailer(emailConfig, MailQueues.NOTIFICATIONS);
+      mailer = createMailer(emailConfig, MailQueues.ACCOUNT_MAIL, ACCOUNT_MAIL_SESSION_TIMEOUT);
+      notificationMailer =
+          createMailer(emailConfig, MailQueues.NOTIFICATIONS, NotificationMailTimeouts.SESSION);
     }
     return emailConfig;
   }

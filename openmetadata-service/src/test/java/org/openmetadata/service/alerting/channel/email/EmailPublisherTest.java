@@ -34,8 +34,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -46,10 +44,7 @@ import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.events.SubscriptionStatus;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.service.alerting.audience.EmailRecipient;
-import org.openmetadata.service.alerting.channel.SendStatus;
 import org.openmetadata.service.alerting.content.HandlebarsNotificationMessageEngine;
-import org.openmetadata.service.config.AlertingConfiguration;
-import org.openmetadata.service.events.consumer.AlertingSettings;
 import org.openmetadata.service.events.consumer.EventPublisherException;
 import org.openmetadata.service.util.email.EmailSender;
 
@@ -65,20 +60,6 @@ class EmailPublisherTest {
       new SubscriptionDestination().withId(UUID.randomUUID()).withType(EMAIL).withEnabled(true);
   private final ChangeEvent event =
       new ChangeEvent().withId(UUID.randomUUID()).withEntityType("table");
-  private AlertingSettings previous;
-
-  @BeforeEach
-  void awaitSmtpOutcome() {
-    previous = AlertingSettings.current();
-    AlertingSettings.use(AlertingSettings.from(new AlertingConfiguration()));
-    SendStatus.take();
-  }
-
-  @AfterEach
-  void restoreSettings() {
-    AlertingSettings.use(previous);
-    SendStatus.take();
-  }
 
   @Test
   void sendMessagePropagatesAsyncDeliveryFailure() {
@@ -130,7 +111,6 @@ class EmailPublisherTest {
             () -> publisher.sendTo(MESSAGE, new EmailRecipient(RECIPIENT)));
     assertTrue(failure.getMessage().contains(SMTP_FAILURE));
     assertNull(destination.getStatusDetails());
-    assertNull(SendStatus.take());
   }
 
   @Test
@@ -147,16 +127,6 @@ class EmailPublisherTest {
     publisher(sender).sendMessage(event, Set.of(new EmailRecipient(RECIPIENT)));
     assertTrue(sender.delivered.isEmpty());
     assertNull(destination.getStatusDetails());
-  }
-
-  @Test
-  void disabledOutcomeWaitingPreservesConfiguredFireAndForget() throws EventPublisherException {
-    AlertingSettings.use(previous.withSending(AlertingSettings.Sending.AS_BEFORE));
-    publisher(new RecordingSender(true, Set.of(RECIPIENT)))
-        .sendMessage(event, Set.of(new EmailRecipient(RECIPIENT)));
-    assertEquals(
-        SubscriptionStatus.Status.ACTIVE,
-        ((SubscriptionStatus) destination.getStatusDetails()).getStatus());
   }
 
   @ParameterizedTest
@@ -206,16 +176,12 @@ class EmailPublisherTest {
 
   private Void deliver(EmailPublisher publisher, boolean singleRecipient)
       throws EventPublisherException {
-    try {
-      if (singleRecipient) {
-        publisher.sendTo(MESSAGE, new EmailRecipient(RECIPIENT));
-      } else {
-        publisher.sendMessage(event, Set.of(new EmailRecipient(RECIPIENT)));
-      }
-      return null;
-    } finally {
-      SendStatus.take();
+    if (singleRecipient) {
+      publisher.sendTo(MESSAGE, new EmailRecipient(RECIPIENT));
+    } else {
+      publisher.sendMessage(event, Set.of(new EmailRecipient(RECIPIENT)));
     }
+    return null;
   }
 
   private void assertPending(ControlledSender sender, Future<?> delivery) throws Exception {

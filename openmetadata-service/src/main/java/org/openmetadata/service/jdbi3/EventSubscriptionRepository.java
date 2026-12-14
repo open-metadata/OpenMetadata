@@ -48,13 +48,14 @@ import org.openmetadata.service.alerting.channel.DestinationIds;
 import org.openmetadata.service.alerting.channel.DestinationSecretGuards;
 import org.openmetadata.service.alerting.channel.DestinationSecrets;
 import org.openmetadata.service.alerting.channel.DestinationValidation;
+import org.openmetadata.service.alerting.consumer.AlertConsumerFactories;
 import org.openmetadata.service.alerting.definition.AlertDefinitionPolicy;
-import org.openmetadata.service.events.consumer.Consumers;
+import org.openmetadata.service.events.consumer.AlertRows;
 import org.openmetadata.service.events.consumer.ledger.AlertRecord;
-import org.openmetadata.service.events.consumer.schedule.AlertJobs;
 import org.openmetadata.service.resources.events.subscription.EventSubscriptionResource;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 @Slf4j
 public class EventSubscriptionRepository extends EntityRepository<EventSubscription> {
@@ -95,28 +96,28 @@ public class EventSubscriptionRepository extends EntityRepository<EventSubscript
   @Override
   public void clearFields(EventSubscription entity, Fields fields) {}
 
-  // Every save path converges through these hooks, after its commit, so a saved alert and its
-  // job cannot drift apart, whoever saved it.
+  // Every save path starts through these hooks, after its commit: an alert that is on has its rows
+  // from then, so it starts from the change after its save, whenever the runtime first runs it.
   @Override
   protected void postCreate(EventSubscription entity) {
     super.postCreate(entity);
-    AlertJobs.convergeAfterCommit(entity.getId());
+    startAfterCommit(entity.getId());
   }
 
   @Override
   protected void postCreate(List<EventSubscription> entities) {
     super.postCreate(entities);
-    entities.forEach(entity -> AlertJobs.convergeAfterCommit(entity.getId()));
+    entities.forEach(entity -> startAfterCommit(entity.getId()));
   }
 
   @Override
   protected void postUpdate(EventSubscription original, EventSubscription updated) {
     super.postUpdate(original, updated);
-    // Before the job is back, so its first tick already starts from now.
+    // Before the runtime builds it again, so its first turn already starts from now.
     if (switchedOn(updated)) {
       AlertRecord.skipBacklog(updated.getId());
     }
-    AlertJobs.convergeAfterCommit(updated.getId());
+    startAfterCommit(updated.getId());
   }
 
   /**
@@ -138,7 +139,7 @@ public class EventSubscriptionRepository extends EntityRepository<EventSubscript
   }
 
   // Every hard delete reaches this, inside the delete's own transaction, including deleteInternal,
-  // which skips postDelete. The job goes once the row is gone.
+  // which skips postDelete.
   @Override
   protected void entitySpecificCleanup(EventSubscription entity) {
     retire(entity.getId());
@@ -158,7 +159,16 @@ public class EventSubscriptionRepository extends EntityRepository<EventSubscript
 
   private static void retire(UUID alertId) {
     AlertRecord.forget(alertId);
-    AlertJobs.convergeAfterCommit(alertId);
+  }
+
+  private static void startAfterCommit(UUID alertId) {
+    PostCommitActionQueue.runOrDefer(
+        () -> {
+          EventSubscription stored = AlertRows.readOrNull(alertId);
+          if (stored != null && !Boolean.FALSE.equals(stored.getEnabled())) {
+            AlertRecord.start(stored);
+          }
+        });
   }
 
   @Override
@@ -223,9 +233,10 @@ public class EventSubscriptionRepository extends EntityRepository<EventSubscript
     listOrEmpty(destinations).forEach(destination -> destination.setStatusDetails(null));
   }
 
-  // A save naming a consumer this server does not have fails here, not at every tick.
+  // A save naming a consumer this server does not have fails here, not at every turn.
   private static void requireRegistered(EventSubscription alert) {
-    if (alert.getClassName() != null && Consumers.find(alert.getClassName()).isEmpty()) {
+    if (alert.getClassName() != null
+        && AlertConsumerFactories.find(alert.getClassName()).isEmpty()) {
       throw new BadRequestException("No consumer is registered as " + alert.getClassName());
     }
   }
@@ -238,8 +249,8 @@ public class EventSubscriptionRepository extends EntityRepository<EventSubscript
   }
 
   /**
-   * Skips the backlog: the position and the watermark move to now. A tick that is running at this
-   * moment loses its compare-and-set on the position and keeps the skip.
+   * Skips the backlog: the position and the watermark move to now. A turn that is running at this
+   * moment commits only past the skip, as a position never moves backwards.
    */
   public EventSubscriptionOffset syncEventSubscriptionOffset(String eventSubscriptionName) {
     EventSubscription eventSubscription = getByName(null, eventSubscriptionName, getFields("*"));

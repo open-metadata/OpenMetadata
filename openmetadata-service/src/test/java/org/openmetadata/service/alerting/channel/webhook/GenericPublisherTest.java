@@ -18,28 +18,28 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
+import jakarta.ws.rs.ProcessingException;
 import jakarta.ws.rs.client.Invocation;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.Response;
 import java.net.URI;
+import java.net.UnknownHostException;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
+import org.openmetadata.schema.entity.events.SubscriptionStatus;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Webhook;
 import org.openmetadata.service.alerting.audience.WebhookRecipient;
-import org.openmetadata.service.events.consumer.AlertingSettings;
-import org.openmetadata.service.events.consumer.AlertingSettings.Sending;
+import org.openmetadata.service.alerting.channel.SendFailed;
 import org.openmetadata.service.events.consumer.EventPublisherException;
 
 class GenericPublisherTest {
@@ -90,20 +90,19 @@ class GenericPublisherTest {
     assertSame(event, changeEventWithSubscription.getRight());
   }
 
-  // Deliveries have always been a POST, even for a destination configured with PUT.
+  // The target answers POST with 200 and PUT with 405, so only a POST leaves the destination
+  // active.
   @Test
-  void webhookMethodHonouredOnlyWhenSet() throws Exception {
-    Invocation.Builder whileOff = deliverToAPutDestination(false);
-    verify(whileOff).post(any());
-    verify(whileOff, never()).put(any());
+  void aDeliveryIsAPostWhateverItsDestinationConfigures() throws Exception {
+    SubscriptionDestination destination = deliverToAPutDestination();
 
-    Invocation.Builder whileOn = deliverToAPutDestination(true);
-    verify(whileOn).put(any());
-    verify(whileOn, never()).post(any());
+    assertEquals(
+        SubscriptionStatus.Status.ACTIVE,
+        ((SubscriptionStatus) destination.getStatusDetails()).getStatus(),
+        "the target answered the POST with 200");
   }
 
-  private static Invocation.Builder deliverToAPutDestination(boolean honourWebhookMethod)
-      throws Exception {
+  private static SubscriptionDestination deliverToAPutDestination() throws Exception {
     Webhook webhook =
         new Webhook()
             .withEndpoint(URI.create("https://hooks.example.com/put"))
@@ -116,25 +115,57 @@ class GenericPublisherTest {
             .withReadTimeout(12)
             .withEnabled(true)
             .withConfig(webhook);
-    Response.StatusType ok = mock(Response.StatusType.class);
-    when(ok.getReasonPhrase()).thenReturn("OK");
-    Response response = mock(Response.class);
-    when(response.getStatus()).thenReturn(200);
-    when(response.getStatusInfo()).thenReturn(ok);
-    when(response.getStringHeaders()).thenReturn(new MultivaluedHashMap<>());
     Invocation.Builder builder = mock(Invocation.Builder.class);
-    lenient().when(builder.post(any())).thenReturn(response);
-    lenient().when(builder.put(any())).thenReturn(response);
-    AlertingSettings.use(
-        AlertingSettings.current().withSending(new Sending(honourWebhookMethod, false, 1)));
+    Response ok = answering(200, "OK");
+    Response notAllowed = answering(405, "Method Not Allowed");
+    when(builder.post(any())).thenReturn(ok);
+    when(builder.put(any())).thenReturn(notAllowed);
     try (StubbedTargets targets = new StubbedTargets()) {
       WebhookRecipient recipient = targets.recipientAnsweredBy(builder);
       GenericPublisher publisher =
           new GenericPublisher(new EventSubscription(), destination, webhook);
       publisher.sendTo(publisher.prepare(new ChangeEvent().withId(UUID.randomUUID())), recipient);
-    } finally {
-      AlertingSettings.use(AlertingSettings.current().withSending(Sending.AS_BEFORE));
     }
-    return builder;
+    return destination;
+  }
+
+  // A host nobody knows leaves the destination failed with a client error, and the failed send
+  // carries that status back for the destination's health.
+  @Test
+  void aSendToAHostNobodyKnowsCarriesItsFailedStatusBack() throws Exception {
+    Webhook webhook = new Webhook().withEndpoint(URI.create("https://nowhere.example.com/hook"));
+    SubscriptionDestination destination =
+        new SubscriptionDestination()
+            .withId(UUID.randomUUID())
+            .withType(WEBHOOK)
+            .withEnabled(true)
+            .withConfig(webhook);
+    Invocation.Builder builder = mock(Invocation.Builder.class);
+    when(builder.post(any()))
+        .thenThrow(new ProcessingException(new UnknownHostException("nowhere.example.com")));
+    GenericPublisher publisher =
+        new GenericPublisher(new EventSubscription(), destination, webhook);
+
+    SendFailed failed;
+    try (StubbedTargets targets = new StubbedTargets()) {
+      WebhookRecipient recipient = targets.recipientAnsweredBy(builder);
+      Object prepared = publisher.prepare(new ChangeEvent().withId(UUID.randomUUID()));
+      failed = assertThrows(SendFailed.class, () -> publisher.sendTo(prepared, recipient));
+    }
+
+    assertEquals(
+        List.of(SubscriptionStatus.Status.FAILED, 400),
+        List.of(failed.left().getStatus(), failed.left().getLastFailedStatusCode()),
+        "the status the failed send carried back");
+  }
+
+  private static Response answering(int status, String reason) {
+    Response.StatusType statusInfo = mock(Response.StatusType.class);
+    when(statusInfo.getReasonPhrase()).thenReturn(reason);
+    Response response = mock(Response.class);
+    when(response.getStatus()).thenReturn(status);
+    when(response.getStatusInfo()).thenReturn(statusInfo);
+    when(response.getStringHeaders()).thenReturn(new MultivaluedHashMap<>());
+    return response;
   }
 }

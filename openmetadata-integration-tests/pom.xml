@@ -27,8 +27,8 @@
     <integrationTests.skipIsolated>${skipITs}</integrationTests.skipIsolated>
     <integrationTests.skipParallel>${skipITs}</integrationTests.skipParallel>
     <integrationTests.forkTimeoutSeconds>3600</integrationTests.forkTimeoutSeconds>
-    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,NativeOntologyEveryPackInstallIT,NativeOntologyPackSubclassIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT</integrationTests.globalStateTests>
-    <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT,DomainAuthContextTwoProcessIT,TwoServerConsumerIT,TwoServerConsumerPgBouncerIT,AuditLogCrashIT</integrationTests.multiNodeTests>
+    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,ChangeEventReadBudgetIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,NativeOntologyEveryPackInstallIT,NativeOntologyPackSubclassIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT</integrationTests.globalStateTests>
+    <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT,DomainAuthContextTwoProcessIT,TwoServerConsumerIT,TwoServerConsumerPgBouncerIT,AuditLogCrashIT,RollingUpdateFromPreviousReleaseIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <!-- Tests that need the RDF store. The rdf lane runs them against the published
          openmetadata/fuseki image pinned in FusekiTestImage (override with -DrdfContainerImage);
@@ -341,13 +341,12 @@
                 <include>org/openmetadata/it/bench/**</include>
                 <include>org/openmetadata/playwright/**</include>
                 <include>org/openmetadata/it/tests/BaseEntityIT*</include>
-                <!-- The consumers the services file registers, so a server loading the harness
-                     can build every consumer it lists. -->
-                <include>org/openmetadata/it/tests/alerts/TestConsumers*</include>
-                <include>org/openmetadata/it/tests/alerts/LatchedConsumer*</include>
+                <!-- The alert consumer the services file registers, so a server loading the
+                     harness can build every consumer it lists. -->
                 <include>org/openmetadata/it/tests/alerts/ReportingConsumer*</include>
-                <include>org/openmetadata/it/tests/alerts/FailingCommitConsumer*</include>
-                <include>org/openmetadata/it/tests/alerts/ErrorThrowingConsumer*</include>
+                <!-- One turn of an alert on the test's thread, for distributions' alert tests. -->
+                <include>org/openmetadata/service/events/consumer/runtime/DirectTurn*</include>
+                <include>org/openmetadata/service/events/consumer/runtime/store/PausedClaims*</include>
                 <include>private_key.der</include>
                 <include>public_key.der</include>
                 <include>openmetadata-secure-test.yaml</include>
@@ -483,6 +482,7 @@
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
+                    <include>**/ChangeEventReadBudgetIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -572,6 +572,7 @@
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
+                    <exclude>**/ChangeEventReadBudgetIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
@@ -695,6 +696,7 @@
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
+                    <include>**/ChangeEventReadBudgetIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -784,6 +786,7 @@
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
+                    <exclude>**/ChangeEventReadBudgetIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -907,6 +910,7 @@
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
+                    <include>**/ChangeEventReadBudgetIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -997,6 +1001,7 @@
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
+                    <exclude>**/ChangeEventReadBudgetIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1120,6 +1125,7 @@
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
+                    <include>**/ChangeEventReadBudgetIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1209,6 +1215,7 @@
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
+                    <exclude>**/ChangeEventReadBudgetIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1331,6 +1338,7 @@
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
+                    <include>**/ChangeEventReadBudgetIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1420,6 +1428,7 @@
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
+                    <exclude>**/ChangeEventReadBudgetIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1541,6 +1550,7 @@
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
+                    <include>**/ChangeEventReadBudgetIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1631,6 +1641,7 @@
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
+                    <exclude>**/ChangeEventReadBudgetIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1769,6 +1780,7 @@
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
+                    <include>**/ChangeEventReadBudgetIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1860,6 +1872,7 @@
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
+                    <exclude>**/ChangeEventReadBudgetIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1989,6 +2002,7 @@
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
                     <include>**/ActivityFeedPipelineIT.java</include>
+                    <include>**/ChangeEventReadBudgetIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -2079,6 +2093,7 @@
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
                     <exclude>**/ActivityFeedPipelineIT.java</exclude>
+                    <exclude>**/ChangeEventReadBudgetIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -2219,6 +2234,7 @@
         </plugins>
       </build>
     </profile>
+
 
     <!-- Scale + benchmark tests (@Tag("scale")). Excluded from PR runs by the
          default failsafe config; nightly runs invoke `mvn verify -P scale-it`. -->
