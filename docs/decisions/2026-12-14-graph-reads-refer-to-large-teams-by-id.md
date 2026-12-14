@@ -4,8 +4,10 @@
 - **Revisions:** v1 2026-12-14 (initial)
 - **Deciders:** OpenMetadata maintainers (search, graph and access control)
 - **Guard:** `FusekiOwnerInTeamRendererTest`, `FusekiPolicyHeaderSizeTest`,
-  `TeamMemberLoadingTest`, `MembershipDigestTest` (the vector is shared with the Fuseki extension's
-  `MembershipDigestTest`), `FusekiWriteCapabilitiesTest.policyAstVersionDecidesWhetherTeamsAreSentById`
+  `FusekiPolicyAstGoldenTest` (its fixture is parsed and evaluated by the Fuseki extension's
+  `OpenMetadataPolicyGoldenTest`), `PolicyPushdownSoundnessTest`, `TeamMemberLoadingTest`,
+  `MembershipDigestTest` (the vector is shared with the Fuseki extension's `MembershipDigestTest`),
+  `FusekiPolicyAstClientTest`, `RdfEntityScopeMembershipTest`, `RdfTeamMembershipIT`
 - **Related:** #40591, open-metadata/jena `openmetadata/owner-in-team`
 
 ## Context
@@ -13,8 +15,8 @@
 A non-admin SPARQL read carries its policy in the `X-OpenMetadata-Policy-Ast` header, and the
 Fuseki extension refuses a header over 128 KiB. `matchTeam()` listed the owner id of every live
 member of the policy's team subtree, about 78 bytes each, so a team of 1,680 or more members made
-the read fail with HTTP 400. Above `MAX_SUBTREE_USERS` (2,000) members were not listed at all and
-rows owned by members were hidden.
+the read fail with HTTP 400. Above `MAX_SUBTREE_USERS` (2,000 relationship rows) members were not
+listed at all and rows owned by members were hidden.
 
 Fuseki cannot simply resolve membership from its own graph: membership reaches the graph
 asynchronously, and a graph that still lists a removed member would grant more than REST, in an
@@ -23,33 +25,63 @@ allow and under a `NOT` alike.
 ## Decision
 
 - Fuseki advertises Policy AST protocol version 2 (`X-OpenMetadata-Policy-Ast: 2` on `OPTIONS`).
-  Only against version 2 does OpenMetadata send the leaf
+  Only against version 2 or higher does OpenMetadata send the leaf
   `{"op":"OWNER_IN_TEAM","teams":[<sorted team ids>],"members":"<digest>"}`; against version 1 the
   header is the same as before. Plans for the two versions are cached under different scopes.
+- Version 2 lists members exactly as version 1 while the whole header fits 128 KiB, the limit the
+  Fuseki extension enforces (`FusekiPolicyAstRenderer.HEADER_BUDGET_BYTES`). It sends the leaf only
+  for a team set whose members cannot be listed: one kept only as a digest, or, while the header is
+  over 128 KiB, the largest listed team sets, one at a time, until it fits. A header still over the
+  limit after every team set is switched is sent as is, with a warning, and Fuseki refuses it as
+  before. For one team under one `matchTeam()` allow, the thresholds are:
+
+  | Live members of the team subtree | Version 1 | Version 2 |
+  | --- | --- | --- |
+  | up to 1,679 | listed, exact | listed, exact (unchanged) |
+  | 1,680 to 2,000 relationship rows | listed, refused with 400 | leaf |
+  | 2,001 to 20,000 relationship rows | team ids only, lower bound | leaf |
+  | above 20,000 relationship rows | team ids only, lower bound | team ids only, lower bound |
+
+  Where the list appears twice in one policy (deny `!matchTeam()` with an allow of `matchTeam()`)
+  the switch comes at about 840 members. The 2,000 and 20,000 caps count relationship rows,
+  soft-deleted users included; the digest covers live users only.
 - `members` is the lowercase hex SHA-256 of the distinct, lowercased, sorted live member user ids
   joined by `\n` (the empty set digests the empty string). OpenMetadata computes it from the
-  database with the same query and cache as before. Fuseki computes it over the users its graph
-  links to the teams (`om:memberOf`, `om:hasMember`, `om:has`) and uses the graph's members only
-  when the digests are equal.
+  team-to-user `has` relationship rows with the same query and cache as before
+  (`MAX_DIGEST_USERS = 20,000`). Fuseki computes it over the `<team> om:has <user>` edges of the
+  knowledge graph and uses the graph's members only when the digests are equal. It reads no other
+  shape: a user's `om:memberOf` and a team's `om:hasMember` come from entity snapshots that lag a
+  change made through the other entity, and other graphs, such as ontology releases, do not state
+  membership.
+- The `om:has` edge mirrors the relationship rows. Every relationship write in `EntityRepository`
+  queues its edge write, the bulk ones included (`deleteTo`, `deleteFrom`, `bulkAddToRelationship`,
+  `bulkRemoveToRelationship`, `updateToRelationships`), so a membership changed through a user edit,
+  a team edit or `PUT /teams/{id}/users` converges in the graph. `om:memberOf` and `om:hasMember`
+  are replaced on every write of their entity, also when the list became empty.
 - On a mismatch Fuseki takes the bound that can only narrow the result: the teams' own rows, or,
-  under a `NOT`, every owned row. It logs one warning per team set and index snapshot and answers
-  with `X-OpenMetadata-Policy-Inexact: 1`.
-- A team set of at most 200 live members is still listed exactly; a larger one is sent as the leaf.
-  If the header still exceeds 96 KiB, the largest listed team sets switch to the leaf, one at a
-  time, until it fits.
-- `MAX_DIGEST_USERS = 20,000`: OpenMetadata loads and digests up to 20,000 live members of a team
-  set; between 2,001 and 20,000 it keeps only the digest. Above 20,000 nothing is loaded and the
-  team-ids-only lower bound applies, as before. The leaf is used only when rendering the lower
-  bound.
+  under a `NOT`, every owned row. It warns at most once per team set every five minutes and
+  answers with `X-OpenMetadata-Policy-Inexact: 1`. A plan that carries the leaf is marked not exact
+  (`PushdownPlan.exact() == false`).
+- OpenMetadata probes the protocol version again every five minutes, and at once when Fuseki
+  answers a header with the leaf with HTTP 400; if Fuseki no longer advertises 2, that read is sent
+  again with the version 1 header.
 
 ## Consequences
 
-The header no longer grows with team size: a team of any size up to 20,000 members costs under
-300 bytes. While the graph lags the database, member-owned rows are hidden for policies that use
-`matchTeam()` on a team sent as the leaf (more than 200 members, or switched to fit 96 KiB), where
-the listed form was exact regardless of the graph; no read sees more than REST allows.
-OpenMetadata does not yet read `X-OpenMetadata-Policy-Inexact`: the JDK query path does not expose
-response headers, so surfacing it needs the query client and the `executeSparqlQuery` result to
-change. The 20,000 ceiling bounds one `findToBatch` and one entity-reference load per membership
-generation; raising it is a cost decision, not a correctness one. SQL and search keep listing
-members as before.
+The header no longer grows with team size where version 1 could not list the members, and teams
+that version 1 lists are unchanged, exact whatever the graph holds. For a team sent as the leaf,
+member-owned rows are hidden while the graph's edges differ from the database, after a membership
+change until its live write applies, and on a deployment whose graph predates this change until
+an RDF reindex rewrites the edges; no read sees more than REST allows. Neither the inexact flag of
+the plan nor Fuseki's `X-OpenMetadata-Policy-Inexact` reaches a caller yet: the JDK query path does
+not expose response headers and `executeSparqlQuery` returns a string, so surfacing either needs
+that result type to change through `RdfRepository`, `RdfResource` and the MCP SPARQL tool; until
+then a narrowed result looks complete to the caller and shows only in Fuseki's log. The fix for
+#40591 takes effect only once the deployed `openmetadata/fuseki` image advertises version 2; the
+image tag in this repository is not moved by this change. A Fuseki upgraded or rolled back under a
+running server is picked up within five minutes, or at the first refused read. The cost of the
+digest (one `findToBatch` and one reference load of up to 20,000 users per team set and membership
+generation, also for search and a version 1 Fuseki) and of Fuseki's expansion per team set and
+snapshot is not measured; raising the 20,000 ceiling is a cost decision, not a correctness one. A
+protocol version above 2 is assumed to understand the leaf. SQL and search keep listing members
+as before.
