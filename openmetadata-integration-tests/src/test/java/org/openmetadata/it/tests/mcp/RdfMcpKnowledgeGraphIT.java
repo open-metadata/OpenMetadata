@@ -13,10 +13,6 @@
 
 package org.openmetadata.it.tests.mcp;
 
-import org.openmetadata.it.util.SharedResourceLocks;
-import org.junit.jupiter.api.parallel.ResourceLock;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
-import org.openmetadata.it.util.TestTags;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -52,6 +48,8 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.FusekiTestImage;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -61,8 +59,10 @@ import org.openmetadata.it.util.RbacPreferencesFixture.Surface;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -111,7 +111,9 @@ import org.slf4j.LoggerFactory;
 @ExtendWith(TestNamespaceExtension.class)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @org.junit.jupiter.api.Tag(TestTags.RDF)
-@ResourceLock( value = SharedResourceLocks.RDF_AGENT_SPARQL_ACCESS, mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(
+    value = SharedResourceLocks.RDF_AGENT_SPARQL_ACCESS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ResourceLock(value = SharedResourceLocks.MCP_AVAILABILITY, mode = ResourceAccessMode.READ)
 public class RdfMcpKnowledgeGraphIT extends McpTestBase {
   private static final String BASE_URI = "https://open-metadata.org/";

@@ -1,8 +1,5 @@
 package org.openmetadata.it.tests.alerts;
 
-import org.openmetadata.it.util.SharedResourceLocks;
-import org.junit.jupiter.api.parallel.ResourceLock;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -27,12 +24,14 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.it.alerts.AlertScope;
 import org.openmetadata.it.alerts.AlertTrail;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
@@ -62,7 +61,9 @@ import org.openmetadata.service.migration.utils.v210.WebhookSecretsMigration;
  * <p>Isolated: the 2.1.0 data step the upgrade test runs rewrites every alert row on the server.
  */
 @ExtendWith(TestNamespaceExtension.class)
-@ResourceLock( value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(
+    value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION,
+    mode = ResourceAccessMode.READ_WRITE)
 class WebhookSecretsIT {
   private static final int ONE_DAY_SECONDS = 86400;
   private static final String SIGNATURE = "X-OM-Signature";
