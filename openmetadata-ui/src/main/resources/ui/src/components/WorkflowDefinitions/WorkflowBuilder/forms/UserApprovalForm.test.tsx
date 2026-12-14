@@ -249,25 +249,33 @@ describe('UserApprovalForm', () => {
       EmptyAssigneeStrategy.ServiceAndDomainOwners,
     ],
     ['label.domain-owners-then-admins', EmptyAssigneeStrategy.DomainOwners],
-  ])('saves the %s option as the strategy', async (label, strategy) => {
-    const onSave = jest.fn();
-    renderForm(nodeWithStrategy(EmptyAssigneeStrategy.None), onSave);
+  ])(
+    'saves the %s option as the strategy, without the removed cascadeOwners',
+    async (label, strategy) => {
+      const onSave = jest.fn();
+      const legacyNode = nodeWithStrategy(EmptyAssigneeStrategy.None);
+      // A definition stored or opened before 2.1.2 still carries the removed flag.
+      (
+        legacyNode.data.config.assignees as Record<string, unknown>
+      ).cascadeOwners = true;
+      renderForm(legacyNode, onSave);
 
-    fireEvent.click(strategyTrigger());
-    const option = await screen.findByRole('option', { name: label });
+      fireEvent.click(strategyTrigger());
+      const option = await screen.findByRole('option', { name: label });
 
-    expect(
-      screen.getByTestId(`user-approval-empty-assignee-strategy-${strategy}`)
-    ).toBe(option);
+      expect(
+        screen.getByTestId(`user-approval-empty-assignee-strategy-${strategy}`)
+      ).toBe(option);
 
-    fireEvent.click(option);
-    fireEvent.click(screen.getByTestId('save-node-configuration-button'));
+      fireEvent.click(option);
+      fireEvent.click(screen.getByTestId('save-node-configuration-button'));
 
-    const assignees = onSave.mock.calls[0][1].config.assignees;
+      const assignees = onSave.mock.calls[0][1].config.assignees;
 
-    expect(assignees.emptyAssigneeStrategy).toBe(strategy);
-    expect(assignees).not.toHaveProperty('cascadeOwners');
-  });
+      expect(assignees.emptyAssigneeStrategy).toBe(strategy);
+      expect(assignees).not.toHaveProperty('cascadeOwners');
+    }
+  );
 
   it('does not let the strategy change in view mode', () => {
     renderForm(
