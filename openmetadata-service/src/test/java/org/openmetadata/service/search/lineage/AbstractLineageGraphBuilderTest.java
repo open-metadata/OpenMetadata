@@ -23,7 +23,6 @@ import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.lineage.NodeInformation;
-import org.openmetadata.service.search.QueryFilterParser;
 
 class AbstractLineageGraphBuilderTest {
 
@@ -272,52 +271,6 @@ class AbstractLineageGraphBuilderTest {
     assertFalse(result.getUpstreamEdges().containsKey("e2"));
   }
 
-  // --- matchesNodeFilter tests ---
-
-  @Test
-  void matchesNodeFilterReturnsFalseForNullNode() {
-    assertFalse(builder.matchesNodeFilter(null, "{\"term\": {\"tags.tagFQN.keyword\": \"PII\"}}"));
-  }
-
-  @Test
-  void matchesNodeFilterReturnsFalseForNullEntity() {
-    NodeInformation node = new NodeInformation();
-    assertFalse(builder.matchesNodeFilter(node, "{\"term\": {\"tags.tagFQN.keyword\": \"PII\"}}"));
-  }
-
-  @Test
-  void matchesNodeFilterReturnsFalseForEmptyQueryFilter() {
-    NodeInformation node =
-        new NodeInformation()
-            .withEntity(Map.of("name", "test", "tags", List.of(Map.of("tagFQN", "PII"))));
-    assertFalse(builder.matchesNodeFilter(node, ""));
-    assertFalse(builder.matchesNodeFilter(node, (String) null));
-  }
-
-  @Test
-  void matchesNodeFilterMatchesTermQuery() {
-    NodeInformation node =
-        new NodeInformation()
-            .withEntity(
-                Map.of("tags", List.of(Map.of("tagFQN", "PII.Sensitive")), "name", "customers"));
-
-    assertTrue(
-        builder.matchesNodeFilter(
-            node, "{\"term\": {\"tags.tagFQN.keyword\": \"PII.Sensitive\"}}"));
-    assertFalse(
-        builder.matchesNodeFilter(node, "{\"term\": {\"tags.tagFQN.keyword\": \"NonExistent\"}}"));
-  }
-
-  @Test
-  void matchesNodeFilterMatchesQueryString() {
-    NodeInformation node =
-        new NodeInformation()
-            .withEntity(Map.of("description", "Monthly sales report for finance team"));
-
-    assertTrue(builder.matchesNodeFilter(node, "description:sales"));
-    assertFalse(builder.matchesNodeFilter(node, "description:marketing"));
-  }
-
   // --- Helper methods ---
 
   private NodeInformation nodeAtDepth(int depth) {
@@ -341,254 +294,6 @@ class AbstractLineageGraphBuilderTest {
     edgeData.setToEntity(
         new RelationshipRef().withId(UUID.randomUUID()).withFullyQualifiedName(toFqn));
     return edgeData;
-  }
-
-  // ── applyInMemoryFiltersWithPathPreservationForEntityCount ──
-
-  @Test
-  void inMemoryFilter_nullResult_returnsNull() {
-    EntityCountLineageRequest req =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(50);
-    assertNull(builder.applyInMemoryFiltersWithPathPreservationForEntityCount(null, req));
-  }
-
-  @Test
-  void inMemoryFilter_nullRequest_returnsResult() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, new NodeInformation().withNodeDepth(0));
-    SearchLineageResult result = resultWithNodes(nodes);
-    assertNotNull(builder.applyInMemoryFiltersWithPathPreservationForEntityCount(result, null));
-  }
-
-  @Test
-  void inMemoryFilter_emptyQueryFilter_returnsUnfiltered() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, new NodeInformation().withNodeDepth(0));
-    nodes.put("svc.db.schema.t1", new NodeInformation().withNodeDepth(1));
-    SearchLineageResult result = resultWithNodes(nodes);
-    EntityCountLineageRequest req =
-        new EntityCountLineageRequest().withFqn(ROOT_FQN).withFrom(0).withSize(50);
-    SearchLineageResult out =
-        builder.applyInMemoryFiltersWithPathPreservationForEntityCount(result, req);
-    assertEquals(2, out.getNodes().size());
-  }
-
-  @Test
-  void inMemoryFilter_withFilter_keepsOnlyMatchingNodesAndRoot() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeWithEntity(ROOT_FQN, Map.of("fullyQualifiedName", ROOT_FQN)));
-    nodes.put(
-        "svc.db.schema.t1",
-        nodeWithEntity(
-            "svc.db.schema.t1",
-            Map.of(
-                "fullyQualifiedName", "svc.db.schema.t1", "tier", Map.of("tagFQN", "Tier.Tier5"))));
-    nodes.put(
-        "svc.db.schema.t2",
-        nodeWithEntity("svc.db.schema.t2", Map.of("fullyQualifiedName", "svc.db.schema.t2")));
-
-    SearchLineageResult result = new SearchLineageResult();
-    result.setNodes(nodes);
-    result.setUpstreamEdges(new HashMap<>());
-    result.setDownstreamEdges(new HashMap<>());
-
-    EntityCountLineageRequest req =
-        new EntityCountLineageRequest()
-            .withFqn(ROOT_FQN)
-            .withQueryFilter(
-                "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tier.tagFQN\":\"Tier.Tier5\"}}]}}}")
-            .withFrom(0)
-            .withSize(50);
-
-    SearchLineageResult out =
-        builder.applyInMemoryFiltersWithPathPreservationForEntityCount(result, req);
-
-    assertTrue(out.getNodes().containsKey(ROOT_FQN));
-    assertTrue(out.getNodes().containsKey("svc.db.schema.t1"));
-    assertFalse(out.getNodes().containsKey("svc.db.schema.t2"));
-  }
-
-  @Test
-  void inMemoryFilter_withUpstreamEdgesAndMatchingFilter_preservesPathAndFiltersNodes() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(
-        ROOT_FQN,
-        new NodeInformation().withEntity(Map.of("fullyQualifiedName", ROOT_FQN)).withNodeDepth(0));
-    nodes.put(
-        "svc.db.schema.mid",
-        new NodeInformation()
-            .withEntity(Map.of("fullyQualifiedName", "svc.db.schema.mid"))
-            .withNodeDepth(-1));
-    nodes.put(
-        "svc.db.schema.leaf",
-        new NodeInformation()
-            .withEntity(
-                Map.of(
-                    "fullyQualifiedName",
-                    "svc.db.schema.leaf",
-                    "tier",
-                    Map.of("tagFQN", "Tier.Tier1")))
-            .withNodeDepth(-2));
-    nodes.put(
-        "svc.db.schema.unrelated",
-        new NodeInformation()
-            .withEntity(Map.of("fullyQualifiedName", "svc.db.schema.unrelated"))
-            .withNodeDepth(1));
-
-    Map<String, EsLineageData> upstreamEdges = new HashMap<>();
-    upstreamEdges.put("e1", edge("svc.db.schema.mid", ROOT_FQN));
-    upstreamEdges.put("e2", edge("svc.db.schema.leaf", "svc.db.schema.mid"));
-
-    SearchLineageResult input = new SearchLineageResult();
-    input.setNodes(nodes);
-    input.setUpstreamEdges(upstreamEdges);
-    input.setDownstreamEdges(new HashMap<>());
-
-    EntityCountLineageRequest req =
-        new EntityCountLineageRequest()
-            .withFqn(ROOT_FQN)
-            .withQueryFilter(
-                "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tier.tagFQN\":\"Tier.Tier1\"}}]}}}")
-            .withFrom(0)
-            .withSize(50);
-
-    SearchLineageResult out =
-        builder.applyInMemoryFiltersWithPathPreservationForEntityCount(input, req);
-
-    assertTrue(out.getNodes().containsKey(ROOT_FQN));
-    assertTrue(out.getNodes().containsKey("svc.db.schema.leaf"));
-    assertFalse(out.getNodes().containsKey("svc.db.schema.unrelated"));
-    // Intermediate node NOT kept in table view (only matching + root)
-    assertFalse(out.getNodes().containsKey("svc.db.schema.mid"));
-  }
-
-  @Test
-  void inMemoryFilter_multipleNodesSomeMatch_keepsOnlyMatchingAndRoot() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(
-        ROOT_FQN,
-        new NodeInformation().withEntity(Map.of("fullyQualifiedName", ROOT_FQN)).withNodeDepth(0));
-    nodes.put(
-        "svc.db.schema.match1",
-        new NodeInformation()
-            .withEntity(
-                Map.of(
-                    "fullyQualifiedName",
-                    "svc.db.schema.match1",
-                    "tier",
-                    Map.of("tagFQN", "Tier.Tier2")))
-            .withNodeDepth(1));
-    nodes.put(
-        "svc.db.schema.match2",
-        new NodeInformation()
-            .withEntity(
-                Map.of(
-                    "fullyQualifiedName",
-                    "svc.db.schema.match2",
-                    "tier",
-                    Map.of("tagFQN", "Tier.Tier2")))
-            .withNodeDepth(2));
-    nodes.put(
-        "svc.db.schema.nomatch",
-        new NodeInformation()
-            .withEntity(Map.of("fullyQualifiedName", "svc.db.schema.nomatch"))
-            .withNodeDepth(1));
-
-    SearchLineageResult input = new SearchLineageResult();
-    input.setNodes(nodes);
-    input.setUpstreamEdges(new HashMap<>());
-    input.setDownstreamEdges(new HashMap<>());
-
-    EntityCountLineageRequest req =
-        new EntityCountLineageRequest()
-            .withFqn(ROOT_FQN)
-            .withQueryFilter(
-                "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tier.tagFQN\":\"Tier.Tier2\"}}]}}}")
-            .withFrom(0)
-            .withSize(50);
-
-    SearchLineageResult out =
-        builder.applyInMemoryFiltersWithPathPreservationForEntityCount(input, req);
-
-    assertTrue(out.getNodes().containsKey(ROOT_FQN));
-    assertTrue(out.getNodes().containsKey("svc.db.schema.match1"));
-    assertTrue(out.getNodes().containsKey("svc.db.schema.match2"));
-    assertFalse(out.getNodes().containsKey("svc.db.schema.nomatch"));
-  }
-
-  @Test
-  void inMemoryFilter_matchAtDepth2ButNotDepth1_intermediateNotKept() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(
-        ROOT_FQN,
-        new NodeInformation().withEntity(Map.of("fullyQualifiedName", ROOT_FQN)).withNodeDepth(0));
-    nodes.put(
-        "svc.db.schema.depth1",
-        new NodeInformation()
-            .withEntity(Map.of("fullyQualifiedName", "svc.db.schema.depth1"))
-            .withNodeDepth(1));
-    nodes.put(
-        "svc.db.schema.depth2_match",
-        new NodeInformation()
-            .withEntity(
-                Map.of(
-                    "fullyQualifiedName",
-                    "svc.db.schema.depth2_match",
-                    "tier",
-                    Map.of("tagFQN", "Tier.Tier3")))
-            .withNodeDepth(2));
-
-    Map<String, EsLineageData> downstreamEdges = new HashMap<>();
-    downstreamEdges.put("e1", edge(ROOT_FQN, "svc.db.schema.depth1"));
-    downstreamEdges.put("e2", edge("svc.db.schema.depth1", "svc.db.schema.depth2_match"));
-
-    SearchLineageResult input = new SearchLineageResult();
-    input.setNodes(nodes);
-    input.setUpstreamEdges(new HashMap<>());
-    input.setDownstreamEdges(downstreamEdges);
-
-    EntityCountLineageRequest req =
-        new EntityCountLineageRequest()
-            .withFqn(ROOT_FQN)
-            .withQueryFilter(
-                "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tier.tagFQN\":\"Tier.Tier3\"}}]}}}")
-            .withFrom(0)
-            .withSize(50);
-
-    SearchLineageResult out =
-        builder.applyInMemoryFiltersWithPathPreservationForEntityCount(input, req);
-
-    assertTrue(out.getNodes().containsKey(ROOT_FQN));
-    assertTrue(out.getNodes().containsKey("svc.db.schema.depth2_match"));
-    // Table view strips intermediate nodes that don't match the filter
-    assertFalse(out.getNodes().containsKey("svc.db.schema.depth1"));
-  }
-
-  @Test
-  void matchesNodeFilterWithParsedFilterAvoidsDuplicateParsing() {
-    NodeInformation node =
-        new NodeInformation()
-            .withEntity(
-                Map.of("tags", List.of(Map.of("tagFQN", "PII.Sensitive")), "name", "customers"));
-
-    Map<String, java.util.List<String>> parsedFilter =
-        QueryFilterParser.parseFilter("{\"term\": {\"tags.tagFQN.keyword\": \"PII.Sensitive\"}}");
-
-    // Pre-parsed filter overload should give the same result as string overload
-    assertTrue(builder.matchesNodeFilter(node, parsedFilter));
-
-    Map<String, java.util.List<String>> nonMatchingFilter =
-        QueryFilterParser.parseFilter("{\"term\": {\"tags.tagFQN.keyword\": \"NonExistent\"}}");
-    assertFalse(builder.matchesNodeFilter(node, nonMatchingFilter));
-  }
-
-  @Test
-  void matchesNodeFilterWithParsedFilterHandlesNullAndEmpty() {
-    NodeInformation node = new NodeInformation().withEntity(Map.of("name", "test"));
-
-    assertFalse(builder.matchesNodeFilter(node, (Map<String, java.util.List<String>>) null));
-    assertFalse(builder.matchesNodeFilter(node, new HashMap<String, java.util.List<String>>()));
-    assertFalse(builder.matchesNodeFilter(null, QueryFilterParser.parseFilter("name:test")));
   }
 
   // --- paginateList tests ---
@@ -672,63 +377,6 @@ class AbstractLineageGraphBuilderTest {
     assertThrows(IllegalArgumentException.class, () -> builder.validateLayerParameters(request));
   }
 
-  // --- applyInMemoryFiltersWithPathPreservation (SearchLineageRequest variant) ---
-
-  @Test
-  void applyInMemoryFiltersWithPathPreservationReturnsNullForNullResult() {
-    SearchLineageRequest request =
-        new SearchLineageRequest()
-            .withFqn(ROOT_FQN)
-            .withQueryFilter("{\"term\":{\"tags.tagFQN\":\"PII\"}}");
-    assertNull(builder.applyInMemoryFiltersWithPathPreservation(null, request));
-  }
-
-  @Test
-  void applyInMemoryFiltersWithPathPreservationReturnsUnfilteredForEmptyFilter() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put("svc.db.schema.other", nodeAtDepth(1));
-    SearchLineageResult result = resultWithNodes(nodes);
-
-    SearchLineageRequest request = new SearchLineageRequest().withFqn(ROOT_FQN);
-    SearchLineageResult out = builder.applyInMemoryFiltersWithPathPreservation(result, request);
-    assertEquals(2, out.getNodes().size());
-  }
-
-  @Test
-  void applyInMemoryFiltersWithPathPreservationKeepsMatchingNodesAndPaths() {
-    Map<String, NodeInformation> nodes = new HashMap<>();
-    nodes.put(ROOT_FQN, nodeAtDepth(0));
-    nodes.put(
-        "svc.db.schema.mid",
-        new NodeInformation()
-            .withEntity(Map.of("tags", List.of(Map.of("tagFQN", "Internal"))))
-            .withNodeDepth(1));
-    nodes.put(
-        "svc.db.schema.leaf",
-        new NodeInformation()
-            .withEntity(Map.of("tags", List.of(Map.of("tagFQN", "PII.Sensitive"))))
-            .withNodeDepth(2));
-
-    SearchLineageResult result = resultWithNodes(nodes);
-    // Add downstream edges: root -> mid -> leaf
-    Map<String, EsLineageData> downEdges = new HashMap<>();
-    downEdges.put("e1", edge(ROOT_FQN, "svc.db.schema.mid"));
-    downEdges.put("e2", edge("svc.db.schema.mid", "svc.db.schema.leaf"));
-    result.setDownstreamEdges(downEdges);
-
-    SearchLineageRequest request =
-        new SearchLineageRequest()
-            .withFqn(ROOT_FQN)
-            .withQueryFilter("{\"term\":{\"tags.tagFQN\":\"PII.Sensitive\"}}");
-    SearchLineageResult out = builder.applyInMemoryFiltersWithPathPreservation(result, request);
-
-    // Root + leaf (match) + mid (intermediate path)
-    assertTrue(out.getNodes().containsKey(ROOT_FQN));
-    assertTrue(out.getNodes().containsKey("svc.db.schema.leaf"));
-    assertTrue(out.getNodes().containsKey("svc.db.schema.mid"));
-  }
-
   @Test
   void hasNodeLevelFiltersClassifiesStructuralAndNodeFilters() {
     assertFalse(builder.hasNodeLevelFilters("{\"term\":{\"deleted\":false}}"));
@@ -786,8 +434,13 @@ class AbstractLineageGraphBuilderTest {
 
     @Override
     protected Map<String, Map<String, Object>> documentsByHash(
-        Set<String> hashes, EntityCountLineageRequest request) {
+        Set<String> hashes, List<String> includeFields, Boolean includeDeleted) {
       return Map.of();
+    }
+
+    @Override
+    protected Set<String> searchFqnsByHash(Set<String> hashes, String queryFilter) {
+      return Set.of();
     }
 
     TestableLineageGraphBuilder() {
@@ -890,5 +543,106 @@ class AbstractLineageGraphBuilderTest {
     builder.invalidateLineageCacheForFqn("");
 
     assertTrue(builder.checkCacheForTest(request).isPresent());
+  }
+
+  // --- Cache key differentiation tests (bug: omitted fields caused collisions) ---
+
+  @Test
+  void cacheKeyDifferentiatesByLayerFrom() {
+    SearchLineageRequest requestA =
+        new SearchLineageRequest().withFqn(ROOT_FQN).withUpstreamDepth(3).withLayerFrom(0);
+    SearchLineageRequest requestB =
+        new SearchLineageRequest().withFqn(ROOT_FQN).withUpstreamDepth(3).withLayerFrom(100);
+    SearchLineageResult result = new SearchLineageResult().withNodes(new HashMap<>());
+
+    builder.cacheResultForTest(requestA, result);
+
+    assertFalse(
+        builder.checkCacheForTest(requestB).isPresent(),
+        "Requests differing only in layerFrom must not share a cache entry");
+  }
+
+  @Test
+  void cacheKeyDifferentiatesByLayerSize() {
+    SearchLineageRequest requestA =
+        new SearchLineageRequest().withFqn(ROOT_FQN).withUpstreamDepth(3).withLayerSize(50);
+    SearchLineageRequest requestB =
+        new SearchLineageRequest().withFqn(ROOT_FQN).withUpstreamDepth(3).withLayerSize(999);
+    SearchLineageResult result = new SearchLineageResult().withNodes(new HashMap<>());
+
+    builder.cacheResultForTest(requestA, result);
+
+    assertFalse(
+        builder.checkCacheForTest(requestB).isPresent(),
+        "Requests differing only in layerSize must not share a cache entry");
+  }
+
+  @Test
+  void cacheKeyDifferentiatesByIncludeDeleted() {
+    SearchLineageRequest requestA =
+        new SearchLineageRequest().withFqn(ROOT_FQN).withUpstreamDepth(3).withIncludeDeleted(true);
+    SearchLineageRequest requestB =
+        new SearchLineageRequest().withFqn(ROOT_FQN).withUpstreamDepth(3).withIncludeDeleted(false);
+    SearchLineageResult result = new SearchLineageResult().withNodes(new HashMap<>());
+
+    builder.cacheResultForTest(requestA, result);
+
+    assertFalse(
+        builder.checkCacheForTest(requestB).isPresent(),
+        "Requests differing only in includeDeleted must not share a cache entry");
+  }
+
+  @Test
+  void cacheKeyDifferentiatesByIncludeDeletedNullVsFalse() {
+    SearchLineageRequest requestNull =
+        new SearchLineageRequest().withFqn(ROOT_FQN).withUpstreamDepth(3);
+    SearchLineageRequest requestFalse =
+        new SearchLineageRequest().withFqn(ROOT_FQN).withUpstreamDepth(3).withIncludeDeleted(false);
+    SearchLineageResult result = new SearchLineageResult().withNodes(new HashMap<>());
+
+    builder.cacheResultForTest(requestNull, result);
+
+    assertFalse(
+        builder.checkCacheForTest(requestFalse).isPresent(),
+        "Requests differing in includeDeleted (null vs false) must not share a cache entry");
+  }
+
+  @Test
+  void cacheKeyDifferentiatesByIncludeSourceFields() {
+    SearchLineageRequest requestA =
+        new SearchLineageRequest()
+            .withFqn(ROOT_FQN)
+            .withUpstreamDepth(3)
+            .withIncludeSourceFields(Set.of("columns"));
+    SearchLineageRequest requestB =
+        new SearchLineageRequest()
+            .withFqn(ROOT_FQN)
+            .withUpstreamDepth(3)
+            .withIncludeSourceFields(Set.of("columns", "tags"));
+    SearchLineageResult result = new SearchLineageResult().withNodes(new HashMap<>());
+
+    builder.cacheResultForTest(requestA, result);
+
+    assertFalse(
+        builder.checkCacheForTest(requestB).isPresent(),
+        "Requests differing only in includeSourceFields must not share a cache entry");
+  }
+
+  @Test
+  void cacheKeySameRequestProducesCacheHit() {
+    SearchLineageRequest request =
+        new SearchLineageRequest()
+            .withFqn(ROOT_FQN)
+            .withUpstreamDepth(3)
+            .withLayerFrom(10)
+            .withLayerSize(50)
+            .withIncludeDeleted(true)
+            .withIncludeSourceFields(Set.of("columns"));
+    SearchLineageResult result = new SearchLineageResult().withNodes(new HashMap<>());
+
+    builder.cacheResultForTest(request, result);
+
+    assertTrue(
+        builder.checkCacheForTest(request).isPresent(), "Same request must produce a cache hit");
   }
 }

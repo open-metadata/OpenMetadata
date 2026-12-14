@@ -22,7 +22,10 @@ import {
 import userEvent from '@testing-library/user-event';
 import { EntityFields } from '../../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../../enums/search.enum';
-import { getAggregationOptions } from '../../utils/ExploreUtils';
+import {
+  getAggregationOptions,
+  getAggregationOptionsWith,
+} from '../../utils/ExploreUtils';
 import { ExploreQuickFilterField } from './ExplorePage.interface';
 import ExploreQuickFilters from './ExploreQuickFilters';
 import {
@@ -140,6 +143,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 jest.mock('../../utils/ExploreUtils', () => ({
   ...jest.requireActual('../../utils/ExplorePureUtils'),
   getAggregationOptions: jest.fn(),
+  getAggregationOptionsWith: jest.fn(),
 }));
 
 jest.mock('../../utils/ToastUtils', () => ({
@@ -389,6 +393,47 @@ describe('ExploreQuickFilters component', () => {
           undefined
         );
       });
+    });
+
+    it('fetches options through postAggregation when the host passes one', async () => {
+      const postAggregation = jest.fn();
+      const scopedOptions = jest
+        .fn()
+        .mockResolvedValue(mockAdvancedFieldDefaultOptions);
+      (getAggregationOptionsWith as jest.Mock).mockReturnValue(scopedOptions);
+
+      render(
+        <ExploreQuickFilters
+          {...mockProps}
+          independent
+          aggregations={undefined}
+          postAggregation={postAggregation}
+        />
+      );
+
+      await act(async () => {
+        userEvent.click(
+          screen.getByTestId('onGetInitialOptions-database.name')
+        );
+      });
+
+      await waitFor(() => {
+        expect(getAggregationOptionsWith).toHaveBeenCalledWith(postAggregation);
+        expect(scopedOptions).toHaveBeenCalledWith(
+          SearchIndex.TABLE,
+          'database.name',
+          '',
+          expect.any(String),
+          true,
+          false,
+          undefined,
+          false,
+          '',
+          undefined
+        );
+      });
+
+      expect(getAggregationOptions).not.toHaveBeenCalled();
     });
 
     it('should pass optionPageSize to getAggregationOptions', async () => {
