@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** ulixius9
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_looker.py` (`test_a_repository_that_fails_to_clone_deletes_no_data_model`)
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/looker/test_looker.py` (`test_a_repository_that_fails_to_clone_deletes_no_data_model`)
 - **Related:** ADR:2026-10-30-an-empty-seen-set-deletes-the-scope-only-when-the-connector-confirms-its-listing, ADR:2026-11-25-an-ssrs-run-that-could-not-read-every-report-deletes-nothing-stale
 
 ## Context

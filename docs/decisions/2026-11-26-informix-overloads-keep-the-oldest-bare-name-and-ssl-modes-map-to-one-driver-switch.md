@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-26 (initial)
 - **Deciders:** ingestion maintainers
-- **Guard:** `ingestion/tests/unit/topology/database/test_informix.py` (`TestStoredProcedures`, `TestSslPolicy`, `TestTrustServerCertificate`, `TestClasspath`)
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/informix/test_informix.py` (`TestStoredProcedures`, `TestSslPolicy`, `TestTrustServerCertificate`, `TestClasspath`)
 - **Related:** open-metadata/OpenMetadata#34049
 
 ## Context

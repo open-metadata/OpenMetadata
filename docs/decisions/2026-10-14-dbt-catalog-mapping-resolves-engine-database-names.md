@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-14 (initial); v2 2026-10-16 (query lineage); v3 2026-11-26 (query lineage searches the upstreams' services)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `TestCatalogMapping` in `ingestion/tests/unit/test_dbt.py`;
+- **Guard:** `TestCatalogMapping` in `ingestion/tests/unit/ingestion/source/database/dbt/test_dbt.py`;
   `test_dbt_query_lineage_links_the_columns_of_a_wildcard_source_in_another_service` in
   `ingestion/tests/unit/entity_resolution/test_resolver.py`
 - **Related:** issue #34633; PR #35020 (earlier, inference-based approach)

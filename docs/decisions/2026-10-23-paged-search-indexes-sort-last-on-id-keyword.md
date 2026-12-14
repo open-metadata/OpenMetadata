@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-23 (initial)
 - **Deciders:** Shreyansh Verma
-- **Guard:** `ingestion/tests/unit/ometa/test_es_mixin_pagination.py`
+- **Guard:** `ingestion/tests/unit/ingestion/ometa/test_es_mixin_pagination.py`
   (`test_pagination_raises_before_yielding_a_page_with_no_id_tiebreaker`),
   `KnowledgePageIndexMappingTest`
 - **Related:** #36012, open-metadata/openmetadata-collate#7201

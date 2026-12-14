@@ -22,6 +22,7 @@ from testcontainers.core.waiting_utils import wait_for_logs
 from testcontainers.postgres import PostgresContainer
 
 from _openmetadata_testutils.helpers.database_images import postgres_source_image
+from ingestion.tests.integration.ingestion.source.pipeline.prefect.conftest import prefect_server  # noqa: F401
 from metadata.generated.schema.api.policies.createPolicy import CreatePolicyRequest
 from metadata.generated.schema.api.teams.createRole import CreateRoleRequest
 from metadata.generated.schema.api.teams.createUser import CreateUserRequest
@@ -29,7 +30,6 @@ from metadata.generated.schema.entity.teams.role import Role
 from metadata.generated.schema.security.client.openMetadataJWTClientConfig import OpenMetadataJWTClientConfig
 
 from ..conftest import _safe_delete  # noqa: TID252
-from ..prefect.conftest import prefect_server  # noqa: F401, TID252
 
 
 @pytest.fixture(scope="module")

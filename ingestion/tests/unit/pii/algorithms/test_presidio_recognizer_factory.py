@@ -263,6 +263,9 @@ class TestPresidioRecognizerFactory:
         result = PresidioRecognizerFactory.create_recognizer(recognizer_config, "Some.Tag")
 
         assert isinstance(result, EntityRecognizer)
+        assert result.supported_entities == ["EMAIL_ADDRESS"]
+        assert result.supported_language == "en"
+        assert result.context == ["email", "mail"]
 
     @pytest.mark.parametrize(
         ("name", "language", "text", "expected", "entity", "expected_score"),
@@ -890,7 +893,10 @@ def test_generic_date_factory_remains_independent():
             root=PredefinedRecognizer(type="predefined", name=PredefinedRecognizerName.DateRecognizer)
         ),
     )
-    assert isinstance(PresidioRecognizerFactory.create_recognizer(config), ValidatedDateRecognizer)
+    rec = PresidioRecognizerFactory.create_recognizer(config)
+    assert type(rec) is ValidatedDateRecognizer
+    assert rec.name == "DateRecognizer"
+    assert rec.supported_entities == ["DATE_TIME"]
 
 
 @pytest.mark.parametrize("entities", [["PERSON"], ["DATE_TIME", "PERSON"]])

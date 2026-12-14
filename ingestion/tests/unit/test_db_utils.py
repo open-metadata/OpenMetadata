@@ -314,6 +314,7 @@ class TestDbUtils(TestCase):
         self.assertEqual(len(result), 1)
         self.assertIsInstance(result[0], Either)
         self.assertIsNotNone(result[0].right)
+        self.assertEqual(result[0].right, valid_lineage_request)
 
         # Verify mocks were called correctly
         mock_fqn.build.assert_called_once()
@@ -418,23 +419,17 @@ class TestDbUtils(TestCase):
         # Assertions
         self.assertEqual(len(result), 0)
 
-    @patch("metadata.utils.db_utils.get_lineage_by_query")
-    @patch("metadata.utils.db_utils.ConnectionTypeDialectMapper")
     @patch("metadata.utils.db_utils.LineageParser")
     @patch("metadata.utils.db_utils.fqn")
     def test_get_view_lineage_exception_handling(
         self,
         mock_fqn,
         mock_lineage_parser_class,
-        mock_dialect_mapper,
-        mock_get_lineage_by_query,
     ):
         """Test exception handling during lineage generation"""
         # Setup mocks
         mock_fqn.build.return_value = "test_service.test_db.test_schema.test_view"
         self.metadata.get_by_name.return_value = self.table_entity
-
-        mock_dialect_mapper.dialect_of.return_value = Dialect.POSTGRES
 
         # Make LineageParser raise an exception
         mock_lineage_parser_class.side_effect = Exception("Test exception")
@@ -526,27 +521,16 @@ class TestDbUtils(TestCase):
             )
 
     @patch("metadata.utils.db_utils.get_lineage_by_query")
-    @patch("metadata.utils.db_utils.ConnectionTypeDialectMapper")
-    @patch("metadata.utils.db_utils.LineageParser")
     @patch("metadata.utils.db_utils.fqn")
     def test_get_view_lineage_empty_lineage_results(
         self,
         mock_fqn,
-        mock_lineage_parser_class,
-        mock_dialect_mapper,
         mock_get_lineage_by_query,
     ):
         """Test handling when lineage functions return empty results"""
         # Setup mocks
         mock_fqn.build.return_value = "test_service.test_db.test_schema.test_view"
         self.metadata.get_by_name.return_value = self.table_entity
-
-        mock_dialect_mapper.dialect_of.return_value = Dialect.POSTGRES
-
-        mock_lineage_parser = MagicMock()
-        mock_lineage_parser.source_tables = ["source_table"]
-        mock_lineage_parser.target_tables = ["test_view"]
-        mock_lineage_parser_class.return_value = mock_lineage_parser
 
         # Return empty results
         mock_get_lineage_by_query.return_value = []
@@ -565,29 +549,20 @@ class TestDbUtils(TestCase):
 
         # Assertions
         self.assertEqual(len(result), 0)
+        # The real parser reads source_table into test_view, so the query path ran
+        mock_get_lineage_by_query.assert_called_once()
 
     @patch("metadata.utils.db_utils.get_lineage_by_query")
-    @patch("metadata.utils.db_utils.ConnectionTypeDialectMapper")
-    @patch("metadata.utils.db_utils.LineageParser")
     @patch("metadata.utils.db_utils.fqn")
     def test_get_view_lineage_none_lineage_results(
         self,
         mock_fqn,
-        mock_lineage_parser_class,
-        mock_dialect_mapper,
         mock_get_lineage_by_query,
     ):
         """Test handling when lineage functions return None"""
         # Setup mocks
         mock_fqn.build.return_value = "test_service.test_db.test_schema.test_view"
         self.metadata.get_by_name.return_value = self.table_entity
-
-        mock_dialect_mapper.dialect_of.return_value = Dialect.POSTGRES
-
-        mock_lineage_parser = MagicMock()
-        mock_lineage_parser.source_tables = ["source_table"]
-        mock_lineage_parser.target_tables = ["test_view"]
-        mock_lineage_parser_class.return_value = mock_lineage_parser
 
         # Return None
         mock_get_lineage_by_query.return_value = None
@@ -606,6 +581,8 @@ class TestDbUtils(TestCase):
 
         # Assertions
         self.assertEqual(len(result), 0)
+        # The real parser reads source_table into test_view, so the query path ran
+        mock_get_lineage_by_query.assert_called_once()
 
     def test_get_view_lineage_invalid_connection_type(self):
         """Test handling of invalid connection type"""

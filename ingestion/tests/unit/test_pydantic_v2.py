@@ -120,7 +120,8 @@ def test_serialize_as_any_includes_subclass_fields():
 def test_tz_aware_date():
     """Validate how we can create "aware" datetime objects"""
 
-    DateTime(datetime.now())
+    now = datetime.now()
+    assert DateTime(now).root == now
 
 
 def test_any_url():

@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from metadata.profiler.api.models import ProfilerProcessorConfig
 from metadata.sampler.processor import SamplerProcessor
 
 BASE_CONFIG = {
@@ -67,6 +68,7 @@ def test_processor_block_is_optional(processor) -> None:
     sampler_processor = SamplerProcessor.create(config, MagicMock())
 
     assert sampler_processor.profiler_config is not None
+    assert sampler_processor.profiler_config == ProfilerProcessorConfig()
 
 
 @pytest.mark.parametrize(
@@ -93,3 +95,4 @@ def test_profiler_source_accepts_an_absent_processor(processor) -> None:
     )
 
     assert source.profiler_config is not None
+    assert source.profiler_config == ProfilerProcessorConfig()

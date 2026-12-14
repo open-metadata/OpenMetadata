@@ -457,3 +457,94 @@ def test_cli_writes_csv_and_prints_the_summary(ingestion, tmp_path):
     assert "| placed | 1 |" in result.stdout
     with output.open() as stream:
         assert [row["path"] for row in csv.DictReader(stream)] == ["unit/utils/test_fqn.py"]
+
+
+def test_smell_check_fails_only_when_a_file_gains_smells(ingestion, tmp_path):
+    write_test(
+        ingestion, "unit/utils/test_fqn.py", "from metadata.utils import fqn\n\ndef test_fqn():\n    fqn.build()\n"
+    )
+    baseline = tmp_path / "baseline.json"
+    script = Path(__file__).resolve().parents[2] / "scripts/python_test_inventory.py"
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(script), "--root", str(ingestion), *args], capture_output=True, text=True, check=False
+        )
+
+    assert run("--write-baseline", str(baseline)).returncode == 0
+    assert run("--check", str(baseline)).returncode == 0
+    write_test(
+        ingestion,
+        "unit/utils/test_new.py",
+        "from metadata.utils import fqn\n\ndef test_new():\n    assert fqn.build() is not None\n",
+    )
+    result = run("--check", str(baseline))
+    assert result.returncode == 1
+    assert "unit/utils/test_new.py: weak_only 0 -> 1" in result.stdout
+    write_test(
+        ingestion,
+        "unit/utils/test_new.py",
+        "from metadata.utils import fqn\n\ndef test_new():\n    assert fqn.build() == 'x'\n",
+    )
+    write_test(
+        ingestion,
+        "unit/utils/test_fqn.py",
+        "from metadata.utils import fqn\n\ndef test_fqn():\n    assert fqn.build() == 'x'\n",
+    )
+    assert run("--check", str(baseline)).returncode == 0
+
+
+def test_only_functions_pytest_collects_are_counted():
+    tree = ast.parse(
+        dedent(
+            """
+            import pytest
+            from unittest import TestCase
+
+            class OverrideConnection:
+                def test_connection(self):
+                    pass
+
+            @pytest.fixture
+            def test_connection():
+                return 1
+
+            class TestCollected:
+                def test_one(self):
+                    assert 1 == 1
+
+            class Legacy(TestCase):
+                def test_two(self):
+                    self.assertEqual(1, 1)
+
+            def test_three():
+                assert 1 == 1
+            """
+        )
+    )
+    assert [function.name for function in collect_test_functions(tree)] == ["test_one", "test_two", "test_three"]
+
+
+def test_smell_totals_may_not_grow_over_the_base_baseline_even_when_the_baseline_is_rewritten(ingestion, tmp_path):
+    write_test(
+        ingestion,
+        "unit/utils/test_fqn.py",
+        "from metadata.utils import fqn\n\ndef test_fqn():\n    assert fqn.build() == 'x'\n",
+    )
+    base = tmp_path / "base.json"
+    script = Path(__file__).resolve().parents[2] / "scripts/python_test_inventory.py"
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(script), "--root", str(ingestion), *args], capture_output=True, text=True, check=False
+        )
+
+    assert run("--write-baseline", str(base)).returncode == 0
+    write_test(
+        ingestion, "unit/utils/test_new.py", "from metadata.utils import fqn\n\ndef test_new():\n    fqn.build()\n"
+    )
+    rewritten = tmp_path / "rewritten.json"
+    run("--write-baseline", str(rewritten))
+    result = run("--check", str(rewritten), "--check-total", str(base))
+    assert result.returncode == 1
+    assert "no_assertion total 0 -> 1" in result.stdout

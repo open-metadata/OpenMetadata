@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-01 (initial)
 - **Deciders:** ulixius9
 - **Guard:** `TestStoredProcedureHistoryIsSpooled` in
-  `ingestion/tests/unit/lineage/test_stored_procedure_lineage.py`
+  `ingestion/tests/unit/ingestion/lineage/test_stored_procedure_lineage.py`
 - **Related:** #38995, #38997
 
 ## Context

@@ -162,7 +162,7 @@ for file_path in MISSING_IMPORTS:
 # Pydantic field_validator here that rejects these characters at
 # construction time -- that would make it impossible to ever construct the
 # raw-named object that transform_entity_names is meant to encode, breaking
-# tests in tests/unit/models/test_custom_basemodel_validation.py.
+# tests in tests/unit/profiler/test_custom_basemodel_validation.py.
 generated_files = Path(f"{ingestion_path}src/metadata/generated/schema").rglob("*.py")
 
 patterns_to_remove = [

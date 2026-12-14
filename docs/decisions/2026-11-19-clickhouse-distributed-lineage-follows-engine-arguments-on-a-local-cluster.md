@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-19 (initial); v2 2026-11-27 (sink-owned deletion)
 - **Deciders:** FreakingMind
-- **Guard:** `TestDistributedTableLineage` in `ingestion/tests/unit/topology/database/test_clickhouse_lineage_utils.py`
+- **Guard:** `TestDistributedTableLineage` in `ingestion/tests/unit/ingestion/source/database/clickhouse/test_clickhouse_lineage_utils.py`
 - **Related:** #37174, #37827, ADR:2026-11-05-connectors-adapt-view-lineage-parsing
 
 ## Context

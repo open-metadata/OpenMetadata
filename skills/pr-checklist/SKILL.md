@@ -151,7 +151,7 @@ changed=$(git diff --name-only --diff-filter=d origin/main...HEAD -- . | sed 's|
 } | sort -u > /tmp/affected-tests.txt
 ```
 This finds `from metadata.x.y import z`. It misses `from metadata.x import y`, so also add the
-connector's `tests/integration/<connector>/` directory when you change a connector.
+connector's `tests/integration/ingestion/source/<type>/<connector>/` directory when you change a connector.
 
 For PR creation, run the focused checks selected for changed behavior and report the remainder
 as pending. For merge readiness, run the full affected list. Integration tests need a local server (`./docker/run_local_docker.sh -m no-ui -i false`) and Docker, for testcontainers:

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-22 (initial)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `ingestion/tests/unit/test_dbt_python_models.py` (`TestDbtModelLanguage`)
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/dbt/test_dbt_python_models.py` (`TestDbtModelLanguage`)
 - **Related:** [#38330](https://github.com/open-metadata/OpenMetadata/issues/38330), [#37092](https://github.com/open-metadata/OpenMetadata/issues/37092)
 
 ## Context

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-02 (initial); v2 2026-11-02 (a day with no row gets a zero)
 - **Deciders:** Hex connector maintainers (review of the Hex components, run history and app views PR)
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_hex_components_runs_usage.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/hex/test_hex_components_runs_usage.py`
   (`test_weekly_usage_follows_hex`, `test_views_that_age_out_still_write_the_day`)
 - **Related:** ADR:2026-11-02-run-changing-dashboard-custom-properties-are-patched-after-the-dashboard
 
