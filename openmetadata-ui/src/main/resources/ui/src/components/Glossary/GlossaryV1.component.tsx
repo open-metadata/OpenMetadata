@@ -102,7 +102,7 @@ const GlossaryV1 = ({
   const navigate = useNavigate();
   const [activeGlossaryTerm, setActiveGlossaryTerm] =
     useState<GlossaryTerm | null>(null);
-  const { getEntityPermission } = usePermissionProvider();
+  const { getEntityPermissionByFqn } = usePermissionProvider();
   const [isLoading, setIsLoading] = useState(true);
   const [isPermissionLoading, setIsPermissionLoading] = useState(false);
   const { setGlossaryFunctionRef } = useGlossaryStore();
@@ -175,9 +175,9 @@ const GlossaryV1 = ({
 
   const fetchGlossaryPermission = async () => {
     try {
-      const response = await getEntityPermission(
+      const response = await getEntityPermissionByFqn(
         ResourceEntity.GLOSSARY,
-        selectedData?.id as string
+        selectedData?.fullyQualifiedName as string
       );
       setGlossaryPermission(response);
 
@@ -191,9 +191,9 @@ const GlossaryV1 = ({
 
   const fetchGlossaryTermPermission = async () => {
     try {
-      const response = await getEntityPermission(
+      const response = await getEntityPermissionByFqn(
         ResourceEntity.GLOSSARY_TERM,
-        selectedData?.id as string
+        selectedData?.fullyQualifiedName as string
       );
       setGlossaryTermPermission(response);
 
