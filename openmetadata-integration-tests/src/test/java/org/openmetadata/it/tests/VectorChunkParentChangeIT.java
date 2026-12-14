@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,6 +19,7 @@ import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -51,10 +53,13 @@ import org.openmetadata.service.search.vector.VectorEmbeddingHandler;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 
 /**
- * A schema's owner, domain or tags reach its tables' vector chunk documents, so the access filter
+ * A parent's owner, domain or tags reach its children's vector chunk documents, so the access filter
  * that {@code /v1/search/vector/query} applies on the chunks agrees with the per-entity permission
- * check after the schema changes: tables that become viewable are returned, tables that stop being
- * viewable are neither returned nor counted, and a table with a value of its own keeps it.
+ * check after the parent changes: children that become viewable are returned, children that stop
+ * being viewable are neither returned nor counted, and a child with a value of its own keeps it.
+ * The parents are a schema (its tables), a domain (its sub-domains) and a data product moved to
+ * another domain (its assets and the tables of a schema among them). Every child has several
+ * chunks, and every chunk must carry what its header records.
  *
  * <p>The server has no embedding provider here, so each test builds the vector service over the
  * server's cluster with a provider that hashes words into a small vector, puts it and its handler
@@ -68,6 +73,8 @@ class VectorChunkParentChangeIT {
   private static final Duration WAIT = Duration.ofSeconds(90);
   private static final String CHUNK_INDEX_PREFIX = "vector_chunk_parent_change_it_";
   private static final String QUERY = "orders ledger";
+  private static final String LONG_TEXT = " orders ledger entry".repeat(400);
+  private static final int PAGE = 50;
   private static final int DIMENSION = 32;
   private static final RequestOptions JSON_PATCH =
       RequestOptions.builder().header("Content-Type", "application/json-patch+json").build();
@@ -99,7 +106,15 @@ class VectorChunkParentChangeIT {
     List<String> tables() {
       return List.of(inheriting.get(0), inheriting.get(1), ownValue);
     }
+
+    Audience audience() {
+      return new Audience(caller, "tables", Entity.TABLE, tables());
+    }
   }
+
+  /** A restricted caller, and the entities of one type it is asked about. */
+  private record Audience(
+      OpenMetadataClient caller, String collection, String entityType, List<String> ids) {}
 
   /** Words hashed into a small vector, so a query shares dimensions with the text it names. */
   private static final class HashedWordsProvider extends EmbeddingClient {
@@ -186,13 +201,13 @@ class VectorChunkParentChangeIT {
       throws Exception {
     Change change = new Change(field, true);
     Fixture fixture = fixture(ns, change);
-    awaitVectorSearchAgreesWithThePermissionCheck(fixture, Set.of());
+    awaitVectorSearchAgreesWithThePermissionCheck(fixture.audience(), Set.of());
 
     patch("databaseSchemas", fixture.schemaId(), field, fixture.visibleValue());
 
     Set<String> expected =
         field == Inherited.TAGS ? Set.copyOf(fixture.tables()) : Set.copyOf(fixture.inheriting());
-    awaitVectorSearchAgreesWithThePermissionCheck(fixture, expected);
+    awaitVectorSearchAgreesWithThePermissionCheck(fixture.audience(), expected);
   }
 
   @ParameterizedTest
@@ -201,48 +216,107 @@ class VectorChunkParentChangeIT {
       throws Exception {
     Change change = new Change(field, false);
     Fixture fixture = fixture(ns, change);
-    awaitVectorSearchAgreesWithThePermissionCheck(fixture, Set.copyOf(fixture.tables()));
+    awaitVectorSearchAgreesWithThePermissionCheck(fixture.audience(), Set.copyOf(fixture.tables()));
 
     patch("databaseSchemas", fixture.schemaId(), field, fixture.hiddenValue());
 
-    awaitVectorSearchAgreesWithThePermissionCheck(fixture, Set.of(fixture.ownValue()));
+    awaitVectorSearchAgreesWithThePermissionCheck(fixture.audience(), Set.of(fixture.ownValue()));
   }
 
   /**
-   * The tables the caller may view by the permission check are {@code expected}, and vector search
-   * returns exactly those, with a total that counts only those, also on a page smaller than them.
+   * A sub-domain inherits its parent domain's owners. Its {@code parent.id} is not in the static
+   * domain mapping, so the listing must match it the way the update-by-query does.
+   */
+  @Test
+  void aDomainOwnerChangeReachesItsSubDomainsChunks(TestNamespace ns) throws Exception {
+    String caller = user(ns, "subdomain_caller", "!isOwner()", List.of());
+    String other = user(ns, "subdomain_other", null, List.of());
+    String parent = domain(ns, "parent", null, refs(idOfUser(other), Entity.USER));
+    String subDomain = domain(ns, "sub", fqnOf("/v1/domains/", parent), null);
+    awaitChunks(List.of(subDomain));
+    Audience audience = new Audience(client(caller), "domains", Entity.DOMAIN, List.of(subDomain));
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of());
+
+    patch("domains", parent, Inherited.OWNERS, refs(idOfUser(caller), Entity.USER));
+
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(subDomain));
+  }
+
+  /**
+   * A data product moved to another domain takes its assets with it: a table it holds, and a
+   * schema whose table inherits the schema's domain. The caller of the old domain loses both
+   * tables in vector search, and the caller of the new one gains them.
+   */
+  @Test
+  void aDataProductMovedToAnotherDomainTakesItsAssetsAndTheirTablesWithIt(TestNamespace ns)
+      throws Exception {
+    String from = domain(ns, "dp_from", null, null);
+    String to = domain(ns, "dp_to", null, null);
+    String fromCaller =
+        user(ns, "dp_from_caller", "!hasDomain()", List.of(fqnOf("/v1/domains/", from)));
+    String toCaller = user(ns, "dp_to_caller", "!hasDomain()", List.of(fqnOf("/v1/domains/", to)));
+    String schemaFqn = schema(ns, Inherited.DOMAINS, refs(from, Entity.DOMAIN));
+    String schemaId = idOf("/v1/databaseSchemas/name/" + schemaFqn);
+    String inheriting = table(ns, schemaFqn, "dp_inherits", null, null);
+    String asset = table(ns, schemaFqn, "dp_asset", Inherited.DOMAINS, refs(from, Entity.DOMAIN));
+    List<String> tables = List.of(inheriting, asset);
+    awaitChunks(tables);
+    String dataProduct =
+        dataProduct(
+            ns,
+            from,
+            List.of(
+                refs(schemaId, Entity.DATABASE_SCHEMA).get(0), refs(asset, Entity.TABLE).get(0)));
+    Audience losing = new Audience(client(fromCaller), "tables", Entity.TABLE, tables);
+    Audience gaining = new Audience(client(toCaller), "tables", Entity.TABLE, tables);
+    awaitVectorSearchAgreesWithThePermissionCheck(losing, Set.copyOf(tables));
+    awaitVectorSearchAgreesWithThePermissionCheck(gaining, Set.of());
+
+    patch("dataProducts", dataProduct, Inherited.DOMAINS, refs(to, Entity.DOMAIN));
+
+    awaitVectorSearchAgreesWithThePermissionCheck(gaining, Set.copyOf(tables));
+    awaitVectorSearchAgreesWithThePermissionCheck(losing, Set.of());
+  }
+
+  /**
+   * The entities the caller may view by the permission check are {@code expected}, and vector
+   * search returns exactly those, with a total that counts only their chunks, also on a page of
+   * one. Every chunk of every entity carries the access fields its header records, so no chunk of a
+   * set whose header was rewritten keeps older values.
    */
   private void awaitVectorSearchAgreesWithThePermissionCheck(
-      Fixture fixture, Set<String> expected) {
+      Audience audience, Set<String> expected) {
     Awaitility.await("the permission check settles")
         .atMost(WAIT)
         .pollInterval(Duration.ofMillis(500))
-        .untilAsserted(() -> assertEquals(expected, viewable(fixture)));
+        .untilAsserted(() -> assertEquals(expected, viewable(audience)));
     Awaitility.await("vector search agrees with the permission check")
         .atMost(WAIT)
         .pollInterval(Duration.ofSeconds(1))
         .untilAsserted(
             () -> {
-              assertEquals(expected, vectorHits(fixture, 10).parents(), "returned tables");
-              assertEquals(expected.size(), vectorHits(fixture, 1).total(), "total on a page of 1");
+              assertEquals(expected, vectorHits(audience, PAGE).parents(), "returned entities");
+              assertEquals(
+                  chunkCount(expected), vectorHits(audience, 1).total(), "total on a page of 1");
+              audience.ids().forEach(this::assertEveryChunkCarriesItsHeadersAccessFields);
             });
   }
 
   private record VectorPage(Set<String> parents, long total) {}
 
-  private VectorPage vectorHits(Fixture fixture, int size) throws Exception {
+  private VectorPage vectorHits(Audience audience, int size) throws Exception {
     ObjectNode body = MAPPER.createObjectNode();
     body.put("query", QUERY);
     body.put("size", size);
     body.put("k", 100);
     body.put("threshold", 0.0);
     ObjectNode filters = body.putObject("filters");
-    filters.putArray("entityType").add(Entity.TABLE);
+    filters.putArray("entityType").add(audience.entityType());
     ArrayNode parents = filters.putArray("parentId");
-    fixture.tables().forEach(parents::add);
+    audience.ids().forEach(parents::add);
     JsonNode response =
         MAPPER.readTree(
-            fixture
+            audience
                 .caller()
                 .getHttpClient()
                 .executeForString(HttpMethod.POST, "/v1/search/vector/query", body.toString()));
@@ -251,21 +325,57 @@ class VectorChunkParentChangeIT {
     return new VectorPage(returned, response.path("totalHits").asLong());
   }
 
-  private static Set<String> viewable(Fixture fixture) {
-    return fixture.tables().stream()
-        .filter(table -> canView(fixture.caller(), table))
+  private static Set<String> viewable(Audience audience) {
+    return audience.ids().stream()
+        .filter(id -> canView(audience.caller(), "/v1/" + audience.collection() + "/" + id))
         .collect(Collectors.toSet());
   }
 
-  private static boolean canView(OpenMetadataClient caller, String tableId) {
+  private static boolean canView(OpenMetadataClient caller, String path) {
     boolean viewable;
     try {
-      caller.getHttpClient().executeForString(HttpMethod.GET, "/v1/tables/" + tableId, null);
+      caller.getHttpClient().executeForString(HttpMethod.GET, path, null);
       viewable = true;
     } catch (Exception refused) {
       viewable = false;
     }
     return viewable;
+  }
+
+  private long chunkCount(Set<String> parentIds) {
+    return parentIds.stream().mapToLong(id -> chunk(id, 0).path("chunkCount").asLong()).sum();
+  }
+
+  private void assertEveryChunkCarriesItsHeadersAccessFields(String parentId) {
+    JsonNode header = chunk(parentId, 0);
+    int count = header.path("chunkCount").asInt();
+    assertTrue(count >= 3, parentId + " has several chunks, so the other chunks are updated");
+    for (int i = 1; i < count; i++) {
+      JsonNode other = chunk(parentId, i);
+      for (String field : List.of("owners", "domains", "tags", "policyTags")) {
+        assertEquals(
+            valueOf(header, field), valueOf(other, field), parentId + "_" + i + " " + field);
+      }
+    }
+  }
+
+  private static JsonNode valueOf(JsonNode chunk, String field) {
+    JsonNode value = chunk.path(field);
+    return value.isMissingNode() || value.isNull() || value.isEmpty() ? null : value;
+  }
+
+  private JsonNode chunk(String parentId, int index) {
+    try {
+      return MAPPER
+          .readTree(
+              service.executeGenericRequest(
+                  "GET",
+                  "/" + service.getChunkIndexName() + "/_doc/" + parentId + "_" + index,
+                  null))
+          .path("_source");
+    } catch (Exception e) {
+      throw new IllegalStateException("Could not read chunk " + index + " of " + parentId, e);
+    }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -338,7 +448,7 @@ class VectorChunkParentChangeIT {
     ObjectNode body = MAPPER.createObjectNode();
     body.put("name", ns.shortPrefix(name));
     body.put("databaseSchema", schemaFqn);
-    body.put("description", "orders ledger table " + name);
+    body.put("description", "orders ledger table " + name + LONG_TEXT);
     ObjectNode column = body.putArray("columns").addObject();
     column.put("name", "id");
     column.put("dataType", "BIGINT");
@@ -413,11 +523,41 @@ class VectorChunkParentChangeIT {
   }
 
   private static String domain(TestNamespace ns, String name) throws Exception {
+    return domain(ns, name, null, null);
+  }
+
+  private static String domain(TestNamespace ns, String name, String parentFqn, JsonNode owners)
+      throws Exception {
     ObjectNode body = MAPPER.createObjectNode();
     body.put("name", ns.shortPrefix(name));
     body.put("domainType", "Aggregate");
-    body.put("description", "vector chunk parent change");
+    body.put("description", "orders ledger domain " + name + LONG_TEXT);
+    if (parentFqn != null) {
+      body.put("parent", parentFqn);
+    }
+    if (owners != null) {
+      body.set("owners", owners);
+    }
     return post("/v1/domains", body).path("id").asText();
+  }
+
+  private static String dataProduct(TestNamespace ns, String domainId, List<JsonNode> assets)
+      throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix("dp"));
+    body.put("description", "vector chunk parent change");
+    body.putArray("domains").add(fqnOf("/v1/domains/", domainId));
+    JsonNode created = post("/v1/dataProducts", body);
+    ObjectNode bulk = MAPPER.createObjectNode();
+    ArrayNode refs = bulk.putArray("assets");
+    assets.forEach(refs::add);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/dataProducts/" + created.path("fullyQualifiedName").asText() + "/assets/add",
+            bulk.toString());
+    return created.path("id").asText();
   }
 
   private static String classification(TestNamespace ns) throws Exception {
