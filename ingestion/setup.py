@@ -445,6 +445,7 @@ plugins: dict[str, set[str]] = {
     "openlineage": {*COMMONS["kafka"], *COMMONS["nats"]},
     "oracle": {"oracledb>=3.4.2,<4", DATA_DIFF["oracle"]},
     "pgspider": {"psycopg2-binary", "sqlalchemy-pgspider"},
+    "pinecone": {VERSIONS["pandas"], VERSIONS["numpy"]},  # REST API through requests
     "pinotdb": {"pinotdb~=5.0"},
     "postgres": {*COMMONS["postgres"]},
     "powerbi": {

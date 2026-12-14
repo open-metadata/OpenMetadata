@@ -1,0 +1,27 @@
+{
+  "name": "Pinecone",
+  "displayName": "Pinecone Test Connection",
+  "description": "This Test Connection validates the API key and that the project's indexes and their namespaces can be listed.",
+  "steps": [
+    {
+      "name": "CheckAccess",
+      "description": "Validate that the API key can call the Pinecone control plane.",
+      "errorMessage": "Failed to connect to Pinecone, please validate the API key and the API URL.",
+      "mandatory": true,
+      "shortCircuit": true,
+      "category": "ConnectionGate"
+    },
+    {
+      "name": "GetSchemas",
+      "description": "List the indexes of the project.",
+      "errorMessage": "Failed to list indexes, please validate that the API key can read the project's indexes.",
+      "mandatory": true
+    },
+    {
+      "name": "GetTables",
+      "description": "Read the namespaces of the first index.",
+      "errorMessage": "Failed to list the namespaces of an index, please validate that the API key can read index data.",
+      "mandatory": false
+    }
+  ]
+}
