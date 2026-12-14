@@ -24,6 +24,8 @@ import org.openmetadata.service.migration.utils.v212.DataProductLineageRebuild;
 import org.openmetadata.service.migration.utils.v212.DataProductLineageSelfLoopRepair;
 import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
 import org.openmetadata.service.migration.utils.v212.LogicalTestSuitePipelineMigration;
+import org.openmetadata.service.migration.utils.v212.PipelineRunIdCollationAlignment;
+import org.openmetadata.service.migration.utils.v212.PipelineStatusTableMigration;
 import org.openmetadata.service.migration.utils.v212.RelationshipTypeRepair;
 import org.openmetadata.service.migration.utils.v212.ServiceAndDomainOwnersStrategyMigration;
 
@@ -88,5 +90,17 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         DataProductLineageRebuild.STEP_NAME,
         () -> DataProductLineageRebuild.rebuildAll(handle, MYSQL));
+    // Before the move, while the run table is empty: its pipelineId must compare with
+    // pipeline_entity.id, which keeps the collation the database had when it was first set up.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PipelineRunIdCollationAlignment.STEP_NAME,
+        () -> PipelineRunIdCollationAlignment.alignOnMySql(handle));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PipelineStatusTableMigration.STEP_NAME,
+        () -> PipelineStatusTableMigration.moveRuns(handle, MYSQL));
   }
 }
