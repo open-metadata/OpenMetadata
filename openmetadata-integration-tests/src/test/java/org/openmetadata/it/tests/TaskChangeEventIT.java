@@ -79,7 +79,13 @@ import org.openmetadata.service.jdbi3.TaskRepository;
 public class TaskChangeEventIT {
 
   private static final String EVENTS_PATH = "/v1/events";
-  private static final Duration EVENT_TIMEOUT = Duration.ofSeconds(60);
+
+  /**
+   * Approval tasks, workflow binding and the Cancelled event of a superseded run all wait on the
+   * one WorkflowEventConsumer the whole parallel lane shares; it has been seen 77 seconds behind.
+   */
+  private static final Duration EVENT_TIMEOUT = Duration.ofMinutes(3);
+
   private static final Duration QUIET_PERIOD = Duration.ofSeconds(5);
   private static final String STATUS = "status";
   private static final String RESOLUTION = "resolution";
