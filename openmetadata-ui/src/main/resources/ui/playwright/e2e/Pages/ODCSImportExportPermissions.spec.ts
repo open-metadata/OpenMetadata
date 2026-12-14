@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect, Page } from '@playwright/test';
+import { Browser, BrowserContext, expect, Page } from '@playwright/test';
 import { ODCS_VALID_BASIC_YAML } from '../../constant/dataContracts';
 import { migratedTo } from '../../constant/migration';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
@@ -30,6 +30,7 @@ import {
   navigateToContractTab,
   openODCSImportDropdown,
 } from '../../utils/odcsImportExport';
+import { captureRecoverableStorageState } from '../../utils/storageStateRecovery';
 import { test as base } from '../fixtures/pages';
 
 // Policy rules for dataContract EditAll permissions
@@ -72,6 +73,25 @@ const dataContractViewPolicy = new PolicyClass();
 const dataContractViewRole = new RolesClass();
 const dataContractViewUser = new UserClass();
 
+type StorageState = Awaited<ReturnType<BrowserContext['storageState']>>;
+
+// Each custom-policy user signs in once, in beforeAll; every test restores
+// that session instead of signing in again.
+let dataContractEditState: StorageState;
+let dataContractViewState: StorageState;
+
+const captureSignedInState = async (browser: Browser, user: UserClass) => {
+  const context = await browser.newContext();
+
+  try {
+    await user.signIn(await context.newPage());
+
+    return await captureRecoverableStorageState(context);
+  } finally {
+    await context.close();
+  }
+};
+
 const MOVED_TO = migratedTo.browser(
   'src/test/browser/data-contracts/DataContractOdcsPermissions.browser.test.tsx'
 );
@@ -81,14 +101,12 @@ const test = base.extend<{
   dataContractViewPage: Page;
 }>({
   dataContractEditPage: async ({ browser }, use) => {
-    const page = await browser.newPage();
-    await dataContractEditUser.signIn(page);
+    const page = await browser.newPage({ storageState: dataContractEditState });
     await use(page);
     await page.close();
   },
   dataContractViewPage: async ({ browser }, use) => {
-    const page = await browser.newPage();
-    await dataContractViewUser.signIn(page);
+    const page = await browser.newPage({ storageState: dataContractViewState });
     await use(page);
     await page.close();
   },
@@ -228,6 +246,16 @@ test.describe(
       });
 
       await afterAction();
+
+      // After the roles are assigned, so each session carries its permissions.
+      dataContractEditState = await captureSignedInState(
+        browser,
+        dataContractEditUser
+      );
+      dataContractViewState = await captureSignedInState(
+        browser,
+        dataContractViewUser
+      );
     });
 
     test.afterAll(async ({ browser }) => {
