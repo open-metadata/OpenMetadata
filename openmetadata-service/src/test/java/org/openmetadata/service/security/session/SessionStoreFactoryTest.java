@@ -33,7 +33,8 @@ class SessionStoreFactoryTest {
 
     final SessionStore store = SessionStoreFactory.create(new NoopCacheProvider(), config);
 
-    assertInstanceOf(JdbcSessionStore.class, store);
+    final CurrentKeySessionStore wrapped = assertInstanceOf(CurrentKeySessionStore.class, store);
+    assertInstanceOf(JdbcSessionStore.class, wrapped.delegate());
   }
 
   @Test
@@ -44,7 +45,8 @@ class SessionStoreFactoryTest {
 
     final SessionStore store = SessionStoreFactory.create(new NoopCacheProvider(), config);
 
-    assertInstanceOf(JdbcSessionStore.class, store);
+    final CurrentKeySessionStore wrapped = assertInstanceOf(CurrentKeySessionStore.class, store);
+    assertInstanceOf(JdbcSessionStore.class, wrapped.delegate());
   }
 
   @Test
@@ -60,7 +62,8 @@ class SessionStoreFactoryTest {
 
     final SessionStore store = SessionStoreFactory.create(provider, config);
 
-    assertInstanceOf(RedisSessionStore.class, store);
+    final CurrentKeySessionStore wrapped = assertInstanceOf(CurrentKeySessionStore.class, store);
+    assertInstanceOf(RedisSessionStore.class, wrapped.delegate());
   }
 
   @Test

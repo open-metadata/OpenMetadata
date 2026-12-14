@@ -46,16 +46,16 @@ public final class SessionStoreFactory {
             : CacheConfig.SessionStoreMode.auto;
     if (mode == CacheConfig.SessionStoreMode.jdbc) {
       LOG.info("SessionStore backend: JDBC (explicitly configured via cache.sessionStore=jdbc)");
-      return new JdbcSessionStore();
+      return new CurrentKeySessionStore(new JdbcSessionStore());
     }
     final boolean useRedis =
         mode == CacheConfig.SessionStoreMode.redis
             || (config != null && config.provider == CacheConfig.Provider.redis);
     if (useRedis) {
-      return createRedisStore(provider, config);
+      return new CurrentKeySessionStore(createRedisStore(provider, config));
     }
     LOG.info("SessionStore backend: JDBC (user_session table)");
-    return new JdbcSessionStore();
+    return new CurrentKeySessionStore(new JdbcSessionStore());
   }
 
   private static SessionStore createRedisStore(
