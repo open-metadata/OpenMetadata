@@ -83,7 +83,9 @@ const Harness = ({
   editMode = false,
   intake = NO_INTAKE,
   defaultValues = GLOSSARY_TERM_FORM_DEFAULTS,
+  canCreateProperty = false,
 }: {
+  canCreateProperty?: boolean;
   editMode?: boolean;
   intake?: GlossaryTermIntakeFormState;
   defaultValues?: GlossaryTermFormValues;
@@ -93,6 +95,7 @@ const Harness = ({
   return (
     <>
       <AddGlossaryTermForm
+        canCreateProperty={canCreateProperty}
         editMode={editMode}
         form={form}
         intake={intake}
@@ -248,5 +251,22 @@ describe('AddGlossaryTermForm', () => {
     rerender(<Harness editMode />);
 
     expect(screen.queryByTestId('extension-fields')).not.toBeInTheDocument();
+  });
+
+  it('shows no properties section when the parent defines none', () => {
+    renderWithQueryClient(<Harness />);
+
+    expect(
+      screen.queryByTestId('glossary-term-properties-section')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('add-property-row')).not.toBeInTheDocument();
+    expect(screen.queryByText('label.property-plural')).not.toBeInTheDocument();
+  });
+
+  it('offers only an add property action when the parent defines none and the user can create one', () => {
+    renderWithQueryClient(<Harness canCreateProperty />);
+
+    expect(screen.getByTestId('add-property-row')).toBeInTheDocument();
+    expect(screen.queryByText('label.property-plural')).not.toBeInTheDocument();
   });
 });

@@ -21,6 +21,7 @@ import {
   TaskStatusGroup,
 } from '../../../../rest/tasksAPI';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
+import TaskListV1 from '../../../ActivityFeed/ActivityFeedList/TaskListV1.component';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
 import TestCaseIncidentTab from './TestCaseIncidentTab.component';
 
@@ -262,6 +263,15 @@ describe('TestCaseIssueTab', () => {
 
     expect(mockUseActivityFeedProviderValue.setActiveTask).toHaveBeenCalledWith(
       MOCK_TASK_DATA[1]
+    );
+  });
+
+  it('hands the task list the provider setter, which no selection changes', async () => {
+    renderWithQueryClient(<TestCaseIncidentTab />);
+    await screen.findByText('TaskListV1');
+
+    expect((TaskListV1 as jest.Mock).mock.lastCall[0].onTaskClick).toBe(
+      mockUseActivityFeedProviderValue.setActiveTask
     );
   });
 

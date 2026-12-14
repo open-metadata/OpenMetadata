@@ -47,35 +47,37 @@ function EmptyWidgetPlaceholder({
       color="secondary"
       data-testid={widgetKey}
       size="lg">
-      <Card.Content className="tw:flex tw:h-full tw:flex-col">
-        {isEditable && (
-          <Box align="center" direction="row" gap={2} justify="end">
-            {/* Grid drag handle: react-grid-layout starts a drag on mousedown here. */}
-            <span
-              aria-hidden
-              className="drag-widget-icon tw:flex tw:cursor-grab tw:text-fg-quaternary tw:active:cursor-grabbing"
-              data-testid="drag-widget-button">
-              <DotsGrid className="tw:size-4" />
-            </span>
-            <ButtonUtility
-              aria-label={t('label.remove-entity', {
-                entity: t('label.widget'),
-              })}
-              data-testid="remove-widget-button"
-              icon={XClose}
-              size="lg"
-              onPress={handleCloseClick}
+      <Card.Content className="tw:h-full">
+        <Box className="tw:h-full tw:min-h-0" direction="col">
+          {isEditable && (
+            <Box align="center" direction="row" gap={2} justify="end">
+              {/* Grid drag handle: react-grid-layout starts a drag on mousedown here. */}
+              <span
+                aria-hidden
+                className="drag-widget-icon tw:flex tw:cursor-grab tw:text-fg-quaternary tw:active:cursor-grabbing"
+                data-testid="drag-widget-button">
+                <DotsGrid className="tw:size-4" />
+              </span>
+              <ButtonUtility
+                aria-label={t('label.remove-entity', {
+                  entity: t('label.widget'),
+                })}
+                data-testid="remove-widget-button"
+                icon={XClose}
+                size="lg"
+                onPress={handleCloseClick}
+              />
+            </Box>
+          )}
+          <div className="tw:relative tw:flex-1">
+            <CreatePlaceholder
+              buttonId="add-widget-button"
+              heading={t('label.widget')}
+              icon={<LayoutGrid01 />}
+              onCreate={handleAddClick}
             />
-          </Box>
-        )}
-        <div className="tw:relative tw:flex-1">
-          <CreatePlaceholder
-            buttonId="add-widget-button"
-            heading={t('label.widget')}
-            icon={<LayoutGrid01 />}
-            onCreate={handleAddClick}
-          />
-        </div>
+          </div>
+        </Box>
       </Card.Content>
     </Card>
   );

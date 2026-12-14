@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.container.ContainerResponseContext;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -37,6 +38,7 @@ import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -82,6 +84,40 @@ class ChangeEventsTest {
         PasswordEntityMasker.PASSWORD_MASK,
         event.getChangeDescription().getFieldsUpdated().getFirst().getNewValue());
     assertEquals(original, JsonUtils.pojoToJson(server));
+  }
+
+  @Test
+  void maskedResponseSerializesTheViewAndRecordsTheOriginalChange() {
+    ChangeDescription change =
+        new ChangeDescription()
+            .withPreviousVersion(0.1)
+            .withFieldsUpdated(
+                List.of(new FieldChange().withName("description").withNewValue("updated")));
+    Glossary original =
+        new Glossary()
+            .withId(UUID.randomUUID())
+            .withName("sales")
+            .withFullyQualifiedName("sales")
+            .withVersion(0.2)
+            .withDescription("updated")
+            .withChangeDescription(change);
+    Glossary masked =
+        JsonUtils.deepCopy(original, Glossary.class)
+            .withDescription(null)
+            .withChangeDescription(null);
+    RestUtil.MaskedEntity<Glossary> body = new RestUtil.MaskedEntity<>(original, masked);
+    ContainerResponseContext response = mock(ContainerResponseContext.class);
+    when(response.hasEntity()).thenReturn(true);
+    when(response.getEntity()).thenReturn(body);
+    when(response.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER))
+        .thenReturn(EventType.ENTITY_UPDATED.value());
+
+    ChangeEvent event =
+        ChangeEvents.getChangeEventFromResponseContext(response, "editor").orElseThrow();
+
+    assertEquals(JsonUtils.pojoToJsonNode(masked), JsonUtils.pojoToJsonNode(body));
+    assertEquals(change, event.getChangeDescription());
+    assertSame(original, event.getEntity());
   }
 
   @Test
@@ -169,6 +205,23 @@ class ChangeEventsTest {
         ChangeEvents.getUpdatedField(new ChangeEvent().withChangeDescription(description));
 
     assertEquals(Set.of("description", Entity.FIELD_EXTENSION, "owners"), updatedFields);
+  }
+
+  @Test
+  void getUpdatedFieldKeepsGlossaryPropertyChangesUnderTheirOwnField() {
+    ChangeDescription description =
+        new ChangeDescription()
+            .withFieldsAdded(List.of(new FieldChange().withName("propertyValues.owners")))
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange().withName("propertyValues.description"),
+                    new FieldChange().withName("propertyDefinitions.tags")))
+            .withFieldsDeleted(List.of(new FieldChange().withName("propertyValues.a.b")));
+
+    Set<String> updatedFields =
+        ChangeEvents.getUpdatedField(new ChangeEvent().withChangeDescription(description));
+
+    assertEquals(Set.of("propertyValues", "propertyDefinitions"), updatedFields);
   }
 
   @Test
@@ -286,5 +339,74 @@ class ChangeEventsTest {
           changeEvent.getChangeDescription().getFieldsUpdated().getFirst().getName());
       assertEquals(fullEntityReference, contractSpy.getEntity());
     }
+  }
+
+  @Test
+  void aResponseThatShowsItsCallerACopyRecordsTheStoredEntity() {
+    GlossaryTerm stored = termHolding("5f1c0c1e-0000-4000-8000-000000000001", "hidden-from-caller");
+    GlossaryTerm shown = termHolding("5f1c0c1e-0000-4000-8000-000000000001");
+    ContainerResponseContext response = updateResponse(RecordedEntity.shownAs(shown, stored));
+
+    ChangeEvent event =
+        ChangeEvents.getChangeEventFromResponseContext(response, "alice").orElseThrow();
+
+    assertSame(stored, event.getEntity());
+    assertEquals(
+        "[\"5f1c0c1e-0000-4000-8000-000000000001\",\"hidden-from-caller\"]",
+        event.getChangeDescription().getFieldsAdded().getFirst().getNewValue());
+  }
+
+  @Test
+  void aChangeEventBodyShownAsACopyRecordsTheStoredEvent() {
+    GlossaryTerm stored = termHolding("5f1c0c1e-0000-4000-8000-000000000001", "hidden-from-caller");
+    ChangeEvent storedEvent =
+        new ChangeEvent().withEventType(EventType.ENTITY_UPDATED).withEntity(stored);
+    ChangeEvent shownEvent =
+        ChangeEventHandler.copyChangeEvent(storedEvent)
+            .withEntity(termHolding("5f1c0c1e-0000-4000-8000-000000000001"));
+    ContainerResponseContext response =
+        updateResponse(RecordedEntity.shownAs(shownEvent, storedEvent));
+
+    ChangeEvent event =
+        ChangeEvents.getChangeEventFromResponseContext(response, "alice").orElseThrow();
+
+    assertSame(storedEvent, event);
+  }
+
+  @Test
+  void aResponseThatShowsTheStoredEntityRecordsIt() {
+    GlossaryTerm stored = termHolding("5f1c0c1e-0000-4000-8000-000000000001");
+    ContainerResponseContext response = updateResponse(stored);
+
+    ChangeEvent event =
+        ChangeEvents.getChangeEventFromResponseContext(response, "alice").orElseThrow();
+
+    assertSame(stored, event.getEntity());
+  }
+
+  private static ContainerResponseContext updateResponse(Object body) {
+    ContainerResponseContext response = mock(ContainerResponseContext.class);
+    when(response.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER))
+        .thenReturn(EventType.ENTITY_UPDATED.value());
+    when(response.hasEntity()).thenReturn(true);
+    when(response.getEntity()).thenReturn(body);
+    return response;
+  }
+
+  private static GlossaryTerm termHolding(String... ids) {
+    return new GlossaryTerm()
+        .withId(UUID.fromString("5f1c0c1e-0000-4000-8000-0000000000aa"))
+        .withName("customer")
+        .withFullyQualifiedName("sales.customer")
+        .withVersion(0.2)
+        .withPropertyValues(Map.of("steward", List.of(ids)))
+        .withChangeDescription(
+            new ChangeDescription()
+                .withPreviousVersion(0.1)
+                .withFieldsAdded(
+                    List.of(
+                        new FieldChange()
+                            .withName("propertyValues.steward")
+                            .withNewValue(JsonUtils.pojoToJson(List.of(ids))))));
   }
 }

@@ -68,8 +68,14 @@ const renderBody = (
     </ContextCard>
   );
 
+const loadIconLookup = async () => {
+  const { unmount } = renderBody({});
+  await screen.findByTestId('context-card-icon-tile');
+  unmount();
+};
+
 describe('EntityHoverCardBody', () => {
-  it('renders every slot the view carries', () => {
+  it('renders every slot the view carries', async () => {
     renderBody({});
 
     expect(screen.getByTestId('context-card-status')).toHaveTextContent(
@@ -78,7 +84,9 @@ describe('EntityHoverCardBody', () => {
     expect(screen.getByTestId('context-card-title')).toHaveTextContent(
       'dim_address'
     );
-    expect(screen.getByRole('img', { name: 'Table' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('img', { name: 'Table' })
+    ).toBeInTheDocument();
     expect(screen.getByTestId('context-card-description')).toBeInTheDocument();
     expect(screen.getByTestId('context-card-visual')).toHaveTextContent(
       'VARCHAR(10)'
@@ -123,13 +131,30 @@ describe('EntityHoverCardBody', () => {
     expect(screen.queryByTestId('context-card-no-access')).toBeNull();
   });
 
-  it('leaves the icon tile out for a type with no icon', () => {
+  it("shows the title at once and draws the type's glyph", async () => {
+    renderBody({});
+
+    expect(screen.getByTestId('context-card-title')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('context-card-icon-tile')
+    ).toBeInTheDocument();
+  });
+
+  it('draws the glyph on first paint once the icon lookup has loaded', async () => {
+    await loadIconLookup();
+    renderBody({});
+
+    expect(screen.getByTestId('context-card-icon-tile')).toBeInTheDocument();
+  });
+
+  it('leaves the icon tile out for a type with no icon', async () => {
+    await loadIconLookup();
     renderBody({ view: { ...VIEW, entityType: 'unknownType' } });
 
     expect(screen.queryByTestId('context-card-icon-tile')).toBeNull();
   });
 
-  it("draws an app's own icon in the tile, as its settings page does", () => {
+  it("draws an app's own icon in the tile, as its settings page does", async () => {
     const getAppIcon = jest
       .spyOn(applicationsClassBase, 'getAppIcon')
       .mockReturnValue(() => <svg data-testid="data-insights-icon" />);
@@ -142,10 +167,10 @@ describe('EntityHoverCardBody', () => {
       },
     });
 
+    expect(
+      await screen.findByTestId('context-card-icon-tile')
+    ).toContainElement(screen.getByTestId('data-insights-icon'));
     expect(getAppIcon).toHaveBeenCalledWith('DataInsightsApplication');
-    expect(screen.getByTestId('context-card-icon-tile')).toContainElement(
-      screen.getByTestId('data-insights-icon')
-    );
 
     getAppIcon.mockRestore();
   });

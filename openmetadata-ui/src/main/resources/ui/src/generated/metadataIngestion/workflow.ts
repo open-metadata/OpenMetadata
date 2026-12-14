@@ -2591,6 +2591,11 @@ export interface AirflowConnectionObject {
      */
     environmentId?: string;
     /**
+     * Microsoft Fabric REST API base URL. Change it only for a workspace with workspace-level
+     * private link.
+     */
+    apiEndpoint?: string;
+    /**
      * The Microsoft Fabric workspace ID where the pipelines are located.
      */
     workspaceId?: string;
@@ -6297,6 +6302,16 @@ export interface Pipeline {
      */
     markDeletedTopics?: boolean;
     /**
+     * Number of messages to sample from each topic when 'Generate Sample Data' is enabled.
+     * Sampling stops early, with fewer messages, when a topic has no more to read within the
+     * per-topic polling window. Pub/Sub does not sample messages.
+     *
+     * No. of messages to fetch during sample data ingestion.
+     *
+     * Number of sample rows to ingest when 'Generate Sample Data' is enabled
+     */
+    sampleDataCount?: number;
+    /**
      * Regex to only fetch topics that matches the pattern.
      */
     topicFilterPattern?: FilterPattern;
@@ -6336,12 +6351,6 @@ export interface Pipeline {
      * information
      */
     enableAutoClassification?: boolean;
-    /**
-     * No. of messages to fetch during sample data ingestion.
-     *
-     * Number of sample rows to ingest when 'Generate Sample Data' is enabled
-     */
-    sampleDataCount?: number;
     /**
      * Option to turn on/off storing sample data. If enabled, we will ingest sample data for
      * each topic.
@@ -6712,8 +6721,6 @@ export interface Pipeline {
  *
  * RDF indexing application configuration.
  *
- * Scheduled RDF inference materialization configuration.
- *
  * Configuration for the AutoPilot Application.
  */
 export interface CollateAIAppConfig {
@@ -6889,8 +6896,6 @@ export interface CollateAIAppConfig {
     enableDistributedClaim?: boolean;
     /**
      * Force cache warmup even if another instance is detected (use with caution).
-     *
-     * Recompute every rule even when no rule is dirty.
      */
     force?: boolean;
     /**
@@ -6927,11 +6932,6 @@ export interface CollateAIAppConfig {
      * request retries.
      */
     relationshipIsolationMaxFailures?: number;
-    /**
-     * Optional rule that must exist. The run still computes every rule, because rules read each
-     * other's conclusions.
-     */
-    ruleName?: string;
     /**
      * Enter the retention period for comments on Activity Events in days. Use 0 to retain
      * activity comments forever.

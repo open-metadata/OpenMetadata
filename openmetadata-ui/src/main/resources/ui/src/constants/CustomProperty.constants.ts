@@ -128,6 +128,16 @@ export const ENTITY_REFERENCE_OPTIONS = [
     value: 'metric',
     label: 'Metric',
   },
+  {
+    key: 'domain',
+    value: 'domain',
+    label: 'Domain',
+  },
+  {
+    key: 'dataProduct',
+    value: 'dataProduct',
+    label: 'Data Product',
+  },
 ];
 
 // supported date formats on backend

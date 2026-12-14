@@ -14,13 +14,25 @@
 package org.openmetadata.mcp.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.mcp.util.PageCursor;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.PolicyDeniedException;
+import org.openmetadata.service.security.auth.CatalogSecurityContext;
 
 /**
  * Pins the keyset arm of the unified pagination contract. {@code get_test_definitions} pages with
@@ -29,6 +41,27 @@ import org.openmetadata.mcp.util.PageCursor;
  * with no {@code after} emits neither {@code hasMore} nor {@code nextCursor}.
  */
 class TestDefinitionsToolTest {
+
+  @ParameterizedTest
+  @ValueSource(strings = {"TABLE", "unknown"})
+  void refusedCallerIsAuthorizedBeforePreparingTheListing(String entityType) {
+    Authorizer authorizer = mock(Authorizer.class);
+    CatalogSecurityContext context =
+        new CatalogSecurityContext(() -> "caller", "https", "JWT", Set.of());
+    PolicyDeniedException refusal = new PolicyDeniedException("ViewBasic denied");
+    doThrow(refusal).when(authorizer).authorize(any(), any(), any());
+    doThrow(new AssertionError("A refused request must not compile a list scope"))
+        .when(authorizer)
+        .listScope(any(), any(), any());
+
+    try (var entities = mockStatic(Entity.class)) {
+      assertThatThrownBy(
+              () ->
+                  new TestDefinitionsTool()
+                      .execute(authorizer, context, Map.of("entityType", entityType)))
+          .isSameAs(refusal);
+    }
+  }
 
   @Test
   void nativeAfterBecomesKeysetNextCursorAndTotalSurfaces() {

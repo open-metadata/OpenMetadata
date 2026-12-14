@@ -21,6 +21,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { Pipeline, Task } from '../../../generated/entity/data/pipeline';
 import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
+import { usePaging } from '../../../hooks/paging/usePaging';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import { PipelineTaskTab } from './PipelineTaskTab';
 
@@ -186,7 +187,11 @@ const renderPipelineTaskTab = (
     ...permissions,
   };
 
-  return render(<PipelineTaskTab />);
+  return render(
+    <MemoryRouter>
+      <PipelineTaskTab />
+    </MemoryRouter>
+  );
 };
 
 describe('PipelineTaskTab', () => {
@@ -266,7 +271,11 @@ describe('PipelineTaskTab', () => {
       EditAll: true,
     } as OperationPermission;
 
-    render(<PipelineTaskTab />);
+    render(
+      <MemoryRouter>
+        <PipelineTaskTab />
+      </MemoryRouter>
+    );
 
     expect(
       getRenderedProps('description', mockTasks[0]).hasEditPermission
@@ -356,5 +365,49 @@ describe('PipelineTaskTab', () => {
         { ...pipelineTasks[2], tags: [selectedTag] },
       ],
     });
+  });
+});
+
+describe('PipelineTaskTab task search', () => {
+  const MockedTable = jest.requireMock('../../common/Table/TableV2');
+  const lastTableProps = () => MockedTable.mock.calls.at(-1)[0];
+  const rowNames = () =>
+    lastTableProps().dataSource.map((task: Task) => task.name);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('filters the tasks, keeps the panel navigation in step and goes back to the first page', () => {
+    renderPipelineTaskTab();
+
+    expect(rowNames()).toEqual(['extract', 'load']);
+
+    const [lastPaging] = (usePaging as jest.Mock).mock.results.slice(-1);
+    const { handlePageChange } = lastPaging.value;
+
+    act(() => lastTableProps().searchProps.onSearch('load task'));
+
+    expect(rowNames()).toEqual(['load']);
+    expect(lastTableProps().searchProps.searchValue).toBe('load task');
+    expect(
+      mockUseGenericContextResult.setDisplayedColumns
+    ).toHaveBeenLastCalledWith([expect.objectContaining({ name: 'load' })]);
+    expect(handlePageChange).toHaveBeenCalledWith(1, {
+      cursorType: null,
+      cursorValue: undefined,
+    });
+  });
+
+  it('shows the no-results placeholder when nothing matches', () => {
+    renderPipelineTaskTab();
+
+    act(() => lastTableProps().searchProps.onSearch('no-such-task'));
+
+    expect(rowNames()).toEqual([]);
+
+    render(lastTableProps().locale.emptyText);
+
+    expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
   });
 });

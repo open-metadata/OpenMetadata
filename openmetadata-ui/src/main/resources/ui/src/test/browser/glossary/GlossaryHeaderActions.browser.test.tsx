@@ -230,7 +230,16 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
         await fetch(`/api/v1/glossaryTerms/name/${fqn}`)
       ).json()) as GlossaryTerm;
       const moves: unknown[] = [];
+      const checks: unknown[] = [];
       worker.use(
+        http.post(
+          '/api/v1/glossaryTerms/:id/moveCheck',
+          async ({ request }) => {
+            checks.push(await request.json());
+
+            return HttpResponse.json({ problems: [], total: 0 });
+          }
+        ),
         // The dialog polls the term until it sits under the new parent. No
         // FQN, so the dialog closes in place instead of routing to a new page.
         http.get('/api/v1/glossaryTerms/:id', ({ params }) => {
@@ -293,6 +302,22 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
         );
       }
       await userEvent.click(node);
+
+      // The server allows the move, so Save is enabled once the check is back.
+      await expect
+        .element(modal.getByRole('button', { name: 'Save' }))
+        .toBeEnabled();
+
+      expect(checks).toEqual([
+        {
+          parent: expect.objectContaining(
+            target === 'term'
+              ? { id: parent.id, type: 'glossaryTerm' }
+              : { id: OTHER.id, type: 'glossary' }
+          ),
+        },
+      ]);
+
       await userEvent.click(modal.getByRole('button', { name: 'Save' }));
 
       await expect
@@ -310,6 +335,90 @@ describe('Glossary page header', suiteTimeout(150_000), () => {
       ]);
     }
   );
+
+  test('the change-parent dialog lists what stops the move and keeps Save disabled', async () => {
+    serveGlossaryPage([
+      {
+        glossary: GLOSSARY,
+        terms: [{ name: 'PW_Header_Term' }, { name: 'PW_New_Parent' }],
+      },
+    ]);
+    const parentFqn = `${GLOSSARY.fullyQualifiedName}.PW_New_Parent`;
+    const parent = (await (
+      await fetch(`/api/v1/glossaryTerms/name/${parentFqn}`)
+    ).json()) as GlossaryTerm;
+    const moves: unknown[] = [];
+    worker.use(
+      http.get('/api/v1/search/query', ({ request }) =>
+        new URL(request.url).searchParams.get('getHierarchy') === 'true'
+          ? HttpResponse.json([
+              { ...GLOSSARY, children: [{ ...parent, children: [] }] },
+            ])
+          : undefined
+      ),
+      http.post('/api/v1/glossaryTerms/:id/moveCheck', () =>
+        HttpResponse.json({
+          problems: [
+            {
+              term: `${GLOSSARY.fullyQualifiedName}.PW_Header_Term`,
+              property: 'owner_team',
+              kind: 'valueNotCovered',
+            },
+            {
+              term: `${GLOSSARY.fullyQualifiedName}.PW_Header_Term.Child`,
+              property: 'steward',
+              kind: 'requiredValueMissing',
+            },
+          ],
+          total: 3,
+        })
+      ),
+      http.put('/api/v1/glossaryTerms/:id/moveAsync', async ({ request }) => {
+        moves.push(await request.json());
+
+        return HttpResponse.json({ jobId: 'move-job-1' });
+      })
+    );
+    await renderApp(`/glossary/${GLOSSARY.fullyQualifiedName}.PW_Header_Term`);
+
+    await expect
+      .element(page.getByTestId('entity-header-display-name'), {
+        timeout: scaled(60_000),
+      })
+      .toHaveTextContent('PW_Header_Term');
+
+    await networkIdle();
+
+    await openManageMenu('change-parent-button');
+    const modal = page.getByTestId('change-parent-hierarchy-modal');
+    await userEvent.click(modal.getByTestId('change-parent-select'));
+    await userEvent.fill(
+      page.getByPlaceholder('Search Glossary Terms'),
+      'PW_New_Parent'
+    );
+    await userEvent.click(page.getByTestId(`tree-node-${parentFqn}`));
+
+    const problems = modal.getByTestId('glossary-term-move-problems');
+
+    await expect
+      .element(problems)
+      .toHaveTextContent(
+        `${GLOSSARY.fullyQualifiedName}.PW_Header_Term holds a value for owner_team that no property at the new parent or glossary accepts.`
+      );
+    await expect
+      .element(problems)
+      .toHaveTextContent(
+        `${GLOSSARY.fullyQualifiedName}.PW_Header_Term.Child has no value for steward, which is required at the new parent or glossary. Add the value first.`
+      );
+    await expect.element(problems).toHaveTextContent('and 1 more');
+    await expect
+      .element(modal.getByRole('button', { name: 'Save' }))
+      .toBeDisabled();
+
+    await networkIdle();
+
+    expect(moves).toEqual([]);
+  });
 
   test('cancelling the change-parent dialog sends nothing', async () => {
     serveGlossaryPage([

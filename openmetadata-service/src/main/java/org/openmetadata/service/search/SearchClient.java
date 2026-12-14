@@ -19,8 +19,10 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 public interface SearchClient
     extends IndexManagementClient,
@@ -979,6 +981,12 @@ public interface SearchClient
     return null;
   }
 
+  /**
+   * The concrete indexes {@code indexExpression} reaches whose {@code owners} field is mapped but
+   * not nested ({@link NonNestedOwnerIndexes}).
+   */
+  NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression) throws IOException;
+
   boolean isClientAvailable();
 
   boolean isNewClientAvailable();
@@ -1016,6 +1024,14 @@ public interface SearchClient
 
   default ExecutorService getAsyncExecutor() {
     return asyncExecutor;
+  }
+
+  /**
+   * Runs a task on the shared async pool. Its thread never serves HTTP, so each task starts and ends
+   * with a clean per-request context (e.g. no entity cached on the thread by an earlier task).
+   */
+  default void submitAsync(Runnable task) {
+    getAsyncExecutor().submit(() -> PerRequestContextCleaner.runInCleanContext(task));
   }
 
   SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException;
