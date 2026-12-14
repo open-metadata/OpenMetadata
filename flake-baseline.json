@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-13T03:12:11Z",
+  "generatedAt": "2026-12-14T03:11:30Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "46797462641",
-      "sourceSha": "df1fdcdc27e790a4b18b36e61047c04177f09401",
-      "recordedAt": "2026-12-02T03:31:52Z"
-    },
     {
       "runId": "47022470483",
       "sourceSha": "456e505ba0e3f8df83f1a2fd326fb6958ccccc66",
@@ -53,6 +48,11 @@
       "runId": "49057680350",
       "sourceSha": "773fe88b448e2f843db02793908527725db32d80",
       "recordedAt": "2026-12-13T03:12:11Z"
+    },
+    {
+      "runId": "49200277336",
+      "sourceSha": "7a754be8082168320b709117f742d5409884c8fb",
+      "recordedAt": "2026-12-14T03:11:30Z"
     }
   ],
   "entries": {
@@ -140,6 +140,16 @@
       "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
       "hardFailure": false
     },
+    "chromium :: Features/AIMode/PersonaSettings.spec.ts :: Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved": {
+      "observations": [
+        "49200277336"
+      ],
+      "project": "chromium",
+      "file": "Features/AIMode/PersonaSettings.spec.ts",
+      "title": "Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved",
+      "lastSeenSha": "7a754be8082168320b709117f742d5409884c8fb",
+      "hardFailure": false
+    },
     "chromium :: Features/ContextCenterArchive.spec.ts :: Context Center - Archive Page \u203a full document lifecycle: folder expand icon, upload, delete, restore, and permanent delete": {
       "observations": [
         "48458604872"
@@ -170,15 +180,25 @@
       "lastSeenSha": "156ea637e7aa75cc75d3b7b087ce73c114f00bd1",
       "hardFailure": false
     },
-    "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for mlModel -> dashboardDataModel": {
+    "chromium :: Pages/GlossaryTermProperties.spec.ts :: Glossary term properties \u203a markdown and entity reference values \u203a stores an entity reference picked from search": {
       "observations": [
-        "46797462641"
+        "49200277336"
       ],
       "project": "chromium",
-      "file": "Pages/Lineage/DataAssetLineage.spec.ts",
-      "title": "Column Level Lineage \u203a Column lineage for mlModel -> dashboardDataModel",
-      "lastSeenSha": "df1fdcdc27e790a4b18b36e61047c04177f09401",
-      "hardFailure": false
+      "file": "Pages/GlossaryTermProperties.spec.ts",
+      "title": "Glossary term properties \u203a markdown and entity reference values \u203a stores an entity reference picked from search",
+      "lastSeenSha": "7a754be8082168320b709117f742d5409884c8fb",
+      "hardFailure": true
+    },
+    "chromium :: Pages/GlossaryWithoutProperties.spec.ts :: Glossary without properties behaves as before \u203a editing the description, the owners and the tags writes no property field": {
+      "observations": [
+        "49200277336"
+      ],
+      "project": "chromium",
+      "file": "Pages/GlossaryWithoutProperties.spec.ts",
+      "title": "Glossary without properties behaves as before \u203a editing the description, the owners and the tags writes no property field",
+      "lastSeenSha": "7a754be8082168320b709117f742d5409884c8fb",
+      "hardFailure": true
     },
     "chromium :: Pages/Lineage/DataAssetLineage.spec.ts :: Column Level Lineage \u203a Column lineage for searchIndex -> dashboardDataModel": {
       "observations": [
