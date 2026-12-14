@@ -2,6 +2,7 @@ package org.openmetadata.service.lineage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -13,13 +14,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageBand;
 import org.openmetadata.schema.api.lineage.LineageLens;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -73,6 +78,8 @@ class LineageSceneLoaderTest {
               assertTrue(request.getQueryFilter().contains("PII.Sensitive"));
               assertEquals(1, request.getUpstreamDepth());
               assertEquals(2, request.getDownstreamDepth());
+              // A scene is a page: a filter is applied to the whole lineage, then cut at its size.
+              assertEquals(Boolean.TRUE, request.getGraphPage());
               return LineageSceneLoader.emptyLineage();
             });
 
@@ -126,6 +133,21 @@ class LineageSceneLoaderTest {
     assertTrue(loaded.sampled());
     assertTrue(loaded.lineage().getNodes().containsKey("neighbor"));
     assertTrue(loaded.lineage().getNodes().containsKey(FOCUS + ".success"));
+  }
+
+  @Test
+  void crossLinksOfAFocusedPageAreDrawnAsEdges() {
+    EsLineageData tree = new EsLineageData().withDocId("tree");
+    EsLineageData cross = new EsLineageData().withDocId("cross");
+    SearchLineageResult page =
+        LineageSceneLoader.emptyLineage()
+            .withDownstreamEdges(new LinkedHashMap<>(Map.of("tree", tree)))
+            .withCrossEdges(new HashMap<>(Map.of("cross", cross)));
+
+    SearchLineageResult drawn = LineageSceneLoader.withCrossLinksAsEdges(page);
+
+    assertEquals(Map.of("tree", tree, "cross", cross), drawn.getDownstreamEdges());
+    assertNull(drawn.getCrossEdges());
   }
 
   private static LineageSceneRequest request() {
