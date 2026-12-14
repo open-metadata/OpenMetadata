@@ -921,6 +921,22 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
   }
 
   /**
+   * What a dry-run row leaves for the next row of the same test case: the parsed row plus what the
+   * real import keeps from the stored test case, namely its id and its generatedBy, so a later row
+   * still has the parameters a shape freezes checked.
+   */
+  static TestCase dryRunSnapshot(TestCase parsed, TestCase stored) {
+    TestCase snapshot = JsonUtils.deepCopy(parsed, TestCase.class);
+    if (stored != null && snapshot.getGeneratedBy() == null) {
+      snapshot.setGeneratedBy(stored.getGeneratedBy());
+    }
+    if (snapshot.getId() == null) {
+      snapshot.setId(stored != null ? stored.getId() : UUID.randomUUID());
+    }
+    return snapshot;
+  }
+
+  /**
    * Runs the checks {@link #prepareInternal} runs for a test case, minus the basic test suite, so a
    * CSV dry run creates nothing. The dry run and the real import run the same check of what a
    * shape freezes, so the dry run reports a row that changes it. It takes the stored test the row
@@ -2683,6 +2699,7 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
     private boolean hasBatchedIndexUpdates;
     private final List<UUID> importedTestCaseIds = new ArrayList<>();
     private final Map<String, UUID> importedTestSuiteIds = new HashMap<>();
+    private final Map<String, TestCase> dryRunTestCases = new HashMap<>();
     private final EntityRepository<EntityInterface<?>> versioningRepo =
         (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(TEST_SUITE);
     private final SubjectContext subjectContext;
@@ -2724,6 +2741,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
       int writesInBatch = 0;
       try {
         while (recordIndex < csvRecords.size()) {
+          // getTagLabels aborts a row by clearing this flag. Reset it per row so one bad row
+          // does not drop the tags of every row after it.
+          processRecord = true;
           CSVRecord csvRecord = getNextRecord(printer, csvRecords);
           if (csvRecord == null) {
             return; // Error has already been logged by getNextRecord
@@ -2789,6 +2809,9 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                     List.of(
                         Pair.of(10, TagLabel.TagSource.CLASSIFICATION),
                         Pair.of(11, TagLabel.TagSource.GLOSSARY)));
+            if (!processRecord) {
+              continue;
+            }
             testCase.withTags(tagLabels);
 
             // Get repository instance first
@@ -2802,16 +2825,23 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
                     parsedLink.getFullyQualifiedFieldValue(), EntityInterfaceUtil.quoteName(name));
             testCase.setFullyQualifiedName(testCaseFqn);
             testCase.setEntityFQN(parsedLink.getFullyQualifiedFieldValue());
-            TestCase stored = repository.findByNameOrNull(testCaseFqn, Include.ALL);
+            TestCase stored =
+                importResult.getDryRun() && dryRunTestCases.containsKey(testCaseFqn)
+                    ? dryRunTestCases.get(testCaseFqn)
+                    : TestCaseWriteAuthRequests.loadStoredForUpdate(repository, testCaseFqn);
             boolean isUpdate = stored != null;
+            if (isUpdate) {
+              // The CSV format has no owner column, so keep the stored direct owners instead of
+              // letting updateOwnersForImport clear them.
+              testCase.setOwners(TestCaseWriteAuthRequests.directOwners(stored.getOwners()));
+            }
 
-            // A row can name any table, so it is checked as the matching REST write, before
-            // anything
-            // is created for it (e.g. the table's test suite)
+            // A row can name any table, so it is checked as the matching REST write,
+            // before anything is created for it (e.g. the table's test suite)
             authorizeRowForAny(
                 () ->
                     isUpdate
-                        ? TestCaseWriteAuthRequests.forUpdate(testCase)
+                        ? TestCaseWriteAuthRequests.forImportUpdate(stored, testCase)
                         : TestCaseWriteAuthRequests.forCreate(testCase));
 
             if (testSuiteFqn != null && !testSuiteFqn.trim().isEmpty()) {
@@ -2824,6 +2854,8 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
 
             if (importResult.getDryRun()) {
               repository.checkForImport(testCase, stored);
+              TestCase dryRunSnapshot = dryRunSnapshot(testCase, stored);
+              dryRunTestCases.put(testCaseFqn, dryRunSnapshot);
               importSuccess(printer, csvRecord, isUpdate ? ENTITY_UPDATED : ENTITY_CREATED);
             } else {
               repository.prepareInternal(testCase, stored);
@@ -2841,7 +2873,11 @@ public class TestCaseRepository extends EntityRepository<TestCase> {
               RestUtil.PutResponse<TestCase> response =
                   searchBatch.execute(
                       testCase,
-                      () -> repository.createOrUpdateForImport(null, testCase, importedBy),
+                      () ->
+                          isUpdate
+                              ? repository.updateForImportIfCurrent(
+                                  null, stored, testCase, importedBy)
+                              : repository.createForImport(null, testCase, importedBy),
                       RestUtil.PutResponse::getEntity);
               if (targetBundleSuite != null) {
                 importedTestCaseIds.add(response.getEntity().getId());

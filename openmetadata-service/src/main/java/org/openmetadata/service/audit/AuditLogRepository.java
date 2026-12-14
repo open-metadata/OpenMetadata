@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -724,6 +725,21 @@ public class AuditLogRepository {
         .summary(computeSummary(changeEvent, record))
         .rawEventJson(masked ? maskedEventJson(changeEvent) : record.getEventJson())
         .build();
+  }
+
+  /**
+   * Shows the entry's change event to its reader as {@code view} shows it, in the event, its raw
+   * JSON and its summary. A stored event records what its write stored, so a view filters it for
+   * a reader who may not see all of it.
+   */
+  public void showThrough(final AuditLogEntry entry, final UnaryOperator<ChangeEvent> view) {
+    final ChangeEvent stored = entry.getChangeEvent();
+    final ChangeEvent shown = stored == null ? null : view.apply(stored);
+    if (shown != stored) {
+      entry.setChangeEvent(shown);
+      entry.setSummary(computeSummary(shown, null));
+      entry.setRawEventJson(maskedEventJson(shown));
+    }
   }
 
   // A raw event that did not parse is withheld rather than returned unmasked.

@@ -151,6 +151,7 @@ const GlobalSearchPanel = () => {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<GlobalSearchFilter>(entry);
   const [facets, setFacets] = useState<GlobalSearchFacetSelection>({});
+  const [customPropertyFilter, setCustomPropertyFilter] = useState('');
   const [sort, setSort] = useState(DEFAULT_ASSET_SORT);
   const [sortOrder, setSortOrder] = useState<SORT_ORDER>(SORT_ORDER.DESC);
   const [taskStatus, setTaskStatus] = useState<TaskStatus>();
@@ -180,6 +181,7 @@ const GlobalSearchPanel = () => {
     filter,
     scopedSources,
     facets,
+    customPropertyFilter,
     sort,
     sortOrder,
     taskStatus,
@@ -202,7 +204,8 @@ const GlobalSearchPanel = () => {
   // filters caused keeps the tab, so they can see and undo the selection.
   useEffect(() => {
     const hasOwnFilters =
-      hasFacetSelection(facets) || Boolean(taskStatus || taskType);
+      hasFacetSelection(facets) ||
+      Boolean(customPropertyFilter || taskStatus || taskType);
     const isTypeEmpty = filter !== 'all' && !results[filter]?.count;
     const isStranded = trimmed && !isLoading && !hasOwnFilters && isTypeEmpty;
     if (isStranded && !isScoped) {
@@ -214,6 +217,7 @@ const GlobalSearchPanel = () => {
     isScoped,
     filter,
     facets,
+    customPropertyFilter,
     taskStatus,
     taskType,
     results,
@@ -223,6 +227,7 @@ const GlobalSearchPanel = () => {
     setFilter(next);
     // Filters and sort belong to one type; a new tab starts unfiltered.
     setFacets({});
+    setCustomPropertyFilter('');
     setTaskStatus(undefined);
     setTaskType(undefined);
     setSort(DEFAULT_ASSET_SORT);
@@ -245,6 +250,7 @@ const GlobalSearchPanel = () => {
     setQuery('');
     setFilter(entry);
     setFacets({});
+    setCustomPropertyFilter('');
     setSort(DEFAULT_ASSET_SORT);
     setSortOrder(SORT_ORDER.DESC);
     setTaskStatus(undefined);
@@ -308,10 +314,15 @@ const GlobalSearchPanel = () => {
         getExplorePath({
           search: trimmed,
           isPersistFilters: false,
-          extraParameters: getExploreParams(facets, sort, sortOrder),
+          extraParameters: getExploreParams(
+            facets,
+            sort,
+            sortOrder,
+            customPropertyFilter
+          ),
         })
       ),
-    [goTo, trimmed, facets, sort, sortOrder]
+    [goTo, trimmed, facets, sort, sortOrder, customPropertyFilter]
   );
 
   const categoryOrder = useMemo(() => Object.keys(results), [results]);
@@ -479,8 +490,10 @@ const GlobalSearchPanel = () => {
       />
       <GlobalSearchFilterBar
         category={view.filterBarCategory}
+        customPropertyFilter={customPropertyFilter}
         facets={facets}
         query={trimmed}
+        onCustomPropertyFilterChange={setCustomPropertyFilter}
         onFacetChange={changeFacet}
       />
       <GlobalSearchTaskBar

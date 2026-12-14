@@ -25,8 +25,10 @@ public class PipelineServiceTestFactory {
    */
   public static PipelineService createAirflow(TestNamespace ns) {
     String uniqueId = UUID.randomUUID().toString().substring(0, 8);
-    String name = ns.prefix("airflowService_" + uniqueId);
+    return createAirflow(ns, ns.prefix("airflowService_" + uniqueId));
+  }
 
+  public static PipelineService createAirflow(TestNamespace ns, String name) {
     AirflowConnection airflowConn =
         new AirflowConnection().withHostPort(URI.create("http://localhost:8080"));
 

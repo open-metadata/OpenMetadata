@@ -1,0 +1,166 @@
+{
+  "$id": "https://open-metadata.org/schema/configuration/contextHealthSettings.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ContextHealthSettings",
+  "description": "Context Health settings (a Collate feature), read and written by admins through `/v1/system/settings` with config type `contextHealthSettings`. Rules have their own endpoints and are not part of the settings.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.configuration.ContextHealthSettings",
+  "definitions": {
+    "signalSetting": {
+      "description": "One toggleable signal.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.configuration.ContextHealthSignalSetting",
+      "properties": {
+        "code": {
+          "description": "The signal code. Collate defines the codes and the server rejects unknown ones.",
+          "type": "string"
+        },
+        "enabled": {
+          "description": "Whether it is on.",
+          "type": "boolean"
+        },
+        "threshold": {
+          "description": "The threshold, for signals that have one.",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "fixThresholds": {
+      "description": "Minimum evidence before a fix is proposed.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.configuration.ContextHealthFixThresholds",
+      "properties": {
+        "minConversations": {
+          "description": "Conversations.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "minUsers": {
+          "description": "Distinct users.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "weights": {
+      "description": "Ranking weights. The ranking uses users, accuracy, readiness and effort; tokens and speed stay 0 and hidden until those figures exist.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.configuration.ContextHealthWeights",
+      "properties": {
+        "users": {
+          "description": "Weight of users helped.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 5
+        },
+        "accuracy": {
+          "description": "Weight of accuracy gain.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 4
+        },
+        "readiness": {
+          "description": "Weight of readiness gain.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 3
+        },
+        "effort": {
+          "description": "Weight of effort.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 3
+        },
+        "tokens": {
+          "description": "Weight of token savings. Not used in v1.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "speed": {
+          "description": "Weight of speed. Not used in v1.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "surfaces": {
+      "description": "Surfaces left out of the analysis.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.configuration.ContextHealthSurfaces",
+      "properties": {
+        "excluded": {
+          "description": "Excluded surfaces.",
+          "type": "array",
+          "items": {
+            "description": "A surface name. Collate defines the surfaces and the server rejects unknown ones.",
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "sampleVisibility": {
+      "description": "Who sees sample questions.",
+      "type": "string",
+      "javaType": "org.openmetadata.schema.configuration.ContextHealthSampleVisibility",
+      "enum": [
+        "ADMINS",
+        "NOBODY"
+      ]
+    },
+    "privacy": {
+      "description": "Who sees sample questions.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.configuration.ContextHealthPrivacy",
+      "properties": {
+        "sampleVisibility": {
+          "description": "Who sees sample questions.",
+          "$ref": "#/definitions/sampleVisibility"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "schedule": {
+      "description": "Cron schedule of the analysis run.",
+      "type": "string"
+    },
+    "signals": {
+      "description": "Toggleable signals and their thresholds; see `GET /v1/contextHealth/signals` for limits.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/signalSetting"
+      }
+    },
+    "fixThresholds": {
+      "description": "Minimum evidence before a fix is proposed.",
+      "$ref": "#/definitions/fixThresholds"
+    },
+    "weights": {
+      "description": "Ranking weights.",
+      "$ref": "#/definitions/weights"
+    },
+    "surfaces": {
+      "description": "Surfaces left out of the analysis.",
+      "$ref": "#/definitions/surfaces"
+    },
+    "privacy": {
+      "description": "Who sees sample questions.",
+      "$ref": "#/definitions/privacy"
+    }
+  },
+  "additionalProperties": false
+}
