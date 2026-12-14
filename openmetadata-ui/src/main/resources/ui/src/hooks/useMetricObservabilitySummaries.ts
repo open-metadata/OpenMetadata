@@ -19,7 +19,7 @@ import { getMetricObservabilitySummaries } from '../rest/metricsAPI';
 export const METRIC_OBSERVABILITY_SUMMARY_QUERY_KEY =
   'metric-observability-summary';
 
-// Matches the server's per-request cap on /metrics/observability/summary.
+// ADR:2026-12-14-metric-list-health-loads-in-one-batched-request: the server's per-request cap.
 export const METRIC_OBSERVABILITY_SUMMARY_BATCH_SIZE = 100;
 
 export interface MetricHealthState {

@@ -114,6 +114,7 @@ public class MetricResource extends EntityResource<Metric, MetricRepository> {
   static final String FIELDS =
       "owners,experts,reviewers,relatedMetrics,followers,tags,extension,domains,dataProducts,parent,children,childrenCount,metricGroup";
   private static final String ROOT_METRICS_PARENT = "null";
+  // ADR:2026-12-14-metric-list-health-loads-in-one-batched-request
   static final int MAX_OBSERVABILITY_SUMMARY_IDS = 100;
 
   public MetricResource(Authorizer authorizer, Limits limits) {
@@ -1261,7 +1262,8 @@ public class MetricResource extends EntityResource<Metric, MetricRepository> {
           "Health, score and reason code for up to 100 metrics in one call, for list views. Tests "
               + "on the upstream tables of every requested metric are loaded together. Ids that "
               + "are missing, deleted or not visible to the caller are omitted, so the response "
-              + "can be shorter than the input. Use `/{id}/observability` for the full rollup.",
+              + "can be shorter than the input. A summary carries no detail rows, so its reason "
+              + "code is never PartialDetails. Use `/{id}/observability` for the full rollup.",
       responses = {
         @ApiResponse(
             responseCode = "200",

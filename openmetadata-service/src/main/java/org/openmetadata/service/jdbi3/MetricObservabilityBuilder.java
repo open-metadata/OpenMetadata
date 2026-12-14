@@ -71,6 +71,7 @@ public class MetricObservabilityBuilder {
 
   private final MetricRepository metricRepository;
   private final Timer latency;
+  private final Timer summaryLatency;
   private final DistributionSummary upstreamTableCount;
   private final DistributionSummary activeTestCount;
   private final Counter failures;
@@ -85,6 +86,11 @@ public class MetricObservabilityBuilder {
     latency =
         Timer.builder("om_metric_observability_duration")
             .description("Time spent computing Metric observability")
+            .publishPercentileHistogram()
+            .register(meterRegistry);
+    summaryLatency =
+        Timer.builder("om_metric_observability_summary_duration")
+            .description("Time spent computing a batch of Metric health summaries for a list view")
             .publishPercentileHistogram()
             .register(meterRegistry);
     upstreamTableCount =
@@ -143,13 +149,16 @@ public class MetricObservabilityBuilder {
   }
 
   /**
-   * Health and score only, for list views. Test data for the union of every metric's upstream
-   * tables is loaded once, so the database work grows with the number of tables rather than with
-   * the number of metrics. The score counts every upstream test regardless of who asks, exactly as
-   * {@link #build} does, so no per-asset permission sets are needed here.
+   * Health and score only, for list views. Each metric's linked assets are still resolved on their
+   * own, but the test data for the union of every metric's upstream tables (suites, test cases,
+   * definitions, latest results) is loaded once instead of once per metric. The score counts every
+   * upstream test regardless of who asks, exactly as {@link #build} does, so no per-asset
+   * permission sets are needed; for the same reason a summary never reports {@code
+   * PartialDetails}, which describes redacted detail rows a summary does not carry.
    */
   public List<MetricObservability> buildSummaries(List<EntityReference> metrics) {
     List<MetricObservability> summaries;
+    long startedAt = System.nanoTime();
     try {
       summaries = computeSummaries(metrics);
     } catch (RuntimeException exception) {
@@ -157,6 +166,7 @@ public class MetricObservabilityBuilder {
       LOG.warn("Failed to compute Metric observability summaries", exception);
       summaries = metrics.stream().map(metric -> unavailable().withMetric(metric)).toList();
     }
+    summaryLatency.record(System.nanoTime() - startedAt, TimeUnit.NANOSECONDS);
     return summaries;
   }
 
