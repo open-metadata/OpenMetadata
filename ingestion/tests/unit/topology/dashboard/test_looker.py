@@ -36,6 +36,7 @@ from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.entity.data.chart import ChartType
 from metadata.generated.schema.entity.data.dashboard import Dashboard
 from metadata.generated.schema.entity.data.dashboardDataModel import DashboardDataModel
+from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
 from metadata.generated.schema.entity.data.metric import Metric
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.dashboardService import (
@@ -1228,17 +1229,19 @@ class LookerUnitTest(TestCase):
             return [result.right for result in self.looker.yield_bulk_datamodel(explore) if result.right]
 
     @staticmethod
-    def _stored_or_tag(entity, fqn, include, existing_tag_fqns, stored, extra_labels=()):
-        """Fake OpenMetadata reads. `stored` maps an asset FQN to its (Tier, label type); an asset is
-        only found with include="all", as a soft-deleted one would be."""
+    def _stored_or_tag(entity, fqn, include, existing_tag_fqns, stored, extra_labels=(), term_tiers=None):
+        """Fake OpenMetadata reads. `stored` maps an asset FQN to its (Tier, label type), and an asset is
+        only found with include="all", as a soft-deleted one would be. `term_tiers` maps a glossary term
+        FQN to the Tier it carries."""
         if entity in (DashboardDataModel, Metric):
             if fqn not in stored or include != "all":
                 return None
             tier, label_type = stored[fqn]
-            label = SimpleNamespace(
-                tagFQN=SimpleNamespace(root=tier), labelType=label_type, source=TagSource.Classification
-            )
-            return SimpleNamespace(tags=[label, *extra_labels])
+            labels = [_label(tier, label_type)] if tier else []
+            return SimpleNamespace(tags=[*labels, *extra_labels])
+        if entity is GlossaryTerm:
+            tier = (term_tiers or {}).get(fqn)
+            return SimpleNamespace(tags=[_label(tier, LabelType.Manual)] if tier else [])
         return MagicMock() if fqn in existing_tag_fqns else None
 
     def test_split_tier_tags(self):
@@ -1357,20 +1360,41 @@ class LookerUnitTest(TestCase):
 
         assert [label.tagFQN.root for label in labels] == ["LookerTags.finance"]
 
-    def test_derived_tier_counts_when_the_asset_has_a_glossary_term(self):
-        """A term's Tier is also read back as Derived, and the server does check it as exclusive."""
-        term = SimpleNamespace(
-            tagFQN=SimpleNamespace(root="Glossary.Revenue"), labelType=LabelType.Manual, source=TagSource.Glossary
-        )
+    def _tier_labels_with_term(self, stored_tier, label_type, term_tier):
+        term = _label("Glossary.Revenue", LabelType.Manual, TagSource.Glossary)
         with patch.object(
             self.looker.metadata,
             "get_by_name",
             side_effect=lambda entity, fqn, include=None, **_: self._stored_or_tag(
-                entity, fqn, include, {"Tier.Tier1"}, {"svc.model.m_e": ("Tier.Tier2", LabelType.Derived)}, [term]
+                entity,
+                fqn,
+                include,
+                {"Tier.Tier1"},
+                {"svc.model.m_e": (stored_tier, label_type)},
+                [term],
+                {"Glossary.Revenue": term_tier} if term_tier else None,
             ),
         ):
-            labels = self.looker._looker_tag_labels(
+            return self.looker._looker_tag_labels(
                 entity_type=DashboardDataModel, entity_fqn="svc.model.m_e", tags=["Tier.Tier1"]
             )
 
+    def test_inherited_tier_is_ignored_even_when_the_asset_has_a_glossary_term(self):
+        """The server ignores every Derived label on PUT; a term without a Tier adds no conflict."""
+        labels = self._tier_labels_with_term("Tier.Tier3", LabelType.Derived, term_tier=None)
+
+        assert [label.tagFQN.root for label in labels] == ["Tier.Tier1"]
+
+    def test_a_glossary_terms_tier_blocks_the_lookml_tier_even_with_override(self):
+        """The server derives the term's tags itself and checks them as exclusive, override or not."""
+        self.looker.source_config.overrideMetadata = True
+        try:
+            labels = self._tier_labels_with_term(None, LabelType.Manual, term_tier="Tier.Tier2")
+        finally:
+            self.looker.source_config.overrideMetadata = False
+
         assert labels is None
+
+
+def _label(tag_fqn, label_type, source=TagSource.Classification):
+    return SimpleNamespace(tagFQN=SimpleNamespace(root=tag_fqn), labelType=label_type, source=source)

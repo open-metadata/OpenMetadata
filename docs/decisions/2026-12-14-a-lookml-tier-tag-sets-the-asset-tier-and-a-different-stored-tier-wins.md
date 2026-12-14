@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-14 (initial)
 - **Deciders:** ulixius9
-- **Guard:** the `test_split_tier_tags`, `test_lookml_tier_*`, `test_stored_*`, `test_metric_keeps_stored_tier_even_with_override` and `test_tier_is_*` tests in `ingestion/tests/unit/topology/dashboard/test_looker.py`, and `test_view_and_measure_tiers_go_through_their_own_stored_tier` in `test_looker_metric_stage.py`
+- **Guard:** the tests selected by `pytest -k tier` in `ingestion/tests/unit/topology/dashboard/test_looker.py` and `test_looker_metric_stage.py`
 - **Related:** [Issue #40127](https://github.com/open-metadata/OpenMetadata/issues/40127)
 
 ## Context
@@ -25,20 +25,22 @@ Metrics are written by a single PUT, which never carries `overrideMetadata`.
   asset's Tier to the existing tag of that name in the `Tier` classification. It is never created,
   and never under `LookerTags`. A Tier missing in OpenMetadata is dropped with a warning. When an
   asset has several, the first is used. Every other tag stays in `LookerTags`.
-- Before sending a Tier, the connector reads the stored asset (including a soft-deleted one). If it
-  already has a different Tier of its own, that Tier is kept and the LookML one is skipped, with an
-  info log. A Derived Tier is ignored only when the asset has no glossary term: it then comes from the
-  service, which the server ignores on PUT, while a term's Tier is checked as exclusive.
-  With `overrideMetadata` on, data models skip that read and the LookML Tier replaces the stored
-  one; Metrics always read, since their PUT merges regardless. If the read fails, only the Tier is
-  skipped.
+- Before sending a Tier, the connector reads the stored asset (including a soft-deleted one) the
+  way the server checks it: Derived labels (inherited from the service) are ignored, and the Tier
+  of each glossary term on the asset is read from the term, since the server derives term tags
+  whatever glossary propagation is set to.
+  - A glossary term carrying a different Tier always wins: the LookML Tier is skipped.
+  - The asset's own different Tier wins too, except on a data model with `overrideMetadata`, where
+    the bulk write replaces it. Metrics are written by a single PUT that merges regardless.
+  - If the read fails, only the Tier is skipped. Every skip is logged.
 - All of it applies only when `includeTags` is on.
 
 ## Consequences
 
 A Tier a steward sets in OpenMetadata survives re-ingestion. Changing the Tier in LookML after it was
 ingested only lands with `overrideMetadata` (data models) or after removing it in OpenMetadata
-(Metrics). Each run costs one extra GET per asset with a LookML Tier. A deployment that ingested a
-`Tier.<name>` tag before this change keeps the old `LookerTags."Tier.<name>"` label and tag until an
-admin deletes them. A server rule that keeps the stored exclusive tag on a bot PUT would remove the
-GET and fix the same case for dbt, but changes behaviour for every connector.
+(Metrics). Each write of an asset with a LookML Tier costs one extra GET, plus one per glossary term
+on it; a view joined into several explores is written, and read, once per explore. A deployment that
+ingested a `Tier.<name>` tag before this change keeps the old `LookerTags."Tier.<name>"` label and
+tag until an admin deletes them. A server rule that keeps the stored exclusive tag on a bot PUT
+would remove the reads and fix the same case for dbt, but changes behaviour for every connector.
