@@ -14,8 +14,8 @@
  * playwright/e2e/Flow/ServiceCreationPermissions.spec.ts: what a non-admin is
  * offered on database services under `isOwner()` rules. A role with Create on
  * databaseService gets Add Service; on a service someone else owns the manage
- * menu has no rename or delete, while the owner can delete it, edit its
- * connection and its description. On the Agents tab, a deny on
+ * menu has no rename or delete, while the owner can delete it and edit its
+ * connection (and, like any user, its description). On the Agents tab, a deny on
  * ingestionPipeline EditAll leaves Run and Delete, and a deny on Trigger
  * leaves Edit and Re-deploy but no Run. Real pages, real permission-driven
  * rendering; only the network is mocked. Each persona mirrors the policy the
@@ -180,7 +180,9 @@ describe(
         .toEqual(['?hardDelete=false&recursive=true']);
     });
 
-    test('the owner edits the description', async () => {
+    // Not an ownership check: the DataConsumer role every user inherits grants
+    // EditDescription on everything. The spec's owner edits it; so does this.
+    test('the owner edits the description, as any user may', async () => {
       const { server } = await mountEntityPage(
         serviceOwnedBy([ME]),
         SERVICE_CREATOR
