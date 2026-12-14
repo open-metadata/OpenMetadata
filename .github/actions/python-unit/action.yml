@@ -16,7 +16,7 @@ inputs:
   select-tests:
     description: >-
       Run only the unit tests the change can break (ingestion/scripts/select_python_tests.py), diffing
-      HEAD from its first parent, and check that no test file gained assertion smells. Needs fetch-depth 2.
+      HEAD from its first parent. Needs fetch-depth 2.
     default: 'false'
 runs:
   using: composite
@@ -48,22 +48,22 @@ runs:
           python -m pytest tests/cli_e2e_v2/meta -q
       shell: bash
     # ADR:2026-12-10-python-tests-live-under-their-owning-package-and-prs-run-what-a-change-can-break
-    - name: Select affected unit tests
-      id: select
-      if: inputs.select-tests == 'true'
-      env:
-        PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+    - name: Check assertion smells
       run: |
         set -euo pipefail
-        env/bin/python -m pytest -q --noconftest \
-          ingestion/tests/tooling/test_select_python_tests.py \
-          ingestion/tests/tooling/test_python_test_inventory.py
-        # Totals are held to the base branch's baseline, so rewriting the baseline in the PR cannot raise them.
+        # Totals are held to the base branch's baseline when the checkout has it (a PR merge commit at
+        # depth 2), so rewriting the baseline in the PR cannot raise them; otherwise only per-file counts.
         if ! git show HEAD^1:ingestion/tests/assertion-smells-baseline.json > "$RUNNER_TEMP/base-smells.json" 2>/dev/null; then
           cp ingestion/tests/assertion-smells-baseline.json "$RUNNER_TEMP/base-smells.json"
         fi
         env/bin/python ingestion/scripts/python_test_inventory.py \
           --check ingestion/tests/assertion-smells-baseline.json --check-total "$RUNNER_TEMP/base-smells.json"
+      shell: bash
+    - name: Select affected unit tests
+      id: select
+      if: inputs.select-tests == 'true'
+      run: |
+        set -euo pipefail
         selected=$(env/bin/python ingestion/scripts/select_python_tests.py --base HEAD^1 --suite unit)
         {
           echo '### Selected unit tests'

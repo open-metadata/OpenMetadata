@@ -26,7 +26,7 @@ Find a file's place with `python ingestion/scripts/python_test_inventory.py --cs
 its `expected_dir`. Keep fixtures and data next to the tests that read them. Use `make python_affected`
 to list the tests your change can break and the command that runs them.
 
-Assert observable outcomes. `make check_assertion_smells` (run on every PR) fails when a test file gains a
+Assert observable outcomes. `make check_assertion_smells` (run by the `python-unit` CI step on every PR) fails when a test file gains a
 test with no assertion, only `assert_called*` checks, only existence checks (`is not None`, truthiness,
 `isinstance`), or 3+ `patch("metadata.…")` targets, against `ingestion/tests/assertion-smells-baseline.json`.
 
