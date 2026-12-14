@@ -785,7 +785,6 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/rdf/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/apps/bundles/rdf/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Rdf*",
-        "openmetadata-service/src/main/resources/rdf/**",
         "openmetadata-spec/src/main/resources/json/schema/api/rdf/**",
         "openmetadata-spec/src/main/resources/json/schema/api/data/rdf*",
         "openmetadata-spec/src/main/resources/rdf/**",

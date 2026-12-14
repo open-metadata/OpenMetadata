@@ -21,6 +21,8 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
  * Postgres rejects UPDATE and DELETE on a table in a publication when the table has no replica
  * identity, so a database replicated with AWS DMS, Debezium or an RDS blue/green deployment needs
  * one on every table OpenMetadata writes.
+ *
+ * <p>ADR:2026-12-08-every-postgres-table-has-a-primary-key-or-a-replica-identity
  */
 @Execution(ExecutionMode.CONCURRENT)
 class PostgresReplicaIdentityIT {

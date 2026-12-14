@@ -1208,6 +1208,11 @@ public class WorkflowHandler {
         .toList();
   }
 
+  /** The runtime task that holds the OM task, or null when no runtime task waits on it. */
+  Task flowableTaskOf(UUID customTaskId) {
+    return getTaskFromCustomTaskId(customTaskId);
+  }
+
   private Task getTaskFromCustomTaskId(UUID customTaskId) {
     List<Task> tasks = findFlowableTasks(customTaskId);
 
@@ -2741,7 +2746,11 @@ public class WorkflowHandler {
     return processEngine.getRuntimeService();
   }
 
-  private Integer parseThresholdValue(Object value) {
+  TaskService getTaskService() {
+    return processEngine.getTaskService();
+  }
+
+  static Integer parseThresholdValue(Object value) {
     if (value == null) {
       return null;
     }

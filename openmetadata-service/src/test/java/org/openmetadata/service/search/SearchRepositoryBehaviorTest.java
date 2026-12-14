@@ -3,6 +3,7 @@ package org.openmetadata.service.search;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.auth.oauth2.GoogleCredentials;
 import es.co.elastic.clients.elasticsearch.ElasticsearchClient;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
@@ -73,6 +75,8 @@ import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.configuration.LLMConfiguration;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig.Provider;
+import org.openmetadata.schema.configuration.LLMGoogleConfig;
+import org.openmetadata.schema.configuration.LLMGoogleEmbeddingConfig;
 import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.context.ContextMemory;
@@ -130,6 +134,8 @@ import org.openmetadata.service.search.vector.VectorEmbeddingHandler;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchQueryBuilder;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.client.GoogleEmbeddingClient;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class SearchRepositoryBehaviorTest {
@@ -3935,25 +3941,37 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void searchLineageForExportBuildsRequestFromParameters() throws IOException {
-    SearchLineageResult result = new SearchLineageResult();
-    when(searchClient.searchLineage(any(SearchLineageRequest.class))).thenReturn(result);
-
-    SearchLineageResult actual =
-        repository.searchLineageForExport(
+  void exportRequestBuildsTheWholeLineageSearchFromParameters() {
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
             "svc.db.schema.orders", 2, 3, "{\"term\":true}", true, Entity.TABLE);
 
-    ArgumentCaptor<SearchLineageRequest> requestCaptor =
-        ArgumentCaptor.forClass(SearchLineageRequest.class);
-    verify(searchClient).searchLineage(requestCaptor.capture());
-    assertEquals(result, actual);
-    assertEquals("svc.db.schema.orders", requestCaptor.getValue().getFqn());
-    assertEquals(2, requestCaptor.getValue().getUpstreamDepth());
-    assertEquals(3, requestCaptor.getValue().getDownstreamDepth());
-    assertEquals("{\"term\":true}", requestCaptor.getValue().getQueryFilter());
-    assertTrue(requestCaptor.getValue().getIncludeDeleted());
-    assertEquals(
-        SearchUtils.isConnectedVia(Entity.TABLE), requestCaptor.getValue().getIsConnectedVia());
+    assertEquals("svc.db.schema.orders", request.getFqn());
+    assertEquals(2, request.getUpstreamDepth());
+    assertEquals(3, request.getDownstreamDepth());
+    assertEquals("{\"term\":true}", request.getQueryFilter());
+    assertTrue(request.getIncludeDeleted());
+    assertEquals(SearchUtils.isConnectedVia(Entity.TABLE), request.getIsConnectedVia());
+    assertNotEquals(Boolean.TRUE, request.getGraphPage());
+  }
+
+  @Test
+  void aRequestsDomainAndViewChecksShareOneWalkOfTheWholeLineage() throws IOException {
+    when(searchClient.searchLineage(any(SearchLineageRequest.class)))
+        .thenReturn(new SearchLineageResult().withNodes(new HashMap<>()));
+    SearchLineageRequest page =
+        new SearchLineageRequest()
+            .withFqn("svc.db.schema.orders")
+            .withPreservePaths(true)
+            .withGraphPage(true)
+            .withQueryFilter("{\"query\":{\"term\":{\"serviceType\":\"Mysql\"}}}");
+
+    repository.lineageWalkedForPage(page, null);
+    repository.lineageWalkedForPage(page, null);
+    repository.lineageWalkedForPage(JsonUtils.deepCopy(page, SearchLineageRequest.class), null);
+
+    // Once for the request, and once more for an equal but separate request.
+    verify(searchClient, times(2)).searchLineage(any(SearchLineageRequest.class));
   }
 
   @Test
@@ -4061,6 +4079,27 @@ class SearchRepositoryBehaviorTest {
     assertThrows(
         IllegalStateException.class,
         () -> repository.createEmbeddingClient(embeddingConfigWithProvider(Provider.DJL)));
+  }
+
+  @Test
+  void googleEmbeddingsUseVertexOnlyWhenProjectIsSet() throws Exception {
+    LLMConfiguration config = embeddingConfigWithProvider(Provider.GOOGLE);
+    config.getEmbeddings().setGoogle(new LLMGoogleEmbeddingConfig());
+    config.setGoogle(new LLMGoogleConfig().withApiKey("fixture").withVertexProject("   "));
+    try (var adc = mockStatic(GoogleCredentials.class)) {
+      assertInstanceOf(GoogleEmbeddingClient.class, repository.createEmbeddingClient(config));
+      adc.verifyNoInteractions();
+      GoogleCredentials credentials = mock(GoogleCredentials.class);
+      adc.when(GoogleCredentials::getApplicationDefault).thenReturn(credentials);
+      config.getGoogle().withVertexProject("test-project");
+      assertInstanceOf(
+          VertexAIEmbeddingClient.class,
+          repository.createEmbeddingClient(config),
+          "Setting vertexProject selects Vertex AI embeddings even when apiKey is set for chat");
+      config.getGoogle().withApiKey(null);
+      assertInstanceOf(VertexAIEmbeddingClient.class, repository.createEmbeddingClient(config));
+      adc.verify(GoogleCredentials::getApplicationDefault, times(2));
+    }
   }
 
   private LLMConfiguration embeddingConfigWithProvider(Provider provider) {

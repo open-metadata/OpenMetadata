@@ -274,6 +274,9 @@ describe('AssetHealthWidget.utils', () => {
       queued: 1,
     });
     const setupRow = getDataQualityHealthRow(false, undefined);
+    const notRunRow = getContractHealthRow({
+      name: 'inherited',
+    } as DataContract);
 
     it('should be Not set up when every row is unconfigured', () => {
       const header = getAssetHealthHeader([setupRow, setupRow]);
@@ -284,6 +287,20 @@ describe('AssetHealthWidget.utils', () => {
 
     it('should be All clear when all configured rows are healthy', () => {
       const header = getAssetHealthHeader([successRow, successRow, setupRow]);
+
+      expect(header.tone).toBe(AssetHealthTone.Success);
+      expect(header.labelKey).toBe('label.all-clear');
+    });
+
+    it('should be Not run yet when the only configured row has never run', () => {
+      const header = getAssetHealthHeader([notRunRow, setupRow]);
+
+      expect(header.tone).toBe(AssetHealthTone.Neutral);
+      expect(header.labelKey).toBe('label.not-run-yet');
+    });
+
+    it('should ignore a never-run row when another configured row has a result', () => {
+      const header = getAssetHealthHeader([notRunRow, successRow]);
 
       expect(header.tone).toBe(AssetHealthTone.Success);
       expect(header.labelKey).toBe('label.all-clear');

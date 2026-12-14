@@ -301,6 +301,48 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     return listIdFqnByPrefixHashNonDeleted(getTableName(), getNameHashColumn(), prefixPattern);
   }
 
+  /**
+   * One page, in name-hash order after {@code afterHash}, of the non-deleted entities under {@code
+   * scopeFqn}; empty for entity types whose name-hash column is not {@code fqnHash}. Paging by the
+   * hash follows its index, so a page reads only its own rows however many sit under the scope.
+   */
+  default List<EntityIdFqnPair> listDescendantsAfter(String scopeFqn, String afterHash, int limit) {
+    List<EntityIdFqnPair> page = List.of();
+    if (getNameHashColumn().equals("fqnHash")) {
+      page =
+          listIdFqnByPrefixHashAfter(
+              getTableName(),
+              getNameHashColumn(),
+              FullyQualifiedName.buildHash(scopeFqn) + ".%",
+              afterHash == null ? "" : afterHash,
+              limit);
+    }
+    return page;
+  }
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')) AS fqn FROM <table> "
+              + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
+              + "AND (JSON_EXTRACT(json, '$.deleted') IS NULL "
+              + "OR JSON_UNQUOTE(JSON_EXTRACT(json, '$.deleted')) = 'false') "
+              + "ORDER BY <nameHashColumn> LIMIT :limit",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, json->>'fullyQualifiedName' AS fqn FROM <table> "
+              + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
+              + "AND (json->>'deleted' IS NULL OR json->>'deleted' = 'false') "
+              + "ORDER BY <nameHashColumn> LIMIT :limit",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(EntityIdFqnPairMapper.class)
+  List<EntityIdFqnPair> listIdFqnByPrefixHashAfter(
+      @Define("table") String table,
+      @Define("nameHashColumn") String nameHashColumn,
+      @Bind("prefix") String prefix,
+      @Bind("afterHash") String afterHash,
+      @Bind("limit") int limit);
+
   final class EntityIdFqnPair {
     public final UUID id;
     public final String fqn;
@@ -935,6 +977,34 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Bind("offset") int offset);
 
   /**
+   * The key {@code offset} rows past the {@code (afterName, afterId)} key, in {@code listAfter}
+   * order: the keyset form of {@link #getCursorAtOffset}, so a caller can step from one known key
+   * to the next without re-scanning from the first row. Reads only the key columns for the same
+   * index-only reason. Empty-string keys start from the first row. A DAO that overrides {@code
+   * getCursorAtOffset} to change the order or the rows has to override this the same way.
+   */
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT name, id FROM <table> <cond> AND "
+              + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
+              + "ORDER BY name, id LIMIT 1 OFFSET :offset",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT name, id FROM <table> <cond> AND "
+              + "(<table>.name, <table>.id) > (:afterName, :afterId) "
+              + "ORDER BY name, id LIMIT 1 OFFSET :offset",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(CursorRowMapper.class)
+  CursorRow getCursorAfter(
+      @Define("table") String table,
+      @BindMap Map<String, ?> params,
+      @Define("cond") String cond,
+      @Bind("afterName") String afterName,
+      @Bind("afterId") String afterId,
+      @Bind("offset") int offset);
+
+  /**
    * Ordered {@code (name, id)} keys, for callers that merge several entity types into one globally
    * sorted page. Selects only the key columns for the same index-only reason documented on {@link
    * #getCursorAtOffset} — the caller fetches {@code json} for the merged page alone, so the number
@@ -1305,6 +1375,17 @@ public interface EntityDAO<T extends EntityInterface<?>> {
         getTableName(),
         filter.getQueryParams(),
         filter.getConditionForEntity(getTableName()),
+        offset);
+  }
+
+  default CursorRow getCursorAfter(
+      ListFilter filter, String afterName, String afterId, int offset) {
+    return getCursorAfter(
+        getTableName(),
+        filter.getQueryParams(),
+        filter.getConditionForEntity(getTableName()),
+        afterName,
+        afterId,
         offset);
   }
 
