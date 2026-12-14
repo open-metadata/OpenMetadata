@@ -1394,6 +1394,66 @@ class HiveUnitTest(TestCase):
         call_kwargs = mock_test_db_schema.call_args
         self.assertEqual(call_kwargs.kwargs["engine"], mock_engine)
 
+    @patch("metadata.ingestion.source.database.hive.connection.test_connection_db_schema_sources")
+    @patch("metadata.ingestion.source.database.hive.connection.get_metastore_connection")
+    def test_hive_source_extracts_and_validates_only_the_metastore(self, mock_get_metastore, mock_test_db_schema):
+        """
+        Metadata extraction reads the metastore, so HiveSource selects that
+        engine and its test connection validates only it, never HiveServer2
+        """
+        metastore_engine = Mock()
+        mock_get_metastore.return_value = metastore_engine
+        mock_test_db_schema.return_value = Mock(steps=[], status=None)
+        hive_conn = HiveConnection(
+            type="Hive",
+            hostPort="localhost:10000",
+            metastoreConnection=MysqlConnection(
+                username="mysql_user", hostPort="localhost:3306", databaseSchema="hive_metastore"
+            ),
+        )
+        handler = HiveConnectionHandler(hive_conn)
+        hiveserver2_engine = Mock()
+        handler._client = hiveserver2_engine
+
+        source = HiveSource.__new__(HiveSource)
+        source._connection = handler
+        source.metadata = Mock()
+
+        self.assertIs(source._select_engine(handler, hive_conn), metastore_engine)
+        source.test_connection()
+
+        mock_test_db_schema.assert_called_once_with(
+            metadata=source.metadata,
+            engine=metastore_engine,
+            service_connection=hive_conn,
+        )
+
+    @patch("metadata.ingestion.source.database.hive.connection.test_connection_db_schema_sources")
+    @patch("metadata.ingestion.source.database.hive.connection.get_metastore_connection")
+    def test_test_connection_automation_workflow_validates_only_hiveserver2(
+        self, mock_get_metastore, mock_test_db_schema
+    ):
+        """
+        The UI automation path persists results per run, so it validates only
+        HiveServer2 even when a metastore is configured
+        """
+        mock_get_metastore.return_value = Mock()
+        mock_test_db_schema.return_value = Mock(steps=[], status=None)
+        hive_conn = HiveConnection(
+            type="Hive",
+            hostPort="localhost:10000",
+            metastoreConnection=MysqlConnection(
+                username="mysql_user", hostPort="localhost:3306", databaseSchema="hive_metastore"
+            ),
+        )
+        handler = HiveConnectionHandler(hive_conn)
+        handler._client = Mock()
+
+        handler.test_connection(Mock(), automation_workflow=Mock())
+
+        mock_test_db_schema.assert_called_once()
+        self.assertIs(mock_test_db_schema.call_args.kwargs["engine"], handler._client)
+
 
 class TestGetValidatedMetastoreConnection:
     """
