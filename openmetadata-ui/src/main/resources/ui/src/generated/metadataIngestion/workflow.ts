@@ -2595,10 +2595,6 @@ export interface AirflowConnectionObject {
      */
     apiEndpoint?: string;
     /**
-     * Azure Active Directory authority URI. Defaults to https://login.microsoftonline.com/
-     */
-    authorityUri?: string;
-    /**
      * The Microsoft Fabric workspace ID where the pipelines are located.
      */
     workspaceId?: string;
