@@ -60,12 +60,13 @@ const focus = async (id: string) => {
 describe('Service doc panel: content', suiteTimeout(120_000), () => {
   test('renders the markdown: headings, notes and code blocks, no raw syntax', async () => {
     await openMysqlDocs();
-    const text = panel().element().textContent ?? '';
 
     await expect
       .element(panel().getByCSS('.admonition-note').first())
       .toBeVisible();
     await expect.element(panel().getByCSS('pre code').first()).toBeVisible();
+
+    const text = panel().element().textContent ?? '';
 
     expect(text).not.toContain('## Requirements');
     expect(text).not.toContain('$$note');
