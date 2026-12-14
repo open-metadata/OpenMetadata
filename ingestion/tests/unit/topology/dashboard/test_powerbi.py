@@ -1516,6 +1516,32 @@ class PowerBIUnitTest(TestCase):
                 assert mock_search.call_args.kwargs["fetch_multiple_entities"] is True
                 assert [c.kwargs["from_entity"] for c in mock_add_lineage.call_args_list] == expected_sources
 
+    def test_unresolved_table_lineage_logs_expression_and_search(self):
+        """A debug log alone must say why a model table got no lineage, without asking for the scan"""
+        datamodel = MOCK_DASHBOARD_DATA_MODEL.model_copy(update={"displayName": "Sales Model"})
+        expression = 'let Source = AnalysisServices.Database("srv", "Model") in Source'
+        long_expression = "let Source = " + "x" * 5000 + " in Source"
+        cases = [
+            (expression, expression),
+            (long_expression, long_expression[:2000] + f"... ({len(long_expression)} chars)"),
+        ]
+        for source_expression, logged_expression in cases:
+            table = PowerBiTable(name="Customer", source=[PowerBITableSource(expression=source_expression)])
+            with (
+                self.subTest(chars=len(source_expression)),
+                patch.object(self.powerbi.metadata, "search_in_any_service", return_value=None),
+                self.assertLogs("metadata.Ingestion", level="DEBUG") as logs,
+            ):
+                assert list(self.powerbi._get_table_and_datamodel_lineage(None, table, datamodel)) == []
+
+            output = "\n".join(logs.output)
+            assert (
+                "No parser recognised the source of PowerBI table 'Customer' of data model "
+                f"'Sales Model' [dummy_datamodel] (schemaName=None); expression: {logged_expression}"
+            ) in output
+            assert "No table in OpenMetadata matches *.*.*.Customer for PowerBI table 'Customer'" in output
+            assert "GoogleBigQuery.Database not found" not in output
+
     @pytest.mark.order(25)
     def test_get_dataflow_column_info(self):
         """
