@@ -82,17 +82,36 @@ WHERE (SCHED_NAME, JOB_NAME, JOB_GROUP) IN (
     WHERE CAST(JOB_CLASS_NAME AS BINARY) = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
 DELETE FROM QRTZ_JOB_DETAILS
 WHERE CAST(JOB_CLASS_NAME AS BINARY) = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';
+-- A marketplace definition can register the retired implementation under a custom name.
 DELETE er
 FROM (
-    SELECT id FROM installed_apps WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
-    UNION ALL SELECT id FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+    SELECT id FROM installed_apps
+    WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+       OR CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.className')) AS BINARY) =
+          'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp'
+    UNION ALL SELECT id FROM apps_marketplace
+    WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+       OR CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.className')) AS BINARY) =
+          'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp'
 ) AS retired_apps
 JOIN entity_relationship er ON er.fromId = retired_apps.id;
 DELETE er
 FROM (
-    SELECT id FROM installed_apps WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
-    UNION ALL SELECT id FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+    SELECT id FROM installed_apps
+    WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+       OR CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.className')) AS BINARY) =
+          'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp'
+    UNION ALL SELECT id FROM apps_marketplace
+    WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+       OR CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.className')) AS BINARY) =
+          'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp'
 ) AS retired_apps
 JOIN entity_relationship er ON er.toId = retired_apps.id;
-DELETE FROM installed_apps WHERE CAST(name AS BINARY) = 'RdfInferenceApp';
-DELETE FROM apps_marketplace WHERE CAST(name AS BINARY) = 'RdfInferenceApp';
+DELETE FROM installed_apps
+WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+   OR CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.className')) AS BINARY) =
+      'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';
+DELETE FROM apps_marketplace
+WHERE CAST(name AS BINARY) = 'RdfInferenceApp'
+   OR CAST(JSON_UNQUOTE(JSON_EXTRACT(json, '$.className')) AS BINARY) =
+      'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';

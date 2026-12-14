@@ -15,7 +15,7 @@ runs report completion with zero rules processed.
 
 Remove the scheduled app and its marketplace entry from the 2.1.2 seeds. The native 2.1.2
 migration removes the persisted Quartz jobs and app entries before startup in OpenMetadata
-and Collate.
+and Collate. This covers the shipped entries and custom registrations of the retired class.
 Retire the `/v1/rdf/rules` API, including list, get, upsert, delete, validate, and materialize.
 Remove its SDK and UI clients, the rule runner, and the bundled rule definitions.
 
@@ -23,4 +23,5 @@ Remove its SDK and UI clients, the rule runner, and the bundled rule definitions
 
 The upgrade preserves stored rule records, inferred facts, and historical run records. The
 Ontology Explorer uses the stored records to explain existing inferred facts. Those facts reflect
-the last materialization and can become stale as the source graph changes.
+the last materialization and can become stale as the source graph changes. Rebuilding the RDF
+store from scratch clears the saved graphs.

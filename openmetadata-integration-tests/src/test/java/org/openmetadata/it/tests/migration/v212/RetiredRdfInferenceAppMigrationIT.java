@@ -30,6 +30,7 @@ import org.openmetadata.it.tests.migration.ScratchDatabasePerTest;
 class RetiredRdfInferenceAppMigrationIT {
   private static final Path MIGRATIONS = Path.of("..", "bootstrap", "sql", "migrations");
   private static final String RETIRED_APP = "RdfInferenceApp";
+  private static final String RETIRED_ALIAS = "LegacyRdfInference";
   private static final String RETIRED_JOB_CLASS =
       "org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp";
   private static final String RETIRED_MANUAL_JOB = RETIRED_APP + "-OnDemandJob";
@@ -92,21 +93,28 @@ class RetiredRdfInferenceAppMigrationIT {
   }
 
   private static void seedApps(final Handle handle, final String dialect) {
-    for (String name : List.of(RETIRED_APP, OTHER_APP)) {
-      relateOwner(handle, insertApp(handle, INSTALLED, name, dialect), "app");
+    for (String name : List.of(RETIRED_APP, RETIRED_ALIAS, OTHER_APP)) {
+      final String className = name.equals(OTHER_APP) ? OTHER_JOB_CLASS : RETIRED_JOB_CLASS;
+      relateOwner(handle, insertApp(handle, INSTALLED, name, className, dialect), "app");
       relateOwner(
-          handle, insertApp(handle, MARKETPLACE, name, dialect), "appMarketPlaceDefinition");
+          handle,
+          insertApp(handle, MARKETPLACE, name, className, dialect),
+          "appMarketPlaceDefinition");
     }
   }
 
   private static String insertApp(
-      final Handle handle, final String table, final String name, final String dialect) {
+      final Handle handle,
+      final String table,
+      final String name,
+      final String className,
+      final String dialect) {
     final String id = UUID.randomUUID().toString();
     final String json =
         """
-        {"id":"%s","name":"%s","updatedAt":1,"updatedBy":"admin"}
+        {"id":"%s","name":"%s","className":"%s","updatedAt":1,"updatedBy":"admin"}
         """
-            .formatted(id, name);
+            .formatted(id, name, className);
     final String value = MYSQL.equals(dialect) ? "?" : "CAST(? AS JSONB)";
     handle.execute(
         "INSERT INTO " + table + " (nameHash, json) VALUES (MD5(?), " + value + ")", name, json);
@@ -129,6 +137,7 @@ class RetiredRdfInferenceAppMigrationIT {
 
   private static void seedQuartz(final Handle handle) {
     insertCronJob(handle, RETIRED_APP, RETIRED_JOB_CLASS);
+    insertCronJob(handle, RETIRED_ALIAS, RETIRED_JOB_CLASS);
     insertCronJob(handle, OTHER_CRON_JOB, OTHER_JOB_CLASS);
     insertManualJob(handle, RETIRED_MANUAL_JOB, RETIRED_JOB_CLASS);
     insertManualJob(handle, OTHER_JOB, OTHER_JOB_CLASS);

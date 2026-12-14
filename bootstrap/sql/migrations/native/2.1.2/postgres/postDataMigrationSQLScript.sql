@@ -89,13 +89,26 @@ WHERE (SCHED_NAME, JOB_NAME, JOB_GROUP) IN (
     WHERE JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
 DELETE FROM QRTZ_JOB_DETAILS
 WHERE JOB_CLASS_NAME = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';
+-- A marketplace definition can register the retired implementation under a custom name.
 DELETE FROM entity_relationship
 WHERE fromId IN (
-    SELECT id FROM installed_apps WHERE name = 'RdfInferenceApp'
-    UNION ALL SELECT id FROM apps_marketplace WHERE name = 'RdfInferenceApp');
+    SELECT id FROM installed_apps
+    WHERE name = 'RdfInferenceApp'
+       OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp'
+    UNION ALL SELECT id FROM apps_marketplace
+    WHERE name = 'RdfInferenceApp'
+       OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
 DELETE FROM entity_relationship
 WHERE toId IN (
-    SELECT id FROM installed_apps WHERE name = 'RdfInferenceApp'
-    UNION ALL SELECT id FROM apps_marketplace WHERE name = 'RdfInferenceApp');
-DELETE FROM installed_apps WHERE name = 'RdfInferenceApp';
-DELETE FROM apps_marketplace WHERE name = 'RdfInferenceApp';
+    SELECT id FROM installed_apps
+    WHERE name = 'RdfInferenceApp'
+       OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp'
+    UNION ALL SELECT id FROM apps_marketplace
+    WHERE name = 'RdfInferenceApp'
+       OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp');
+DELETE FROM installed_apps
+WHERE name = 'RdfInferenceApp'
+   OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';
+DELETE FROM apps_marketplace
+WHERE name = 'RdfInferenceApp'
+   OR json->>'className' = 'org.openmetadata.service.apps.bundles.rdf.RdfInferenceApp';

@@ -1028,7 +1028,7 @@ authorization, orchestration, and bounded request/response handling.
 
 1. Extend `rdf/storage/JenaFusekiStorage.java` with the negotiated HTTP contract. Adapt
    `rdf/inference/InferenceMaterializer.java`, `InferenceExplanationService.java`, and
-   [apps/bundles/rdf/RdfInferenceApp.java](../../openmetadata-service/src/main/java/org/openmetadata/service/apps/bundles/rdf/RdfInferenceApp.java)
+   [apps/bundles/rdf/RdfInferenceApp.java](https://github.com/open-metadata/OpenMetadata/blob/dd9fa649724f10adc50e9a8dcf6632eb2217e002/openmetadata-service/src/main/java/org/openmetadata/service/apps/bundles/rdf/RdfInferenceApp.java)
    to submit/coalesce jobs and reflect remote status. Scheduler runs must not hold OM request
    threads waiting for classification.
 2. Route `rdf/RdfRepository.java`, `resources/rdf/RdfResource.java`, and
