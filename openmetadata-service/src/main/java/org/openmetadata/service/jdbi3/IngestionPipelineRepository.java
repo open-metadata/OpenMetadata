@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -106,6 +107,12 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   private static final String RUN_ID_EXTENSION_KEY = "runId";
   private static final int DEFAULT_RECENT_RUN_LIMIT = 5;
   private static final int DEFAULT_QUEUED_STATUS_TIMEOUT_SECONDS = 3600;
+  private static final Set<PipelineStatusType> FINISHED_RUN_STATES =
+      Set.of(
+          PipelineStatusType.SUCCESS,
+          PipelineStatusType.FAILED,
+          PipelineStatusType.PARTIAL_SUCCESS,
+          PipelineStatusType.STOPPED);
   @Setter private PipelineServiceClientInterface pipelineServiceClient;
   @Setter @Getter private LogStorageInterface logStorage;
   @Setter @Getter private LogStorageConfiguration logStorageConfiguration;
@@ -1612,6 +1619,54 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       IngestionPipeline ingestionPipeline, ServiceEntityInterface service) {
     applyStreamableLogsConfig(ingestionPipeline);
     return pipelineServiceClient.deployPipeline(ingestionPipeline, service);
+  }
+
+  /**
+   * A killed workflow usually dies before it can report its end, so the server records the kill
+   * itself or the run shows as running forever. ADR:2026-12-03-a-killed-ingestion-run-ends-failed
+   */
+  public PipelineServiceClientResponse killIngestionPipeline(
+      UriInfo uriInfo, IngestionPipeline ingestionPipeline) {
+    PipelineServiceClientResponse response;
+    if (pipelineServiceClient == null) {
+      response =
+          new PipelineServiceClientResponse().withCode(200).withReason("Pipeline Client Disabled");
+    } else {
+      response = pipelineServiceClient.killIngestion(ingestionPipeline);
+      if (isSuccessful(response)) {
+        failRunsInProgress(uriInfo, ingestionPipeline.getFullyQualifiedName());
+      }
+    }
+    return response;
+  }
+
+  private static boolean isSuccessful(PipelineServiceClientResponse response) {
+    return response != null && response.getCode() >= 200 && response.getCode() < 300;
+  }
+
+  private void failRunsInProgress(UriInfo uriInfo, String pipelineFqn) {
+    long killedAt = System.currentTimeMillis();
+    getRecentPipelineStatuses(pipelineFqn).stream()
+        .filter(run -> !FINISHED_RUN_STATES.contains(run.getPipelineState()))
+        .filter(run -> !nullOrEmpty(run.getRunId()))
+        .forEach(run -> failKilledRun(uriInfo, pipelineFqn, run, killedAt));
+  }
+
+  // The kill already succeeded, so a failed write must not turn the response into an error.
+  private void failKilledRun(
+      UriInfo uriInfo, String pipelineFqn, PipelineStatus run, long killedAt) {
+    try {
+      addPipelineStatus(
+          uriInfo,
+          pipelineFqn,
+          run.withPipelineState(PipelineStatusType.FAILED).withEndDate(killedAt));
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Failed to record killed run [{}] of pipeline [{}] as failed: {}",
+          run.getRunId(),
+          pipelineFqn,
+          e.getMessage());
+    }
   }
 
   // Single deploy-time hook for enableStreamableLogs, shared by every deploy path.
