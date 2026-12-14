@@ -38,31 +38,64 @@ public final class OpenSearchEmbeddingMappings {
     this.dimension = dimension;
   }
 
+  /**
+   * Stops at the first transport failure: a cluster that does not answer would otherwise cost one
+   * timeout per batch and per index while startup waits. The skipped targets are reported as not
+   * inspected, and validation retries them later.
+   */
   public Optional<String> reconcile() {
     Report report = new Report();
     for (List<String> batch : Lists.partition(indexNames, INDEX_BATCH_SIZE)) {
-      try {
-        getIndices(batch).result().forEach((name, index) -> inspect(name, index, report));
-      } catch (IOException | RuntimeException failure) {
-        LOG.warn(
-            "Could not inspect OpenSearch embedding mappings for {}: {}",
-            batch,
-            failure.getMessage(),
-            failure);
+      if (report.unreachable) {
         report.uninspected.addAll(batch);
+      } else {
+        inspectBatch(batch, report);
       }
     }
     return report.error();
   }
 
+  private void inspectBatch(List<String> batch, Report report) {
+    try {
+      getIndices(batch).result().forEach((name, index) -> inspect(name, index, report));
+    } catch (IOException failure) {
+      LOG.warn(
+          "Could not reach OpenSearch to inspect embedding mappings for {}: {}",
+          batch,
+          failure.getMessage());
+      LOG.debug("Embedding mapping inspection failure", failure);
+      report.unreachable = true;
+      report.uninspected.addAll(batch);
+    } catch (RuntimeException failure) {
+      LOG.warn(
+          "Could not inspect OpenSearch embedding mappings for {}: {}",
+          batch,
+          failure.getMessage());
+      LOG.debug("Embedding mapping inspection failure", failure);
+      report.uninspected.addAll(batch);
+    }
+  }
+
   private void inspect(String name, IndexState index, Report report) {
     if (index.mappings() != null && index.mappings().properties().containsKey(FINGERPRINT_FIELD)) {
-      Property embedding = index.mappings().properties().get(EMBEDDING_FIELD);
-      Action action = action(hasKnnEnabled(index), embedding, dimension);
-      if (action == Action.REINDEX) {
-        report.recreate.add(name);
-      } else if (action == Action.ADD && !addEmbeddingField(name)) {
-        report.repairable.add(name);
+      if (report.unreachable) {
+        report.uninspected.add(name);
+      } else {
+        try {
+          Property embedding = index.mappings().properties().get(EMBEDDING_FIELD);
+          Action action = action(hasKnnEnabled(index), embedding, dimension);
+          if (action == Action.REINDEX) {
+            report.recreate.add(name);
+          } else if (action == Action.ADD && !addEmbeddingField(name, report)) {
+            report.repairable.add(name);
+          }
+        } catch (RuntimeException failure) {
+          LOG.warn(
+              "Could not inspect OpenSearch embedding mapping of {}: {}",
+              name,
+              failure.getMessage());
+          report.uninspected.add(name);
+        }
       }
     }
   }
@@ -71,6 +104,7 @@ public final class OpenSearchEmbeddingMappings {
     private final Set<String> repairable = new TreeSet<>();
     private final Set<String> recreate = new TreeSet<>();
     private final Set<String> uninspected = new TreeSet<>();
+    private boolean unreachable;
 
     private Optional<String> error() {
       StringJoiner message = new StringJoiner(" ");
@@ -113,7 +147,7 @@ public final class OpenSearchEmbeddingMappings {
         && Boolean.TRUE.equals(index.settings().index().knn());
   }
 
-  private boolean addEmbeddingField(String index) {
+  private boolean addEmbeddingField(String index, Report report) {
     boolean added = false;
     try {
       added =
@@ -128,12 +162,18 @@ public final class OpenSearchEmbeddingMappings {
       if (!added) {
         LOG.warn("OpenSearch did not acknowledge the embedding mapping for {}", index);
       }
-    } catch (IOException | RuntimeException failure) {
+    } catch (IOException failure) {
+      report.unreachable = true;
+      LOG.warn(
+          "Could not reach OpenSearch to add the embedding mapping to {}: {}",
+          index,
+          failure.getMessage());
+    } catch (RuntimeException failure) {
       LOG.warn(
           "Could not add the embedding mapping to OpenSearch index {}: {}",
           index,
-          failure.getMessage(),
-          failure);
+          failure.getMessage());
+      LOG.debug("Embedding mapping update failure", failure);
     }
     return added;
   }

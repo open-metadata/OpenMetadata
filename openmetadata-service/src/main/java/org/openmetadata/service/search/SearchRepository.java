@@ -1049,7 +1049,13 @@ public class SearchRepository {
   }
 
   void reconcileStagedEmbeddingMapping(String index) {
-    reconcileEmbeddingMappings(() -> List.of(index)).ifPresent(LOG::error);
+    reconcileEmbeddingMappings(() -> List.of(index))
+        .ifPresent(
+            error ->
+                LOG.error(
+                    "Continuing with staged index {} despite an embedding mapping problem: {}",
+                    index,
+                    error));
   }
 
   private Optional<String> reconcileEmbeddingMappings(Supplier<List<String>> targets) {

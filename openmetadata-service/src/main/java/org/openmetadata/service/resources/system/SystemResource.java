@@ -1108,7 +1108,9 @@ public class SystemResource {
       operationId = "validateDeployment",
       summary = "Validate the OpenMetadata deployment",
       description =
-          "Check connectivity against your database, elasticsearch/opensearch, migrations,...",
+          "Check connectivity against your database, elasticsearch/opensearch, migrations,..."
+              + " With Semantic Search on OpenSearch, the check also adds missing embedding"
+              + " field mappings to entity indexes.",
       responses = {
         @ApiResponse(
             responseCode = "200",

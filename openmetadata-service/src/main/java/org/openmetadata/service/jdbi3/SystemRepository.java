@@ -82,6 +82,7 @@ import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.security.client.OidcClientConfig;
 import org.openmetadata.schema.security.credentials.AWSBaseConfig;
 import org.openmetadata.schema.security.scim.ScimConfiguration;
+import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.service.configuration.slackApp.SlackAppConfiguration;
 import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.settings.Settings;
@@ -1493,12 +1494,14 @@ public class SystemRepository implements DeploymentSettingPreparer {
           .withPassed(false);
     }
 
+    String outcome =
+        Entity.getSearchRepository().getSearchType()
+                == ElasticSearchConfiguration.SearchType.OPENSEARCH
+            ? "Embedding generation succeeded. Historical vector coverage was not checked."
+            : "Embeddings are working correctly.";
     return embeddingsValidation
         .withDescription(description)
-        .withMessage(
-            String.format(
-                "Embedding generation succeeded. Historical vector coverage was not checked. %s",
-                configMessage))
+        .withMessage(String.format("%s %s", outcome, configMessage))
         .withPassed(true);
   }
 

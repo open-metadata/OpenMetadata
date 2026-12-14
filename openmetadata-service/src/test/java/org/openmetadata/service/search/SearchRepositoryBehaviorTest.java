@@ -4317,6 +4317,28 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void registerStagedIndexStillRoutesWritesWhenTheEmbeddingMappingCheckFails() throws Exception {
+    SearchRepository repository =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING),
+            "cluster",
+            ElasticSearchConfiguration.SearchType.OPENSEARCH,
+            new NaturalLanguageSearchConfiguration());
+    OpenSearchClient openSearchClient = mock(OpenSearchClient.class);
+    when(openSearchClient.getNewClient()).thenThrow(new IllegalStateException("no client"));
+    EmbeddingClient embeddingClient = mock(EmbeddingClient.class);
+    when(embeddingClient.getDimension()).thenReturn(384);
+    setPrivateField(repository, "searchClient", openSearchClient);
+    setPrivateField(repository, "embeddingClient", embeddingClient);
+
+    repository.registerStagedIndex(Entity.TABLE, "table_search_index_rebuild_1");
+
+    assertEquals(
+        "table_search_index_rebuild_1",
+        repository.routeToStagedIfActive(TABLE_MAPPING.getIndexName("cluster")));
+  }
+
+  @Test
   void initializeVectorSearchServiceInitializesElasticSearchVectorSupport() throws Exception {
     NaturalLanguageSearchConfiguration nlConfig =
         new NaturalLanguageSearchConfiguration().withSemanticSearchEnabled(true);
@@ -4370,6 +4392,7 @@ class SearchRepositoryBehaviorTest {
 
     assertSame(embeddingClient, spyRepository.getEmbeddingClient());
     assertSame(vectorService, spyRepository.getVectorIndexService());
+    assertTrue(spyRepository.reconcileEmbeddingMappings().isEmpty());
     assertNotNull(spyRepository.getVectorEmbeddingHandler());
   }
 

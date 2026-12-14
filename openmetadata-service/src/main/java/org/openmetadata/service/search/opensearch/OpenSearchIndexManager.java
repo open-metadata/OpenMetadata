@@ -199,7 +199,9 @@ public class OpenSearchIndexManager implements IndexManagementClient {
       throws IOException {
     if (indexMappingContent != null && !indexMappingContent.isEmpty()) {
       OsUtils.provisionEntityMapping(
-          indexName, indexMappingContent, content -> createMappedIndex(indexName, content));
+          indexName,
+          indexMappingContent,
+          (content, intended) -> createMappedIndex(indexName, content));
     } else {
       // Create index without mappings
       CreateIndexRequest createIndexRequest =

@@ -235,7 +235,7 @@ class SystemRepositoryEmbeddingsValidationTest {
     StepValidation result = systemRepository.getEmbeddingsValidation(appConfig);
 
     assertTrue(result.getPassed(), "ES embeddings validation should pass when the client works");
-    assertTrue(result.getMessage().startsWith("Embedding generation succeeded."));
+    assertTrue(result.getMessage().startsWith("Embeddings are working correctly."));
     assertFalse(
         result.getMessage().contains("pipeline"), "no engine has a search pipeline to report on");
   }

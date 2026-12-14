@@ -713,33 +713,55 @@ public class OsUtils {
     return root.toString();
   }
 
+  /** Receives the mapping to send and the mapping the caller intended before any fallback. */
   @FunctionalInterface
   interface MappingWriter {
-    void write(String mapping) throws IOException;
+    void write(String mapping, String intended) throws IOException;
   }
 
   static final class TemplateRejected extends IOException {
-    TemplateRejected(String reason) {
+    private final String type;
+
+    TemplateRejected(String type, String reason) {
       super(reason);
+      this.type = type;
+    }
+
+    String type() {
+      return type;
     }
   }
+
+  // Types OpenSearch uses for an unknown setting or a field type without a handler. Anything else
+  // that is a 400, such as resource_already_exists_exception, is unrelated to vector support.
+  private static final Set<String> VECTOR_SETTING_REJECTIONS =
+      Set.of("illegal_argument_exception", "mapper_parsing_exception", "settings_exception");
 
   static void provisionEntityMapping(String name, String content, MappingWriter writer)
       throws IOException {
     JsonNode root = transformIndexMapping(content);
     boolean enriched = addKnnVectorSettings(root);
+    String intended = root.toString();
     try {
-      writer.write(root.toString());
+      writer.write(intended, intended);
     } catch (OpenSearchException | TemplateRejected rejection) {
-      if (!enriched || (rejection instanceof OpenSearchException error && error.status() != 400)) {
+      if (!enriched || !rejectsVectorSettings(rejection)) {
         throw rejection;
       }
       LOG.warn(
           "OpenSearch rejected {} with vector settings ({}). Retrying without vectors. Enable compatible k-NN support and recreate affected indexes.",
           name,
           rejection.getMessage());
-      writer.write(transformIndexMapping(content).toString());
+      writer.write(transformIndexMapping(content).toString(), intended);
     }
+  }
+
+  private static boolean rejectsVectorSettings(Exception rejection) {
+    String type =
+        rejection instanceof OpenSearchException error
+            ? (error.status() == 400 ? error.error().type() : "")
+            : ((TemplateRejected) rejection).type();
+    return VECTOR_SETTING_REJECTIONS.contains(type);
   }
 
   private static JsonNode transformIndexMapping(String indexMappingContent) {
