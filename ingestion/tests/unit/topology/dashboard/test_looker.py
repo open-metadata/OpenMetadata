@@ -35,6 +35,7 @@ from metadata.generated.schema.api.data.createDashboard import CreateDashboardRe
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.entity.data.chart import ChartType
 from metadata.generated.schema.entity.data.dashboard import Dashboard
+from metadata.generated.schema.entity.data.dashboardDataModel import DashboardDataModel
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.dashboardService import (
     DashboardConnection,
@@ -1200,7 +1201,7 @@ class LookerUnitTest(TestCase):
         counter = self.looker.progress_tracking.registry._global["Dashboard"]
         self.assertGreaterEqual(counter.done, 1)
 
-    def _yield_explore_with_tags(self, tags, existing_tag_fqns):
+    def _yield_explore_with_tags(self, tags, existing_tag_fqns, stored_tier=None):
         explore = LookmlModelExplore(
             name="tiered_explore",
             model_name="my_model",
@@ -1215,10 +1216,20 @@ class LookerUnitTest(TestCase):
             patch.object(
                 self.looker.metadata,
                 "get_by_name",
-                side_effect=lambda entity, fqn, **_: MagicMock() if fqn in existing_tag_fqns else None,
+                side_effect=lambda entity, fqn, **_: self._stored_or_tag(entity, fqn, existing_tag_fqns, stored_tier),
             ),
         ):
             return [result.right for result in self.looker.yield_bulk_datamodel(explore) if result.right]
+
+    @staticmethod
+    def _stored_or_tag(entity, fqn, existing_tag_fqns, stored_tier):
+        if entity is DashboardDataModel:
+            return (
+                SimpleNamespace(tags=[SimpleNamespace(tagFQN=SimpleNamespace(root=stored_tier))])
+                if stored_tier
+                else None
+            )
+        return MagicMock() if fqn in existing_tag_fqns else None
 
     def test_split_tier_tags(self):
         assert split_tier_tags([]) == ([], [])
@@ -1242,5 +1253,38 @@ class LookerUnitTest(TestCase):
     def test_lookml_tier_tag_missing_in_openmetadata_is_dropped(self):
         results = self._yield_explore_with_tags(["Tier.Gold", "finance"], existing_tag_fqns={"LookerTags.finance"})
 
+        definitions = [r for r in results if isinstance(r, OMetaTagAndClassification)]
+        assert [(d.tag_request.classification.root, d.tag_request.name.root) for d in definitions] == [
+            ("LookerTags", "finance")
+        ]
         data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
         assert [label.tagFQN.root for label in data_model.tags] == ["LookerTags.finance"]
+
+    def test_stored_different_tier_is_kept_without_override(self):
+        """Sending both Tiers would make the server reject the whole data model (mutually exclusive)."""
+        results = self._yield_explore_with_tags(
+            ["Tier.Tier1", "finance"], existing_tag_fqns={"Tier.Tier1", "LookerTags.finance"}, stored_tier="Tier.Tier2"
+        )
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert [label.tagFQN.root for label in data_model.tags] == ["LookerTags.finance"]
+
+    def test_lookml_tier_replaces_stored_tier_with_override(self):
+        self.looker.source_config.overrideMetadata = True
+        try:
+            results = self._yield_explore_with_tags(
+                ["Tier.Tier1"], existing_tag_fqns={"Tier.Tier1"}, stored_tier="Tier.Tier2"
+            )
+        finally:
+            self.looker.source_config.overrideMetadata = False
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert [label.tagFQN.root for label in data_model.tags] == ["Tier.Tier1"]
+
+    def test_stored_same_tier_is_sent_again(self):
+        results = self._yield_explore_with_tags(
+            ["Tier.Tier1"], existing_tag_fqns={"Tier.Tier1"}, stored_tier="Tier.Tier1"
+        )
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert [label.tagFQN.root for label in data_model.tags] == ["Tier.Tier1"]
