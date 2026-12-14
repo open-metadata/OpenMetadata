@@ -18,9 +18,10 @@
  * importing that CSV back loads it into the grid and sends every row
  * unchanged, quotes and all, in the dry run and in the update. Real pages,
  * real grid; only the network is mocked. That the server exports and parses
- * quoted FQNs is covered at database level by DatabaseResourceIT; the service
- * and schema importers have no such IT, so the spec's tests that import at
- * those levels stay in Playwright.
+ * quoted FQNs is covered at database level by DatabaseResourceIT. The service
+ * and schema importers have no such IT, so the spec's tests that run them
+ * against the server stay in Playwright: export and reimport, the full cycle,
+ * multiple dots, dotted columns, the bulk edit and the schema level.
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
