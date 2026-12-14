@@ -107,6 +107,20 @@ class OpenSearchChildUpdateStatusTest {
   }
 
   @Test
+  void aTaskCancelledBeforeItFinishedIsIncompleteAndReplayable() {
+    ChildUpdateStatus status =
+        statusOf(
+            response("0", "[]")
+                .replace(
+                    "\"timed_out\": false",
+                    "\"timed_out\": false, \"canceled\": \"by user request\""));
+
+    assertTrue(status.failed());
+    assertTrue(status.replayable(), status.failure());
+    assertTrue(status.failure().contains("cancelled: by user request"), status.failure());
+  }
+
+  @Test
   void aRunningTaskHasNotFinished() {
     assertFalse(statusOf("{\"completed\": false, %s}".formatted(TASK)).finished());
   }

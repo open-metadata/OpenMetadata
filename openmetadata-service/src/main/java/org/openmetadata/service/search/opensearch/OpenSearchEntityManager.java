@@ -560,8 +560,8 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   }
 
   // A task that ran to the end can still have left children behind: the engine reports a refused
-  // scroll as the task's error, and per-document failures, a timeout and the documents it skipped
-  // on version conflicts in its response.
+  // scroll as the task's error, and per-document failures, a timeout, the documents it skipped on
+  // version conflicts and a cancellation in its response.
   static ChildUpdateStatus childUpdateStatusOf(GetTasksResponse task) {
     ChildUpdateStatus status = ChildUpdateStatus.running();
     if (task.completed()) {
@@ -588,6 +588,9 @@ public class OpenSearchEntityManager implements EntityManagementClient {
     }
     if (response.versionConflicts() > 0) {
       reasons.add(ChildUpdateStatus.skippedOnVersionConflicts(response.versionConflicts()));
+    }
+    if (response.canceled() != null) {
+      reasons.add(ChildUpdateStatus.cancelled(response.canceled()));
     }
     return reasons;
   }

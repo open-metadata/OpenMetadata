@@ -183,6 +183,14 @@ public interface EntityManagementClient {
     public static String skippedOnVersionConflicts(long versionConflicts) {
       return "%d version conflict(s)".formatted(versionConflicts);
     }
+
+    /**
+     * Why a finished task is incomplete when it was cancelled, by an operator or because its node
+     * shut down: it stopped part of the way through, and the engine still reports it completed.
+     */
+    public static String cancelled(String reason) {
+      return "cancelled: %s".formatted(reason);
+    }
   }
 
   /**

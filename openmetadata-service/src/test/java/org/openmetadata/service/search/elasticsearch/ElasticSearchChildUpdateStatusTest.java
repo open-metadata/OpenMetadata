@@ -126,6 +126,20 @@ class ElasticSearchChildUpdateStatusTest {
   }
 
   @Test
+  void aTaskCancelledBeforeItFinishedIsIncompleteAndReplayable() {
+    ChildUpdateStatus status =
+        statusOf(
+            """
+            {"completed": true, %s, "response": {"updated": 1, "version_conflicts": 0,
+              "timed_out": false, "canceled": "by user request", "failures": []}}"""
+                .formatted(TASK));
+
+    assertTrue(status.failed());
+    assertTrue(status.replayable(), status.failure());
+    assertTrue(status.failure().contains("cancelled: by user request"), status.failure());
+  }
+
+  @Test
   void aRunningTaskHasNotFinished() {
     assertFalse(statusOf("{\"completed\": false, %s}".formatted(TASK)).finished());
   }
