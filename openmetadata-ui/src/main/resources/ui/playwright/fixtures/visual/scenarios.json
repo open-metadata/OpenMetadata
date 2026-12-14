@@ -3428,28 +3428,6 @@
     }
   },
   {
-    "id": "settings-app-RdfInferenceApp",
-    "group": "Settings extensions",
-    "path": "/my-data#applications/RdfInferenceApp",
-    "ready": {
-      "testId": "app-detail"
-    },
-    "target": {
-      "testId": "ai-profile-page"
-    }
-  },
-  {
-    "id": "settings-marketplace-RdfInferenceApp",
-    "group": "Settings extensions",
-    "path": "/my-data#applications/marketplace/RdfInferenceApp",
-    "ready": {
-      "testId": "install-application"
-    },
-    "target": {
-      "testId": "ai-profile-page"
-    }
-  },
-  {
     "id": "settings-app-SearchIndexingApplication",
     "group": "Settings extensions",
     "path": "/my-data#applications/SearchIndexingApplication",
