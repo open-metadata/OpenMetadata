@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -50,11 +51,18 @@ import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.events.AlertType;
+import org.openmetadata.schema.entity.events.Effect;
+import org.openmetadata.schema.entity.events.EventFilterRule;
+import org.openmetadata.schema.entity.events.EventSubscription;
+import org.openmetadata.schema.entity.events.FilteringRules;
+import org.openmetadata.schema.entity.events.PrefixCondition;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.PipelineService;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntitiesEdge;
@@ -81,6 +89,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.alerting.matching.AlertMatching;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.PipelineRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -2023,6 +2032,76 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             .toList();
     assertEquals(
         statuses.stream().map(PipelineStatus::getTimestamp).toList(), eventStatusTimestamps);
+  }
+
+  /**
+   * An upgraded Airflow connector re-sends a failed run with its start and end times. The write is
+   * stored and emits its event, but a failed-run alert does not notify again; a run that becomes
+   * failed still does (ADR:2026-12-14-pipeline-alerts-notify-on-a-run-outcome-not-on-every-write).
+   */
+  @Test
+  void put_pipelineStatus_failedRunGainingItsTimesDoesNotAlertAgain_200_OK(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    Pipeline pipeline =
+        createEntity(
+            new CreatePipeline()
+                .withName(ns.prefix("pipeline_alert_on_outcome"))
+                .withService(service.getFullyQualifiedName())
+                .withTasks(List.of(new Task().withName("task1"))));
+    String fqn = pipeline.getFullyQualifiedName();
+    long since = System.currentTimeMillis();
+    long failedKey = since - Duration.ofHours(2).toMillis();
+    long taskStart = since - Duration.ofMinutes(90).toMillis();
+    long becomesFailedKey = since - Duration.ofHours(1).toMillis();
+    long laterTaskStart = since - Duration.ofMinutes(30).toMillis();
+
+    client.pipelines().addPipelineStatus(fqn, airflowRun(failedKey, StatusType.Failed, taskStart));
+    client
+        .pipelines()
+        .addPipelineStatus(
+            fqn,
+            airflowRun(failedKey, StatusType.Failed, taskStart)
+                .withStartTime(taskStart - 30_000L)
+                .withEndTime(taskStart + 90_000L));
+    client
+        .pipelines()
+        .addPipelineStatus(fqn, airflowRun(becomesFailedKey, StatusType.Pending, laterTaskStart));
+    client
+        .pipelines()
+        .addPipelineStatus(fqn, airflowRun(becomesFailedKey, StatusType.Failed, laterTaskStart));
+
+    Map<ChangeEvent, Set<UUID>> written = new LinkedHashMap<>();
+    pipelineUpdateEvents(client, pipeline.getId(), since)
+        .forEach(
+            event ->
+                written.put(
+                    JsonUtils.convertValue(event, ChangeEvent.class), Set.of(UUID.randomUUID())));
+    assertEquals(4, written.size(), "every write is stored and emits its change event");
+
+    List<Long> alerted =
+        AlertMatching.getFilteredEvents(failedRunAlert(), written, null).keySet().stream()
+            .map(event -> eventStatusTimestamp(JsonUtils.valueToTree(event)))
+            .sorted()
+            .toList();
+    assertEquals(List.of(failedKey, becomesFailedKey), alerted);
+  }
+
+  private static EventSubscription failedRunAlert() {
+    return new EventSubscription()
+        .withId(UUID.randomUUID())
+        .withAlertType(AlertType.OBSERVABILITY)
+        .withFilteringRules(
+            new FilteringRules()
+                .withResources(List.of(Entity.PIPELINE))
+                .withRules(List.of())
+                .withActions(
+                    List.of(
+                        new EventFilterRule()
+                            .withName("failedRun")
+                            .withEffect(Effect.INCLUDE)
+                            .withCondition("matchPipelineState({'Failed'})")
+                            .withPrefixCondition(PrefixCondition.AND))));
   }
 
   /** Every pipeline update event about one pipeline since a time, read through the cursor. */
