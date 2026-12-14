@@ -25,6 +25,7 @@ import { RDG_ACTIVE_CELL_SELECTOR } from '../../constant/bulkImportExport';
 import { migratedTo } from '../../constant/migration';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
+import { test as isolatedUserTest } from '../../support/fixtures/isolatedUser';
 import { UserClass } from '../../support/user/UserClass';
 import { createAdminApiContext } from '../../utils/admin';
 import {
@@ -35,7 +36,6 @@ import {
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { verifyPageAccess } from '../../utils/testCases';
 import { clickUntilVisible } from '../../utils/waitHelpers';
-import { test as isolatedUserTest } from '../../support/fixtures/isolatedUser';
 import { test as base } from '../fixtures/pages';
 
 // The export/import tests run as an admin of their own, not the shared admin:
