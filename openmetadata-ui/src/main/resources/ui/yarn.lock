@@ -14987,7 +14987,7 @@ __metadata:
     react: "npm:^18.2.0"
     react-aria: "npm:^3.47.0"
     react-aria-components: "npm:^1.16.0"
-    react-data-grid: "npm:7.0.0-beta.47"
+    react-data-grid: "npm:7.0.0-beta.64"
     react-dnd: "npm:^16.0.1"
     react-dnd-html5-backend: "npm:^16.0.1"
     react-dom: "npm:^18.2.0"
@@ -16272,15 +16272,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-data-grid@npm:7.0.0-beta.47":
-  version: 7.0.0-beta.47
-  resolution: "react-data-grid@npm:7.0.0-beta.47"
-  dependencies:
-    clsx: "npm:^2.0.0"
+"react-data-grid@npm:7.0.0-beta.64":
+  version: 7.0.0-beta.64
+  resolution: "react-data-grid@npm:7.0.0-beta.64"
   peerDependencies:
-    react: ^18.0 || ^19.0
-    react-dom: ^18.0 || ^19.0
-  checksum: 10c0/d6bf758cd7d55a692c141e425920f62b64a3e899759bd912befe4ebf97a66234615ace78a441451683a5580ddd3b63dddf85dec9fbb583fa1e7008530799b1b4
+    react: ^19.2
+    react-dom: ^19.2
+  checksum: 10c0/b4b7a2c3347e73a30f89f1eeacdfc27e857a0a1f6310ddbae94fd8321ffad46768ab0123968f7f01c3a51ca7e5a0cf8193e0011d31ae328732c93408c6f55471
   languageName: node
   linkType: hard
 
