@@ -67,6 +67,8 @@ const reservedColumns: Column[] = RESERVED.map((name) => ({
   dataTypeDisplay: 'varchar',
 }));
 
+const BOM = String.fromCharCode(0xfeff);
+
 /** More rows than the smallest row limit, so the limit visibly cuts them. */
 const ROW_COUNT = 15;
 
@@ -241,10 +243,14 @@ describe('Sample Data tab', suiteTimeout(120_000), () => {
           .toEqual(['sample_data_100_rows.csv']);
 
         const csv = await exported[0].text();
-        const [header, ...lines] = csv.trim().split(/\r?\n/);
+
+        // Excel reads the file as UTF-8 only with a byte-order mark.
+        expect(csv.startsWith(BOM)).toBe(true);
+
+        const [header, ...lines] = csv.slice(1).trim().split(/\r?\n/);
         const { columns = [] } = withData();
 
-        expect(header.replace(/^﻿/, '')).toBe(columns.join(','));
+        expect(header).toBe(columns.join(','));
         expect(lines).toHaveLength(ROW_COUNT);
         expect(lines[0]).toBe(columns.map((_, i) => cell(i, 0)).join(','));
       });
