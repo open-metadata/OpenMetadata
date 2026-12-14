@@ -627,8 +627,7 @@ export interface PipelineStatus {
     /**
      * Wall clock time the execution started. When it is not sent, the server sets it to the
      * earliest task `startTime`. Executions are ordered by it, so the latest execution is the
-     * one that started last
-     * (ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time).
+     * one that started last (ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time).
      */
     startTime?: number;
     /**

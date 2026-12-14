@@ -256,7 +256,7 @@ def _latest(*times: int | None) -> int | None:
 
 def _earliest_start(lines: list[TaskStatus]) -> int | None:
     """When the run started: its earliest step start, the rule the server applies to a run sent without one."""
-    return min((_value(line.startTime) for line in lines if line.startTime and line.startTime.root > 0), default=None)
+    return min((line.startTime.root for line in lines if line.startTime and line.startTime.root > 0), default=None)
 
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
