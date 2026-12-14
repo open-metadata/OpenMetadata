@@ -21,6 +21,7 @@ import {
   getSettingsConfigFromConfigType,
   updateSettingsConfig,
 } from '../../rest/settingConfigAPI';
+import { showErrorToast } from '../../utils/ToastUtils';
 import ProfilerConfigurationPage from './ProfilerConfigurationPage';
 const mockNavigate = jest.fn();
 jest.mock(
@@ -143,6 +144,27 @@ describe('ProfilerConfigurationPage', () => {
 
     await user().click(screen.getByTestId('remove-filter-1'));
     await user().click(screen.getByTestId('save-button'));
+    await waitFor(() =>
+      expect(updateSettingsConfig).toHaveBeenCalledWith({
+        config_type: SettingType.ProfilerConfiguration,
+        config_value: config,
+      })
+    );
+  });
+
+  it('a failed load shows an error instead of a savable empty form, and reload recovers', async () => {
+    const error = new Error('500');
+    (getSettingsConfigFromConfigType as jest.Mock).mockRejectedValueOnce(error);
+    render(<ProfilerConfigurationPage />);
+
+    expect(
+      await screen.findByTestId('profiler-config-load-error')
+    ).toBeVisible();
+    expect(showErrorToast).toHaveBeenCalledWith(error);
+    expect(screen.queryByTestId('save-button')).not.toBeInTheDocument();
+
+    await user().click(screen.getByRole('button', { name: 'label.reload' }));
+    await user().click(await screen.findByTestId('save-button'));
     await waitFor(() =>
       expect(updateSettingsConfig).toHaveBeenCalledWith({
         config_type: SettingType.ProfilerConfiguration,

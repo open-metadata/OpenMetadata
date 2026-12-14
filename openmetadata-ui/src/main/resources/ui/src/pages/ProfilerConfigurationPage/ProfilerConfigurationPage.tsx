@@ -37,6 +37,7 @@ import {
 } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import SomethingWentWrongPlaceholder from '../../components/common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import Loader from '../../components/common/Loader/Loader';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { ProfilerColumnSelect } from '../../components/Database/Profiler/TableProfiler/ProfilerSettingsModal/ProfilerColumnSelect';
@@ -79,6 +80,8 @@ const ProfilerConfigurationPage = () => {
   const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(true);
   const [isFormSubmitting, setIsFormSubmitting] = useState(false);
+  const [isFetchFailed, setIsFetchFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const { t } = useTranslation();
   const breadcrumbs = useMemo(
     () =>
@@ -94,12 +97,21 @@ const ProfilerConfigurationPage = () => {
   useEffect(() => {
     let active = true;
     const fetchConfiguration = async () => {
+      setIsLoading(true);
       try {
         const { data } = await getSettingsConfigFromConfigType(
           SettingType.ProfilerConfiguration
         );
         if (active) {
           reset(getProfilerConfigurationValues(data?.config_value));
+          setIsFetchFailed(false);
+        }
+      } catch (error) {
+        // Saving an unloaded form would replace the stored configuration
+        // with the empty defaults, so a failed load hides the form.
+        if (active) {
+          setIsFetchFailed(true);
+          showErrorToast(error as AxiosError);
         }
       } finally {
         if (active) {
@@ -107,12 +119,12 @@ const ProfilerConfigurationPage = () => {
         }
       }
     };
-    fetchConfiguration().catch(() => setIsLoading(false));
+    void fetchConfiguration();
 
     return () => {
       active = false;
     };
-  }, [reset]);
+  }, [reset, retryCount]);
 
   const handleSubmit = async (data: ProfilerConfigurationValues) => {
     setIsFormSubmitting(true);
@@ -134,6 +146,26 @@ const ProfilerConfigurationPage = () => {
   };
   if (isLoading) {
     return <Loader />;
+  }
+
+  if (isFetchFailed) {
+    return (
+      <PageLayoutV1 pageTitle={t('label.profiler-configuration')}>
+        <Box className="tw:mb-4">
+          <TitleBreadcrumb titleLinks={breadcrumbs} />
+        </Box>
+        <Box
+          className="tw:relative tw:min-h-56 tw:w-full"
+          data-testid="profiler-config-load-error">
+          <SomethingWentWrongPlaceholder
+            title={t('server.entity-fetch-error', {
+              entity: t('label.profiler-configuration'),
+            })}
+            onReload={() => setRetryCount((count) => count + 1)}
+          />
+        </Box>
+      </PageLayoutV1>
+    );
   }
 
   return (
