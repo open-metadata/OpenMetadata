@@ -17,7 +17,6 @@ import org.openmetadata.it.util.SharedResourceLocks;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.openmetadata.it.util.TestTags;
-import org.junit.jupiter.api.Tag;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -111,7 +110,7 @@ import org.slf4j.LoggerFactory;
  */
 @ExtendWith(TestNamespaceExtension.class)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-@Tag(TestTags.RDF)
+@org.junit.jupiter.api.Tag(TestTags.RDF)
 @ResourceLock( value = SharedResourceLocks.RDF_AGENT_SPARQL_ACCESS, mode = ResourceAccessMode.READ_WRITE)
 @ResourceLock(value = SharedResourceLocks.MCP_AVAILABILITY, mode = ResourceAccessMode.READ)
 public class RdfMcpKnowledgeGraphIT extends McpTestBase {
