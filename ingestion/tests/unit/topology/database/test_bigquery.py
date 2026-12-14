@@ -687,6 +687,7 @@ class BigqueryUnitTest(TestCase):
         )
 
         mock_credentials = Mock(spec=Credentials)
+        mock_credentials.universe_domain = "googleapis.com"
         mock_auth_default.return_value = (mock_credentials, "test-project")
 
         config_with_location = deepcopy(mock_bq_config["source"]["serviceConnection"]["config"])

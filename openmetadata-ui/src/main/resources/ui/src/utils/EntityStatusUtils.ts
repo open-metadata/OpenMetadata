@@ -67,6 +67,10 @@ export const getEntityStatusBadgeConfig = (
   StatusBadgeConfigs[EntityStatusClass[status as EntityStatus]] ??
   DEFAULT_STATUS_BADGE_CONFIG;
 
+// The server omits entityStatus for an entity that was never put through review; the UI treats that as approved.
+export const isApprovedStatus = (status?: string): boolean =>
+  (status ?? EntityStatus.Approved) === EntityStatus.Approved;
+
 export const isDeleted = (deleted: unknown): boolean => {
   return (deleted as string) === 'false' || deleted === false || isNil(deleted)
     ? false

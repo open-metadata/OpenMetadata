@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import MlModelFeaturesList from './MlModelFeaturesList';
@@ -142,22 +142,17 @@ jest.mock(
 
 const mockHandleFeaturesUpdate = jest.fn();
 
-jest.mock('../../Customization/GenericProvider/GenericContext', () => ({
-  useGenericContext: jest.fn().mockImplementation(() => ({
-    data: mockData,
-    permissions: DEFAULT_ENTITY_PERMISSION,
-    onUpdate: mockHandleFeaturesUpdate,
-    setDisplayedColumns: jest.fn(),
-  })),
-}));
+const mockUseGenericContextResult = {
+  data: mockData,
+  permissions: DEFAULT_ENTITY_PERMISSION,
+  onUpdate: mockHandleFeaturesUpdate,
+  setDisplayedColumns: jest.fn(),
+};
 
 jest.mock('../../Customization/GenericProvider/GenericContext', () => ({
-  useGenericContext: jest.fn().mockImplementation(() => ({
-    data: mockData,
-    permissions: DEFAULT_ENTITY_PERMISSION,
-    onUpdate: mockHandleFeaturesUpdate,
-    setDisplayedColumns: jest.fn(),
-  })),
+  useGenericContext: jest
+    .fn()
+    .mockImplementation(() => mockUseGenericContextResult),
 }));
 
 describe('Test MlModel feature list', () => {
@@ -185,5 +180,47 @@ describe('Test MlModel feature list', () => {
     expect(featureList).toBeInTheDocument();
     expect(salesFeatureCard).toBeInTheDocument();
     expect(personaFeatureCard).toBeInTheDocument();
+  });
+});
+
+describe('MlModel feature search', () => {
+  const searchFor = (value: string) =>
+    fireEvent.change(screen.getByTestId('searchbar'), { target: { value } });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('shows only the features that match and highlights the match', async () => {
+    render(<MlModelFeaturesList />, { wrapper: MemoryRouter });
+
+    expect(screen.getByTestId('feature-card-sales')).toBeInTheDocument();
+
+    searchFor('categ');
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('feature-card-sales')).not.toBeInTheDocument()
+    );
+
+    const personaCard = screen.getByTestId('feature-card-persona');
+
+    expect(personaCard.querySelector('.text-highlighter')).toHaveTextContent(
+      'categ'
+    );
+    expect(
+      mockUseGenericContextResult.setDisplayedColumns
+    ).toHaveBeenLastCalledWith([expect.objectContaining({ name: 'persona' })]);
+  });
+
+  it('shows the no-results placeholder and keeps the search when nothing matches', async () => {
+    render(<MlModelFeaturesList />, { wrapper: MemoryRouter });
+
+    searchFor('no-such-feature');
+
+    expect(
+      await screen.findByTestId('search-error-placeholder')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('feature-card-sales')).not.toBeInTheDocument();
+    expect(screen.getByTestId('searchbar')).toHaveValue('no-such-feature');
   });
 });

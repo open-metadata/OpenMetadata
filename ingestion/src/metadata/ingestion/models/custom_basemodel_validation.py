@@ -13,6 +13,7 @@ Validation logic for Custom Pydantic BaseModel
 """
 
 import logging
+import re
 from enum import Enum
 from typing import Any, Callable, Dict, Optional  # noqa: UP035
 
@@ -25,6 +26,10 @@ RESERVED_QUOTE_KEYWORD = "__reserved__quote__"
 RESERVED_NEWLINE_KEYWORD = "__reserved__newline__"
 RESERVED_CARRIAGE_RETURN_KEYWORD = "__reserved__carriage_return__"
 RESERVED_TAB_KEYWORD = "__reserved__tab__"
+# The server refuses every control character in a name, so the ones without a keyword above are
+# stored by their hex code.
+CONTROL_CHARACTER = re.compile(r"[\x00-\x1f]")
+RESERVED_CONTROL_KEYWORD = re.compile(r"__reserved__x([01][0-9a-f])__")
 
 
 class TransformDirection(Enum):
@@ -114,7 +119,7 @@ def _initialize_transformable_entities():
 
 
 def revert_separators(value):
-    return (
+    reverted = (
         value.replace(RESERVED_COLON_KEYWORD, "::")
         .replace(RESERVED_ARROW_KEYWORD, ">")
         .replace(RESERVED_QUOTE_KEYWORD, '"')
@@ -122,10 +127,11 @@ def revert_separators(value):
         .replace(RESERVED_CARRIAGE_RETURN_KEYWORD, "\r")
         .replace(RESERVED_TAB_KEYWORD, "\t")
     )
+    return RESERVED_CONTROL_KEYWORD.sub(lambda match: chr(int(match.group(1), 16)), reverted)
 
 
 def replace_separators(value):
-    return (
+    replaced = (
         value.replace("::", RESERVED_COLON_KEYWORD)
         .replace(">", RESERVED_ARROW_KEYWORD)
         .replace('"', RESERVED_QUOTE_KEYWORD)
@@ -133,6 +139,7 @@ def replace_separators(value):
         .replace("\r", RESERVED_CARRIAGE_RETURN_KEYWORD)
         .replace("\t", RESERVED_TAB_KEYWORD)
     )
+    return CONTROL_CHARACTER.sub(lambda match: f"__reserved__x{ord(match.group()):02x}__", replaced)
 
 
 def get_entity_config(model: Optional[Any]) -> Optional[Dict[str, Any]]:  # noqa: UP006, UP045

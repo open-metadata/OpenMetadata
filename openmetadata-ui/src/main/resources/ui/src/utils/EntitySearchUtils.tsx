@@ -13,19 +13,25 @@
 
 import { escapeRegExp, isUndefined, lowerCase } from 'lodash';
 import { SearchedDataProps } from '../components/SearchedData/SearchedData.interface';
-import { SearchIndexField } from '../generated/entity/data/searchIndex';
-import { Column } from '../generated/entity/data/table';
 import { getEntityName } from './EntityNameUtils';
 import { getDataTypeString } from './TablePureUtils';
+
+export interface SearchableField {
+  name?: string;
+  displayName?: string;
+  description?: string;
+  dataType?: string;
+  children?: SearchableField[];
+}
 
 /**
  * It searches for a given text in a given table and returns a new table with only the columns that
  * contain the given text
- * @param {Column[]} table - Column[] - the table to search in
+ * @param {SearchableField[]} table - the rows to search in
  * @param {string} searchText - The text to search for.
  * @returns An array of columns that have been searched for a specific string.
  */
-export const searchInColumns = <T extends Column | SearchIndexField>(
+export const searchInColumns = <T extends SearchableField>(
   table: T[],
   searchText: string
 ): T[] => {
@@ -35,7 +41,9 @@ export const searchInColumns = <T extends Column | SearchIndexField>(
       lowerCase(column.name).includes(searchLowerCase) ||
       lowerCase(column.displayName).includes(searchLowerCase) ||
       lowerCase(column.description).includes(searchLowerCase) ||
-      lowerCase(getDataTypeString(column.dataType)).includes(searchLowerCase);
+      lowerCase(getDataTypeString(column.dataType ?? '')).includes(
+        searchLowerCase
+      );
 
     if (isContainData) {
       return [...searchedCols, column];
