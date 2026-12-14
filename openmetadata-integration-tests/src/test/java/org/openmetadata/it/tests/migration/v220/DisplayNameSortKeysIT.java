@@ -53,7 +53,7 @@ class DisplayNameSortKeysIT {
           // An interrupted run: the column exists, its index does not.
           handle.execute(
               "ALTER TABLE table_entity ADD COLUMN displayNameSort VARCHAR(256) GENERATED ALWAYS AS "
-                  + "(LOWER(LEFT(COALESCE(NULLIF(json_unquote(json_extract(`json`, '$.displayName')), ''), "
+                  + "(LOWER(LEFT(COALESCE(NULLIF(TRIM(json_unquote(json_extract(`json`, '$.displayName'))), ''), "
                   + "json_unquote(json_extract(`json`, '$.name'))), 256))) VIRTUAL");
 
           DisplayNameSortKeys.addOnMysql(handle);

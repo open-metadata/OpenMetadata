@@ -180,6 +180,7 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.jdbi.v3.core.HandleCallback;
@@ -3365,12 +3366,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
-   * The raw label shown - the display name, or the name when blank. The database lower-cases and
-   * truncates it the same way it builds the sort key, so the cursor never mirrors that in Java.
+   * The label the sort key is built from - the display name stripped of spaces, or the name when
+   * nothing is left. It strips exactly what SQL TRIM does (spaces only), so a display name of only
+   * spaces resolves to the name here as it does in the key on both engines. The database
+   * lower-cases and truncates it the same way it builds the key, so Java never mirrors that.
    */
   private String getDisplayNameCursorValue(T entity) {
-    String label =
-        nullOrEmpty(entity.getDisplayName()) ? entity.getName() : entity.getDisplayName();
+    String trimmedDisplayName = StringUtils.strip(entity.getDisplayName(), " ");
+    String label = nullOrEmpty(trimmedDisplayName) ? entity.getName() : trimmedDisplayName;
     return JsonUtils.pojoToJson(
         Map.of(DISPLAY_NAME_CURSOR_KEY, label, "id", String.valueOf(entity.getId())));
   }

@@ -23,7 +23,7 @@ lag after a rename, a 10,000-row paging window and a 256-character keyword field
 
 ## Decision
 - The sort key is the label shown, derived by the database and never stored in the entity JSON:
-  `LOWER(LEFT(COALESCE(NULLIF(displayName, ''), name), 256))`. MySQL holds it in the virtual column
+  `LOWER(LEFT(COALESCE(NULLIF(TRIM(displayName), ''), name), 256))`. MySQL holds it in the virtual column
   `displayNameSort` with an index on `(displayNameSort, id)`; PostgreSQL indexes the expression,
   and `EntityDAO` repeats it verbatim so the planner uses the index. The v220 Java data migration
   (`DisplayNameSortKeys`) adds them, per ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
