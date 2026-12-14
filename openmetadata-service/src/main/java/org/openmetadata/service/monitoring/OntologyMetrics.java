@@ -39,7 +39,6 @@ public final class OntologyMetrics {
   private final Counter queryRejections;
   private final RebuildCounters graphRebuilds;
   private final ShaclCounters shaclValidations;
-  private final OutcomeCounters inferenceRuns;
   private final Counter lockContentions;
   private final OutcomeCounters packImports;
   private final AiCounters aiRequests;
@@ -52,7 +51,6 @@ public final class OntologyMetrics {
     queryRejections = counter(registry, "ontology.query.rejected", null);
     graphRebuilds = rebuildCounters(registry);
     shaclValidations = shaclCounters(registry);
-    inferenceRuns = outcomeCounters(registry, "ontology.inference.run");
     lockContentions = counter(registry, "ontology.lock.contention", null);
     packImports = outcomeCounters(registry, "ontology.pack.import");
     aiRequests = aiCounters(registry);
@@ -120,11 +118,6 @@ public final class OntologyMetrics {
     final Counter counter =
         metrics == null ? null : metrics.shaclValidations.result(performed, conforms);
     increment(counter);
-  }
-
-  public static void recordInferenceRun(final boolean successful) {
-    final OntologyMetrics metrics = instance;
-    increment(metrics == null ? null : metrics.inferenceRuns.result(successful));
   }
 
   public static void recordLockContention() {

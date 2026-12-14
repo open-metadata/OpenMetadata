@@ -78,6 +78,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -158,6 +159,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.BulkSink;
 import org.openmetadata.service.apps.bundles.searchIndex.ElasticSearchBulkSink;
 import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.clients.llm.LlmConfigHolder;
+import org.openmetadata.service.dataInsight.DataInsightReportAccess;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.handlers.SearchIndexHandler;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
@@ -181,6 +183,7 @@ import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
 import org.openmetadata.service.search.security.FieldVisibility;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
@@ -206,6 +209,8 @@ public class SearchRepository {
 
   private static final int MAPPED_FIELD_CACHE_MAX_SIZE = 256;
   private static final Duration MAPPED_FIELD_CACHE_TTL = Duration.ofMinutes(1);
+  private static final int NON_NESTED_OWNER_CACHE_MAX_SIZE = 100;
+  private static final Duration NON_NESTED_OWNER_CACHE_TTL = Duration.ofSeconds(30);
 
   private volatile SearchClient searchClient;
   private volatile GatewayBinding gatewayBinding;
@@ -219,6 +224,15 @@ public class SearchRepository {
       Caffeine.newBuilder()
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
           .expireAfterWrite(MAPPED_FIELD_CACHE_TTL)
+          .build();
+  // The snapshot template maps owners as nested, so an index with another owners type appears only
+  // through an operator action on the cluster (a restore, or an index created with its own
+  // mapping); such an index counts from the next lookup, at most this expiry later. The expiry
+  // also lets an index deleted by retention stop counting.
+  private final Cache<String, NonNestedOwnerIndexes.Found> nonNestedOwnerIndexCache =
+      Caffeine.newBuilder()
+          .maximumSize(NON_NESTED_OWNER_CACHE_MAX_SIZE)
+          .expireAfterWrite(NON_NESTED_OWNER_CACHE_TTL)
           .build();
 
   /**
@@ -1225,6 +1239,11 @@ public class SearchRepository {
   /** @see SearchIndexUtils#getIndexOrAliasName(String, Map, Map, String) */
   public String getIndexOrAliasName(String name) {
     return SearchIndexUtils.getIndexOrAliasName(name, entityIndexMap, aliasIndexMap, clusterAlias);
+  }
+
+  /** Every index and alias name the server manages, without the cluster prefix. */
+  public Set<String> getKnownIndexNames() {
+    return knownIndexNames;
   }
 
   /** @see SearchIndexUtils#unknownIndexNames(String, Set, String) */
@@ -5622,7 +5641,32 @@ public class SearchRepository {
         .genericAggregation(query, index, aggregationMetadata, AccessScope.forUser(subjectContext));
   }
 
+  /**
+   * The indexes {@code indexExpression} reaches whose {@code owners} field is mapped but not nested
+   * ({@link NonNestedOwnerIndexes}). The expression is resolved with the cluster prefix, as the read
+   * that names it is.
+   */
+  public NonNestedOwnerIndexes.Found getNonNestedOwnerIndexes(String indexExpression) {
+    return nonNestedOwnerIndexCache.get(indexExpression, this::lookUpNonNestedOwnerIndexes);
+  }
+
+  private NonNestedOwnerIndexes.Found lookUpNonNestedOwnerIndexes(String indexExpression) {
+    NonNestedOwnerIndexes.Found indexes;
+    try {
+      indexes = getSearchClient().nonNestedOwnerIndexes(getIndexOrAliasName(indexExpression));
+    } catch (IOException e) {
+      throw new UncheckedIOException(
+          "Cannot read the owners mapping of index '" + indexExpression + "'", e);
+    }
+    return indexes;
+  }
+
+  /**
+   * A Data Insights report chart. These reports are not filtered by the caller's search policy, so
+   * {@link DataInsightReportAccess} decides which charts {@code scope} may read.
+   */
   public Response listDataInsightChartResult(
+      AccessScope scope,
       Long startTs,
       Long endTs,
       String tier,
@@ -5633,6 +5677,8 @@ public class SearchRepository {
       String queryFilter,
       String dataReportIndex)
       throws IOException {
+    DataInsightReportAccess.requireReadable(
+        dataInsightChartName, dataReportIndex, getSearchGateway().filtersRows(scope));
     return searchClient.listDataInsightChartResult(
         startTs, endTs, tier, team, dataInsightChartName, size, from, queryFilter, dataReportIndex);
   }

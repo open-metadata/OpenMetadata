@@ -132,7 +132,7 @@ class PolicyEvaluatorTest {
         getPermissions(OperationContext.getAllOperations(), Access.ALLOW);
     List<MetadataOperation> expectedOperations =
         Arrays.stream(MetadataOperation.values())
-            .filter(operation -> (!operation.value().startsWith("Edit")))
+            .filter(operation -> !OperationContext.isEditOperation(operation))
             .collect(Collectors.toList());
     expectedOperations.add(EDIT_ALL);
     updateAccess(permissions, VIEW_ALL, Access.NOT_ALLOW);
@@ -186,6 +186,55 @@ class PolicyEvaluatorTest {
     assertThrows(
         AuthorizationException.class,
         () -> PolicyEvaluator.hasPermission(subject, tableResource(), editAllOnTable()));
+  }
+
+  @Test
+  void anOwnerConditionedViewIsAConditionalAllowOnTheTypesItNames() {
+    SubjectContext subject =
+        subjectWithRules(
+            viewRule(Rule.Effect.ALLOW, List.of(Entity.GLOSSARY_TERM), VIEW_ALL, "isOwner()"));
+
+    assertTrue(PolicyEvaluator.hasConditionalAllow(subject, Entity.GLOSSARY_TERM, VIEW_ALL));
+    assertTrue(PolicyEvaluator.hasConditionalAllow(subject, Entity.GLOSSARY_TERM, VIEW_BASIC));
+    assertFalse(PolicyEvaluator.hasConditionalAllow(subject, Entity.METRIC, VIEW_ALL));
+  }
+
+  @Test
+  void aConditionalAllowOnAllResourcesCoversEveryViewOperation() {
+    SubjectContext subject =
+        subjectWithRules(viewRule(Rule.Effect.ALLOW, List.of("All"), ALL, "isOwner()"));
+
+    assertTrue(PolicyEvaluator.hasConditionalAllow(subject, Entity.PAGE, VIEW_ALL));
+  }
+
+  @Test
+  void neitherAnUnconditionalAllowNorAConditionalDenyIsAConditionalAllow() {
+    SubjectContext subject =
+        subjectWithRules(
+            viewRule(Rule.Effect.ALLOW, List.of(Entity.METRIC), VIEW_ALL, null),
+            viewRule(Rule.Effect.DENY, List.of(Entity.METRIC), VIEW_ALL, "!isOwner()"));
+
+    assertFalse(PolicyEvaluator.hasConditionalAllow(subject, Entity.METRIC, VIEW_ALL));
+  }
+
+  @Test
+  void aConditionalAllowOfAnotherOperationDoesNotCount() {
+    SubjectContext subject =
+        subjectWithRules(
+            viewRule(Rule.Effect.ALLOW, List.of(Entity.METRIC), EDIT_ALL, "isOwner()"));
+
+    assertFalse(PolicyEvaluator.hasConditionalAllow(subject, Entity.METRIC, VIEW_ALL));
+  }
+
+  private static CompiledRule viewRule(
+      Rule.Effect effect, List<String> resources, MetadataOperation operation, String condition) {
+    return new CompiledRule(
+        new Rule()
+            .withName("rule")
+            .withEffect(effect)
+            .withResources(resources)
+            .withOperations(List.of(operation))
+            .withCondition(condition));
   }
 
   private static SubjectContext subjectWithRules(CompiledRule... rules) {

@@ -186,7 +186,11 @@ public final class TaskWorkflowLifecycleResolver {
       return null;
     }
 
-    return defaultTaskCategoryForWorkflowDefinitionRef(defaultWorkflowDefinitionRef(taskType));
+    // A Context Health fix runs on the generic custom-task workflow but is a metadata change
+    // (ADR:2026-12-10-a-context-health-fix-is-a-metadata-update-task-on-the-custom-workflow).
+    return taskType == TaskEntityType.ContextHealthFix
+        ? TaskCategory.MetadataUpdate
+        : defaultTaskCategoryForWorkflowDefinitionRef(defaultWorkflowDefinitionRef(taskType));
   }
 
   public static Object resolveTransitionFormSchema(
@@ -291,7 +295,8 @@ public final class TaskWorkflowLifecycleResolver {
           TierUpdate,
           DomainUpdate,
           Suggestion,
-          MetadataCompletion -> TaskCategory.MetadataUpdate;
+          MetadataCompletion,
+          ContextHealthFix -> TaskCategory.MetadataUpdate;
       case GlossaryApproval, RequestApproval -> TaskCategory.Approval;
       case DataAccessRequest -> TaskCategory.DataAccess;
       case IncidentResolution, TestCaseResolution -> TaskCategory.Incident;
@@ -856,6 +861,11 @@ public final class TaskWorkflowLifecycleResolver {
               namedObjectSchema("comment"))
           : null;
       case CustomTask -> taskCategory == TaskCategory.Custom
+          ? defaultSchema(
+              taskType, taskCategory, defaultWorkflowDefinitionRef(taskType), objectSchema())
+          : null;
+        // Collate owns the Context Health fix payload, so OSS accepts any object for it.
+      case ContextHealthFix -> taskCategory == TaskCategory.MetadataUpdate
           ? defaultSchema(
               taskType, taskCategory, defaultWorkflowDefinitionRef(taskType), objectSchema())
           : null;

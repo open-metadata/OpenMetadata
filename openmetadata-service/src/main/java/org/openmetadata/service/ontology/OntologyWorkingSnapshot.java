@@ -36,6 +36,11 @@ public final class OntologyWorkingSnapshot {
   public record Entry(MemberKind kind, OntologyDefinition definition) {}
 
   public record Snapshot(OntologyState state, List<Entry> entries) {
+    public UUID draftId() {
+      final String key = "draft:" + root().getId() + ":" + state.getWorkingRevision();
+      return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+    }
+
     public Ontology root() {
       return (Ontology) entries.getFirst().definition();
     }

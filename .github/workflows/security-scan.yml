@@ -41,8 +41,8 @@ jobs:
         with:
           node-version-file: "openmetadata-ui/src/main/resources/ui/.nvmrc"
 
-      - name: Enable yarn
-        run: corepack enable
+      - name: Install yarn
+        run: npm install -g yarn@1.22.22
 
       - name: Install UI dependencies
         working-directory: openmetadata-ui/src/main/resources/ui
