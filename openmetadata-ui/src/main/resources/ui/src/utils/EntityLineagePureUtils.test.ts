@@ -10,12 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { EntityLineageNodeType, EntityType } from '../enums/entity.enum';
 import type {
   EdgeDetails,
   LineageData,
   NodeData,
 } from '../components/Lineage/Lineage.interface';
+import { EntityLineageNodeType, EntityType } from '../enums/entity.enum';
 import { parseLineageData } from './EntityLineagePureUtils';
 
 jest.mock('../rest/miscAPI', () => ({

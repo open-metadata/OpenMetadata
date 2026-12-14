@@ -15,16 +15,16 @@
  * The lineage graph's requests to the server: its query filter, a "Load more"
  * page, a search and a search reveal.
  */
-import type { ExploreQuickFilterField } from '../../components/Explore/ExplorePage.interface';
-import { LineageDirection } from '../../generated/api/lineage/lineageDirection';
 import type { LineageConfig } from '../../components/Entity/EntityLineage/EntityLineage.interface';
+import type { ExploreQuickFilterField } from '../../components/Explore/ExplorePage.interface';
 import type {
   EdgeDetails,
   LineageSearchMatch,
   NodeData,
 } from '../../components/Lineage/Lineage.interface';
-import type { QueryFieldInterface } from '../../pages/ExplorePage/ExplorePage.interface';
+import { LineageDirection } from '../../generated/api/lineage/lineageDirection';
 import type { Aggregations } from '../../interface/search.interface';
+import type { QueryFieldInterface } from '../../pages/ExplorePage/ExplorePage.interface';
 import { getQuickFilterQuery } from '../ExplorePureUtils';
 
 export interface LineageNodeRef {
