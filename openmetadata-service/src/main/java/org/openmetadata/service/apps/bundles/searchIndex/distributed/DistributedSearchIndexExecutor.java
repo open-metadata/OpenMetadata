@@ -46,6 +46,9 @@ import org.openmetadata.service.apps.bundles.searchIndex.ReindexingMetrics;
 import org.openmetadata.service.apps.bundles.searchIndex.ReindexingProgressListener;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.SearchIndexJobRecord;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO.SearchIndexPartitionRecord;
 import org.openmetadata.service.search.DefaultRecreateHandler;
 import org.openmetadata.service.search.EntityReindexContext;
 import org.openmetadata.service.search.RecreateIndexHandler;
@@ -99,6 +102,9 @@ public class DistributedSearchIndexExecutor {
   /** Interval for updating partition heartbeats */
   private static final long PARTITION_HEARTBEAT_INTERVAL_MS = 30000;
 
+  /** A heartbeat write slower than this is reported: a saturated database delays it first. */
+  private static final long SLOW_HEARTBEAT_MS = 5000;
+
   /** Default cadence the orchestrator re-checks job state while waiting for workers to finish */
   private static final long DEFAULT_LATCH_POLL_INTERVAL_SECONDS = 15;
 
@@ -141,6 +147,9 @@ public class DistributedSearchIndexExecutor {
 
   /** Cadence of {@link #runLockRefreshLoop}; overridable in tests to keep them fast. */
   private long lockRefreshIntervalMs = LOCK_REFRESH_INTERVAL_MS;
+
+  /** Cadence of {@link #runPartitionHeartbeatLoop}; overridable in tests to keep them fast. */
+  private long partitionHeartbeatIntervalMs = PARTITION_HEARTBEAT_INTERVAL_MS;
 
   // App context for WebSocket broadcasts
   private UUID appId;
@@ -1027,11 +1036,16 @@ public class DistributedSearchIndexExecutor {
    */
   private void runLockRefreshLoop(UUID jobId) {
     while (!stopped.get() && !Thread.currentThread().isInterrupted()) {
+      long started = 0;
       try {
         Thread.sleep(lockRefreshIntervalMs);
+        started = System.currentTimeMillis();
 
-        SearchIndexJob job = coordinator.getJob(jobId).orElse(null);
-        if (job == null || job.isTerminal()) {
+        // Every database call here goes through the control plane, so the reindex's own reads on
+        // the request pool cannot hold up the proof that the job is alive.
+        ReindexControlPlane controlPlane = ReindexControlPlane.of(collectionDAO);
+        SearchIndexJobRecord job = controlPlane.jobDAO().findById(jobId.toString());
+        if (job == null || IndexJobStatus.valueOf(job.status()).isTerminal()) {
           LOG.debug("Lock refresh loop exiting - job {} is terminal or not found", jobId);
           break;
         }
@@ -1039,7 +1053,8 @@ public class DistributedSearchIndexExecutor {
         boolean refreshed = coordinator.refreshReindexLock(jobId);
         if (refreshed) {
           LOG.debug("Refreshed reindex lock for job {}", jobId);
-          collectionDAO.searchIndexJobDAO().touchJob(jobId.toString(), System.currentTimeMillis());
+          controlPlane.jobDAO().touchJob(jobId.toString(), System.currentTimeMillis());
+          warnIfSlow("Renewing the reindex lock", jobId, started);
         } else {
           LOG.warn("Failed to refresh reindex lock for job {} - lock may have been stolen", jobId);
           // Mark the job as failed since we lost the lock
@@ -1052,8 +1067,25 @@ public class DistributedSearchIndexExecutor {
         Thread.currentThread().interrupt();
         break;
       } catch (Exception e) {
-        LOG.error("Error refreshing lock for job {}", jobId, e);
+        LOG.error(
+            "Error refreshing lock for job {} after {} ms; retrying in {} ms",
+            jobId,
+            System.currentTimeMillis() - started,
+            lockRefreshIntervalMs,
+            e);
       }
+    }
+  }
+
+  private static void warnIfSlow(String operation, UUID jobId, long startedAt) {
+    long elapsed = System.currentTimeMillis() - startedAt;
+    if (elapsed > SLOW_HEARTBEAT_MS) {
+      LOG.warn(
+          "{} for job {} took {} ms; the database may be saturated, and the orphan sweep fails a "
+              + "job whose heartbeat stays stale for 10 minutes",
+          operation,
+          jobId,
+          elapsed);
     }
   }
 
@@ -1066,24 +1098,25 @@ public class DistributedSearchIndexExecutor {
   private void runPartitionHeartbeatLoop() {
     while (!stopped.get() && !Thread.currentThread().isInterrupted()) {
       try {
-        Thread.sleep(PARTITION_HEARTBEAT_INTERVAL_MS);
+        Thread.sleep(partitionHeartbeatIntervalMs);
 
         // Get all processing partitions assigned to this server
         if (currentJob == null || currentJob.isTerminal()) {
           break;
         }
+        UUID jobId = currentJob.getId();
 
-        List<SearchIndexPartition> processing =
-            coordinator.getPartitions(currentJob.getId(), PartitionStatus.PROCESSING);
+        long started = System.currentTimeMillis();
+        SearchIndexPartitionDAO partitionDAO = ReindexControlPlane.of(collectionDAO).partitionDAO();
+        List<SearchIndexPartitionRecord> processing =
+            partitionDAO.findByJobIdAndStatus(jobId.toString(), PartitionStatus.PROCESSING.name());
 
         int updated = 0;
         long now = System.currentTimeMillis();
-        for (SearchIndexPartition partition : processing) {
-          if (serverId.equals(partition.getAssignedServer())
-              && activePartitions.contains(partition.getId())) {
-            collectionDAO
-                .searchIndexPartitionDAO()
-                .updateHeartbeat(partition.getId().toString(), now);
+        for (SearchIndexPartitionRecord partition : processing) {
+          if (serverId.equals(partition.assignedServer())
+              && activePartitions.contains(UUID.fromString(partition.id()))) {
+            partitionDAO.updateHeartbeat(partition.id(), now);
             updated++;
           }
         }
@@ -1091,6 +1124,7 @@ public class DistributedSearchIndexExecutor {
         if (updated > 0) {
           LOG.debug("Updated heartbeats for {} partitions", updated);
         }
+        warnIfSlow("Heartbeating partitions", jobId, started);
 
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();

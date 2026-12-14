@@ -19,6 +19,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -59,7 +60,10 @@ import org.openmetadata.service.apps.bundles.searchIndex.ReindexingProgressListe
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.SearchIndexJobRecord;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO.SearchIndexPartitionRecord;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchReindexLockDAO;
 import org.openmetadata.service.search.DefaultRecreateHandler;
 import org.openmetadata.service.search.EntityReindexContext;
 import org.openmetadata.service.search.RecreateIndexHandler;
@@ -301,6 +305,7 @@ class DistributedSearchIndexExecutorTest {
     when(recoveryManager.checkForBlockingJob()).thenReturn(Optional.empty());
     when(coordinator.createJob(any(), any(), eq("admin"), any())).thenReturn(created);
     when(coordinator.getJob(jobId)).thenReturn(Optional.of(created));
+    when(jobDAO.findById(jobId.toString())).thenReturn(jobRecord(jobId, "INITIALIZING"));
     when(coordinator.refreshReindexLock(jobId))
         .thenAnswer(
             invocation -> {
@@ -1389,6 +1394,137 @@ class DistributedSearchIndexExecutorTest {
         "runStaleReclaimerLoop", new Class<?>[] {UUID.class}, runningJob.getId());
     runLoopUntilInterrupted("runLockRefreshLoop", new Class<?>[] {UUID.class}, runningJob.getId());
     runLoopUntilInterrupted("runPartitionHeartbeatLoop", new Class<?>[] {});
+  }
+
+  /**
+   * The reindex's own reads can hold every request-pool connection on a saturated database. The
+   * loop that shows the job is alive must not wait behind them, or the lock expires and the orphan
+   * sweep fails a running job.
+   */
+  @Test
+  void lockRefreshRenewsThroughTheControlPlaneWhileTheRequestPoolIsStuck() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    SearchIndexJobDAO controlJobDAO = mock(SearchIndexJobDAO.class);
+    when(controlJobDAO.findById(jobId.toString())).thenReturn(jobRecord(jobId, "RUNNING"));
+    when(coordinator.refreshReindexLock(jobId)).thenReturn(true);
+    doAnswer(blockUntilInterrupted()).when(jobDAO).touchJob(anyString(), anyLong());
+    when(coordinator.getJob(jobId)).thenAnswer(blockUntilInterrupted());
+    setField("lockRefreshIntervalMs", 10L);
+
+    try (AutoCloseable controlPlane =
+        ReindexControlPlane.useForTesting(
+            mock(SearchReindexLockDAO.class), controlJobDAO, mock(SearchIndexPartitionDAO.class))) {
+      Thread loop = startLoop("runLockRefreshLoop", new Class<?>[] {UUID.class}, jobId);
+      try {
+        verify(controlJobDAO, timeout(2_000).atLeast(2)).touchJob(eq(jobId.toString()), anyLong());
+      } finally {
+        loop.interrupt();
+        loop.join(2_000);
+      }
+    }
+    verify(jobDAO, never()).touchJob(anyString(), anyLong());
+    verify(coordinator, never()).getJob(jobId);
+  }
+
+  @Test
+  void partitionHeartbeatsGoThroughTheControlPlaneWhileTheRequestPoolIsStuck() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    UUID partitionId = UUID.randomUUID();
+    setField(
+        "currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.RUNNING).build());
+    @SuppressWarnings("unchecked")
+    Set<UUID> activePartitions = (Set<UUID>) getField("activePartitions");
+    activePartitions.add(partitionId);
+    SearchIndexPartitionDAO controlPartitionDAO = mock(SearchIndexPartitionDAO.class);
+    when(controlPartitionDAO.findByJobIdAndStatus(jobId.toString(), "PROCESSING"))
+        .thenReturn(List.of(processingPartitionRecord(jobId, partitionId)));
+    doAnswer(blockUntilInterrupted()).when(partitionDAO).updateHeartbeat(anyString(), anyLong());
+    when(coordinator.getPartitions(eq(jobId), any())).thenAnswer(blockUntilInterrupted());
+    setField("partitionHeartbeatIntervalMs", 10L);
+
+    try (AutoCloseable controlPlane =
+        ReindexControlPlane.useForTesting(
+            mock(SearchReindexLockDAO.class), mock(SearchIndexJobDAO.class), controlPartitionDAO)) {
+      Thread loop = startLoop("runPartitionHeartbeatLoop", new Class<?>[] {});
+      try {
+        verify(controlPartitionDAO, timeout(2_000).atLeast(2))
+            .updateHeartbeat(eq(partitionId.toString()), anyLong());
+      } finally {
+        loop.interrupt();
+        loop.join(2_000);
+      }
+    }
+    verify(partitionDAO, never()).updateHeartbeat(anyString(), anyLong());
+  }
+
+  private Thread startLoop(String methodName, Class<?>[] parameterTypes, Object... args) {
+    return Thread.ofPlatform()
+        .start(
+            () -> {
+              try {
+                invokePrivate(methodName, parameterTypes, args);
+              } catch (Exception e) {
+                // An interrupted loop may surface as a reflective exception; the caller asserts.
+              }
+            });
+  }
+
+  private static org.mockito.stubbing.Answer<Object> blockUntilInterrupted() {
+    return invocation -> {
+      Thread.sleep(Long.MAX_VALUE);
+      return null;
+    };
+  }
+
+  private static SearchIndexJobRecord jobRecord(UUID jobId, String status) {
+    long now = System.currentTimeMillis();
+    return new SearchIndexJobRecord(
+        jobId.toString(),
+        status,
+        "{}",
+        "staged_",
+        null,
+        10,
+        0,
+        0,
+        0,
+        "{}",
+        "admin",
+        now,
+        now,
+        null,
+        now,
+        null,
+        null,
+        1);
+  }
+
+  private static SearchIndexPartitionRecord processingPartitionRecord(
+      UUID jobId, UUID partitionId) {
+    long now = System.currentTimeMillis();
+    return new SearchIndexPartitionRecord(
+        partitionId.toString(),
+        jobId.toString(),
+        "table",
+        0,
+        0,
+        10,
+        10,
+        10,
+        50,
+        "PROCESSING",
+        0,
+        0,
+        0,
+        0,
+        SERVER_ID,
+        now,
+        now,
+        null,
+        now,
+        null,
+        0,
+        0L);
   }
 
   @Test

@@ -31,6 +31,9 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.IndexJobStatus;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.JobRecoveryManager;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.LocalReindexRegistry;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.PartitionStatus;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.ReindexControlPlane;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.JobSnapshot;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.RecordCounts;
@@ -95,6 +98,63 @@ public class SearchReindexOrphanSweepIT {
     final SearchIndexJobRecord job = job(jobId);
     assertEquals(IndexJobStatus.FAILED.name(), job.status());
     assertEquals("Job abandoned due to server crash or shutdown", job.errorMessage());
+  }
+
+  /**
+   * A reindex 99.8% done was failed as "Job abandoned" by the sweep on the server running it: its
+   * heartbeat writes were stuck behind a saturated database, so its updatedAt went stale and its
+   * lock expired. The sweep must not fail a job this server is still running; once that run ends,
+   * the same stale job is an orphan again.
+   */
+  @Test
+  void sweepSparesAJobThisServerIsStillRunningDespiteItsStaleHeartbeat() {
+    final long now = System.currentTimeMillis();
+    final String jobId = insertJob(IndexJobStatus.RUNNING, now - STALE_FOR_MS);
+    holdLock(jobId, now - TimeUnit.MINUTES.toMillis(1));
+
+    try (LocalReindexRegistry.Registration running =
+        LocalReindexRegistry.register(
+            UUID.fromString(jobId), LocalReindexRegistry.Role.COORDINATOR)) {
+      new JobRecoveryManager(dao).performStartupRecovery();
+
+      assertEquals(IndexJobStatus.RUNNING.name(), job(jobId).status());
+    }
+
+    new JobRecoveryManager(dao).performStartupRecovery();
+
+    assertEquals(IndexJobStatus.FAILED.name(), job(jobId).status());
+  }
+
+  /**
+   * The lock renewal and the job and partition heartbeats run on the reindex's own connection pool,
+   * built at startup with its own SQL locator, so the reindex's reads on the request pool cannot
+   * hold them up.
+   */
+  @Test
+  void theControlPlanePoolRenewsTheLockAndHeartbeatsTheJob() {
+    assertTrue(
+        ReindexControlPlane.usesDedicatedPool(),
+        "the server should build the reindex control-plane pool at startup");
+    final long now = System.currentTimeMillis();
+    final String jobId = insertJob(IndexJobStatus.RUNNING, now - STALE_FOR_MS);
+    holdLock(jobId, now + TimeUnit.SECONDS.toMillis(30));
+    final ReindexControlPlane controlPlane = ReindexControlPlane.of(dao);
+
+    assertTrue(
+        controlPlane
+            .lockDAO()
+            .refreshLock(REINDEX_LOCK_KEY, jobId, TEST_NAME, now, now + LOCK_TTL_MS));
+    controlPlane.jobDAO().touchJob(jobId, now);
+
+    assertEquals(
+        now + LOCK_TTL_MS, dao.searchReindexLockDAO().getLockInfo(REINDEX_LOCK_KEY).expiresAt());
+    assertEquals(now, job(jobId).updatedAt());
+    assertEquals(IndexJobStatus.RUNNING.name(), controlPlane.jobDAO().findById(jobId).status());
+    assertTrue(
+        controlPlane
+            .partitionDAO()
+            .findByJobIdAndStatus(jobId, PartitionStatus.PROCESSING.name())
+            .isEmpty());
   }
 
   @Test

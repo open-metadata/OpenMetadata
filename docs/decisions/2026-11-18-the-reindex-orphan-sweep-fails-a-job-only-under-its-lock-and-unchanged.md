@@ -11,6 +11,9 @@
   `JobRecoveryManagerTest#testStartupRecovery_FailsJobRegisteredHereThatStoppedMakingProgress`,
   `DistributedSearchIndexExecutorTest#executeRunsMinimalHappyPathAndCleansUpResources`,
   `DistributedIndexingStrategyTest#executeReturnsCompletedResultForSuccessfulSinglePassDistributedRun`,
+  `DistributedSearchIndexExecutorTest#lockRefreshRenewsThroughTheControlPlaneWhileTheRequestPoolIsStuck`,
+  `SearchReindexOrphanSweepIT#sweepSparesAJobThisServerIsStillRunningDespiteItsStaleHeartbeat`,
+  `SearchReindexOrphanSweepIT#theControlPlanePoolRenewsTheLockAndHeartbeatsTheJob`,
   `SearchReindexOrphanSweepIT`
 - **Related:** open-metadata/OpenMetadata#38016, open-metadata/OpenMetadata#29547
 
@@ -50,6 +53,10 @@ nothing, so it also cancelled partitions and ended the app run of a job that kep
   called from the strategy's `finally`). Before v2, `execute()` released the lock before promotion,
   so a slow promotion left a PROMOTING job with neither signal, and any server's sweep could
   terminalize it while it was still swapping aliases.
+- (v2) The lock renewal, the job touch and the partition heartbeats run on their own three-connection
+  pool with a 10-second query timeout (`ReindexControlPlane`), not on the request pool the reindex
+  reads from. A write that cannot finish fails, is logged with its duration, and is retried on the
+  next loop; a write slower than 5 seconds is logged as a sign the database is saturated.
 
 ## Consequences
 A sweep acting on an old read never overwrites a live coordinator or another server's sweep. A job

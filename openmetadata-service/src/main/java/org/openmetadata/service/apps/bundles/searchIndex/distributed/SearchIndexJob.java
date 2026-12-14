@@ -102,10 +102,7 @@ public class SearchIndexJob {
 
   /** Check if job is in a terminal state */
   public boolean isTerminal() {
-    return status == IndexJobStatus.COMPLETED
-        || status == IndexJobStatus.COMPLETED_WITH_ERRORS
-        || status == IndexJobStatus.FAILED
-        || status == IndexJobStatus.STOPPED;
+    return status != null && status.isTerminal();
   }
 
   /** Check if job is running */

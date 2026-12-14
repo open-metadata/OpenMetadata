@@ -634,9 +634,10 @@ public class DistributedSearchIndexCoordinator {
       return;
     }
     try {
-      collectionDAO.searchIndexJobDAO().touchJob(jobId, now);
+      ReindexControlPlane.of(collectionDAO).jobDAO().touchJob(jobId, now);
     } catch (Exception e) {
-      LOG.debug("Failed to touch job updatedAt for {}: {}", jobId, e.getMessage());
+      // updatedAt is what other servers' orphan sweeps read; a failure here must be visible.
+      LOG.warn("Failed to touch job updatedAt for {}: {}", jobId, e.getMessage());
     }
   }
 
@@ -1190,7 +1191,7 @@ public class DistributedSearchIndexCoordinator {
    * @return true if lock was refreshed
    */
   public boolean refreshReindexLock(UUID jobId) {
-    SearchReindexLockDAO lockDAO = collectionDAO.searchReindexLockDAO();
+    SearchReindexLockDAO lockDAO = ReindexControlPlane.of(collectionDAO).lockDAO();
 
     long now = System.currentTimeMillis();
     long expiresAt = now + LOCK_TIMEOUT_MS;

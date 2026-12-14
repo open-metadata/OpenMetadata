@@ -1815,6 +1815,47 @@ class DistributedSearchIndexCoordinatorTest {
   }
 
   @Test
+  void refreshReindexLockRenewsThroughTheControlPlaneNotTheRequestPool() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    SearchReindexLockDAO controlLockDAO = mock(SearchReindexLockDAO.class);
+    when(controlLockDAO.refreshLock(
+            anyString(), eq(jobId.toString()), eq(TEST_SERVER_ID), anyLong(), anyLong()))
+        .thenReturn(true);
+
+    try (AutoCloseable controlPlane =
+        ReindexControlPlane.useForTesting(
+            controlLockDAO, mock(SearchIndexJobDAO.class), mock(SearchIndexPartitionDAO.class))) {
+      assertTrue(coordinator.refreshReindexLock(jobId));
+    }
+
+    verify(lockDAO, never())
+        .refreshLock(anyString(), anyString(), anyString(), anyLong(), anyLong());
+  }
+
+  @Test
+  void completedPartitionsTouchTheJobThroughTheControlPlane() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    SearchIndexJobDAO controlJobDAO = mock(SearchIndexJobDAO.class);
+
+    try (AutoCloseable controlPlane =
+        ReindexControlPlane.useForTesting(
+            mock(SearchReindexLockDAO.class), controlJobDAO, mock(SearchIndexPartitionDAO.class))) {
+      invokeTouchJobThrottled(jobId.toString(), System.currentTimeMillis());
+    }
+
+    verify(controlJobDAO).touchJob(eq(jobId.toString()), anyLong());
+    verify(jobDAO, never()).touchJob(anyString(), anyLong());
+  }
+
+  private void invokeTouchJobThrottled(String jobId, long now) throws Exception {
+    java.lang.reflect.Method method =
+        DistributedSearchIndexCoordinator.class.getDeclaredMethod(
+            "touchJobThrottled", String.class, long.class);
+    method.setAccessible(true);
+    method.invoke(coordinator, jobId, now);
+  }
+
+  @Test
   void testTransferReindexLock_Success() {
     UUID fromJobId = UUID.randomUUID();
     UUID toJobId = UUID.randomUUID();

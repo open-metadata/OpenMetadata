@@ -106,6 +106,7 @@ import org.openmetadata.service.apps.ApplicationContext;
 import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.McpServerProvider;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedJobParticipant;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.ReindexControlPlane;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.ServerIdentityResolver;
 import org.openmetadata.service.apps.scheduler.AppScheduler;
 import org.openmetadata.service.audit.AuditLogRepository;
@@ -553,6 +554,18 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
 
     environment.lifecycle().manage(new ChangeRequestRecoveryScheduler());
     environment.lifecycle().manage(new GlossaryTermPendingLabels());
+
+    // Reindex lock and heartbeat writes get their own pool before any reindex can start
+    ReindexControlPlane.initialize(catalogConfig.getDataSourceFactory());
+    environment
+        .lifecycle()
+        .manage(
+            new Managed() {
+              @Override
+              public void stop() {
+                ReindexControlPlane.shutdown();
+              }
+            });
 
     // Register Distributed Job Participant for distributed search indexing
     registerDistributedJobParticipant(environment, jdbi);
