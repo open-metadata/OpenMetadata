@@ -129,6 +129,7 @@ import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.monitoring.ServicesStatusJobHandler;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.resources.settings.SettingsHooks;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
 import org.openmetadata.service.search.IndexMappingVersionTracker.MappingDriftState;
 import org.openmetadata.service.search.SearchHealthStatus;
@@ -646,6 +647,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
     original.setConfigValue(updatedConfigValue);
     preserveEmailSettings(original, stored);
     OpenMetadataBaseUrlValidator.validate(original);
+    SettingsHooks.validate(original);
     updateSettingIfCurrent(original, expectedJson);
     prepareFetchedSettings(original);
     return (new RestUtil.PutResponse<>(Response.Status.OK, original, ENTITY_UPDATED)).toResponse();

@@ -128,6 +128,7 @@ import org.openmetadata.service.ontology.LegacyRelationshipTypeMapper;
 import org.openmetadata.service.ontology.LegacyRelationshipTypeSynchronizer;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.resources.settings.SettingsHooks;
 import org.openmetadata.service.rules.LogicOps;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessReport;
@@ -853,8 +854,10 @@ public class SystemResource {
       validateSparqlQuerySettings(querySettings);
       settingName.setConfigValue(querySettings);
     }
+    SettingsHooks.validate(settingName);
     Response response = systemRepository.createOrUpdate(settingName);
     SettingsCache.invalidateSettings(settingName.getConfigType().value());
+    SettingsHooks.afterSave(settingName);
     synchronizeRelationshipTypes(
         relationshipTypeUpdate, uriInfo, securityContext, response.getStatusInfo().getFamily());
 
@@ -1018,11 +1021,18 @@ public class SystemResource {
     GlossaryTermRelationSettings previous =
         isRelationshipTypeSetting(settingName) ? previousRelationshipTypeSettings() : null;
     Response response = patchSetting(settingName, patch);
+    runAfterSaveHook(response);
     LegacyRelationshipTypeUpdate relationshipTypeUpdate =
         patchedRelationshipTypeUpdate(previous, response);
     synchronizeRelationshipTypes(
         relationshipTypeUpdate, uriInfo, securityContext, response.getStatusInfo().getFamily());
     return forResponse(response);
+  }
+
+  private static void runAfterSaveHook(Response response) {
+    if (response.getEntity() instanceof Settings saved) {
+      SettingsHooks.afterSave(saved);
+    }
   }
 
   private Response patchSetting(String settingName, JsonPatch patch) {
