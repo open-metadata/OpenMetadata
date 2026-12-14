@@ -4,6 +4,7 @@ import jakarta.json.JsonPatch;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.Getter;
 import lombok.NonNull;
@@ -48,8 +49,13 @@ public class OperationContext {
     return getOperations("", exclude);
   }
 
+  // Operations that EditAll covers though their names do not start with "Edit".
+  private static final Set<MetadataOperation> EDIT_ALL_COVERED_BY_NAME_ONLY =
+      Set.of(MetadataOperation.CREATE_PROPERTY, MetadataOperation.DELETE_PROPERTY);
+
   public static boolean isEditOperation(MetadataOperation operation) {
-    return operation.value().startsWith("Edit");
+    return operation.value().startsWith("Edit")
+        || EDIT_ALL_COVERED_BY_NAME_ONLY.contains(operation);
   }
 
   public static boolean isViewOperation(MetadataOperation operation) {

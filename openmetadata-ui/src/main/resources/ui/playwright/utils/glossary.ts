@@ -36,7 +36,9 @@ import {
   toastNotification,
 } from './common';
 import {
+  escapeESReservedCharacters,
   getEntityDisplayName,
+  openClassificationTagPicker,
   openOwnerPicker,
   waitForAllLoadersToDisappear,
 } from './entity';
@@ -51,6 +53,7 @@ import {
   saveGlossaryTermForm,
   validateGlossaryFormRequiredFields,
 } from './glossaryForm';
+import { pickGlossaryTermInField } from './glossaryPicker';
 import { sidebarClick } from './sidebar';
 import {
   TaskDetails,
@@ -1322,3 +1325,103 @@ export const waitForTermSearch = (page: Page, query: string) =>
       url.searchParams.get('q') === query
     );
   });
+
+export const changeTermHierarchyFromModal = async (
+  page: Page,
+  entityDisplayName: string,
+  entityFqn: string,
+  isGlossaryTerm = true
+) => {
+  await page.getByTestId('manage-button').click();
+  await page.getByTestId('change-parent-button').click();
+
+  // Scope to the dialog: the bare `Select Parent` label can also match other
+  // pickers on the page.
+  const hierarchyModal = page.getByTestId('change-parent-hierarchy-modal');
+  await expect(hierarchyModal).toBeVisible();
+
+  // A glossary sits at the picker's root; only a term has to be searched for.
+  await pickGlossaryTermInField(
+    page,
+    hierarchyModal.getByTestId('change-parent-select'),
+    {
+      name: entityDisplayName,
+      displayName: isGlossaryTerm ? entityDisplayName : undefined,
+      fullyQualifiedName: entityFqn,
+    }
+  );
+
+  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*/moveAsync');
+  await hierarchyModal.getByRole('button', { name: 'Save' }).click();
+  await saveRes;
+
+  await expect(hierarchyModal).toBeHidden();
+};
+
+export const deleteGlossaryOrGlossaryTerm = async (
+  page: Page,
+  entityName: string,
+  isGlossaryTerm = false
+) => {
+  await page.click('[data-testid="manage-button"]');
+  await page.click('[data-testid="delete-button"]');
+
+  await expect(page.getByTestId('delete-modal')).toBeVisible();
+  await expect(page.locator('[data-testid="modal-header"]')).toContainText(
+    entityName
+  );
+
+  const endpoint = isGlossaryTerm
+    ? '/api/v1/glossaryTerms/async/*'
+    : '/api/v1/glossaries/async/*';
+  const deleteRes = page.waitForResponse(endpoint);
+  await page.click('[data-testid="confirm-button"]');
+  await deleteRes;
+
+  await toastNotification(page, /deleted successfully!/);
+};
+
+export const assignTagToGlossaryTerm = async (
+  page: Page,
+  tag: string,
+  action: 'Add' | 'Edit' = 'Add',
+  parentTestId = 'KnowledgePanel.GlossaryTerms'
+) => {
+  const trigger = page
+    .getByTestId(parentTestId)
+    .getByTestId('tags-container')
+    .getByTestId(action === 'Add' ? 'add-tag' : 'edit-button');
+
+  await openClassificationTagPicker(page, trigger);
+
+  const searchTags = page.waitForResponse(
+    `/api/v1/search/query?q=*${encodeURIComponent(
+      escapeESReservedCharacters(tag)
+    )}*`
+  );
+  await page.getByTestId('classification-tag-picker-search').fill(tag);
+  await searchTags;
+
+  await page.getByTestId(`tree-node-${tag}`).click();
+
+  await page.getByTestId('update-btn').waitFor({ state: 'visible' });
+  await expect(page.getByTestId('update-btn')).toBeEnabled();
+  await page.getByTestId('update-btn').click();
+
+  await expect(
+    page.getByRole('heading', {
+      name: 'Would you like to proceed with updating the tags?',
+    })
+  ).toBeVisible();
+
+  const validateRes = page.waitForResponse('/api/v1/glossaryTerms/*');
+  await page.getByRole('button', { name: 'Yes, confirm' }).click();
+  await validateRes;
+
+  await expect(
+    page
+      .getByTestId(parentTestId)
+      .getByTestId('tags-container')
+      .getByTestId(`tag-${tag}`)
+  ).toBeVisible();
+};

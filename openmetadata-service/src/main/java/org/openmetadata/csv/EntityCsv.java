@@ -287,11 +287,12 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   }
 
   private CsvImportResult importCsvRecords(
-      final List<CSVRecord> rawRecords,
+      final List<CSVRecord> parsedRecords,
       final boolean dryRun,
       final CsvImportProgressCallback callback)
       throws IOException {
     importResult.withDryRun(dryRun);
+    final List<CSVRecord> rawRecords = padFilesWithoutTrailingColumns(parsedRecords);
     final StringWriter writer = new StringWriter();
     final CSVPrinter resultsPrinter = getResultsCsv(csvHeaders, writer);
     if (resultsPrinter != null
@@ -428,6 +429,46 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       }
       orderedResultRows.clear();
     }
+  }
+
+  /**
+   * How many of the last columns a file written before they existed may leave out, header and
+   * rows alike. Such a file is read as if it carried them empty.
+   */
+  protected int optionalTrailingColumns() {
+    return 0;
+  }
+
+  private List<CSVRecord> padFilesWithoutTrailingColumns(List<CSVRecord> records)
+      throws IOException {
+    int missing = nullOrEmpty(records) ? 0 : missingTrailingColumns(records.getFirst());
+    return missing == 0 ? records : padRows(records, missing);
+  }
+
+  private int missingTrailingColumns(CSVRecord header) {
+    int missing = 0;
+    for (int count = 1; count <= optionalTrailingColumns(); count++) {
+      if (header.toList().equals(expectedHeaders.subList(0, expectedHeaders.size() - count))) {
+        missing = count;
+      }
+    }
+    return missing;
+  }
+
+  private List<CSVRecord> padRows(List<CSVRecord> records, int missing) throws IOException {
+    int shortWidth = expectedHeaders.size() - missing;
+    StringWriter padded = new StringWriter();
+    try (CSVPrinter printer = new CSVPrinter(padded, CSVFormat.DEFAULT)) {
+      printer.printRecord(expectedHeaders);
+      for (CSVRecord csvRecord : records.subList(1, records.size())) {
+        List<String> row = new ArrayList<>(csvRecord.toList());
+        if (row.size() == shortWidth) {
+          row.addAll(Collections.nCopies(missing, ""));
+        }
+        printer.printRecord(row);
+      }
+    }
+    return CSVFormat.DEFAULT.parse(new StringReader(padded.toString())).getRecords();
   }
 
   /** Implement this method to a CSV record and turn it into an entity */

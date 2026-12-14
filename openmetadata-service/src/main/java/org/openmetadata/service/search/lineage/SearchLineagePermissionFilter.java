@@ -61,8 +61,9 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  *   <li>a kept node's {@code upstreamLineage} keeps only entries from assets the caller can view.
  * </ul>
  *
- * <p>Decisions come from {@link ViewPermissionFilter}, which fails closed: anything past {@link
- * #MAX_FILTERED_REFERENCES} is hidden unchecked. Admins see everything.
+ * <p>Decisions come from {@link ViewPermissionFilter}, which fails closed: anything past the
+ * filter's ceiling ({@link #MAX_FILTERED_REFERENCES} unless built with {@link #forWholeLineage}) is
+ * hidden unchecked. Admins see everything.
  * ADR:2026-10-30-search-lineage-returns-only-assets-the-caller-can-view
  */
 @Slf4j
@@ -80,10 +81,27 @@ public class SearchLineagePermissionFilter {
   private static final EntityReference UNRESOLVABLE =
       new EntityReference().withId(new UUID(0L, 0L)).withType("unresolvable");
 
+  /**
+   * The ceiling for a request that covers a whole lineage rather than one page of it, such as the
+   * lineage filter options: ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request.
+   */
+  private static final int MAX_WHOLE_LINEAGE_REFERENCES = 10000;
+
   private final ViewPermissionFilter viewFilter;
+  private final int maxReferences;
 
   public SearchLineagePermissionFilter(Authorizer authorizer) {
+    this(authorizer, MAX_FILTERED_REFERENCES);
+  }
+
+  private SearchLineagePermissionFilter(Authorizer authorizer, int maxReferences) {
     this.viewFilter = new ViewPermissionFilter(authorizer);
+    this.maxReferences = maxReferences;
+  }
+
+  /** A filter for a request that covers a whole lineage within its depths, not one page of it. */
+  public static SearchLineagePermissionFilter forWholeLineage(Authorizer authorizer) {
+    return new SearchLineagePermissionFilter(authorizer, MAX_WHOLE_LINEAGE_REFERENCES);
   }
 
   /**
@@ -96,6 +114,25 @@ public class SearchLineagePermissionFilter {
         ? new SearchLineagePermissionFilter(Entity.getAuthorizer())
             .filter(securityContextOf(subjectContext), subjectContext, lineage, rootFqn)
         : lineage;
+  }
+
+  /**
+   * For a lineage searched with {@code request} and read after it, such as an export job, decided
+   * as the user who asked. A filtered lineage is checked against the whole lineage it is cut from,
+   * as {@link #filterLineagePage} does.
+   */
+  public static SearchLineageResult filterLineageFor(
+      SubjectContext subjectContext, SearchLineageResult lineage, SearchLineageRequest request) {
+    SearchLineageResult view = lineage;
+    if (needsFiltering(subjectContext)) {
+      view =
+          AbstractLineageGraphBuilder.isFilteredPage(request)
+              ? forWholeLineage(Entity.getAuthorizer())
+                  .filterLineagePage(
+                      securityContextOf(subjectContext), subjectContext, lineage, request)
+              : filterFor(subjectContext, lineage, request.getFqn());
+    }
+    return view;
   }
 
   /** {@link #filterPage} for an entity-count page read after its request, such as an export job. */
@@ -162,6 +199,63 @@ public class SearchLineagePermissionFilter {
     return page;
   }
 
+  /**
+   * A filtered lineage is decided on the whole lineage it is cut from, walked from the root: the
+   * page keeps the nodes the root reaches there through nodes the caller can view. A graph page
+   * draws only links the walk found, so a node the root reaches through viewable nodes on the page
+   * itself is settled there, and the walk is needed only when a viewable node is cut off on the page,
+   * as on a page of a node's children, which leaves the root out, or when a cross link reaches a node
+   * on another page. Any other filtered lineage draws
+   * every edge between its nodes, some the walk never followed, so it is always decided on the walk.
+   */
+  public SearchLineageResult filterLineagePage(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      SearchLineageResult page,
+      SearchLineageRequest request) {
+    if (needsFiltering(subjectContext) && !isEmpty(page)) {
+      String rootFqn = request.getFqn();
+      boolean settlesOnThePage =
+          Boolean.TRUE.equals(request.getGraphPage())
+              && isRooted(page, rootFqn)
+              && !LineageDomainFilter.reachesOtherPages(page);
+      Set<String> viewable =
+          settlesOnThePage
+              ? visibleNodeKeys(securityContext, nodeReferences(page.getNodes()), page, rootFqn)
+              : Set.of();
+      Set<String> keep =
+          settlesOnThePage
+              ? LineageDomainFilter.reachableFromRoot(page, viewable, rootFqn)
+              : new HashSet<>();
+      if (!settlesOnThePage || !keep.containsAll(viewable)) {
+        keep.addAll(reachableOnTheWalk(securityContext, request, subjectContext));
+      }
+      // The caller was authorized to view the root before the page was read.
+      keep.add(rootFqn);
+      retainOnly(securityContext, page, keep);
+    }
+    return page;
+  }
+
+  private Set<String> reachableOnTheWalk(
+      SecurityContext securityContext,
+      SearchLineageRequest request,
+      SubjectContext subjectContext) {
+    SearchLineageResult wholeLineage = lineageWalkedFor(request, subjectContext);
+    return isEmpty(wholeLineage)
+        ? new HashSet<>()
+        : reachableThroughViewable(securityContext, wholeLineage, request.getFqn());
+  }
+
+  private static SearchLineageResult lineageWalkedFor(
+      SearchLineageRequest page, SubjectContext subjectContext) {
+    try {
+      return Entity.getSearchRepository().lineageWalkedForPage(page, subjectContext);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
   /** The depth-based request for the graph an entity-count page is cut from. */
   static SearchLineageRequest wholeGraphRequest(EntityCountLineageRequest page) {
     int depth = AbstractLineageGraphBuilder.traversalDepth(page.getNodeDepth(), page.getMaxDepth());
@@ -171,7 +265,10 @@ public class SearchLineagePermissionFilter {
         .withDirection(page.getDirection())
         .withUpstreamDepth(upstream ? depth : 0)
         .withDownstreamDepth(upstream ? 0 : depth)
-        .withQueryFilter(page.getQueryFilter())
+        // The graph the page is cut from, not narrowed by its node-level filter: what the root
+        // reaches through nodes the caller can view is decided on the lineage as it is.
+        .withQueryFilter(
+            LineageFilterClassifier.classify(page.getQueryFilter()).getStructuralFilterOnly())
         .withIncludeDeleted(page.getIncludeDeleted())
         .withIsConnectedVia(page.getIsConnectedVia())
         .withStartTime(page.getStartTime())
@@ -294,6 +391,7 @@ public class SearchLineagePermissionFilter {
   private static List<EsLineageData> allEdges(SearchLineageResult lineage) {
     List<EsLineageData> edges = new ArrayList<>(edgesOf(lineage.getUpstreamEdges()));
     edges.addAll(edgesOf(lineage.getDownstreamEdges()));
+    edges.addAll(edgesOf(lineage.getCrossEdges()));
     return edges;
   }
 
@@ -320,12 +418,12 @@ public class SearchLineagePermissionFilter {
   private Set<UUID> viewableIds(
       SecurityContext securityContext, Collection<EntityReference> references) {
     List<EntityReference> checkable = new ArrayList<>(references);
-    if (checkable.size() > MAX_FILTERED_REFERENCES) {
+    if (checkable.size() > maxReferences) {
       LOG.warn(
           "Search lineage names {} assets; authorizing the first {} and hiding the rest unchecked",
           checkable.size(),
-          MAX_FILTERED_REFERENCES);
-      checkable = checkable.subList(0, MAX_FILTERED_REFERENCES);
+          maxReferences);
+      checkable = checkable.subList(0, maxReferences);
     }
     return checkable.isEmpty() ? Set.of() : viewFilter.viewableIds(securityContext, checkable);
   }
