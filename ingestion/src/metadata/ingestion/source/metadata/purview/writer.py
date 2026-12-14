@@ -58,6 +58,7 @@ from metadata.ingestion.source.metadata.purview.utils import (
     expert_value,
     map_status,
     normalize_attribute_value,
+    tag_label,
     typed_attribute_value,
 )
 from metadata.utils.constants import ENTITY_REFERENCE_TYPE_MAP
@@ -124,6 +125,8 @@ class PurviewWriter:
     status: Status
     _defined_properties: dict[tuple[str, str], str]
     _defined_tags: set[str]
+    _failed_tags: set[str]
+    _created_governance: set[str]
     _claimed_fqns: dict[str, str]
     _unavailable: set[str]
     _unmapped_roles: set[str]
@@ -434,10 +437,22 @@ class PurviewWriter:
             return CustomPropertyConfig(config=Format(DATE_FORMAT))
         return None
 
-    def _ensure_tag(self, name: str, description: str) -> Iterator[Either]:
-        if name not in self._defined_tags:
-            self._defined_tags.add(name)
-            yield from self._create(self._tag_definition(name, description))
+    def _tag_labels(self, names: Iterable[str], description: str) -> Generator[Either, None, list[TagLabel]]:
+        """Labels for the named tags, defining each the first time it is seen.
+
+        A tag whose create failed is reported once and left off every item that carries it, so their
+        other curation still lands.
+        """
+        classification = self.service_connection.classificationName or "Purview"
+        labels = []
+        for name in dict.fromkeys(names):
+            if name not in self._defined_tags:
+                self._defined_tags.add(name)
+                if not (yield from self._create(self._tag_definition(name, description))):
+                    self._failed_tags.add(name)
+            if name not in self._failed_tags:
+                labels.append(tag_label(classification, name))
+        return labels
 
     def _tag_definition(self, name: str, description: str) -> OMetaTagAndClassification:
         classification = self.service_connection.classificationName or "Purview"
@@ -511,8 +526,15 @@ class PurviewWriter:
         yield from self._patch(entity, destination, f"{target_fqn} certification")
 
     def _entity_status_patch(self, entity: Any, status: str | None) -> Iterator[Either]:
+        """Set the Purview status on an item this run created, or on any item when overwriting.
+
+        The server gives every new item its initial status, so a status alone does not say someone chose it.
+        """
         mapped = map_status(status)
         if not mapped or self._dry_run or not hasattr(entity, "entityStatus"):
+            return
+        created = model_str(entity.fullyQualifiedName) in self._created_governance
+        if entity.entityStatus and not created and not self.service_connection.overwriteMetadata:
             return
         destination = entity.model_copy(deep=True)
         destination.entityStatus = mapped
@@ -580,7 +602,7 @@ class PurviewWriter:
             left=StackTraceError(
                 name=name,
                 error=f"Purview migration item failed: {exc}",
-                stackTrace=traceback.format_exc(),
+                stackTrace="".join(traceback.format_exception(exc)),
             ),
             right=None,
         )

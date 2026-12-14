@@ -13,6 +13,8 @@
 
 import { ArrayFieldTemplateProps, RJSFSchema } from '@rjsf/utils';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import FormBuilderV1 from './FormBuilderV1';
 
 jest.mock('react-i18next', () => {
@@ -170,6 +172,49 @@ describe('FormBuilderV1 array fields', () => {
 
     expect(screen.getByText('label.no-entity-added')).toBeInTheDocument();
     expect(screen.queryByTestId('array-item-0')).not.toBeInTheDocument();
+  });
+
+  it('edits the MCP connection servers, an existing list of objects, through the same cards', async () => {
+    // The real connection schema, read from the spec: JSON imports are stubbed in unit tests.
+    const mcp = JSON.parse(
+      readFileSync(
+        resolve(
+          process.cwd(),
+          '../../../../../openmetadata-spec/src/main/resources/json/schema/entity/services/connections/mcp/mcpConnection.json'
+        ),
+        'utf8'
+      )
+    );
+
+    render(
+      <FormBuilderV1
+        hideFooter
+        formData={{
+          servers: [{ name: 'docs', url: 'https://mcp.example.com' }],
+        }}
+        idSeparator="/"
+        schema={{
+          type: 'object',
+          definitions: mcp.definitions,
+          properties: { servers: mcp.properties.servers },
+        }}
+      />
+    );
+
+    expect(
+      screen.getByRole('region', { name: 'Direct Server Connections' })
+    ).toBeInTheDocument();
+    expect(screen.getByDisplayValue('docs')).toBeInTheDocument();
+    expect(
+      screen.getByDisplayValue('https://mcp.example.com')
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('add-item-Direct Server Connections'));
+    });
+
+    expect(screen.getByTestId('array-item-1')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('docs')).toBeInTheDocument();
   });
 
   it('keeps item titles when a form brings its own array template', () => {

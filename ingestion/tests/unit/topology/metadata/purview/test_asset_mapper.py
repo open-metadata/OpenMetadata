@@ -350,7 +350,8 @@ def every_kind_of_service() -> MagicMock:
             service("mysql", "Mysql", "server.mysql.database.azure.com:3306"),
             service("mysql_onprem", "Mysql", "20.190.193.208:3306"),
             service("oracle", "Oracle", "192.168.56.51:1521", databaseName="ORCL"),
-            service("hana", "SapHana", "168.63.253.59:30015"),
+            # SAP HANA keeps its host one level down, under the SQL or HDB connection it uses.
+            service("hana", "SapHana", connection={"hostPort": "168.63.253.59:30015"}),
             service("bigquery", "BigQuery"),
         ],
         dashboardServices=[service("powerbi", "PowerBI")],
@@ -447,6 +448,19 @@ def test_a_pinned_service_wins_over_services_that_fit_any_server():
         AssetMatcher(metadata, []).match("databricks_table", name, "guid")
     pinned = AssetMatcher(metadata, [], targets("uc_sales", "uc_hr", uc_sales=METASTORE))
     assert pinned.match("databricks_table", name, "guid").fqn == "uc_sales.main.default.t"
+
+
+def test_a_second_metastore_is_not_matched_to_the_service_the_first_fell_back_to():
+    metadata = metadata_with(databaseServices=[service("uc_sales", "UnityCatalog", "adb-1.net")])
+    other = "77777777-7777-4777-8777-000000000000"
+    matcher = AssetMatcher(metadata, [])
+
+    first = matcher.match("databricks_table", f"databricks://{METASTORE}/catalogs/main/schemas/default/tables/t", "a")
+    assert first.fqn == "uc_sales.main.default.t"
+    with pytest.raises(AssetMappingError, match=f"uc_sales already holds the assets of {METASTORE}"):
+        matcher.match("databricks_table", f"databricks://{other}/catalogs/main/schemas/default/tables/t", "b")
+    again = matcher.match("databricks_table", f"databricks://{METASTORE}/catalogs/main/schemas/default/tables/u", "c")
+    assert again.fqn == "uc_sales.main.default.u"
 
 
 def test_a_server_without_a_service_of_a_fitting_type_names_the_source():

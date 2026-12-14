@@ -36,7 +36,6 @@ from metadata.ingestion.source.metadata.purview.utils import (
     merge_extensions,
     merge_labels,
     rich_text_to_markdown,
-    tag_label,
 )
 from metadata.ingestion.source.metadata.purview.writer import has_description
 
@@ -76,11 +75,7 @@ class AssetCuration(GovernanceWriter):
             if self._includes("includeTags")
             else []
         )
-        tags = [
-            tag_label((self.service_connection.classificationName or "Purview"), name) for name in dict.fromkeys(labels)
-        ]
-        for name in dict.fromkeys(labels):
-            yield from self._ensure_tag(name, "Classification or label migrated from Microsoft Purview")
+        tags = yield from self._tag_labels(labels, "Classification or label migrated from Microsoft Purview")
         for meaning in entity.term_assignments if self._includes("includeGlossaries") else []:
             term_fqn = self.classic_term_fqns.get(meaning.guid or "")
             if term_fqn:
@@ -122,9 +117,7 @@ class AssetCuration(GovernanceWriter):
             return
         owners, experts = self._resolve_roles(asset.contacts, f"unified-asset:{asset.id}")
         classifications = asset.classifications if self._includes("includeTags") else []
-        tags = [tag_label((self.service_connection.classificationName or "Purview"), name) for name in classifications]
-        for name in classifications:
-            yield from self._ensure_tag(name, "Classification migrated from Microsoft Purview")
+        tags = yield from self._tag_labels(classifications, "Classification migrated from Microsoft Purview")
         term_relations = (
             self.purview_client.iter_relationships("dataAssets", asset.id, "TERM")
             if self._includes("includeGlossaries")

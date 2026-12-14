@@ -46,7 +46,7 @@ class GlossaryMigration(GovernanceWriter):
             if domain_id not in self.domain_fqns:
                 self.status.warning(domain_id, "Unified term references an unknown business domain")
                 continue
-            glossary_name = f"Purview Unified - {self.domain_fqns[domain_id]}"
+            glossary_name = self._domain_glossary("Purview Unified", domain_id)
             glossary_request = CreateGlossaryRequest.model_validate(
                 {
                     "name": glossary_name,
@@ -81,7 +81,7 @@ class GlossaryMigration(GovernanceWriter):
         term: UnifiedTerm,
         requests: dict[str, CreateGlossaryTermRequest],
     ) -> Iterator[Either]:
-        glossary_name = f"Purview Unified - {self.domain_fqns[term.domain]}"
+        glossary_name = self._domain_glossary("Purview Unified", term.domain)
         parent_fqn = self.unified_term_fqns.get(term.parent_id or "")
         if term.parent_id and parent_fqn is None:
             self._skip_orphan(f"unified-term:{term.id}", "Parent term was not migrated; term skipped")

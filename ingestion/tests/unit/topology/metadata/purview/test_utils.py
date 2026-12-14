@@ -433,7 +433,7 @@ def test_table_cells_keep_their_row_and_short_rows_are_padded():
         ("<b><i>x</b>y", "**_x_**y"),
         ("a<br>b<br/>c</br>d", "a  \nb  \ncd"),
         ("<ul><li>one<ol><li>a</li><li>b</li></ol></li><li>two</li></ul>", "- one\n  1. a\n  2. b\n- two"),
-        ("a&nbsp;b &amp; c &lt;d&gt;", "a b & c <d>"),
+        ("a&nbsp;b &amp; c &lt;d&gt;", "a b & c &lt;d&gt;"),
         ("x <!-- c --> y<script>alert(1)</script>z", "x yz"),
         ("<!DOCTYPE html><p>doc</p>", "doc"),
         ("<?xml version='1.0'?><p>pi</p>", "pi"),
@@ -445,3 +445,22 @@ def test_table_cells_keep_their_row_and_short_rows_are_padded():
 def test_rich_text_follows_the_markup_as_written(value, expected):
     """Unclosed and stray tags, void elements, entities and markup that is not content, such as comments."""
     assert rich_text_to_markdown(value) == expected
+
+
+def test_escaped_markup_in_rich_text_stays_text():
+    rendered = rich_text_to_markdown("<p>&lt;img src=x onerror=alert(1)&gt; is shown, not run</p>")
+
+    assert rendered == "&lt;img src=x onerror=alert(1)&gt; is shown, not run"
+
+
+def test_deeply_nested_rich_text_is_rendered_not_dropped():
+    rendered = rich_text_to_markdown("<span>" * 400 + "<b>deep</b> text" + "</span>" * 400 + " <i>after</i>")
+
+    # Formatting past the nesting limit is dropped; the text and what follows it are kept.
+    assert rendered == "deep text _after_"
+
+
+def test_a_link_target_with_a_parenthesis_or_space_keeps_the_whole_url():
+    rendered = rich_text_to_markdown('<a href="https://x.com/a)b c">docs</a>')
+
+    assert rendered == "[docs](https://x.com/a%29b%20c)"

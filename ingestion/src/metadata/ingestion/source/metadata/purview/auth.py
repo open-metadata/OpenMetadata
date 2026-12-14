@@ -80,6 +80,19 @@ class CertificateCredential:
         }
 
 
+# OAuth token errors that retrying cannot fix: the request, the grant or the credential is wrong
+FINAL_TOKEN_ERRORS = frozenset(
+    {
+        "invalid_request",
+        "invalid_client",
+        "invalid_grant",
+        "unauthorized_client",
+        "unsupported_grant_type",
+        "invalid_scope",
+    }
+)
+
+
 class PurviewAuthenticator:
     """Acquires app-only tokens for a service principal through MSAL, retrying transient failures."""
 
@@ -129,17 +142,29 @@ class PurviewAuthenticator:
         return access_token, response.get("expires_in", 3600)
 
     def _new_token(self, scopes: list[str]) -> dict[str, Any]:
+        """Ask Entra ID for a token, retrying a raised failure and an error MSAL returns that may pass.
+
+        MSAL returns most failures, throttling and outages included, as a response with an ``error``;
+        only the OAuth errors that say the request or the credential is wrong are final.
+        """
         attempts_left = self.max_attempts
         while True:
             try:
-                return cast("dict[str, Any]", self.msal_client.acquire_token_for_client(scopes=scopes))
+                response = cast("dict[str, Any]", self.msal_client.acquire_token_for_client(scopes=scopes))
             except Exception as exc:
                 logger.debug(traceback.format_exc())
                 attempts_left -= 1
                 if not attempts_left:
                     raise ValueError(f"Failed to acquire token: {exc}") from exc
-                logger.warning("Error acquiring a token, retrying in %s seconds: %s", self.retry_wait, exc)
-                sleep(self.retry_wait)
+                reason: Any = exc
+            else:
+                attempts_left -= 1
+                error = (response or {}).get("error")
+                if not error or error in FINAL_TOKEN_ERRORS or not attempts_left:
+                    return response
+                reason = response.get("error_description") or error
+            logger.warning("Error acquiring a token, retrying in %s seconds: %s", self.retry_wait, reason)
+            sleep(self.retry_wait)
 
     def _token_from_cache(self, scopes: list[str]) -> dict[str, Any] | None:
         try:

@@ -93,6 +93,8 @@ class AssetMatcher:
         self.metadata = metadata
         self.target_services = {target.service: target.purviewServer for target in target_services or []}
         self._candidates: dict[str, list[CandidateService]] = {}
+        # The Purview server each service that fits any server was first matched for
+        self._claimed_servers: dict[str, str] = {}
         self.rules = []
         for mapping in mappings:
             try:
@@ -152,7 +154,22 @@ class AssetMatcher:
             raise AssetMappingError(
                 f"{kind} services {', '.join(names)} all fit{source}; list only the one holding these assets in Target Services"
             )
+        if server is not None and fitting[0].servers is None:
+            self._claim(fitting[0].name, server, kind)
         return fitting[0]
+
+    def _claim(self, service: str, server: str, kind: str) -> None:
+        """Let one Purview server fall back to a service that fits any; a second one is not guessed.
+
+        Two Databricks metastores hold the same catalog.schema.table names, so only the first one seen
+        matches the service; the other's assets are refused until the service is pinned.
+        """
+        claimed = self._claimed_servers.setdefault(service, server)
+        if claimed != server:
+            raise AssetMappingError(
+                f"{kind} service {service} already holds the assets of {claimed}, so those of {server} are not"
+                f" guessed; give {service} its Purview Server in Target Services, with a service for {server}"
+            )
 
     def _services(self, known: KnownSource) -> list[CandidateService]:
         """The candidate services of the kind a known type lives in, read once per run."""

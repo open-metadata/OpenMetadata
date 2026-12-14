@@ -30,6 +30,7 @@ from metadata.ingestion.source.metadata.purview.utils import (
     merge_labels,
 )
 from metadata.ingestion.source.metadata.purview.writer import PurviewWriter, has_description
+from metadata.utils import fqn
 
 # Fields read back before merging. Each read asks only for those its entity type has: the server
 # rejects the whole read when asked for a field the type lacks, such as synonyms on a Domain.
@@ -65,9 +66,11 @@ class GovernanceWriter(PurviewWriter):
             fields=[field for field in GOVERNANCE_FIELDS if field in entity_type.model_fields],
         )
         if existing is None:
-            yield from self._create(request)
+            if (yield from self._create(request)):
+                self._created_governance.add(target_fqn)
             return
-        # Merge before the dry-run stop so a dry run still surfaces unresolvable references.
+        # A dry run stops before domain and related-term references are resolved: it creates nothing,
+        # so the domains and terms this run would migrate do not exist yet to be looked up.
         merged = self._merge_governance(request, existing)
         if self._dry_run:
             self.report["planned_writes"] += 1
@@ -139,6 +142,13 @@ class GovernanceWriter(PurviewWriter):
         destination.domains = EntityReferenceList(
             root=merge_references(existing.domains.root if existing.domains else [], imported)
         )
+
+    def _domain_glossary(self, prefix: str, domain_id: str) -> str:
+        """The name of a glossary kept per business domain: the prefix and the domain's path.
+
+        The path is unquoted, so a domain whose name holds a "." still gives a name the server accepts.
+        """
+        return f"{prefix} - {'.'.join(fqn.unquote_name(part) for part in fqn.split(self.domain_fqns[domain_id]))}"
 
     def _domain_references(self, domain_fqns: Iterable[str]) -> list[EntityReference]:
         available = {model_str(reference.fullyQualifiedName): reference for reference in self.domain_refs.values()}

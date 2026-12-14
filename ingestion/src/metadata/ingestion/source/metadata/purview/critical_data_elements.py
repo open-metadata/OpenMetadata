@@ -67,7 +67,7 @@ class CriticalDataElementMigration(GovernanceWriter):
                 )
 
     def _cde_glossary(self, domain_id: str) -> str:
-        return f"Purview Critical Data Elements - {self.domain_fqns[domain_id]}"
+        return self._domain_glossary("Purview Critical Data Elements", domain_id)
 
     def _migrate_critical_data_element(self, element: CriticalDataElement) -> Iterator[Either]:
         glossary_name = self._cde_glossary(element.domain)

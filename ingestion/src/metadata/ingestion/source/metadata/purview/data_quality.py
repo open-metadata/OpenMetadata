@@ -20,7 +20,7 @@ import json
 import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from metadata.generated.schema.api.tests.createTestCase import CreateTestCaseRequest
 from metadata.generated.schema.entity.data.table import Table
@@ -30,9 +30,12 @@ from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.metadata.purview.asset_mapper import AssetMappingError, AssetMatch, find_column
 from metadata.ingestion.source.metadata.purview.governance import GovernanceWriter
 from metadata.ingestion.source.metadata.purview.models import QualityRule
-from metadata.ingestion.source.metadata.purview.utils import rich_text_to_markdown, tag_label
+from metadata.ingestion.source.metadata.purview.utils import rich_text_to_markdown
 from metadata.utils import fqn
 from metadata.utils.entity_link import get_entity_link
+
+if TYPE_CHECKING:
+    from metadata.generated.schema.type.tagLabel import TagLabel
 
 # Purview dimensions onto OpenMetadata's. Conformity and Timeliness have no OpenMetadata
 # dimension; the original is kept as a tag on the test case.
@@ -364,11 +367,12 @@ class DataQualityMigration(GovernanceWriter):
                 f"quality-rule:{rule.id}:{rule.name or rule.type}", f"Data quality rule needs manual migration: {exc}"
             )
             return
-        tags = []
+        tags: list[TagLabel] = []
         if plan.purview_dimension and plan.purview_dimension.casefold() not in {(plan.dimension or "").casefold()}:
             tag_name = f"DQ {plan.purview_dimension}"
-            yield from self._ensure_tag(tag_name, "Purview data quality dimension with no OpenMetadata equivalent")
-            tags.append(tag_label((self.service_connection.classificationName or "Purview"), tag_name))
+            tags = yield from self._tag_labels(
+                [tag_name], "Purview data quality dimension with no OpenMetadata equivalent"
+            )
         notes = list(plan.notes)
         if rule.status and rule.status.casefold() != "active":
             notes.append(f"The rule was {rule.status} in Purview when it was migrated.")

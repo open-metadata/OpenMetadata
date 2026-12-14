@@ -90,6 +90,8 @@ class PurviewSource(
         self.classic_term_fqns: dict[str, str] = {}
         self._defined_properties: dict[tuple[str, str], str] = {}
         self._defined_tags: set[str] = set()
+        self._failed_tags: set[str] = set()
+        self._created_governance: set[str] = set()
         self._claimed_fqns: dict[str, str] = {}
         self._unavailable: set[str] = set()
         self._unmapped_roles: set[str] = set()

@@ -255,6 +255,26 @@ class TestPurviewAuthenticator:
 
             assert _authenticator(max_attempts=2).get_token(SCOPE)[0] == "t"
 
+    def test_an_error_msal_returns_is_retried_unless_it_is_final(self):
+        throttled = {"error": "temporarily_unavailable", "error_description": "AADSTS50196: throttled"}
+        with patch(MSAL_APP) as app:
+            app.return_value.acquire_token_silent.return_value = None
+            app.return_value.acquire_token_for_client.side_effect = [throttled, {"access_token": "t"}]
+
+            assert _authenticator(max_attempts=2).get_token(SCOPE)[0] == "t"
+
+        with patch(MSAL_APP) as app:
+            app.return_value.acquire_token_silent.return_value = None
+            app.return_value.acquire_token_for_client.return_value = {
+                "error": "invalid_client",
+                "error_description": "AADSTS7000215: bad secret",
+            }
+
+            with pytest.raises(ValueError, match="AADSTS7000215"):
+                _authenticator(max_attempts=3).get_token(SCOPE)
+
+        assert app.return_value.acquire_token_for_client.call_count == 1
+
     def test_the_last_failure_is_raised_once_attempts_run_out(self):
         with patch(MSAL_APP) as app:
             app.return_value.acquire_token_silent.return_value = None

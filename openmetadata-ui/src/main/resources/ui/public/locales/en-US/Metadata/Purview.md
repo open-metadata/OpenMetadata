@@ -111,7 +111,7 @@ $$
 $$section
 ### Include Lineage $(id="includeLineage")
 
-Migrate lineage that exists only in Purview, between existing assets.
+Migrate lineage that exists only in Purview, between existing assets. An edge OpenMetadata already has keeps its details and gains Purview's column lineage.
 $$
 
 $$section
@@ -129,7 +129,7 @@ $$
 $$section
 ### Target Services $(id="targetServices")
 
-The OpenMetadata services holding the assets Purview describes. Each Purview asset is matched to the listed service whose connection names the same source: its host, Snowflake account, Data Factory name or storage account. Leave empty to consider every service. Set **Purview Server** on a row when Purview names the source differently, for example through a private endpoint. An asset that fits no listed service, or several, is reported and not written.
+The OpenMetadata services holding the assets Purview describes. Each Purview asset is matched to the listed service whose connection names the same source: its host, Snowflake account, Data Factory name or storage account. Leave empty to consider every service. Set **Purview Server** on a row when Purview names the source differently, for example through a private endpoint, and on each Databricks service when Purview scans more than one metastore. An asset that fits no listed service, or several, is reported and not written.
 $$
 
 $$section

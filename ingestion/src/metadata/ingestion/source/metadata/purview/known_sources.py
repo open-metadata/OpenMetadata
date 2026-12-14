@@ -237,6 +237,8 @@ def service_servers(service_type: str | None, config: dict[str, Any]) -> frozens
         values = [config.get("factory_name")]
     elif service_type == "ADLS":
         values = [(config.get("credentials") or {}).get("accountName")]
+    elif service_type == "SapHana":
+        values = [(config.get("connection") or {}).get("hostPort")]
     else:
         values = [config.get("hostPort")]
     return frozenset(normalize_server(value) for value in values if isinstance(value, str) and value)

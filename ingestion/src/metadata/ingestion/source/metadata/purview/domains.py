@@ -56,12 +56,21 @@ class DomainMigration(GovernanceWriter):
             self._skip_orphan(f"domain:{domain.id}", "Parent business domain was not readable; domain skipped")
         for domain in ordered:
             self._discovered("domains")
+            if domain.parent_id and domain.parent_id not in self.domain_fqns:
+                self._skip_orphan(f"domain:{domain.id}", "Parent business domain was not migrated; domain skipped")
+                continue
+            if not fqn.is_valid_entity_name(domain.name):
+                self.report["manual_review"] += 1
+                self.status.warning(
+                    f"domain:{domain.id}", "Name is not a valid OpenMetadata name; domain and its subdomains skipped"
+                )
+                continue
             self.domain_fqns[domain.id] = self._domain_fqn(domain)
             yield from self._guarded(
                 f"Domain:{domain.name}",
                 lambda domain=domain: self._migrate_unified_domain(domain, roles.get(domain.id, {})),
             )
-        for domain in ordered:
+        for domain in (domain for domain in ordered if domain.id in self.domain_fqns):
             yield from self._guarded(
                 f"Domain status:{domain.name}",
                 lambda domain=domain: self._finish_domain(domain),

@@ -13,6 +13,7 @@
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -68,6 +69,9 @@ CLASSIC_RELATION_TYPES = (
 )
 
 
+# Deeper markup is kept as text of the element at this depth, so rendering stays within Python's recursion limit
+MAX_RICH_TEXT_NESTING = 100
+
 # Elements that never hold content: the parser closes them at once, as browsers do.
 VOID_TAGS = frozenset(
     {
@@ -120,14 +124,22 @@ class _RichTextParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.root = _Element(name="", attrs={}, children=[])
         self._open: list[_Element] = [self.root]
+        # Elements opened past MAX_RICH_TEXT_NESTING, by tag: their content joins the deepest element kept
+        self._flattened: Counter[str] = Counter()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in VOID_TAGS and len(self._open) > MAX_RICH_TEXT_NESTING:
+            self._flattened[tag] += 1
+            return
         element = _Element(name=tag, attrs={key: value or "" for key, value in attrs}, children=[])
         self._open[-1].children.append(element)
         if tag not in VOID_TAGS:
             self._open.append(element)
 
     def handle_endtag(self, tag: str) -> None:
+        if self._flattened[tag]:
+            self._flattened[tag] -= 1
+            return
         for index in range(len(self._open) - 1, 0, -1):
             if self._open[index].name == tag:
                 del self._open[index:]
@@ -161,7 +173,8 @@ def _render_children(node: _Element, depth: int) -> str:
 
 def _render_node(node: "_Element | str", depth: int) -> str:
     if isinstance(node, str):
-        return re.sub(r"\s+", " ", node)
+        # Text such as "&lt;img&gt;" was decoded by the parser; keep it text rather than markup.
+        return re.sub(r"\s+", " ", node).replace("<", "&lt;").replace(">", "&gt;")
     if node.name in {"script", "style"}:
         return ""
     if node.name == "br":
@@ -176,7 +189,7 @@ def _render_node(node: "_Element | str", depth: int) -> str:
         return _wrap_inline(raw_content, content, "_")
     if node.name == "a":
         href = node.attrs.get("href", "")
-        linked = f"[{content}]({href})" if href.startswith(("https://", "http://")) else content
+        linked = f"[{content}]({_link_target(href)})" if href.startswith(("https://", "http://")) else content
         return _wrap_inline(raw_content, linked, "")
     if node.name in HEADING_TAGS:
         return f"\n\n{'#' * min(6, int(node.name[1]) + 1)} {content}\n\n"
@@ -191,6 +204,11 @@ def _render_node(node: "_Element | str", depth: int) -> str:
     if node.name in {"table", "thead", "tbody", "tfoot", "tr"}:
         return _render_table_part(node, depth)
     return raw_content
+
+
+def _link_target(href: str) -> str:
+    """A URL as a Markdown link target: a parenthesis or space in it would end the link early."""
+    return href.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
 
 
 def _render_table_part(node: _Element, depth: int) -> str:

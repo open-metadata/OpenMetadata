@@ -61,8 +61,8 @@ class LineageMigration(GovernanceWriter):
         """Every Purview-only edge out of one asset, one write per target.
 
         Two paths to the same target (a direct edge and a process, or two processes) are written as
-        one edge with both descriptions and all column pairs, since each write replaces the edge's
-        details on the server.
+        one edge with both descriptions and all column pairs. An edge OpenMetadata already holds keeps
+        its source, description, query and pipeline: only Purview's column pairs are merged into it.
         """
         entities = lineage.get("guidEntityMap", {})
         processes, custom = self._process_types or (set(), set())
@@ -130,7 +130,7 @@ class LineageMigration(GovernanceWriter):
             )
         )
         name = f"{source.fqn} -> {target.fqn}"
-        result = self.metadata.add_lineage(request, return_lineage=False)
+        result = self.metadata.add_lineage(request, check_patch=True, return_lineage=False)
         if isinstance(result, dict) and result.get("error"):
             self.report["failed"] += 1
             yield self._error(name, ValueError(result["error"]))

@@ -9,6 +9,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -41,6 +42,7 @@ from metadata.ingestion.models.patch_request import (
     RESTRICT_UPDATE_LIST,
     build_patch,
 )
+from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.metadata.purview.asset_mapper import AssetMappingError, AssetMatch
 from metadata.ingestion.source.metadata.purview.client import PurviewApiError
@@ -956,7 +958,7 @@ def test_tags_are_created_once_per_run_with_their_classification():
     source_obj = source()
 
     for _ in range(2):
-        assert list(source_obj._ensure_tag("PII", "Migrated")) == []
+        assert drain(source_obj._tag_labels(["PII"], "Migrated")) == ([], [tag_label("Purview", "PII")])
 
     assert [model_str(record.name) for record in created(source_obj)] == ["Purview", "PII"]
 
@@ -985,7 +987,7 @@ def test_dry_run_creates_nothing():
     source_obj.metadata.get_by_name.return_value = None
 
     records = list(source_obj._write_governance(CreateGlossaryRequest(name="G", description="d"), Glossary, "G"))
-    records += list(source_obj._ensure_tag("PII", "Migrated"))
+    records += drain(source_obj._tag_labels(["PII"], "Migrated"))[0]
 
     assert records == []
     source_obj.metadata.create_or_update.assert_not_called()
@@ -1678,6 +1680,7 @@ def test_failed_lineage_write_is_reported_for_that_edge():
 
     assert len(errors) == 1
     assert "Entity not found" in errors[0].error
+    assert errors[0].stackTrace.startswith("ValueError: Entity not found")
 
 
 def test_critical_data_elements_get_one_glossary_per_known_domain():
@@ -1738,6 +1741,50 @@ def test_a_full_run_survives_failing_and_unreachable_areas():
         "Type definitions were unavailable, so lineage was skipped",
     } <= set(warnings(source_obj))
     assert source_obj.report["unsupported_objects"] == 1
+
+
+def test_domain_names_with_a_dot_or_a_quote_do_not_stop_the_glossary_stages():
+    source_obj = classic_source()
+    client = source_obj.purview_client
+    client.iter_unified_domains.return_value = iter(
+        [
+            UnifiedDomain(id="ops", name="Sales.Ops"),
+            UnifiedDomain(id="emea", name="EMEA", parentId="ops"),
+            UnifiedDomain(id="quoted", name='The "core" domain'),
+            UnifiedDomain(id="under-quoted", name="Child", parentId="quoted"),
+        ]
+    )
+    client.iter_policies.return_value = iter([])
+    client.iter_unified_terms.return_value = iter(
+        [UnifiedTerm(id="t1", name="Revenue", domain="ops"), UnifiedTerm(id="t2", name="Churn", domain="emea")]
+    )
+    client.iter_relationships.return_value = iter([])
+    client.iter_critical_data_elements.return_value = iter(
+        [CriticalDataElement.model_validate({"id": "c", "name": "Amount", "domain": "emea"})]
+    )
+
+    errors = [
+        record.left
+        for stage in (
+            source_obj._migrate_unified_domains,
+            source_obj._migrate_unified_terms,
+            source_obj._migrate_critical_data_elements,
+        )
+        for record in stage()
+        if record.left
+    ]
+
+    assert errors == []
+    assert source_obj.domain_fqns == {"ops": '"Sales.Ops"', "emea": '"Sales.Ops".EMEA'}
+    glossaries = [model_str(record.name) for record in created(source_obj) if isinstance(record, CreateGlossaryRequest)]
+    assert glossaries == [
+        "Purview Unified - Sales.Ops.EMEA",
+        "Purview Unified - Sales.Ops",
+        "Purview Critical Data Elements - Sales.Ops.EMEA",
+    ]
+    assert source_obj.unified_term_fqns["t2"] == '"Purview Unified - Sales.Ops.EMEA".Churn'
+    assert source_obj.report["manual_review"] == 1
+    assert source_obj.report["skipped_orphans"] == 1
 
 
 def test_terms_whose_domain_or_parent_was_not_migrated_are_skipped_not_failed():
@@ -2013,6 +2060,29 @@ def test_an_unchanged_or_unknown_status_sends_no_patch():
     source_obj.metadata.patch.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("created_this_run", "overwrite", "patched_status"),
+    [(False, False, None), (False, True, "Deprecated"), (True, False, "Deprecated")],
+)
+def test_a_status_someone_already_had_is_kept_unless_overwriting(created_this_run, overwrite, patched_status):
+    source_obj = source(overwrite=overwrite)
+    domain = Domain.model_construct(
+        id=uuid4(),
+        name=EntityName("Finance"),
+        fullyQualifiedName=FullyQualifiedEntityName("Finance"),
+        entityStatus="Approved",
+    )
+    if created_this_run:
+        source_obj._created_governance.add("Finance")
+
+    list(source_obj._entity_status_patch(domain, "Expired"))
+
+    if patched_status is None:
+        source_obj.metadata.patch.assert_not_called()
+    else:
+        assert patched(source_obj).new_entity.entityStatus == patched_status
+
+
 def test_classic_contacts_without_a_type_are_owners_and_both_shapes_are_combined():
     entity = ClassicEntity.model_validate(
         {
@@ -2085,15 +2155,55 @@ def test_column_lists_are_read_once_per_table():
     assert source_obj.metadata.get_by_name.call_count == 1
 
 
-def test_a_failed_tag_definition_is_not_retried_for_every_asset():
+def test_a_failed_tag_is_reported_once_and_left_off_the_items_that_carry_it():
     source_obj = source()
+    source_obj.metadata.create_or_update.side_effect = [RuntimeError("no permission"), None, None]
+
+    first = drain(source_obj._tag_labels(["PII", "Finance"], "Migrated"))
+    second = drain(source_obj._tag_labels(["PII", "Finance"], "Migrated"))
+
+    assert len(first[0]) == 1
+    assert first[1] == second[1] == [tag_label("Purview", "Finance")]
+    assert second[0] == []
+    # The classification and the tag are two writes; PII stopped at the first and is not tried again.
+    assert [model_str(record.name) for record in created(source_obj)] == ["Purview", "Purview", "Finance"]
+
+
+def test_an_asset_whose_tag_failed_still_gets_its_description_and_owners():
+    source_obj = source(overwrite=True)
     source_obj.metadata.create_or_update.side_effect = RuntimeError("no permission")
+    owner = EntityReference(id=uuid4(), type="user", name="owner")
+    source_obj.identity_resolver = MagicMock()
+    source_obj.identity_resolver.resolve_roles.return_value = ([owner], [])
+    original = table()
+    source_obj.asset_matcher = MagicMock()
+    source_obj.asset_matcher.lookup.return_value = table_match(original)
+    entity = ClassicEntity.model_validate(
+        {
+            "guid": "asset",
+            "typeName": "azure_sql_table",
+            "attributes": {"qualifiedName": "qn", "userDescription": "Curated orders"},
+            "classifications": [{"typeName": "PII"}],
+        }
+    )
 
-    first = list(source_obj._ensure_tag("PII", "Migrated"))
-    second = list(source_obj._ensure_tag("PII", "Migrated"))
+    errors = [record.left for record in source_obj._enrich_classic_asset(entity) if record.left]
 
-    assert len(first) == 1
-    assert second == []
+    assert len(errors) == 1
+    destination = patched(source_obj).new_entity
+    assert model_str(destination.description) == "Curated orders"
+    assert destination.owners.root == [owner]
+    assert not destination.tags
+
+
+def drain(generator) -> tuple[list, object]:
+    """The records a generator yielded and the value it returned."""
+    records = []
+    while True:
+        try:
+            records.append(next(generator))
+        except StopIteration as stop:
+            return records, stop.value
 
 
 def lineage_of(*relations, **headers) -> dict:
@@ -2156,6 +2266,33 @@ def test_an_ambiguous_column_drops_only_that_column_pair():
     (column_lineage,) = source_obj.metadata.add_lineage.call_args.args[0].edge.lineageDetails.columnsLineage
     assert model_str(column_lineage.toColumn) == "sql.db.dbo.ledger.amount"
     assert any("ambiguous" in warning for warning in warnings(source_obj))
+
+
+def test_an_edge_openmetadata_already_holds_keeps_its_details_and_gains_purviews_columns():
+    orders, ledger = named_table("orders"), named_table("ledger")
+    source_obj = lineage_source(orders, ledger)
+    sdk = OpenMetadata.__new__(OpenMetadata)
+    sdk.client = MagicMock()
+    sdk.client.get.return_value = {
+        "edge": {
+            "source": "ViewLineage",
+            "sqlQuery": "create view ledger as select id from orders",
+            "columnsLineage": [{"fromColumns": ["sql.db.dbo.orders.id"], "toColumn": "sql.db.dbo.ledger.id"}],
+        }
+    }
+    source_obj.metadata.add_lineage = sdk.add_lineage
+    lineage = lineage_of(("orders", "ledger", '[{"Source":"amount","Sink":"amount"}]'), ledger="azure_sql_table")
+
+    errors = [record.left for record in source_obj._lineage_from("orders", table_match(orders), lineage) if record.left]
+
+    assert errors == []
+    sdk.client.put.assert_not_called()
+    operations = json.loads(sdk.client.patch.call_args.kwargs["data"])
+    assert {operation["path"].split("/")[1] for operation in operations} == {"columnsLineage"}
+    assert {operation["value"]["toColumn"] for operation in operations if operation["op"] == "add"} == {
+        "sql.db.dbo.ledger.amount"
+    }
+    assert source_obj.report["lineage_edges_added"] == 1
 
 
 @pytest.mark.parametrize("mapping", ["not json", "[]", '{"Source":"a"}', '[{"Source":"gone","Sink":"amount"}]'])
