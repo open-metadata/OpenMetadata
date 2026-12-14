@@ -14,7 +14,7 @@
 import { ArrayFieldTemplateProps, RJSFSchema } from '@rjsf/utils';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { readFileSync } from 'fs';
-import { resolve } from 'path';
+import { join } from 'path';
 import FormBuilderV1 from './FormBuilderV1';
 
 jest.mock('react-i18next', () => {
@@ -178,9 +178,9 @@ describe('FormBuilderV1 array fields', () => {
     // The real connection schema, read from the spec: JSON imports are stubbed in unit tests.
     const mcp = JSON.parse(
       readFileSync(
-        resolve(
-          process.cwd(),
-          '../../../../../openmetadata-spec/src/main/resources/json/schema/entity/services/connections/mcp/mcpConnection.json'
+        join(
+          __dirname,
+          '../../../../../../../../../openmetadata-spec/src/main/resources/json/schema/entity/services/connections/mcp/mcpConnection.json'
         ),
         'utf8'
       )

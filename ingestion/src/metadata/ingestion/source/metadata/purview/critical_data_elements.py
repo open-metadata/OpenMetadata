@@ -44,11 +44,15 @@ class CriticalDataElementMigration(GovernanceWriter):
         attributes, links to business terms) and tagging its columns lets data products show it.
         """
         elements = list(self.purview_client.iter_critical_data_elements())
+        glossary_domains: set[str] = set()
         for domain_id in sorted({element.domain for element in elements}):
             if domain_id not in self.domain_fqns:
                 self.status.warning(domain_id, "Critical data element references an unknown business domain")
                 continue
             glossary_name = self._cde_glossary(domain_id)
+            if not self._claim_fqn(f"cde-glossary:{domain_id}", fqn.quote_name(glossary_name)):
+                continue
+            glossary_domains.add(domain_id)
             request = CreateGlossaryRequest.model_validate(
                 {
                     "name": glossary_name,
@@ -60,7 +64,7 @@ class CriticalDataElementMigration(GovernanceWriter):
             yield from self._write_governance(request, Glossary, fqn.quote_name(glossary_name))
         for element in elements:
             self._discovered("critical_data_elements")
-            if element.domain in self.domain_fqns:
+            if element.domain in glossary_domains:
                 yield from self._guarded(
                     f"Critical data element:{element.name}",
                     lambda element=element: self._migrate_critical_data_element(element),

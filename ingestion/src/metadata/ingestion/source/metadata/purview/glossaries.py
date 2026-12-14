@@ -42,11 +42,15 @@ class GlossaryMigration(GovernanceWriter):
 
     def _migrate_unified_terms(self) -> Iterator[Either]:
         terms = list(self.purview_client.iter_unified_terms())
+        glossary_domains: set[str] = set()
         for domain_id in sorted({term.domain for term in terms}):
             if domain_id not in self.domain_fqns:
                 self.status.warning(domain_id, "Unified term references an unknown business domain")
                 continue
             glossary_name = self._domain_glossary("Purview Unified", domain_id)
+            if not self._claim_fqn(f"unified-glossary:{domain_id}", fqn.quote_name(glossary_name)):
+                continue
+            glossary_domains.add(domain_id)
             glossary_request = CreateGlossaryRequest.model_validate(
                 {
                     "name": glossary_name,
@@ -57,9 +61,9 @@ class GlossaryMigration(GovernanceWriter):
             )
             yield from self._write_governance(glossary_request, Glossary, fqn.quote_name(glossary_name))
         requests: dict[str, CreateGlossaryTermRequest] = {}
-        known = [term for term in terms if term.domain in self.domain_fqns]
+        known = [term for term in terms if term.domain in glossary_domains]
         ordered, skipped = hierarchy_order(known, lambda item: item.parent_id)
-        for term in [*(term for term in terms if term.domain not in self.domain_fqns), *skipped]:
+        for term in [*(term for term in terms if term.domain not in glossary_domains), *skipped]:
             self._discovered("unified_terms")
             self._skip_orphan(
                 f"unified-term:{term.id}", "Term's business domain or parent term was not migrated; term skipped"

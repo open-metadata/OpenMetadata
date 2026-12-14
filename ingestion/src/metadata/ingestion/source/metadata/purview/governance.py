@@ -69,15 +69,37 @@ class GovernanceWriter(PurviewWriter):
             if (yield from self._create(request)):
                 self._created_governance.add(target_fqn)
             return
-        # A dry run stops before domain and related-term references are resolved: it creates nothing,
-        # so the domains and terms this run would migrate do not exist yet to be looked up.
         merged = self._merge_governance(request, existing)
         if self._dry_run:
+            self._check_planned_references(merged, term_relations)
             self.report["planned_writes"] += 1
             return
         destination = self._governance_destination(merged, existing, expert_references, term_relations)
         if destination != existing:
             yield from self._patch(existing, destination, target_fqn)
+
+    def _check_planned_references(self, request: Any, term_relations: list[tuple[str, str]] | None) -> None:
+        """Fail a dry run where a real run would: on a domain or related term that will not exist.
+
+        A dry run creates nothing, so references are checked against what the run plans to migrate,
+        then against what OpenMetadata already holds.
+        """
+        planned_domains = set(self.domain_fqns.values())
+        missing = [model_str(domain) for domain in getattr(request, "domains", None) or []]
+        missing = [domain for domain in missing if domain not in planned_domains]
+        if missing:
+            raise ValueError(f"Migrated domain references are unavailable: {missing}")
+        related = (
+            [term_fqn for term_fqn, _ in term_relations]
+            if term_relations is not None
+            else [model_str(term_fqn) for term_fqn in getattr(request, "relatedTerms", None) or []]
+        )
+        planned_terms = {*self.unified_term_fqns.values(), *self.classic_term_fqns.values()}
+        for term_fqn in related:
+            if term_fqn not in planned_terms and not self.metadata.get_by_name(
+                entity=GlossaryTerm, fqn=term_fqn, fields=[]
+            ):
+                raise ValueError(f"Related glossary term was not found after migration: {term_fqn}")
 
     def _merge_governance(self, request: Any, existing: Any) -> Any:
         updates: dict[str, Any] = {}

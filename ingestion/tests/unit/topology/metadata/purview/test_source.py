@@ -982,6 +982,39 @@ def test_failed_create_is_reported_for_the_item_and_the_run_continues():
     assert source_obj.report["created"] == 1
 
 
+def test_a_dry_run_fails_an_item_on_a_reference_a_real_run_could_not_resolve():
+    source_obj = source(dry_run=True)
+    source_obj.domain_fqns = {"domain": "Finance"}
+    source_obj.unified_term_fqns = {"term": "Glossary.Revenue"}
+    existing = GlossaryTerm.model_construct(
+        id=uuid4(),
+        name=EntityName("Tax"),
+        fullyQualifiedName=FullyQualifiedEntityName("Glossary.Tax"),
+        description=Markdown("d"),
+        displayName=None,
+        owners=None,
+        tags=None,
+        extension=None,
+    )
+    source_obj.metadata.get_by_name.side_effect = lambda entity, fqn, fields: (
+        existing if fqn == "Glossary.Tax" else None
+    )
+
+    def write(domain, related):
+        request = CreateGlossaryTermRequest(
+            glossary="Glossary", name="Tax", description="d", domains=[domain], relatedTerms=[related]
+        )
+        return list(source_obj._write_governance(request, GlossaryTerm, "Glossary.Tax"))
+
+    assert write("Finance", "Glossary.Revenue") == []
+    with pytest.raises(ValueError, match="domain references are unavailable"):
+        write("Sales", "Glossary.Revenue")
+    with pytest.raises(ValueError, match="Related glossary term was not found"):
+        write("Finance", "Glossary.Gone")
+    assert source_obj.report["planned_writes"] == 1
+    source_obj.metadata.patch.assert_not_called()
+
+
 def test_dry_run_creates_nothing():
     source_obj = source(dry_run=True)
     source_obj.metadata.get_by_name.return_value = None
@@ -1784,6 +1817,24 @@ def test_domain_names_with_a_dot_or_a_quote_do_not_stop_the_glossary_stages():
     ]
     assert source_obj.unified_term_fqns["t2"] == '"Purview Unified - Sales.Ops.EMEA".Churn'
     assert source_obj.report["manual_review"] == 1
+    assert source_obj.report["skipped_orphans"] == 1
+
+
+def test_two_domains_whose_glossaries_would_share_a_name_are_not_merged():
+    source_obj = classic_source()
+    source_obj.domain_fqns = {"dotted": '"Sales.Ops"', "nested": "Sales.Ops"}
+    source_obj.purview_client.iter_unified_terms.return_value = iter(
+        [UnifiedTerm(id="a", name="Revenue", domain="dotted"), UnifiedTerm(id="b", name="Churn", domain="nested")]
+    )
+    source_obj.purview_client.iter_relationships.return_value = iter([])
+
+    errors = [record.left for record in source_obj._migrate_unified_terms() if record.left]
+
+    assert errors == []
+    glossaries = [model_str(record.name) for record in created(source_obj) if isinstance(record, CreateGlossaryRequest)]
+    assert glossaries == ["Purview Unified - Sales.Ops"]
+    assert list(source_obj.unified_term_fqns) == ["a"]
+    assert source_obj.report["duplicate_names"] == 1
     assert source_obj.report["skipped_orphans"] == 1
 
 
