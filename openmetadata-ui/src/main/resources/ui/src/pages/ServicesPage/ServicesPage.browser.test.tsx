@@ -74,10 +74,17 @@ const serveServiceSearch = () => {
   return calls;
 };
 
+// Page 1 is served rotated (5..14 then 0..4), so the served, ascending and
+// descending orders all differ.
+const PAGE_ONE = SERVICES.slice(0, 15);
+const ROTATED = [...PAGE_ONE.slice(5), ...PAGE_ONE.slice(0, 5)];
+const nameOrder = (services: typeof SERVICES) =>
+  services.map((service) => service.displayName);
+
 const openServices = async () => {
   const list = serveList(
     '/api/v1/services/databaseServices',
-    SERVICES,
+    [...ROTATED, ...SERVICES.slice(15)],
     isListPage
   );
   const searches = serveServiceSearch();
@@ -94,8 +101,11 @@ const openServices = async () => {
   return { list, searches };
 };
 
-const firstRow = () =>
-  document.querySelector('tbody tr[data-row-key]')?.textContent ?? '';
+const shown = () =>
+  Array.from(document.querySelectorAll('tbody tr[data-row-key]')).map(
+    (row) =>
+      nameOrder(PAGE_ONE).find((name) => row.textContent?.includes(name)) ?? ''
+  );
 
 describe('Database services list', suiteTimeout(120_000), () => {
   test('sorting by Name orders the page ascending, descending, then as served', async () => {
@@ -103,20 +113,22 @@ describe('Database services list', suiteTimeout(120_000), () => {
     const header = page.getByRole('columnheader', { name: /^Name/ });
     const served = list.length;
 
+    await expect.poll(shown).toEqual(nameOrder(ROTATED));
+
     await userEvent.click(header);
 
     await expect.element(header).toHaveAttribute('aria-sort', 'ascending');
-    await expect.poll(firstRow).toContain(SERVICES[0].displayName);
+    await expect.poll(shown).toEqual(nameOrder(PAGE_ONE));
 
     await userEvent.click(header);
 
     await expect.element(header).toHaveAttribute('aria-sort', 'descending');
-    await expect.poll(firstRow).toContain(SERVICES[14].displayName);
+    await expect.poll(shown).toEqual(nameOrder(PAGE_ONE).reverse());
 
     await userEvent.click(header);
 
     await expect.element(header).not.toHaveAttribute('aria-sort', /cending/);
-    await expect.poll(firstRow).toContain(SERVICES[0].displayName);
+    await expect.poll(shown).toEqual(nameOrder(ROTATED));
     expect(list.length).toBe(served);
   });
 
@@ -126,15 +138,17 @@ describe('Database services list', suiteTimeout(120_000), () => {
 
     await userEvent.fill(page.getByTestId('searchbar'), 'db_service_07');
 
-    await expect.poll(() => searches.length).toBeGreaterThan(0);
+    await expect
+      .poll(() => {
+        const sent = searches.at(-1);
 
-    const sent = searches[searches.length - 1];
-
-    expect(sent.searchParams.get('index')).toBe('databaseService');
-    expect(queryFilterWildcards(sent)).toEqual({
-      'name.keyword': '*db_service_07*',
-      'displayName.keyword': '*db_service_07*',
-    });
+        return sent && queryFilterWildcards(sent);
+      })
+      .toEqual({
+        'name.keyword': '*db_service_07*',
+        'displayName.keyword': '*db_service_07*',
+      });
+    expect(searches.at(-1)?.searchParams.get('index')).toBe('databaseService');
     await expect.element(page.getByText(match.displayName)).toBeVisible();
     await expect
       .element(page.getByText(other.displayName))

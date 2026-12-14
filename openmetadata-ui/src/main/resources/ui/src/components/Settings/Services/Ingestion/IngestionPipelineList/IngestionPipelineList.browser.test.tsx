@@ -98,8 +98,8 @@ describe('Data Observability pipelines', suiteTimeout(120_000), () => {
     await expect
       .element(page.getByText(NAMES[0]), { timeout: scaled(60_000) })
       .toBeVisible();
+    await expect.poll(shownNames).toEqual(NAMES);
     expect(sortSent()).toBe('null|null');
-    expect(shownNames()).toEqual(NAMES);
 
     await userEvent.click(header);
 

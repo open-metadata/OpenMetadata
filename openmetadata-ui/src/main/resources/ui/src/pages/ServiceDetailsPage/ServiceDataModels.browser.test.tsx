@@ -132,17 +132,21 @@ describe(
 
       await userEvent.fill(page.getByTestId('searchbar'), term);
 
-      await expect.poll(() => searches.length).toBeGreaterThan(0);
-
-      const sent = searches[searches.length - 1];
-
-      expect(sent.searchParams.get('index')).toBe('dashboardDataModel');
       // The term goes to the index as typed; the keyword normalizer, not the
       // page, makes the match case-insensitive.
-      expect(queryFilterWildcards(sent)).toMatchObject({
-        'displayName.keyword': `*${term}*`,
-        'name.keyword': `*${term}*`,
-      });
+      await expect
+        .poll(() => {
+          const sent = searches.at(-1);
+
+          return sent && queryFilterWildcards(sent);
+        })
+        .toMatchObject({
+          'displayName.keyword': `*${term}*`,
+          'name.keyword': `*${term}*`,
+        });
+      expect(searches.at(-1)?.searchParams.get('index')).toBe(
+        'dashboardDataModel'
+      );
       await expect
         .element(page.getByRole('row').filter({ hasText: model.displayName }))
         .toBeVisible();

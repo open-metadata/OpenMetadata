@@ -226,9 +226,13 @@ public class DashboardDataModelResourceIT
     String displayName = "PwDMDisplay" + unique;
     DashboardDataModel model =
         createEntity(
-            createRequest(mixedCaseName, ns)
+            new CreateDashboardDataModel()
+                .withName(mixedCaseName)
+                .withDisplayName(displayName)
                 .withService(service.getFullyQualifiedName())
-                .withDisplayName(displayName));
+                .withDataModelType(DataModelType.LookMlView)
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
 
     for (String term :
         List.of(
