@@ -161,7 +161,10 @@ export const DATA_CONSUMER: Persona = {
 };
 
 /** Operations an allow rule must name; `All` does not grant them (CompiledRule). */
-const EXPLICIT_ONLY = [Operation.Impersonate, Operation.ExecuteSparqlQuery];
+const EXPLICIT_ONLY = new Set([
+  Operation.Impersonate,
+  Operation.ExecuteSparqlQuery,
+]);
 
 /**
  * Mirrors CompiledRule.matchOperation: `All` matches every operation, `ViewAll`
@@ -182,7 +185,7 @@ const subsumersOf = (operation: Operation): Operation[] => {
 };
 
 const grantedBy = (operation: Operation): Operation[] =>
-  EXPLICIT_ONLY.includes(operation) ? [operation] : subsumersOf(operation);
+  EXPLICIT_ONLY.has(operation) ? [operation] : subsumersOf(operation);
 
 /**
  * Deny rules subsume too, and only Impersonate is exempt

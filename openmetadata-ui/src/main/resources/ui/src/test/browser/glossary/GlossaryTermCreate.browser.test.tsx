@@ -113,7 +113,7 @@ describe('Adding a child glossary term', suiteTimeout(150_000), () => {
 
     await userEvent.click(add);
     await openDrawer(
-      page.getByRole('menuitem', { name: 'Glossary Term' }),
+      page.getByRole('menuitem', { name: /^Child term/ }),
       'Add Glossary Term'
     );
     await fillAndSave();
