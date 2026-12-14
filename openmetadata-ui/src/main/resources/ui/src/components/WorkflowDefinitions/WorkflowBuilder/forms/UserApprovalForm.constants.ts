@@ -13,34 +13,59 @@
 
 import { EmptyAssigneeStrategy } from '../../../../generated/governance/workflows/elements/nodes/userTask/userApprovalTask';
 
+export interface NoApproverOption {
+  labelKey: string;
+  hintKey: string;
+  // Used when the step asks the service and domain owners first (cascadeOwners).
+  ownersFirstLabelKey: string;
+  ownersFirstHintKey: string;
+}
+
 export const EMPTY_ASSIGNEE_STRATEGY_OPTIONS: Record<
   EmptyAssigneeStrategy,
-  { labelKey: string; hintKey: string }
+  NoApproverOption
 > = {
   [EmptyAssigneeStrategy.None]: {
     labelKey: 'label.approve-automatically',
     hintKey: 'message.empty-assignee-strategy-none-hint',
+    ownersFirstLabelKey: 'label.owners-then-approve-automatically',
+    ownersFirstHintKey: 'message.empty-assignee-strategy-none-hint',
   },
   [EmptyAssigneeStrategy.AssignAdmins]: {
     labelKey: 'label.assign-to-admins',
     hintKey: 'message.empty-assignee-strategy-assign-admins-hint',
+    ownersFirstLabelKey: 'label.owners-then-assign-to-admins',
+    ownersFirstHintKey: 'message.empty-assignee-strategy-assign-admins-hint',
   },
   [EmptyAssigneeStrategy.Wait]: {
     labelKey: 'label.keep-open-unassigned',
     hintKey: 'message.empty-assignee-strategy-wait-hint',
+    ownersFirstLabelKey: 'label.owners-then-keep-open-unassigned',
+    ownersFirstHintKey: 'message.empty-assignee-strategy-wait-hint',
   },
 };
 
 // A task workflow (noOp trigger) never approves on its own: with none, its task stays open and the
-// owner fallback assigns the asset's owners.
-export const NONE_IN_TASK_WORKFLOW_OPTION = {
+// owner fallback assigns the asset's owners. That task is created assigned to the asset's owners,
+// so they are always asked before the service and domain owners; when the owners-first step runs,
+// the asset has none, and the task stays open unassigned, as with wait.
+export const NONE_IN_TASK_WORKFLOW_OPTION: NoApproverOption = {
   labelKey: 'label.go-to-asset-owners',
   hintKey: 'message.empty-assignee-strategy-none-task-workflow-hint',
+  ownersFirstLabelKey: 'label.owners-then-keep-open-unassigned',
+  ownersFirstHintKey: 'message.empty-assignee-strategy-wait-hint',
 };
+
+export interface NoApproverChoice {
+  cascadeOwners: boolean;
+  strategy: EmptyAssigneeStrategy;
+}
 
 // The builder offers these, the default first. `wait` is not offered: a task nobody is asked to act
 // on helps no one. A step that already stores it still shows it, so its value never goes blank.
-export const SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES: EmptyAssigneeStrategy[] = [
-  EmptyAssigneeStrategy.None,
-  EmptyAssigneeStrategy.AssignAdmins,
+export const SELECTABLE_NO_APPROVER_CHOICES: NoApproverChoice[] = [
+  { cascadeOwners: false, strategy: EmptyAssigneeStrategy.None },
+  { cascadeOwners: false, strategy: EmptyAssigneeStrategy.AssignAdmins },
+  { cascadeOwners: true, strategy: EmptyAssigneeStrategy.None },
+  { cascadeOwners: true, strategy: EmptyAssigneeStrategy.AssignAdmins },
 ];
