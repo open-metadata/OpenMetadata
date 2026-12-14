@@ -1757,6 +1757,44 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
   }
 
   /**
+   * The Containers tab sends {@code ?q=} and {@code ?include=} together. The name filter must
+   * narrow the parent's direct children, never replace the parent filter: a child with a
+   * matching name under a sibling parent stays out. And the include filter must still apply
+   * while searching, so a soft-deleted child is found by name only with {@code include=deleted}.
+   */
+  @Test
+  void test_listChildren_filterByQuery_scopedToParentAndComposesWithInclude(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    StorageService service = StorageServiceTestFactory.createS3(ns);
+
+    CreateContainer parentRequest = new CreateContainer();
+    parentRequest.setName(ns.prefix("kids_qi_parent"));
+    parentRequest.setService(service.getFullyQualifiedName());
+    Container parent = createEntity(parentRequest);
+    CreateContainer siblingRequest = new CreateContainer();
+    siblingRequest.setName(ns.prefix("kids_qi_sibling_parent"));
+    siblingRequest.setService(service.getFullyQualifiedName());
+    Container siblingParent = createEntity(siblingRequest);
+
+    Container alice = createChild(ns, service, parent, "kids_qi_alice");
+    createChild(ns, service, siblingParent, "kids_qi_alice_clone");
+    Container removed = createChild(ns, service, parent, "kids_qi_removed");
+    deleteEntity(removed.getId().toString());
+
+    assertChildren(client, parent, "q=alice", "?q=alice", Set.of(alice.getId()));
+    assertChildren(
+        client, parent, "q=removed, non-deleted", "?q=removed&include=non-deleted", Set.of());
+    assertChildren(
+        client,
+        parent,
+        "q=removed, deleted",
+        "?q=removed&include=deleted",
+        Set.of(removed.getId()));
+    assertChildren(client, parent, "q=alice, deleted", "?q=alice&include=deleted", Set.of());
+  }
+
+  /**
    * Verify that {@code _} and {@code %} in the query are escaped before being sent to the
    * SQL LIKE clause — without escaping, {@code _} would match any single character and a
    * search for "foo_bar" would also return "fooXbar". OpenMetadata container/folder names

@@ -262,6 +262,10 @@ describe('Container page', suiteTimeout(120_000), () => {
       requests.filter((url) => url.searchParams.get('limit') !== '0').at(-1);
     const sent = (requests: URL[], name: string) =>
       listRequest(requests)?.searchParams.get(name) ?? null;
+    // Path and include of the latest list request, read together so an
+    // earlier page's request cannot pass for this one's.
+    const listed = (requests: URL[]) =>
+      `${listRequest(requests)?.pathname}|${sent(requests, 'include')}`;
 
     test('a search lists the matching children of this container only, and clearing it lists them all again', async () => {
       const { childRequests } = await openContainer(parent, tree);
@@ -363,11 +367,10 @@ describe('Container page', suiteTimeout(120_000), () => {
       await userEvent.click(page.getByTestId('show-deleted'));
 
       await expect
-        .poll(() => sent(entityPage.childRequests(), 'include'))
-        .toBe('deleted');
-      expect(listRequest(entityPage.childRequests())?.pathname).toBe(
-        `/api/v1/containers/name/${grandparent.fullyQualifiedName}/children`
-      );
+        .poll(() => listed(entityPage.childRequests()))
+        .toBe(
+          `/api/v1/containers/name/${grandparent.fullyQualifiedName}/children|deleted`
+        );
       await expect.element(childRow(middle)).not.toBeInTheDocument();
       await expect.element(childRow(leaf)).not.toBeInTheDocument();
 
@@ -380,11 +383,10 @@ describe('Container page', suiteTimeout(120_000), () => {
       await userEvent.click(page.getByTestId('show-deleted'));
 
       await expect
-        .poll(() => sent(entityPage.childRequests(), 'include'))
-        .toBe('deleted');
-      expect(listRequest(entityPage.childRequests())?.pathname).toBe(
-        `/api/v1/containers/name/${middle.fullyQualifiedName}/children`
-      );
+        .poll(() => listed(entityPage.childRequests()))
+        .toBe(
+          `/api/v1/containers/name/${middle.fullyQualifiedName}/children|deleted`
+        );
       await expect.element(childRow(leaf)).toBeVisible();
     });
   });
@@ -430,10 +432,13 @@ describe('Container page', suiteTimeout(120_000), () => {
       await expect
         .element(row(nestedFqn).getByTestId(`tag-${tag}`))
         .toBeVisible();
-      expect(
-        (server.current() as Container).dataModel?.columns?.[0].children?.[0]
-          .tags
-      ).toEqual([expect.objectContaining({ tagFQN: tag })]);
+      await expect
+        .poll(
+          () =>
+            (server.current() as Container).dataModel?.columns?.[0]
+              .children?.[0].tags
+        )
+        .toEqual([expect.objectContaining({ tagFQN: tag })]);
       await expect
         .element(row(nestedFqn).getByTestId('expand-icon'))
         .not.toBeInTheDocument();
@@ -479,6 +484,8 @@ describe('Container page', suiteTimeout(120_000), () => {
       containerAt(40 + i, names.slice(0, i + 1))
     );
     const tree = { containers: [l1, l2, l3, l4] };
+    const serviceCrumb = () =>
+      breadcrumb().getByRole('link', { name: SERVICE_NAME });
     const crumbLink = (c: Container) =>
       breadcrumb().getByRole('link', { name: c.name, exact: true });
 
@@ -486,9 +493,7 @@ describe('Container page', suiteTimeout(120_000), () => {
       await openContainer(l4, tree);
 
       await expect.element(headerName()).toHaveTextContent(l4.name);
-      await expect
-        .element(breadcrumb().getByRole('link', { name: SERVICE_NAME }))
-        .toBeVisible();
+      await expect.element(serviceCrumb()).toBeVisible();
       await expect.element(crumbLink(l1)).toBeVisible();
       await expect.element(crumbLink(l2)).toBeVisible();
       await expect.element(crumbLink(l3)).toBeVisible();
@@ -499,6 +504,8 @@ describe('Container page', suiteTimeout(120_000), () => {
         .poll(() => location.pathname)
         .toBe(`/container/${l3.fullyQualifiedName}`);
       await expect.element(headerName()).toHaveTextContent(l3.name);
+      await expect.element(serviceCrumb()).toBeVisible();
+      await expect.element(crumbLink(l1)).toBeVisible();
       await expect.element(crumbLink(l2)).toBeVisible();
       await expect.element(breadcrumb()).not.toHaveTextContent(l4.name);
 
@@ -508,6 +515,7 @@ describe('Container page', suiteTimeout(120_000), () => {
         .poll(() => location.pathname)
         .toBe(`/container/${l2.fullyQualifiedName}`);
       await expect.element(headerName()).toHaveTextContent(l2.name);
+      await expect.element(serviceCrumb()).toBeVisible();
       await expect.element(crumbLink(l1)).toBeVisible();
       await expect.element(breadcrumb()).not.toHaveTextContent(l3.name);
       await expect.element(breadcrumb()).not.toHaveTextContent(l4.name);

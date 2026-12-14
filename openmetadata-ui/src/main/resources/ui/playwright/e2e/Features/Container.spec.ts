@@ -674,7 +674,7 @@ test.describe('Children tab search + Deleted toggle', () => {
     'search filters direct children only — sibling subtree never leaks',
     migratedTo.split(
       BROWSER_TEST,
-      'ContainerResourceIT#test_listChildren_doesNotLeakSiblingSubtree'
+      'ContainerResourceIT#test_listChildren_filterByQuery_scopedToParentAndComposesWithInclude'
     ),
     async ({ page }) => {
       // Baseline — all four live children of the parent are visible, the
@@ -756,7 +756,7 @@ test.describe('Children tab search + Deleted toggle', () => {
     'Deleted toggle reveals and hides soft-deleted children',
     migratedTo.split(
       BROWSER_TEST,
-      'ContainerResourceIT#test_listChildren_respectsIncludeFlag'
+      'ContainerResourceIT#test_listChildren_includeDeleted_scopedToDirectChildrenAtEachLevel'
     ),
     async ({ page }) => {
       const childTable = page.getByTestId('container-list-table');
@@ -808,7 +808,10 @@ test.describe('Children tab search + Deleted toggle', () => {
 
   test(
     'search + Deleted toggle compose to find soft-deleted children by name',
-    migratedTo.browser(BROWSER_TEST),
+    migratedTo.split(
+      BROWSER_TEST,
+      'ContainerResourceIT#test_listChildren_filterByQuery_scopedToParentAndComposesWithInclude'
+    ),
     async ({ page }) => {
       const childTable = page.getByTestId('container-list-table');
 
