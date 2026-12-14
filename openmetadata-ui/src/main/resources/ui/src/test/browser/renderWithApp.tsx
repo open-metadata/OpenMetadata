@@ -35,6 +35,7 @@ import PermissionProvider from '../../context/PermissionProvider/PermissionProvi
 import RuleEnforcementProvider from '../../context/RuleEnforcementProvider/RuleEnforcementProvider';
 import { ThemeProvider as UntitledUIThemeProvider } from '../../context/UntitledUIThemeProvider/theme-provider';
 import { User } from '../../generated/entity/teams/user';
+import { usePersistentStorage } from '../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../hooks/useAppMode';
 import { ADMIN_USER } from './fixtures/user';
@@ -129,6 +130,11 @@ export interface RenderAppOptions {
   router?: ReactNode;
   /** Extra providers a distribution's app adds around the router. */
   wrap?: (app: ReactNode) => ReactNode;
+  /**
+   * Mount as a user who has never opened AI mode, so the AI shell opens its
+   * intro video. Off by default: that modal makes the rest of the page inert.
+   */
+  isFirstAiModeVisit?: boolean;
 }
 
 /**
@@ -142,8 +148,14 @@ export const renderApp = (
   {
     router = <AuthenticatedAppRouter />,
     wrap = (app) => app,
+    isFirstAiModeVisit = false,
   }: RenderAppOptions = {}
 ) => {
+  if (!isFirstAiModeVisit) {
+    usePersistentStorage
+      .getState()
+      .setUserPreference(user.name, { hasSeenAiModeIntroVideo: true });
+  }
   useApplicationStore.setState({
     currentUser: user,
     isAuthenticated: true,

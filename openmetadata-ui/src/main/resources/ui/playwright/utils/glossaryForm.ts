@@ -524,3 +524,15 @@ export const createGlossaryTermFromForm = async (
 
   return saveGlossaryTermForm(page, 'create');
 };
+
+/** Opens a term's edit drawer, fills it and saves; resolves the patch response. */
+export const editGlossaryTermFromForm = async (
+  page: Page,
+  termFqn: string,
+  fields: GlossaryTermFormFields
+) => {
+  const form = await openEditGlossaryTermForm(page, termFqn);
+  await fillGlossaryTermForm(page, form, fields);
+
+  return saveGlossaryTermForm(page, 'edit');
+};
