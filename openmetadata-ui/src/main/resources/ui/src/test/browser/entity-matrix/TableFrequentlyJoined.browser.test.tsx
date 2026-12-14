@@ -58,7 +58,7 @@ const mount = () =>
   );
 
 describe('Frequently joined', suiteTimeout(60_000), () => {
-  test('a joined column links to the column it joins with', async () => {
+  test('a joined column links to the column it joins with and opens it', async () => {
     await mount();
     const joined = page
       .getByCSS(`[data-row-key="${TABLE_FQN}.${JOINED_COLUMN}"]`)
@@ -74,9 +74,9 @@ describe('Frequently joined', suiteTimeout(60_000), () => {
       name: 'ecommerce_db.shopify.dim_customer.customer_id',
     });
 
-    await expect
-      .element(link)
-      .toHaveAttribute('href', `/table/${DIM_CUSTOMER}.customer_id`);
+    await userEvent.click(link);
+
+    await expect.poll(currentUrl).toBe(`/table/${DIM_CUSTOMER}.customer_id`);
   });
 
   test('the panel lists each joined table and opens it', async () => {

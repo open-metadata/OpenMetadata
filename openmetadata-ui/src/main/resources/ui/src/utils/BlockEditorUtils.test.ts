@@ -904,6 +904,7 @@ describe('isDescriptionContentEmpty', () => {
     '<P class="empty"> </P>',
     '<p/>',
     '<p>',
+    '<block-math-equation math_equation=""></block-math-equation>',
   ])('recognizes layout-only content as empty: %s', (content) => {
     expect(isDescriptionContentEmpty(content)).toBe(true);
   });

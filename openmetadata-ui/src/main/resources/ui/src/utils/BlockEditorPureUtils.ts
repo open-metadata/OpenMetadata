@@ -488,7 +488,8 @@ export const getTrimmedHtmlContent = (html: string, limit: number) => {
 
 /**
  * Text, mentions, embedded media and math blocks count as content; layout-only
- * markup does not. A math block keeps its equation in an attribute, so it has no text.
+ * markup does not. A math block keeps its equation in an attribute, so it has no text;
+ * an untouched one (the slash command inserts `math_equation=""`) is not content.
  */
 export const isDescriptionContentEmpty = (content: string) => {
   if (isEmpty(content)) {
@@ -500,7 +501,7 @@ export const isDescriptionContentEmpty = (content: string) => {
   return (
     !doc.body.textContent?.trim() &&
     !doc.body.querySelector(
-      'img, video, audio, iframe, hr, block-math-equation, [data-type="mention"], [data-type="file-attachment"]'
+      'img, video, audio, iframe, hr, block-math-equation:not([math_equation=""]), [data-type="mention"], [data-type="file-attachment"]'
     )
   );
 };

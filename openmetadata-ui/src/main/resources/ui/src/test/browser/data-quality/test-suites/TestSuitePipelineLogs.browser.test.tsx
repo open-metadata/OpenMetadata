@@ -37,8 +37,10 @@ import { renderApp } from '../../renderWithApp';
 import { scaled, suiteTimeout } from '../../timeouts';
 
 const MARKER = 'suite-pipeline-marker';
+// More lines than the viewer renders at once, so the last is off screen.
+const LINES = 400;
 const LOG_TEXT = Array.from(
-  { length: 20 },
+  { length: LINES },
   (_, i) => `${MARKER} log line ${i + 1}`
 ).join('\n');
 
@@ -82,7 +84,10 @@ const servePipelineLogs = () => {
       ({ request }) => {
         logRequests.push(new URL(request.url).pathname);
 
-        return HttpResponse.json({ test_suite_task: LOG_TEXT, total: '20' });
+        return HttpResponse.json({
+          test_suite_task: LOG_TEXT,
+          total: String(LINES),
+        });
       }
     )
   );
@@ -180,11 +185,15 @@ describe('Bundle suite pipeline logs', suiteTimeout(180_000), () => {
       .element(page.getByTestId('log-viewer-empty'))
       .not.toBeInTheDocument();
 
+    const lastLine = page
+      .getByTestId('log-viewer-body')
+      .getByText(`${MARKER} log line ${LINES}`, { exact: true });
+
+    await expect.element(lastLine).not.toBeInTheDocument();
+
     await userEvent.click(page.getByTestId('log-viewer-jump-to-end'));
 
-    await expect
-      .element(page.getByTestId('log-viewer-body'))
-      .toHaveTextContent(`${MARKER} log line 20`);
+    await expect.element(lastLine).toBeVisible();
 
     await userEvent.click(page.getByTestId('log-viewer-close'));
 

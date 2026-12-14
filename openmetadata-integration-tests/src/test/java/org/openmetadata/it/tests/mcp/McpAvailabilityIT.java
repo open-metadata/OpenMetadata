@@ -98,6 +98,17 @@ class McpAvailabilityIT extends McpTestBase {
           .atMost(SWITCH_TIMEOUT)
           .untilAsserted(() -> assertThat(register().statusCode()).isEqualTo(403));
     } finally {
+      put(
+          CONFIG_PATH,
+          stored.deepCopy().put("dynamicClientRegistrationEnabled", true),
+          JsonNode.class);
+    }
+    try {
+      // The positive control: the same request registers once the setting is back on.
+      await()
+          .atMost(SWITCH_TIMEOUT)
+          .untilAsserted(() -> assertThat(register().statusCode()).isBetween(200, 201));
+    } finally {
       put(CONFIG_PATH, stored, JsonNode.class);
     }
   }

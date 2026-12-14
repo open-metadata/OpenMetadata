@@ -17,17 +17,16 @@
  * lands it in the Following widget. The language is switched the way the
  * language selector does it, short of its page reload.
  */
-import { Box } from '@openmetadata/ui-core-components';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
-import AuthenticatedAppRouter from '../../../components/AppRouter/AuthenticatedAppRouter';
-import AppSidebar from '../../../components/AppSidebar/AppSidebar.component';
 import { EntityType } from '../../../enums/entity.enum';
+import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { queryClient } from '../../../queryClient';
 import i18n from '../../../utils/i18next/LocalUtil';
 import localUtilClassBase from '../../../utils/i18next/LocalUtilClassBase';
+import { mountApp, serveShellChrome } from '../app-mode/appMode';
 import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
 import { ADMIN } from '../fixtures/personas';
 import { worker } from '../msw';
@@ -40,18 +39,6 @@ import {
 } from './landingPage';
 
 const HEBREW = 'he-HE';
-
-/** The sidebar beside the routes in a row, as AppContainer lays them out. */
-const withSidebar = {
-  router: (
-    <Box className="app-container" direction="row">
-      <AppSidebar />
-      <Box className="tw:min-w-0 tw:flex-1" direction="col">
-        <AuthenticatedAppRouter />
-      </Box>
-    </Box>
-  ),
-};
 
 /** Whether a search filters on the user's follows (`followers` term). */
 const isFollowedSearch = (url: URL, userId: string) =>
@@ -69,6 +56,7 @@ describe('RTL layout', suiteTimeout(150_000), () => {
   afterEach(() => i18n.changeLanguage('en-US'));
 
   test('the landing page lays out right to left with translated widgets', async () => {
+    serveShellChrome();
     serveLandingPage();
     // The card's connector split: two connectors, 12 assets.
     const aggregates: string[] = [];
@@ -90,11 +78,25 @@ describe('RTL layout', suiteTimeout(150_000), () => {
         });
       })
     );
-    await openLandingPage(undefined, withSidebar);
-    const root = document.documentElement;
+    // The real shell (AppContainer, NavBar, sidebar), tall enough for every
+    // widget's deferred slot to mount.
+    await page.viewport(1440, 4000);
+    await mountApp('/my-data', DefaultAppMode.Classic);
 
-    expect(root.dir).toBe('rtl');
-    expect(root.lang).toBe(HEBREW);
+    await expect
+      .element(page.getByTestId('home-landing-page'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('domain-dropdown'))
+      .toHaveTextContent('כל הדומיינים');
+
+    // The page itself lays out right to left, and the sidebar sits on the right.
+    expect(
+      getComputedStyle(page.getByTestId('home-landing-page').element())
+        .direction
+    ).toBe('rtl');
     await expect
       .poll(
         () =>

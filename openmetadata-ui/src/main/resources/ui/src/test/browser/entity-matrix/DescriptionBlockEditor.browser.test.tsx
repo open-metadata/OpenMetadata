@@ -71,10 +71,14 @@ describe('Description block editor', suiteTimeout(60_000), () => {
       .toBeVisible();
   });
 
-  test('an invalid embed URL shows an error, keeps the editor and saves nothing', async () => {
+  test('an invalid embed URL shows an error, keeps the editor, and Cancel saves nothing', async () => {
     const { server } = await mountEntityPage(table, ADMIN);
     await editDescription();
     await userEvent.keyboard('{Enter}/Image');
+
+    // Enter before the slash menu shows the command would insert a newline.
+    await expect.element(page.getByCSS('#editor-command-Image')).toBeVisible();
+
     await userEvent.keyboard('{Enter}');
     await userEvent.click(page.getByTestId('add-image-container'));
 
@@ -88,6 +92,15 @@ describe('Description block editor', suiteTimeout(60_000), () => {
     await expect.element(form.getByText('Invalid URL')).toBeVisible();
     // An error boundary would replace the editor.
     await expect.element(modalEditor()).toBeVisible();
+
+    await userEvent.click(form.getByRole('button', { name: 'Close' }));
+
+    await expect.element(form).not.toBeInTheDocument();
+
+    await userEvent.click(page.getByTestId('cancel'));
+
+    await expect.element(modalEditor()).not.toBeInTheDocument();
+    await expect.element(page.getByTestId('edit-description')).toBeVisible();
     expect(server.patches).toHaveLength(0);
   });
 });

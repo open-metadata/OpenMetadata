@@ -14,8 +14,9 @@
  * playwright/e2e/Features/FeedEditorDuplicateId.spec.ts: a feed editor is
  * rooted on its own `feed-editor-root` element, not a shared
  * `#om-quill-editor` id, so its emoji toggle opens and closes its own panel.
- * Here the reply's inline editor opens beside the activity panel's composer,
- * so two editors are mounted at once.
+ * Here the editor is a reply's inline edit. The panel keeps one feed editor
+ * open at a time: starting the edit collapses the composer to its input, and
+ * opening the composer closes the edit.
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -67,21 +68,24 @@ describe('Feed editor root', suiteTimeout(150_000), () => {
 
     await expect.element(editor).toBeVisible();
     await expect.element(editor).toHaveClass('feed-editor-root');
+
     expect(document.querySelectorAll('#om-quill-editor')).toHaveLength(0);
-    expect(
-      document.querySelectorAll('.feed-editor-root').length
-    ).toBeGreaterThanOrEqual(1);
+    // Exactly the edit's editor; the composer is collapsed to its input.
+    expect(document.querySelectorAll('.feed-editor-root')).toHaveLength(1);
+    await expect
+      .element(panel().getByTestId('comments-input-field'))
+      .toBeVisible();
 
     await userEvent.click(editing.getByTestId('formatting-toggle'));
     const toggle = editor.getByCSS('.textarea-emoji-control.ql-list');
     await userEvent.click(toggle);
 
-    await expect.element(page.getByCSS('#textarea-emoji')).toBeVisible();
+    await expect.element(editing.getByCSS('#textarea-emoji')).toBeVisible();
 
     await userEvent.click(toggle);
 
     await expect
-      .element(page.getByCSS('#textarea-emoji'))
+      .element(editing.getByCSS('#textarea-emoji'))
       .not.toBeInTheDocument();
     // Opening the emoji panel sends nothing; only the one reply was written.
     expect(feed.replies(ACTIVITY.id)).toHaveLength(1);
