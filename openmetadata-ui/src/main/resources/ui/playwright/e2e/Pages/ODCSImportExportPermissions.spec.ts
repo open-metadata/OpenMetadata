@@ -12,6 +12,7 @@
  */
 import { expect, Page } from '@playwright/test';
 import { ODCS_VALID_BASIC_YAML } from '../../constant/dataContracts';
+import { migratedTo } from '../../constant/migration';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
 import { TableClass } from '../../support/entity/TableClass';
@@ -70,6 +71,10 @@ const dataContractEditUser = new UserClass();
 const dataContractViewPolicy = new PolicyClass();
 const dataContractViewRole = new RolesClass();
 const dataContractViewUser = new UserClass();
+
+const MOVED_TO = migratedTo.browser(
+  'src/test/browser/data-contracts/DataContractOdcsPermissions.browser.test.tsx'
+);
 
 const test = base.extend<{
   dataContractEditPage: Page;
@@ -244,269 +249,307 @@ test.describe(
       /**
        * @description Verify admin can see all import/export options for existing contract
        */
-      test('Admin should see all import and export options for existing contract', async ({
-        page,
-      }) => {
-        await redirectToHomePage(page);
-        await navigateToContractTab(page, tableWithContract);
+      test(
+        'Admin should see all import and export options for existing contract',
+        MOVED_TO,
+        async ({ page }) => {
+          await redirectToHomePage(page);
+          await navigateToContractTab(page, tableWithContract);
 
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('contract-action-dropdown').waitFor({
-          state: 'visible',
-        });
-        await verifyContractButtonVisibility(page, {
-          importOdcs: true,
-          importOm: true,
-          exportOdcs: true,
-          exportOm: true,
-        });
-      });
+          await page.getByTestId('manage-contract-actions').click();
+          await page.getByTestId('contract-action-dropdown').waitFor({
+            state: 'visible',
+          });
+          await verifyContractButtonVisibility(page, {
+            importOdcs: true,
+            importOm: true,
+            exportOdcs: true,
+            exportOm: true,
+          });
+        }
+      );
 
       /**
        * @description Verify admin can export ODCS contract
        */
-      test('Admin should successfully export ODCS contract', async ({
-        page,
-      }) => {
-        await redirectToHomePage(page);
-        await navigateToContractTab(page, tableWithContract);
+      test(
+        'Admin should successfully export ODCS contract',
+        MOVED_TO,
+        async ({ page }) => {
+          await redirectToHomePage(page);
+          await navigateToContractTab(page, tableWithContract);
 
-        await page.getByTestId('manage-contract-actions').click();
-        await page.getByTestId('contract-action-dropdown').waitFor({
-          state: 'visible',
-        });
-        const download = await performODCSExport(page);
-        expect(download.suggestedFilename()).toContain('.yaml');
-      });
+          await page.getByTestId('manage-contract-actions').click();
+          await page.getByTestId('contract-action-dropdown').waitFor({
+            state: 'visible',
+          });
+          const download = await performODCSExport(page);
+          expect(download.suggestedFilename()).toContain('.yaml');
+        }
+      );
 
       /**
        * @description Verify admin can import ODCS contract on table without contract
        */
-      test('Admin should successfully import ODCS contract', async ({
-        page,
-      }) => {
-        await redirectToHomePage(page);
-        await navigateToContractTab(page, tableWithoutContract);
+      test(
+        'Admin should successfully import ODCS contract',
+        MOVED_TO,
+        async ({ page }) => {
+          await redirectToHomePage(page);
+          await navigateToContractTab(page, tableWithoutContract);
 
-        await openODCSImportDropdown(page);
-        await importODCSYaml(page, ODCS_VALID_BASIC_YAML, 'admin-import.yaml');
+          await openODCSImportDropdown(page);
+          await importODCSYaml(
+            page,
+            ODCS_VALID_BASIC_YAML,
+            'admin-import.yaml'
+          );
 
-        await expect(page.getByTestId('contract-title')).toBeVisible();
-      });
+          await expect(page.getByTestId('contract-title')).toBeVisible();
+        }
+      );
     });
 
     test.describe('Data Consumer Role', () => {
       /**
        * @description Data Consumer should see export options but not import options
        */
-      test('Data Consumer should see export but not import options', async ({
-        dataConsumerPage,
-      }) => {
-        await redirectToHomePage(dataConsumerPage);
-        await navigateToContractTab(dataConsumerPage, tableWithContract);
+      test(
+        'Data Consumer should see export but not import options',
+        MOVED_TO,
+        async ({ dataConsumerPage }) => {
+          await redirectToHomePage(dataConsumerPage);
+          await navigateToContractTab(dataConsumerPage, tableWithContract);
 
-        await dataConsumerPage.getByTestId('manage-contract-actions').click();
-        await dataConsumerPage.getByTestId('contract-action-dropdown').waitFor({
-          state: 'visible',
-        });
+          await dataConsumerPage.getByTestId('manage-contract-actions').click();
+          await dataConsumerPage
+            .getByTestId('contract-action-dropdown')
+            .waitFor({
+              state: 'visible',
+            });
 
-        await verifyContractButtonVisibility(dataConsumerPage, {
-          importOdcs: false,
-          importOm: false,
-          exportOdcs: true,
-          exportOm: true,
-        });
-      });
+          await verifyContractButtonVisibility(dataConsumerPage, {
+            importOdcs: false,
+            importOm: false,
+            exportOdcs: true,
+            exportOm: true,
+          });
+        }
+      );
 
       /**
        * @description Data Consumer can successfully export ODCS contract
        */
-      test('Data Consumer can export ODCS contract', async ({
-        dataConsumerPage,
-      }) => {
-        await redirectToHomePage(dataConsumerPage);
-        await navigateToContractTab(dataConsumerPage, tableWithContract);
+      test(
+        'Data Consumer can export ODCS contract',
+        MOVED_TO,
+        async ({ dataConsumerPage }) => {
+          await redirectToHomePage(dataConsumerPage);
+          await navigateToContractTab(dataConsumerPage, tableWithContract);
 
-        await dataConsumerPage.getByTestId('manage-contract-actions').click();
-        await dataConsumerPage.getByTestId('contract-action-dropdown').waitFor({
-          state: 'visible',
-        });
-        const download = await performODCSExport(dataConsumerPage);
-        expect(download.suggestedFilename()).toContain('.yaml');
-      });
+          await dataConsumerPage.getByTestId('manage-contract-actions').click();
+          await dataConsumerPage
+            .getByTestId('contract-action-dropdown')
+            .waitFor({
+              state: 'visible',
+            });
+          const download = await performODCSExport(dataConsumerPage);
+          expect(download.suggestedFilename()).toContain('.yaml');
+        }
+      );
     });
 
     test.describe('Data Steward Role', () => {
       /**
        * @description Data Steward should see export options but not import options
        */
-      test('Data Steward should see export but not import options', async ({
-        dataStewardPage,
-      }) => {
-        await redirectToHomePage(dataStewardPage);
-        await navigateToContractTab(dataStewardPage, tableWithContract);
+      test(
+        'Data Steward should see export but not import options',
+        MOVED_TO,
+        async ({ dataStewardPage }) => {
+          await redirectToHomePage(dataStewardPage);
+          await navigateToContractTab(dataStewardPage, tableWithContract);
 
-        await dataStewardPage.getByTestId('manage-contract-actions').click();
-        await dataStewardPage.getByTestId('contract-action-dropdown').waitFor({
-          state: 'visible',
-        });
-        await verifyContractButtonVisibility(dataStewardPage, {
-          importOdcs: false,
-          importOm: false,
-          exportOdcs: true,
-          exportOm: true,
-        });
-      });
+          await dataStewardPage.getByTestId('manage-contract-actions').click();
+          await dataStewardPage
+            .getByTestId('contract-action-dropdown')
+            .waitFor({
+              state: 'visible',
+            });
+          await verifyContractButtonVisibility(dataStewardPage, {
+            importOdcs: false,
+            importOm: false,
+            exportOdcs: true,
+            exportOm: true,
+          });
+        }
+      );
 
       /**
        * @description Data Steward can successfully export ODCS contract
        */
-      test('Data Steward can export ODCS contract', async ({
-        dataStewardPage,
-      }) => {
-        await redirectToHomePage(dataStewardPage);
-        await navigateToContractTab(dataStewardPage, tableWithContract);
+      test(
+        'Data Steward can export ODCS contract',
+        MOVED_TO,
+        async ({ dataStewardPage }) => {
+          await redirectToHomePage(dataStewardPage);
+          await navigateToContractTab(dataStewardPage, tableWithContract);
 
-        await dataStewardPage.getByTestId('manage-contract-actions').click();
-        await dataStewardPage.getByTestId('contract-action-dropdown').waitFor({
-          state: 'visible',
-        });
-        const download = await performODCSExport(dataStewardPage);
-        expect(download.suggestedFilename()).toContain('.yaml');
-      });
+          await dataStewardPage.getByTestId('manage-contract-actions').click();
+          await dataStewardPage
+            .getByTestId('contract-action-dropdown')
+            .waitFor({
+              state: 'visible',
+            });
+          const download = await performODCSExport(dataStewardPage);
+          expect(download.suggestedFilename()).toContain('.yaml');
+        }
+      );
     });
 
     test.describe('User with DataContract EditAll Permission', () => {
       /**
        * @description User with EditAll permission should see all import and export options
        */
-      test('User with EditAll should see all import and export options', async ({
-        dataContractEditPage,
-      }) => {
-        await redirectToHomePage(dataContractEditPage);
-        await navigateToContractTab(dataContractEditPage, tableWithContract);
+      test(
+        'User with EditAll should see all import and export options',
+        MOVED_TO,
+        async ({ dataContractEditPage }) => {
+          await redirectToHomePage(dataContractEditPage);
+          await navigateToContractTab(dataContractEditPage, tableWithContract);
 
-        await dataContractEditPage
-          .getByTestId('manage-contract-actions')
-          .click();
-        await dataContractEditPage
-          .getByTestId('contract-action-dropdown')
-          .waitFor({
-            state: 'visible',
+          await dataContractEditPage
+            .getByTestId('manage-contract-actions')
+            .click();
+          await dataContractEditPage
+            .getByTestId('contract-action-dropdown')
+            .waitFor({
+              state: 'visible',
+            });
+          await verifyContractButtonVisibility(dataContractEditPage, {
+            importOdcs: true,
+            importOm: true,
+            exportOdcs: true,
+            exportOm: true,
           });
-        await verifyContractButtonVisibility(dataContractEditPage, {
-          importOdcs: true,
-          importOm: true,
-          exportOdcs: true,
-          exportOm: true,
-        });
-      });
+        }
+      );
 
       /**
        * @description User with EditAll permission can export ODCS contract
        */
-      test('User with EditAll can export ODCS contract', async ({
-        dataContractEditPage,
-      }) => {
-        await redirectToHomePage(dataContractEditPage);
-        await navigateToContractTab(dataContractEditPage, tableWithContract);
+      test(
+        'User with EditAll can export ODCS contract',
+        MOVED_TO,
+        async ({ dataContractEditPage }) => {
+          await redirectToHomePage(dataContractEditPage);
+          await navigateToContractTab(dataContractEditPage, tableWithContract);
 
-        await dataContractEditPage
-          .getByTestId('manage-contract-actions')
-          .click();
-        await dataContractEditPage
-          .getByTestId('contract-action-dropdown')
-          .waitFor({
-            state: 'visible',
-          });
-        const download = await performODCSExport(dataContractEditPage);
-        expect(download.suggestedFilename()).toContain('.yaml');
-      });
+          await dataContractEditPage
+            .getByTestId('manage-contract-actions')
+            .click();
+          await dataContractEditPage
+            .getByTestId('contract-action-dropdown')
+            .waitFor({
+              state: 'visible',
+            });
+          const download = await performODCSExport(dataContractEditPage);
+          expect(download.suggestedFilename()).toContain('.yaml');
+        }
+      );
 
       /**
        * @description User with EditAll permission can import ODCS contract
        */
-      test('User with EditAll can import ODCS contract', async ({
-        dataContractEditPage,
-      }) => {
-        test.slow(true); // Marking test as slow due to setup and cleanup steps
-        // Create a new table for this test
-        const testTable = new TableClass();
-        const { apiContext: adminApi, afterAction } = await performAdminLogin(
-          dataContractEditPage.context().browser()!
-        );
-        await testTable.create(adminApi);
-        await afterAction();
-
-        try {
-          await redirectToHomePage(dataContractEditPage);
-          await navigateToContractTab(dataContractEditPage, testTable);
-
-          await openODCSImportDropdown(dataContractEditPage);
-          await importODCSYaml(
-            dataContractEditPage,
-            ODCS_VALID_BASIC_YAML,
-            'edit-user-import.yaml'
+      test(
+        'User with EditAll can import ODCS contract',
+        MOVED_TO,
+        async ({ dataContractEditPage }) => {
+          test.slow(true); // Marking test as slow due to setup and cleanup steps
+          // Create a new table for this test
+          const testTable = new TableClass();
+          const { apiContext: adminApi, afterAction } = await performAdminLogin(
+            dataContractEditPage.context().browser()!
           );
+          await testTable.create(adminApi);
+          await afterAction();
 
-          await expect(
-            dataContractEditPage.getByTestId('contract-title')
-          ).toBeVisible();
-        } finally {
-          const { apiContext: cleanupApi, afterAction: cleanupAfterAction } =
-            await performAdminLogin(dataContractEditPage.context().browser()!);
-          await testTable.delete(cleanupApi);
-          await cleanupAfterAction();
+          try {
+            await redirectToHomePage(dataContractEditPage);
+            await navigateToContractTab(dataContractEditPage, testTable);
+
+            await openODCSImportDropdown(dataContractEditPage);
+            await importODCSYaml(
+              dataContractEditPage,
+              ODCS_VALID_BASIC_YAML,
+              'edit-user-import.yaml'
+            );
+
+            await expect(
+              dataContractEditPage.getByTestId('contract-title')
+            ).toBeVisible();
+          } finally {
+            const { apiContext: cleanupApi, afterAction: cleanupAfterAction } =
+              await performAdminLogin(
+                dataContractEditPage.context().browser()!
+              );
+            await testTable.delete(cleanupApi);
+            await cleanupAfterAction();
+          }
         }
-      });
+      );
     });
 
     test.describe('User with DataContract ViewOnly Permission', () => {
       /**
        * @description User with ViewOnly permission should see export but not import options
        */
-      test('User with ViewOnly should see export but not import options', async ({
-        dataContractViewPage,
-      }) => {
-        await redirectToHomePage(dataContractViewPage);
-        await navigateToContractTab(dataContractViewPage, tableWithContract);
+      test(
+        'User with ViewOnly should see export but not import options',
+        MOVED_TO,
+        async ({ dataContractViewPage }) => {
+          await redirectToHomePage(dataContractViewPage);
+          await navigateToContractTab(dataContractViewPage, tableWithContract);
 
-        await dataContractViewPage
-          .getByTestId('manage-contract-actions')
-          .click();
-        await dataContractViewPage
-          .getByTestId('contract-action-dropdown')
-          .waitFor({
-            state: 'visible',
+          await dataContractViewPage
+            .getByTestId('manage-contract-actions')
+            .click();
+          await dataContractViewPage
+            .getByTestId('contract-action-dropdown')
+            .waitFor({
+              state: 'visible',
+            });
+          await verifyContractButtonVisibility(dataContractViewPage, {
+            importOdcs: false,
+            importOm: false,
+            exportOdcs: true,
+            exportOm: true,
           });
-        await verifyContractButtonVisibility(dataContractViewPage, {
-          importOdcs: false,
-          importOm: false,
-          exportOdcs: true,
-          exportOm: true,
-        });
-      });
+        }
+      );
 
       /**
        * @description User with ViewOnly permission can export ODCS contract
        */
-      test('User with ViewOnly can export ODCS contract', async ({
-        dataContractViewPage,
-      }) => {
-        await redirectToHomePage(dataContractViewPage);
-        await navigateToContractTab(dataContractViewPage, tableWithContract);
+      test(
+        'User with ViewOnly can export ODCS contract',
+        MOVED_TO,
+        async ({ dataContractViewPage }) => {
+          await redirectToHomePage(dataContractViewPage);
+          await navigateToContractTab(dataContractViewPage, tableWithContract);
 
-        await dataContractViewPage
-          .getByTestId('manage-contract-actions')
-          .click();
-        await dataContractViewPage
-          .getByTestId('contract-action-dropdown')
-          .waitFor({
-            state: 'visible',
-          });
-        const download = await performODCSExport(dataContractViewPage);
-        expect(download.suggestedFilename()).toContain('.yaml');
-      });
+          await dataContractViewPage
+            .getByTestId('manage-contract-actions')
+            .click();
+          await dataContractViewPage
+            .getByTestId('contract-action-dropdown')
+            .waitFor({
+              state: 'visible',
+            });
+          const download = await performODCSExport(dataContractViewPage);
+          expect(download.suggestedFilename()).toContain('.yaml');
+        }
+      );
     });
 
     test.describe('API-Level Permission Enforcement', () => {
