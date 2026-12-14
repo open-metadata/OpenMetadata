@@ -14,7 +14,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { EntityType } from '../../../enums/entity.enum';
 import { Glossary } from '../../../generated/entity/data/glossary';
-import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
+import {
+  EntityStatus,
+  GlossaryTerm,
+} from '../../../generated/entity/data/glossaryTerm';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { QueryVoteType } from '../../../interface/entity/vote.interface';
 import {
@@ -548,6 +551,46 @@ describe('GlossaryHeader component', () => {
       expect(screen.getByText('label.rename')).toBeInTheDocument();
     });
   });
+
+  it.each([
+    [EntityType.GLOSSARY_TERM, false, Operation.CreateProperty, true],
+    [EntityType.GLOSSARY_TERM, true, Operation.CreateProperty, false],
+    [EntityType.GLOSSARY_TERM, false, Operation.EditPropertyValues, false],
+  ])(
+    'offers Add > Property on a %s only with CreateProperty and not deleted (deleted: %s, granted: %s)',
+    async (type, deleted, granted, offered) => {
+      const originalData = mockContext.data;
+      mockContext.type = type;
+      mockContext.permissions = {
+        ...DEFAULT_ENTITY_PERMISSION,
+        Create: true,
+        [granted]: true,
+      };
+      mockContext.data = {
+        ...originalData,
+        deleted,
+        entityStatus: EntityStatus.Approved,
+      } as GlossaryTerm;
+
+      render(
+        <GlossaryHeader
+          updateVote={mockOnUpdateVote}
+          onAddGlossaryTerm={mockOnDelete}
+          onDelete={mockOnDelete}
+        />
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('glossary-term-add-button-menu'));
+      });
+
+      expect(screen.queryByText('label.property') !== null).toBe(offered);
+
+      mockContext.data = originalData;
+      mockContext.permissions = DEFAULT_ENTITY_PERMISSION;
+      mockContext.type = EntityType.GLOSSARY;
+    }
+  );
 
   describe('CSV import entry', () => {
     beforeEach(() => {

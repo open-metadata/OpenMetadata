@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-26 (initial), v2 2026-11-27 (shared planning and manual UI selection),
   v3 2026-11-27 (one status gate for every component), v4 2026-12-01 (the ruleset requires
-  `ui-tests-status`; the `ui-checkstyle` and `ui-coverage` aliases are removed)
+  `ui-tests-status`; the `ui-checkstyle` and `ui-coverage` aliases are removed), v5 2026-12-12 (the browser job is skipped in the merge
+  queue)
 - **Deciders:** Chirag Madlani
 - **Guard:** `.github/scripts/tests/test_ci_speed_status_gates.py`; actionlint
 - **Related:** ADR:2026-11-11-python-ci-selects-workloads-by-event,
@@ -66,3 +67,11 @@ moved to `test_ci_speed_status_gates.py`, which runs on pull requests.
 The `merge-rules` ruleset requires `ui-tests-status`, so the `ui-checkstyle` and `ui-coverage`
 alias jobs are deleted from both entrypoints and from `.github/ci/required-checks.txt`.
 `ui-tests-status` is the only required UI check.
+
+## Amendment — 2026-12-12: the browser job is skipped in the merge queue
+
+`ui-ci.yml` skips the `browser` job on `merge_group`
+(ADR:2026-12-11-browser-tests-do-not-run-in-the-merge-queue). In the merge queue, lint and Jest
+still run and `ui-tests-status` still reports. Queue runs no longer publish the impact map, so the
+map lookup queries only `ui-browser-tests.yml`'s scheduled and manual runs. Browser tests are no
+longer merge-blocking.
