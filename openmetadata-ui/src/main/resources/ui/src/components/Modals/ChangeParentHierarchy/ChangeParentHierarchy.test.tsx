@@ -16,6 +16,7 @@ import { act } from 'react';
 import { PageType } from '../../../generated/system/ui/page';
 import { mockedGlossaryTerms } from '../../../mocks/Glossary.mock';
 import {
+  checkGlossaryTermMove,
   getGlossaryTermsById,
   moveGlossaryTerm,
 } from '../../../rest/glossaryAPI';
@@ -59,6 +60,9 @@ jest.mock('../../../context/WebSocketProvider/WebSocketProvider', () => ({
 }));
 
 jest.mock('../../../rest/glossaryAPI', () => ({
+  checkGlossaryTermMove: jest
+    .fn()
+    .mockResolvedValue({ problems: [], total: 0 }),
   getGlossaryTermsById: jest.fn().mockResolvedValue({
     fullyQualifiedName: 'Glossary.term',
     glossary: { id: 'glossary-id', type: 'glossary' },
@@ -113,6 +117,62 @@ jest.mock('../../../utils/ToastUtils', () => ({
 describe('Test ChangeParentHierarchy modal component', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (checkGlossaryTermMove as jest.Mock).mockResolvedValue({
+      problems: [],
+      total: 0,
+    });
+  });
+
+  it('should enable save once the server allows the move', async () => {
+    await act(async () => {
+      render(<ChangeParent {...mockProps} />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('change-parent-select'));
+    });
+
+    expect(checkGlossaryTermMove).toHaveBeenCalledWith(
+      mockProps.selectedData.id,
+      { id: 'parent-id', type: 'glossaryTerm' }
+    );
+    expect(screen.getByTestId('save-button')).toBeEnabled();
+  });
+
+  it('should list the problems and keep save disabled when the server refuses the move', async () => {
+    (checkGlossaryTermMove as jest.Mock).mockResolvedValue({
+      problems: [
+        { term: 'Glossary.Term', property: 'owner', kind: 'nameClash' },
+      ],
+      total: 1,
+    });
+    await act(async () => {
+      render(<ChangeParent {...mockProps} />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('change-parent-select'));
+    });
+
+    expect(screen.getByTestId('glossary-term-move-problems')).toHaveTextContent(
+      'message.glossary-term-move-name-clash'
+    );
+    expect(screen.getByTestId('save-button')).toBeDisabled();
+  });
+
+  it('should keep save enabled when the check itself fails on the server', async () => {
+    (checkGlossaryTermMove as jest.Mock).mockRejectedValue({
+      response: { status: 500, data: { message: 'boom' } },
+    });
+    await act(async () => {
+      render(<ChangeParent {...mockProps} />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('change-parent-select'));
+    });
+
+    expect(
+      screen.getByTestId('glossary-term-move-check-error')
+    ).toHaveTextContent('boom');
+    expect(screen.getByTestId('save-button')).toBeEnabled();
   });
 
   it('should render the parent picker', async () => {
@@ -199,7 +259,9 @@ describe('Test ChangeParentHierarchy modal component', () => {
       render(<ChangeParent {...mockProps} />);
     });
 
-    fireEvent.click(screen.getByTestId('change-parent-select'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('change-parent-select'));
+    });
     await act(async () => {
       fireEvent.click(screen.getByTestId('save-button'));
     });
@@ -217,7 +279,9 @@ describe('Test ChangeParentHierarchy modal component', () => {
       render(<ChangeParent {...mockProps} />);
     });
 
-    fireEvent.click(screen.getByTestId('change-parent-select'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('change-parent-select'));
+    });
     await act(async () => {
       fireEvent.click(screen.getByTestId('save-button'));
     });
@@ -233,7 +297,9 @@ describe('Test ChangeParentHierarchy modal component', () => {
       await act(async () => {
         render(<ChangeParent {...mockProps} />);
       });
-      fireEvent.click(screen.getByTestId('change-parent-select'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('change-parent-select'));
+      });
       await act(async () => {
         fireEvent.click(screen.getByTestId('save-button'));
       });

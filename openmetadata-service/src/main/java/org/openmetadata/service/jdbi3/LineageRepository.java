@@ -100,6 +100,7 @@ import org.openmetadata.service.lineage.LineageGraphPruner;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
+import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
@@ -118,7 +119,13 @@ import org.openmetadata.service.util.RestUtil;
 public class LineageRepository {
   private final CollectionDAO dao;
 
-  private static final SearchClient searchClient = Entity.getSearchRepository().getSearchClient();
+  /**
+   * The search client of the current search repository, read when it is needed: a copy taken when
+   * this class loaded would keep whichever repository was registered at that moment.
+   */
+  private static SearchClient searchClient() {
+    return Entity.getSearchRepository().getSearchClient();
+  }
 
   public LineageRepository() {
     this.dao = Entity.getCollectionDAO();
@@ -688,7 +695,7 @@ public class LineageRepository {
     EsLineageData lineageData =
         buildEntityLineageData(fromEntity, toEntity, lineageDetails).withToEntity(null);
     Pair<String, String> to = new ImmutablePair<>("_id", toEntity.getId().toString());
-    searchClient.updateLineage(destinationIndexName, to, lineageData);
+    searchClient().updateLineage(destinationIndexName, to, lineageData);
     invalidateLineageCacheForEdge(fromEntity, toEntity);
   }
 
@@ -697,8 +704,8 @@ public class LineageRepository {
   }
 
   /**
-   * Locks for a write to {@code from -> to}. A rollup written directly (an edge between two domains)
-   * also takes its pair's stripe, the lock the rollup writers of that pair hold.
+   * Locks for a write to {@code from -> to}. A rollup written directly (an edge between two
+   * domains) also takes its pair's stripe, the lock the rollup writers of that pair hold.
    */
   private static void lockEdgeWrite(EntityReference from, EntityReference to) {
     LineageDomainCoordinator.lockEdgeWrite(from.getId(), to.getId());
@@ -739,7 +746,8 @@ public class LineageRepository {
 
   /**
    * An end's domains are read from the database: under the lock, a domain write that just committed
-   * may not have evicted the cached copy yet, and what is read in this transaction must not be cached.
+   * may not have evicted the cached copy yet, and what is read in this transaction must not be
+   * cached.
    */
   private static EntityInterface<?> readFresh(EntityReference ref, String fields) {
     try (FreshReadScope.Handle freshRead = FreshReadScope.enter();
@@ -815,8 +823,8 @@ public class LineageRepository {
   /**
    * The edge pipeline a write newly links and therefore must be authorized to view, or null when no
    * view check is owed. A pipeline the stored edge already carries is not re-checked: ingestion
-   * re-sends it on every write and it may have been deleted since. A non-pipeline type needs no view
-   * check here because the repository refuses to store it at all.
+   * re-sends it on every write and it may have been deleted since. A non-pipeline type needs no
+   * view check here because the repository refuses to store it at all.
    */
   public static EntityReference newlyLinkedEdgePipeline(
       EntityReference requested, LineageDetails storedDetails) {
@@ -865,10 +873,10 @@ public class LineageRepository {
 
   /**
    * Resolves the pipeline a lineage write carries. Ingestion copies an edge's stored pipeline onto
-   * writes that carry none, so a pipeline the edge already references is kept even if it was deleted
-   * after the edge was written, and dropped once it no longer exists. Only a pipeline newly linked to
-   * the edge must exist and not be deleted. See {@link LineageEdgePipeline#isSupportedType} for the
-   * types allowed.
+   * writes that carry none, so a pipeline the edge already references is kept even if it was
+   * deleted after the edge was written, and dropped once it no longer exists. Only a pipeline newly
+   * linked to the edge must exist and not be deleted. See {@link
+   * LineageEdgePipeline#isSupportedType} for the types allowed.
    */
   private static EntityReference resolveEdgePipeline(
       EntityReference requested, EntityReference stored) {
@@ -976,19 +984,14 @@ public class LineageRepository {
       throws IOException {
     CsvDocumentation documentation = getCsvDocumentation("lineage", false);
     List<CsvHeader> headers = documentation.getHeaders();
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
+            fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType);
     SearchLineageResult result =
-        SearchLineagePermissionFilter.filterFor(
+        SearchLineagePermissionFilter.filterLineageFor(
             subjectContext,
-            Entity.getSearchRepository()
-                .searchLineageForExport(
-                    fqn,
-                    upstreamDepth,
-                    downstreamDepth,
-                    queryFilter,
-                    deleted,
-                    entityType,
-                    subjectContext),
-            fqn);
+            Entity.getSearchRepository().searchLineage(request, subjectContext),
+            request);
     CsvFile csvFile = new CsvFile().withHeaders(headers);
 
     addRecords(csvFile, result.getUpstreamEdges().values().stream().toList());
@@ -1063,7 +1066,7 @@ public class LineageRepository {
     try {
       SearchLineageResult response =
           Entity.getSearchRepository().searchLineage(request, subjectContext);
-      return renderLineageCsv(fqn, response, subjectContext, false);
+      return renderLineageCsv(request, response, subjectContext, false);
     } catch (IOException e) {
       throw CSVExportException.byMessage("Failed to export lineage data to CSV", e.getMessage());
     }
@@ -1089,43 +1092,40 @@ public class LineageRepository {
     try {
       SearchLineageResult response =
           Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);
-      return renderLineageCsv(fqn, response, subjectContext, true);
+      return renderLineageCsv(request, response, subjectContext, true);
     } catch (IOException e) {
       throw CSVExportException.byMessage("Failed to export lineage data to CSV", e.getMessage());
     }
   }
 
   private String renderLineageCsv(
-      String fqn,
+      SearchLineageRequest request,
       SearchLineageResult response,
       SubjectContext subjectContext,
-      boolean columnsOnly) {
-    try {
-      response = SearchLineagePermissionFilter.filterFor(subjectContext, response, fqn);
-      String jsonResponse = JsonUtils.pojoToJson(response);
-      JsonNode rootNode = JsonUtils.readTree(jsonResponse);
+      boolean columnsOnly)
+      throws IOException {
+    response = SearchLineagePermissionFilter.filterLineageFor(subjectContext, response, request);
+    String jsonResponse = JsonUtils.pojoToJson(response);
+    JsonNode rootNode = JsonUtils.readTree(jsonResponse);
 
-      Map<String, JsonNode> entityMap = new HashMap<>();
-      JsonNode nodes = rootNode.path("nodes");
-      for (JsonNode node : nodes) {
-        JsonNode entityNode = node.path("entity");
-        String id = entityNode.path("id").asText();
-        entityMap.put(id, entityNode);
-      }
-
-      StringWriter csvContent = new StringWriter();
-      CSVWriter csvWriter = new CSVWriter(csvContent);
-      csvWriter.writeNext(LINEAGE_CSV_HEADERS);
-
-      JsonNode upstreamEdges = rootNode.path("upstreamEdges");
-      writeEdge(csvWriter, entityMap, upstreamEdges, columnsOnly);
-      JsonNode downstreamEdges = rootNode.path("downstreamEdges");
-      writeEdge(csvWriter, entityMap, downstreamEdges, columnsOnly);
-      csvWriter.close();
-      return csvContent.toString();
-    } catch (IOException e) {
-      throw CSVExportException.byMessage("Failed to export lineage data to CSV", e.getMessage());
+    Map<String, JsonNode> entityMap = new HashMap<>();
+    JsonNode nodes = rootNode.path("nodes");
+    for (JsonNode node : nodes) {
+      JsonNode entityNode = node.path("entity");
+      String id = entityNode.path("id").asText();
+      entityMap.put(id, entityNode);
     }
+
+    StringWriter csvContent = new StringWriter();
+    CSVWriter csvWriter = new CSVWriter(csvContent);
+    csvWriter.writeNext(LINEAGE_CSV_HEADERS);
+
+    JsonNode upstreamEdges = rootNode.path("upstreamEdges");
+    writeEdge(csvWriter, entityMap, upstreamEdges, columnsOnly);
+    JsonNode downstreamEdges = rootNode.path("downstreamEdges");
+    writeEdge(csvWriter, entityMap, downstreamEdges, columnsOnly);
+    csvWriter.close();
+    return csvContent.toString();
   }
 
   private void writeEdge(
@@ -1740,12 +1740,13 @@ public class LineageRepository {
   private void removeLineageFromSearch(EntityReference fromEntity, EntityReference toEntity) {
     String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
     try {
-      searchClient.updateChildren(
-          List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
-          "upstreamLineage.docUniqueId",
-          List.of(uniqueValue),
-          new ImmutablePair<>(
-              REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
+      searchClient()
+          .updateChildren(
+              List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
+              "upstreamLineage.docUniqueId",
+              List.of(uniqueValue),
+              new ImmutablePair<>(
+                  REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
       invalidateLineageCacheForEdge(fromEntity, toEntity);
     } catch (Exception e) {
       SearchIndexRetryQueue.enqueue(
@@ -2247,13 +2248,13 @@ public class LineageRepository {
    * union-merge in {@code lineage_mixin.py}.
    *
    * <p>The restore is keyed on a {@code null} incoming {@code columnsLineage} only — never on an
-   * empty list. The OpenLineage mapper sends {@code null} when the facet is absent
-   * ({@link org.openmetadata.service.openlineage.OpenLineageMapper}), whereas the UI sends an
-   * explicit empty list to clear all column mappings on the edge. Restoring on empty would make
-   * that clear-all request silently re-instate the removed mappings. The restored list and its
-   * {@link ColumnLineage} entries are deep-copied so the subsequent {@code validateLineageDetails}
-   * call cannot mutate the prior edge's objects and thereby mask a real change from
-   * {@code payloadChanged}.
+   * empty list. The OpenLineage mapper sends {@code null} when the facet is absent ({@link
+   * org.openmetadata.service.openlineage.OpenLineageMapper}), whereas the UI sends an explicit
+   * empty list to clear all column mappings on the edge. Restoring on empty would make that
+   * clear-all request silently re-instate the removed mappings. The restored list and its {@link
+   * ColumnLineage} entries are deep-copied so the subsequent {@code validateLineageDetails} call
+   * cannot mutate the prior edge's objects and thereby mask a real change from {@code
+   * payloadChanged}.
    */
   static void preserveAssetEdges(LineageDetails incoming, LineageDetails prior) {
     if (prior != null) {

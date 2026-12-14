@@ -53,27 +53,27 @@ import { SearchIndex } from '../../../enums/search.enum';
 import { LineageDirection } from '../../../generated/api/lineage/searchLineageRequest';
 import type { LineageTimeRange } from '../../../hooks/lineage/types';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
+import { useDomainStore } from '../../../hooks/useDomainStore';
 import { useFqn } from '../../../hooks/useFqn';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { LineageConfig } from '../../../interface/lineage.interface';
 import {
   exportColumnImpactAsync,
   exportLineageByEntityCountAsync,
+  postLineageAggregateFieldOptions,
 } from '../../../rest/lineageAPI';
+import { getLineageDomainQuery } from '../../../utils/Lineage/LineageQuery.utils';
+import { getLineageDomainScope } from '../../../utils/Lineage/LineageUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Searchbar from '../../common/SearchBarComponent/SearchBar.component';
 import { ExploreQuickFilterField } from '../../Explore/ExplorePage.interface';
 import ExploreQuickFilters from '../../Explore/ExploreQuickFilters';
+import { PostAggregation } from '../../Explore/ExploreQuickFilters.interface';
 import { useLineageHandlers } from '../../Lineage/Lineage/LineageHandlersContext';
 import { EImpactLevel } from '../../LineageTable/LineageTable.interface';
 import LineageConfigModal from './LineageConfigModal';
 import LineageSearchSelect from './LineageSearchSelect/LineageSearchSelect';
 import LineageTimeFilter from './LineageTimeFilter.component';
-
-type LineageFilterNodeData = {
-  node?: { id?: string };
-  sceneNode?: { sourceEntity?: { id?: string } };
-};
 
 const CustomControls: FC<{
   nodeDepthOptions?: number[];
@@ -102,14 +102,12 @@ const CustomControls: FC<{
   const { t } = useTranslation();
   const { onExportClick } = useLineageHandlers();
   const {
-    nodes,
     selectedQuickFilters,
     timeFilter,
     setSelectedQuickFilters,
     setTimeFilter,
   } = useLineageStore(
     useShallow((s) => ({
-      nodes: s.nodes,
       selectedQuickFilters: s.selectedQuickFilters,
       timeFilter: s.timeFilter,
       setSelectedQuickFilters: s.setSelectedQuickFilters,
@@ -124,17 +122,17 @@ const CustomControls: FC<{
   const { fqn } = useFqn();
   const { entityType } = useRequiredParams<{ entityType: EntityType }>();
 
+  const { activeDomain, isDomainRestricted } = useDomainStore();
+
+  // Impact Analysis narrows filter options to the rows of its table. The graph
+  // narrows them to its domain scope; the server covers the rest of the lineage.
   const queryFilter = useMemo(() => {
-    const nodeIds = (nodes ?? [])
-      .map((node) => {
-        const nodeData = node.data as LineageFilterNodeData | undefined;
-
-        return nodeData?.sceneNode?.sourceEntity?.id ?? nodeData?.node?.id;
-      })
-      .filter(Boolean);
-    const filterNodeIds = queryFilterNodeIds ?? nodeIds;
-
-    if (filterNodeIds.length === 0) {
+    if (!queryFilterNodeIds) {
+      return getLineageDomainQuery(
+        getLineageDomainScope(isDomainRestricted, activeDomain)
+      );
+    }
+    if (!queryFilterNodeIds.length) {
       return undefined;
     }
 
@@ -143,13 +141,42 @@ const CustomControls: FC<{
         bool: {
           must: {
             terms: {
-              'id.keyword': filterNodeIds,
+              'id.keyword': queryFilterNodeIds,
             },
           },
         },
       },
     };
-  }, [nodes, queryFilterNodeIds]);
+  }, [queryFilterNodeIds, isDomainRestricted, activeDomain]);
+
+  // The graph holds only the nodes loaded so far, so it asks the server for
+  // filter options over its whole lineage instead.
+  const postLineageAggregation = useMemo<PostAggregation | undefined>(() => {
+    if (queryFilterNodeIds) {
+      return undefined;
+    }
+
+    return (aggregation) =>
+      postLineageAggregateFieldOptions(
+        {
+          fqn: fqn ?? '',
+          type: entityType,
+          upstreamDepth: lineageConfig.upstreamDepth,
+          downstreamDepth: lineageConfig.downstreamDepth,
+          startTime: timeFilter?.startTime,
+          endTime: timeFilter?.endTime,
+        },
+        aggregation
+      );
+  }, [
+    queryFilterNodeIds,
+    fqn,
+    entityType,
+    lineageConfig.upstreamDepth,
+    lineageConfig.downstreamDepth,
+    timeFilter?.startTime,
+    timeFilter?.endTime,
+  ]);
 
   const handleQuickFiltersValueSelect = useCallback(
     (field: ExploreQuickFilterField) => {
@@ -527,6 +554,7 @@ const CustomControls: FC<{
               fields={filteredQuickFilters}
               index={SearchIndex.ALL}
               optionPageSize={AGGREGATE_PAGE_SIZE_LARGE}
+              postAggregation={postLineageAggregation}
               showDeleted={false}
               onFieldValueSelect={handleQuickFiltersValueSelect}
             />
@@ -549,6 +577,7 @@ const CustomControls: FC<{
       nodeDepth,
       nodeDepthOptions,
       queryFilter,
+      postLineageAggregation,
       filteredQuickFilters,
       handleQuickFiltersValueSelect,
       filterApplied,

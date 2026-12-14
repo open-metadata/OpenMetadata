@@ -586,7 +586,11 @@ public class TagRepository extends EntityRepository<Tag> {
   @Override
   protected void postDelete(Tag entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    // Cleanup all the tag labels using this tag
+    if (hardDelete) {
+      // Assets cache their tags by entity id, which tag_usage does not record. Look them up in
+      // search while their documents still carry the label: deleteFromSearch runs after this.
+      invalidateCacheForTaggedEntities(entity.getFullyQualifiedName());
+    }
     daoCollection
         .tagUsageDAO()
         .deleteTagLabels(TagSource.CLASSIFICATION.ordinal(), entity.getFullyQualifiedName());
