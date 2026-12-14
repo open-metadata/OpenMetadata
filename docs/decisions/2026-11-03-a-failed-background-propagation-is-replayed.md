@@ -1,9 +1,9 @@
 # A background inherited-field propagation the engine failed is replayed through the search retry queue
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed) · v3 2026-12-14 (a task that skipped documents on version conflicts is replayed)
+- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed) · v3 2026-12-14 (a task that skipped documents on version conflicts, or was cancelled, is replayed; what a replay is built from; what is bounded)
 - **Deciders:** Ram Narayan Balaji
-- **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `InheritedFieldPropagationRecoveryIT`
+- **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `SearchRepositoryBehaviorTest`, `InheritedFieldPropagationRecoveryIT`, `InheritedFieldPropagationConflictIT`
 - **Related:** #31112 (inherited-field propagation runs as a background update-by-query), #40249 (a blank script replayed into the compile-rate limit)
 
 ## Context
@@ -68,27 +68,74 @@ The propagation runs with `conflicts=proceed`. A child document written between 
 snapshot and the task's own write of it — a child edit, or the child's reindex, at the same moment
 as the parent change — is counted in `version_conflicts` and left as it was. The concurrent write
 does not carry the parent's new value when it touched another field or was built before the
-parent's change committed, so that child kept the previous inherited value until it was written
-again or the index was rebuilt. v1 treated such a task as complete.
+parent's change committed, so such a child may keep the previous inherited value until it is
+written again or the index is rebuilt. v1 treated such a task as complete.
+
+### What is replayed
 
 - A finished task with `version_conflicts > 0` is incomplete, on both engines, and is queued for
-  replay exactly like a task with `failures` or `timed_out`: the same reason list, the same
-  repairs cap of 3 per parent.
-- The replay is the existing retry-queue path: it reloads the parent from the database, reindexes
-  its contained children from the database, and runs the propagation again. Owners, domains, data
-  products and followers are taken from the reloaded parent and tag changes are reconciled against
-  it, so a newer parent value is not overwritten by an older one; their scripts replace only
-  inherited values and leave a child's own value alone. The other propagated fields (display name,
-  `disabled`, test suites, a page's parent) are replayed from the queued change, as before.
+  replay like a task with `failures` or `timed_out`. So is a task the engine reports as cancelled
+  (by an operator, or because its node shut down): both engines report it `completed`.
+- One change submits one task per group of child indices that take it alike. Those tasks are
+  checked together, and an incomplete change queues one replay, however many of its tasks were
+  incomplete.
+- A replay is the retry-queue path. The retry worker loads the parent, reindexes from the database
+  the entities it contains, breadth first and at most 5,000
+  (`SearchIndexRetryWorker.MAX_CASCADE_REINDEX`), refreshes the parent's child indices, reads the
+  parent again from the database past the entity caches, and runs the propagation from that read.
+  Owners, domains, data products and followers are taken from it and tag changes are reconciled
+  against it. The other propagated fields (display name, `disabled`, test suites, a tag's name or
+  certification, a page's parent) carry their value in the queued change; such a field is left out
+  of the replay when the parent no longer holds the value the queued change set, because a later
+  change set it and that change's own propagation writes it. The scripts replace only inherited
+  values and leave a child's own value alone.
+- The parent can change again between that read and the replay's tasks, and the replay can then
+  write the older value over the newer change's. When a replay's tasks finish, the parent's
+  `updatedAt` is read again; if it moved, the replay is queued again and built from the parent as
+  it is then. A propagation of the change itself is not read again: a later change of the same
+  parent submits its own propagation after it.
+- Every propagation script compares the fields it touches before and after and sets
+  `ctx.op = 'noop'` when nothing changed. A child that already holds the parent's value is not
+  written, so it cannot conflict with another task, and a replay writes only the children still
+  missing the value (`InheritedFieldPropagationConflictIT`: a replay over 50 tables that all had
+  the owner wrote none). The engine reports only the count of skipped documents, not their ids;
+  the no-op is what narrows a replay to the stale children.
 - Before the replayed propagation, the parent's child indices are refreshed. The worker has just
   reindexed those children, and an update-by-query reads only refreshed documents: without the
   refresh the replay skipped nearly every child it had rewritten as a version conflict (199 of 200
-  in `InheritedFieldPropagationConflictIT`) and queued itself again until the cap.
-- A replay can itself be incomplete (a child written while it runs), and is checked again. When a
-  parent passes the cap, that is logged once, as a warning naming the parent; further incomplete
-  tasks for it are logged at debug and not queued. Each queued replay of the same parent, and the
-  task that first passes the cap, restarts the cap's one-hour expiry; later incomplete tasks past
-  the cap do not, so a parent written to continuously is replayed again an hour after its last
-  counted repair.
-- The engine reports only the count, not the ids of the skipped documents, so a narrower retry of
-  only those documents is not possible from the task result.
+  in one run of `InheritedFieldPropagationConflictIT`) and queued itself again until the cap. A
+  refresh that fails is logged as a warning.
+- A table change that is not tags-only rewrites its column documents from the table
+  (`updateTableColumnsInheritedFields`, or a rebuild). Its propagation then leaves the column
+  alias alone: a second update-by-query over the same documents, submitted milliseconds later,
+  skipped the ones the first had not refreshed (before this, each owner change of a 200-column
+  table in `InheritedFieldPropagationConflictIT` had a column task skip 30 to 125 of them). A replay
+  still propagates to the columns.
+
+### The cap, and what is bounded
+
+- The repairs of one change (its parent and the change's `previousVersion`) are capped at 3
+  within a one-hour window. Past the cap, one warning names the parent and one more replay is
+  scheduled for the end of the window; that replay opens a new window. While a change keeps
+  finishing incomplete it is replayed at most 4 times an hour, and its children are stale until
+  the first replay that finishes complete. `search.propagation.incomplete` (tagged `origin`:
+  `CHANGE` or `REPLAY`) and `search.propagation.capped` count how often this happens.
+- Not bounded by this record:
+  - The checks, the cap and the scheduled replay are held in memory by each server instance. Each
+    instance counts its own repairs; a restart or rolling deploy loses the scheduled replays and
+    every task still being checked (up to 15 minutes' worth). Queued replays survive: they are rows
+    in the retry queue. A propagation whose check was lost stays stale until its parent changes
+    again or the index is rebuilt.
+  - A task still running at the 15-minute deadline (at 2,000 documents per second, a parent with
+    more than about 1.8M matching children), and a task whose status can no longer be read (its
+    node went away), are logged as unknown and not replayed.
+  - Past 1,000 propagations being checked at once, a new one goes unchecked (logged).
+  - The retry queue keeps one row per entity: a second change of a parent queued before the worker
+    claims the first replaces it. Owners, domains, data products and followers are still taken
+    from the parent; a tag delta of the first change is lost for the children beyond the 5,000 the
+    cascade reindexes.
+  - Two background child writes are still not checked: the column-document update of a table
+    (`updateTableColumnsInheritedFields`; its conflicts with the table's own propagation are gone,
+    but a concurrent column reindex can still make it skip a column) and the tag update of
+    time-series children (`propagateTagChangesToTimeSeriesChildren`). Watching them needs a replay
+    that redoes those writes, which the retry worker does not do today.

@@ -343,9 +343,15 @@ Run `python3 .github/scripts/check_pr_workflow_security.py` after workflow chang
   - Nested `children` mapped `enabled: false` cannot be queried; select the holder documents by
     `_id`.
   - Compare ids case-insensitively: legacy documents may hold uppercase UUIDs.
-  - A background update-by-query run with `conflicts=proceed` that is checked counts
-    `version_conflicts` in its finished result as incomplete: those documents kept their old
-    value. Treating only `failures` or a task error as a failure leaves them stale.
+  - An update- or delete-by-query with `conflicts=proceed` whose outcome matters treats
+    `version_conflicts` and a cancelled task as incomplete, and retries or reports it: a skipped
+    document may have kept its old value. Treating only `failures` or a task error as a failure
+    leaves it stale.
+  - A retry of such a write is built from the source entity as it is when the retry is sent, not
+    from the value queued with the failure, and checks afterwards that the source did not change
+    meanwhile; otherwise it can write an older value over a newer one.
+  - Two update-by-queries over the same documents submitted together conflict with each other;
+    send one, or let a script leave a document it would not change as a `noop`.
 - **Field changes need an upgrade-window plan.**
   - Documents written before the upgrade must still deserialize until the reindex finishes
     (`SEARCH_FIELDS_EXCLUDE`).
