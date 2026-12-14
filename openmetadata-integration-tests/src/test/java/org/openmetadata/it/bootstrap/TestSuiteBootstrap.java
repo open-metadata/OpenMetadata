@@ -16,7 +16,6 @@ package org.openmetadata.it.bootstrap;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.github.dockerjava.api.command.CreateContainerCmd;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder;
 import io.dropwizard.configuration.ConfigurationException;
@@ -331,19 +330,6 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
     return fromEnv != null ? fromEnv : "";
   }
 
-  // The burst benchmark runs the database on a small instance: -DdbContainerNanoCpus and
-  // -DdbContainerMemoryBytes. Unset, the container takes what Docker gives it.
-  private static void limitDatabaseResources(CreateContainerCmd cmd) {
-    final long memory = Long.getLong("dbContainerMemoryBytes", 0L);
-    final long nanoCpus = Long.getLong("dbContainerNanoCpus", 0L);
-    if (memory > 0) {
-      cmd.getHostConfig().withMemory(memory);
-    }
-    if (nanoCpus > 0) {
-      cmd.getHostConfig().withNanoCPUs(nanoCpus);
-    }
-  }
-
   private void startDatabase() {
     String image = System.getProperty("databaseImage");
 
@@ -387,7 +373,6 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
         // memory for what is written, so the larger cap costs nothing until it is needed.
         mysql.withTmpFs(java.util.Map.of("/var/lib/mysql", "rw,size=3g"));
       }
-      mysql.withCreateContainerCmdModifier(TestSuiteBootstrap::limitDatabaseResources);
       mysql.withCreateContainerCmdModifier(
           cmd ->
               cmd.getHostConfig()
@@ -440,15 +425,17 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
           // TagDAO.listAfter joins three tables and sorts; default 4MB spills to temp files
           // under load.
           "-c",
-          "work_mem=32MB",
-          // pg_stat_statements counts every statement, so the burst benchmark can measure the
-          // database's statements a second as MySQL's Questions counter does.
-          "-c",
-          "shared_preload_libraries=pg_stat_statements");
+          "work_mem=32MB");
       if (Boolean.parseBoolean(System.getProperty("dbContainerTmpfs", "true"))) {
         postgres.withTmpFs(java.util.Map.of("/var/lib/postgresql/data", "rw,size=2g"));
       }
-      postgres.withCreateContainerCmdModifier(TestSuiteBootstrap::limitDatabaseResources);
+      postgres.withCreateContainerCmdModifier(
+          cmd -> {
+            final long memory = Long.getLong("dbContainerMemoryBytes", 0L);
+            final long nanoCpus = Long.getLong("dbContainerNanoCpus", 0L);
+            if (memory > 0) cmd.getHostConfig().withMemory(memory);
+            if (nanoCpus > 0) cmd.getHostConfig().withNanoCPUs(nanoCpus);
+          });
       postgres.withCreateContainerCmdModifier(
           cmd ->
               cmd.getHostConfig()
