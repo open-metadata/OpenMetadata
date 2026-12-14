@@ -55,6 +55,22 @@ const nodeWithStrategy = (strategy?: EmptyAssigneeStrategy): Node => ({
   },
 });
 
+const nodeWithCascadeOwners = (cascadeOwners: boolean): Node => ({
+  ...node,
+  data: {
+    ...node.data,
+    config: {
+      ...node.data.config,
+      assignees: { ...node.data.config.assignees, cascadeOwners },
+    },
+  },
+});
+
+const cascadeOwnersSwitch = () =>
+  screen.getByRole('switch', {
+    name: /label\.ask-service-and-domain-owners/,
+  });
+
 const renderForm = (
   formNode: Node,
   onSave = jest.fn(),
@@ -213,6 +229,62 @@ describe('UserApprovalForm', () => {
         }),
       })
     );
+  });
+
+  it('shows the service and domain owner fallback a step already stores', () => {
+    renderForm(nodeWithCascadeOwners(true));
+
+    expect(cascadeOwnersSwitch()).toBeChecked();
+    expect(screen.getByText('message.cascade-owners-hint')).toBeInTheDocument();
+  });
+
+  it('leaves the service and domain owner fallback off when a step has none', () => {
+    renderForm(node);
+
+    expect(cascadeOwnersSwitch()).not.toBeChecked();
+  });
+
+  it('saves the service and domain owner fallback when it is turned on', () => {
+    const onSave = jest.fn();
+    renderForm(node, onSave);
+
+    fireEvent.click(cascadeOwnersSwitch());
+    fireEvent.click(screen.getByTestId('save-node-configuration-button'));
+
+    expect(onSave).toHaveBeenCalledWith(
+      'Approve0',
+      expect.objectContaining({
+        config: expect.objectContaining({
+          assignees: expect.objectContaining({
+            addDomainOwners: true,
+            cascadeOwners: true,
+          }),
+        }),
+      })
+    );
+  });
+
+  it('saves the service and domain owner fallback as off when it is turned off', () => {
+    const onSave = jest.fn();
+    renderForm(nodeWithCascadeOwners(true), onSave);
+
+    fireEvent.click(cascadeOwnersSwitch());
+    fireEvent.click(screen.getByTestId('save-node-configuration-button'));
+
+    expect(onSave).toHaveBeenCalledWith(
+      'Approve0',
+      expect.objectContaining({
+        config: expect.objectContaining({
+          assignees: expect.objectContaining({ cascadeOwners: false }),
+        }),
+      })
+    );
+  });
+
+  it('does not let the service and domain owner fallback change in view mode', () => {
+    renderForm(nodeWithCascadeOwners(true), jest.fn(), '/?mode=view');
+
+    expect(cascadeOwnersSwitch()).toBeDisabled();
   });
 
   it('does not let the strategy change in view mode', () => {

@@ -76,6 +76,7 @@ const DEFAULT_USER_APPROVAL_TRANSITIONS = [
 interface AssigneesConfigSlice {
   addReviewers?: boolean;
   addOwners?: boolean;
+  cascadeOwners?: boolean;
   emptyAssigneeStrategy?: EmptyAssigneeStrategy;
   candidates?: AssigneeCandidate[];
 }
@@ -87,6 +88,7 @@ interface UserApprovalInitialState {
   rejectionThreshold: number;
   addReviewers: boolean;
   addOwners: boolean;
+  cascadeOwners: boolean;
   emptyAssigneeStrategy: EmptyAssigneeStrategy;
   candidates: EntityReference[];
   allowPartialDecisions: boolean;
@@ -95,6 +97,7 @@ interface UserApprovalInitialState {
 const buildAssigneesState = (assignees: AssigneesConfigSlice) => ({
   addReviewers: assignees.addReviewers ?? true,
   addOwners: assignees.addOwners ?? false,
+  cascadeOwners: assignees.cascadeOwners ?? false,
   emptyAssigneeStrategy:
     assignees.emptyAssigneeStrategy ?? EmptyAssigneeStrategy.None,
   candidates: Array.isArray(assignees.candidates) ? assignees.candidates : [],
@@ -134,6 +137,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
   const [rejectionThreshold, setRejectionThreshold] = useState(1);
   const [addReviewers, setAddReviewers] = useState(true);
   const [addOwners, setAddOwners] = useState(false);
+  const [cascadeOwners, setCascadeOwners] = useState(false);
   const [emptyAssigneeStrategy, setEmptyAssigneeStrategy] = useState(
     EmptyAssigneeStrategy.None
   );
@@ -161,6 +165,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
     setRejectionThreshold(initial.rejectionThreshold);
     setAddReviewers(initial.addReviewers);
     setAddOwners(initial.addOwners);
+    setCascadeOwners(initial.cascadeOwners);
     setEmptyAssigneeStrategy(initial.emptyAssigneeStrategy);
     setCandidates(initial.candidates);
     setAllowPartialDecisions(initial.allowPartialDecisions);
@@ -205,6 +210,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
           ...(savedConfig.assignees as AssigneesConfigSlice | undefined),
           addReviewers,
           addOwners,
+          cascadeOwners,
           emptyAssigneeStrategy,
           candidates: candidatesPayload,
         },
@@ -373,6 +379,18 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
               </ModeAwareFormField>
             </FormField>
           </div>
+        </div>
+
+        <div className="tw:mb-6">
+          <Toggle
+            data-testid="user-approval-cascade-owners"
+            hint={t('message.cascade-owners-hint')}
+            isDisabled={isFormDisabled}
+            isSelected={cascadeOwners}
+            label={t('label.ask-service-and-domain-owners')}
+            size="sm"
+            onChange={setCascadeOwners}
+          />
         </div>
 
         <div className="tw:mb-6">
