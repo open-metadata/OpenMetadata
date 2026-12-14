@@ -485,7 +485,7 @@ public interface PipelineStatusTimeSeriesDAO {
               + "  AND pst.runStartTime >= :startTs "
               + "  AND pst.runStartTime <= :endTs "
               + "  <pipelineFqnFilter> "
-              + "  <mysqlServiceTypeFilter> "
+              + "  <serviceTypeFilter> "
               + "  <serviceFilter> "
               + "  <mysqlStatusFilter> "
               + "  <domainFilter> "
@@ -506,7 +506,7 @@ public interface PipelineStatusTimeSeriesDAO {
               + "  AND pst.runStartTime >= :startTs "
               + "  AND pst.runStartTime <= :endTs "
               + "  <pipelineFqnFilter> "
-              + "  <postgresServiceTypeFilter> "
+              + "  <serviceTypeFilter> "
               + "  <serviceFilter> "
               + "  <postgresStatusFilter> "
               + "  <domainFilter> "
@@ -520,8 +520,7 @@ public interface PipelineStatusTimeSeriesDAO {
       @Bind("startTs") Long startTs,
       @Bind("endTs") Long endTs,
       @Define("pipelineFqnFilter") String pipelineFqnFilter,
-      @Define("mysqlServiceTypeFilter") String mysqlServiceTypeFilter,
-      @Define("postgresServiceTypeFilter") String postgresServiceTypeFilter,
+      @Define("serviceTypeFilter") String serviceTypeFilter,
       @Define("serviceFilter") String serviceFilter,
       @Define("mysqlStatusFilter") String mysqlStatusFilter,
       @Define("postgresStatusFilter") String postgresStatusFilter,
@@ -547,7 +546,7 @@ public interface PipelineStatusTimeSeriesDAO {
               + "    AND pst.runStartTime >= :startTs "
               + "    AND pst.runStartTime <= :endTs "
               + "    <pipelineFqnFilter> "
-              + "    <mysqlServiceTypeFilter> "
+              + "    <serviceTypeFilter> "
               + "    <serviceFilter> "
               + "    <mysqlStatusFilter> "
               + "    <domainFilter> "
@@ -581,7 +580,7 @@ public interface PipelineStatusTimeSeriesDAO {
               + "    AND pst.runStartTime >= :startTs "
               + "    AND pst.runStartTime <= :endTs "
               + "    <pipelineFqnFilter> "
-              + "    <postgresServiceTypeFilter> "
+              + "    <serviceTypeFilter> "
               + "    <serviceFilter> "
               + "    <postgresStatusFilter> "
               + "    <domainFilter> "
@@ -605,8 +604,7 @@ public interface PipelineStatusTimeSeriesDAO {
       @Bind("startTs") Long startTs,
       @Bind("endTs") Long endTs,
       @Define("pipelineFqnFilter") String pipelineFqnFilter,
-      @Define("mysqlServiceTypeFilter") String mysqlServiceTypeFilter,
-      @Define("postgresServiceTypeFilter") String postgresServiceTypeFilter,
+      @Define("serviceTypeFilter") String serviceTypeFilter,
       @Define("serviceFilter") String serviceFilter,
       @Define("mysqlStatusFilter") String mysqlStatusFilter,
       @Define("postgresStatusFilter") String postgresStatusFilter,
@@ -627,7 +625,7 @@ public interface PipelineStatusTimeSeriesDAO {
               + "LEFT JOIN pipeline_status_time_series pst "
               + "  ON pe.id = pst.pipelineId "
               + "WHERE pe.deleted = 0 "
-              + "  <mysqlServiceTypeFilter> "
+              + "  <serviceTypeFilter> "
               + "  <serviceFilter> "
               + "  <mysqlStatusFilter> "
               + "  <domainFilter> "
@@ -646,7 +644,7 @@ public interface PipelineStatusTimeSeriesDAO {
               + "LEFT JOIN pipeline_status_time_series pst "
               + "  ON pe.id = pst.pipelineId "
               + "WHERE pe.deleted = false "
-              + "  <postgresServiceTypeFilter> "
+              + "  <serviceTypeFilter> "
               + "  <serviceFilter> "
               + "  <postgresStatusFilter> "
               + "  <domainFilter> "
@@ -658,8 +656,7 @@ public interface PipelineStatusTimeSeriesDAO {
       connectionType = POSTGRES)
   @RegisterRowMapper(SharedRowMappers.ServiceBreakdownRowMapper.class)
   List<SharedRowMappers.ServiceBreakdownRow> getServiceBreakdown(
-      @Define("mysqlServiceTypeFilter") String mysqlServiceTypeFilter,
-      @Define("postgresServiceTypeFilter") String postgresServiceTypeFilter,
+      @Define("serviceTypeFilter") String serviceTypeFilter,
       @Define("serviceFilter") String serviceFilter,
       @Define("mysqlStatusFilter") String mysqlStatusFilter,
       @Define("postgresStatusFilter") String postgresStatusFilter,
@@ -684,7 +681,7 @@ public interface PipelineStatusTimeSeriesDAO {
               + "LEFT JOIN pipeline_status_time_series pst "
               + "  ON pe.id = pst.pipelineId "
               + "WHERE pe.deleted = 0 "
-              + "  <mysqlServiceTypeFilter> "
+              + "  <serviceTypeFilter> "
               + "  <serviceFilter> "
               + "  <mysqlStatusFilter> "
               + "  <domainFilter> "
@@ -704,7 +701,7 @@ public interface PipelineStatusTimeSeriesDAO {
               + "LEFT JOIN pipeline_status_time_series pst "
               + "  ON pe.id = pst.pipelineId "
               + "WHERE pe.deleted = false "
-              + "  <postgresServiceTypeFilter> "
+              + "  <serviceTypeFilter> "
               + "  <serviceFilter> "
               + "  <postgresStatusFilter> "
               + "  <domainFilter> "
@@ -715,8 +712,7 @@ public interface PipelineStatusTimeSeriesDAO {
       connectionType = POSTGRES)
   @RegisterRowMapper(SharedRowMappers.PipelineMetricsRowMapper.class)
   SharedRowMappers.PipelineMetricsRow getPipelineMetricsData(
-      @Define("mysqlServiceTypeFilter") String mysqlServiceTypeFilter,
-      @Define("postgresServiceTypeFilter") String postgresServiceTypeFilter,
+      @Define("serviceTypeFilter") String serviceTypeFilter,
       @Define("serviceFilter") String serviceFilter,
       @Define("mysqlStatusFilter") String mysqlStatusFilter,
       @Define("postgresStatusFilter") String postgresStatusFilter,
