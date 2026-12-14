@@ -144,30 +144,44 @@ const historyOf = (base: EntityLike): Version[] => {
 /**
  * The history at `/api/v1/<endpoint>/:id/versions`, newest first as
  * EntityRepository.listVersions returns it, and each version by number.
+ * Returns the version numbers the page fetched, in order.
  */
-const serveVersions = (endpoint: string, versions: Version[]) =>
+const serveVersions = (endpoint: string, versions: Version[]) => {
+  const fetched: string[] = [];
+  // `services/databaseServices` → `databaseService`, `apiCollections` → `apiCollection`.
+  const entityType = endpoint.split('/').pop()?.replace(/s$/, '');
   worker.use(
     http.get(`/api/v1/${endpoint}/:id/versions`, () =>
       HttpResponse.json({
+        entityType,
         versions: versions.map((v) => JSON.stringify(v)),
       })
     ),
-    http.get(`/api/v1/${endpoint}/:id/versions/:version`, ({ params }) =>
-      HttpResponse.json(
+    http.get(`/api/v1/${endpoint}/:id/versions/:version`, ({ params }) => {
+      fetched.push(String(params.version));
+
+      return HttpResponse.json(
         versions.find((v) => String(v.version) === params.version)
-      )
-    )
+      );
+    })
   );
 
-/** Mounts the entity's details page at its `latest` version. */
+  return fetched;
+};
+
+/**
+ * Mounts the entity's details page at its `latest` version. Returns the
+ * version numbers the page fetches from then on.
+ */
 const mountAt = async (config: PageConfig, latest: number) => {
   const history = historyOf(config.make()).filter((v) => v.version <= latest);
   await mountEntityPage({ ...config, make: () => history[0] }, ADMIN);
-  serveVersions(config.endpoint, history);
+
+  return serveVersions(config.endpoint, history);
 };
 
 /** Opens the `latest` version from the details page's version button. */
-const openVersion = async (latest: number) => {
+const openVersion = async (latest: number, fetched: string[]) => {
   const button = page.getByTestId('version-button');
 
   await expect.element(button).toHaveTextContent(String(latest));
@@ -180,6 +194,7 @@ const openVersion = async (latest: number) => {
       timeout: scaled(30_000),
     })
     .toBeVisible();
+  await expect.poll(() => fetched).toEqual([String(latest)]);
 };
 
 const diffAdded = (testId: string) =>
@@ -188,8 +203,7 @@ const diffAdded = (testId: string) =>
 describe('Service entity version pages', suiteTimeout(120_000), () => {
   describe.each(CONFIGS)('%s', (_label, config) => {
     test('version 0.2 marks the added domain and description, and shows the added tags', async () => {
-      await mountAt(config, 0.2);
-      await openVersion(0.2);
+      await openVersion(0.2, await mountAt(config, 0.2));
 
       await expect.element(diffAdded('domain-link')).toBeVisible();
       await expect
@@ -207,8 +221,7 @@ describe('Service entity version pages', suiteTimeout(120_000), () => {
     });
 
     test('version 0.3 marks the added owner and tier', async () => {
-      await mountAt(config, 0.3);
-      await openVersion(0.3);
+      await openVersion(0.3, await mountAt(config, 0.3));
 
       await expect
         .element(diffAdded('owner-link'))
@@ -221,15 +234,30 @@ describe('Service entity version pages', suiteTimeout(120_000), () => {
     });
 
     test('a soft-deleted entity shows deleted, and so does its version 0.4', async () => {
-      await mountAt(config, 0.4);
+      const fetched = await mountAt(config, 0.4);
 
       await expect
         .element(page.getByTestId('deleted-badge'))
         .toHaveTextContent('Deleted');
 
-      await openVersion(0.4);
+      await openVersion(0.4, fetched);
 
       await expect.element(page.getByTestId('deleted-badge')).toBeVisible();
+    });
+
+    test('picking an earlier version in the history fetches and shows that version', async () => {
+      const fetched = await mountAt(config, 0.4);
+      await openVersion(0.4, fetched);
+
+      await expect
+        .element(page.getByTestId('domain-link').getByTestId('diff-added'))
+        .not.toBeInTheDocument();
+
+      await userEvent.click(page.getByTestId('version-entry-v0.2'));
+
+      await expect.poll(currentUrl).toContain('/versions/0.2');
+      await expect.poll(() => fetched).toEqual(['0.4', '0.2']);
+      await expect.element(diffAdded('domain-link')).toBeVisible();
     });
   });
 });

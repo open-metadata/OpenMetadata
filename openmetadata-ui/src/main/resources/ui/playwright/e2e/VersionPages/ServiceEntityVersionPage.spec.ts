@@ -204,8 +204,9 @@ test.describe('Service Version pages', () => {
      */
     test(
       key,
-      migratedTo.browser(
-        'src/test/browser/entity-matrix/ServiceEntityVersionPage.browser.test.tsx'
+      migratedTo.split(
+        'src/test/browser/entity-matrix/ServiceEntityVersionPage.browser.test.tsx',
+        'BaseEntityIT#get_deletedVersion'
       ),
       async ({ page }) => {
         // Visits the version page and asserts diff markers across 4 version
