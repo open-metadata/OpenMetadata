@@ -1,7 +1,7 @@
 # A background inherited-field propagation the engine failed is replayed through the search retry queue
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed)
+- **Revisions:** v1 2026-11-03 (initial) · v2 2026-12-10 (a script error is not replayed) · v3 2026-12-14 (a task that skipped documents on version conflicts is replayed)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `InheritedFieldPropagationCheckTest`, `ElasticSearchChildUpdateStatusTest`, `OpenSearchChildUpdateStatusTest`, `InheritedFieldPropagationRecoveryIT`
 - **Related:** #31112 (inherited-field propagation runs as a background update-by-query), #40249 (a blank script replayed into the compile-rate limit)
@@ -23,7 +23,8 @@ it, and the children keep the old value until the next reindex.
   15 minutes. No connection is held between reads; a read that fails is tried again on the next.
 - A finished task with an `error`, per-document `failures` or `timed_out` queues the parent with
   `SearchIndexRetryQueue.enqueueWithPropagation(parent, changeDescription, reason)`, the exact change
-  that was propagated. The existing retry worker replays it. Version conflicts are not a failure.
+  that was propagated. The existing retry worker replays it. Version conflicts are not a failure
+  (superseded by v3: they make the task incomplete and are replayed the same way).
 - Replays are themselves checked. Because a queue entry restarts the worker's attempt count, the
   repairs of one parent are capped at 3 per hour.
 - At most 1,000 propagation tasks are checked at once. Past that a new task goes unchecked, so an
@@ -60,3 +61,32 @@ which every uncached propagation script was refused and dropped after its own re
   engines, intermittent, more than one slice); the check then reaches its 15-minute deadline and
   logs the outcome as unknown. When it does complete, it is classified as a script error and not
   replayed.
+
+## Amendment v3 (2026-12-14): a task that skipped documents on version conflicts is replayed
+
+The propagation runs with `conflicts=proceed`. A child document written between the task's
+snapshot and the task's own write of it — a child edit, or the child's reindex, at the same moment
+as the parent change — is counted in `version_conflicts` and left as it was. The concurrent write
+does not carry the parent's new value when it touched another field or was built before the
+parent's change committed, so that child kept the previous inherited value until it was written
+again or the index was rebuilt. v1 treated such a task as complete.
+
+- A finished task with `version_conflicts > 0` is incomplete, on both engines, and is queued for
+  replay exactly like a task with `failures` or `timed_out`: the same reason list, the same
+  repairs cap of 3 per parent.
+- The replay is the existing retry-queue path: it reloads the parent from the database, reindexes
+  its contained children from the database, and runs the propagation again. Owners, domains, data
+  products and followers are taken from the reloaded parent and tag changes are reconciled against
+  it, so a newer parent value is not overwritten by an older one; their scripts replace only
+  inherited values and leave a child's own value alone. The other propagated fields (display name,
+  `disabled`, test suites, a page's parent) are replayed from the queued change, as before.
+- Before the replayed propagation, the parent's child indices are refreshed. The worker has just
+  reindexed those children, and an update-by-query reads only refreshed documents: without the
+  refresh the replay skipped nearly every child it had rewritten as a version conflict (199 of 200
+  in `InheritedFieldPropagationConflictIT`) and queued itself again until the cap.
+- A replay can itself be incomplete (a child written while it runs), and is checked again. When a
+  parent passes the cap, that is logged once, as a warning naming the parent; further incomplete
+  tasks for it are logged at debug and not queued. Each queued replay of the same parent restarts
+  the cap's one-hour expiry.
+- The engine reports only the count, not the ids of the skipped documents, so a narrower retry of
+  only those documents is not possible from the task result.

@@ -175,6 +175,14 @@ public interface EntityManagementClient {
     public boolean failed() {
       return finished && failure != null;
     }
+
+    /**
+     * Why a finished task is incomplete when it proceeded past version conflicts: each conflict is
+     * a document a concurrent write changed after the task read it, which the task left as it was.
+     */
+    public static String skippedOnVersionConflicts(long versionConflicts) {
+      return "%d version conflict(s)".formatted(versionConflicts);
+    }
   }
 
   /**

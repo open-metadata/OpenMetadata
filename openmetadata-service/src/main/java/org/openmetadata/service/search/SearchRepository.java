@@ -2969,8 +2969,23 @@ public class SearchRepository {
         || !requiresPropagation(currentPropagation, entityType, entity)) {
       return;
     }
-    propagateEntitySearchChanges(
-        entity, entityType, currentPropagation, entityIndexMap.get(entityType));
+    IndexMapping indexMapping = entityIndexMap.get(entityType);
+    refreshChildIndices(indexMapping);
+    propagateEntitySearchChanges(entity, entityType, currentPropagation, indexMapping);
+  }
+
+  // The retry worker reindexes the parent's children just before this replay, and an
+  // update-by-query reads only refreshed documents: without a refresh it would skip every child it
+  // just rewrote as a version conflict, be reported incomplete and be queued again.
+  private void refreshChildIndices(IndexMapping indexMapping) {
+    for (String childIndex : clusterChildAliasesOf(indexMapping)) {
+      try {
+        searchClient.refreshIndex(childIndex);
+      } catch (IOException | RuntimeException e) {
+        LOG.debug(
+            "Could not refresh {} before replaying a propagation: {}", childIndex, e.getMessage());
+      }
+    }
   }
 
   /**

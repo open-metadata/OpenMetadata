@@ -32,11 +32,12 @@ import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
  * Inherited fields reach a parent's children through a background update-by-query, so the request
  * that changed the parent has returned before the engine runs it. The engine can still fail that
  * task, for example when its open scroll contexts are exhausted under concurrent update- and
- * delete-by-query load, and nothing would notice: the submission succeeded, so no retry was queued,
- * and the children keep the old value until the next reindex. This reads each task's status until it
- * finishes and, when the engine failed it, queues the parent in the search retry queue with the
- * change being propagated; the retry worker replays that propagation
- * (ADR:2026-11-03-a-failed-background-propagation-is-replayed).
+ * delete-by-query load, or finish it having skipped the children a concurrent write changed after
+ * the task read them (it proceeds past version conflicts), and nothing would notice: the submission
+ * succeeded, so no retry was queued, and those children keep the old value until the next reindex.
+ * This reads each task's status until it finishes and, when the task failed or skipped children,
+ * queues the parent in the search retry queue with the change being propagated; the retry worker
+ * replays that propagation (ADR:2026-11-03-a-failed-background-propagation-is-replayed).
  */
 @Slf4j
 final class InheritedFieldPropagationCheck {
@@ -72,8 +73,10 @@ final class InheritedFieldPropagationCheck {
   private final Repair repair;
   private final AtomicInteger watched = new AtomicInteger();
   private final AtomicLong unchecked = new AtomicLong();
-  // A replay is itself checked; under sustained engine pressure it can fail again, and every queue
-  // entry restarts the retry worker's attempt count, so the repairs of one parent are capped here.
+  // A replay is itself checked; under sustained engine pressure or concurrent child writes it can
+  // be
+  // incomplete again, and every queue entry restarts the retry worker's attempt count, so the
+  // repairs of one parent are capped here.
   private final Cache<UUID, Integer> repairsByParent =
       Caffeine.newBuilder().maximumSize(10_000).expireAfterWrite(Duration.ofHours(1)).build();
 
@@ -178,11 +181,17 @@ final class InheritedFieldPropagationCheck {
           watch.parent(),
           watch.change(),
           "propagateInheritedFields: %s".formatted(status.failure()));
-    } else {
-      LOG.error(
-          "Propagation for {} failed {} times within an hour; not queueing it again: {}",
+    } else if (repairs == MAX_REPAIRS_PER_PARENT + 1) {
+      LOG.warn(
+          "Propagation for {} was incomplete {} times within an hour; not queueing it again: {}",
           watch.parent().getId(),
           repairs,
+          status.failure());
+    } else {
+      LOG.debug(
+          "Propagation task {} for {} is past its repair cap: {}",
+          watch.taskId(),
+          watch.parent().getId(),
           status.failure());
     }
   }

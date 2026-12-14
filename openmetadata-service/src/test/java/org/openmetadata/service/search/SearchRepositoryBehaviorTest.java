@@ -1433,6 +1433,32 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void aReplayedPropagationRefreshesTheChildIndexItRewritesFirst() throws IOException {
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+    TagLabel currentTag =
+        new TagLabel()
+            .withTagFQN("Glossary.Current")
+            .withSource(TagLabel.TagSource.GLOSSARY)
+            .withLabelType(TagLabel.LabelType.MANUAL);
+    when(table.getTags()).thenReturn(List.of(currentTag));
+
+    repository.propagateEntityAfterRetry(
+        table,
+        changeDescription(
+            List.of(
+                new FieldChange().withName(Entity.FIELD_TAGS).withNewValue(List.of(currentTag))),
+            List.of(),
+            List.of()));
+
+    InOrder replay = inOrder(searchClient);
+    replay.verify(searchClient).refreshIndex("cluster_tableColumn");
+    replay
+        .verify(searchClient)
+        .updateChildrenInBackground(
+            eq(List.of("cluster_tableColumn")), any(Pair.class), any(Pair.class));
+  }
+
+  @Test
   @SuppressWarnings("unchecked")
   void retryPropagationKeepsOnlyTagDeltaConsistentWithTheParent() throws IOException {
     EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
