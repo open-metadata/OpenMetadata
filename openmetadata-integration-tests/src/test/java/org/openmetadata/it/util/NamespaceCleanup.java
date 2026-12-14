@@ -57,6 +57,7 @@ public final class NamespaceCleanup {
   // OM entity type -> REST collection path. Only top-level (root) types need entries.
   private static final Map<String, String> COLLECTION_PATHS =
       Map.ofEntries(
+          Map.entry(Entity.EVENT_SUBSCRIPTION, "events/subscriptions"),
           Map.entry(Entity.DATABASE_SERVICE, "services/databaseServices"),
           Map.entry(Entity.MESSAGING_SERVICE, "services/messagingServices"),
           Map.entry(Entity.DASHBOARD_SERVICE, "services/dashboardServices"),
@@ -84,7 +85,6 @@ public final class NamespaceCleanup {
           Map.entry(Entity.METRIC, "metrics"),
           Map.entry(Entity.METRIC_GROUP, "metricGroups"),
           Map.entry(Entity.BOT, "bots"),
-          Map.entry(Entity.EVENT_SUBSCRIPTION, "events/subscriptions"),
           Map.entry(Entity.TEST_SUITE, "dataQuality/testSuites"));
 
   // These leaf resources do not expose the asynchronous deletion endpoint.
