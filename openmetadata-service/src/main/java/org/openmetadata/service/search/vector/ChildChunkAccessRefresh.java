@@ -63,6 +63,7 @@ public final class ChildChunkAccessRefresh {
       Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS, Entity.FIELD_TAGS);
   static final int PAGE_SIZE = 500;
   static final Duration PAGE_WAIT = Duration.ofMinutes(10);
+  static final Duration STOP_WAIT = Duration.ofSeconds(30);
   static final int MAX_QUEUED_PARENTS = 1_000;
   static final String OPERATION = "refreshChildChunkAccess";
   static final String MISSED_METRIC = "search.vector.chunk_access_refresh.missed";
@@ -136,6 +137,7 @@ public final class ChildChunkAccessRefresh {
   private final EntityLoader loader;
   private final Executor executor;
   private final Duration pageWait;
+  private final Duration stopWait;
 
   ChildChunkAccessRefresh(
       Supplier<VectorIndexService> vectorService,
@@ -153,12 +155,24 @@ public final class ChildChunkAccessRefresh {
       EntityLoader loader,
       Executor executor,
       Duration pageWait) {
+    this(vectorService, childPages, lanes, loader, executor, pageWait, STOP_WAIT);
+  }
+
+  ChildChunkAccessRefresh(
+      Supplier<VectorIndexService> vectorService,
+      ChildPages childPages,
+      Lanes lanes,
+      EntityLoader loader,
+      Executor executor,
+      Duration pageWait,
+      Duration stopWait) {
     this.vectorService = vectorService;
     this.childPages = childPages;
     this.lanes = lanes;
     this.loader = loader;
     this.executor = executor;
     this.pageWait = pageWait;
+    this.stopWait = stopWait;
   }
 
   /**
@@ -237,7 +251,10 @@ public final class ChildChunkAccessRefresh {
    * Stops the refresh thread at a server stop. The changes still queued, and the one in progress,
    * which the interrupt ends at its next page, go to the search retry queue, whose replay schedules
    * them again on the next server; a change carried part way is rewritten again, which the
-   * fingerprint check makes cheap.
+   * fingerprint check makes cheap. The one in progress reaches the retry queue on the refresh
+   * thread, so this waits up to {@link #STOP_WAIT} for that thread to finish, which keeps the
+   * database open for it. A thread still running after that is logged and left: its
+   * change is queued if it ends later and the database is still open, and lost otherwise.
    */
   public void close() {
     if (executor instanceof ExecutorService service) {
@@ -245,6 +262,20 @@ public final class ChildChunkAccessRefresh {
           .filter(ScheduledRefresh.class::isInstance)
           .map(ScheduledRefresh.class::cast)
           .forEach(queued -> requeue(queued.refresh(), STOPPED));
+      awaitRefreshThread(service);
+    }
+  }
+
+  private void awaitRefreshThread(ExecutorService service) {
+    try {
+      if (!service.awaitTermination(stopWait.toMillis(), TimeUnit.MILLISECONDS)) {
+        LOG.warn(
+            "The chunk access refresh thread did not end within {}; the change in progress may not "
+                + "reach the search retry queue",
+            stopWait);
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
     }
   }
 

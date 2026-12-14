@@ -131,7 +131,11 @@ chunks of a table with an owner of its own.
 - Until a child is written again or reindexed, its chunk text still names the old owner or domain:
   the text, not the filter, is stale.
 - Changes waiting in the refresh queue are in memory until they run. A graceful stop puts them on
-  the retry queue; a crash loses them, as it loses anything in memory, and those children's chunks
+  the retry queue: the queued ones before `close()` returns, and the one in progress by the
+  refresh thread, which `close()` waits for up to 30 seconds (`STOP_WAIT`) before the database
+  closes. If that thread has not ended by then, `close()` logs a warning and returns; the change
+  is queued if the thread ends while the database is still open, and is lost otherwise. A crash
+  loses them, as it loses anything in memory, and those children's chunks
   keep the old values until their next update or a reindex.
 - Soft-deleted children are not read (`NON_DELETED`), so their chunks keep the old access fields
   while deleted. `deleted` is part of the access fingerprint, so a restore rewrites them through the

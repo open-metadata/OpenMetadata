@@ -455,6 +455,84 @@ class ChildChunkAccessRefreshTest {
     assertEquals(3, missed("stopped"));
   }
 
+  /**
+   * The retry queue's write is on the refresh thread, after the interrupt. {@code close()} has to
+   * wait for it, or the DB pool can close first and the change is lost.
+   */
+  @Test
+  void closeReturnsOnlyOnceTheChangeInProgressIsOnTheRetryQueue() throws Exception {
+    ThreadPoolExecutor pool =
+        new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
+    CountDownLatch waiting = new CountDownLatch(1);
+    CountDownLatch neverReleased = new CountDownLatch(1);
+    ChildChunkAccessRefresh children =
+        new ChildChunkAccessRefresh(
+            () -> vectorService,
+            pages(List.of(refs(table()))),
+            (entities, operation, work) -> {
+              waiting.countDown();
+              return new CompletableFuture<>();
+            },
+            (type, ids) -> List.of(),
+            pool);
+    children.schedule(
+        Refresh.ofChildren(
+            List.of(SCHEMA_CHILDREN),
+            () -> {
+              awaitQuietly(neverReleased, Duration.ofMillis(300));
+              requeued.incrementAndGet();
+            }));
+    assertTrue(waiting.await(10, TimeUnit.SECONDS), "the change is in progress");
+
+    children.close();
+
+    assertEquals(1, requeued.get(), "the change is on the retry queue when close() returns");
+  }
+
+  /** A refresh thread that does not end is waited for a bounded time, not for ever. */
+  @Test
+  void closeStopsWaitingForARefreshThreadThatDoesNotEnd() throws Exception {
+    ThreadPoolExecutor pool =
+        new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
+    CountDownLatch waiting = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ChildChunkAccessRefresh children =
+        new ChildChunkAccessRefresh(
+            () -> vectorService,
+            pages(List.of(refs(table()))),
+            (entities, operation, work) -> {
+              waiting.countDown();
+              return new CompletableFuture<>();
+            },
+            (type, ids) -> List.of(),
+            pool,
+            ChildChunkAccessRefresh.PAGE_WAIT,
+            Duration.ofMillis(50));
+    children.schedule(
+        Refresh.ofChildren(
+            List.of(SCHEMA_CHILDREN),
+            () -> {
+              awaitQuietly(release, Duration.ofSeconds(30));
+              requeued.incrementAndGet();
+            }));
+    assertTrue(waiting.await(10, TimeUnit.SECONDS), "the change is in progress");
+
+    children.close();
+
+    assertEquals(0, requeued.get(), "close() returned before the stuck requeue did");
+    release.countDown();
+    assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS), "the thread ends once released");
+    assertEquals(1, requeued.get());
+  }
+
+  private static void awaitQuietly(CountDownLatch latch, Duration timeout) {
+    try {
+      latch.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   /** After a stop a change is not queued in memory, where nothing would run it. */
   @Test
   void aChangeAfterAStopGoesToTheRetryQueue() {
