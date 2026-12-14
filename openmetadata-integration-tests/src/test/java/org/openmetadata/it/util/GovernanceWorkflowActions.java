@@ -5,7 +5,7 @@ import jakarta.json.JsonPatch;
 import java.util.UUID;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 
 /**
  * Changes entities the way a governance workflow does: in-process, as the governance bot. For tests
@@ -19,6 +19,6 @@ public final class GovernanceWorkflowActions {
     JsonPatch patch =
         Json.createPatchBuilder().add("/" + Entity.FIELD_ENTITY_STATUS, stage.value()).build();
     Entity.getEntityRepository(entityType)
-        .patch(null, id, WorkflowEventConsumer.GOVERNANCE_BOT, patch);
+        .patch(null, id, WorkflowEventChecks.GOVERNANCE_BOT, patch);
   }
 }

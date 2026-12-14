@@ -1,9 +1,6 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -15,9 +12,9 @@ import org.flowable.engine.delegate.DelegateExecution;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.entity.domains.Domain;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.read.DeclaredFields;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
 class DataCompletenessImplTest {
@@ -41,13 +38,13 @@ class DataCompletenessImplTest {
                 JsonUtils.readValue(
                     "{\"cost.centre\":" + json + ",\"cost\":{\"centre\":\"should-not-use\"}}",
                     Map.class));
-    try (var entities = mockStatic(Entity.class)) {
-      entities
-          .when(
-              () -> Entity.getEntity(any(MessageParser.EntityLink.class), eq("*"), eq(Include.ALL)))
-          .thenReturn(domain);
-      delegate.execute(execution);
-    }
+    // The run's read holds only extension: a step that asked for any other field would read the
+    // entity again, which a unit test cannot.
+    final WorkflowReadContext read =
+        new WorkflowReadContext(MessageParser.EntityLink.parse("<#E::domain::finance>"), null);
+    read.seed(domain, DeclaredFields.of(List.of("extension")));
+    when(execution.getTransientVariable(WorkflowReadContext.VARIABLE)).thenReturn(read);
+    delegate.execute(execution);
     final boolean present = List.of("0", "false", "\"finance\"").contains(json);
     verify(execution).setVariable("Completeness_completenessScore", present ? 100.0 : 0.0);
     verify(execution).setVariable("Completeness_result", present ? "pass" : "fail");

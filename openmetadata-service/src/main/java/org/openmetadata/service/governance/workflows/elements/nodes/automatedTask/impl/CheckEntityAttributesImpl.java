@@ -15,12 +15,14 @@ import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
+import org.openmetadata.service.governance.workflows.read.DeclaredFields;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContextFactory;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.rules.RuleEngine;
 
@@ -45,7 +47,7 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
               batchExecutionExpr, execution, varHandler, inputNamespaces),
           batchContinuingOutcomeExpr,
           entityLink -> checkEntity(entityLink, rules),
-          () -> checkRelatedEntity(varHandler, inputNamespaces, rules));
+          () -> checkRelatedEntity(execution, varHandler, inputNamespaces, rules));
     } catch (Exception exc) {
       LOG.error(
           "[{}] Failure: ", getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()), exc);
@@ -54,21 +56,28 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
     }
   }
 
+  // The rules see the fields they name.
   private boolean checkRelatedEntity(
-      WorkflowVariableHandler varHandler, InputNamespaces inputNamespaces, String rules) {
-    MessageParser.EntityLink entityLink =
-        MessageParser.EntityLink.parse(
-            (String)
-                varHandler.getNamespacedVariable(
-                    inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE),
-                    RELATED_ENTITY_VARIABLE));
-    EntityInterface<?> entity = varHandler.getRelatedEntity(entityLink, "*", Include.ALL);
-    return checkAttributes(entityLink, entity, rules);
+      DelegateExecution execution,
+      WorkflowVariableHandler varHandler,
+      InputNamespaces inputNamespaces,
+      String rules) {
+    WorkflowReadContext context =
+        WorkflowReadContextFactory.related(
+            execution, varHandler, inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE));
+    return checkAttributes(
+        context.link(),
+        (EntityInterface<?>) context.entity(DeclaredFields.fromRules(rules)),
+        rules);
   }
 
   private boolean checkEntity(String entityLinkValue, String rules) {
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkValue);
-    return checkAttributes(entityLink, Entity.getEntity(entityLink, "*", Include.ALL), rules);
+    return checkAttributes(
+        entityLink,
+        (EntityInterface<?>)
+            WorkflowReadContextFactory.of(entityLink).entity(DeclaredFields.fromRules(rules)),
+        rules);
   }
 
   private Boolean checkAttributes(

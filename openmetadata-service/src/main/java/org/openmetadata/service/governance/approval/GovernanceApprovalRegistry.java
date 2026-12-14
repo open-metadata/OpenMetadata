@@ -66,7 +66,8 @@ public final class GovernanceApprovalRegistry {
       long checkedAt,
       Map<String, List<GatingRule>> rulesByEntityType,
       List<String> enforcedEntityTypes,
-      TriggeringBotUsers triggeringBotUsers) {}
+      TriggeringBotUsers triggeringBotUsers,
+      List<WorkflowDefinition> definitions) {}
 
   /**
    * The users of the bots that workflows starting from change events list in {@code triggeringBots},
@@ -172,6 +173,39 @@ public final class GovernanceApprovalRegistry {
     return bots;
   }
 
+  /** The stored workflow definitions of a snapshot, and the epoch they were read at. */
+  public record Definitions(String epoch, List<WorkflowDefinition> workflows) {}
+
+  /** The workflow definitions of the current snapshot, re-validated against the epoch as rules are. */
+  public static Definitions definitions() {
+    Snapshot snapshot = currentSnapshot();
+    return new Definitions(snapshot.epoch(), snapshot.definitions());
+  }
+
+  /**
+   * The workflow definitions at the database's epoch now: a snapshot older than that is rebuilt at
+   * once, without waiting for the periodic recheck, so a change made on another server applies to
+   * the next read.
+   */
+  public static Definitions definitionsNow() {
+    String epoch = currentEpoch();
+    Cache cache = CACHE.get();
+    Snapshot snapshot = cache.snapshot;
+    if (snapshot == null || !snapshot.epoch().equals(epoch)) {
+      snapshot = compute(epoch, System.currentTimeMillis());
+      CACHE.compareAndSet(cache, new Cache(snapshot));
+    }
+    return new Definitions(snapshot.epoch(), snapshot.definitions());
+  }
+
+  /**
+   * The workflow-definition and bot epoch, read from the database now. Every server reads the same,
+   * so a change made on any of them shows here at once.
+   */
+  public static String epoch() {
+    return currentEpoch();
+  }
+
   // A restore runs the workflow hooks inside its transaction, so the cache is cleared only once
   // the change commits; a rebuild that starts afterwards reads it. Outside a transaction it clears
   // at once.
@@ -215,7 +249,8 @@ public final class GovernanceApprovalRegistry {
                   now,
                   snapshot.rulesByEntityType(),
                   snapshot.enforcedEntityTypes(),
-                  snapshot.triggeringBotUsers())
+                  snapshot.triggeringBotUsers(),
+                  snapshot.definitions())
               : compute(epoch, now);
       CACHE.compareAndSet(cache, new Cache(snapshot));
     }
@@ -236,7 +271,8 @@ public final class GovernanceApprovalRegistry {
         now,
         rulesOf(definitions),
         enforcedEntityTypesOf(definitions),
-        triggeringBotUsersOf(definitions));
+        triggeringBotUsersOf(definitions),
+        List.copyOf(definitions));
   }
 
   private static TriggeringBotUsers triggeringBotUsersOf(List<WorkflowDefinition> definitions) {

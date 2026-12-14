@@ -46,6 +46,7 @@ import org.openmetadata.service.governance.workflows.TriggeringChange;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContextFactory;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycleHistory;
@@ -76,6 +77,8 @@ public class RollbackEntityImpl implements JavaDelegate {
 
   @Override
   public void execute(DelegateExecution execution) {
+    // This step writes the related entity: later steps read what it wrote.
+    WorkflowReadContextFactory.forget(execution);
     WorkflowVariableHandler variableHandler = new WorkflowVariableHandler(execution);
     InputNamespaces namespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
     String updatedBy = updatedBy(variableHandler, namespaces);

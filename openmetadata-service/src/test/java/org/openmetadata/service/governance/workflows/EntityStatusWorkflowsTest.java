@@ -123,12 +123,12 @@ class EntityStatusWorkflowsTest {
   void onlyTheGovernanceBotChangesAStageAsTheWorkflow() {
     assertTrue(
         EntityStatusWorkflows.isWorkflowChange(
-            new Metric().withUpdatedBy(WorkflowEventConsumer.GOVERNANCE_BOT)));
+            new Metric().withUpdatedBy(WorkflowEventChecks.GOVERNANCE_BOT)));
     assertTrue(
         EntityStatusWorkflows.isWorkflowChange(
             new Metric()
                 .withUpdatedBy("alice")
-                .withImpersonatedBy(WorkflowEventConsumer.GOVERNANCE_BOT)));
+                .withImpersonatedBy(WorkflowEventChecks.GOVERNANCE_BOT)));
     assertFalse(EntityStatusWorkflows.isWorkflowChange(new Metric().withUpdatedBy("alice")));
   }
 

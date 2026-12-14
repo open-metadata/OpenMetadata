@@ -13,7 +13,7 @@
 
 package org.openmetadata.service.context.review;
 
-import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
+import static org.openmetadata.service.governance.workflows.WorkflowEventChecks.GOVERNANCE_BOT;
 
 import jakarta.ws.rs.BadRequestException;
 import java.util.Collection;

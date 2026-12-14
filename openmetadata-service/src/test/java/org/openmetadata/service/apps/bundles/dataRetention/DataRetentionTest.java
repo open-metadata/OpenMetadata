@@ -17,17 +17,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.applications.configuration.internal.DataRetentionConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs.WorkflowInstanceStateTimeSeriesDAO;
-import org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs.WorkflowInstanceTimeSeriesDAO;
 
 class DataRetentionTest {
   @Test
@@ -126,17 +121,13 @@ class DataRetentionTest {
   /**
    * A workflow-run page that throws can have left at most one page of runs behind, so that is what
    * the run's failed count is charged. The generic {@code BATCH_SIZE} charge would report ten times
-   * the runs one failed page could hold. The run DAO is the database boundary, so it is the mock.
+   * the runs one failed page could hold.
    */
   @Test
   void aFailedWorkflowRunPageIsChargedOnePageOfRuns() {
-    final WorkflowInstanceTimeSeriesDAO runDAO = mock(WorkflowInstanceTimeSeriesDAO.class);
-    when(runDAO.listExpiredRuns(any(), any()))
-        .thenThrow(new IllegalStateException("Lock wait timeout exceeded"));
     final WorkflowRunRetention retention =
         new WorkflowRunRetention(
-            runDAO,
-            mock(WorkflowInstanceStateTimeSeriesDAO.class),
+            FakeWorkflowRunStore.failing(new IllegalStateException("Lock wait timeout exceeded")),
             0L,
             DataRetention.WORKFLOW_RUN_PAGE_SIZE);
 

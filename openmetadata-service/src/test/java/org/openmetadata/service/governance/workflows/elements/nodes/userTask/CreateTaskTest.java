@@ -65,7 +65,6 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
@@ -1448,9 +1447,10 @@ class CreateTaskTest {
                 : ApprovalCycle.PriorStart.UNKNOWN);
 
     CyclePreview preview;
+    // mockStatic(Entity) stays until the static Entity lookups have an interface a test can fake.
+    // TODO(issue): an interface for the static Entity lookups, so governance step tests fake it
     try (MockedStatic<Entity> entity = mockStatic(Entity.class);
-        MockedStatic<WorkflowHandler> workflows = mockStatic(WorkflowHandler.class);
-        MockedStatic<WorkflowEventConsumer> events = mockStatic(WorkflowEventConsumer.class)) {
+        MockedStatic<WorkflowHandler> workflows = mockStatic(WorkflowHandler.class)) {
       entity.when(() -> Entity.getEntityTypeFromObject(term)).thenReturn(Entity.GLOSSARY_TERM);
       entity.when(() -> Entity.getEntityRepository(Entity.GLOSSARY_TERM)).thenReturn(repository);
       workflows.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);

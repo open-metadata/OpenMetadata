@@ -828,6 +828,7 @@
         "openmetadata-spec/src/main/resources/json/schema/api/governance/**"
       ],
       "tests": [
+        "org/openmetadata/it/governance/**",
         "*Workflow*IT",
         "*Approval*IT",
         "ChangeRequest*IT",
@@ -1183,6 +1184,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Audit*"
       ],
       "tests": [
+        "org/openmetadata/it/platform/audit/**",
         "*Audit*IT"
       ]
     },

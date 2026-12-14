@@ -96,6 +96,7 @@ import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.EventConsumers;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -150,7 +151,6 @@ import org.openmetadata.schema.entity.data.MlModel;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
-import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.services.ApiService;
 import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -216,6 +216,7 @@ import org.openmetadata.service.governance.workflows.elements.nodes.automatedTas
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SinkProviderRegistry;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.sink.SinkResult;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowDispatcher;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
@@ -3308,7 +3309,7 @@ public class WorkflowDefinitionResourceIT {
   @Test
   void test_CheckEntityAttributes_DataProductAssetCount(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     // Create domain and a data product
     Domain domain =
@@ -3448,7 +3449,7 @@ public class WorkflowDefinitionResourceIT {
   @RetryingTest(2)
   void test_CheckEntityAttributes_DataProductOutputPortCount(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     Domain domain =
         client
@@ -5799,8 +5800,8 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("Starting test_EntitySpecificFiltering");
     OpenMetadataClient client = SdkClients.adminClient();
 
-    // Ensure WorkflowEventConsumer subscription is active for event-based workflow
-    ensureWorkflowEventConsumerIsActive(client);
+    // Ensure the workflow dispatcher runs for the event-based workflow
+    ensureWorkflowDispatcherIsActive();
 
     String workflowName = "EntitySpecificFilterWorkflow";
 
@@ -5838,8 +5839,8 @@ public class WorkflowDefinitionResourceIT {
         "Created glossary term that does not match filter (triggers): {}",
         termNotToMatch.getName());
 
-    // Ensure WorkflowEventConsumer is active
-    ensureWorkflowEventConsumerIsActive(client);
+    // Ensure the workflow dispatcher runs
+    ensureWorkflowDispatcherIsActive();
 
     // 2. Create Tables for testing
     // Create database service
@@ -5978,7 +5979,7 @@ public class WorkflowDefinitionResourceIT {
     trackWorkflowFromJson(created);
 
     waitForWorkflowDeployment(client, workflowName);
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     // Store IDs for lambda expressions
     final UUID termToMatchId = termToMatch.getId();
@@ -6422,7 +6423,7 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("Starting test_reviewerChangeDoesNotOverwriteOwnerAssignedApprovalTask");
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     String workflowName = "ownerAssignedTagApproval_" + UUID.randomUUID();
     String workflowJson =
@@ -6486,7 +6487,7 @@ public class WorkflowDefinitionResourceIT {
     assertTrue(created.has("id"));
     trackWorkflowFromJson(created);
     waitForWorkflowDeployment(client, workflowName);
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     // Classification + tag owned by USER1 with USER2 as an initial reviewer.
     Classification classification =
@@ -6555,7 +6556,7 @@ public class WorkflowDefinitionResourceIT {
   @Order(224)
   void test_longWorkflowNameKeepsItsApprovalTaskAndCompletesItsRun() throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     final Tag tag = createClassificationWithTags(client, "longEvent", 1).getFirst();
     final String workflowName = "ownerAssignedTagApproval_" + UUID.randomUUID();
     final UUID workflowId = deployLongNamedTagApprovalWorkflow(client, workflowName, tag);
@@ -6576,7 +6577,7 @@ public class WorkflowDefinitionResourceIT {
   @Test
   void test_approvalStageRecordsTheTaskItOpened() throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     final Tag tag = createClassificationWithTags(client, "stageTask", 1).getFirst();
     final String workflowName = "stageRecordingTagApproval_" + UUID.randomUUID();
     final UUID workflowId =
@@ -6646,7 +6647,7 @@ public class WorkflowDefinitionResourceIT {
                     CreateWorkflowDefinition.class)));
     trackWorkflowFromJson(created);
     waitForWorkflowDeployment(client, workflowName);
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     assertFlowableGeneratedId(workflowName);
     assertFlowableGeneratedId(TriggerFactory.getTriggerWorkflowId(workflowName));
     return UUID.fromString(created.get("id").asText());
@@ -6778,7 +6779,7 @@ public class WorkflowDefinitionResourceIT {
   void test_closingApprovalTaskCancelsItsWorkflowRun(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     String workflowName = "closeTaskApproval" + UUID.randomUUID().toString().substring(0, 8);
     JsonNode created =
         MAPPER.readTree(
@@ -6791,7 +6792,7 @@ public class WorkflowDefinitionResourceIT {
                     CreateWorkflowDefinition.class)));
     trackWorkflowFromJson(created);
     waitForWorkflowDeployment(client, workflowName);
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     Classification classification =
         client
             .classifications()
@@ -6959,7 +6960,7 @@ public class WorkflowDefinitionResourceIT {
   void test_closingOneOfParallelApprovalsClosesItsSibling(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     String workflowName = "parallelApprovals" + UUID.randomUUID().toString().substring(0, 8);
     String workflowJson =
         """
@@ -7006,7 +7007,7 @@ public class WorkflowDefinitionResourceIT {
                 BASE_PATH,
                 MAPPER.readValue(workflowJson, CreateWorkflowDefinition.class))));
     waitForWorkflowDeployment(client, workflowName);
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     Classification classification =
         client
             .classifications()
@@ -8330,9 +8331,10 @@ public class WorkflowDefinitionResourceIT {
         List.of(openApproval), workflowTasks(workflow, changed).stream().map(Task::getId).toList());
     assertEquals(List.of(), runStatuses(workflow, followed));
 
-    // A run that opens an approval waits on it; one the filter stops finishes. Each edit starts
-    // one.
-    awaitRunsFinished(workflow, undone, 2);
+    // The undone table's edits came before the sentinel's, so they are judged too. The filter
+    // rejects both: the dispatcher starts no run for an event its trigger filter rejects, so the
+    // table has no run and no approval.
+    assertEquals(List.of(), runStatuses(workflow, undone));
     assertTrue(workflowTasks(workflow, undone).isEmpty());
   }
 
@@ -8445,16 +8447,6 @@ public class WorkflowDefinitionResourceIT {
         .atMost(Duration.ofMinutes(3))
         .pollInterval(Duration.ofSeconds(1))
         .until(() -> !workflowTasks(workflow, table).isEmpty());
-  }
-
-  private void awaitRunsFinished(DeployedWorkflow workflow, Table table, int runs) {
-    await("%d finished runs of %s on %s".formatted(runs, workflow.name(), table.getName()))
-        .atMost(Duration.ofMinutes(3))
-        .pollInterval(Duration.ofSeconds(1))
-        .ignoreExceptions()
-        .untilAsserted(
-            () ->
-                assertEquals(Collections.nCopies(runs, "FINISHED"), runStatuses(workflow, table)));
   }
 
   private List<String> runStatuses(DeployedWorkflow workflow, Table table) throws IOException {
@@ -14212,74 +14204,11 @@ public class WorkflowDefinitionResourceIT {
   }
 
   /**
-   * Ensures the WorkflowEventConsumer subscription is active for event-based workflow tests.
-   * This subscription is required for workflows to receive change events and trigger.
+   * Waits for the governance workflow dispatcher, the change event consumer that starts
+   * event-based workflows, to have run a turn on this server.
    */
-  private void ensureWorkflowEventConsumerIsActive(OpenMetadataClient client) throws Exception {
-    LOG.debug("Ensuring WorkflowEventConsumer subscription is active...");
-
-    org.openmetadata.schema.entity.events.EventSubscription existing = null;
-    try {
-      existing = client.eventSubscriptions().getByName("WorkflowEventConsumer");
-      LOG.info("WorkflowEventConsumer subscription found: enabled={}", existing.getEnabled());
-    } catch (ApiException e) {
-      if (e.getStatusCode() != 404) {
-        throw e;
-      }
-      LOG.debug("WorkflowEventConsumer subscription not found, will create it");
-    }
-
-    if (existing == null) {
-      // Create the WorkflowEventConsumer subscription
-      org.openmetadata.schema.api.events.CreateEventSubscription createSubscription =
-          new org.openmetadata.schema.api.events.CreateEventSubscription()
-              .withName("WorkflowEventConsumer")
-              .withDisplayName("Workflow Event Consumer")
-              .withDescription(
-                  "Consumes EntityChange Events in order to trigger Workflows, if they exist.")
-              .withAlertType(AlertType.GOVERNANCE_WORKFLOW_CHANGE_EVENT)
-              .withResources(List.of("all"))
-              .withProvider(org.openmetadata.schema.type.ProviderType.SYSTEM)
-              .withPollInterval(10)
-              .withEnabled(true)
-              .withDestinations(
-                  List.of(
-                      new org.openmetadata.schema.entity.events.SubscriptionDestination()
-                          .withCategory(
-                              org.openmetadata.schema.entity.events.SubscriptionDestination
-                                  .SubscriptionCategory.EXTERNAL)
-                          .withType(
-                              org.openmetadata.schema.entity.events.SubscriptionDestination
-                                  .SubscriptionType.GOVERNANCE_WORKFLOW_CHANGE_EVENT)
-                          .withEnabled(true)));
-
-      client.eventSubscriptions().create(createSubscription);
-      LOG.info("Created WorkflowEventConsumer subscription");
-      await()
-          .atMost(Duration.ofSeconds(30))
-          .pollInterval(Duration.ofSeconds(1))
-          .pollDelay(Duration.ofMillis(500))
-          .ignoreExceptions()
-          .until(
-              () ->
-                  Boolean.TRUE.equals(
-                      client.eventSubscriptions().getByName("WorkflowEventConsumer").getEnabled()));
-    } else if (!existing.getEnabled()) {
-      // Enable if disabled using patch
-      String patchStr = "[{\"op\":\"replace\",\"path\":\"/enabled\",\"value\":true}]";
-      JsonNode patch = MAPPER.readTree(patchStr);
-      client.eventSubscriptions().patch(existing.getId(), patch);
-      LOG.info("Enabled WorkflowEventConsumer subscription");
-      await()
-          .atMost(Duration.ofSeconds(30))
-          .pollInterval(Duration.ofSeconds(1))
-          .pollDelay(Duration.ofMillis(500))
-          .ignoreExceptions()
-          .until(
-              () ->
-                  Boolean.TRUE.equals(
-                      client.eventSubscriptions().getByName("WorkflowEventConsumer").getEnabled()));
-    }
+  private static void ensureWorkflowDispatcherIsActive() {
+    EventConsumers.awaitFirstTurn(WorkflowDispatcher.KEY.value());
   }
 
   @RetryingTest(2)
@@ -14288,7 +14217,7 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("Starting test_WorkflowWithReviewersOwnersCandidates");
 
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     // Step 1: Create test users (2 candidates + 1 owner)
     LOG.debug("Creating test users for comprehensive assignment testing");
@@ -14584,7 +14513,7 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("Starting test_WorkflowApprovalThresholdReturnsOpenTaskUntilThresholdIsMet");
 
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     String uniqueSuffix = String.valueOf(System.currentTimeMillis());
     String workflowName = "ThresholdApprovalWorkflow_" + uniqueSuffix;
@@ -14844,7 +14773,7 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("Starting test_WorkflowWithTeamCandidates");
 
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     // Step 1: Create test users (2 candidates + 1 owner)
     LOG.debug("Creating test users for team-based assignment testing");
@@ -15134,7 +15063,7 @@ public class WorkflowDefinitionResourceIT {
   void test_TagChangeApprovalWithIncludeFields(TestNamespace ns) throws Exception {
     LOG.info("Testing Tag change approval workflow with include fields feature");
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     String uniqueSuffix = String.valueOf(System.currentTimeMillis());
 
@@ -15362,7 +15291,7 @@ public class WorkflowDefinitionResourceIT {
   void test_DomainChangeApprovalWithIncludeFields(TestNamespace ns) throws Exception {
     LOG.info("Testing Domain change approval workflow with include fields feature");
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     String uniqueSuffix = String.valueOf(System.currentTimeMillis());
 
@@ -15587,7 +15516,7 @@ public class WorkflowDefinitionResourceIT {
   void test_IncludeFieldsPriorityOverExclude(TestNamespace ns) throws Exception {
     LOG.info("Testing include fields have priority over exclude fields");
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     // Create test user for task ownership
     CreateUser createUser =
@@ -15796,7 +15725,7 @@ public class WorkflowDefinitionResourceIT {
   void test_EmptyIncludeFieldsBehavior(TestNamespace ns) throws Exception {
     LOG.info("Testing empty include fields maintains backward compatibility");
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     // Create test user for task ownership
     String randomSuffix = UUID.randomUUID().toString().substring(0, 8);
@@ -15990,7 +15919,7 @@ public class WorkflowDefinitionResourceIT {
   void test_MultipleFieldChangesWithIncludeFields(TestNamespace ns) throws Exception {
     LOG.info("Testing workflow with include fields for multiple different field types");
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     // Create test user for task ownership
     String randomSuffix = UUID.randomUUID().toString().substring(0, 8);
@@ -16254,7 +16183,7 @@ public class WorkflowDefinitionResourceIT {
   void test_CheckChangeDescriptionTask(TestNamespace ns) throws Exception {
     LOG.info("Starting test_CheckChangeDescriptionTask");
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     String uniqueSuffix = String.valueOf(System.currentTimeMillis());
 
     // Step 1: Create 2 user clients as owners
@@ -16750,7 +16679,7 @@ public class WorkflowDefinitionResourceIT {
     LOG.info("Starting test_SelfApprovalPrevention");
 
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     String uniqueSuffix = String.valueOf(System.currentTimeMillis());
 
     // Step 1: Create three users
@@ -17085,7 +17014,7 @@ public class WorkflowDefinitionResourceIT {
   void test_NoOpEventDoesNotInvalidatePendingApproval(TestNamespace ns) throws Exception {
     LOG.info("Starting test_NoOpEventDoesNotInvalidatePendingApproval");
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     String suffix = String.valueOf(System.currentTimeMillis());
 
     SupersedeFixtures fx = createTagApprovalFixtures(client, ns, suffix, "noop");
@@ -17146,7 +17075,7 @@ public class WorkflowDefinitionResourceIT {
   void test_NewApprovalRunSupersedesStalePendingTask(TestNamespace ns) throws Exception {
     LOG.info("Starting test_NewApprovalRunSupersedesStalePendingTask");
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     String suffix = String.valueOf(System.currentTimeMillis());
 
     SupersedeFixtures fx = createTagApprovalFixtures(client, ns, suffix, "supersede");
@@ -17427,7 +17356,7 @@ public class WorkflowDefinitionResourceIT {
   @Order(200)
   void test_EventTriggerFilterIsExclusionAndFailsOpen(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     String workflowName = ns.prefix("exclusionFilterWorkflow").substring(0, 30);
     String glossaryName = ns.prefix("exclusionGlossary").substring(0, 30);
@@ -17564,7 +17493,7 @@ public class WorkflowDefinitionResourceIT {
   void test_UserApprovalTask_EmptyTransitionMetadata_TaskResolvesWithDefaultTransitions(
       TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
 
     String workflowName = ns.prefix("emptyTransitionMeta").substring(0, 30);
     String dbServiceName = ns.prefix("emptyTransitionMetaSvc").substring(0, 30);
@@ -17738,7 +17667,7 @@ public class WorkflowDefinitionResourceIT {
   void test_ColumnCustomPropertyChange_TriggersWorkflow(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     ensureTierTagExists();
-    ensureWorkflowEventConsumerIsActive(client);
+    ensureWorkflowDispatcherIsActive();
     String propName = ns.prefix("wfTriggerCp");
     String columnTypeName = "tableColumn";
     UUID workflowId = null;
@@ -18797,7 +18726,6 @@ public class WorkflowDefinitionResourceIT {
   /** Deploys a review workflow for {@code contract} alone, run by edits to the contract. */
   private void createContractReviewWorkflow(DataContract contract, String nodes, String edges)
       throws Exception {
-    ensureWorkflowEventConsumerIsActive(SdkClients.adminClient());
     String workflowName = "contractReview" + UUID.randomUUID().toString().substring(0, 8);
     String onlyThisContract =
         "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
@@ -19067,7 +18995,7 @@ public class WorkflowDefinitionResourceIT {
   private String createContractApprovalWorkflow(
       DataContract contract, ApproverSource source, EmptyAssigneeStrategy strategy)
       throws Exception {
-    ensureWorkflowEventConsumerIsActive(SdkClients.adminClient());
+    ensureWorkflowDispatcherIsActive();
     String workflowName = "editorApproval" + UUID.randomUUID().toString().substring(0, 8);
     String onlyThisContract =
         "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
@@ -19128,7 +19056,7 @@ public class WorkflowDefinitionResourceIT {
   }
 
   private String createTwoStepContractApprovalWorkflow(DataContract contract) throws Exception {
-    ensureWorkflowEventConsumerIsActive(SdkClients.adminClient());
+    ensureWorkflowDispatcherIsActive();
     String workflowName = "twoStepApproval" + UUID.randomUUID().toString().substring(0, 8);
     String onlyThisContract =
         "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"

@@ -19,9 +19,10 @@ import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContextFactory;
 import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
@@ -34,6 +35,8 @@ public class SetGlossaryTermStatusImpl implements JavaDelegate {
 
   @Override
   public void execute(DelegateExecution execution) {
+    // This step writes the related entity: later steps read what it wrote.
+    WorkflowReadContextFactory.forget(execution);
     WorkflowVariableHandler varHandler = new WorkflowVariableHandler(execution);
     try {
       InputNamespaces inputNamespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
@@ -87,7 +90,7 @@ public class SetGlossaryTermStatusImpl implements JavaDelegate {
       GlossaryTermRepository entityRepository =
           (GlossaryTermRepository) Entity.getEntityRepository(Entity.GLOSSARY_TERM);
       entityRepository.patch(
-          null, glossaryTerm.getId(), user, patch, null, WorkflowEventConsumer.GOVERNANCE_BOT);
+          null, glossaryTerm.getId(), user, patch, null, WorkflowEventChecks.GOVERNANCE_BOT);
     }
   }
 }

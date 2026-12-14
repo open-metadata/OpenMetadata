@@ -41,8 +41,13 @@ class ConsumerArchitectureTest {
   static final String QUARTZ = "org.quartz..";
   static final String APPS = "org.openmetadata.service.apps..";
   static final String HEALTH_CHECK = "org.openmetadata.service.monitoring..";
+  static final String AUDIT = "org.openmetadata.service.audit..";
+  static final String WORKFLOW_TRIGGER = "org.openmetadata.service.governance.workflows.trigger..";
+  static final String WORKFLOW_READ = "org.openmetadata.service.governance.workflows.read..";
   // While the Quartz alert scheduler still runs alerts, rule 5 holds for what runs on the runtime.
-  static final String[] ON_THE_RUNTIME = {API + "..", RUNTIME + "..", BOOTSTRAP + ".."};
+  static final String[] ON_THE_RUNTIME = {
+    API + "..", RUNTIME + "..", BOOTSTRAP + "..", AUDIT, WORKFLOW_TRIGGER, WORKFLOW_READ
+  };
 
   /** 1. Other distributions compile against the contract, so it depends on nothing of the server. */
   @ArchTest
@@ -142,7 +147,13 @@ class ConsumerArchitectureTest {
       noClasses()
           .that()
           .resideInAnyPackage(
-              API + "..", RUNTIME + "..", BOOTSTRAP + "..", "org.openmetadata.service.alerting..")
+              API + "..",
+              RUNTIME + "..",
+              BOOTSTRAP + "..",
+              AUDIT,
+              WORKFLOW_TRIGGER,
+              WORKFLOW_READ,
+              "org.openmetadata.service.alerting..")
           .should()
           .dependOnClassesThat()
           .resideInAPackage(QUARTZ);

@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-10 (initial)
 - **Deciders:** Adrià Manero
 - **Guard:** `ScratchSchemaIT`; reviewer for a store test that reaches `Entity.getJdbi()`
-- **Related:** ADR:2026-11-24-service-unit-tests-are-mock-only-and-run-in-parallel-forks, ADR:2026-12-09-a-change-event-consumer-is-owned-by-a-lease-per-turn
+- **Related:** ADR:2026-11-24-service-unit-tests-are-mock-only-and-run-in-parallel-forks, ADR:2026-12-09-a-change-event-consumer-is-owned-by-a-lease-per-turn, ADR:2026-12-09-a-workflow-run-starts-once-per-event
 
 ## Context
 

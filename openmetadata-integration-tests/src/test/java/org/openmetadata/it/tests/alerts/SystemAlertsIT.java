@@ -14,31 +14,42 @@
 package org.openmetadata.it.tests.alerts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.it.util.EventConsumers;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.exceptions.ApiException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.events.consumer.ConsumerJob;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowDispatcher;
 
 /** The test server starts on an empty database, as a fresh install does. */
 class SystemAlertsIT {
 
   @Test
-  void freshInstallHasBothSystemAlertsScheduled() {
-    for (String name : List.of("ActivityFeedAlert", "WorkflowEventConsumer")) {
-      JsonNode alert = JsonUtils.readTree(get("/v1/events/subscriptions/name/" + name));
-      JsonNode scheduling =
-          JsonUtils.readTree(
-              get("/v1/events/subscriptions/id/" + alert.get("id").asText() + "/scheduling"));
+  void freshInstallHasTheActivityFeedScheduled() {
+    JsonNode alert = JsonUtils.readTree(get("/v1/events/subscriptions/name/ActivityFeedAlert"));
+    JsonNode scheduling =
+        JsonUtils.readTree(
+            get("/v1/events/subscriptions/id/" + alert.get("id").asText() + "/scheduling"));
 
-      assertTrue(scheduling.get("enabled").asBoolean(), name);
-      assertEquals(ConsumerJob.class.getName(), scheduling.get("jobClass").asText(), name);
-    }
+    assertTrue(scheduling.get("enabled").asBoolean(), "the feed is enabled");
+    assertEquals(ConsumerJob.class.getName(), scheduling.get("jobClass").asText());
+  }
+
+  @Test
+  void freshInstallStartsWorkflowsFromTheDispatcherWithNoTriggerAlert() {
+    ApiException missing =
+        assertThrows(
+            ApiException.class,
+            () -> SdkClients.adminClient().eventSubscriptions().getByName("WorkflowEventConsumer"));
+    assertEquals(404, missing.getStatusCode(), "the workflow trigger alert is gone");
+    EventConsumers.awaitFirstTurn(WorkflowDispatcher.KEY.value());
   }
 
   private static String get(String path) {

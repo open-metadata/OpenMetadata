@@ -1,9 +1,10 @@
 # Change event consumers: runbook
 
-The consumer runtime runs the change event consumers another distribution adds; alerts, the audit
-log writer and the governance workflow trigger still run on the Quartz alert scheduler. A consumer
-runs one turn at a time, on whichever server takes its lease, and commits its position with what it
-did in the same transaction. See ADR:2026-12-09-a-change-event-consumer-is-owned-by-a-lease-per-turn.
+The consumer runtime runs the audit log writer (`system.auditLog`), the governance workflow
+dispatcher (`system.governanceWorkflows`), the retrier of workflow starts and the consumers another
+distribution adds; alerts still run on the Quartz alert scheduler. A consumer runs one turn at a
+time, on whichever server takes its lease, and commits its position with what it did in the same
+transaction. See ADR:2026-12-09-a-change-event-consumer-is-owned-by-a-lease-per-turn.
 
 ## Where to look
 
@@ -16,7 +17,9 @@ did in the same transaction. See ADR:2026-12-09-a-change-event-consumer-is-owned
   `consumer_lag_seconds`, `consumer_turn_seconds{result}`, `consumer_queue_wait_seconds{queue}`,
   `consumer_turns_skipped_total`, `consumer_turns_lost_total{reason}`, `consumer_renew_seconds`,
   `consumer_events_set_aside_total`, `consumer_events_lost_to_retention_total`,
-  `consumer_not_runnable`.
+  `consumer_not_runnable`; for workflows,
+  `workflow_trigger_candidates_total`, `workflow_trigger_filtered_total`,
+  `workflow_starts_total{result}` and `workflow_pending_starts{status}`.
 
 ## A consumer this server cannot run
 
@@ -41,6 +44,19 @@ within seconds of each write.
    connections stay within a quarter of the pool: a larger pool gives more workers.
 3. An event that kills turns repeatedly is set aside after six attempts
    (`consumer_events_set_aside_total`).
+
+## A workflow start waits for attention
+
+`workflow_pending_starts{status="ATTENTION"}` above zero counts workflow starts that failed five
+times in a row, about two and a half minutes of retries. The server log names each one
+(`Pending start <run id> failed on attempt 5`) with the error.
+
+- Such a start no longer holds back the later starts of its workflow for that entity; other
+  workflows were never held by it.
+- It is not tried again on its own. Fix what made it fail (the log's error), then run the workflow
+  for that entity by hand if the run is still wanted.
+- A workflow suspended while it has a pending start keeps that start, and the workflow's later
+  starts for the entity, until it resumes.
 
 ## A lost lease
 

@@ -33,11 +33,7 @@ class AlertJobsOwnershipTest {
   private static final List<String> SCANNED =
       List.of(
           "events/", "alerting/", "resources/events/", "jdbi3/EventSubscriptionRepository.java");
-  // The audit log job is not an alert job.
-  private static final List<String> WRITERS =
-      List.of(
-          "events/consumer/schedule/AlertJobs.java",
-          "events/consumer/schedule/AuditLogSchedule.java");
+  private static final List<String> WRITERS = List.of("events/consumer/schedule/AlertJobs.java");
   private static final Pattern WRITES_A_JOB =
       Pattern.compile(
           "\\.(scheduleJob|deleteJob|unscheduleJob|triggerJob|rescheduleJob|addJob|pauseJob"

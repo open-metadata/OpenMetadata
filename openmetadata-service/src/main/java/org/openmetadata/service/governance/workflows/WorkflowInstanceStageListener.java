@@ -228,7 +228,7 @@ public class WorkflowInstanceStageListener implements JavaDelegate {
     }
 
     workflowInstanceStateRepository.updateStage(
-        workflowInstanceStateId, System.currentTimeMillis(), execution.getVariables());
+        workflowInstanceStateId, System.currentTimeMillis(), RecordedVariables.of(execution));
 
     LOG.debug(
         "[STAGE_UPDATED] Workflow: {}, ProcessInstance: {}, Stage: {}, StageId: {} - Stage completion recorded",
