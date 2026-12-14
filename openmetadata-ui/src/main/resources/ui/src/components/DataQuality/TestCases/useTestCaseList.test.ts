@@ -333,6 +333,39 @@ describe('useTestCaseList', () => {
     );
   });
 
+  it('should move the pager to the first page and fetch it once when sorting from a later page', async () => {
+    const { result, props, rerender } = renderList({ currentPage: 3 });
+
+    await waitFor(() =>
+      expect(getListTestCaseBySearch).toHaveBeenCalledTimes(1)
+    );
+    (getListTestCaseBySearch as jest.Mock).mockClear();
+
+    await act(async () => {
+      await result.current.sortTestCase({
+        sortField: 'name.keyword',
+        sortType: 'asc',
+      } as unknown as TestCaseSearchParams);
+    });
+
+    expect(props.handlePageChange).toHaveBeenCalledWith(1);
+
+    props.currentPage = 1;
+    rerender();
+
+    await waitFor(() =>
+      expect(getListTestCaseBySearch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sortField: 'name.keyword',
+          sortType: 'asc',
+          offset: 0,
+        })
+      )
+    );
+
+    expect(getListTestCaseBySearch).toHaveBeenCalledTimes(1);
+  });
+
   it('should fetch non-deleted test cases by default', async () => {
     const { result } = renderList();
 
