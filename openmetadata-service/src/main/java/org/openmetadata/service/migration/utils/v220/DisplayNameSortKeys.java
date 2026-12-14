@@ -69,7 +69,7 @@ public final class DisplayNameSortKeys {
 
   private static final String MYSQL_ADD_COLUMN =
       "ALTER TABLE %s ADD COLUMN displayNameSort VARCHAR(256) GENERATED ALWAYS AS "
-          + "(LOWER(LEFT(COALESCE(NULLIF(json_unquote(json_extract(`json`, '$.displayName')), ''), "
+          + "(LOWER(LEFT(COALESCE(NULLIF(TRIM(json_unquote(json_extract(`json`, '$.displayName'))), ''), "
           + "json_unquote(json_extract(`json`, '$.name'))), 256))) VIRTUAL";
 
   private static final String MYSQL_ADD_INDEX = "ALTER TABLE %s ADD INDEX %s (displayNameSort, id)";
@@ -84,7 +84,7 @@ public final class DisplayNameSortKeys {
 
   private static final String POSTGRES_CREATE_INDEX =
       "CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s "
-          + "((LOWER(LEFT(COALESCE(NULLIF(json ->> 'displayName', ''), json ->> 'name'), 256))), id)";
+          + "((LOWER(LEFT(COALESCE(NULLIF(TRIM(json ->> 'displayName'), ''), json ->> 'name'), 256))), id)";
 
   private DisplayNameSortKeys() {}
 

@@ -195,6 +195,35 @@ public class EntityListDisplayNameSortIT {
     assertEquals(expected.subList(0, 1), labels(backToFirst));
   }
 
+  /**
+   * A display name of only spaces is blank, so the row sorts by its name. MySQL's PAD SPACE
+   * collation and PostgreSQL disagree on whether it equals '', so a page ending on it must still
+   * hand out a cursor that resumes after it on both engines rather than restarting the list.
+   */
+  @Test
+  void pagesPastADisplayNameOfOnlySpaces(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    createTable(schema, ns.prefix("z1"), "a " + ns.prefix("t"));
+    createTable(schema, "b" + ns.prefix("t"), "   ");
+    createTable(schema, ns.prefix("z3"), "c " + ns.prefix("t"));
+    List<String> expected = List.of("a " + ns.prefix("t"), "   ", "c " + ns.prefix("t"));
+
+    assertEquals(expected, walkForward(schema, "asc", 1));
+    assertEquals(expected.reversed(), walkForward(schema, "desc", 1));
+
+    ListResponse<Table> first = listTables(sortedTables(schema, "asc", 1));
+    ListResponse<Table> middle =
+        listTables(sortedTables(schema, "asc", 1).setAfter(first.getPaging().getAfter()));
+    ListResponse<Table> last =
+        listTables(sortedTables(schema, "asc", 1).setAfter(middle.getPaging().getAfter()));
+    ListResponse<Table> backToMiddle =
+        listTables(sortedTables(schema, "asc", 1).setBefore(last.getPaging().getBefore()));
+    assertEquals(expected.subList(1, 2), labels(backToMiddle));
+    ListResponse<Table> backToFirst =
+        listTables(sortedTables(schema, "asc", 1).setBefore(backToMiddle.getPaging().getBefore()));
+    assertEquals(expected.subList(0, 1), labels(backToFirst));
+  }
+
   /** The key keeps 256 characters, so long labels sharing that prefix tie and page by id. */
   @Test
   void pagesThroughLabelsLongerThanTheSortKey(TestNamespace ns) {

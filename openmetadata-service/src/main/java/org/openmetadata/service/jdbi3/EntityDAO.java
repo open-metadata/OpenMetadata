@@ -830,14 +830,16 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   }
 
   // The label a list shows - the display name, or the name when it is blank - lower-cased and cut
-  // to 256 characters so it fits an index. MySQL keeps it in the generated column displayNameSort;
+  // to 256 characters so it fits an index. TRIM makes a display name of only spaces blank on both
+  // engines: MySQL's PAD SPACE collation already equates it with '', PostgreSQL would not. MySQL
+  // keeps it in the generated column displayNameSort;
   // PostgreSQL indexes this same expression, which a query must repeat verbatim to use the index.
   // A cursor carries the raw label and the database applies the same LOWER(LEFT(...)) to it, so
   // Java never has to reproduce the database's case folding.
   // ADR:2026-12-10-name-sorted-entity-lists-page-on-a-database-sort-key
   String MYSQL_DISPLAY_NAME_SORT_KEY = "<table>.displayNameSort";
   String POSTGRES_DISPLAY_NAME_SORT_KEY =
-      "LOWER(LEFT(COALESCE(NULLIF(<table>.json ->> 'displayName', ''), <table>.json ->> 'name'), 256))";
+      "LOWER(LEFT(COALESCE(NULLIF(TRIM(<table>.json ->> 'displayName'), ''), <table>.json ->> 'name'), 256))";
   String DISPLAY_NAME_CURSOR_KEY = "LOWER(LEFT(:cursorKey, 256))";
 
   @ConnectionAwareSqlQuery(
