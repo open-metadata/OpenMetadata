@@ -20,13 +20,16 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.github.benmanes.caffeine.cache.Ticker;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -155,14 +158,41 @@ class InheritedFieldPropagationCheckTest {
     }
   }
 
+  @Test
+  void aParentPastItsCapIsReplayedAgainAnHourAfterItsLastCountedRepair() {
+    AtomicLong nanos = new AtomicLong();
+    InheritedFieldPropagationCheck check = check(nanos::get);
+    reader = taskId -> SKIPPED_ON_CONFLICT;
+    for (int i = 0; i < InheritedFieldPropagationCheck.MAX_REPAIRS_PER_PARENT + 1; i++) {
+      check.watch("node:" + i, PARENT, CHANGE);
+    }
+    runChecks();
+    assertEquals(InheritedFieldPropagationCheck.MAX_REPAIRS_PER_PARENT, replays.size());
+
+    // Incomplete tasks past the cap keep arriving, but must not push the cap's expiry back.
+    nanos.addAndGet(Duration.ofMinutes(50).toNanos());
+    check.watch("node:past-cap", PARENT, CHANGE);
+    runChecks();
+    nanos.addAndGet(Duration.ofMinutes(15).toNanos());
+    check.watch("node:later", PARENT, CHANGE);
+    runChecks();
+
+    assertEquals(InheritedFieldPropagationCheck.MAX_REPAIRS_PER_PARENT + 1, replays.size());
+  }
+
   private InheritedFieldPropagationCheck.StatusReader reader;
 
   private InheritedFieldPropagationCheck check() {
+    return check(Ticker.systemTicker());
+  }
+
+  private InheritedFieldPropagationCheck check(Ticker ticker) {
     return new InheritedFieldPropagationCheck(
         (check, delay) -> pendingChecks.add(check),
         taskId -> reader.read(taskId),
         (parent, change, reason) ->
-            replays.add("%s %s %s".formatted(parent.getId(), change.getPreviousVersion(), reason)));
+            replays.add("%s %s %s".formatted(parent.getId(), change.getPreviousVersion(), reason)),
+        ticker);
   }
 
   private void watch(InheritedFieldPropagationCheck.StatusReader statusReader) {

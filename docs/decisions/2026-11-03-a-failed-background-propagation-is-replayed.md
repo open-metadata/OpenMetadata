@@ -86,7 +86,9 @@ again or the index was rebuilt. v1 treated such a task as complete.
   in `InheritedFieldPropagationConflictIT`) and queued itself again until the cap.
 - A replay can itself be incomplete (a child written while it runs), and is checked again. When a
   parent passes the cap, that is logged once, as a warning naming the parent; further incomplete
-  tasks for it are logged at debug and not queued. Each queued replay of the same parent restarts
-  the cap's one-hour expiry.
+  tasks for it are logged at debug and not queued. Each queued replay of the same parent, and the
+  task that first passes the cap, restarts the cap's one-hour expiry; later incomplete tasks past
+  the cap do not, so a parent written to continuously is replayed again an hour after its last
+  counted repair.
 - The engine reports only the count, not the ids of the skipped documents, so a narrower retry of
   only those documents is not possible from the task result.

@@ -15,6 +15,7 @@ package org.openmetadata.service.search;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Ticker;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.UUID;
@@ -77,8 +78,7 @@ final class InheritedFieldPropagationCheck {
   // be
   // incomplete again, and every queue entry restarts the retry worker's attempt count, so the
   // repairs of one parent are capped here.
-  private final Cache<UUID, Integer> repairsByParent =
-      Caffeine.newBuilder().maximumSize(10_000).expireAfterWrite(Duration.ofHours(1)).build();
+  private final Cache<UUID, Integer> repairsByParent;
 
   InheritedFieldPropagationCheck(StatusReader statusReader) {
     this(
@@ -88,6 +88,17 @@ final class InheritedFieldPropagationCheck {
   }
 
   InheritedFieldPropagationCheck(Scheduler scheduler, StatusReader statusReader, Repair repair) {
+    this(scheduler, statusReader, repair, Ticker.systemTicker());
+  }
+
+  InheritedFieldPropagationCheck(
+      Scheduler scheduler, StatusReader statusReader, Repair repair, Ticker ticker) {
+    this.repairsByParent =
+        Caffeine.newBuilder()
+            .maximumSize(10_000)
+            .expireAfterWrite(Duration.ofHours(1))
+            .ticker(ticker)
+            .build();
     this.scheduler = scheduler;
     this.statusReader = statusReader;
     this.repair = repair;
@@ -170,7 +181,7 @@ final class InheritedFieldPropagationCheck {
   }
 
   private void queueRepair(Watch watch, ChildUpdateStatus status) {
-    int repairs = repairsByParent.asMap().merge(watch.parent().getId(), 1, Integer::sum);
+    int repairs = countRepair(watch.parent().getId());
     if (repairs <= MAX_REPAIRS_PER_PARENT) {
       LOG.warn(
           "Propagation task {} for {} failed ({}); queueing it for replay",
@@ -194,5 +205,17 @@ final class InheritedFieldPropagationCheck {
           watch.parent().getId(),
           status.failure());
     }
+  }
+
+  // Only counts up to the first task past the cap are written, so later incomplete tasks do not
+  // restart the cap's expiry and the parent can be replayed again an hour after its last counted
+  // repair.
+  private synchronized int countRepair(UUID parentId) {
+    Integer previous = repairsByParent.getIfPresent(parentId);
+    int repairs = (previous == null ? 0 : previous) + 1;
+    if (repairs <= MAX_REPAIRS_PER_PARENT + 1) {
+      repairsByParent.put(parentId, repairs);
+    }
+    return repairs;
   }
 }
