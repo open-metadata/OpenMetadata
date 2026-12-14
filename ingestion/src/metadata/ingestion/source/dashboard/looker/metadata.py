@@ -99,6 +99,7 @@ from metadata.generated.schema.type.entityLineage import ColumnLineage, LineageD
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
+from metadata.generated.schema.type.tagLabel import TagLabel
 from metadata.generated.schema.type.usageRequest import UsageRequest
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -178,6 +179,19 @@ TEMP_FOLDER_DIRECTORY = os.path.join(os.getcwd(), "tmp")  # noqa: PTH109, PTH118
 REPO_TMP_LOCAL_PATH = f"{TEMP_FOLDER_DIRECTORY}/lookml_repos"
 
 LOOKER_TAG_CATEGORY = "LookerTags"
+TIER_CLASSIFICATION = "Tier"
+_TIER_PREFIX = f"{TIER_CLASSIFICATION}{fqn.FQN_SEPARATOR}"
+
+
+def split_tier_tags(tags: list[str]) -> tuple[list[str], list[str]]:
+    """Split LookML tags into native Looker tags and at most one `Tier.<name>` tier.
+
+    Tier is a mutually exclusive classification, so the server rejects more than one.
+    """
+    tiers = [tag.removeprefix(_TIER_PREFIX) for tag in tags if tag.startswith(_TIER_PREFIX)]
+    if len(tiers) > 1:
+        logger.warning("Multiple Tier tags %s found on a Looker asset; using %s", tiers, tiers[0])
+    return [tag for tag in tags if not tag.startswith(_TIER_PREFIX)], tiers[:1]
 
 
 class _EndOfExplores:
@@ -687,12 +701,11 @@ class LookerSource(DashboardServiceSource):
                     displayName=view.name,
                     description=(Markdown(view.description) if view.description else None),
                     service=self.context.get().dashboard_service,
-                    tags=self.get_tag_labels(
+                    tags=self._looker_tag_labels(
                         entity_fqn=fqn._build(
                             vars(self.context.get())["dashboard_service"], "model", datamodel_view_name
                         ),
                         tags=view.tags or [],
-                        classification_name=LOOKER_TAG_CATEGORY,
                     ),
                     dataModelType=DataModelType.LookMlView.value,
                     serviceType=DashboardServiceType.Looker.value,
@@ -752,13 +765,22 @@ class LookerSource(DashboardServiceSource):
         """
         Method to yield tags related to specific dashboards
         """
-        if tags and self.source_config.includeTags:
+        native_tags, _ = split_tier_tags(tags or [])
+        if native_tags and self.source_config.includeTags:
             yield from self.yield_tag_definitions(
-                tags=tags or [],
+                tags=native_tags,
                 classification_name=LOOKER_TAG_CATEGORY,
                 tag_description="Looker Tag",
                 classification_description="Tags associated with looker entities",
             )
+
+    def _looker_tag_labels(self, entity_fqn: str, tags: list[str] | None) -> list[TagLabel] | None:
+        """Labels for LookML tags: `Tier.<name>` maps to the existing Tier tag, the rest to LookerTags."""
+        native_tags, tier = split_tier_tags(tags or [])
+        labels = (
+            self.get_tag_labels(entity_fqn=entity_fqn, tags=native_tags, classification_name=LOOKER_TAG_CATEGORY) or []
+        ) + (self.get_tag_labels(entity_fqn=entity_fqn, tags=tier, classification_name=TIER_CLASSIFICATION) or [])
+        return labels or None
 
     def yield_bulk_datamodel(self, model: LookmlModelExplore) -> Iterable[Either[CreateDashboardDataModelRequest]]:
         """
@@ -784,10 +806,9 @@ class LookerSource(DashboardServiceSource):
                     displayName=model.name,
                     description=(Markdown(model.description) if model.description else None),
                     service=self.context.get().dashboard_service,
-                    tags=self.get_tag_labels(
+                    tags=self._looker_tag_labels(
                         entity_fqn=fqn._build(vars(self.context.get())["dashboard_service"], "model", datamodel_name),
                         tags=model.tags or [],
-                        classification_name=LOOKER_TAG_CATEGORY,
                     ),
                     dataModelType=DataModelType.LookMlExplore.value,
                     serviceType=DashboardServiceType.Looker.value,
@@ -1007,12 +1028,11 @@ class LookerSource(DashboardServiceSource):
                     candidate,
                     assets=self._metric_assets(candidate),
                     related_metrics=related,
-                    tag_labels=self.get_tag_labels(
+                    tag_labels=self._looker_tag_labels(
                         entity_fqn=fqn.quote_name(
                             looker_metric_name(service, candidate.project, candidate.view, candidate.name)
                         ),
                         tags=candidate.tags,
-                        classification_name=LOOKER_TAG_CATEGORY,
                     ),
                 )
                 yield Either(right=metric_request)  # pyright: ignore[reportCallIssue]
@@ -1133,12 +1153,11 @@ class LookerSource(DashboardServiceSource):
                     displayName=view.name,
                     description=(Markdown(view.description) if view.description else None),
                     service=self.context.get().dashboard_service,
-                    tags=self.get_tag_labels(
+                    tags=self._looker_tag_labels(
                         entity_fqn=fqn._build(
                             vars(self.context.get())["dashboard_service"], "model", datamodel_view_name
                         ),
                         tags=view.tags or [],
-                        classification_name=LOOKER_TAG_CATEGORY,
                     ),
                     dataModelType=DataModelType.LookMlView.value,
                     serviceType=DashboardServiceType.Looker.value,

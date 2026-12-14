@@ -55,9 +55,10 @@ from metadata.generated.schema.type.usageDetails import UsageDetails, UsageStats
 from metadata.generated.schema.type.usageRequest import UsageRequest
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.lineage.models import Dialect
+from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardUsage
-from metadata.ingestion.source.dashboard.looker.metadata import LookerSource
+from metadata.ingestion.source.dashboard.looker.metadata import LookerSource, split_tier_tags
 from metadata.utils import fqn
 
 MOCK_LOOKER_CONFIG = {
@@ -1198,3 +1199,48 @@ class LookerUnitTest(TestCase):
 
         counter = self.looker.progress_tracking.registry._global["Dashboard"]
         self.assertGreaterEqual(counter.done, 1)
+
+    def _yield_explore_with_tags(self, tags, existing_tag_fqns):
+        explore = LookmlModelExplore(
+            name="tiered_explore",
+            model_name="my_model",
+            project_name="my_project",
+            tags=tags,
+            fields=LookmlModelExploreFieldset(dimensions=[], measures=[]),
+        )
+        with (
+            patch.object(LookerSource, "register_record_datamodel", return_value=None),
+            patch.object(LookerSource, "_build_data_model", return_value=None),
+            patch.object(LookerSource, "_get_explore_sql", return_value=None),
+            patch.object(
+                self.looker.metadata,
+                "get_by_name",
+                side_effect=lambda entity, fqn, **_: MagicMock() if fqn in existing_tag_fqns else None,
+            ),
+        ):
+            return [result.right for result in self.looker.yield_bulk_datamodel(explore) if result.right]
+
+    def test_split_tier_tags(self):
+        assert split_tier_tags([]) == ([], [])
+        assert split_tier_tags(["finance", "Tier.Tier1"]) == (["finance"], ["Tier1"])
+        assert split_tier_tags(["Tier.Tier2", "Tier.Tier1"]) == ([], ["Tier2"])
+        assert split_tier_tags(["Tiers.x", "tier.Tier1"]) == (["Tiers.x", "tier.Tier1"], [])
+
+    def test_lookml_tier_tag_becomes_tier_not_looker_tag(self):
+        results = self._yield_explore_with_tags(
+            ["Tier.Tier1", "finance", "Tier.Tier3"], existing_tag_fqns={"Tier.Tier1", "LookerTags.finance"}
+        )
+
+        definitions = [r for r in results if isinstance(r, OMetaTagAndClassification)]
+        assert [(d.tag_request.classification.root, d.tag_request.name.root) for d in definitions] == [
+            ("LookerTags", "finance")
+        ]
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert sorted(label.tagFQN.root for label in data_model.tags) == ["LookerTags.finance", "Tier.Tier1"]
+
+    def test_lookml_tier_tag_missing_in_openmetadata_is_dropped(self):
+        results = self._yield_explore_with_tags(["Tier.Gold", "finance"], existing_tag_fqns={"LookerTags.finance"})
+
+        data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
+        assert [label.tagFQN.root for label in data_model.tags] == ["LookerTags.finance"]
