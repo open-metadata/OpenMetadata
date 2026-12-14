@@ -1093,6 +1093,10 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     assertNotNull(child.getParent(), "Child should carry its parent reference on create");
     assertEquals(parent.getId(), child.getParent().getId());
+    assertEquals(
+        child.getName(),
+        child.getFullyQualifiedName(),
+        "A child's FQN must stay its own name, not nest under its parent");
 
     Metric fetchedChild = getWithHierarchy(child);
     assertEquals(parent.getId(), fetchedChild.getParent().getId());
@@ -1337,10 +1341,15 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     Metric parent = createEntity(createRequest(ns.prefix("del_parent"), ns));
     createChild(ns, "del_child", parent);
 
-    assertThrows(
-        Exception.class,
-        () -> deleteEntity(parent.getId().toString()),
-        "Deleting a metric that still has children must fail without recursive=true");
+    OpenMetadataException rejected =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .metrics()
+                    .delete(parent.getId().toString(), Map.of("hardDelete", "true")),
+            "Deleting a metric that still has children must fail without recursive=true");
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), rejected.getStatusCode());
 
     Map<String, String> params = new HashMap<>();
     params.put("recursive", "true");

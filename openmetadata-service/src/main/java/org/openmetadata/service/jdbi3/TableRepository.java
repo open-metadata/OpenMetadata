@@ -1726,27 +1726,68 @@ public class TableRepository extends EntityRepository<Table> {
 
   private void dropConstraintsReferringTo(
       UUID referrerId, Table table, Set<String> removedColumns) {
+    dropStoredConstraints(
+        referrerId,
+        table.getUpdatedBy(),
+        constraint ->
+            refersToRemovedColumn(constraint, table.getFullyQualifiedName(), removedColumns),
+        "removed column(s) " + removedColumns + " of table " + table.getFullyQualifiedName());
+  }
+
+  /**
+   * Issue #25491: a hard delete sweeps the table's RELATED_TO edges but not the tableConstraints
+   * JSON of the tables that referred to it, leaving foreign keys dangling on a table that no
+   * longer exists — and unlinking such a key later failed on the missing table, blocking every
+   * write to the referring table. ADR:2026-12-12-hard-deleting-a-table-drops-the-foreign-keys-that-referred-to-it
+   * The single delete runs this in its cleanup transaction; the bulk cascade runs it per chunk,
+   * before the chunk's reference sweep, and skips referrers the same cascade is deleting.
+   */
+  private void dropConstraintsReferringToDeletedTable(
+      String deletedBy, Table table, Set<UUID> referrersBeingDeleted) {
+    List<EntityReference> referrers =
+        findFrom(table.getId(), TABLE, Relationship.RELATED_TO, TABLE, ALL);
+    for (EntityReference referrer : referrers) {
+      if (!referrer.getId().equals(table.getId())
+          && !referrersBeingDeleted.contains(referrer.getId())) {
+        dropStoredConstraints(
+            referrer.getId(),
+            deletedBy,
+            constraint -> refersToTable(constraint, table.getFullyQualifiedName()),
+            "the deleted table " + table.getFullyQualifiedName());
+      }
+    }
+  }
+
+  /**
+   * Drops the stored constraints of a referring table that {@code stale} rejects, through the same
+   * PATCH path a user edit takes, so the relationships and the search document follow the JSON.
+   */
+  private void dropStoredConstraints(
+      UUID referrerId, String updatedBy, Predicate<TableConstraint> stale, String reason) {
     Table original = get(null, referrerId, getFields(TABLE_CONSTRAINTS_FIELD), ALL, false);
     List<TableConstraint> stored = listOrEmpty(original.getTableConstraints());
     List<TableConstraint> kept =
         stored.stream()
-            .filter(c -> !refersToRemovedColumn(c, table.getFullyQualifiedName(), removedColumns))
+            .filter(constraint -> !stale.test(constraint))
             .collect(Collectors.toCollection(ArrayList::new));
-    if (kept.size() == stored.size()) {
-      return;
+    if (kept.size() < stored.size()) {
+      Table updated = JsonUtils.deepCopy(original, Table.class).withTableConstraints(kept);
+      updated.setUpdatedBy(updatedBy);
+      updated.setUpdatedAt(System.currentTimeMillis());
+      EntityUpdater updater = getUpdater(original, updated, Operation.PATCH, null);
+      updater.setPatchedFields(Set.of(TABLE_CONSTRAINTS_FIELD));
+      updater.update();
+      LOG.info(
+          "Removed {} constraint(s) of table {} that referred to {}",
+          stored.size() - kept.size(),
+          original.getFullyQualifiedName(),
+          reason);
     }
-    Table updated = JsonUtils.deepCopy(original, Table.class).withTableConstraints(kept);
-    updated.setUpdatedBy(table.getUpdatedBy());
-    updated.setUpdatedAt(System.currentTimeMillis());
-    EntityUpdater updater = getUpdater(original, updated, Operation.PATCH, null);
-    updater.setPatchedFields(Set.of(TABLE_CONSTRAINTS_FIELD));
-    updater.update();
-    LOG.info(
-        "Removed {} constraint(s) of table {} that referred to removed column(s) {} of table {}",
-        stored.size() - kept.size(),
-        original.getFullyQualifiedName(),
-        removedColumns,
-        table.getFullyQualifiedName());
+  }
+
+  private static boolean refersToTable(TableConstraint constraint, String tableFqn) {
+    return listOrEmpty(constraint.getReferredColumns()).stream()
+        .anyMatch(column -> FullyQualifiedName.getParentFQN(column).equals(tableFqn));
   }
 
   private static boolean refersToRemovedColumn(
@@ -1968,8 +2009,26 @@ public class TableRepository extends EntityRepository<Table> {
   /** Only reached on hard delete, so soft-deleted tables keep serving their satellite data. */
   @Override
   protected void entitySpecificCleanup(String deletedBy, Table table) {
+    cleanupTable(deletedBy, table, Set.of());
+  }
+
+  /**
+   * The bulk cascade runs this hook per chunk, before the chunk's reference sweep, so a referrer
+   * the same cascade is deleting would be PATCHed right before its row is deleted. Referrers in
+   * the batch are skipped: the cascade deletes them and sweeps their edges anyway.
+   */
+  @Override
+  protected void bulkEntitySpecificCleanup(List<Table> entities, String deletedBy) {
+    Set<UUID> deleting = entities.stream().map(Table::getId).collect(Collectors.toSet());
+    for (Table table : entities) {
+      cleanupTable(deletedBy, table, deleting);
+    }
+  }
+
+  private void cleanupTable(String deletedBy, Table table, Set<UUID> referrersBeingDeleted) {
     deleteResidualTestCases(table, deletedBy);
     deleteResidualExecutableTestSuite(table, deletedBy);
+    dropConstraintsReferringToDeletedTable(deletedBy, table, referrersBeingDeleted);
   }
 
   @Override
@@ -2842,9 +2901,14 @@ public class TableRepository extends EntityRepository<Table> {
                   table.getId(), TABLE, toTable.getId(), TABLE, Relationship.RELATED_TO);
               searchRepository.deleteRelationshipFromSearch(table.getId(), toTable.getId());
             } catch (EntityNotFoundException e) {
-              throw EntityNotFoundException.byName(
-                  String.format(
-                      "Failed to add table constraint due to missing table %s", toParent));
+              // The referred table was hard-deleted and its delete swept the edge already: there
+              // is nothing left to unlink, and failing here would block every later write to this
+              // table (issue #25491).
+              LOG.warn(
+                  "Skipping the unlink of a {} constraint of table {}: table {} no longer exists",
+                  constraint.getConstraintType(),
+                  table.getFullyQualifiedName(),
+                  toParent);
             }
           }
         }

@@ -291,6 +291,21 @@ public class AppsResourceIT {
     }
   }
 
+  /** The app shell lists the installed apps on every page load (`GET /apps/installed`). */
+  @Test
+  void test_listInstalledApps_200(TestNamespace ns) throws Exception {
+    JsonNode installed =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(HttpMethod.GET, "/v1/apps/installed", null, JsonNode.class);
+
+    List<String> names = new ArrayList<>();
+    installed.forEach(ref -> names.add(ref.path("name").asText()));
+    assertTrue(
+        names.containsAll(List.of("SearchIndexingApplication", "DataInsightsApplication")),
+        "the installed list should hold the seeded apps, got " + names);
+  }
+
   @Test
   void test_getAppByName_searchIndexApp(TestNamespace ns) {
     String appName = "SearchIndexingApplication";
