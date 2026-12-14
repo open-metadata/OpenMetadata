@@ -27,8 +27,8 @@ Metrics are written by a single PUT, which never carries `overrideMetadata`.
   asset has several, the first is used. Every other tag stays in `LookerTags`.
 - Before sending a Tier, the connector reads the stored asset (including a soft-deleted one). If it
   already has a different Tier of its own, that Tier is kept and the LookML one is skipped, with an
-  info log. A Tier inherited from the service (a Derived label) does not count: the server ignores it
-  on PUT.
+  info log. A Derived Tier is ignored only when the asset has no glossary term: it then comes from the
+  service, which the server ignores on PUT, while a term's Tier is checked as exclusive.
   With `overrideMetadata` on, data models skip that read and the LookML Tier replaces the stored
   one; Metrics always read, since their PUT merges regardless. If the read fails, only the Tier is
   skipped.

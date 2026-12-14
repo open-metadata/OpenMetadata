@@ -41,7 +41,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
 from metadata.generated.schema.type.entityReference import EntityReference
-from metadata.generated.schema.type.tagLabel import LabelType
+from metadata.generated.schema.type.tagLabel import LabelType, TagSource
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest, OMetaLineageRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -545,7 +545,9 @@ def test_view_and_measure_tiers_go_through_their_own_stored_tier(override, view_
     def read(entity, fqn, include=None, **_):
         if entity in (DashboardDataModel, Metric):
             tier = stored.get(fqn) if include == "all" else None
-            label = SimpleNamespace(tagFQN=SimpleNamespace(root=tier), labelType=LabelType.Manual)
+            label = SimpleNamespace(
+                tagFQN=SimpleNamespace(root=tier), labelType=LabelType.Manual, source=TagSource.Classification
+            )
             return SimpleNamespace(tags=[label]) if tier else None
         return MagicMock() if fqn.startswith("Tier.") else None
 
