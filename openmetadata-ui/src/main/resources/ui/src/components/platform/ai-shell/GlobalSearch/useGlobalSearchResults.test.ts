@@ -14,6 +14,8 @@ import { act, renderHook } from '@testing-library/react';
 import { EntityFields } from '../../../../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../../../../enums/search.enum';
 import { TaskStatus, TaskType } from '../../../../generated/entity/tasks/task';
+import { User } from '../../../../generated/entity/teams/user';
+import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import {
   searchEntityTypeCounts,
   searchQuery,
@@ -156,6 +158,7 @@ describe('useGlobalSearchResults', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+    useApplicationStore.setState({ currentUser: undefined });
   });
 
   it('does not search for an empty query', async () => {
@@ -331,6 +334,72 @@ describe('useGlobalSearchResults', () => {
         includeAggregations: false,
       })
     );
+  });
+
+  it('keeps a type tab’s rows while a new query loads, until that type lands', async () => {
+    let resolveGlossary: ((value: unknown) => void) | undefined;
+    const onTab: GlobalSearchQuery = { ...baseParams, filter: 'glossaryTerm' };
+    const { result, rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: onTab }
+    );
+    await flushDebounce();
+    (searchQuery as jest.Mock).mockImplementation(({ searchIndex }) =>
+      searchIndex === SearchIndex.DATA_ASSET
+        ? Promise.resolve(hits(1, [hit('o1', 'table')]))
+        : new Promise((resolve) => {
+            resolveGlossary = resolve;
+          })
+    );
+
+    rerender({ ...onTab, query: 'orders' });
+    await flushDebounce();
+
+    expect(result.current.results.glossaryTerm.rows[0].id).toBe('g1');
+    expect(result.current.results.assets.rows[0].id).toBe('t1');
+
+    await act(async () => {
+      resolveGlossary?.(hits(1, [hit('g2', 'glossaryTerm')]));
+    });
+
+    expect(result.current.results.glossaryTerm.rows[0].id).toBe('g2');
+    expect(result.current.results.assets.rows[0].id).toBe('o1');
+  });
+
+  it('reloads which types are data assets when the user changes', async () => {
+    useApplicationStore.setState({ currentUser: { name: 'alice' } as User });
+    const { rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: baseParams }
+    );
+    await flushDebounce();
+    useApplicationStore.setState({ currentUser: { name: 'bob' } as User });
+    rerender({ ...baseParams, query: 'orders' });
+    await flushDebounce();
+
+    const assetTypeLoads = (
+      searchEntityTypeCounts as jest.Mock
+    ).mock.calls.filter(([request]) => request.query === '*');
+
+    expect(assetTypeLoads).toHaveLength(2);
+  });
+
+  it('retries loading which types are data assets after a failure', async () => {
+    (searchEntityTypeCounts as jest.Mock).mockRejectedValueOnce(
+      new Error('500')
+    );
+    const { result, rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: baseParams }
+    );
+    await flushDebounce();
+
+    expect(result.current.results.glossaryTerm).toBeUndefined();
+
+    rerender({ ...baseParams, query: 'orders' });
+    await flushDebounce();
+
+    expect(result.current.results.glossaryTerm.count).toBe(3);
   });
 
   it('keeps the other sources when one fails', async () => {

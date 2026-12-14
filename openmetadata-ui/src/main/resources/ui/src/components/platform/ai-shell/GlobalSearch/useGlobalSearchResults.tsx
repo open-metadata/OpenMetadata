@@ -278,7 +278,7 @@ let assetEntityTypes:
   | { user?: string; types: Promise<Set<string>> }
   | undefined;
 
-export const getAssetEntityTypes = () => {
+const getAssetEntityTypes = () => {
   const user = useApplicationStore.getState().currentUser?.name;
   if (assetEntityTypes?.user !== user || !assetEntityTypes) {
     const types = searchEntityTypeCounts({
@@ -520,10 +520,13 @@ export const useGlobalSearchResults = (params: GlobalSearchQuery) => {
       loadedQueryKey.current === queryKey &&
       params.filter !== 'all' &&
       !leavesFilteredTab;
-    // Data assets lead the list, so partial results show once they land; until
-    // then the previous list stays, rather than a few small sections jumping in.
+    // Partial results show once the section the user is looking at lands (data
+    // assets on All); until then the previous list stays, rather than the open
+    // tab blanking or a few small sections jumping in.
+    const leadCategory =
+      params.filter === 'all' ? ASSETS_CATEGORY : params.filter;
     const showProgress = (partial: GlobalSearchResults) => {
-      if (!controller.signal.aborted && ASSETS_CATEGORY in partial) {
+      if (!controller.signal.aborted && leadCategory in partial) {
         loadedListKey.current = listKey;
         setResults(partial);
       }
