@@ -55,6 +55,7 @@ describePaginatedList({
   itemLabel: (t) => t.displayName ?? t.name,
   search: { index: 'table', urlParam: 'schema', term: 'pw' },
   deletedToggleTestId: 'show-deleted',
+  sortColumn: 'Name',
   setup: serveSchema,
 });
 

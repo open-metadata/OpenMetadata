@@ -87,6 +87,27 @@ export const searchPage = <T>(items: T[], url: URL) => {
 
 export type RecordedCall = URL;
 
+/** The `wildcard` clauses of a search's `query_filter`, by field. */
+export const queryFilterWildcards = (url: URL): Record<string, string> => {
+  const found: Record<string, string> = {};
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+    } else if (node && typeof node === 'object') {
+      Object.entries(node).forEach(([key, value]) => {
+        if (key === 'wildcard') {
+          Object.assign(found, value);
+        } else {
+          walk(value);
+        }
+      });
+    }
+  };
+  walk(JSON.parse(url.searchParams.get('query_filter') ?? '{}'));
+
+  return found;
+};
+
 /** GET handler that serves a cursor-paged list and records every request. */
 export const serveList = <T>(
   path: string,

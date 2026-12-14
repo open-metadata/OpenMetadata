@@ -65,6 +65,12 @@ export interface PaginatedListSpec<T> {
    * TableV2 and AntD tables emit; the core Table emits no row key.
    */
   rowSelector?: string;
+  /**
+   * The header of a column that sorts the loaded page in the browser
+   * (a `getColumnSorter` column). Items must be served in that column's
+   * ascending order.
+   */
+  sortColumn?: string;
 }
 
 const urlOf = (route: string, params: Record<string, string>) =>
@@ -209,6 +215,43 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
         expect(rows().length).toBe(25 + pinned);
 
         await networkIdle();
+      });
+    }
+
+    if (spec.sortColumn) {
+      const sortColumn = spec.sortColumn;
+
+      test(`sorting by ${sortColumn} orders the page ascending, descending, then as served`, async () => {
+        const { list } = await mount(base);
+        const header = within().getByRole('columnheader', {
+          name: new RegExp(`^${sortColumn}`),
+        });
+        const firstRow = () => rows()[0]?.textContent ?? '';
+        const requests = () => list.length;
+
+        await expect.element(within().getByText(label(0))).toBeVisible();
+        await networkIdle();
+        const served = requests();
+
+        await userEvent.click(header);
+
+        await expect.element(header).toHaveAttribute('aria-sort', 'ascending');
+        await expect.poll(firstRow).toContain(label(0));
+
+        await userEvent.click(header);
+
+        await expect.element(header).toHaveAttribute('aria-sort', 'descending');
+        await expect.poll(firstRow).toContain(label(pageSize - 1));
+        expect(rows().length).toBe(pageSize);
+
+        await userEvent.click(header);
+
+        await expect
+          .element(header)
+          .not.toHaveAttribute('aria-sort', /cending/);
+        await expect.poll(firstRow).toContain(label(0));
+        // The sort is applied to the loaded page; nothing is refetched.
+        expect(requests()).toBe(served);
       });
     }
 
