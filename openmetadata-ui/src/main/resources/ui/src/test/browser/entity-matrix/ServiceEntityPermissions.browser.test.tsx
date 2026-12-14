@@ -56,7 +56,7 @@ const CHILDREN_LIST: Partial<Record<ServiceLabel, string>> = {
  * A denied database service keeps its manage menu for the actions no denied
  * operation guards; the rename and delete items still close.
  */
-const MANAGE_MENU_WHEN_DENIED: ServiceLabel[] = ['DatabaseService'];
+const MANAGE_MENU_WHEN_DENIED: Set<ServiceLabel> = new Set(['DatabaseService']);
 
 const EFFECTS = [
   ['allowed', ALLOWED_EVERY_OPERATION],
@@ -154,7 +154,7 @@ describe('Service permissions', suiteTimeout(90_000), () => {
           await expectShown(page.getByTestId(control), open);
         }
 
-        const hasMenu = open || MANAGE_MENU_WHEN_DENIED.includes(label);
+        const hasMenu = open || MANAGE_MENU_WHEN_DENIED.has(label);
 
         await expectShown(page.getByTestId('manage-button'), hasMenu);
         if (hasMenu) {
