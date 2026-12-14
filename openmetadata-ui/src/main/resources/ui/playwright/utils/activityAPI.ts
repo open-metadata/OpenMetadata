@@ -60,7 +60,7 @@ type ConversationListResponse = {
   data?: ConversationResponse[];
 };
 
-export const getTableFqn = (table: TableClass): string => {
+const getTableFqn = (table: TableClass): string => {
   const fqn = table.entityResponseData.fullyQualifiedName;
   if (!fqn) {
     throw new Error(

@@ -30,7 +30,6 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import java.io.StringReader;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -185,10 +184,8 @@ class LineageRepositoryTest {
     assertTrue(indexed.get(), "A completed delete must not later erase the replacement");
   }
 
-  private static SearchClient lineageSearchClient() throws Exception {
-    final Field clientField = LineageRepository.class.getDeclaredField("searchClient");
-    clientField.setAccessible(true);
-    return (SearchClient) clientField.get(null);
+  private static SearchClient lineageSearchClient() {
+    return searchRepository.getSearchClient();
   }
 
   private static void simulateSearchRemoval(

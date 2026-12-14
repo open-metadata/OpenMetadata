@@ -1898,8 +1898,6 @@ export interface Pipeline {
  *
  * RDF indexing application configuration.
  *
- * Scheduled RDF inference materialization configuration.
- *
  * Configuration for the AutoPilot Application.
  */
 export interface CollateAIAppConfig {
@@ -2075,8 +2073,6 @@ export interface CollateAIAppConfig {
     enableDistributedClaim?: boolean;
     /**
      * Force cache warmup even if another instance is detected (use with caution).
-     *
-     * Recompute every rule even when no rule is dirty.
      */
     force?: boolean;
     /**
@@ -2113,11 +2109,6 @@ export interface CollateAIAppConfig {
      * request retries.
      */
     relationshipIsolationMaxFailures?: number;
-    /**
-     * Optional rule that must exist. The run still computes every rule, because rules read each
-     * other's conclusions.
-     */
-    ruleName?: string;
     /**
      * Enter the retention period for comments on Activity Events in days. Use 0 to retain
      * activity comments forever.
@@ -5527,6 +5518,10 @@ export interface AirflowConnectionObject {
      *
      * Table name to fetch the query history.
      *
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
+     *
      * Table name to fetch the query history. When set, this overrides the default
      * 'mysql.general_log' (or 'mysql.slow_log' when 'useSlowLogs' is enabled). The custom table
      * must expose columns compatible with the selected log path.
@@ -8310,6 +8305,12 @@ export interface DatabaseConnectionClass {
      * Password to connect to MSSQL.
      */
     password?: string;
+    /**
+     * Table or view to read lineage and usage query history from, instead of Query Store or the
+     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
+     * end_time, duration, schema_name, query_type, user_name and aborted.
+     */
+    queryHistoryTable?: string;
     /**
      * Regex to only include/exclude schemas that matches the pattern.
      */

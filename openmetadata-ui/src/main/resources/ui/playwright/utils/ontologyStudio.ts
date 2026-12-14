@@ -473,38 +473,6 @@ export interface RenderedEdge {
 export const QUERY_RESULT_GRAPH_CONTAINER =
   '[data-testid="ontology-sparql-result-graph"] .ontology-g6-container';
 
-export async function readGraphEdges(
-  page: Page,
-  minCount = 1,
-  containerSelector = '.ontology-g6-container'
-): Promise<RenderedEdge[]> {
-  await page.waitForFunction(
-    ({ min, selector }) => {
-      const el = document.querySelector<HTMLElement>(selector);
-      const raw = el?.dataset.edges;
-      if (typeof raw !== 'string') {
-        return false;
-      }
-      try {
-        const count = (JSON.parse(raw) as unknown[]).length;
-
-        return min === 0 ? true : count >= min;
-      } catch {
-        return false;
-      }
-    },
-    { min: minCount, selector: containerSelector },
-    { timeout: 20000 }
-  );
-
-  return page
-    .locator(containerSelector)
-    .evaluate(
-      (el: HTMLElement) =>
-        JSON.parse(el.dataset.edges ?? '[]') as RenderedEdge[]
-    );
-}
-
 export async function readSearchHighlightIds(page: Page): Promise<string[]> {
   await page.waitForFunction(
     () => {
