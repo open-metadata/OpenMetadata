@@ -290,12 +290,6 @@ PURVIEW_SAMPLES = [
         "K",
     ),
     (
-        "databricks_view",
-        f"databricks://{METASTORE}/catalogs/main/schemas/default/views/sample",
-        "databricks.main.default.sample",
-        None,
-    ),
-    (
         "postgresql_table",
         "postgresql://servers/40.90.170.245:5432/dbs/mititestdb/schemas/mitischema/tables/city",
         "postgres.mititestdb.mitischema.city",
@@ -344,7 +338,6 @@ def every_kind_of_service() -> MagicMock:
             service("synapse", "Synapse", "myworkspace.sql.azuresynapse.net"),
             service("sql_onprem", "Mssql", "127.0.0.1\\MSSQLSERVER"),
             service("snowflake", "Snowflake", account=SNOWFLAKE_ACCOUNT.upper()),
-            service("databricks", "UnityCatalog", "adb-1.azuredatabricks.net:443"),
             service("postgres", "Postgres", "40.90.170.245:5432"),
             service("azure_postgres", "Postgres", "server.privatelink.postgres.database.azure.com:5432"),
             service("mysql", "Mysql", "server.mysql.database.azure.com:3306"),
@@ -438,29 +431,23 @@ def test_a_purview_server_on_a_target_service_pins_a_source_its_connection_names
     assert match.fqn == "redshift_shop.dev.shop.orders"
 
 
-def test_a_pinned_service_wins_over_services_that_fit_any_server():
+def test_a_databricks_metastore_matches_only_the_service_pinned_to_it():
     metadata = metadata_with(
         databaseServices=[service("uc_sales", "UnityCatalog", "adb-1.net"), service("uc_hr", "Databricks", "adb-2.net")]
     )
-    name = f"databricks://{METASTORE}/catalogs/main/schemas/default/tables/t"
-
-    with pytest.raises(AssetMappingError, match="uc_hr, uc_sales all fit"):
-        AssetMatcher(metadata, []).match("databricks_table", name, "guid")
-    pinned = AssetMatcher(metadata, [], targets("uc_sales", "uc_hr", uc_sales=METASTORE))
-    assert pinned.match("databricks_table", name, "guid").fqn == "uc_sales.main.default.t"
-
-
-def test_a_second_metastore_is_not_matched_to_the_service_the_first_fell_back_to():
-    metadata = metadata_with(databaseServices=[service("uc_sales", "UnityCatalog", "adb-1.net")])
     other = "77777777-7777-4777-8777-000000000000"
-    matcher = AssetMatcher(metadata, [])
 
-    first = matcher.match("databricks_table", f"databricks://{METASTORE}/catalogs/main/schemas/default/tables/t", "a")
-    assert first.fqn == "uc_sales.main.default.t"
-    with pytest.raises(AssetMappingError, match=f"uc_sales already holds the assets of {METASTORE}"):
-        matcher.match("databricks_table", f"databricks://{other}/catalogs/main/schemas/default/tables/t", "b")
-    again = matcher.match("databricks_table", f"databricks://{METASTORE}/catalogs/main/schemas/default/tables/u", "c")
-    assert again.fqn == "uc_sales.main.default.u"
+    def name(metastore: str) -> str:
+        return f"databricks://{metastore}/catalogs/main/schemas/default/views/sample"
+
+    # Two metastores share catalog.schema.table names, so an unpinned service is never guessed.
+    with pytest.raises(AssetMappingError, match=f"No Databricks/UnityCatalog service is pinned to {METASTORE}"):
+        AssetMatcher(metadata, []).match("databricks_view", name(METASTORE), "guid")
+    pinned = AssetMatcher(metadata, [], targets("uc_sales", "uc_hr", uc_sales=METASTORE, uc_hr=other))
+    assert pinned.match("databricks_view", name(METASTORE), "a").fqn == "uc_sales.main.default.sample"
+    assert pinned.match("databricks_view", name(other), "b").fqn == "uc_hr.main.default.sample"
+    with pytest.raises(AssetMappingError, match="is pinned to 88888888"):
+        pinned.match("databricks_view", name("88888888-8888-4888-8888-000000000000"), "c")
 
 
 def test_a_server_without_a_service_of_a_fitting_type_names_the_source():

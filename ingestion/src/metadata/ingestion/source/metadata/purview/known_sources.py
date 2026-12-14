@@ -19,8 +19,9 @@ already exist, otherwise the asset is reported and skipped.
 
 The `server` group names the source the way Purview does, and `service_servers` reads the same
 value from an OpenMetadata service's connection. Sources whose Purview names carry nothing a
-connection holds (a Databricks metastore id, a BigQuery project, Power BI) fit any service of
-their type, unless a target service pins them with its Purview server.
+connection holds (a BigQuery project, Power BI) fit any service of their type, unless a target
+service pins them with its Purview server. A Databricks metastore id matches only a service pinned
+to it, since two metastores share catalog.schema.table names.
 """
 
 import re
@@ -209,7 +210,11 @@ KNOWN_SOURCES: dict[str, KnownSource] = {
 }
 
 # Service types whose Purview names carry nothing their connections hold
-ANY_SERVER_TYPES = frozenset({"Databricks", "UnityCatalog", "BigQuery", "PowerBI"})
+ANY_SERVER_TYPES = frozenset({"BigQuery", "PowerBI"})
+
+# Purview names a Databricks asset by its metastore id, which no connection holds, and two metastores
+# share catalog.schema.table names: such a service matches only once pinned to its metastore.
+PINNED_ONLY_TYPES = frozenset({"Databricks", "UnityCatalog"})
 
 _SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://")
 
@@ -230,6 +235,8 @@ def service_servers(service_type: str | None, config: dict[str, Any]) -> frozens
     """How a service's connection names its source, comparable to a Purview server; None fits any."""
     if service_type in ANY_SERVER_TYPES:
         return None
+    if service_type in PINNED_ONLY_TYPES:
+        return frozenset()
     if service_type == "Snowflake":
         account = config.get("account")
         values = [account, f"{account}.snowflakecomputing.com"] if account else []
