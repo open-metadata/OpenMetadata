@@ -10527,6 +10527,11 @@
                         "supportsDataDiff": {
                           "title": "Supports Data Diff Extraction.",
                           "$ref": "#/definitions/source/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsDataDiff"
+                        },
+                        "queryHistoryTable": {
+                          "title": "Query History Table",
+                          "description": "Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+                          "type": "string"
                         }
                       },
                       "additionalProperties": false,
