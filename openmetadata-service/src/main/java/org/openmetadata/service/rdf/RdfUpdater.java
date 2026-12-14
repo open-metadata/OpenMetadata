@@ -296,10 +296,30 @@ public final class RdfUpdater {
     submitRelationship(relationship, true);
   }
 
+  /** Mirrors relationship rows a bulk SQL write added, with one deferred enqueue. */
+  public static void addRelationships(final Collection<EntityRelationship> relationships) {
+    submitRelationships(relationships, false);
+  }
+
+  /** Mirrors relationship rows a bulk SQL delete removed, with one deferred enqueue. */
+  public static void removeRelationships(final Collection<EntityRelationship> relationships) {
+    submitRelationships(relationships, true);
+  }
+
   private static void submitRelationship(
       final EntityRelationship relationship, final boolean remove) {
-    if (isEnabled() && shouldIndexRelationship(relationship)) {
-      submit(RdfLiveWrite.RelationshipChange.capture(relationship, remove));
+    submitRelationships(List.of(relationship), remove);
+  }
+
+  private static void submitRelationships(
+      final Collection<EntityRelationship> relationships, final boolean remove) {
+    if (isEnabled()) {
+      submitAll(
+          relationships.stream()
+              .filter(RdfUpdater::shouldIndexRelationship)
+              .<RdfLiveWrite>map(
+                  relationship -> RdfLiveWrite.RelationshipChange.capture(relationship, remove))
+              .toList());
     }
   }
 

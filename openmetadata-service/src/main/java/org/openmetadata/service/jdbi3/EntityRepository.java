@@ -9934,6 +9934,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     daoCollection
         .relationshipDAO()
         .bulkInsertToRelationship(fromId, toId, fromEntity, toEntity, relationship.ordinal());
+    RdfUpdater.addRelationships(edgesTo(fromId, fromEntity, toId, toEntity, relationship));
     invalidateForBulkRelationship(fromId, toId, fromEntity, toEntity);
   }
 
@@ -9943,7 +9944,33 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     daoCollection
         .relationshipDAO()
         .bulkRemoveToRelationship(fromId, toId, fromEntity, toEntity, relationship.ordinal());
+    RdfUpdater.removeRelationships(edgesTo(fromId, fromEntity, toId, toEntity, relationship));
     invalidateForBulkRelationship(fromId, toId, fromEntity, toEntity);
+  }
+
+  /**
+   * The graph mirrors relationship rows edge by edge, so a bulk SQL write that skipped it would
+   * leave the graph's edges, team membership among them, diverged until the next reindex.
+   */
+  private static List<EntityRelationship> edgesTo(
+      UUID fromId,
+      String fromEntity,
+      List<UUID> toIds,
+      String toEntity,
+      Relationship relationship) {
+    return listOrEmpty(toIds).stream()
+        .map(toId -> relationshipEdge(fromId, fromEntity, toId, toEntity, relationship))
+        .toList();
+  }
+
+  private static EntityRelationship relationshipEdge(
+      UUID fromId, String fromEntity, UUID toId, String toEntity, Relationship relationship) {
+    return new EntityRelationship()
+        .withFromId(fromId)
+        .withToId(toId)
+        .withFromEntity(fromEntity)
+        .withToEntity(toEntity)
+        .withRelationshipType(relationship);
   }
 
   private static void invalidateForBulkRelationship(
@@ -10317,6 +10344,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   public final void deleteTo(
       UUID toId, String toEntityType, Relationship relationship, String fromEntityType) {
+    final List<EntityRelationship> removed =
+        RdfUpdater.isEnabled()
+            ? liveEdgesTo(toId, toEntityType, relationship, fromEntityType)
+            : List.of();
     if (fromEntityType == null) {
       daoCollection.relationshipDAO().deleteTo(toId, toEntityType, relationship.ordinal());
     } else {
@@ -10324,14 +10355,44 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           .relationshipDAO()
           .deleteTo(toId, toEntityType, relationship.ordinal(), fromEntityType);
     }
+    RdfUpdater.removeRelationships(removed);
   }
 
   public final void deleteFrom(
       UUID fromId, String fromEntityType, Relationship relationship, String toEntityType) {
-    // Remove relationships from original
+    final List<EntityRelationship> removed =
+        RdfUpdater.isEnabled()
+            ? liveEdgesFrom(fromId, fromEntityType, relationship, toEntityType)
+            : List.of();
     daoCollection
         .relationshipDAO()
         .deleteFrom(fromId, fromEntityType, relationship.ordinal(), toEntityType);
+    RdfUpdater.removeRelationships(removed);
+  }
+
+  private List<EntityRelationship> liveEdgesTo(
+      UUID toId, String toEntityType, Relationship relationship, String fromEntityType) {
+    final List<EntityRelationshipRecord> rows =
+        fromEntityType == null
+            ? daoCollection.relationshipDAO().findFrom(toId, toEntityType, relationship.ordinal())
+            : daoCollection
+                .relationshipDAO()
+                .findFrom(toId, toEntityType, relationship.ordinal(), fromEntityType);
+    return rows.stream()
+        .map(row -> relationshipEdge(row.getId(), row.getType(), toId, toEntityType, relationship))
+        .toList();
+  }
+
+  private List<EntityRelationship> liveEdgesFrom(
+      UUID fromId, String fromEntityType, Relationship relationship, String toEntityType) {
+    return daoCollection
+        .relationshipDAO()
+        .findTo(fromId, fromEntityType, relationship.ordinal(), toEntityType)
+        .stream()
+        .map(
+            row ->
+                relationshipEdge(fromId, fromEntityType, row.getId(), row.getType(), relationship))
+        .toList();
   }
 
   public final void validateUsers(List<EntityReference> entityReferences) {
@@ -13600,6 +13661,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                     typeIds, fromId, entry.getKey(), fromEntityType, relationshipType.ordinal());
           }
         }
+        RdfUpdater.removeRelationships(
+            edgesOf(fromEntityType, fromId, relationshipType, deleted, bidirectional));
       }
 
       // Batch add new relationships
@@ -13644,9 +13707,32 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               .bulkInsertToRelationship(
                   fromId, addedIds, fromEntityType, toEntityType, relationshipType.ordinal());
         }
+        RdfUpdater.addRelationships(
+            edgesOf(fromEntityType, fromId, relationshipType, added, bidirectional));
       }
       sortEntityReferencesForDeterminism(updatedToRefs);
       sortEntityReferencesForDeterminism(origToRefs);
+    }
+
+    /** A bidirectional row is projected in both directions, as addRelationship writes it. */
+    private static List<EntityRelationship> edgesOf(
+        String fromEntityType,
+        UUID fromId,
+        Relationship relationshipType,
+        List<EntityReference> toRefs,
+        boolean bidirectional) {
+      final List<EntityRelationship> edges = new ArrayList<>();
+      for (EntityReference toRef : toRefs) {
+        edges.add(
+            relationshipEdge(
+                fromId, fromEntityType, toRef.getId(), toRef.getType(), relationshipType));
+        if (bidirectional) {
+          edges.add(
+              relationshipEdge(
+                  toRef.getId(), toRef.getType(), fromId, fromEntityType, relationshipType));
+        }
+      }
+      return edges;
     }
 
     public final void updateToRelationship(

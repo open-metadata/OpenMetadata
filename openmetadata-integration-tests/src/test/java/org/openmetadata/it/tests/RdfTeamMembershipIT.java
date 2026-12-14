@@ -1,0 +1,165 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.openmetadata.it.tests;
+
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.openmetadata.it.util.RdfGraphAssertions.BASE_URI;
+import static org.openmetadata.it.util.RdfGraphAssertions.awaitCount;
+import static org.openmetadata.it.util.RdfGraphAssertions.awaitPresent;
+import static org.openmetadata.it.util.RdfGraphAssertions.iri;
+import static org.openmetadata.it.util.RdfGraphAssertions.om;
+
+import java.net.URI;
+import java.util.List;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.RdfTestUtils;
+import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.api.teams.CreateTeam;
+import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
+import org.openmetadata.schema.entity.teams.Team;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.rdf.RdfUpdater;
+
+/**
+ * The graph's team membership ({@code <team> om:has <user>}) follows the database through every
+ * API that changes it. The Fuseki extension reads members from that edge to check the digest
+ * OpenMetadata sends for a team referred to by id
+ * (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id), so an edge left behind hides
+ * member-owned rows from every member until the next reindex.
+ */
+@ExtendWith(TestNamespaceExtension.class)
+public class RdfTeamMembershipIT {
+  private final OpenMetadataClient client = SdkClients.adminClient();
+
+  @BeforeAll
+  static void enableLiveProjection() {
+    assumeTrue(RdfTestUtils.isRdfEnabled(), "Run with the RDF integration-test profile");
+    if (!RdfUpdater.isEnabled()) {
+      RdfUpdater.initialize(
+          new RdfConfiguration()
+              .withEnabled(true)
+              .withBaseUri(URI.create(BASE_URI))
+              .withStorageType(RdfConfiguration.StorageType.FUSEKI)
+              .withRemoteEndpoint(URI.create(TestSuiteBootstrap.getFusekiEndpoint()))
+              .withDataset("openmetadata")
+              .withUsername("admin")
+              .withPassword("test-admin"));
+    }
+  }
+
+  @Test
+  void movingAUserToAnotherTeamThroughTheUserMovesItsMembershipEdge(final TestNamespace namespace) {
+    final Team left = group(namespace, "leftByUser");
+    final Team joined = group(namespace, "joinedByUser");
+    final User user = UserTestFactory.createUser(namespace, "mover");
+    final User withTeam = client.users().get(user.getId().toString(), "teams");
+    withTeam.setTeams(List.of(left.getEntityReference()));
+    client.users().update(user.getId().toString(), withTeam);
+    awaitPresent(has(left, user));
+
+    final User moved = client.users().get(user.getId().toString(), "teams");
+    moved.setTeams(List.of(joined.getEntityReference()));
+    client.users().update(user.getId().toString(), moved);
+
+    awaitPresent(has(joined, user));
+    awaitCount(has(left, user), 0);
+  }
+
+  @Test
+  void removingAMemberThroughTheTeamRemovesItsMembershipEdge(final TestNamespace namespace) {
+    final User stays = UserTestFactory.createUser(namespace, "stays");
+    final User leaves = UserTestFactory.createUser(namespace, "leaves");
+    final Team team =
+        client
+            .teams()
+            .create(
+                new CreateTeam()
+                    .withName(namespace.prefix("removedByTeam"))
+                    .withTeamType(TeamType.GROUP)
+                    .withUsers(List.of(stays.getId(), leaves.getId())));
+    awaitPresent(has(team, leaves));
+
+    final Team withoutOne = client.teams().get(team.getId().toString(), "users");
+    withoutOne.setUsers(List.of(stays.getEntityReference()));
+    client.teams().update(team.getId().toString(), withoutOne);
+
+    awaitCount(has(team, leaves), 0);
+    awaitPresent(has(team, stays));
+  }
+
+  /** A team's own {@code om:hasMember} list is replaced on its write even when it becomes empty. */
+  @Test
+  void emptyingATeamRemovesEveryMembershipTriple(final TestNamespace namespace) {
+    final User member = UserTestFactory.createUser(namespace, "lastMember");
+    final Team team =
+        client
+            .teams()
+            .create(
+                new CreateTeam()
+                    .withName(namespace.prefix("emptied"))
+                    .withTeamType(TeamType.GROUP)
+                    .withUsers(List.of(member.getId())));
+    awaitPresent(has(team, member));
+    awaitPresent(iri("team", team) + " " + om("hasMember") + " " + iri("user", member));
+
+    final Team emptied = client.teams().get(team.getId().toString(), "users");
+    emptied.setUsers(List.of());
+    client.teams().update(team.getId().toString(), emptied);
+
+    awaitCount(iri("team", team) + " " + om("has") + " ?member", 0);
+    awaitCount(iri("team", team) + " " + om("hasMember") + " ?member", 0);
+  }
+
+  @Test
+  void replacingATeamsUsersMirrorsTheAddedAndRemovedMembers(final TestNamespace namespace) {
+    final User first = UserTestFactory.createUser(namespace, "first");
+    final User second = UserTestFactory.createUser(namespace, "second");
+    final Team team = group(namespace, "replacedUsers");
+
+    putUsers(team, first);
+    awaitPresent(has(team, first));
+
+    putUsers(team, second);
+    awaitPresent(has(team, second));
+    awaitCount(has(team, first), 0);
+  }
+
+  private Team group(final TestNamespace namespace, final String name) {
+    return client
+        .teams()
+        .create(new CreateTeam().withName(namespace.prefix(name)).withTeamType(TeamType.GROUP));
+  }
+
+  private void putUsers(final Team team, final User user) {
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/teams/" + team.getId() + "/users",
+            List.of(user.getEntityReference()),
+            null);
+  }
+
+  private static String has(final Team team, final User user) {
+    return iri("team", team) + " " + om("has") + " " + iri("user", user);
+  }
+}
