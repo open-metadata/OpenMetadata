@@ -7830,7 +7830,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   /** Deploys a review workflow for {@code contract} alone, run by edits to the contract. */
   private void createContractReviewWorkflow(DataContract contract, String nodes, String edges)
       throws Exception {
-    ensureWorkflowEventConsumerIsActive(SdkClients.adminClient());
+    assertWorkflowEventConsumerIsActive(SdkClients.adminClient());
     String workflowName = "contractReview" + UUID.randomUUID().toString().substring(0, 8);
     String onlyThisContract =
         "{\"!=\":[{\"var\":\"fullyQualifiedName\"},\"%s\"]}"
