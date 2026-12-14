@@ -326,8 +326,8 @@ describe(
       for (const hidden of [
         'edit-button',
         're-deploy-button',
+        // The agent is enabled, so Pause is the item EditAll would show.
         'pause-button',
-        'resume-button',
       ]) {
         expect(actions().getByTestId(hidden).query()).toBeNull();
       }
