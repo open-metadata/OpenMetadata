@@ -142,6 +142,84 @@ public class MetricObservabilityBuilder {
     return result;
   }
 
+  /**
+   * Health and score only, for list views. Test data for the union of every metric's upstream
+   * tables is loaded once, so the database work grows with the number of tables rather than with
+   * the number of metrics. The score counts every upstream test regardless of who asks, exactly as
+   * {@link #build} does, so no per-asset permission sets are needed here.
+   */
+  public List<MetricObservability> buildSummaries(List<EntityReference> metrics) {
+    List<MetricObservability> summaries;
+    try {
+      summaries = computeSummaries(metrics);
+    } catch (RuntimeException exception) {
+      failures.increment();
+      LOG.warn("Failed to compute Metric observability summaries", exception);
+      summaries = metrics.stream().map(metric -> unavailable().withMetric(metric)).toList();
+    }
+    return summaries;
+  }
+
+  private List<MetricObservability> computeSummaries(List<EntityReference> metrics) {
+    Map<UUID, List<MetricAssetDirection>> linkedByMetric = new LinkedHashMap<>();
+    Map<UUID, EntityReference> allUpstreamTables = new LinkedHashMap<>();
+    for (EntityReference metric : metrics) {
+      List<MetricAssetDirection> linked = linkedAssetsOrNull(metric.getId());
+      if (linked != null) {
+        linkedByMetric.put(metric.getId(), linked);
+        directUpstreamTables(linked).forEach(table -> allUpstreamTables.put(table.getId(), table));
+      }
+    }
+    Map<UUID, List<Observation>> observationsByTable =
+        loadObservations(new ArrayList<>(allUpstreamTables.values())).stream()
+            .collect(Collectors.groupingBy(observation -> observation.asset().getId()));
+    long evaluatedAt = System.currentTimeMillis();
+    return metrics.stream()
+        .map(
+            metric ->
+                summaryFor(metric, linkedByMetric.get(metric.getId()), observationsByTable)
+                    .withEvaluatedAt(evaluatedAt))
+        .toList();
+  }
+
+  private List<MetricAssetDirection> linkedAssetsOrNull(UUID metricId) {
+    List<MetricAssetDirection> linked;
+    try {
+      linked = metricRepository.getAssetsWithDirection(metricId);
+    } catch (IllegalArgumentException tooManyAssets) {
+      linked = null;
+    }
+    return linked;
+  }
+
+  private MetricObservability summaryFor(
+      EntityReference metric,
+      List<MetricAssetDirection> linkedAssets,
+      Map<UUID, List<Observation>> observationsByTable) {
+    MetricObservability summary;
+    if (linkedAssets == null) {
+      summary = unavailable().withMetric(metric);
+    } else {
+      List<EntityReference> upstreamTables = directUpstreamTables(linkedAssets);
+      Set<UUID> upstreamIds =
+          upstreamTables.stream().map(EntityReference::getId).collect(Collectors.toSet());
+      List<Observation> observations =
+          upstreamTables.stream()
+              .flatMap(table -> observationsByTable.getOrDefault(table.getId(), List.of()).stream())
+              .toList();
+      MetricObservability full =
+          summarize(metric, linkedAssets, upstreamTables, observations, List.of(), upstreamIds);
+      summary =
+          new MetricObservability()
+              .withMetric(metric)
+              .withHealth(full.getHealth())
+              .withScore(full.getScore())
+              .withReasonCode(full.getReasonCode())
+              .withRollupReason(full.getRollupReason());
+    }
+    return summary;
+  }
+
   void recordTelemetry(MetricObservability result, long durationNanos, boolean failed) {
     latency.record(durationNanos, TimeUnit.NANOSECONDS);
     if (failed) {

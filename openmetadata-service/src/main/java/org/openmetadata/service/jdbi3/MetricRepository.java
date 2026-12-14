@@ -1272,6 +1272,16 @@ public class MetricRepository extends EntityRepository<Metric> {
     return observabilityBuilder.build(metricId, linkedAssets, visibleAssetIds, testVisibleAssetIds);
   }
 
+  public List<MetricObservability> getObservabilitySummaries(List<UUID> metricIds) {
+    List<MetricObservability> summaries = List.of();
+    if (!metricIds.isEmpty()) {
+      summaries =
+          observabilityBuilder.buildSummaries(
+              Entity.getEntityReferencesByIds(METRIC, metricIds, NON_DELETED));
+    }
+    return summaries;
+  }
+
   public ResultList<MetricHierarchyItem> listHierarchy(int limit, int offset, String query) {
     String nameLike = MetricGroupRepository.buildNameLike(query);
     HierarchyScan scan = scanUnrestrictedHierarchyRows(limit, offset, nameLike);

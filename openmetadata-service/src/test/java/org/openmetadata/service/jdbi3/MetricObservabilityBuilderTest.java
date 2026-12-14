@@ -153,6 +153,55 @@ class MetricObservabilityBuilderTest {
   }
 
   @Test
+  void buildSummariesReturnsOneHealthOnlyEntryPerMetric() {
+    EntityReference bare = new EntityReference().withId(UUID.randomUUID()).withType("metric");
+    EntityReference tooManyAssets =
+        new EntityReference().withId(UUID.randomUUID()).withType("metric");
+    EntityReference untested = new EntityReference().withId(UUID.randomUUID()).withType("metric");
+    MetricRepository repository = mock(MetricRepository.class);
+    when(repository.getAssetsWithDirection(bare.getId())).thenReturn(List.of());
+    when(repository.getAssetsWithDirection(tooManyAssets.getId()))
+        .thenThrow(new IllegalArgumentException("too many linked assets"));
+    when(repository.getAssetsWithDirection(untested.getId()))
+        .thenReturn(
+            List.of(
+                new MetricAssetDirection()
+                    .withAsset(table("source"))
+                    .withDirection(MetricAssetDirection.Direction.UPSTREAM)));
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    when(collectionDAO.relationshipDAO())
+        .thenReturn(mock(CollectionDAO.EntityRelationshipDAO.class));
+    MetricObservabilityBuilder builder =
+        new MetricObservabilityBuilder(repository, new SimpleMeterRegistry());
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      entity
+          .when(() -> Entity.getEntityReferencesByIds(any(), anyList(), any()))
+          .thenReturn(List.of());
+
+      List<MetricObservability> summaries =
+          builder.buildSummaries(List.of(bare, tooManyAssets, untested));
+
+      assertEquals(
+          List.of(bare, tooManyAssets, untested),
+          summaries.stream().map(MetricObservability::getMetric).toList());
+      assertEquals(
+          List.of(
+              MetricObservabilityReasonCode.NO_LINKED_ASSETS,
+              MetricObservabilityReasonCode.UNAVAILABLE,
+              MetricObservabilityReasonCode.NO_TERMINAL_RESULTS),
+          summaries.stream().map(MetricObservability::getReasonCode).toList());
+      summaries.forEach(
+          summary -> {
+            assertEquals(MetricHealth.UNKNOWN, summary.getHealth());
+            assertTrue(summary.getTests().isEmpty());
+            assertTrue(summary.getEvaluatedAt() > 0);
+          });
+    }
+  }
+
+  @Test
   void buildListsAViewableTableButWithholdsItsDataQualityWithoutTestVisibility() {
     UUID metricId = UUID.randomUUID();
     MetricRepository repository = mock(MetricRepository.class);
