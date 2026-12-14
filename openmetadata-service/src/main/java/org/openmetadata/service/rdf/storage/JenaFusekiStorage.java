@@ -1581,7 +1581,10 @@ public class JenaFusekiStorage implements RdfStorageInterface {
                 + "; non-admin SPARQL queries require openmetadata/fuseki with Policy AST support");
       }
       PushdownPlan<String> plan =
-          ListAccess.forFuseki(scope.subjectOrNull(), List.of(MetadataOperation.VIEW_BASIC));
+          ListAccess.forFuseki(
+              scope.subjectOrNull(),
+              List.of(MetadataOperation.VIEW_BASIC),
+              writeCapabilities().supportsOwnerInTeam());
       header = plan.query();
     }
     return header;

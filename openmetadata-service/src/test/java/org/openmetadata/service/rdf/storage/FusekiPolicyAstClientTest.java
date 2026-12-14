@@ -19,6 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mockStatic;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -32,7 +34,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -130,7 +131,7 @@ class FusekiPolicyAstClientTest {
   @Test
   void jenaFusekiStorageSendsPolicyAstHeaderAndFailsClosedWhenServerLacksCapability()
       throws Exception {
-    AtomicBoolean advertisePolicyAst = new AtomicBoolean(true);
+    AtomicReference<String> advertisedVersion = new AtomicReference<>("1");
     AtomicReference<String> receivedPolicyAstHeader = new AtomicReference<>();
 
     HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -141,8 +142,10 @@ class FusekiPolicyAstClientTest {
           exchange.getResponseHeaders().add(FusekiWriteCapabilities.LIMIT, "67108864");
           exchange.getResponseHeaders().add(FusekiWriteCapabilities.QUERY, "50000");
           exchange.getResponseHeaders().add(FusekiWriteCapabilities.UPDATE, "50000");
-          if (advertisePolicyAst.get()) {
-            exchange.getResponseHeaders().add(FusekiWriteCapabilities.POLICY_AST, "1");
+          if (advertisedVersion.get() != null) {
+            exchange
+                .getResponseHeaders()
+                .add(FusekiWriteCapabilities.POLICY_AST, advertisedVersion.get());
           }
           exchange.sendResponseHeaders(200, -1);
           exchange.close();
@@ -181,7 +184,7 @@ class FusekiPolicyAstClientTest {
       try (JenaFusekiStorage storage = new JenaFusekiStorage(config);
           MockedStatic<ListAccess> listAccessMock = mockStatic(ListAccess.class)) {
         listAccessMock
-            .when(() -> ListAccess.forFuseki(any(), any()))
+            .when(() -> ListAccess.forFuseki(any(), any(), eq(false)))
             .thenReturn(new PushdownPlan<>(expectedAst, true));
 
         // 1. Non-admin user query sends X-OpenMetadata-Policy-Ast header
@@ -205,8 +208,29 @@ class FusekiPolicyAstClientTest {
         assertNull(receivedPolicyAstHeader.get());
       }
 
-      // 3. When Fuseki does not advertise X-OpenMetadata-Policy-Ast, non-admin queries fail closed
-      advertisePolicyAst.set(false);
+      // 3. Only a dataset advertising version 2 gets the plan that refers to teams by id
+      String ownerInTeamAst =
+          "{\"op\":\"OWNER_IN_TEAM\",\"teams\":[\""
+              + UUID.randomUUID()
+              + "\"],\"members\":\""
+              + "0".repeat(64)
+              + "\"}";
+      advertisedVersion.set("2");
+      try (JenaFusekiStorage storage = new JenaFusekiStorage(config);
+          MockedStatic<ListAccess> listAccessMock = mockStatic(ListAccess.class)) {
+        listAccessMock
+            .when(() -> ListAccess.forFuseki(any(), any(), eq(false)))
+            .thenReturn(new PushdownPlan<>(expectedAst, true));
+        listAccessMock
+            .when(() -> ListAccess.forFuseki(any(), any(), eq(true)))
+            .thenReturn(new PushdownPlan<>(ownerInTeamAst, true));
+        storage.executeSparqlQuery(
+            "SELECT ?s WHERE { ?s ?p ?o }", "json", AccessScope.forUser(nonAdmin));
+        assertEquals(ownerInTeamAst, receivedPolicyAstHeader.get());
+      }
+
+      // 4. When Fuseki does not advertise X-OpenMetadata-Policy-Ast, non-admin queries fail closed
+      advertisedVersion.set(null);
       try (JenaFusekiStorage legacyStorage = new JenaFusekiStorage(config)) {
         assertThrows(
             RdfStorageUnsupportedException.class,
@@ -273,7 +297,9 @@ class FusekiPolicyAstClientTest {
 
       try (JenaFusekiStorage storage = new JenaFusekiStorage(config);
           MockedStatic<ListAccess> listAccessMock = mockStatic(ListAccess.class)) {
-        listAccessMock.when(() -> ListAccess.forFuseki(any(), any())).thenReturn(rendered);
+        listAccessMock
+            .when(() -> ListAccess.forFuseki(any(), any(), anyBoolean()))
+            .thenReturn(rendered);
 
         String result =
             storage.executeSparqlQuery(

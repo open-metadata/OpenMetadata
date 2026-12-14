@@ -17,6 +17,8 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  */
 public final class ListAccess {
   private static final FusekiPolicyAstRenderer FUSEKI_RENDERER = new FusekiPolicyAstRenderer();
+  private static final FusekiPolicyAstRenderer FUSEKI_OWNER_IN_TEAM_RENDERER =
+      FusekiPolicyAstRenderer.withOwnerInTeam();
 
   private ListAccess() {}
 
@@ -78,27 +80,36 @@ public final class ListAccess {
 
   /**
    * Compiles and caches the canonical Fuseki JSON Policy AST ({@link Bound#LOWER_BOUND}) for the
-   * caller.
+   * caller. {@code ownerInTeam} is true for a Fuseki that advertises protocol version 2, which
+   * takes large teams by id ({@code OWNER_IN_TEAM}).
    */
   public static PushdownPlan<String> forFuseki(
-      SubjectContext subject, List<MetadataOperation> operations) {
+      SubjectContext subject, List<MetadataOperation> operations, boolean ownerInTeam) {
     PushdownPlan<String> plan;
     if (subject.isAdmin()) {
       plan = new PushdownPlan<>("{\"op\":\"TRUE\"}", true);
     } else {
-      String cacheScope = "fuseki:" + operationsKey(operations);
       plan =
           PolicyPushdownCache.get(
-              cacheScope, subject, () -> renderFuseki(forAllResources(subject, operations)));
+              fusekiCacheScope(operations, ownerInTeam),
+              subject,
+              () -> renderFuseki(forAllResources(subject, operations), ownerInTeam));
     }
     return plan;
   }
 
-  static PushdownPlan<String> renderFuseki(RowFilter filter) {
+  /** Plans for the two protocol versions never share a cache entry. */
+  static String fusekiCacheScope(List<MetadataOperation> operations, boolean ownerInTeam) {
+    return (ownerInTeam ? "fuseki:v2:" : "fuseki:") + operationsKey(operations);
+  }
+
+  static PushdownPlan<String> renderFuseki(RowFilter filter, boolean ownerInTeam) {
+    FusekiPolicyAstRenderer renderer =
+        ownerInTeam ? FUSEKI_OWNER_IN_TEAM_RENDERER : FUSEKI_RENDERER;
     return switch (filter) {
       case RowFilter.AllRows ignored -> new PushdownPlan<>("{\"op\":\"TRUE\"}", true);
       case RowFilter.NoRows ignored -> new PushdownPlan<>("{\"op\":\"FALSE\"}", true);
-      case RowFilter.Where where -> FUSEKI_RENDERER.render(where.predicate(), Bound.LOWER_BOUND);
+      case RowFilter.Where where -> renderer.render(where.predicate(), Bound.LOWER_BOUND);
     };
   }
 

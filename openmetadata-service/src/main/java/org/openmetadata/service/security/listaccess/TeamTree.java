@@ -37,14 +37,26 @@ public interface TeamTree {
     }
   }
 
-  /** {@code complete} is true when every live member user of the teams is enumerated in {@code users}. */
-  record TeamMembers(Set<UUID> users, boolean complete) {
+  /**
+   * {@code complete} is true when every live member user of the teams is enumerated in {@code
+   * users}. {@code digest} is the {@link MembershipDigest} of every live member, or null when there
+   * are too many to load; a team set above the listing cap keeps the digest without the ids.
+   */
+  record TeamMembers(Set<UUID> users, boolean complete, String digest) {
     public TeamMembers {
       users = Set.copyOf(users);
     }
 
+    public TeamMembers(Set<UUID> users, boolean complete) {
+      this(users, complete, complete ? MembershipDigest.of(users) : null);
+    }
+
     public static TeamMembers unexpanded() {
-      return new TeamMembers(Set.of(), false);
+      return new TeamMembers(Set.of(), false, null);
+    }
+
+    static TeamMembers digestOnly(Set<UUID> users) {
+      return new TeamMembers(Set.of(), false, MembershipDigest.of(users));
     }
   }
 }

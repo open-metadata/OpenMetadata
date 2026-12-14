@@ -293,7 +293,9 @@ class PolicyPushdownSoundnessTest {
           complete ? new TeamSubtree(Set.copyOf(teams), true) : TeamSubtree.tooLarge(),
           snapshot.subtreeOf(root));
       assertEquals(
-          complete ? new TeamMembers(Set.copyOf(users), true) : TeamMembers.unexpanded(),
+          complete
+              ? new TeamMembers(Set.copyOf(users), true)
+              : TeamMembers.digestOnly(Set.copyOf(users)),
           snapshot.membersOf(Set.of(root)));
     }
   }

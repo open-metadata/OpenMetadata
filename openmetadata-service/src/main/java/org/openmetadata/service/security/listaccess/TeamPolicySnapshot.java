@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
@@ -42,6 +43,9 @@ final class TeamPolicySnapshot implements TeamTree {
   // SQL can check live membership. Search can omit allowed hits when expansion is incomplete.
   static final int MAX_SUBTREE_TEAMS = 2_000;
   static final int MAX_SUBTREE_USERS = 2_000;
+  // Fuseki checks members up to this many by digest
+  // (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id).
+  static final int MAX_DIGEST_USERS = 20_000;
 
   private static final AtomicLong SNAPSHOT_REVISION = new AtomicLong();
   private static volatile Ticker ticker = Ticker.systemTicker();
@@ -151,13 +155,24 @@ final class TeamPolicySnapshot implements TeamTree {
             .map(edge -> UUID.fromString(edge.getToId()))
             .distinct()
             .toList();
+    return membersFrom(memberIds, TeamPolicySnapshot::liveUsers);
+  }
+
+  /**
+   * The live members of {@code memberIds}: listed up to {@link #MAX_SUBTREE_USERS}, kept only as a
+   * digest up to {@link #MAX_DIGEST_USERS}, and not loaded above that.
+   */
+  static TeamMembers membersFrom(
+      List<UUID> memberIds, Function<List<UUID>, Set<UUID>> liveUsersOf) {
     TeamMembers result;
     if (memberIds.isEmpty()) {
       result = new TeamMembers(Set.of(), true);
-    } else if (memberIds.size() > MAX_SUBTREE_USERS) {
+    } else if (memberIds.size() > MAX_DIGEST_USERS) {
       result = TeamMembers.unexpanded();
+    } else if (memberIds.size() > MAX_SUBTREE_USERS) {
+      result = TeamMembers.digestOnly(liveUsersOf.apply(memberIds));
     } else {
-      result = new TeamMembers(liveUsers(memberIds), true);
+      result = new TeamMembers(liveUsersOf.apply(memberIds), true);
     }
     return result;
   }
