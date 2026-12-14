@@ -17,7 +17,8 @@
  * the sample data, the empty state, and who is offered Delete. Replaces
  * playwright/e2e/Features/SampleDataTableOperations.spec.ts. Real page, real
  * tab; only the network is mocked. That DELETE removes the stored sample data
- * is TableResourceIT's job.
+ * has no Java IT yet, so the spec's "should delete sample data and show empty
+ * state after confirmation" stays in Playwright.
  */
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -290,10 +291,6 @@ describe('Sample Data tab', suiteTimeout(120_000), () => {
 
     test('confirming the delete removes the sample data and shows the empty state', async () => {
       await openDeleteModal();
-      const confirmation = page.getByTestId('confirmation-text-input');
-      if (confirmation.query()) {
-        await userEvent.fill(confirmation, 'DELETE');
-      }
 
       await expect.element(page.getByTestId('confirm-button')).toBeEnabled();
 
