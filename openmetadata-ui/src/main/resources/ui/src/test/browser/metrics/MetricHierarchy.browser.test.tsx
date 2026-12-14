@@ -277,9 +277,11 @@ describe('Metric hierarchy on the list page', () => {
 
       await search(CHILD.name, hierarchyQueries);
 
-      // The root stays because its child matches; the other root goes.
+      // The root stays because its child matches; the other root goes, and
+      // the page expands the root so the matched child shows.
       await expect.element(exactText(OTHER.name)).not.toBeInTheDocument();
       await expect.element(exactText(ROOT.name)).toBeVisible();
+      await expect.element(exactText(CHILD.name)).toBeVisible();
 
       await search(ROOT.name, hierarchyQueries);
       await userEvent.click(page.getByRole('button', { name: 'Status' }));
