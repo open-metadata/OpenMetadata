@@ -560,14 +560,6 @@ export const fillContractName = async (page: Page, name: string) => {
   await page.getByTestId('contract-name').locator('input').fill(name);
 };
 
-export const selectContractStatus = async (page: Page, status: string) => {
-  await selectDropdownOption({
-    page,
-    testId: 'contract-status',
-    optionName: status,
-  });
-};
-
 /**
  * Picks through chooseSelectOption, which reopens a scroll-closed popover.
  * The typed filter is Autocomplete state, so its ArrowDown reopen keeps it.
@@ -607,7 +599,7 @@ export const selectContractOwners = async (page: Page, names: string[]) => {
  * A core Autocomplete does not select on Enter, and a single-select one
  * ignores a pick while it holds a chip, so a previous pick is removed first.
  */
-export const pickContractAutocompleteOption = async (
+const pickContractAutocompleteOption = async (
   page: Page,
   testId: string,
   value: string
@@ -630,10 +622,7 @@ export const pickContractAutocompleteOption = async (
 };
 
 /** The availability time is a segmented field: focus the hour, then type HHmm. */
-export const fillContractAvailabilityTime = async (
-  page: Page,
-  time: string
-) => {
+const fillContractAvailabilityTime = async (page: Page, time: string) => {
   await page.getByTestId('availability').locator('[data-type="hour"]').click();
   await page.keyboard.type(time.replace(':', ''));
 };

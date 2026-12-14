@@ -174,7 +174,6 @@ public class RdfRepository {
   private final RdfDatasetManager datasetManager;
   private final RdfStorageInterface storageService;
   private final AtomicLong appendBudgetOverrideBytes = new AtomicLong(0);
-  private final RdfStorageInterface materializationStorageService;
   private final JsonLdTranslator translator;
   // Renders an entity as stored for the REST API, references to deleted entities included; the
   // graph translator leaves those out.
@@ -232,12 +231,10 @@ public class RdfRepository {
       this.delivery = RdfWriteDelivery.DIRECT;
       this.inferenceRuleRepository =
           new InferenceRuleRepository(
-              Entity.getCollectionDAO().rdfInferenceRuleDAO(),
-              Clock.systemUTC(),
-              config.getBaseUri().toString());
-      this.materializationStorageService = datasetManager.routedStorage(delivery);
+              Entity.getCollectionDAO().rdfInferenceRuleDAO(), config.getBaseUri().toString());
       this.storageService =
-          servingChain(materializationStorageService, inferenceRuleRepository, assertedOnlyQueries);
+          servingChain(
+              datasetManager.routedStorage(delivery), inferenceRuleRepository, assertedOnlyQueries);
       this.translator =
           new JsonLdTranslator(
               JsonUtils.getObjectMapper(),
@@ -260,7 +257,6 @@ public class RdfRepository {
       this.delivery = RdfWriteDelivery.DIRECT;
       this.inferenceRuleRepository = null;
       this.storageService = null;
-      this.materializationStorageService = null;
       this.translator = null;
       this.documentTranslator = null;
       LOG.info("RDF Repository disabled");
@@ -280,14 +276,14 @@ public class RdfRepository {
     this.inferenceRuleRepository = base.inferenceRuleRepository;
     if (datasetManager == null) {
       // Without dataset routing there is no pause to meet; only who owns a failure changes.
-      this.materializationStorageService = base.materializationStorageService;
       this.storageService = base.storageService;
     } else {
-      this.materializationStorageService = datasetManager.routedStorage(delivery);
       // Graph tracking is shared, so a graph the view creates is known to every query.
       this.storageService =
           servingChain(
-              materializationStorageService, inferenceRuleRepository, base.assertedOnlyQueries);
+              datasetManager.routedStorage(delivery),
+              inferenceRuleRepository,
+              base.assertedOnlyQueries);
     }
   }
 
@@ -324,7 +320,7 @@ public class RdfRepository {
       LOG.warn(
           "rdf.inferenceEnabled, defaultInferenceLevel, cacheInferredTriples and "
               + "maxInMemoryInferenceTriples are ignored: OpenMetadata no longer runs reasoners in "
-              + "its own process. Enable materializedInferenceEnabled to query custom rules.");
+              + "its own process. Enable materializedInferenceEnabled to query saved inference graphs in Fuseki.");
     }
   }
 
@@ -358,7 +354,6 @@ public class RdfRepository {
     this.delivery = RdfWriteDelivery.DIRECT;
     this.inferenceRuleRepository = null;
     this.storageService = storageService;
-    this.materializationStorageService = storageService;
     this.translator = translator;
     this.documentTranslator = translator;
     this.relationshipTypeResolverSupplier = relationshipTypeResolverSupplier;
@@ -1927,8 +1922,8 @@ public class RdfRepository {
   }
 
   /**
-   * Runs a read query against asserted data only. Fuseki's union default graph also holds the
-   * graphs materialized inference writes, so a query that must not see derived triples, such as
+   * Runs a read query against asserted data only. Fuseki's union default graph also holds saved
+   * inference graphs, so a query that must not see derived triples, such as
    * one at inference level {@code none}, is restricted to the other graphs. A query that declares
    * its own dataset with FROM or FROM NAMED runs as written.
    */
@@ -1951,8 +1946,7 @@ public class RdfRepository {
   }
 
   /**
-   * Whether custom inference rules are materialized into named graphs inside the triplestore, the
-   * only form of inference OpenMetadata answers. Static so status reporting needs no repository.
+   * Whether SPARQL queries can read saved custom inference graphs in Fuseki.
    */
   public static boolean supportsMaterializedInference(final RdfConfiguration rdfConfiguration) {
     return Boolean.TRUE.equals(rdfConfiguration.getMaterializedInferenceEnabled())
@@ -1998,9 +1992,8 @@ public class RdfRepository {
   }
 
   /**
-   * Runs a query at an inference level. Only materialized custom rules are available: their
-   * named graphs are part of the store's union graph, so the query runs unchanged. OpenMetadata
-   * never builds an inference model in its own heap; other levels report they are unavailable.
+   * Runs a query at a supported inference level. Custom inference uses the saved per-rule named
+   * graphs in Fuseki's union default graph.
    */
   public InferenceQueryResult executeSparqlQueryWithInferenceResult(
       final String query,
@@ -4003,20 +3996,6 @@ public class RdfRepository {
     }
 
     storageService.executeSparqlUpdate(update);
-  }
-
-  public void executeInferenceMaterializationUpdate(final String update) {
-    if (!isEnabled()) {
-      throw new IllegalStateException("RDF not enabled");
-    }
-    materializationStorageService.executeSparqlUpdate(update);
-  }
-
-  public long getGraphTripleCount(final String graphUri) {
-    if (!isEnabled()) {
-      throw new IllegalStateException("RDF not enabled");
-    }
-    return materializationStorageService.getTripleCount(graphUri);
   }
 
   /** Total triples across all graphs in this repository's dataset. */

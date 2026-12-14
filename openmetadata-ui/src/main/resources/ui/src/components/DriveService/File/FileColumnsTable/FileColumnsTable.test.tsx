@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { File } from '../../../../generated/entity/data/file';
@@ -22,6 +22,7 @@ import {
 } from '../../../../generated/entity/data/table';
 import { LabelType, State } from '../../../../generated/type/tagLabel';
 import { ENTITY_PERMISSIONS } from '../../../../mocks/Permissions.mock';
+import Table from '../../../common/Table/TableV2';
 import FileColumnsTable from './FileColumnsTable';
 
 jest.mock('../../../../utils/EntityNameUtils', () => ({
@@ -398,5 +399,44 @@ describe('FileColumnsTable', () => {
     expect(getRenderedProps('glossary', mockColumns[0]).hasTagEditAccess).toBe(
       false
     );
+  });
+});
+
+describe('FileColumnsTable column search', () => {
+  const lastTableProps = () => (Table as jest.Mock).mock.calls.at(-1)[0];
+  const rowNames = () =>
+    lastTableProps().dataSource.map((column: Column) => column.name);
+
+  beforeEach(() => {
+    mockUseGenericContextResult.data = mockFileDetails;
+    mockUseGenericContextResult.permissions = ENTITY_PERMISSIONS;
+  });
+
+  it('filters the columns by description and display name', () => {
+    renderFileColumnsTable();
+
+    expect(rowNames()).toEqual(['id', 'name']);
+    expect(lastTableProps().searchProps.searchValue).toBe('');
+
+    act(() => lastTableProps().searchProps.onSearch('personal'));
+
+    expect(rowNames()).toEqual(['name']);
+    expect(lastTableProps().searchProps.searchValue).toBe('personal');
+
+    act(() => lastTableProps().searchProps.onSearch('id column'));
+
+    expect(rowNames()).toEqual(['id']);
+  });
+
+  it('shows the no-results placeholder when nothing matches', () => {
+    renderFileColumnsTable();
+
+    act(() => lastTableProps().searchProps.onSearch('no-such-column'));
+
+    expect(rowNames()).toEqual([]);
+
+    render(lastTableProps().locale.emptyText);
+
+    expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
   });
 });

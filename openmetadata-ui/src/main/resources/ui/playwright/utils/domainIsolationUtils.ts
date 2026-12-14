@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { APIRequestContext, Page } from '@playwright/test';
+import { APIRequestContext } from '@playwright/test';
 import { Domain } from '../support/domain/Domain';
 import { UserClass } from '../support/user/UserClass';
 
@@ -53,24 +53,4 @@ export const assignDomainOnlyAccess = async (
       },
     ],
   });
-};
-
-const waitForDomainSearch = (page: Page, domain: Domain) =>
-  page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/v1/search/query') &&
-      response.url().includes(encodeURIComponent(domain.data.name))
-  );
-
-// The admin-facing domain views (navbar dropdown tree and the domains listing page) are
-// server-side paginated over every domain, so a freshly created domain can land off the
-// first page in a busy environment. Searching by name scopes the view to the target
-// domain before asserting, keeping the admin isolation specs deterministic.
-export const searchDomainInDropdownTree = async (
-  page: Page,
-  domain: Domain
-) => {
-  const searchResponse = waitForDomainSearch(page, domain);
-  await page.getByTestId('domain-dropdown-search').fill(domain.data.name);
-  await searchResponse;
 };

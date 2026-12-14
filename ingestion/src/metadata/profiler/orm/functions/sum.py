@@ -57,6 +57,13 @@ def _(element, compiler, **kw):
     return f"SUM(CAST({proc} AS NUMERIC))"
 
 
+@compiles(SumFn, Dialects.Exasol)
+def _(element, compiler, **kw):
+    """Exasol has no 32-bit integers to overflow, and a BIGINT cast would round DECIMAL and DOUBLE values"""
+    proc = compiler.process(element.clauses, **kw)
+    return f"SUM({proc})"
+
+
 @compiles(SumFn, Dialects.MySQL)
 def _(element, compiler, **kw):
     """MySQL uses (UN)SIGNED INTEGER to cast to BIGINT

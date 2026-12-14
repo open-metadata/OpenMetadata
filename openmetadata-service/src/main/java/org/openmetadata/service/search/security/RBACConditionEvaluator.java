@@ -130,6 +130,34 @@ public class RBACConditionEvaluator {
         });
   }
 
+  /**
+   * The caller's policy rewritten for the Data Insights snapshot copy, exact only when every
+   * partition renders exactly on its own target. Cached per subject beside the live predicate.
+   */
+  public DataInsightSnapshotPolicy.Rewrite compileSnapshotRewrite(SubjectContext subjectContext) {
+    String cacheScope = "rbac-snapshot:" + System.identityHashCode(this);
+    return PolicyPushdownCache.get(
+        cacheScope,
+        subjectContext,
+        () -> {
+          CompiledPredicate compiled = compileCachedPredicate(subjectContext);
+          DataInsightSnapshotPolicy.Rewrite rewrite =
+              DataInsightSnapshotPolicy.rewrite(compiled.predicate());
+          return rewrite.withExact(rewrite.exact() && rendersExactly(rewrite, compiled.exact()));
+        });
+  }
+
+  private boolean rendersExactly(DataInsightSnapshotPolicy.Rewrite rewrite, boolean liveExact) {
+    return rewrite.partitions().stream()
+        .allMatch(
+            partition ->
+                partition.target() == SearchPolicyPushdown.Target.DI_SNAPSHOT
+                    ? new SearchPolicyPushdown(queryBuilderFactory, partition.target())
+                        .render(partition.rows(), PolicyPushdown.Bound.LOWER_BOUND)
+                        .exact()
+                    : liveExact);
+  }
+
   public OMQueryBuilder evaluateConditions(SubjectContext subjectContext) {
     return evaluatePlan(subjectContext).query();
   }
