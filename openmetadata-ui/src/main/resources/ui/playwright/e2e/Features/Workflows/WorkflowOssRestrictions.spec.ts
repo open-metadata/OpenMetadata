@@ -213,7 +213,7 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
         await chooseSelectOption(
           strategyTrigger,
           page.getByTestId(
-            'user-approval-empty-assignee-strategy-owners-then-assignAdmins'
+            'user-approval-empty-assignee-strategy-serviceAndDomainOwners'
           ),
           strategyTrigger.filter({
             hasText: 'Service and domain owners, then assign to admins',
@@ -258,10 +258,12 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
         ).find((node) => node.name === 'ApprovalTask');
 
         expect(savedApprovalNode?.config?.approvalThreshold).toBe(2);
-        expect(savedApprovalNode?.config?.assignees?.cascadeOwners).toBe(true);
+        expect(
+          savedApprovalNode?.config?.assignees?.cascadeOwners
+        ).toBeUndefined();
         expect(
           savedApprovalNode?.config?.assignees?.emptyAssigneeStrategy
-        ).toBe('assignAdmins');
+        ).toBe('serviceAndDomainOwners');
 
         await saveResponse;
         await waitForAllLoadersToDisappear(page);

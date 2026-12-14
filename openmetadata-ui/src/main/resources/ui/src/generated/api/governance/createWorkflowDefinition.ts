@@ -489,8 +489,9 @@ export interface Assignees {
      */
     candidates?: EntityReference[];
     /**
-     * When no reviewer or owner of the asset resolves, assign its service's owners, and when
-     * those resolve to no one, its domains' owners. Runs before emptyAssigneeStrategy.
+     * Deprecated: use emptyAssigneeStrategy 'serviceAndDomainOwners'. Still honoured: when no
+     * reviewer or owner of the asset resolves, assign its service's owners, and when those
+     * resolve to no one, its domains' owners, before emptyAssigneeStrategy runs.
      */
     cascadeOwners?: boolean;
     /**
@@ -499,6 +500,8 @@ export interface Assignees {
      * workflow-managed tasks unassigned); 'assignAdmins' falls back to all platform admins,
      * excluding the requester so self-approval can never happen. 'wait' creates an unassigned
      * task when no eligible assignee is available, without auto-approval or an admin fallback.
+     * 'serviceAndDomainOwners' assigns the asset's service's owners, then, when those resolve
+     * to no one, its domains' owners, then falls back to the admins as 'assignAdmins' does.
      */
     emptyAssigneeStrategy?: EmptyAssigneeStrategy;
 }
@@ -509,10 +512,13 @@ export interface Assignees {
  * workflow-managed tasks unassigned); 'assignAdmins' falls back to all platform admins,
  * excluding the requester so self-approval can never happen. 'wait' creates an unassigned
  * task when no eligible assignee is available, without auto-approval or an admin fallback.
+ * 'serviceAndDomainOwners' assigns the asset's service's owners, then, when those resolve
+ * to no one, its domains' owners, then falls back to the admins as 'assignAdmins' does.
  */
 export enum EmptyAssigneeStrategy {
     AssignAdmins = "assignAdmins",
     None = "none",
+    ServiceAndDomainOwners = "serviceAndDomainOwners",
     Wait = "wait",
 }
 

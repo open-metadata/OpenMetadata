@@ -10,12 +10,36 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { NoApproverChoice } from './UserApprovalForm.constants';
+import { EmptyAssigneeStrategy } from '../../../../generated/governance/workflows/elements/nodes/userTask/userApprovalTask';
 
-// cascadeOwners runs before the strategy, so an option asking service and domain owners first
-// names the strategy that follows. The id is also the option's test id suffix.
-export const noApproverChoiceId = ({
+interface StoredNoApproverSettings {
+  cascadeOwners?: boolean;
+  emptyAssigneeStrategy?: EmptyAssigneeStrategy;
+}
+
+/**
+ * The strategy a stored step shows. The deprecated cascadeOwners flag with the admin fallback is
+ * the serviceAndDomainOwners strategy
+ * (ADR:2026-12-14-the-service-and-domain-owner-fallback-is-an-empty-assignee-strategy).
+ */
+export const readEmptyAssigneeStrategy = ({
   cascadeOwners,
-  strategy,
-}: NoApproverChoice): string =>
-  cascadeOwners ? `owners-then-${strategy}` : strategy;
+  emptyAssigneeStrategy,
+}: StoredNoApproverSettings): EmptyAssigneeStrategy =>
+  cascadeOwners && emptyAssigneeStrategy === EmptyAssigneeStrategy.AssignAdmins
+    ? EmptyAssigneeStrategy.ServiceAndDomainOwners
+    : emptyAssigneeStrategy ?? EmptyAssigneeStrategy.None;
+
+/**
+ * Whether a save keeps the deprecated flag: only when it pairs with a strategy other than the
+ * admin fallback, which no option shows, and that strategy is saved unchanged, so who is asked
+ * does not change without the admin choosing it.
+ */
+export const keepsDeprecatedCascade = (
+  stored: StoredNoApproverSettings,
+  savedStrategy: EmptyAssigneeStrategy
+): boolean =>
+  Boolean(stored.cascadeOwners) &&
+  readEmptyAssigneeStrategy(stored) !==
+    EmptyAssigneeStrategy.ServiceAndDomainOwners &&
+  savedStrategy === readEmptyAssigneeStrategy(stored);

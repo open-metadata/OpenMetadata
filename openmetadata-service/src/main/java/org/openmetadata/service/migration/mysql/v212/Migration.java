@@ -25,6 +25,7 @@ import org.openmetadata.service.migration.utils.v212.DataProductLineageSelfLoopR
 import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
 import org.openmetadata.service.migration.utils.v212.LogicalTestSuitePipelineMigration;
 import org.openmetadata.service.migration.utils.v212.RelationshipTypeRepair;
+import org.openmetadata.service.migration.utils.v212.ServiceAndDomainOwnersStrategyMigration;
 
 public class Migration extends MigrationProcessImpl {
 
@@ -80,5 +81,13 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         DataProductLineageRebuild.STEP_NAME,
         () -> DataProductLineageRebuild.rebuildAll(handle, MYSQL));
+    // The owner fallback that asks service owners, then domain owners, then admins became an
+    // empty-assignee strategy; stored approval steps pairing cascadeOwners with assignAdmins move
+    // to it.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        ServiceAndDomainOwnersStrategyMigration.STEP_NAME,
+        () -> ServiceAndDomainOwnersStrategyMigration.migrate(handle, MYSQL));
   }
 }

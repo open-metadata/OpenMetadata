@@ -110,12 +110,13 @@
               "default": []
             },
             "emptyAssigneeStrategy": {
-              "description": "Strategy applied when no reviewers, owners, or candidates resolve to assignees. 'none' keeps the default behavior (the gateway auto-approves event-driven approvals and leaves workflow-managed tasks unassigned); 'assignAdmins' falls back to all platform admins, excluding the requester so self-approval can never happen. 'wait' creates an unassigned task when no eligible assignee is available, without auto-approval or an admin fallback.",
+              "description": "Strategy applied when no reviewers, owners, or candidates resolve to assignees. 'none' keeps the default behavior (the gateway auto-approves event-driven approvals and leaves workflow-managed tasks unassigned); 'assignAdmins' falls back to all platform admins, excluding the requester so self-approval can never happen. 'wait' creates an unassigned task when no eligible assignee is available, without auto-approval or an admin fallback. 'serviceAndDomainOwners' assigns the asset's service's owners, then, when those resolve to no one, its domains' owners, then falls back to the admins as 'assignAdmins' does.",
               "type": "string",
               "enum": [
                 "none",
                 "assignAdmins",
-                "wait"
+                "wait",
+                "serviceAndDomainOwners"
               ],
               "default": "none"
             },
@@ -124,7 +125,7 @@
               "type": "boolean"
             },
             "cascadeOwners": {
-              "description": "When no reviewer or owner of the asset resolves, assign its service's owners, and when those resolve to no one, its domains' owners. Runs before emptyAssigneeStrategy.",
+              "description": "Deprecated: use emptyAssigneeStrategy 'serviceAndDomainOwners'. Still honoured: when no reviewer or owner of the asset resolves, assign its service's owners, and when those resolve to no one, its domains' owners, before emptyAssigneeStrategy runs.",
               "type": "boolean"
             }
           },

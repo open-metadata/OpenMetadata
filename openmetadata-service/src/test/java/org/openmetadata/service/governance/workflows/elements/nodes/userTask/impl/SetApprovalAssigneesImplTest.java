@@ -212,8 +212,49 @@ class SetApprovalAssigneesImplTest {
     assertEquals("[\"<#E::user::contract_owner>\"]", capturedVars.get("ApprovalTask_assignees"));
   }
 
+  @Test
+  void serviceAndDomainOwnersStrategyAssignsServiceOwnersFirst() {
+    givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
+    givenAdmins("root");
+    when(assigneesExpr.getValue(execution)).thenReturn(SERVICE_AND_DOMAIN_OWNERS);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::svc_owner>\"]", capturedVars.get("ApprovalTask_assignees"));
+  }
+
+  @Test
+  void serviceAndDomainOwnersStrategyFallsBackToDomainOwners() {
+    givenUnownedTable(List.of(), List.of(user("steward")));
+    givenAdmins("root");
+    when(assigneesExpr.getValue(execution)).thenReturn(SERVICE_AND_DOMAIN_OWNERS);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::steward>\"]", capturedVars.get("ApprovalTask_assignees"));
+  }
+
+  @Test
+  void serviceAndDomainOwnersStrategyFallsBackToAdminsWhenNoOwnerResolves() {
+    givenUnownedTable(List.of(), List.of());
+    givenAdmins("root");
+    when(assigneesExpr.getValue(execution)).thenReturn(SERVICE_AND_DOMAIN_OWNERS);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::root>\"]", capturedVars.get("ApprovalTask_assignees"));
+    assertEquals(true, capturedVars.get("hasAssignees"));
+  }
+
+  @Test
+  void theDeprecatedCascadeFlagStillAsksOwnersBeforeAnotherStrategy() {
+    givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
+    when(assigneesExpr.getValue(execution))
+        .thenReturn(
+            "{\"addReviewers\":true,\"cascadeOwners\":true,\"emptyAssigneeStrategy\":\"none\"}");
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::svc_owner>\"]", capturedVars.get("ApprovalTask_assignees"));
+  }
+
   private static final String CASCADE =
       "{\"addReviewers\":true,\"cascadeOwners\":true,\"emptyAssigneeStrategy\":\"assignAdmins\"}";
+
+  private static final String SERVICE_AND_DOMAIN_OWNERS =
+      "{\"addReviewers\":true,\"emptyAssigneeStrategy\":\"serviceAndDomainOwners\"}";
 
   @Mock private DelegateExecution execution;
   @Mock private Expression assigneesExpr;

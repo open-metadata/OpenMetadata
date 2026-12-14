@@ -1,6 +1,8 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl;
 
+import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.ASSIGN_ADMINS;
 import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.NONE;
+import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.SERVICE_AND_DOMAIN_OWNERS;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -42,8 +44,15 @@ public record AssigneeRule(
     return Boolean.TRUE.equals(addDomainOwners);
   }
 
+  // The deprecated cascadeOwners flag still asks service and domain owners, with any strategy
+  // (ADR:2026-12-14-the-service-and-domain-owner-fallback-is-an-empty-assignee-strategy).
   public boolean cascadesOwners() {
-    return Boolean.TRUE.equals(cascadeOwners);
+    return Boolean.TRUE.equals(cascadeOwners) || emptyStrategy() == SERVICE_AND_DOMAIN_OWNERS;
+  }
+
+  public boolean fallsBackToAdmins() {
+    final EmptyAssigneeStrategy strategy = emptyStrategy();
+    return strategy == ASSIGN_ADMINS || strategy == SERVICE_AND_DOMAIN_OWNERS;
   }
 
   // A stored definition may carry the key with a null value; it means the default, none.
