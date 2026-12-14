@@ -23,7 +23,6 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DataContract } from '../../../generated/entity/data/dataContract';
 import { Operation } from '../../../generated/entity/policies/policy';
-import { queryClient } from '../../../queryClient';
 import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
 import {
   ContractServer,
@@ -109,8 +108,6 @@ let server: ContractServer;
  * shown its controls are the persona's.
  */
 const mount = async (persona: Persona, stored?: DataContract) => {
-  // Permissions are cached on the app's client across a file's tests.
-  queryClient.clear();
   server = serveDataContracts(TABLE, stored);
   await mountEntityPage(entityConfig('Table'), persona, withToasts());
   await openContractTab();
