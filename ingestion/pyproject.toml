@@ -41,7 +41,7 @@ typing = [
     "types-requests",
     "pandas-stubs~=2.2",
     "scipy-stubs",
-    "basedpyright==1.39.3",
+    "basedpyright==1.40.2",
 ]
 
 dev = [
@@ -62,7 +62,7 @@ test = [
     { include-group = "exasol-test" },
     "nox",
     "basedpyright",
-    "pytest==9.0.3",
+    "pytest==9.2.0",
     "pytest-cov",
     "pytest-xdist~=3.5",
     "pytest-order",
@@ -75,7 +75,7 @@ test = [
     "testcontainers~=4.8.0",
     "skops",
     "socksio==1.*",
-    "minio==7.2.5",
+    "minio==7.2.20",
     "kafka-python==2.3.2",
     "locust~=2.32.0",
 ]
@@ -94,15 +94,15 @@ exasol-test = [
 
 generation = [
     { include-group = "style" },
-    "uvloop==0.21.0",
-    "datamodel-code-generator==0.83.0",
+    "uvloop==0.24.0",
+    "datamodel-code-generator==0.92.0",
 ]
 
 coverage = [{ include-group = "bootstrap" }, "coverage[toml]"]
 
 bootstrap = ["pip", "tomli>=2; python_version < '3.11'"]
 
-dialect-compat = ["sqlalchemy-ibmi==0.9.3"]
+dialect-compat = ["sqlalchemy-ibmi==0.9.4"]
 
 [tool.uv]
 required-version = "==0.13.4"
