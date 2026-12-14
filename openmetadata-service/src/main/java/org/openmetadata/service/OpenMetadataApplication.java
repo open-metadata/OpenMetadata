@@ -146,6 +146,7 @@ import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.governance.approval.ChangeRequestRecoveryScheduler;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChangeFanOut;
 import org.openmetadata.service.governance.workflows.trigger.WorkflowDispatcherSource;
 import org.openmetadata.service.jdbi3.BulkExecutor;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -248,6 +249,7 @@ import org.openmetadata.service.socket.SocketAddressFilter;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.swagger.SwaggerBundle;
 import org.openmetadata.service.swagger.SwaggerBundleConfiguration;
+import org.openmetadata.service.tasks.DerivedAssigneeRefreshJob;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.CustomParameterNameProvider;
 import org.openmetadata.service.util.PerRequestContextCleaner;
@@ -631,6 +633,8 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
         OntologyPackInstallJobManager.HANDLER_NAME, OntologyPackInstallJobHandler.createDefault());
     registry.register(new ContextMemoryExtractionJobHandler());
     registry.register(new MemoryGlossaryDerivationJobHandler());
+    registry.register(new InheritedChangeFanOut());
+    registry.register(new DerivedAssigneeRefreshJob());
     return registry;
   }
 

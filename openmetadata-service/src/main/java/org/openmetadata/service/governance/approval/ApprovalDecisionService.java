@@ -379,6 +379,31 @@ public final class ApprovalDecisionService {
         });
   }
 
+  /**
+   * Withdraws the automatic approval recorded for a review step whose resolution then failed, while
+   * the request still waits on that revision: the step stays open, so nobody approved it.
+   */
+  public static void withdrawAutomaticApproval(UUID changeRequestId, int revisionNumber) {
+    ChangeRequest request = ChangeRequestService.get(changeRequestId);
+    EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
+    repository.executeInTransaction(
+        () -> {
+          repository.getDao().findJsonByIdForUpdate(request.getEntityId(), Include.ALL);
+          ChangeRequest locked =
+              ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(request.getId());
+          ApprovalDecision automatic =
+              locked.getStatus() == ChangeRequestStatus.PENDING
+                      && Objects.equals(locked.getActiveRevisionNumber(), revisionNumber)
+                  ? existingWholeDecision(
+                      ChangeRequestService.activeRevision(locked).getId(), GOVERNANCE_BOT)
+                  : null;
+          if (automatic != null) {
+            ChangeRequestService.dao().approvalDecisionDAO().delete(automatic.getId());
+          }
+          return locked;
+        });
+  }
+
   public static List<ApprovalDecision> decisions(UUID revisionId) {
     return ChangeRequestService.dao().approvalDecisionDAO().listByRevision(revisionId);
   }

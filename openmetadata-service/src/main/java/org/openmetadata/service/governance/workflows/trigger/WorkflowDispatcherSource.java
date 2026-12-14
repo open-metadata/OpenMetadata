@@ -34,6 +34,7 @@ public final class WorkflowDispatcherSource implements ConsumerSource {
                 shared.starter(),
                 pending,
                 WorkflowEventChecks::handleTagRecognizerFeedback,
+                WorkflowEventChecks::handleParentChange,
                 shared.subscriptions()::atEpoch,
                 WorkflowDispatcher.quickRetry(),
                 Metrics.globalRegistry))

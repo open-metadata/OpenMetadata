@@ -27,6 +27,7 @@ final class DispatcherFakes {
   // Terms read as stored here, with their own change, instead of the generic term the reader makes.
   final Map<UUID, GlossaryTerm> storedTerms = new HashMap<>();
   final List<WorkflowStart> starts = new ArrayList<>();
+  final List<ChangeEvent> parentChanges = new ArrayList<>();
   final Set<UUID> runs = new LinkedHashSet<>();
   final InMemoryPendingStarts pending = new InMemoryPendingStarts();
   final List<PendingStarts.PendingStart> pendingRows = pending.rows();
@@ -48,6 +49,7 @@ final class DispatcherFakes {
             this::start,
             pending,
             change -> Map.of("global_relatedEntity", "<#E::tag::PII.Sensitive>"),
+            parentChanges::add,
             ignored -> {},
             WorkflowDispatcher.quickRetry(),
             meters));
