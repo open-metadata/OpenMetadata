@@ -1,6 +1,9 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl;
 
+import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.ASSIGN_ADMINS;
+import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.DOMAIN_OWNERS;
 import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.NONE;
+import static org.openmetadata.schema.governance.workflows.elements.nodes.userTask.Assignees__1.EmptyAssigneeStrategy.SERVICE_AND_DOMAIN_OWNERS;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -19,6 +22,7 @@ public record AssigneeRule(
     @JsonProperty("addReviewers") Boolean addReviewers,
     @JsonProperty("addOwners") Boolean addOwners,
     @JsonProperty("addDomainOwners") Boolean addDomainOwners,
+    // Only a process deployed before 2.1.2 carries this; the schema field it came from is gone.
     @JsonProperty("cascadeOwners") Boolean cascadeOwners,
     @JsonProperty("emptyAssigneeStrategy") String emptyAssigneeStrategy,
     @JsonProperty("candidateIds") List<EntityReference> candidateIds,
@@ -42,8 +46,24 @@ public record AssigneeRule(
     return Boolean.TRUE.equals(addDomainOwners);
   }
 
+  // Whether a step that resolves no one asks owners up the asset's hierarchy before the admins
+  // (ADR:2026-12-14-the-service-and-domain-owner-fallback-is-an-empty-assignee-strategy).
   public boolean cascadesOwners() {
-    return Boolean.TRUE.equals(cascadeOwners);
+    final EmptyAssigneeStrategy strategy = emptyStrategy();
+    return Boolean.TRUE.equals(cascadeOwners)
+        || strategy == SERVICE_AND_DOMAIN_OWNERS
+        || strategy == DOMAIN_OWNERS;
+  }
+
+  public boolean asksServiceOwners() {
+    return emptyStrategy() != DOMAIN_OWNERS;
+  }
+
+  public boolean fallsBackToAdmins() {
+    final EmptyAssigneeStrategy strategy = emptyStrategy();
+    return strategy == ASSIGN_ADMINS
+        || strategy == SERVICE_AND_DOMAIN_OWNERS
+        || strategy == DOMAIN_OWNERS;
   }
 
   // A stored definition may carry the key with a null value; it means the default, none.
