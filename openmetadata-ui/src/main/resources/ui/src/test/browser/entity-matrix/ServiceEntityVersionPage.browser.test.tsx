@@ -249,6 +249,8 @@ describe('Service entity version pages', suiteTimeout(120_000), () => {
       const fetched = await mountAt(config, 0.4);
       await openVersion(0.4, fetched);
 
+      // 0.4 records only the delete: once its body is shown, no domain is marked added.
+      await expect.element(page.getByTestId('deleted-badge')).toBeVisible();
       await expect
         .element(page.getByTestId('domain-link').getByTestId('diff-added'))
         .not.toBeInTheDocument();

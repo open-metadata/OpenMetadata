@@ -81,6 +81,33 @@ const allEntities = {
   'Drive Service': new DriveServiceClass(),
 };
 
+/**
+ * The IT that checks each type's server half: a write raises its version. The
+ * services skip BaseEntityIT#get_deletedVersion (their ITs set supportsPatch
+ * false), so they name their own version-history test.
+ */
+const VERSIONING_IT: Record<keyof typeof allEntities, string> = {
+  'Api Service': 'APIServiceResourceIT#test_apiServiceVersionHistory',
+  'Api Collection': 'APICollectionResourceIT#get_deletedVersion',
+  'Dashboard Service':
+    'DashboardServiceResourceIT#test_dashboardServiceVersionHistory',
+  'Database Service':
+    'DatabaseServiceResourceIT#test_databaseServiceVersionHistory',
+  'Messaging Service':
+    'MessagingServiceResourceIT#test_messagingServiceVersionHistory',
+  'Mlmodel Service':
+    'MlModelServiceResourceIT#test_mlModelServiceVersionHistory',
+  'Pipeline Service':
+    'PipelineServiceResourceIT#test_pipelineServiceVersionHistory',
+  'SearchIndex Service':
+    'SearchServiceResourceIT#test_searchServiceVersionHistory',
+  'Storage Service':
+    'StorageServiceResourceIT#test_storageServiceVersionHistory',
+  Database: 'DatabaseResourceIT#get_deletedVersion',
+  'Database Schema': 'DatabaseSchemaResourceIT#get_deletedVersion',
+  'Drive Service': 'DriveServiceResourceIT#test_driveServiceVersionHistory',
+};
+
 const entities = pickEntityMatrix(__filename, allEntities, {
   'Database Service': allEntities['Database Service'],
 });
@@ -206,7 +233,7 @@ test.describe('Service Version pages', () => {
       key,
       migratedTo.split(
         'src/test/browser/entity-matrix/ServiceEntityVersionPage.browser.test.tsx',
-        'BaseEntityIT#get_deletedVersion'
+        VERSIONING_IT[key as keyof typeof allEntities]
       ),
       async ({ page }) => {
         // Visits the version page and asserts diff markers across 4 version
