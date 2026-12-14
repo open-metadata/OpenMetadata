@@ -213,9 +213,11 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
         await chooseSelectOption(
           strategyTrigger,
           page.getByTestId(
-            'user-approval-empty-assignee-strategy-assignAdmins'
+            'user-approval-empty-assignee-strategy-owners-then-assignAdmins'
           ),
-          strategyTrigger.filter({ hasText: 'Assign to admins' })
+          strategyTrigger.filter({
+            hasText: 'Service and domain owners, then assign to admins',
+          })
         );
 
         await sidebar.getByTestId('save-node-configuration-button').click();
@@ -247,12 +249,16 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
             name: string;
             config?: {
               approvalThreshold?: number;
-              assignees?: { emptyAssigneeStrategy?: string };
+              assignees?: {
+                cascadeOwners?: boolean;
+                emptyAssigneeStrategy?: string;
+              };
             };
           }>
         ).find((node) => node.name === 'ApprovalTask');
 
         expect(savedApprovalNode?.config?.approvalThreshold).toBe(2);
+        expect(savedApprovalNode?.config?.assignees?.cascadeOwners).toBe(true);
         expect(
           savedApprovalNode?.config?.assignees?.emptyAssigneeStrategy
         ).toBe('assignAdmins');
@@ -269,7 +275,7 @@ if (process.env.PLAYWRIGHT_IS_OSS) {
           reopenedSidebar
             .getByTestId('user-approval-empty-assignee-strategy-select')
             .getByRole('button')
-        ).toContainText('Assign to admins');
+        ).toContainText('Service and domain owners, then assign to admins');
       });
     });
 

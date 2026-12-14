@@ -590,6 +590,8 @@ public class VectorSearchQueryBuilder {
 
   private static void appendFilterMustClauses(
       StringBuilder sb, Map<String, List<String>> filters, String queryFilter) {
+    // Keep Context Memory request filters in sync with
+    // VectorSearchMemoryAccess.matchesMemoryFilters.
     sb.append("{\"term\":{\"deleted\":false}}");
     Map<String, List<String>> safeFilters = filters == null ? Map.of() : filters;
     for (var e : safeFilters.entrySet()) {
@@ -758,6 +760,13 @@ public class VectorSearchQueryBuilder {
           .append(escape(val))
           .append("\"}}");
     }
+  }
+
+  static boolean matchesFlatFilter(List<String> requested, String currentValue) {
+    return nullOrEmpty(requested)
+        || (currentValue == null
+            ? requested.contains(NONE)
+            : requested.contains(ANY) || requested.contains(currentValue));
   }
 
   private static void appendFlatOr(
