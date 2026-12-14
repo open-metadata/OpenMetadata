@@ -84,7 +84,7 @@ public final class AlertFixtures {
       String name,
       String consumerClassName,
       List<SubscriptionDestination> destinations) {
-    return create(ns, tableAlertRequest(ns, name, consumerClassName, destinations));
+    return created(ns, tableAlertRequest(ns, name, consumerClassName, destinations));
   }
 
   /**
@@ -93,7 +93,7 @@ public final class AlertFixtures {
    */
   public static EventSubscription disabledTableAlert(
       TestNamespace ns, String name, List<SubscriptionDestination> destinations) {
-    return create(ns, tableAlertRequest(ns, name, null, destinations).withEnabled(false));
+    return created(ns, tableAlertRequest(ns, name, null, destinations).withEnabled(false));
   }
 
   /** A table alert that lets through only the events of {@code scopeFqn} and what it contains. */
@@ -109,7 +109,7 @@ public final class AlertFixtures {
             .withEffect(Effect.INCLUDE)
             .withArguments(
                 List.of(new Argument().withName("fqnList").withInput(List.of(scopeFqn))));
-    return create(
+    return created(
         ns,
         tableAlertRequest(ns, name, consumerClassName, destinations)
             .withInput(new AlertFilteringInput().withFilters(List.of(onlyTheScope))));
@@ -132,7 +132,7 @@ public final class AlertFixtures {
   }
 
   // Deleted when the test ends, so it stops reading the suite's changes.
-  private static EventSubscription create(TestNamespace ns, CreateEventSubscription request) {
+  private static EventSubscription created(TestNamespace ns, CreateEventSubscription request) {
     UUID id = SdkClients.adminClient().eventSubscriptions().create(request).getId();
     ns.trackRoot(Entity.EVENT_SUBSCRIPTION, id);
     return stored(id);
