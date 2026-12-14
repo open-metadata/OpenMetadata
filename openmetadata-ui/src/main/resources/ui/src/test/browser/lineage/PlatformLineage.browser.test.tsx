@@ -715,8 +715,8 @@ describe('Platform views on an asset Lineage tab', () => {
   };
   const SERVICE_FQN = LINEAGE_ROOT.service?.fullyQualifiedName ?? '';
 
-  const openTab = async () => {
-    const calls = serveLineage();
+  const openTab = async (facets?: Record<string, string[]>) => {
+    const calls = serveLineage({ facets });
     worker.use(
       http.get('/api/v1/tables/name/:fqn', () =>
         HttpResponse.json({ ...LINEAGE_ROOT, domains: [DOMAIN] })
@@ -798,20 +798,8 @@ describe('Platform views on an asset Lineage tab', () => {
   test(
     'a quick filter set on the Lineage tab does not reach the map',
     async () => {
-      await openTab();
+      await openTab({ 'service.displayName.keyword': ['pw_mysql'] });
       const scenes = serveScenes();
-      worker.use(
-        http.post('/api/v1/search/aggregate', () =>
-          HttpResponse.json({
-            hits: { total: { value: 1 }, hits: [] },
-            aggregations: {
-              'sterms#service.displayName.keyword': {
-                buckets: [{ key: 'pw_mysql', doc_count: 1 }],
-              },
-            },
-          })
-        )
-      );
 
       await userEvent.click(page.getByTestId('filters-button'));
       await userEvent.click(page.getByTestId('search-dropdown-Service'));
