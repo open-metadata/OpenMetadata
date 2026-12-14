@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test;
  * with the every-field wildcard, and a step that needs every field says so through {@link
  * DeclaredFields#every()}. Governance code enters a fresh-read scope in one place, the read context.
  */
-@org.junit.jupiter.api.Disabled("throwaway timing run: Track C fixes the ratchet on its branch")
 class WorkflowReadRatchetTest {
   private static final Path GOVERNANCE =
       Path.of("src/main/java/org/openmetadata/service/governance");
