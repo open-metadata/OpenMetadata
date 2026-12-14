@@ -27,6 +27,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
 import org.openmetadata.service.util.FreshReadScope;
 
 /**
@@ -43,7 +44,7 @@ public record InheritedChange(String parentType, UUID parentId, List<String> fie
           EntityStatus.DRAFT.value(),
           EntityStatus.IN_REVIEW.value(),
           EntityStatus.UNPROCESSED.value());
-  private static final String STATUS_FIELD = "entityStatus";
+  public static final String STATUS_FIELD = "entityStatus";
 
   public String toVariable() {
     return JsonUtils.pojoToJson(this);
@@ -68,7 +69,7 @@ public record InheritedChange(String parentType, UUID parentId, List<String> fie
     final JsonNode parentNode;
     // Runs on the engine's job threads, which no request clears: the inherited values must be read
     // as committed, not from a cache filled before the parent changed.
-    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+    try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
       childNode =
           JsonUtils.valueToTree(
               Entity.getEntity(childType, child.getId(), childFields(childType), Include.ALL));
