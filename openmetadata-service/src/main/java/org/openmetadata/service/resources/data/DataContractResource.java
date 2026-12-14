@@ -77,6 +77,7 @@ import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.TypeRegistry;
+import org.openmetadata.service.apps.bundles.dataContracts.SchemaContractTableValidator;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.datacontract.odcs.ODCSExportContext;
 import org.openmetadata.service.datacontract.odcs.ODCSExportService;
@@ -86,6 +87,7 @@ import org.openmetadata.service.datacontract.odcs.ODCSImportService;
 import org.openmetadata.service.datacontract.odcs.ODCSNativeCustomProperties;
 import org.openmetadata.service.datacontract.odcs.ODCSQualityRuleExporter;
 import org.openmetadata.service.datacontract.odcs.ODCSQualityRuleImporter;
+import org.openmetadata.service.datacontract.odcs.ODCSRuleOutcome;
 import org.openmetadata.service.datacontract.odcs.ODCSTestCaseMaterializer;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.DataContractRepository;
@@ -120,6 +122,7 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
   static final String EXPORT_FIELDS = "owners,reviewers,extension,schema,sla,security";
 
   private static final String REPLACE_MODE = "replace";
+  private static final String SKIPPED_QUALITY_RULES_HEADER = "X-OpenMetadata-Skipped-Quality-Rules";
   private static final String TEST_DEFINITION_FIELD = "testDefinition";
   private static final ObjectMapper JSON_MAPPER =
       new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
@@ -1059,6 +1062,10 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
 
     RestUtil.PutResponse<DataContractResult> result =
         repository.validateContractWithEffective(dataContract, effectiveContract);
+    if (SchemaContractTableValidator.isApprovedSchemaContract(dataContract)) {
+      SchemaContractTableValidator.validateTablesInBackground(
+          dataContract, securityContext.getUserPrincipal().getName());
+    }
     return result.toResponse();
   }
 
@@ -1779,9 +1786,9 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
             document.original());
     nativeCustomProperties.apply(contract, document.original(), ODCSImportIssues.discarding());
     qualityRuleImporter.resolveSlaColumn(contract);
-    importQualityRules(securityContext, request, contract, null);
+    List<ODCSRuleOutcome> outcomes = importQualityRules(securityContext, request, contract, null);
     stampUpdate(contract, securityContext);
-    return create(uriInfo, securityContext, contract);
+    return withSkippedQualityRules(create(uriInfo, securityContext, contract), outcomes);
   }
 
   private Response upsertFromODCS(
@@ -1800,10 +1807,11 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
     nativeCustomProperties.apply(imported, document.original(), ODCSImportIssues.discarding());
     qualityRuleImporter.resolveSlaColumn(imported);
     DataContract existing = loadExistingContract(request.entityRef());
-    importQualityRules(securityContext, request, imported, existing);
+    List<ODCSRuleOutcome> outcomes =
+        importQualityRules(securityContext, request, imported, existing);
     DataContract contract = existing == null ? imported : mergeImport(existing, imported, mode);
     stampUpdate(contract, securityContext);
-    return createOrUpdate(uriInfo, securityContext, contract);
+    return withSkippedQualityRules(createOrUpdate(uriInfo, securityContext, contract), outcomes);
   }
 
   private static DataContract mergeImport(
@@ -1821,23 +1829,35 @@ public class DataContractResource extends EntityResource<DataContract, DataContr
    *
    * @param existing the contract the import updates, or null when it creates one
    */
-  private void importQualityRules(
+  private List<ODCSRuleOutcome> importQualityRules(
       SecurityContext securityContext,
       ODCSImportRequest request,
       DataContract contract,
       DataContract existing) {
+    List<ODCSRuleOutcome> outcomes = List.of();
     if (!request.createTestCases()) {
       keepLinkedTestCases(contract, existing);
     } else if (!nullOrEmpty(contract.getOdcsQualityRules())) {
       authorizeContractWrite(securityContext, contract, existing);
       repository.assertImportable(contract, existing != null);
-      qualityRuleImporter.apply(
-          new ODCSQualityRuleImporter.Request(
-              contract,
-              linkedTestCaseIds(existing),
-              new ODCSTestCaseWriteGuard(authorizer, limits, securityContext),
-              securityContext.getUserPrincipal().getName()));
+      outcomes =
+          qualityRuleImporter.apply(
+              new ODCSQualityRuleImporter.Request(
+                  contract,
+                  linkedTestCaseIds(existing),
+                  new ODCSTestCaseWriteGuard(authorizer, limits, securityContext),
+                  securityContext.getUserPrincipal().getName()));
     }
+    return outcomes;
+  }
+
+  private static Response withSkippedQualityRules(
+      Response response, List<ODCSRuleOutcome> outcomes) {
+    long skipped =
+        outcomes.stream().filter(ODCSRuleOutcome.UnsupportedOutcome.class::isInstance).count();
+    return skipped == 0
+        ? response
+        : Response.fromResponse(response).header(SKIPPED_QUALITY_RULES_HEADER, skipped).build();
   }
 
   /** The checks {@link #create} and {@link #createOrUpdate} make before storing the contract. */

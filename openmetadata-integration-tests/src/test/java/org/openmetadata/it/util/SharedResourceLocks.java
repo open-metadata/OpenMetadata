@@ -52,5 +52,11 @@ public final class SharedResourceLocks {
   /** The in-process {@code rdf.dereferenceableIris} setting the LOD endpoint reads. */
   public static final String RDF_DEREFERENCEABLE_IRIS = "rdfConfig:dereferenceableIris";
 
+  /**
+   * Native-ontology imports and the hard deletes that clean them up deadlock one another on
+   * MySQL's shared definition tables when they overlap, more often than the deadlock retry absorbs.
+   */
+  public static final String NATIVE_ONTOLOGY_IMPORTS = "nativeOntologyImports";
+
   private SharedResourceLocks() {}
 }

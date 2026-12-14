@@ -29,6 +29,7 @@ export interface Settings {
  */
 export enum SettingType {
     AirflowConfiguration = "airflowConfiguration",
+    AlertDeliverySettings = "alertDeliverySettings",
     AppConfiguration = "appConfiguration",
     AssetCertificationSettings = "assetCertificationSettings",
     AuthenticationConfiguration = "authenticationConfiguration",
@@ -115,6 +116,8 @@ export enum SettingType {
  * relations between glossary terms.
  *
  * Catalog-wide preferences for glossary terms.
+ *
+ * How alerts pace what they send to each target.
  *
  * Administrator-managed SPARQL query templates available across the installation.
  *
@@ -788,6 +791,12 @@ export interface PipelineServiceClientConfiguration {
      * existing search results require reindexing.
      */
     enableTagPropagation?: boolean;
+    /**
+     * The most messages a second an alert sends to one target, by channel type (Slack, GChat,
+     * MsTeams, Webhook, Email). A channel type without a value is not paced. Each server
+     * applies the rate on its own.
+     */
+    messagesPerSecond?: { [key: string]: number };
     /**
      * Installation query templates visible to SPARQL console users.
      */

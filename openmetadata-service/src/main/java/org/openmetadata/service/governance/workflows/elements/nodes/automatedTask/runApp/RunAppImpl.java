@@ -31,7 +31,7 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.scheduler.AppTriggerRetry;
 import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.jdbi3.AppRepository;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -159,7 +159,7 @@ public class RunAppImpl {
                         Entity.getCollectionDAO(),
                         Entity.getSearchRepository(),
                         config,
-                        WorkflowEventConsumer.GOVERNANCE_BOT));
+                        WorkflowEventChecks.GOVERNANCE_BOT));
     return triggered
         && (!waitForCompletion || waitForCompletion(repository, app, startTime, timeoutMillis));
   }

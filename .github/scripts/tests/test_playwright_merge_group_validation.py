@@ -157,6 +157,70 @@ def test_the_queue_summary_records_escapes_from_the_plan():
     assert "playwright-selection/plan.json" in step["run"]
 
 
+RECORDING_EVENTS = "contains(fromJSON('[\"merge_group\", \"push\"]'), github.event_name)"
+
+
+def test_main_pushes_run_the_suite_and_record_selection_escapes(tmp_path):
+    caller = workflow("playwright-postgresql-e2e.yml")
+    # yaml.safe_load reads the `on:` key as True.
+    assert caller[True]["push"] == {"branches": ["main"]}
+    for name in (
+        "Download failed merge-queue shard results",
+        "Download the Playwright selection",
+        "Record selection escapes",
+    ):
+        assert RECORDING_EVENTS in summary_step(name)["if"], name
+
+    selection = tmp_path / "playwright-selection"
+    selection.mkdir()
+    (selection / "plan.json").write_text(
+        json.dumps(
+            {
+                "mode": "targeted",
+                "reason": "targeted",
+                "selectors": [{"spec": "playwright/e2e/Pages/Glossary.spec.ts"}],
+                "delegatedSpecs": [],
+            }
+        )
+    )
+    results = tmp_path / "queue-results/shard-1"
+    results.mkdir(parents=True)
+    (results / "results.json").write_text(
+        json.dumps(
+            {
+                "suites": [
+                    {"file": "Pages/Glossary.spec.ts", "tests": [{"status": "expected"}]},
+                    {"file": "Pages/Lineage.spec.ts", "tests": [{"status": "unexpected"}]},
+                ]
+            }
+        )
+    )
+    summary = tmp_path / "summary.md"
+    step = summary_step("Record selection escapes")
+    subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=WORKFLOWS.parents[1],
+        env={
+            **os.environ,
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "SELECTION_MODE": "shadow",
+        },
+        check=True,
+    )
+    assert 'escapes: ["playwright/e2e/Pages/Lineage.spec.ts"]' in summary.read_text()
+
+
+def test_push_plans_its_range_but_always_runs_the_full_suite():
+    select = detect_changes_step("Select Playwright coverage")
+    assert select["env"]["PUSH_BEFORE"] == "${{ github.event.before }}"
+    assert select["env"]["FULL_SUITE"] == (
+        "${{ github.event_name == 'push' || inputs.full_suite }}"
+    )
+    assert '--push-before "$PUSH_BEFORE"' in select["run"]
+    assert '--full-suite "$FULL_SUITE"' in select["run"]
+
+
 def test_the_pr_plan_job_runs_no_specs_and_holds_no_write_token_or_secrets():
     caller = workflow("playwright-postgresql-e2e.yml")
     job = caller["jobs"]["playwright-plan"]

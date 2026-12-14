@@ -11,14 +11,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** A local HTTP endpoint that records every request the alert pipeline sends to it. */
-final class RecordingReceiver implements AutoCloseable {
+public final class RecordingReceiver implements AutoCloseable {
 
-  record Received(
+  public record Received(
       String path,
       String query,
       String method,
@@ -34,43 +35,88 @@ final class RecordingReceiver implements AutoCloseable {
   private final Map<String, Integer> statusByPath = new ConcurrentHashMap<>();
   private final Map<String, byte[]> bodyByPath = new ConcurrentHashMap<>();
   private final Map<String, Duration> delayByPath = new ConcurrentHashMap<>();
+  private final Map<String, Gate> gateByPath = new ConcurrentHashMap<>();
   private final AtomicInteger inFlight = new AtomicInteger();
 
-  RecordingReceiver() throws IOException {
+  public RecordingReceiver() throws IOException {
     server = HttpServer.create(new InetSocketAddress(0), 0);
     server.createContext("/", this::record);
     server.setExecutor(Executors.newCachedThreadPool());
     server.start();
   }
 
-  void answer(String path, int status) {
+  public void answer(String path, int status) {
     statusByPath.put(path, status);
   }
 
   /** Answers {@code path} with this JSON body instead of an empty object. */
-  void answer(String path, String json) {
+  public void answer(String path, String json) {
     bodyByPath.put(path, json.getBytes(StandardCharsets.UTF_8));
   }
 
   /** Makes the endpoint slow, so a test can act while a send is in flight. */
-  void delay(String path, Duration delay) {
+  public void delay(String path, Duration delay) {
     delayByPath.put(path, delay);
   }
 
-  int inFlight() {
+  /**
+   * Holds the first request to {@code path} until the gate opens, so a test acts while the send of
+   * a turn the server runs is in flight. The gate opens by itself after {@link Gate#HELD_AT_MOST},
+   * within a destination's default read timeout, so a test that fails never leaves a turn held.
+   */
+  public Gate hold(String path) {
+    Gate gate = new Gate();
+    gateByPath.put(path, gate);
+    return gate;
+  }
+
+  /** A request held at the receiver: reached once it arrives, released once opened. */
+  public static final class Gate implements AutoCloseable {
+    public static final Duration HELD_AT_MOST = Duration.ofSeconds(10);
+    private static final Duration REACHED_WITHIN = Duration.ofSeconds(90);
+    private final CountDownLatch reached = new CountDownLatch(1);
+    private final CountDownLatch opened = new CountDownLatch(1);
+
+    /** Whether a held request arrived within the time a server takes to list and run an alert. */
+    public boolean awaitReached() throws InterruptedException {
+      return reached.await(REACHED_WITHIN.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    public void open() {
+      opened.countDown();
+    }
+
+    @Override
+    public void close() {
+      open();
+    }
+
+    private void holdOnce() {
+      if (reached.getCount() > 0) {
+        reached.countDown();
+        try {
+          opened.await(HELD_AT_MOST.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
+    }
+  }
+
+  public int inFlight() {
     return inFlight.get();
   }
 
   // The name, not 127.0.0.1: outgoing requests to a loopback address are refused by the server.
-  String url(String path) {
+  public String url(String path) {
     return "http://localhost:" + port() + path;
   }
 
-  int port() {
+  public int port() {
     return server.getAddress().getPort();
   }
 
-  List<Received> received() {
+  public List<Received> received() {
     return List.copyOf(received);
   }
 
@@ -82,6 +128,10 @@ final class RecordingReceiver implements AutoCloseable {
     received.add(
         new Received(path, query, exchange.getRequestMethod(), body, signed, headersOf(exchange)));
     waitIfSlow(path);
+    Gate gate = gateByPath.get(path);
+    if (gate != null) {
+      gate.holdOnce();
+    }
     byte[] answer = bodyByPath.getOrDefault(path, EMPTY_JSON);
     exchange.getResponseHeaders().add("Content-Type", "application/json");
     exchange.sendResponseHeaders(statusByPath.getOrDefault(path, 200), answer.length);

@@ -18,6 +18,7 @@ import static org.openmetadata.service.Entity.ORGANIZATION_NAME;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.MYSQL;
 import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -1283,34 +1284,41 @@ public interface AccessControlDAOs {
      * (ADR:2026-10-26-masked-fields-stay-out-of-change-events-and-version-history).
      */
     default void insert(String json) {
-      insertMaskedRow(ChangeEventMasking.masked(json));
+      String masked = ChangeEventMasking.masked(json);
+      insertMaskedRow(masked, bytesOf(masked));
     }
 
     default void insertBatch(List<String> jsons) {
       if (nullOrEmpty(jsons)) {
         return;
       }
-      insertMaskedRows(jsons.stream().map(ChangeEventMasking::masked).toList());
+      List<String> masked = jsons.stream().map(ChangeEventMasking::masked).toList();
+      insertMaskedRows(masked, masked.stream().map(ChangeEventDAO::bytesOf).toList());
+    }
+
+    /** An event's size as stored, so a read's byte budget needs no JSON. */
+    static int bytesOf(String json) {
+      return json.getBytes(StandardCharsets.UTF_8).length;
     }
 
     /** Only for {@link #insert}: the event must already be masked. */
     @ConnectionAwareSqlUpdate(
-        value = "INSERT INTO change_event (json) VALUES (:json)",
+        value = "INSERT INTO change_event (json, bytes) VALUES (:json, :bytes)",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
-        value = "INSERT INTO change_event (json) VALUES (:json :: jsonb)",
+        value = "INSERT INTO change_event (json, bytes) VALUES (:json :: jsonb, :bytes)",
         connectionType = POSTGRES)
-    void insertMaskedRow(@BindJson("json") String json);
+    void insertMaskedRow(@BindJson("json") String json, @Bind("bytes") int bytes);
 
     /** Only for {@link #insertBatch}: the events must already be masked. */
     @Transaction
     @ConnectionAwareSqlBatch(
-        value = "INSERT INTO change_event (json) VALUES (:json)",
+        value = "INSERT INTO change_event (json, bytes) VALUES (:json, :bytes)",
         connectionType = MYSQL)
     @ConnectionAwareSqlBatch(
-        value = "INSERT INTO change_event (json) VALUES (CAST(:json AS jsonb))",
+        value = "INSERT INTO change_event (json, bytes) VALUES (CAST(:json AS jsonb), :bytes)",
         connectionType = POSTGRES)
-    void insertMaskedRows(@BindJson("json") List<String> jsons);
+    void insertMaskedRows(@BindJson("json") List<String> jsons, @Bind("bytes") List<Integer> bytes);
 
     @SqlUpdate("DELETE FROM change_event WHERE entityType = :entityType")
     void deleteAll(@Bind("entityType") String entityType);
@@ -1456,7 +1464,7 @@ public interface AccessControlDAOs {
     List<ChangeEventSize> listSizesAfter(
         @Bind("limit") int limit, @Bind("afterOffset") long afterOffset);
 
-    // An event deleted between the two reads is missing here, which the reader treats as a gap.
+    // An event deleted between the two reads is missing here.
     @ConnectionAwareSqlQuery(
         value =
             "SELECT `offset`, json FROM change_event WHERE `offset` IN (<offsets>) "

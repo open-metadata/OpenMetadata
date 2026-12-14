@@ -128,8 +128,8 @@ const generateCronExpression = (cronConfig: CronConfig): string => {
 
 const generateDescription = (cronConfig: CronConfig): string => {
   const { every, hour, minute } = cronConfig;
-  const hourNum = parseInt(hour);
-  const minuteNum = parseInt(minute);
+  const hourNum = Number.parseInt(hour);
+  const minuteNum = Number.parseInt(minute);
   const ampm = hourNum >= 12 ? 'PM' : 'AM';
   let displayHour = hourNum;
   if (hourNum === 0) {

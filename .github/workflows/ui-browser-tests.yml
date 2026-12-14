@@ -4,18 +4,19 @@
 # A pull request runs only the test files that execute the code it changes
 # (scripts/select-browser-tests.mjs), using the map of what each test file
 # executes from the latest passing full run (the map is an artifact, never
-# committed). A merge-queue entry selects the same way. Only the run on main
-# every 6 hours, or one started by hand, runs every test file: it writes the
-# map and catches a selection miss within hours of the merge. A missing
-# map, or a change to test setup, configs or dependencies, runs everything on
-# the pull request too.
+# committed). A missing map, or a change to test setup, configs or
+# dependencies, runs everything on the pull request too. The merge queue does
+# not run them: it would rerun what the pull request just ran. Only the run on
+# main every 6 hours, or one started by hand, runs every test file: it writes
+# the map and catches a selection miss, or a clash between pull requests that
+# merged together, within hours of the merge.
 #
 # Core components are treated like a library: a change there runs core's own
 # tests (the `core components` job) and selects no browser tests.
 name: UI Browser Tests
 
 on:
-  # Pull requests and merge-queue entries: called by ci-pr.yml and ci-merge-queue.yml.
+  # Pull requests: called by ci-pr.yml (ui-ci.yml skips it in the merge queue).
   workflow_call: null
   # A full run on main every 6 hours (or run by hand) keeps the map fresh and
   # catches what a selection missed.
@@ -42,7 +43,7 @@ env:
   # Test files per runner when only some run (130 files over 5 runners).
   FILES_PER_SHARD: 26
   # What the scheduled run must see changed since the last full run to run at
-  # all. Pull requests and merge-queue entries are selected by the caller's
+  # all. Pull requests are selected by the caller's
   # plan job (.github/ci/paths.yml).
   UI_PATHS: >-
     openmetadata-ui/src/main/resources/ui/
@@ -75,12 +76,8 @@ jobs:
       - name: Changed areas
         id: changes
         env:
-          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" = "merge_group" ]; then
-            git fetch --no-tags --depth=1 origin "$BASE"
-          fi
           if [ "${{ github.event_name }}" = "schedule" ]; then
             # A scheduled run compares against the last passing scheduled or
             # manual run, and is skipped when no UI file changed since.
@@ -93,7 +90,7 @@ jobs:
               changed="$UI_DIR/"
             fi
           else
-            changed=$(git diff --name-only "$BASE" HEAD)
+            changed=$(git diff --name-only HEAD^1 HEAD)
           fi
           ui=false
           for prefix in $UI_PATHS; do
@@ -103,13 +100,13 @@ jobs:
           if grep -q "^$CORE_DIR/" <<< "$changed"; then core=true; fi
           { echo "ui=$ui"; echo "core=$core"; } >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v7
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request'
         with:
           node-version-file: ${{ env.UI_DIR }}/.nvmrc
       # Only esbuild is needed to read the import graph; the full UI install
       # builds core components first.
       - name: Install esbuild
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request'
         run: |
           version=$(awk '/^"?esbuild@/ {found=1} found && /^  version / {gsub(/"/, "", $2); print $2; exit}' "$UI_DIR/yarn.lock")
           mkdir -p "$RUNNER_TEMP/esbuild"
@@ -118,21 +115,19 @@ jobs:
           yarn add --silent "esbuild@$version"
           echo "ESBUILD_PATH=$RUNNER_TEMP/esbuild/node_modules/esbuild/lib/main.js" >> "$GITHUB_ENV"
       # The map travels as an artifact of the latest passing run on code that
-      # reached main: a scheduled or manual run on main, or a merge-queue entry.
+      # reached main: a scheduled or manual run on main.
       # A pull request's map reflects code that may never merge (or a fork's
       # unreviewed code) and could hide tests from every later pull request.
       - name: Download the impact map from the latest full run
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Queried per event, so pull-request runs cannot push a good map off
           # the list while main's full run stays red; newest first across them.
-          # Merge-queue entries run this workflow from ci-merge-queue.yml.
-          runs=$(for query in "ui-browser-tests.yml event=schedule&branch=main" "ui-browser-tests.yml event=workflow_dispatch&branch=main" "ci-merge-queue.yml event=merge_group"; do
-            read -r workflow filter <<< "$query"
-            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?status=success&per_page=50&$filter" \
+          runs=$(for filter in "event=schedule&branch=main" "event=workflow_dispatch&branch=main"; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ui-browser-tests.yml/runs?status=success&per_page=50&$filter" \
               --jq ".workflow_runs[] | select(.head_repository.full_name == \"$GITHUB_REPOSITORY\") | \"\\(.created_at) \\(.id)\""
           done | sort -r | cut -d' ' -f2)
           for run in $runs; do
@@ -142,22 +137,19 @@ jobs:
             fi
           done
       - name: Test the selection script
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request'
         working-directory: ${{ env.UI_DIR }}
         run: |
-          node --test scripts/select-browser-tests.test.mjs scripts/browser-tests-report.test.mjs
+          node --test scripts/select-browser-tests.test.mjs scripts/browser-tests-report.test.mjs scripts/coverage-trend.test.mjs
       - name: Select tests
         id: plan
         working-directory: ${{ env.UI_DIR }}
-        env:
-          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
         run: |
           if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ steps.changes.outputs.ui }}" = "false" ]; then
             echo '{"mode": "none", "reason": "no UI change since the last full run", "tests": [], "uncovered": []}' > selection.json
-          elif [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.event_name }}" = "merge_group" ]; then
-            # A pull request's merge commit has its base at HEAD^1; a merge-queue
-            # group may batch several pull requests, so it diffs from the group's base.
-            node scripts/select-browser-tests.mjs --map impact-map.json --base "$BASE" --out selection.json \
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            # A pull request's merge commit has its base at HEAD^1.
+            node scripts/select-browser-tests.mjs --map impact-map.json --base HEAD^1 --out selection.json \
               | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo '{"mode": "all", "reason": "full run on ${{ github.event_name }}", "tests": [], "uncovered": []}' > selection.json
@@ -177,13 +169,10 @@ jobs:
             echo "shard-count=$shard_count"
             echo "shards=$(jq -cn --argjson n "$shard_count" '[range(1; $n + 1)]')"
           } >> "$GITHUB_OUTPUT"
-      # A merge-queue entry carries its map along, to update it for the tests it ran.
       - uses: actions/upload-artifact@v7
         with:
           name: browser-selection
-          path: |
-            ${{ env.UI_DIR }}/selection.json
-            ${{ github.event_name == 'merge_group' && format('{0}/impact-map.json', env.UI_DIR) || '' }}
+          path: ${{ env.UI_DIR }}/selection.json
           retention-days: 1
       # When nothing runs, the report job is skipped; say why in the summary.
       - name: Report that no browser test ran
@@ -255,7 +244,10 @@ jobs:
         with:
           name: browser-selection
           path: ${{ env.UI_DIR }}
-      - name: Run browser tests with coverage
+      # Coverage feeds the impact map, which only runs on code that reaches main write, so a pull
+      # request skips it and runs about 30% faster
+      # (ADR:2026-12-10-pull-request-browser-tests-run-without-coverage).
+      - name: Run browser tests
         id: tests
         working-directory: ${{ env.UI_DIR }}
         continue-on-error: true
@@ -271,7 +263,8 @@ jobs:
           if [ "${{ needs.select.outputs.mode }}" = "selected" ]; then
             mapfile -t files < <(jq -r '.tests[]' selection.json)
           fi
-          yarn test:ui:coverage --shard=${{ matrix.shard }}/${{ needs.select.outputs.shard-count }} \
+          script=${{ github.event_name == 'pull_request' && 'test:ui:run' || 'test:ui:coverage' }}
+          yarn "$script" --shard=${{ matrix.shard }}/${{ needs.select.outputs.shard-count }} \
             --passWithNoTests --reporter=default --reporter=blob "${files[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
@@ -322,8 +315,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          # The changed-code coverage diffs against the base (HEAD^1).
-          fetch-depth: 2
       - uses: ./.github/actions/ui-browser-setup
       - uses: actions/download-artifact@v8
         with:
@@ -337,20 +328,39 @@ jobs:
       - name: Merge shard reports
         working-directory: ${{ env.UI_DIR }}
         run: |
-          npx vitest --config vitest.browser.config.ts --merge-reports --coverage \
+          npx vitest --config vitest.browser.config.ts --merge-reports \
+            ${{ github.event_name != 'pull_request' && '--coverage' || '' }} \
             --reporter=default --reporter=junit \
             --outputFile.junit=src/test/browser/junit.xml
-      # Every run reports its failed tests with their errors; a pull request
-      # also gets the coverage of the lines it changed (HEAD^1 is its base).
+      # The browser half of the daily UI coverage trend (ui-coverage-trend.yml).
+      # Only a full run measures the whole suite. A failing run still uploads:
+      # reportOnFailure writes its coverage, and skipping it would leave the trend
+      # on an older run's figure. Kept 30 days, since a week with no UI change
+      # starts no full run.
+      # A shard that timed out or was cancelled writes no blob, and the merge
+      # still succeeds on the rest, so count them before trusting the total.
+      - name: Check every shard reported
+        id: shards
+        if: always() && needs.select.outputs.mode == 'all' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          SHARD_COUNT: ${{ needs.select.outputs.shard-count }}
+        run: |
+          blobs=$(find "$UI_DIR/.vitest-reports" -type f 2>/dev/null | wc -l)
+          echo "complete=$([ "$blobs" -eq "$SHARD_COUNT" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.shards.outputs.complete == 'true'
+        with:
+          name: browser-coverage
+          path: ${{ env.UI_DIR }}/src/test/browser/coverage/coverage-final.json
+          if-no-files-found: ignore
+          retention-days: 30
+      # Every run reports what ran and its failed tests with their errors.
       - name: Write the report
         if: always() && needs.select.result == 'success'
         working-directory: ${{ env.UI_DIR }}
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: |
-          node scripts/browser-tests-report.mjs ${BASE:+--base "$BASE"} --selection selection.json \
-            --junit src/test/browser/junit.xml \
-            --coverage src/test/browser/coverage/coverage-final.json >> "$GITHUB_STEP_SUMMARY"
+          node scripts/browser-tests-report.mjs --selection selection.json \
+            --junit src/test/browser/junit.xml >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v8
         if: github.event_name != 'pull_request'
         with:
@@ -359,25 +369,16 @@ jobs:
           pattern: browser-impact-*
           path: impact
       # Only a passing run on code that reaches main is trusted: a failed test
-      # may have stopped before reaching the code it covers. A full run writes
-      # the map afresh; a selected merge-queue entry replaces the entries of the
-      # tests it ran, so the map stays current between full runs.
+      # may have stopped before reaching the code it covers. Each full run
+      # writes the map afresh.
       - name: Build the impact map
         id: map
         if: needs.browser-tests.result == 'success' && github.event_name != 'pull_request'
         # A map that cannot be built leaves the previous one; it never fails the check.
         continue-on-error: true
-        env:
-          MODE: ${{ needs.select.outputs.mode }}
         run: |
-          cat impact/*/*.jsonl | jq -s 'map({(.test): .used}) | add // {}' > "$RUNNER_TEMP/fresh.json"
-          if [ "$MODE" = "selected" ] && [ -f "$UI_DIR/impact-map.json" ]; then
-            jq -s '.[0] * .[1]' "$UI_DIR/impact-map.json" "$RUNNER_TEMP/fresh.json" > "$RUNNER_TEMP/map.json"
-          else
-            cp "$RUNNER_TEMP/fresh.json" "$RUNNER_TEMP/map.json"
-          fi
-          mv "$RUNNER_TEMP/map.json" "$UI_DIR/impact-map.json"
-          echo "Impact map: $(jq length "$UI_DIR/impact-map.json") test files, $(jq length "$RUNNER_TEMP/fresh.json") from this run" >> "$GITHUB_STEP_SUMMARY"
+          cat impact/*/*.jsonl | jq -s 'map({(.test): .used}) | add // {}' > "$UI_DIR/impact-map.json"
+          echo "Impact map: $(jq length "$UI_DIR/impact-map.json") test files" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: steps.map.outcome == 'success'
         with:

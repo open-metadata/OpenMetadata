@@ -54,7 +54,9 @@ import jakarta.ws.rs.core.UriBuilder;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -69,6 +71,7 @@ import org.openmetadata.schema.api.events.EventsRecord;
 import org.openmetadata.schema.api.events.TypedEvent;
 import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.EventSubscription;
+import org.openmetadata.schema.entity.events.FailedEvent;
 import org.openmetadata.schema.entity.events.FailedEventResponse;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.events.SubscriptionStatus;
@@ -84,20 +87,20 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.alerting.AlertDiagnostics;
 import org.openmetadata.service.alerting.AlertLimits;
+import org.openmetadata.service.alerting.AlertingLifecycle;
 import org.openmetadata.service.alerting.TestSends;
 import org.openmetadata.service.alerting.channel.Destination;
 import org.openmetadata.service.alerting.channel.DestinationSecrets;
 import org.openmetadata.service.alerting.channel.DestinationStatuses;
 import org.openmetadata.service.alerting.channel.DestinationValidation;
+import org.openmetadata.service.alerting.consumer.AlertConsumerFactories;
 import org.openmetadata.service.alerting.definition.AlertCatalog;
 import org.openmetadata.service.alerting.definition.EventsSubscriptionRegistry;
 import org.openmetadata.service.alerting.definition.SourceCapabilities;
 import org.openmetadata.service.alerting.delivery.AlertFactory;
-import org.openmetadata.service.events.consumer.Consumers;
 import org.openmetadata.service.events.consumer.EventPublisherException;
-import org.openmetadata.service.events.consumer.schedule.AlertJobs;
-import org.openmetadata.service.events.consumer.schedule.EventSubscriptionScheduler;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.jdbi3.EventSubscriptionRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.limits.Limits;
@@ -108,7 +111,6 @@ import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.mask.PIIMasker;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
-import org.quartz.SchedulerException;
 
 @Slf4j
 @Path("/v1/events/subscriptions")
@@ -176,28 +178,16 @@ public class EventSubscriptionResource
   public void initialize(OpenMetadataApplicationConfig config) {
     // Outside the catch-all below on purpose: when the catalog or the registered consumers do not
     // load, nothing below runs, so alerting stays off and the log names the entry at fault, rather
-    // than every tick failing later.
+    // than every turn failing later.
     EventsSubscriptionRegistry.initialize(AlertCatalog.load());
-    LOG.info("Alert consumers registered: {}", Consumers.names());
+    LOG.info("Alert consumers registered: {}", AlertConsumerFactories.names());
     try {
-      EventSubscriptionScheduler.initialize(config);
+      AlertingLifecycle.initialize(config);
       repository.initSeedDataFromResourcesOnStartup();
-      initializeEventSubscriptions();
-      // Schedule the audit log consumer to read from change_event and write to audit_log
-      EventSubscriptionScheduler.getInstance().scheduleAuditLogConsumer();
     } catch (Exception ex) {
       // Starting application should not fail
       LOG.warn("Exception during initialization", ex);
     }
-  }
-
-  // Every alert, including rows a migration wrote, gets the job its stored row asks for.
-  private void initializeEventSubscriptions() {
-    List<UUID> alertIds =
-        repository.getDaoCollection().eventSubscriptionDAO().listAllEventsSubscriptions().stream()
-            .map(json -> UUID.fromString(JsonUtils.readTree(json).get("id").asText()))
-            .toList();
-    AlertJobs.convergeAll(alertIds);
   }
 
   @GET
@@ -698,7 +688,7 @@ public class EventSubscriptionResource
         new OperationContext(entityType, MetadataOperation.VIEW_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     return Response.ok()
-        .entity(EventSubscriptionScheduler.getInstance().checkIfPublisherPublishedAllEvents(id))
+        .entity(AlertingLifecycle.getInstance().checkIfPublisherPublishedAllEvents(id))
         .build();
   }
 
@@ -748,20 +738,15 @@ public class EventSubscriptionResource
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     try {
       ResultList<TypedEvent> result = fetchEventRecords(id, statusParam, limit, paginationOffset);
-      SubjectContext subject = DefaultAuthorizer.getSubjectContext(securityContext);
-      if (!subject.isAdmin() && !subject.isBot()) {
-        // Events about users carry their email, which only admins and bots read.
-        result.getData().stream()
-            .flatMap(event -> listOrEmpty(event.getData()).stream())
-            .forEach(
-                event -> {
-                  if (event instanceof ChangeEvent changeEvent) {
-                    PIIMasker.maskUserChangeEvent(changeEvent);
-                  } else if (event instanceof FailedEventResponse failed) {
-                    PIIMasker.maskUserChangeEvent(failed.getChangeEvent());
-                  }
-                });
-      }
+      UnaryOperator<ChangeEvent> view = eventView(securityContext);
+      result
+          .getData()
+          .forEach(
+              typed ->
+                  typed.setData(
+                      listOrEmpty(typed.getData()).stream()
+                          .map(event -> shownEvent(view, event))
+                          .toList()));
       return Response.ok().entity(result).build();
     } catch (EntityNotFoundException e) {
       LOG.error("Entity not found for ID: {}", id, e);
@@ -807,7 +792,7 @@ public class EventSubscriptionResource
         new OperationContext(entityType, MetadataOperation.VIEW_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(subscriptionId));
 
-    if (!EventSubscriptionScheduler.getInstance().doesRecordExist(subscriptionId)) {
+    if (!AlertingLifecycle.getInstance().doesRecordExist(subscriptionId)) {
       return Response.status(Response.Status.NOT_FOUND)
           .entity("Event subscription not found for ID: " + subscriptionId)
           .build();
@@ -915,7 +900,7 @@ public class EventSubscriptionResource
         new OperationContext(entityType, MetadataOperation.VIEW_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(subscriptionId));
 
-    if (!EventSubscriptionScheduler.getInstance().doesRecordExist(subscriptionId)) {
+    if (!AlertingLifecycle.getInstance().doesRecordExist(subscriptionId)) {
       return Response.status(Response.Status.NOT_FOUND)
           .entity("Event subscription not found for ID: " + subscriptionId)
           .build();
@@ -924,16 +909,16 @@ public class EventSubscriptionResource
     EventSubscriptionDiagnosticInfo diagnosticInfo =
         AlertDiagnostics.diagnosticInfo(subscriptionId, limit, paginationOffset, listCountOnly);
 
-    return Response.ok().entity(diagnosticInfo).build();
+    return Response.ok().entity(shownDiagnostics(securityContext, diagnosticInfo)).build();
   }
 
   @GET
   @Path("/id/{subscriptionId}/scheduling")
   @Operation(
       operationId = "getEventSubscriptionSchedulingById",
-      summary = "Get how an event subscription is scheduled",
+      summary = "Get how an event subscription stands",
       description =
-          "The alert's job class, its trigger's state and fire times, its position, its lag and what the last reconcile found.",
+          "Whether the alert is enabled, its position, its lag, and when and on which server its last turn ended.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -948,12 +933,11 @@ public class EventSubscriptionResource
       @Context SecurityContext securityContext,
       @Parameter(description = "UUID of the Event Subscription", schema = @Schema(type = "UUID"))
           @PathParam("subscriptionId")
-          UUID subscriptionId)
-      throws SchedulerException {
+          UUID subscriptionId) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(subscriptionId));
-    return EventSubscriptionScheduler.getInstance().getSchedulingInfo(subscriptionId);
+    return AlertingLifecycle.getInstance().getSchedulingInfo(subscriptionId);
   }
 
   @POST
@@ -1048,7 +1032,7 @@ public class EventSubscriptionResource
         AlertDiagnostics.diagnosticInfo(
             subscription.getId(), limit, paginationOffset, listCountOnly);
 
-    return Response.ok().entity(diagnosticInfo).build();
+    return Response.ok().entity(shownDiagnostics(securityContext, diagnosticInfo)).build();
   }
 
   @GET
@@ -1097,10 +1081,10 @@ public class EventSubscriptionResource
 
     try {
       List<FailedEventResponse> failedEvents =
-          EventSubscriptionScheduler.getInstance()
+          AlertingLifecycle.getInstance()
               .getFailedEventsByIdAndSource(id, source, limit, paginationOffset);
 
-      return Response.ok().entity(failedEvents).build();
+      return Response.ok().entity(shownFailures(securityContext, failedEvents)).build();
     } catch (Exception e) {
       LOG.error("Error retrieving failed events for subscription ID: {}", id, e);
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
@@ -1157,10 +1141,10 @@ public class EventSubscriptionResource
       EventSubscription subscription = repository.getByName(null, name, repository.getFields("id"));
 
       List<FailedEventResponse> failedEvents =
-          EventSubscriptionScheduler.getInstance()
+          AlertingLifecycle.getInstance()
               .getFailedEventsByIdAndSource(subscription.getId(), source, limit, paginationOffset);
 
-      return Response.ok().entity(failedEvents).build();
+      return Response.ok().entity(shownFailures(securityContext, failedEvents)).build();
 
     } catch (EntityNotFoundException ex) {
       return Response.status(Response.Status.NOT_FOUND)
@@ -1217,10 +1201,9 @@ public class EventSubscriptionResource
 
     try {
       List<FailedEventResponse> failedEvents =
-          EventSubscriptionScheduler.getInstance()
-              .getAllFailedEvents(source, limit, paginationOffset);
+          AlertingLifecycle.getInstance().getAllFailedEvents(source, limit, paginationOffset);
 
-      return Response.ok().entity(failedEvents).build();
+      return Response.ok().entity(shownFailures(securityContext, failedEvents)).build();
     } catch (Exception e) {
       LOG.error("Error retrieving all failed events", e);
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
@@ -1275,10 +1258,10 @@ public class EventSubscriptionResource
 
     try {
       List<ChangeEvent> changeEvents =
-          EventSubscriptionScheduler.getInstance()
+          AlertingLifecycle.getInstance()
               .getSuccessfullySentChangeEventsForAlert(id, limit, paginationOffset);
 
-      return Response.ok().entity(changeEvents).build();
+      return Response.ok().entity(shownChangeEvents(securityContext, changeEvents)).build();
     } catch (EntityNotFoundException e) {
       LOG.error("Alert not found: {}", id, e);
       return Response.status(Response.Status.NOT_FOUND)
@@ -1342,11 +1325,11 @@ public class EventSubscriptionResource
       EventSubscription subscription = repository.getByName(null, name, repository.getFields("id"));
 
       List<ChangeEvent> changeEvents =
-          EventSubscriptionScheduler.getInstance()
+          AlertingLifecycle.getInstance()
               .getSuccessfullySentChangeEventsForAlert(
                   subscription.getId(), limit, paginationOffset);
 
-      return Response.ok().entity(changeEvents).build();
+      return Response.ok().entity(shownChangeEvents(securityContext, changeEvents)).build();
     } catch (EntityNotFoundException e) {
       LOG.error("Alert not found with name: {}", name, e);
       return Response.status(Response.Status.NOT_FOUND)
@@ -1567,6 +1550,54 @@ public class EventSubscriptionResource
     return AlertCatalog.load().served(AlertType.NOTIFICATION);
   }
 
+  // Every listing of stored events passes through here: what an event records is not what every
+  // reader may see of it.
+  private UnaryOperator<ChangeEvent> eventView(SecurityContext securityContext) {
+    SubjectContext subject = DefaultAuthorizer.getSubjectContext(securityContext);
+    // Events about users carry their email, which only admins and bots read.
+    boolean masksUsers = !subject.isAdmin() && !subject.isBot();
+    Optional<UnaryOperator<ChangeEvent>> redaction =
+        GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext);
+    return event -> {
+      ChangeEvent masked = masksUsers ? PIIMasker.maskUserChangeEvent(event) : event;
+      return masked == null ? null : redaction.map(shown -> shown.apply(masked)).orElse(masked);
+    };
+  }
+
+  // A failure recorded by a consumer that makes its own deliveries carries no change event.
+  private static Object shownEvent(UnaryOperator<ChangeEvent> view, Object event) {
+    Object shown = event;
+    if (event instanceof ChangeEvent changeEvent) {
+      shown = view.apply(changeEvent);
+    } else if (event instanceof FailedEvent failed) {
+      failed.setChangeEvent(view.apply(failed.getChangeEvent()));
+    } else if (event instanceof FailedEventResponse failed) {
+      failed.setChangeEvent(view.apply(failed.getChangeEvent()));
+    }
+    return shown;
+  }
+
+  private List<ChangeEvent> shownChangeEvents(
+      SecurityContext securityContext, List<ChangeEvent> events) {
+    return events.stream().map(eventView(securityContext)).toList();
+  }
+
+  private List<FailedEventResponse> shownFailures(
+      SecurityContext securityContext, List<FailedEventResponse> failures) {
+    UnaryOperator<ChangeEvent> view = eventView(securityContext);
+    failures.forEach(failure -> shownEvent(view, failure));
+    return failures;
+  }
+
+  private EventSubscriptionDiagnosticInfo shownDiagnostics(
+      SecurityContext securityContext, EventSubscriptionDiagnosticInfo info) {
+    return info.withRelevantUnprocessedEventsList(
+            shownChangeEvents(
+                securityContext, listOrEmpty(info.getRelevantUnprocessedEventsList())))
+        .withTotalUnprocessedEventsList(
+            shownChangeEvents(securityContext, listOrEmpty(info.getTotalUnprocessedEventsList())));
+  }
+
   private ResultList<TypedEvent> fetchEventRecords(
       UUID id, String statusParam, int limit, int paginationOffset) {
     List<TypedEvent> combinedEvents = new ArrayList<>();
@@ -1585,10 +1616,10 @@ public class EventSubscriptionResource
 
     // Fetch total count and events based on status
     if (status == null) {
-      totalEvents = EventSubscriptionScheduler.getInstance().countTotalEvents(id);
+      totalEvents = AlertingLifecycle.getInstance().countTotalEvents(id);
       combinedEvents.addAll(fetchEvents(id, limit, paginationOffset));
     } else {
-      totalEvents = EventSubscriptionScheduler.getInstance().countTotalEvents(id, status);
+      totalEvents = AlertingLifecycle.getInstance().countTotalEvents(id, status);
       combinedEvents.addAll(fetchEvents(id, limit, paginationOffset, status));
     }
 
@@ -1600,9 +1631,9 @@ public class EventSubscriptionResource
     List<?> events;
     switch (status) {
       case FAILED -> events =
-          EventSubscriptionScheduler.getInstance().getFailedEventsById(id, limit, paginationOffset);
+          AlertingLifecycle.getInstance().getFailedEventsById(id, limit, paginationOffset);
       case SUCCESSFUL -> events =
-          EventSubscriptionScheduler.getInstance()
+          AlertingLifecycle.getInstance()
               .getSuccessfullySentChangeEventsForAlert(id, limit, paginationOffset);
       default -> throw new IllegalArgumentException("Unknown event status: " + status);
     }
@@ -1618,8 +1649,7 @@ public class EventSubscriptionResource
   }
 
   private List<TypedEvent> fetchEvents(UUID id, int limit, int paginationOffset) {
-    return EventSubscriptionScheduler.getInstance()
-        .listEventsForSubscription(id, limit, paginationOffset);
+    return AlertingLifecycle.getInstance().listEventsForSubscription(id, limit, paginationOffset);
   }
 
   private Long extractTimestamp(Object event) {

@@ -13,7 +13,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static java.util.stream.Collectors.joining;
-import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
+import static org.openmetadata.service.governance.workflows.WorkflowEventChecks.GOVERNANCE_BOT;
 import static org.openmetadata.service.util.AsyncService.DatabaseOperation.BULK_ASSET_OPERATION;
 
 import io.dropwizard.lifecycle.Managed;

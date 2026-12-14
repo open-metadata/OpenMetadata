@@ -89,7 +89,7 @@ class AlertBacklogMigrationIT {
     EventSubscription alert =
         AlertFixtures.tableAlert(
             ns, name, null, List.of(AlertFixtures.external(WEBHOOK, "http://localhost:9/unused")));
-    QuietAlert.settle(alert);
+    QuietAlert.pause(alert);
     return AlertFixtures.writeBehindTheServer(alert.withDestinations(List.of(destination)));
   }
 

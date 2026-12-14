@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import org.openmetadata.service.search.security.DataInsightSnapshotPolicy;
 import org.openmetadata.service.security.listaccess.RowPredicate;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
@@ -28,14 +29,28 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
  * Engine-neutral search read plan combining row-level access predicates (RBAC, audit-report
  * visibility, context-memory visibility), hidden {@code _source} fields, and whether the row
  * predicate is exact (so exact-count/aggregation operations refuse inexact lower bounds rather than
- * silently undercounting).
+ * silently undercounting). A read of the Data Insights snapshot copy also carries {@code snapshot},
+ * the caller's policy rewritten for that copy, which engines render in place of {@code rows}.
  */
-public record ReadPolicy(RowPredicate rows, Set<String> hiddenFields, boolean exact) {
+public record ReadPolicy(
+    RowPredicate rows,
+    Set<String> hiddenFields,
+    boolean exact,
+    DataInsightSnapshotPolicy.Rewrite snapshot) {
   public static final ReadPolicy UNRESTRICTED = new ReadPolicy(RowPredicate.TRUE, Set.of(), true);
 
   public ReadPolicy {
     rows = Objects.requireNonNull(rows, "rows");
     hiddenFields = Set.copyOf(Objects.requireNonNull(hiddenFields, "hiddenFields"));
+  }
+
+  public ReadPolicy(RowPredicate rows, Set<String> hiddenFields, boolean exact) {
+    this(rows, hiddenFields, exact, null);
+  }
+
+  /** Whether this policy reads the Data Insights snapshot copy with its own rewrite. */
+  public boolean readsSnapshot() {
+    return snapshot != null;
   }
 
   /**
@@ -60,7 +75,7 @@ public record ReadPolicy(RowPredicate rows, Set<String> hiddenFields, boolean ex
   /** The same policy with every context-memory leaf listing memories through {@code anchors}. */
   public ReadPolicy withMemoryListingAnchors(Set<String> anchors) {
     Objects.requireNonNull(anchors, "anchors");
-    return new ReadPolicy(withAnchors(rows, anchors), hiddenFields, exact);
+    return new ReadPolicy(withAnchors(rows, anchors), hiddenFields, exact, snapshot);
   }
 
   private static Optional<ContextMemoryVisibleTo> findMemoryLeaf(RowPredicate predicate) {

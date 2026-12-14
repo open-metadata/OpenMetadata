@@ -1,5 +1,8 @@
 package org.openmetadata.it.tests.alerts;
 
+import org.openmetadata.it.util.SharedResourceLocks;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -40,11 +43,9 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
-import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.tests.BaseEntityIT;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
@@ -86,9 +87,6 @@ import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
  * for webhook destinations and filtering rules.
  *
  * <p>Migrated from: org.openmetadata.service.resources.events.EventSubscriptionResourceTest
- *
- * <p>Some tests store alert rows behind the server, which the webhook secrets migration reads and
- * may rewrite, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
@@ -113,9 +111,7 @@ public class EventSubscriptionResourceIT
     supportsListHistoryByTimestamp = false; // History endpoint not supported for EventSubscription
   }
 
-  // Enough opposing rounds that the unordered scheduler loses the race at least once; with the
-  // reconcile in place every round settles, so this only costs wall-clock when it is broken.
-  private static final int TOGGLE_ORDERING_ROUNDS = 20;
+  // How often a toggle that lost a version race to another writer tries again.
   private static final int TOGGLE_CONFLICT_ATTEMPTS = 5;
 
   @Override
@@ -955,13 +951,7 @@ public class EventSubscriptionResourceIT
     assertFalse(disabled.getEnabled());
   }
 
-  /**
-   * Toggling a subscription rewrites one Quartz (job, trigger) pair, and several writers reach that
-   * pair at once: concurrent requests on one node, and {@code initializeEventSubscriptions()} on
-   * every peer that starts up against the same clustered job store. While the pair was removed and
-   * re-added as two transactions, a toggle could list a trigger another writer had already dropped
-   * and fail the request with "Unable to unschedule trigger [...] while deleting job [...]".
-   */
+  /** Toggling a subscription from several writers at once: every request succeeds. */
   @Test
   void test_concurrentEnableDisableSubscription(TestNamespace ns) throws Exception {
     CreateEventSubscription request =
@@ -1015,72 +1005,6 @@ public class EventSubscriptionResourceIT
     deleteEntity(subscriptionId);
   }
 
-  /**
-   * However the requests interleave, the schedule has to end up agreeing with the committed row.
-   * Before the scheduler reconciled from committed state, a disable that committed first but reached
-   * the scheduler second deleted the job a later enable had just installed: the row read enabled
-   * while no Quartz job remained, so the subscription looked active and silently never fired again.
-   *
-   * <p>The scheduling endpoint is the observable: it names the job's class when a job exists, so an
-   * enabled row with no class is exactly the broken state, and a disabled row with one is the same
-   * bug the other way round.
-   */
-  @Test
-  void test_concurrentEnableDisableLeavesScheduleMatchingCommittedState(TestNamespace ns)
-      throws Exception {
-    EventSubscription subscription =
-        createEntity(
-            new CreateEventSubscription()
-                .withName(ns.prefix("toggle_ordering_sub"))
-                .withDescription("Subscription toggled from both directions at once")
-                .withAlertType(AlertType.NOTIFICATION)
-                .withResources(List.of("all"))
-                .withEnabled(true)
-                .withDestinations(getWebhookDestination(ns)));
-    String subscriptionId = subscription.getId().toString();
-
-    ExecutorService pool = Executors.newFixedThreadPool(2);
-    try {
-      for (int round = 1; round <= TOGGLE_ORDERING_ROUNDS; round++) {
-        CountDownLatch startLine = new CountDownLatch(1);
-        Future<?> enabling = pool.submit(() -> toggleAfter(startLine, subscriptionId, true));
-        Future<?> disabling = pool.submit(() -> toggleAfter(startLine, subscriptionId, false));
-        startLine.countDown();
-        enabling.get(1, TimeUnit.MINUTES);
-        disabling.get(1, TimeUnit.MINUTES);
-
-        EventSubscription settled = getEntity(subscriptionId);
-        JsonNode scheduling = JsonUtils.readTree(readScheduling(subscriptionId));
-        boolean hasJob = scheduling.hasNonNull("jobClass");
-        assertEquals(
-            Boolean.TRUE.equals(settled.getEnabled()),
-            hasJob,
-            "Round "
-                + round
-                + ": the row reads enabled="
-                + settled.getEnabled()
-                + ", job "
-                + hasJob);
-      }
-    } finally {
-      pool.shutdownNow();
-    }
-
-    deleteEntity(subscriptionId);
-  }
-
-  private Void toggleAfter(CountDownLatch startLine, String subscriptionId, boolean enabled)
-      throws InterruptedException {
-    startLine.await();
-    toggleEnabled(subscriptionId, enabled);
-    return null;
-  }
-
-  /**
-   * Two toggles racing on one subscription can legitimately collide on the entity's version, which
-   * the server answers with 409. That is the only failure this workload absorbs, and retrying it
-   * keeps every worker doing its full share so a test cannot pass by aborting early.
-   */
   private void toggleEnabled(String subscriptionId, boolean enabled) {
     for (int attempt = 1; ; attempt++) {
       try {
@@ -1094,27 +1018,6 @@ public class EventSubscriptionResourceIT
         }
       }
     }
-  }
-
-  /** Empty body means the scheduler holds no job and the row is not disabled either. */
-  private String readScheduling(String subscriptionId) throws Exception {
-    HttpRequest request =
-        HttpRequest.newBuilder()
-            .uri(
-                URI.create(
-                    SdkClients.getServerUrl()
-                        + "/v1/events/subscriptions/id/"
-                        + subscriptionId
-                        + "/scheduling"))
-            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
-            .GET()
-            .build();
-    HttpResponse<String> response =
-        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-    assertTrue(
-        response.statusCode() < 300,
-        "Scheduling endpoint failed: " + response.statusCode() + " " + response.body());
-    return response.body() == null ? "" : response.body().trim();
   }
 
   @Test
@@ -2780,6 +2683,75 @@ public class EventSubscriptionResourceIT
       assertEquals("/first", receiver.received().getFirst().path());
       assertEquals(headerValue, headerOf(receiver.received().getFirst(), "Authorization"));
     }
+  }
+
+  /**
+   * Create on notification templates and alerts is all a user needs to add a template and an alert
+   * that sends with it.
+   */
+  @Test
+  void test_createOnlyUserCreatesTemplateAndAlertUsingIt(TestNamespace ns) {
+    OpenMetadataClient creator = AlertFixtures.alertCreatorClient();
+    org.openmetadata.schema.entity.events.NotificationTemplate template =
+        creator
+            .notificationTemplates()
+            .create(
+                new CreateNotificationTemplate()
+                    .withName(ns.prefix("creator_template"))
+                    .withDescription("Template made by a create-only user")
+                    .withTemplateSubject("Notification Subject")
+                    .withTemplateBody("<div>Creator template</div>"));
+
+    EventSubscription alert =
+        creator
+            .eventSubscriptions()
+            .create(
+                new CreateEventSubscription()
+                    .withName(ns.prefix("creator_alert"))
+                    .withAlertType(AlertType.NOTIFICATION)
+                    .withResources(List.of("all"))
+                    .withEnabled(false)
+                    .withDestinations(getWebhookDestination(ns))
+                    .withNotificationTemplate(
+                        new org.openmetadata.schema.type.EntityReference()
+                            .withId(template.getId())
+                            .withType("notificationTemplate")));
+
+    assertEquals(
+        template.getId(), getEntity(alert.getId().toString()).getNotificationTemplate().getId());
+  }
+
+  /** A user without alert permissions can neither add an alert nor delete one. */
+  @Test
+  void test_userWithoutAlertPermission_createAndDelete_403(TestNamespace ns) {
+    EventSubscription existing = createEntity(createRequest(ns.prefix("sub_guarded_delete"), ns));
+    // Without the user row the token resolves to 404 (user not found) instead of 403.
+    UserTestFactory.getDataConsumer(ns);
+    OpenMetadataClient consumer = SdkClients.dataConsumerClient();
+
+    OpenMetadataException createRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                consumer
+                    .eventSubscriptions()
+                    .create(createRequest(ns.prefix("sub_refused_create"), ns)));
+    OpenMetadataException deleteRefused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> consumer.eventSubscriptions().delete(existing.getId().toString()));
+
+    assertEquals(403, createRefused.getStatusCode(), createRefused.getMessage());
+    assertEquals(403, deleteRefused.getStatusCode(), deleteRefused.getMessage());
+    OpenMetadataException missing =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .eventSubscriptions()
+                    .getByName(ns.prefix("sub_refused_create")));
+    assertEquals(404, missing.getStatusCode(), missing.getMessage());
+    assertEquals(existing.getId(), getEntity(existing.getId().toString()).getId());
   }
 
   /** Stored secrets are tested only by a caller allowed to edit the alert that holds them. */

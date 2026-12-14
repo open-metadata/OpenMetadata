@@ -1,40 +1,40 @@
 package org.openmetadata.it.tests.alerts;
 
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import org.openmetadata.service.alerting.AlertPublisher;
-import org.openmetadata.service.events.consumer.SelfDrivenConsumer;
-import org.openmetadata.service.util.DIContainer;
-import org.quartz.JobExecutionContext;
+import java.time.Duration;
+import java.time.Instant;
+import org.openmetadata.schema.entity.events.EventSubscription;
+import org.openmetadata.service.alerting.consumer.AlertConsumerFactory;
+import org.openmetadata.service.alerting.consumer.AlertConsumerKind;
+import org.openmetadata.service.alerting.consumer.AlertTurn;
 
 /**
- * A consumer that makes its own work, as a self-driven one does, named through the alert's
- * className. A test says what its next tick reports; every other tick reports nothing.
+ * A consumer that makes its own work, as a timed one does, named through the alert's className.
+ * Every run reports two deliveries and one failure; it runs once per the alert's poll interval.
  */
-public class ReportingConsumer extends AlertPublisher implements SelfDrivenConsumer {
-  static final String ID = "test.reporting";
+public class ReportingConsumer implements AlertConsumerFactory {
+  public static final String ID = "test.reporting";
 
-  private record Report(int delivered, int failed) {}
+  private static final int DELIVERED = 2;
+  private static final int FAILED = 1;
 
-  private static final Map<UUID, Report> NEXT = new ConcurrentHashMap<>();
-
-  public ReportingConsumer(DIContainer dependencies) {
-    super(dependencies);
-  }
-
-  static void reportOnNextTick(UUID alertId, int delivered, int failed) {
-    NEXT.put(alertId, new Report(delivered, failed));
+  @Override
+  public String id() {
+    return ID;
   }
 
   @Override
-  protected void doInit(JobExecutionContext context) {
-    Report report = NEXT.remove(getEventSubscription().getId());
-    if (report != null) {
-      recordDelivery(report.delivered(), report.failed());
-      if (report.failed() > 0) {
-        recordFailure("the fixture failed " + report.failed());
-      }
-    }
+  public AlertConsumerKind kind() {
+    return AlertConsumerKind.TIMED;
+  }
+
+  @Override
+  public Duration interval(EventSubscription alert) {
+    return Duration.ofSeconds(alert.getPollInterval());
+  }
+
+  @Override
+  public void run(AlertTurn turn, Instant from, Instant to) {
+    turn.recordDelivery(DELIVERED, FAILED);
+    turn.recordFailure("the fixture failed " + FAILED);
   }
 }

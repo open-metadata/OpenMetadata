@@ -14,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.auth.JwtAuthProvider;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -155,6 +156,33 @@ public class TestCaseCreateOrUpdateAuthorizationIT {
         "A refused PUT must not create the table's test suite");
   }
 
+  /**
+   * Neither seeded DataConsumer nor DataSteward policy grants CreateTests or EditTests, so a user
+   * holding only one of those roles is refused a test case on a table they do not own, and the
+   * table gets no test suite.
+   */
+  @Test
+  void seededDataConsumerAndDataStewardCannotCreateATestCaseOnAnUnownedTable(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    SharedEntities shared = SharedEntities.get();
+    Table table = createTable(ns);
+    for (Role role : List.of(shared.DATA_CONSUMER_ROLE, shared.DATA_STEWARD_ROLE)) {
+      User user = createUser("tcpost_" + ns.uniqueShortId(), List.of(role.getId()));
+      try {
+        HttpResponse<String> response =
+            sendTestCase("POST", createTestCaseRequest(ns, table), tokenFor(user));
+        assertEquals(
+            403, response.statusCode(), role.getName() + " must be refused: " + response.body());
+      } finally {
+        admin.users().delete(user.getId());
+      }
+    }
+    assertNull(
+        admin.tables().get(table.getId().toString(), "testSuite").getTestSuite(),
+        "A refused POST must not create the table's test suite");
+  }
+
   private record Grantee(User user, Role role, Policy policy) {
     String token() {
       return tokenFor(user);
@@ -229,12 +257,17 @@ public class TestCaseCreateOrUpdateAuthorizationIT {
 
   private static HttpResponse<String> putTestCase(CreateTestCase create, String token)
       throws Exception {
+    return sendTestCase("PUT", create, token);
+  }
+
+  private static HttpResponse<String> sendTestCase(
+      String method, CreateTestCase create, String token) throws Exception {
     HttpRequest request =
         HttpRequest.newBuilder()
             .uri(URI.create(SdkClients.getServerUrl() + TEST_CASES_PATH))
             .header("Authorization", "Bearer " + token)
             .header("Content-Type", "application/json")
-            .PUT(HttpRequest.BodyPublishers.ofString(JsonUtils.pojoToJson(create)))
+            .method(method, HttpRequest.BodyPublishers.ofString(JsonUtils.pojoToJson(create)))
             .build();
     return HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
   }

@@ -78,7 +78,7 @@ public class ChangeEventHandler implements EventHandler {
         }
 
         // Insert ChangeEvents if ENTITY Changed
-        // Audit log is written asynchronously by AuditLogConsumer from the change_event table
+        // The audit log writer, a change event consumer, writes the audit log from change_event
         if (!changeEvent.getEventType().equals(EventType.ENTITY_NO_CHANGE)) {
           Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
         }
@@ -118,10 +118,13 @@ public class ChangeEventHandler implements EventHandler {
         .withEntityId(changeEvent.getEntityId())
         .withEntityType(changeEvent.getEntityType())
         .withEntityFullyQualifiedName(changeEvent.getEntityFullyQualifiedName())
+        .withDomains(changeEvent.getDomains())
+        .withRecursive(changeEvent.getRecursive())
         .withUserName(changeEvent.getUserName())
         .withImpersonatedBy(changeEvent.getImpersonatedBy())
         .withTimestamp(changeEvent.getTimestamp())
         .withChangeDescription(changeEvent.getChangeDescription())
+        .withIncrementalChangeDescription(changeEvent.getIncrementalChangeDescription())
         .withCurrentVersion(changeEvent.getCurrentVersion())
         .withPreviousVersion(changeEvent.getPreviousVersion());
   }

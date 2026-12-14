@@ -43,6 +43,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.util.FreshReadScope;
 
@@ -75,7 +76,7 @@ public final class ChangeApplyService {
   public static ChangeRequest apply(UUID changeRequestId) {
     ChangeRequest request = ChangeRequestService.get(changeRequestId);
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
-    try (FreshReadScope.Handle fresh = FreshReadScope.enter()) {
+    try (FreshReadScope.Handle fresh = WorkflowReadContext.freshReads()) {
       return repository.executeInTransaction(() -> applyBypassingCache(repository, request));
     } catch (IllegalArgumentException | EntityNotFoundException | WebApplicationException e) {
       return ChangeRequestService.flagConflicts(
@@ -97,7 +98,7 @@ public final class ChangeApplyService {
   public static Applicability applicability(ChangeRequest request, List<MutationOp> ops) {
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
     Applicability result;
-    try (FreshReadScope.Handle fresh = FreshReadScope.enter();
+    try (FreshReadScope.Handle fresh = WorkflowReadContext.freshReads();
         EntityCacheBypass.Handle bypass = EntityCacheBypass.skip()) {
       JsonNode currentTree = currentTree(repository, request.getEntityId(), ops);
       MutationPlanner.ConflictSplit split = MutationPlanner.splitConflicts(currentTree, ops);
@@ -279,7 +280,7 @@ public final class ChangeApplyService {
   static Moved moved(ChangeRequest request) {
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
     Moved moved = new Moved(List.of(), List.of());
-    try (FreshReadScope.Handle fresh = FreshReadScope.enter();
+    try (FreshReadScope.Handle fresh = WorkflowReadContext.freshReads();
         EntityCacheBypass.Handle bypass = EntityCacheBypass.skip()) {
       List<MutationOp> open =
           selection(request, ChangeRequestService.activeRevision(request)).open();

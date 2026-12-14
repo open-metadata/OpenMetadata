@@ -13,17 +13,14 @@
 
 package org.openmetadata.service.alerting.delivery;
 
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.Semaphore;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Pair;
@@ -35,15 +32,14 @@ import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.service.alerting.audience.RecipientResolver;
 import org.openmetadata.service.alerting.audience.Recipients;
 import org.openmetadata.service.alerting.channel.Channel;
-import org.openmetadata.service.alerting.channel.DeliveryMemory;
 import org.openmetadata.service.alerting.channel.Destination;
 import org.openmetadata.service.alerting.channel.DestinationSecrets;
 import org.openmetadata.service.alerting.channel.IsolatedSends;
-import org.openmetadata.service.alerting.channel.SendStatus;
+import org.openmetadata.service.alerting.channel.Refusal;
+import org.openmetadata.service.alerting.channel.SendFailed;
+import org.openmetadata.service.alerting.channel.Transport;
 import org.openmetadata.service.alerting.content.EventContent;
-import org.openmetadata.service.events.consumer.AlertingSettings;
 import org.openmetadata.service.events.consumer.EventPublisherException;
-import org.openmetadata.service.events.consumer.TickMemory;
 import org.openmetadata.service.events.consumer.ledger.DestinationOutcome.Cause;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 
@@ -56,17 +52,25 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 @Slf4j
 final class ChannelDispatch {
   private static final String NO_FILE = "the file it carries could not be produced";
+  // A target that asks for a longer wait is a failure now; the next turn tries it again.
+  private static final Duration LONGEST_RETRY_AFTER = Duration.ofSeconds(30);
 
   private final Channel channel;
   private final Map<UUID, Destination<ChangeEvent>> publishers = new LinkedHashMap<>();
   private final RecipientResolver recipients;
-  private final TickHealth health;
+  private final TurnHealth health;
+  private final TargetRates rates;
+  private final Sleeper sleeper;
 
   ChannelDispatch(
       Channel channel,
       List<Destination<ChangeEvent>> ofOneChannel,
       RecipientResolver recipients,
-      TickHealth health) {
+      TurnHealth health,
+      TargetRates rates,
+      Sleeper sleeper) {
+    this.rates = rates;
+    this.sleeper = sleeper;
     this.channel = channel;
     ofOneChannel.forEach(
         publisher -> publishers.put(publisher.getSubscriptionDestination().getId(), publisher));
@@ -84,6 +88,27 @@ final class ChannelDispatch {
     return notAttempted.isEmpty()
         ? sendToTargets(event, content)
         : ChannelResult.Failed.notAttempted(firstDestination(), notAttempted.get().why());
+  }
+
+  /**
+   * The targets the event goes to through this channel whose sends may wait: none when its type is
+   * not paced and no target of it refused a send.
+   */
+  List<TargetRates.Paced> pacedTargets(ChangeEvent event) {
+    boolean paced = rates.slows(channelType()) && channel.unavailableBecause().isEmpty();
+    return paced
+        ? resolve(event, publishers.values().iterator().next()).targets().stream()
+            .map(this::paced)
+            .toList()
+        : List.of();
+  }
+
+  private TargetRates.Paced paced(Target target) {
+    return new TargetRates.Paced(channelType(), target.identity());
+  }
+
+  private String channelType() {
+    return firstDestination().getType().value();
   }
 
   private record NotAttempted(Cause cause, String why) {}
@@ -208,66 +233,88 @@ final class ChannelDispatch {
     return receivers;
   }
 
-  private record Outcome(Target target, Exception failure, SubscriptionStatus left) {}
+  /** What one send came to: its failure, if any, the status it left, and its target's refusal. */
+  private record Outcome(
+      Target target, Exception failure, SubscriptionStatus left, Optional<Refusal> refusal) {
+    static Outcome of(Target target, Optional<Exception> failure) {
+      Optional<SendFailed> answered =
+          failure.filter(SendFailed.class::isInstance).map(SendFailed.class::cast);
+      return new Outcome(
+          target,
+          failure.orElse(null),
+          answered.map(SendFailed::left).orElse(null),
+          answered.flatMap(SendFailed::refusal));
+    }
+  }
 
-  // One after another unless the setting says otherwise. Either way every target of this event
-  // is done before this returns, so the next event never starts early, and what each send
-  // learned is recorded here, on the tick's own thread, in the order of the targets.
+  // One target after another: every target of this event is done before this returns, so the
+  // next event never starts early, and what each send learned is recorded in target order. On a
+  // channel whose targets share one server, a server that timed out is not waited on again for the
+  // event's other targets: they fail with its reason.
   private List<Outcome> sendToEach(List<Target> targets, Object prepared) {
-    int atOnce = AlertingSettings.current().sending().targetSendConcurrency();
-    return atOnce > 1 && targets.size() > 1
-        ? sendTogether(targets, prepared, atOnce)
-        : targets.stream().map(target -> sendTo(target, prepared)).toList();
-  }
-
-  private List<Outcome> sendTogether(List<Target> targets, Object prepared, int atOnce) {
-    Memories ofTheTick = new Memories(TickMemory.current(), DeliveryMemory.current());
-    Semaphore slots = new Semaphore(atOnce);
-    try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
-      List<Future<Outcome>> sends =
-          targets.stream()
-              .map(target -> threads.submit(() -> inASlot(slots, ofTheTick, target, prepared)))
-              .toList();
-      return sends.stream().map(ChannelDispatch::outcomeOf).toList();
+    boolean oneServer = channel.transport().map(Transport::oneServerForEveryTarget).orElse(false);
+    List<Outcome> outcomes = new ArrayList<>();
+    Exception silent = null;
+    for (Target target : targets) {
+      Outcome outcome =
+          silent == null
+              ? sendTo(target, prepared)
+              : new Outcome(target, silent, null, Optional.empty());
+      outcomes.add(outcome);
+      boolean noAnswer = outcome.failure() != null && NoAnswer.in(outcome.failure());
+      silent = oneServer && noAnswer ? outcome.failure() : silent;
     }
+    return outcomes;
   }
 
-  // What a thread sending on the tick's behalf must see as the tick does.
-  private record Memories(TickMemory tick, DeliveryMemory delivery) {}
-
-  private Outcome inASlot(Semaphore slots, Memories ofTheTick, Target target, Object prepared)
-      throws InterruptedException {
-    slots.acquire();
-    TickMemory.adopt(ofTheTick.tick());
-    DeliveryMemory.adopt(ofTheTick.delivery());
-    try {
-      return sendTo(target, prepared);
-    } finally {
-      DeliveryMemory.end();
-      TickMemory.end();
-      slots.release();
-    }
-  }
-
-  private static Outcome outcomeOf(Future<Outcome> send) {
-    try {
-      return send.get();
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new IllegalStateException("Interrupted while an event's targets were being sent", e);
-    } catch (ExecutionException e) {
-      throw new IllegalStateException(e.getCause());
-    }
-  }
-
+  // A send takes its target's permit. A target that refuses is slowed down; one that names a short
+  // wait gets one more try after it, and a longer wait or a second refusal is a failure. A target
+  // that times out is slowed down too, so its alert parks instead of holding a worker for every
+  // event's timeout; one that fails fast, such as a refused connection, is only a failure.
   private Outcome sendTo(Target target, Object prepared) {
+    TargetRates.Paced paced = paced(target);
+    rates.take(List.of(paced));
+    Outcome outcome = sendOnce(target, prepared);
+    Optional<Refusal> refusal = outcome.refusal();
+    boolean noAnswer = outcome.failure() != null && NoAnswer.in(outcome.failure());
+    if (refusal.isPresent() || noAnswer) {
+      rates.refused(paced);
+    }
+    if (refusal.isPresent()) {
+      outcome = afterRefusal(target, prepared, refusal.get(), outcome);
+    }
+    return outcome;
+  }
+
+  private Outcome afterRefusal(Target target, Object prepared, Refusal refusal, Outcome refused) {
+    Outcome outcome = refused;
+    Optional<Duration> wait =
+        refusal.retryAfter().filter(asked -> asked.compareTo(LONGEST_RETRY_AFTER) < 0);
+    if (wait.isPresent() && waited(wait.get())) {
+      outcome = sendOnce(target, prepared);
+      outcome.refusal().ifPresent(again -> rates.refused(paced(target)));
+    }
+    return outcome;
+  }
+
+  private boolean waited(Duration wait) {
+    boolean waited = true;
+    try {
+      sleeper.sleep(wait);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      waited = false;
+    }
+    return waited;
+  }
+
+  private Outcome sendOnce(Target target, Object prepared) {
     Destination<ChangeEvent> publisher = publishers.get(target.sentThrough());
-    SendStatus.take();
     Optional<Exception> failure =
         IsolatedSends.attemptOne(
             target.recipient() == null ? target.identity() : target.recipient(),
             ignored -> publisher.sendTo(prepared, target.recipient()));
-    return new Outcome(target, failure.orElse(null), SendStatus.take());
+    return Outcome.of(target, failure);
   }
 
   private void record(Outcome outcome, Failures failures) {

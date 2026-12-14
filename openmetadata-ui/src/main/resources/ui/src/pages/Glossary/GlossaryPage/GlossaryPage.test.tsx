@@ -66,9 +66,12 @@ jest.mock('../../../components/MyData/LeftSidebar/LeftSidebar.component', () =>
   jest.fn().mockReturnValue(<p>Sidebar</p>)
 );
 
+const mockGetEntityPermissionByFqn = jest.fn().mockResolvedValue({});
+
 jest.mock('../../../context/PermissionProvider/PermissionProvider', () => {
   return {
     usePermissionProvider: jest.fn(() => ({
+      getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
       permissions: {
         glossary: { ViewAll: true, ViewBasic: true },
         glossaryTerm: { ViewAll: true, ViewBasic: true },
@@ -464,6 +467,21 @@ describe('GlossaryPage nonexistent glossary FQN', () => {
     }));
   });
 
+  it('asks for the permission by FQN while the glossary is still loading', async () => {
+    (getGlossariesByName as jest.Mock).mockReturnValueOnce(
+      new Promise(() => undefined)
+    );
+
+    await act(async () => {
+      renderWithQueryClient(<GlossaryPage {...mockProps} />);
+    });
+
+    expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
+      'glossary',
+      NON_EXISTENT_FQN
+    );
+  });
+
   it('should fetch the glossary by FQN instead of relying on the list', async () => {
     await act(async () => {
       renderWithQueryClient(<GlossaryPage {...mockProps} />);
@@ -522,7 +540,10 @@ describe('GlossaryPage without a resource-level glossary view grant', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (useFqn as jest.Mock).mockReturnValue({ fqn: '' });
-    (usePermissionProvider as jest.Mock).mockReturnValue({ permissions: {} });
+    (usePermissionProvider as jest.Mock).mockReturnValue({
+      getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
+      permissions: {},
+    });
   });
 
   it('fetches the glossary list and renders it', async () => {
@@ -569,7 +590,10 @@ describe('GlossaryPage without a resource-level glossary view grant', () => {
 describe('GlossaryPage refused entity', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    (usePermissionProvider as jest.Mock).mockReturnValue({ permissions: {} });
+    (usePermissionProvider as jest.Mock).mockReturnValue({
+      getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
+      permissions: {},
+    });
     (
       useGlossaryStoreModule.useGlossaryStore as unknown as jest.Mock
     ).mockImplementation(() => ({
@@ -617,7 +641,10 @@ describe('GlossaryPage refused entity', () => {
 describe('GlossaryPage readable term without a readable glossary', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    (usePermissionProvider as jest.Mock).mockReturnValue({ permissions: {} });
+    (usePermissionProvider as jest.Mock).mockReturnValue({
+      getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
+      permissions: {},
+    });
     (useFqn as jest.Mock).mockReturnValue({ fqn: 'OtherDomain.Term' });
     (getGlossariesList as jest.Mock).mockResolvedValueOnce({
       data: [],

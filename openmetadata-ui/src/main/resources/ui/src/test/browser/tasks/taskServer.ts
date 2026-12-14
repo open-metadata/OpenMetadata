@@ -38,7 +38,11 @@ const SEEDED_FORMS: Record<string, TaskFormSchema> = Object.fromEntries(
 );
 
 /** The statuses `statusGroup=open` lists; every other status is closed. */
-const OPEN = [TaskStatus.Open, TaskStatus.InProgress, TaskStatus.Pending];
+const OPEN = new Set([
+  TaskStatus.Open,
+  TaskStatus.InProgress,
+  TaskStatus.Pending,
+]);
 
 export const userRef = (user: {
   id: string;
@@ -144,7 +148,7 @@ export const serveTasks = (
   const is = (wanted: string | null, actual?: string) =>
     !wanted || actual === wanted;
   const inGroup = (group: string | null, t: Task) =>
-    !group || (group === 'closed') !== OPEN.includes(t.status as TaskStatus);
+    !group || (group === 'closed') !== OPEN.has(t.status as TaskStatus);
   const matches = (params: URLSearchParams) => (t: Task) =>
     is(params.get('aboutEntity'), t.about?.fullyQualifiedName) &&
     is(params.get('status'), t.status) &&
@@ -202,7 +206,7 @@ export const serveTasks = (
     http.get('/api/v1/tasks/count', ({ request }) => {
       const params = new URL(request.url).searchParams;
       const all = [...store.values()].filter(matches(params));
-      const open = all.filter((t) => OPEN.includes(t.status)).length;
+      const open = all.filter((t) => OPEN.has(t.status)).length;
 
       return HttpResponse.json({
         open,

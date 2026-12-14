@@ -536,7 +536,8 @@
         "*Fitness*IT",
         "Opensearch*IT",
         "*Aggregation*IT",
-        "*Ranking*IT"
+        "*Ranking*IT",
+        "*Propagation*IT"
       ]
     },
     {
@@ -590,6 +591,7 @@
       ],
       "tests": [
         "org/openmetadata/it/tests/alerts/**",
+        "org/openmetadata/it/alerts/**",
         "*EventSubscription*IT",
         "*Alert*IT",
         "*Notification*IT",
@@ -740,9 +742,11 @@
         "governance.tags"
       ],
       "sources": [
+        "openmetadata-service/src/main/java/org/openmetadata/service/glossary/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/glossary/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/tags/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Glossary*",
+        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/CustomPropertyReferences.java",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Tag*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Classification*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/RecognizerFeedback*",
@@ -754,6 +758,7 @@
         "openmetadata-service/src/main/resources/json/data/tags/**",
         "openmetadata-service/src/main/resources/json/data/classification/**",
         "openmetadata-spec/src/main/resources/json/schema/entity/data/glossary*.json",
+        "openmetadata-spec/src/main/resources/json/schema/type/glossaryTermProperty.json",
         "openmetadata-spec/src/main/resources/json/schema/entity/classification/**",
         "openmetadata-spec/src/main/resources/json/schema/api/classification/**",
         "openmetadata-spec/src/main/resources/json/schema/api/addGlossaryToAssetsRequest.json",
@@ -762,7 +767,8 @@
         "openmetadata-spec/src/main/resources/json/schema/api/data/glossary*",
         "openmetadata-spec/src/main/resources/json/schema/api/data/loadGlossary.json",
         "openmetadata-spec/src/main/resources/json/schema/api/data/updateTermRelation.json",
-        "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/Glossary*IT.java"
+        "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/Glossary*IT.java",
+        "openmetadata-service/src/test/java/org/openmetadata/service/glossary/**"
       ],
       "tests": [
         "*Glossary*IT",
@@ -865,7 +871,6 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/rdf/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/apps/bundles/rdf/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Rdf*",
-        "openmetadata-service/src/main/resources/rdf/**",
         "openmetadata-spec/src/main/resources/json/schema/api/rdf/**",
         "openmetadata-spec/src/main/resources/json/schema/api/data/rdf*",
         "openmetadata-spec/src/main/resources/rdf/**",
@@ -901,6 +906,7 @@
         "openmetadata-spec/src/main/resources/json/schema/api/governance/**"
       ],
       "tests": [
+        "org/openmetadata/it/governance/**",
         "*Workflow*IT",
         "*Approval*IT",
         "ChangeRequest*IT",
@@ -1220,6 +1226,7 @@
         "conf/operations.yaml"
       ],
       "tests": [
+        "org/openmetadata/it/platform/migration/**",
         "*Migration*IT",
         "org/openmetadata/it/tests/migration/**",
         "*SeedData*IT",
@@ -1285,6 +1292,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Audit*"
       ],
       "tests": [
+        "org/openmetadata/it/platform/audit/**",
         "*Audit*IT"
       ]
     },
@@ -1319,8 +1327,7 @@
         "openmetadata-spec/src/main/resources/json/schema/api/ai/**",
         "openmetadata-spec/src/main/resources/json/schema/api/context/**",
         "openmetadata-spec/src/main/resources/json/schema/api/mcp/**",
-        "openmetadata-spec/src/main/resources/json/schema/entity/data/contextFileContent.json",
-        "openmetadata-spec/src/main/resources/json/schema/api/data/*ContextFile*"
+        "openmetadata-spec/src/main/resources/json/schema/entity/data/contextFileContent.json"
       ],
       "tests": [
         "org/openmetadata/it/tests/mcp/**",
@@ -1359,7 +1366,8 @@
         "openmetadata-service/src/main/resources/json/data/worksheet/**",
         "openmetadata-service/src/main/resources/json/data/driveService/**",
         "openmetadata-spec/src/main/resources/json/schema/attachments/**",
-        "openmetadata-spec/src/main/resources/json/schema/api/attachments/**"
+        "openmetadata-spec/src/main/resources/json/schema/api/attachments/**",
+        "openmetadata-spec/src/main/resources/json/schema/api/data/contextFile*.json"
       ],
       "tests": [
         "Directory*IT",

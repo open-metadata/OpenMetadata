@@ -50,7 +50,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.RollbackEntityImpl.RejectionOutcome;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
@@ -280,7 +280,7 @@ class RollbackEntityImplTest {
     Metric current =
         reviewedMetric(metricId, 0.4, "author", "pending definition")
             .withEntityStatus(EntityStatus.IN_REVIEW)
-            .withImpersonatedBy(WorkflowEventConsumer.GOVERNANCE_BOT)
+            .withImpersonatedBy(WorkflowEventChecks.GOVERNANCE_BOT)
             .withChangeDescription(statusChange(EntityStatus.IN_REVIEW).withPreviousVersion(0.3));
     EntityRepository<Metric> repository = repositoryWithReviewedHistory(current, approved, edited);
     TaskRepository taskRepository = mock(TaskRepository.class);
@@ -352,7 +352,7 @@ class RollbackEntityImplTest {
         reviewedMetric(metricId, 0.5, "listed-bot-user", "bot definition")
             .withDisplayName("ingested name")
             .withEntityStatus(EntityStatus.IN_REVIEW)
-            .withImpersonatedBy(WorkflowEventConsumer.GOVERNANCE_BOT)
+            .withImpersonatedBy(WorkflowEventChecks.GOVERNANCE_BOT)
             .withChangeDescription(statusChange(EntityStatus.IN_REVIEW).withPreviousVersion(0.4));
     EntityRepository<Metric> repository =
         repositoryWithReviewedHistory(current, approved, listedBotEdit, unlistedBotEdit);
@@ -431,7 +431,7 @@ class RollbackEntityImplTest {
         .patch(
             isNull(),
             eq(current.getId()),
-            eq(ChangeActor.system(REVIEWER, WorkflowEventConsumer.GOVERNANCE_BOT)),
+            eq(ChangeActor.system(REVIEWER, WorkflowEventChecks.GOVERNANCE_BOT)),
             patchCaptor.capture(),
             isNull(),
             any());
@@ -485,7 +485,7 @@ class RollbackEntityImplTest {
         .patch(
             isNull(),
             eq(current.getFullyQualifiedName()),
-            eq(ChangeActor.system(REVIEWER, WorkflowEventConsumer.GOVERNANCE_BOT)),
+            eq(ChangeActor.system(REVIEWER, WorkflowEventChecks.GOVERNANCE_BOT)),
             patchCaptor.capture(),
             isNull(),
             isNull());

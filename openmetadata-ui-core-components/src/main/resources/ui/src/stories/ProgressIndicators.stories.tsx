@@ -52,6 +52,20 @@ export const BasicBar: StoryObj = {
   ),
 };
 
+export const WithProjectedValue: StoryObj = {
+  render: () => (
+    <div
+      style={{ display: 'flex', flexDirection: 'column', gap: 12, width: 300 }}>
+      <ProgressBarBase
+        aria-valuetext="64 today, 78 with plan"
+        projectedValue={78}
+        value={64}
+      />
+      <ProgressBarBase projectedValue={60} value={20} />
+    </div>
+  ),
+};
+
 export const WithTextRight: StoryObj = {
   render: () => (
     <div

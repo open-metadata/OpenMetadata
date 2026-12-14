@@ -44,6 +44,7 @@ import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.bundles.dataRetention.DataRetention;
 import org.openmetadata.service.jdbi3.EventSubscriptionRepository;
 import org.openmetadata.service.jdbi3.NotificationTemplateRepository;
+import org.openmetadata.service.migration.utils.v210.ConsumerIdMigration;
 import org.openmetadata.service.migration.utils.v210.UnsupportedNotificationTemplates;
 import org.openmetadata.service.resources.events.NotificationTemplateResource;
 import org.openmetadata.service.resources.events.subscription.EventSubscriptionMapper;
@@ -85,6 +86,7 @@ class AlertingArchitectureTest {
           DataRetention.class,
           OpenMetadataOperations.class,
           ExpressionValidator.class,
+          ConsumerIdMigration.class,
           UnsupportedNotificationTemplates.class);
 
   private static final String TEMPLATE_SANDBOX = ALERTING + ".content.template.sandbox..";

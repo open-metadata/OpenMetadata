@@ -4,54 +4,66 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.SLACK;
 
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.alerts.AlertScope;
+import org.openmetadata.it.alerts.AlertTrail;
+import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.events.AlertFilteringInput;
+import org.openmetadata.schema.api.events.CreateEventSubscription;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.events.AlertType;
+import org.openmetadata.schema.entity.events.Argument;
+import org.openmetadata.schema.entity.events.ArgumentsInput;
+import org.openmetadata.schema.entity.events.Effect;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.FailedEventResponse;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 
 /**
  * A chat notification that would render past its budget fails alone; the next one is sent. The
- * alert matches only the table of the test's own events.
+ * server's runtime runs the alert, which lets through only the description changes of the tables
+ * in the test's own schema: a changed description is what the notification renders.
  */
 @ExtendWith(TestNamespaceExtension.class)
 class ChatRenderBudgetIT {
 
-  private static final int EVERY_ROW = 100;
   private static final int COLUMNS = 300;
   private static final int ROWS = 300;
+  private static final int ONE_DAY_SECONDS = 86400;
+  private static final String SLACK_PATH = "/slack";
 
   @Test
   void aDescriptionThatWouldRenderPastTheBudgetFailsAndTheNextEventIsSent(TestNamespace ns)
       throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
-      String table = ns.prefix("orders");
-      EventSubscription alert =
-          AlertFixtures.tableAlert(
-              ns,
-              "render_budget",
-              null,
-              List.of(AlertFixtures.external(SLACK, receiver.url("/slack"))),
-              table);
-      QuietAlert.awaitScheduledTickIsOver(alert);
-      String described = FixtureEvents.ownEvent(FixtureEvents.tableEvents().get(1), table);
+      AlertScope scope = AlertScope.of(ns);
+      EventSubscription alert = updatesAlert(ns, scope, receiver.url(SLACK_PATH));
+      Table lopsided = scope.table(ns, "lopsided");
+      Table ordinary = scope.table(ns, "ordinary");
 
-      long inserted =
-          FixtureEvents.insert(List.of(describedWith(described, lopsidedTable()), described));
-      DirectTick.runUntilPast(alert, inserted);
+      AlertScope.describe(lopsided, lopsidedTable());
+      AlertScope.describe(ordinary, "Customer orders, one row per order");
+      AlertTrail.awaitOnRecord(alert.getId(), lopsided.getId());
+      AlertTrail.awaitOnRecord(alert.getId(), ordinary.getId());
 
-      List<FailedEventResponse> failures = failuresOf(alert);
-      assertEquals(1, failures.size(), "only the oversized notification fails");
-      String reason = failures.getFirst().getReason();
-      assertTrue(reason.contains("render budget"), reason);
-      assertEquals(1, receiver.received().size(), "the next event is still sent");
+      List<FailedEventResponse> failures = AlertTrail.failures(alert.getId());
+      assertEquals(1, failures.size(), "only the oversized notification fails: " + failures);
+      FailedEventResponse failure = failures.getFirst();
+      assertEquals(
+          lopsided.getId(),
+          failure.getChangeEvent().getEntityId(),
+          "the failure is the lopsided table's");
+      assertTrue(
+          failure.getReason().contains("render budget"),
+          "the reason names the render budget: " + failure.getReason());
+      assertEquals(
+          1L,
+          receiver.received().stream().filter(send -> SLACK_PATH.equals(send.path())).count(),
+          "the ordinary table's notification is still sent");
     }
   }
 
@@ -64,19 +76,30 @@ class ChatRenderBudgetIT {
         + "</table>";
   }
 
-  private static String describedWith(String event, String description) {
-    ObjectNode node = (ObjectNode) JsonUtils.readTree(event);
-    node.put("id", UUID.randomUUID().toString());
-    ObjectNode change = (ObjectNode) node.get("changeDescription");
-    ArrayNode added = change.putArray("fieldsAdded");
-    added.addObject().put("name", "description").put("newValue", description);
-    change.putArray("fieldsUpdated");
-    return node.toString();
+  private static EventSubscription updatesAlert(
+      TestNamespace ns, AlertScope scope, String endpoint) {
+    CreateEventSubscription request =
+        new CreateEventSubscription()
+            .withName(ns.prefix("render_budget"))
+            .withAlertType(AlertType.NOTIFICATION)
+            .withResources(List.of(Entity.TABLE))
+            .withInput(
+                new AlertFilteringInput()
+                    .withFilters(
+                        List.of(
+                            filter("filterByFqn", "fqnList", scope.fqn()),
+                            filter("filterByEventType", "eventTypeList", "entityUpdated"))))
+            .withEnabled(true)
+            .withBatchSize(100)
+            .withPollInterval(ONE_DAY_SECONDS)
+            .withDestinations(List.of(AlertFixtures.external(SLACK, endpoint)));
+    return SdkClients.adminClient().eventSubscriptions().create(request);
   }
 
-  private static List<FailedEventResponse> failuresOf(EventSubscription alert) {
-    return Entity.getCollectionDAO()
-        .changeEventDAO()
-        .listFailedEventsById(alert.getId().toString(), EVERY_ROW, 0);
+  private static ArgumentsInput filter(String name, String argument, String value) {
+    return new ArgumentsInput()
+        .withName(name)
+        .withEffect(Effect.INCLUDE)
+        .withArguments(List.of(new Argument().withName(argument).withInput(List.of(value))));
   }
 }

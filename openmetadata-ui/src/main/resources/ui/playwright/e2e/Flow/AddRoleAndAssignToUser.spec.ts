@@ -80,7 +80,22 @@ test.describe.serial('Add role and assign it to the user', () => {
     ).toContainText(`description for ${roleName}`);
   });
 
-  test('Verify assigned role to new user', async ({ page }) => {
+  test('Verify assigned role to new user', async ({ page, browser }) => {
+    const { apiContext, afterAction } = await createNewPage(browser);
+    const role = await (
+      await apiContext.get(`/api/v1/roles/name/${roleName}`)
+    ).json();
+    const created = await apiContext.post('/api/v1/users', {
+      data: {
+        name: userName,
+        email: user.email,
+        displayName: `${user.firstName} ${user.lastName}`,
+        roles: [role.id],
+      },
+    });
+    expect(created.ok()).toBeTruthy();
+    await afterAction();
+
     await visitUserProfilePage(page, userName);
 
     await page.getByTestId('user-profile').waitFor();

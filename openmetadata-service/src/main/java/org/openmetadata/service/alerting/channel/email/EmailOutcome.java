@@ -20,7 +20,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.openmetadata.service.events.consumer.EventPublisherException;
 
-/** Waits for the mail server's verdict on one email, for no longer than the caller can afford. */
+/**
+ * Waits for the mail server's verdict on one email, for no longer than the caller can afford. A
+ * failure keeps the mail library's cause, so a server the library timed out on is seen as one that
+ * did not answer, and one that refused the connection as a send that failed fast.
+ */
 public final class EmailOutcome {
   private EmailOutcome() {}
 
@@ -29,13 +33,15 @@ public final class EmailOutcome {
       outcome.get(atMost.toMillis(), TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new EventPublisherException("Interrupted while waiting for the mail server");
+      throw new EventPublisherException("Interrupted while waiting for the mail server", e);
     } catch (TimeoutException e) {
+      // The wait includes the time the email queued behind others on this server, so running out
+      // of it does not show the mail server was silent; a silent one fails inside the library.
       throw new EventPublisherException(
           "The mail server did not answer within " + atMost.toSeconds() + " seconds");
     } catch (ExecutionException e) {
       throw new EventPublisherException(
-          "The mail server rejected the email: " + e.getCause().getMessage());
+          "The mail server rejected the email: " + e.getCause().getMessage(), e.getCause());
     }
   }
 }

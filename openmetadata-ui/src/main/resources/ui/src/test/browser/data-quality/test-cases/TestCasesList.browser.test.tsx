@@ -35,6 +35,7 @@ import {
   serveTestSuites,
   TEST_CASE_VIEWER,
 } from '../../fixtures/dataQuality';
+import { DATA_PRODUCTS } from '../../fixtures/domains';
 import { many, named } from '../../fixtures/entities';
 import { serveSearch } from '../../fixtures/paging';
 import { ADMIN, Persona, servePersona } from '../../fixtures/personas';
@@ -399,6 +400,57 @@ describe('Data Quality test cases list filters (Classic)', () => {
           { timeout: 5_000 }
         )
         .toBe(true);
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'the Data Product filter sends dataProductFqn, and removing it from the Advanced menu drops it',
+    async () => {
+      const [dataProduct] = DATA_PRODUCTS;
+      const dataProductSearches = serveSearch('dataProduct', DATA_PRODUCTS);
+      const { calls } = await mountList('/data-quality/test-cases');
+
+      await expect.element(row(1), { timeout: scaled(60_000) }).toBeVisible();
+
+      await toggleFilter('dataProductFqn');
+
+      await expect
+        .element(page.getByTestId('data-product-select-filter'))
+        .toBeVisible();
+      await expect.poll(() => dataProductSearches.length).toBeGreaterThan(0);
+
+      await pickOption(
+        'data-product-select-filter',
+        dataProduct.displayName ?? ''
+      );
+
+      await expect
+        .poll(() => lastParams(calls)?.get('dataProductFqn'))
+        .toBe(dataProduct.fullyQualifiedName);
+
+      // As with the table filter, the pick reruns the option search after a
+      // 1 s debounce. Let it land here, not in the next test.
+      await expect
+        .poll(
+          () =>
+            dataProductSearches.some((url) =>
+              url.searchParams
+                .get('q')
+                ?.includes(dataProduct.fullyQualifiedName ?? '')
+            ),
+          { timeout: 5_000 }
+        )
+        .toBe(true);
+
+      await toggleFilter('dataProductFqn');
+
+      await expect
+        .element(page.getByTestId('data-product-select-filter'))
+        .not.toBeInTheDocument();
+      await expect
+        .poll(() => lastParams(calls)?.has('dataProductFqn'))
+        .toBe(false);
     },
     scaled(90_000)
   );

@@ -116,6 +116,7 @@ class ServiceUtilClassBase {
     DatabaseServiceType.SapSuccessFactors,
     DatabaseServiceType.SapBw4Hana,
     PipelineServiceType.SapBw4HanaPipeline,
+    PipelineServiceType.Lobster,
   ];
 
   DatabaseServiceTypeSmallCase = this.convertEnumToLowerCase<

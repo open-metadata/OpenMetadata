@@ -1,6 +1,5 @@
 package org.openmetadata.service.governance.workflows.elements.triggers.impl;
 
-import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.governance.workflows.Workflow.CHANGED_BY_BOT_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
@@ -9,17 +8,16 @@ import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_VERSION_VARIABLE;
 import static org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger.PASSES_FILTER_VARIABLE;
 
-import java.util.ArrayList;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Metrics;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
-import org.openmetadata.schema.type.ChangeDescription;
-import org.openmetadata.schema.type.FieldChange;
-import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.RecognizerFeedback;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -31,13 +29,24 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
-import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContextFactory;
+import org.openmetadata.service.governance.workflows.trigger.AllOf;
+import org.openmetadata.service.governance.workflows.trigger.EntityAtEvent;
+import org.openmetadata.service.governance.workflows.trigger.EntityTriggerFilters;
+import org.openmetadata.service.governance.workflows.trigger.TriggerFilter;
 import org.openmetadata.service.jdbi3.RecognizerFeedbackRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class FilterEntityImpl implements JavaDelegate {
+  private static final Counter STARTED_BUT_FILTERED =
+      Counter.builder("workflow.prestart.disagreements")
+          .description("Runs the dispatcher started that the trigger's own filter then ended")
+          .tag("direction", "started_but_filtered")
+          .register(Metrics.globalRegistry);
+
   private static final Logger log = LoggerFactory.getLogger(FilterEntityImpl.class);
   private Expression excludedFieldsExpr;
   private Expression includeFieldsExpr;
@@ -98,9 +107,9 @@ public class FilterEntityImpl implements JavaDelegate {
       passesFilter = false;
     } else {
       passesFilter =
-          passesExcludedFilter(
-              entityLinkStr,
-              TriggeringEvent.from(varHandler),
+          passesEntityFilters(
+              WorkflowReadContextFactory.related(execution, varHandler, GLOBAL_NAMESPACE),
+              varHandler,
               excludedFilter,
               includeFields,
               filterLogic);
@@ -115,6 +124,7 @@ public class FilterEntityImpl implements JavaDelegate {
     String workflowKey =
         WorkflowHandler.getProcessDefinitionKeyFromId(execution.getProcessDefinitionId());
     log.debug("Trigger {} - Entity {} passes filter: {}", workflowKey, entityLinkStr, passesFilter);
+    countDisagreement(execution, passesFilter);
     execution.setVariable(PASSES_FILTER_VARIABLE, passesFilter);
   }
 
@@ -126,6 +136,14 @@ public class FilterEntityImpl implements JavaDelegate {
     return Boolean.TRUE.equals(
             execution.getVariable(WorkflowInstanceListener.SUSPENDED_START_VARIABLE))
         || WorkflowHandler.stopsNewRuns(mainWorkflowName(execution));
+  }
+
+  // The dispatcher judged this filter before starting the run; ending here means the two disagree.
+  private static void countDisagreement(DelegateExecution execution, boolean passesFilter) {
+    Object context = execution.getTransientVariable(WorkflowReadContext.VARIABLE);
+    if (!passesFilter && context instanceof WorkflowReadContext read && read.seededByDispatcher()) {
+      STARTED_BUT_FILTERED.increment();
+    }
   }
 
   private boolean isTagFeedbackCreation(WorkflowVariableHandler varHandler) {
@@ -187,66 +205,42 @@ public class FilterEntityImpl implements JavaDelegate {
         : String.valueOf(key);
   }
 
-  private boolean passesExcludedFilter(
-      String entityLinkStr,
-      TriggeringEvent triggeringEvent,
+  /**
+   * The same filters the dispatcher judged before it started the run, on the run's read context,
+   * which the dispatcher seeds with its own read. The bot check ran before, without a read.
+   */
+  private static boolean passesEntityFilters(
+      WorkflowReadContext context,
+      WorkflowVariableHandler varHandler,
       List<String> excludedFilter,
       List<String> includeFields,
       String filterLogic) {
-    MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkStr);
-    String entityType = entityLink.getEntityType();
-    EntityInterface<?> entity = Entity.getEntity(entityLink, "*", Include.ALL);
-    ChangeDescription change = TriggeringChange.of(entity, triggeringEvent.version());
-
-    boolean fieldBasedFilter;
-    if (change == null) {
-      fieldBasedFilter = triggeringEvent.mayCarryNoChange();
-    } else {
-      List<FieldChange> changedFields = getAllChangedFields(change);
-      fieldBasedFilter =
-          changedFields.isEmpty()
-              || passesFieldBasedFilter(entityType, changedFields, includeFields, excludedFilter);
-    }
-
-    return fieldBasedFilter && !TriggerEntityFilter.excludes(filterLogic, entity);
+    String entityType = context.link().getEntityType();
+    EntityInterface<?> entity =
+        (EntityInterface<?>) context.entity(EntityTriggerFilters.fieldsRead(filterLogic));
+    Object version =
+        varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE);
+    TriggerFilter filters =
+        new AllOf(EntityTriggerFilters.of(entityType, includeFields, excludedFilter, filterLogic));
+    return filters.passes(
+        new EntityAtEvent(
+            entity,
+            TriggeringChange.of(entity, version),
+            eventTypeOf(varHandler),
+            botOf(varHandler)));
   }
 
-  /**
-   * The version the triggering event produced and the event's type. Only a create carries no change:
-   * an update that leaves none (an edit undone within its session reverts the entity to a version
-   * without one, and a follow never stores one) has nothing for include/exclude to judge. A run
-   * started before the event type was recorded keeps treating a missing change as a create.
-   */
-  private record TriggeringEvent(Object version, Object type) {
-    static TriggeringEvent from(WorkflowVariableHandler varHandler) {
-      return new TriggeringEvent(
-          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE),
-          varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_EVENT_TYPE_VARIABLE));
-    }
-
-    boolean mayCarryNoChange() {
-      return TriggeringChange.mayCarryNoChange(type);
-    }
+  // Flowable hands process variables back as Object; the dispatcher stores the event type as a
+  // String. A run started before the event type was recorded carries none.
+  private static String eventTypeOf(WorkflowVariableHandler varHandler) {
+    return Objects.toString(
+        varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_EVENT_TYPE_VARIABLE), null);
   }
 
-  private List<FieldChange> getAllChangedFields(ChangeDescription changeDescription) {
-    List<FieldChange> allChanges = new ArrayList<>(listOrEmpty(changeDescription.getFieldsAdded()));
-    allChanges.addAll(listOrEmpty(changeDescription.getFieldsDeleted()));
-    allChanges.addAll(listOrEmpty(changeDescription.getFieldsUpdated()));
-    return allChanges;
-  }
-
-  private boolean passesFieldBasedFilter(
-      String entityType,
-      List<FieldChange> changedFields,
-      List<String> includeFields,
-      List<String> excludedFilter) {
-    // A change fires the workflow when it touches one of this entity type's trigger fields,
-    // subject to include/exclude (see WorkflowTriggerFilters).
-    return changedFields.stream()
-        .anyMatch(
-            field ->
-                WorkflowTriggerFilters.fieldTriggers(
-                    entityType, field.getName(), includeFields, excludedFilter));
+  private static String botOf(WorkflowVariableHandler varHandler) {
+    return varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, CHANGED_BY_BOT_VARIABLE)
+            instanceof String bot
+        ? bot
+        : null;
   }
 }

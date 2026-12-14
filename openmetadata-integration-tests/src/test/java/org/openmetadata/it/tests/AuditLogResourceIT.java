@@ -26,7 +26,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -62,7 +64,7 @@ import org.slf4j.LoggerFactory;
  * <p>Tests the audit log listing API with various filter combinations. These tests are designed to
  * run in parallel.
  *
- * <p>Note: Audit logs are populated asynchronously by the AuditLogConsumer, so tests focus on API
+ * <p>Note: Audit logs are populated asynchronously by the audit log writer, so tests focus on API
  * contract validation rather than specific event timing.
  */
 @Execution(ExecutionMode.CONCURRENT)
@@ -147,7 +149,7 @@ public class AuditLogResourceIT {
   }
 
   /**
-   * Wait for the AuditLogConsumer to become active by creating a test entity and waiting for it to
+   * Wait for the audit log writer to become active by creating a test entity and waiting for it to
    * appear in the audit log. This handles timing issues where the server just started and the
    * consumer hasn't processed any events yet.
    */
@@ -204,7 +206,7 @@ public class AuditLogResourceIT {
       }
 
       if (!found) {
-        LOG.warn("AuditLogConsumer may not be active - no audit logs found after 30 seconds");
+        LOG.warn("the audit log writer may not be active - no audit logs found after 30 seconds");
       }
     } finally {
       // Clean up warmup glossary
@@ -626,6 +628,84 @@ public class AuditLogResourceIT {
     Map<String, Object> result = MAPPER.readValue(response, new TypeReference<>() {});
     assertNotNull(result.get("jobId"), "Response should contain 'jobId' field");
     assertNotNull(result.get("message"), "Response should contain 'message' field");
+  }
+
+  /**
+   * The export runs as a background job whose id names its background_jobs row (so any server can
+   * report it), and its result, served by any server, is the exported entries as a JSON array.
+   */
+  @Test
+  void test_exportAuditLogs_completesWithJsonResult() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    long now = System.currentTimeMillis();
+    Map<String, String> params = new HashMap<>();
+    params.put("startTs", String.valueOf(now - 24L * 60 * 60 * 1000));
+    params.put("endTs", String.valueOf(now));
+
+    Map<String, Object> started =
+        MAPPER.readValue(
+            executeGet(client, AUDIT_LOGS_PATH + "/export", params), new TypeReference<>() {});
+    String jobId = String.valueOf(started.get("jobId"));
+
+    assertTrue(jobId.matches("\\d+"), "export job id should be a background job row: " + jobId);
+
+    String status =
+        await()
+            .atMost(Duration.ofSeconds(120))
+            .pollInterval(Duration.ofSeconds(1))
+            .until(
+                () ->
+                    MAPPER
+                        .readTree(executeGet(client, AUDIT_LOGS_PATH + "/export/" + jobId, null))
+                        .path("status")
+                        .asText(),
+                current -> List.of("COMPLETED", "FAILED", "CANCELLED").contains(current));
+    assertEquals("COMPLETED", status, "export job should complete");
+
+    JsonNode result =
+        MAPPER.readTree(executeGet(client, AUDIT_LOGS_PATH + "/export/" + jobId + "/result", null));
+    assertTrue(result.isArray(), "export result should be a JSON array of entries");
+  }
+
+  /** Full-text search ignores case: an upper-cased name finds the entry for it. */
+  @Test
+  void test_search_isCaseInsensitive() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String glossaryName = "auditcasesearch" + UUID.randomUUID().toString().substring(0, 8);
+    String createResponse =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.POST,
+                "/v1/glossaries",
+                String.format(
+                    "{\"name\": \"%s\", \"description\": \"Case-insensitive audit search\"}",
+                    glossaryName),
+                RequestOptions.builder().build());
+    Map<String, Object> glossary = MAPPER.readValue(createResponse, new TypeReference<>() {});
+    String glossaryId = glossary.get("id").toString();
+
+    try {
+      assertNotNull(
+          waitForAuditLogEntry(client, glossaryName, "glossary", "entityCreated"),
+          "entityCreated audit log entry should exist for: " + glossaryName);
+
+      for (String term : List.of(glossaryName, glossaryName.toUpperCase(Locale.ROOT))) {
+        Map<String, String> params = new HashMap<>();
+        params.put("q", term);
+        params.put("entityType", "glossary");
+        params.put("limit", "10");
+        Map<String, Object> result =
+            MAPPER.readValue(executeGet(client, AUDIT_LOGS_PATH, params), new TypeReference<>() {});
+        List<Map<String, Object>> data = (List<Map<String, Object>>) result.get("data");
+
+        assertTrue(
+            data.stream().anyMatch(entry -> glossaryName.equals(entry.get("entityFQN"))),
+            "search for '" + term + "' should find the glossary's entry");
+      }
+    } finally {
+      deleteGlossary(client, glossaryId);
+    }
   }
 
   @Test
@@ -1350,7 +1430,7 @@ public class AuditLogResourceIT {
   // ==================== Audit Log Event Verification Tests ====================
   // These tests verify that audit log entries are created with valid UUIDs for all event types.
   // They catch bugs where JDBI @BindBean doesn't properly convert UUID to String.
-  // NOTE: These tests require AuditLogConsumer to be enabled. They will be skipped in CI
+  // NOTE: These tests require the audit log writer to be running. They will be skipped in CI
   // environments where the consumer is not running.
 
   private static final long AUDIT_LOG_TIMEOUT_MS = 60000;
@@ -1875,7 +1955,7 @@ public class AuditLogResourceIT {
 
       return String.format(
           "Diagnostics: Total audit logs=%d, Recent %s logs=%d. "
-              + "AuditLogConsumer may not be enabled or events are not being processed.",
+              + "the audit log writer may not be running or events are not being processed.",
           total, entityType, entityTypeCount);
     } catch (Exception e) {
       return "Failed to get diagnostic info: " + e.getMessage();

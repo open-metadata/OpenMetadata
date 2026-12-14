@@ -1,0 +1,19 @@
+{
+  "$id": "https://open-metadata.org/schema/configuration/alertDeliverySettings.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AlertDeliverySettings",
+  "description": "How alerts pace what they send to each target.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.configuration.AlertDeliverySettings",
+  "properties": {
+    "messagesPerSecond": {
+      "description": "The most messages a second an alert sends to one target, by channel type (Slack, GChat, MsTeams, Webhook, Email). A channel type without a value is not paced. Each server applies the rate on its own.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      }
+    }
+  },
+  "additionalProperties": false
+}

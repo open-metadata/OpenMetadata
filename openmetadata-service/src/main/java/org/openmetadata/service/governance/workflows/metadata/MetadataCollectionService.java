@@ -2,7 +2,7 @@ package org.openmetadata.service.governance.workflows.metadata;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
-import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
+import static org.openmetadata.service.governance.workflows.WorkflowEventChecks.GOVERNANCE_BOT;
 
 import jakarta.json.Json;
 import jakarta.json.JsonPatch;

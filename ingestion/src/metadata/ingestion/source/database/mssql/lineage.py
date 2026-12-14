@@ -71,6 +71,7 @@ class MssqlLineageSource(MssqlQueryParserSource, StoredProcedureLineageMixin, Li
             start_time=start_time.strftime(current_datetime_format),
             end_time=end_time.strftime(current_datetime_format),
             filters=self.get_filters(),
+            query_history_table=self.service_connection.queryHistoryTable,
             result_limit=self.source_config.resultLimit,
         )
 
@@ -134,6 +135,7 @@ class MssqlLineageSource(MssqlQueryParserSource, StoredProcedureLineageMixin, Li
     def get_stored_procedure_engines(self) -> Iterator[Engine]:
         """
         Read stored-procedure query history per database, mirroring get_engine so
-        Query Store coverage spans every database on an ingest-all-databases run.
+        Query Store coverage spans every database on an ingest-all-databases run. A query
+        history table replaces only the query log, never the stored-procedure history.
         """
-        yield from self.get_engine()
+        yield from self.get_query_history_engines()

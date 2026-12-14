@@ -14,9 +14,18 @@ Selection is a ladder in which every rung only adds specs
    `CORE_AREA_BOUND` areas, an unmapped code file, or a selection above
    `FULL_SELECTION_RATIO` of the runnable specs.
 
-`schedule`, `push` and `workflow_dispatch --full-suite true` always run the
-full suite. `merge_group` plans from the candidate diff; in `shadow` selection
-mode it still runs the full suite and records the plan beside it.
+Three rules keep rung 6 for code that can break a spec:
+- files matching the map's `ignored` globs (tests, mocks, docs) are skipped by
+  every rung; a changed Playwright spec still runs itself;
+- a generated TypeScript type selects the area its schema path names
+  (`generatedTypeAreas`) instead of walking imports as `core`;
+- a diff whose only code is under `ingestion/` plans `INGESTION_AREA` plus
+  smoke: Python reaches a spec only through the nightly ingestion lane.
+
+`schedule` and `workflow_dispatch --full-suite true` run the full suite without
+a plan. `merge_group` and `push` plan their diff; in `shadow` selection mode
+`merge_group` still runs the full suite and records the plan beside it, and
+the workflow passes `--full-suite true` on `push` so it always runs everything.
 """
 
 from __future__ import annotations
@@ -28,6 +37,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -41,7 +51,12 @@ RUNNABLE_SPEC_PREFIX = f"{UI_ROOT}playwright/e2e/"
 # playwright/utils/entityMatrix.ts); the nightly schedule and manual dispatches
 # keep every entity.
 REPRESENTATIVE_ENTITY_EVENTS = {"pull_request", "pull_request_target", "merge_group"}
-FULL_EVENTS = {"schedule", "push"}
+FULL_EVENTS = {"schedule"}
+PLANNED_FULL_EVENTS = {"merge_group", "push"}
+INGESTION_ROOT = "ingestion/"
+INGESTION_AREA = "services-ingestion-agents"
+# Never ignored: the module's own `mappings` entry already accounts for it.
+NEVER_IGNORED_ROOTS = ("openmetadata-integration-tests/",)
 REVERSE_IMPORT_HOPS = 4
 CORE_AREA_BOUND = 5
 FULL_SELECTION_RATIO = 0.6
@@ -85,6 +100,36 @@ def is_spec_path(path: str) -> bool:
     return path.startswith(RUNNABLE_SPEC_PREFIX) and path.endswith(".spec.ts")
 
 
+def is_ignored(path: str, impact_map: dict[str, Any]) -> bool:
+    return (
+        not is_spec_path(path)
+        and not path.startswith(NEVER_IGNORED_ROOTS)
+        and matches(path, impact_map.get("ignored", []))
+    )
+
+
+def generated_type_area(path: str, impact_map: dict[str, Any]) -> str | None:
+    prefixes = [
+        prefix for prefix in impact_map.get("generatedTypeAreas", {}) if path.startswith(prefix)
+    ]
+    return impact_map["generatedTypeAreas"][max(prefixes, key=len)] if prefixes else None
+
+
+def push_changed_files(before: str, head: str = "HEAD") -> list[str] | None:
+    """Files the push changed; `HEAD~1..HEAD` when `before` is zero or unreachable."""
+    ranges = [] if not before or set(before) == {"0"} else [(before, head)]
+    for base, tip in ranges + [(f"{head}~1", head)]:
+        result = subprocess.run(
+            ["git", "diff", "--name-only", "--no-renames", base, tip],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            return result.stdout.split()
+    return None
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--event-name", required=True)
@@ -99,6 +144,11 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument("--full-suite", choices=("true", "false"), default="false")
+    parser.add_argument(
+        "--push-before",
+        default="",
+        help="push only: github.event.before; the plan covers before..HEAD.",
+    )
     parser.add_argument(
         "--selection-mode",
         choices=("shadow", "enforce"),
@@ -254,8 +304,14 @@ def plan_changes(
     shared_files: list[str] = []
     unbounded_core_files: list[str] = []
     unowned_pages: set[str] = set()
+    ignored_files = [path for path in changed_files if is_ignored(path, impact_map)]
+    considered = [path for path in changed_files if path not in ignored_files]
+    code_files = [path for path in considered if is_code_path(path)]
+    ingestion_only = bool(code_files) and all(
+        path.startswith(INGESTION_ROOT) for path in code_files
+    )
 
-    for changed_file in changed_files:
+    for changed_file in considered:
         mapped = False
         # Rung 1: changed specs.
         if is_spec_path(changed_file):
@@ -284,7 +340,13 @@ def plan_changes(
         walked: set[str] = set()
         bounded = False
         reaches_unowned_page = False
-        if changed_file.startswith(SRC_PREFIX) and (repo_root / changed_file).is_file():
+        convention_area = generated_type_area(changed_file, impact_map)
+        if ingestion_only and changed_file.startswith(INGESTION_ROOT):
+            convention_area = INGESTION_AREA
+        if convention_area:
+            area_triggers.setdefault(convention_area, set()).add(changed_file)
+            mapped = bounded = True
+        elif changed_file.startswith(SRC_PREFIX) and (repo_root / changed_file).is_file():
             for page in reverse_imports(repo_root).pages_reaching(changed_file):
                 owners = areas_owning(page, areas)
                 if not owners:
@@ -308,7 +370,7 @@ def plan_changes(
     # Rung 5: one smoke spec per area, unless the diff is only specs and at
     # least one of them runs (a queue plan must never be empty).
     smoke: dict[str, set[str]] = {}
-    specs_only = all(is_spec_path(path) for path in changed_files)
+    specs_only = all(is_spec_path(path) for path in considered)
     if not (specs_only and direct_changed_specs):
         for entry in area_smoke(impact_map):
             add_selection(smoke, entry, repo_root)
@@ -333,6 +395,7 @@ def plan_changes(
         "mode": "targeted",
         "areas": {name: sorted(files) for name, files in sorted(area_triggers.items())},
         "smoke": sorted(smoke),
+        "ignoredFiles": ignored_files,
         "unmappedFiles": unmapped_files,
         "unmappedCodeFiles": sorted(unmapped_code_files),
         "sharedInfrastructureFiles": shared_files,
@@ -460,21 +523,33 @@ def main() -> None:
             "mappings", []
         )
 
-    # `push` is the main-scoped cache warmer (populate-playwright-caches.yml):
-    # the fixture it warms has to be the one a full run restores.
+    # `push` plans its range for the shadow record but executes in full: the
+    # workflow passes --full-suite true, and the cache warmer
+    # (populate-playwright-caches.yml) needs the fixture a full run restores.
+    changed_files = (
+        push_changed_files(args.push_before)
+        if args.event_name == "push"
+        else read_changed_files(args.changed_files)
+    )
     if args.event_name in FULL_EVENTS or (
         args.event_name == "workflow_dispatch" and args.full_suite == "true"
     ):
         plan = full_plan(f"{args.event_name} requires the complete suite")
         executed = plan
-    else:
-        plan = plan_changes(
-            read_changed_files(args.changed_files), impact_map, repo_root
-        )
+    elif changed_files is None:
+        plan = full_plan(f"{args.event_name}: the pushed range is unavailable")
         executed = plan
-        if args.event_name == "merge_group" and args.selection_mode == "shadow":
+    else:
+        plan = plan_changes(changed_files, impact_map, repo_root)
+        executed = plan
+        if args.event_name == "push" and args.full_suite == "true":
             executed = full_plan(
-                "shadow selection: merge_group runs the complete suite; "
+                "push runs the complete suite; "
+                f"the plan ({plan['mode']}) is recorded in plan.json"
+            )
+        elif args.event_name in PLANNED_FULL_EVENTS and args.selection_mode == "shadow":
+            executed = full_plan(
+                f"shadow selection: {args.event_name} runs the complete suite; "
                 f"the plan ({plan['mode']}) is recorded in plan.json"
             )
 

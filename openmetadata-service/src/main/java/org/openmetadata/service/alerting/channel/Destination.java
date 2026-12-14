@@ -49,7 +49,8 @@ public interface Destination<T> {
 
   /**
    * Sends what {@link #prepare} answered to one recipient, or to the destination itself when it
-   * is its own target and the recipient is null. The outcome is left in the status details.
+   * is its own target and the recipient is null. A send whose failure left a status, or whose
+   * target refused it, throws {@link SendFailed} with them.
    */
   @SuppressWarnings("unchecked")
   default void sendTo(Object prepared, Recipient recipient) throws EventPublisherException {
@@ -78,23 +79,24 @@ public interface Destination<T> {
 
   boolean getEnabled();
 
-  default void setErrorStatus(Long attemptTime, Integer statusCode, String reason) {
-    setStatus(FAILED, attemptTime, statusCode, reason, null);
+  /** Sets the destination's status and answers it, so a failed send can carry it back. */
+  default SubscriptionStatus setErrorStatus(Long attemptTime, Integer statusCode, String reason) {
+    return setStatus(FAILED, attemptTime, statusCode, reason, null);
   }
 
-  default void setAwaitingRetry(Long attemptTime, int statusCode, String reason) {
-    setStatus(AWAITING_RETRY, attemptTime, statusCode, reason, attemptTime + 10);
+  default SubscriptionStatus setAwaitingRetry(Long attemptTime, int statusCode, String reason) {
+    return setStatus(AWAITING_RETRY, attemptTime, statusCode, reason, attemptTime + 10);
   }
 
-  default void setSuccessStatus(Long updateTime) {
+  default SubscriptionStatus setSuccessStatus(Long updateTime) {
     SubscriptionStatus subStatus =
         DestinationStatuses.buildSubscriptionStatus(
             ACTIVE, updateTime, null, null, null, updateTime, updateTime);
     getSubscriptionDestination().setStatusDetails(subStatus);
-    SendStatus.left(subStatus);
+    return subStatus;
   }
 
-  default void setStatus(
+  default SubscriptionStatus setStatus(
       SubscriptionStatus.Status status,
       Long attemptTime,
       Integer statusCode,
@@ -104,7 +106,7 @@ public interface Destination<T> {
         DestinationStatuses.buildSubscriptionStatus(
             status, null, attemptTime, statusCode, reason, timestamp, attemptTime);
     getSubscriptionDestination().setStatusDetails(subStatus);
-    SendStatus.left(subStatus);
+    return subStatus;
   }
 
   default void setStatusForTestDestination(

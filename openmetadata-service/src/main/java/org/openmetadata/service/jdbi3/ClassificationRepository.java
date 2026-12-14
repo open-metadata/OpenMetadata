@@ -551,7 +551,8 @@ public class ClassificationRepository extends EntityRepository<Classification> {
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
-      // Mutually exclusive cannot be updated
+      // Mutually exclusive is set at creation only
+      // (ADR:2026-12-11-classification-mutual-exclusivity-is-set-at-creation)
       updated.setMutuallyExclusive(original.getMutuallyExclusive());
       restrictSystemProviderChange(updated::setProvider);
       preserveAutoClassificationConfigOnPut();

@@ -67,6 +67,11 @@ CONFLUENT_HEADER_LENGTH = 5
 AVRO_DESERIALIZER_CACHE_SIZE = 100
 PROTOBUF_DECODER_CACHE_SIZE = 100
 PROTOBUF_SCHEMA_CACHE_SIZE = 100
+# Sampling one topic polls for at most this long. It bounds a single topic, not the workflow.
+# ADR:2026-12-05-messaging-sample-data-counts-decoded-messages-within-a-per-topic-bound
+SAMPLE_POLL_DEADLINE_SECONDS = 10
+# A poll that raises keeps raising when the broker is unreachable: stop the topic after this many.
+MAX_CONSECUTIVE_POLL_FAILURES = 3
 
 
 def strip_confluent_framing(record: bytes) -> bytes:
@@ -292,33 +297,12 @@ class CommonBrokerSource(MessagingServiceSource, ABC):
         if topic_entity and self.generate_sample_data:
             topic_name = topic_details.topic_name
             sample_data = []
-            messages = None
             try:
                 if self.consumer_client:
+                    schema = topic_protobuf_schema or topic_entity.messageSchema.schemaText
                     self.consumer_client.subscribe([topic_name], on_assign=on_partitions_assignment_to_consumer)
                     logger.info(f"Broker consumer polling for sample messages in topic {topic_name}")
-                    messages = []
-                    n_poll = 10
-                    total_timeout = 10
-                    # Total timeout for polling messages is 10 seconds from now.
-                    deadline = time.monotonic() + total_timeout
-                    for _ in range(n_poll):
-                        try:
-                            remaining = deadline - time.monotonic()
-                            if remaining <= 0:
-                                break
-                            msg = self.consumer_client.poll(timeout=remaining)
-                        except KafkaException as exc:
-                            logger.warning(f"Consumer error polling topic {topic_name}: {exc}")
-                            continue
-                        if msg is None:
-                            break
-                        if msg.error():
-                            # End of a partition is not a failure; other partitions may still have data.
-                            if msg.error().code() != KafkaError._PARTITION_EOF:
-                                logger.warning(f"Consumer error polling topic {topic_name}: {msg.error()}")
-                            continue
-                        messages.append(msg)
+                    sample_data = self._poll_sample(topic_name, schema, topic_entity.messageSchema.schemaType)
             except Exception as exc:
                 yield Either(
                     left=StackTraceError(
@@ -327,22 +311,6 @@ class CommonBrokerSource(MessagingServiceSource, ABC):
                         stackTrace=traceback.format_exc(),
                     )
                 )
-            else:
-                if messages:
-                    schema = topic_protobuf_schema or topic_entity.messageSchema.schemaText
-                    for message in messages:
-                        try:
-                            value = message.value()
-                            sample_data.append(
-                                self.decode_message(
-                                    value,
-                                    schema,
-                                    topic_entity.messageSchema.schemaType,
-                                    topic_name=topic_name,
-                                )
-                            )
-                        except Exception as exc:
-                            logger.warning(f"Failed to decode sample data from topic {topic_name}: {exc}")
             if self.consumer_client:
                 self.consumer_client.unsubscribe()
             yield Either(
@@ -351,6 +319,55 @@ class CommonBrokerSource(MessagingServiceSource, ABC):
                     sample_data=TopicSampleData(messages=sample_data),
                 )
             )
+
+    def _poll_sample(self, topic_name: str, schema: str | ProtobufSchema, schema_type: SchemaType) -> list:
+        """Decoded messages from the subscribed topic, up to the sample count.
+
+        Only decoded messages count towards it: consumer errors, tombstones and payloads
+        that cannot be decoded are skipped. Polling ends at the count, when a poll times
+        out, at the per-topic deadline, or after repeated poll failures.
+        """
+        count = self.sample_data_count
+        sample = []
+        failures = 0
+        deadline = time.monotonic() + SAMPLE_POLL_DEADLINE_SECONDS
+        while len(sample) < count and failures < MAX_CONSECUTIVE_POLL_FAILURES:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                msg = self.consumer_client.poll(timeout=remaining)
+            except KafkaException as exc:
+                failures += 1
+                logger.warning("Consumer error polling topic %s: %s", topic_name, exc)
+                continue
+            failures = 0
+            if msg is None:
+                break
+            decoded = self._decode_sample(msg, schema, schema_type, topic_name)
+            if decoded is not None:
+                sample.append(decoded)
+        if len(sample) < count:
+            logger.info("Sampled %s of %s messages from topic %s", len(sample), count, topic_name)
+        return sample
+
+    def _decode_sample(self, msg: Any, schema: str | ProtobufSchema, schema_type: SchemaType, topic_name: str):
+        """The message's decoded value, or None when it holds no value worth sampling."""
+        error = msg.error()
+        if error:
+            # End of a partition is not a failure; other partitions may still have data.
+            if error.code() != KafkaError._PARTITION_EOF:
+                logger.warning("Consumer error polling topic %s: %s", topic_name, error)
+            return None
+        value = msg.value()
+        if value is None:
+            # A tombstone deletes a key; it carries no payload to show.
+            return None
+        try:
+            return self.decode_message(value, schema, schema_type, topic_name=topic_name)
+        except Exception as exc:
+            logger.warning("Failed to decode sample data from topic %s: %s", topic_name, exc)
+            return None
 
     def decode_message(self, record: Any, schema: str | ProtobufSchema, schema_type: SchemaType, topic_name: str = ""):
         if not isinstance(record, (bytes, bytearray, memoryview)):

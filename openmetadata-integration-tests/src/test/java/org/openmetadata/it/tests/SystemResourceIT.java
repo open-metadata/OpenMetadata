@@ -63,6 +63,8 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.api.configuration.LogoConfiguration;
 import org.openmetadata.api.configuration.ThemeConfiguration;
 import org.openmetadata.api.configuration.UiThemePreference;
@@ -574,6 +576,41 @@ public class SystemResourceIT {
             SettingsType.APP_CONFIGURATION.value(),
             "config_value",
             Map.of("defaultAppMode", defaultAppMode)));
+  }
+
+  // A rate not above zero, or one for a channel type no registered channel answers to.
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"{\"Slack\":0}", "{\"Slak\":1}"})
+  void anAlertDeliveryRateTheServerRefusesAnswers400AndStoresNothing(String rates) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String settingPath = "/v1/system/settings/" + SettingsType.ALERT_DELIVERY_SETTINGS.value();
+    String before = readSetting(client, settingPath);
+
+    int status =
+        statusOf(
+            () ->
+                client
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.PUT,
+                        "/v1/system/settings",
+                        "{\"config_type\":\"alertDeliverySettings\","
+                            + "\"config_value\":{\"messagesPerSecond\":"
+                            + rates
+                            + "}}",
+                        RequestOptions.builder().build()));
+
+    assertEquals(
+        List.of(400, before),
+        List.of(status, readSetting(client, settingPath)),
+        "refused with 400, and the stored setting is as it was");
+  }
+
+  private static String readSetting(OpenMetadataClient client, String settingPath) {
+    return String.valueOf(
+        client
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, settingPath, null, RequestOptions.builder().build()));
   }
 
   @Test

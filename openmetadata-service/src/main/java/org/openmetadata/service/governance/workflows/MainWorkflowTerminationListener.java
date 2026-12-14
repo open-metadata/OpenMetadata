@@ -27,7 +27,7 @@ public class MainWorkflowTerminationListener implements JavaDelegate {
 
       UUID workflowInstanceId = UUID.fromString(businessKey);
       workflowInstanceRepository.updateWorkflowInstance(
-          workflowInstanceId, System.currentTimeMillis(), execution.getVariables());
+          workflowInstanceId, System.currentTimeMillis(), RecordedVariables.of(execution));
     } catch (Exception exc) {
       LOG.error(
           "[{}] Failed due to: {} ",

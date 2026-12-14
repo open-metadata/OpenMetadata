@@ -98,8 +98,8 @@ public class OmAppJobListener implements JobListener {
    * per-request ThreadLocal cache left behind by an earlier job is served to this one. The App is
    * read below with {@code fromCache = true}, so without this the app runs with whatever
    * appConfiguration was current the first time this particular worker ran it — for the life of the
-   * process, and differing between workers. {@code AbstractEventConsumer} brackets its tick the same
-   * way.
+   * process, and differing between workers. The change event consumer runtime clears the same
+   * caches around each turn.
    */
   @Override
   public void jobToBeExecuted(JobExecutionContext jobExecutionContext) {

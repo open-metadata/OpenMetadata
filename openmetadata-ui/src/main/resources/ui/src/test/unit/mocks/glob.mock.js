@@ -94,7 +94,6 @@ const applicationSchemaLoaders = new Proxy(
 
 const knownExports = {
   applicationSchemaLoaders,
-  appLogoLoaders: {},
   appScreenshotUrls: {},
   emojiUrls: {},
 };

@@ -52,7 +52,7 @@ import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.TestCaseProposal;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
 import org.openmetadata.service.jdbi3.TaskRepository;
@@ -106,7 +106,7 @@ public final class OntologyCheckReconciler {
   private static final String NAME_PREFIX = "shapeCheck_";
   private static final int NAME_IDENTITY_LENGTH = 16;
   private static final int NAME_SUFFIX_LENGTH = 8;
-  private static final String DELETE_AS = WorkflowEventConsumer.GOVERNANCE_BOT;
+  private static final String DELETE_AS = WorkflowEventChecks.GOVERNANCE_BOT;
 
   private final CollectionDAO dao;
   private final OntologyConceptBindingStore store;

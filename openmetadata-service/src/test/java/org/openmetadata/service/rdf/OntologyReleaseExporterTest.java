@@ -34,6 +34,7 @@ import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.api.data.OntologyReleaseExportOptions;
 import org.openmetadata.schema.type.NativeOntologyExportFormat;
 import org.openmetadata.schema.type.OntologyReleaseMember;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.OntologyReleaseDAO;
@@ -81,6 +82,22 @@ class OntologyReleaseExporterTest {
             export(format, options(true, false), BoundAssetLinks.NONE), lang);
     assertTrue(turtle.size() > 20);
     assertTrue(turtle.isIsomorphicWith(other), () -> "Differs: " + turtle.difference(other));
+  }
+
+  @Test
+  void jsonLdUsesExpandedNodesForProtegeDesktop() {
+    final var json =
+        JsonUtils.readTree(
+            export(OntologyExportFormat.JSON_LD, options(true, false), BoundAssetLinks.NONE));
+    assertTrue(json.isArray());
+    assertTrue(json.size() > 0);
+    json.forEach(
+        node -> {
+          assertTrue(node.has("@id"));
+          node.fieldNames()
+              .forEachRemaining(
+                  key -> assertTrue(key.startsWith("@") || URI.create(key).isAbsolute()));
+        });
   }
 
   @Test

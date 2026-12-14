@@ -303,6 +303,30 @@ export interface ServeLineageSpec {
   facets?: Record<string, string[]>;
 }
 
+interface AggregationBody {
+  fieldName: string;
+  fieldValue?: string;
+}
+
+/** The facet keys of `fieldName` that match `fieldValue`, as terms buckets. */
+const facetBuckets = (
+  facets: Record<string, string[]>,
+  { fieldName, fieldValue = '.*' }: AggregationBody
+) => {
+  // fieldValue is the terms aggregation's `include` regex (`.*text.*`).
+  const include = new RegExp(`^${fieldValue}$`, 'i');
+  const keys = (facets[fieldName] ?? []).filter((key) => include.test(key));
+
+  return HttpResponse.json({
+    hits: { total: { value: keys.length }, hits: [] },
+    aggregations: {
+      [`sterms#${fieldName}`]: {
+        buckets: keys.map((key) => ({ key, doc_count: 1 })),
+      },
+    },
+  });
+};
+
 /**
  * Serves the root table, an empty lineage scene (the hidden lineage map), the
  * filter facets, `getLineageByEntityCount` (Table level) and
@@ -350,24 +374,17 @@ export const serveLineage = ({
         edges: [],
       })
     ),
-    http.post('/api/v1/search/aggregate', async ({ request }) => {
-      const { fieldName, fieldValue = '.*' } = (await request.json()) as {
-        fieldName: string;
-        fieldValue?: string;
-      };
-      // fieldValue is the terms aggregation's `include` regex (`.*text.*`).
-      const include = new RegExp(`^${fieldValue}$`, 'i');
-      const keys = (facets[fieldName] ?? []).filter((key) => include.test(key));
-
-      return HttpResponse.json({
-        hits: { total: { value: keys.length }, hits: [] },
-        aggregations: {
-          [`sterms#${fieldName}`]: {
-            buckets: keys.map((key) => ({ key, doc_count: 1 })),
-          },
-        },
-      });
-    }),
+    // Impact Analysis asks the search aggregation for its filter options.
+    http.post('/api/v1/search/aggregate', async ({ request }) =>
+      facetBuckets(facets, (await request.json()) as AggregationBody)
+    ),
+    // The graph asks for the same aggregation over the root's lineage.
+    http.post('/api/v1/lineage/aggregate', async ({ request }) =>
+      facetBuckets(
+        facets,
+        ((await request.json()) as { aggregation: AggregationBody }).aggregation
+      )
+    ),
     http.get('/api/v1/lineage/getLineageByEntityCount', ({ request }) => {
       const url = new URL(request.url);
       calls.entityCount.push(url);

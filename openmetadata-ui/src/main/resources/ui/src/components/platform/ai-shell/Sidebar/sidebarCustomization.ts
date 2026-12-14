@@ -13,7 +13,12 @@
 
 import { isEmpty } from 'lodash';
 import { NavigationItem } from '../../../../generated/system/ui/uiCustomization';
-import { MainNavItem, MORE_NAV_KEY, MORE_NAV_LABEL_KEY } from './navConfig';
+import {
+  MainNavItem,
+  MORE_NAV_KEY,
+  MORE_NAV_LABEL_KEY,
+  SubNavConfig,
+} from './navConfig';
 
 /**
  * A rendered top-level nav node: either a regular nav item, or the "More"
@@ -157,3 +162,111 @@ export const applySidebarCustomization = (
 
   return [...nodes, ...appended];
 };
+
+/**
+ * Stored id of a sub-nav item. Sub-item keys are only unique within their
+ * sub-nav (several modules have a `glossary` or `overview` entry), so the id
+ * carries the sub-nav key too.
+ * ADR:2026-12-09-persona-sub-menu-hides-are-stored-as-module-children
+ */
+export const getSubNavItemId = (subNavKey: string, itemKey: string): string =>
+  `${subNavKey}.${itemKey}`;
+
+/**
+ * Ids of the sub-nav items a persona hid. They are stored as `children` of
+ * their module's top-level entry, which may itself sit under "More".
+ */
+export const getHiddenSubNavItemIds = (
+  customization: NavigationItem[] | null | undefined
+): Set<string> => {
+  const hidden = new Set<string>();
+  const visit = (navItems: NavigationItem[], isSubNav: boolean) =>
+    navItems.forEach((navItem) => {
+      if (isSubNav && navItem.isHidden) {
+        hidden.add(navItem.id);
+      }
+      visit(navItem.children ?? [], navItem.id !== MORE_NAV_KEY);
+    });
+  visit(customization ?? [], false);
+
+  return hidden;
+};
+
+/**
+ * Drops the sub-nav items a persona hid, and any section left without items so
+ * no header shows over an empty list.
+ */
+export const filterSubNavConfig = (
+  config: SubNavConfig,
+  hiddenIds: Set<string>
+): SubNavConfig => ({
+  ...config,
+  sections: config.sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) => !hiddenIds.has(getSubNavItemId(config.key, item.key))
+      ),
+    }))
+    .filter((section) => section.items.length > 0),
+});
+
+const pathsOf = (config: SubNavConfig) =>
+  config.sections.flatMap((section) =>
+    section.items.flatMap((subItem) => (subItem.path ? [subItem.path] : []))
+  );
+
+const withVisibleSubNav = (
+  item: MainNavItem,
+  subNavs: Record<string, SubNavConfig>,
+  hiddenIds: Set<string>
+): MainNavItem[] => {
+  const subNav = item.subNav ? subNavs[item.subNav] : undefined;
+  if (!subNav) {
+    return [item];
+  }
+
+  const allPaths = pathsOf(subNav);
+  const visiblePaths = pathsOf(filterSubNavConfig(subNav, hiddenIds));
+  if (allPaths.length && !visiblePaths.length) {
+    return [];
+  }
+
+  const defaultPath = item.action.path;
+  const isDefaultHidden =
+    allPaths.includes(defaultPath) && !visiblePaths.includes(defaultPath);
+
+  return [
+    isDefaultHidden
+      ? { ...item, action: { kind: 'navigate', path: visiblePaths[0] } }
+      : item,
+  ];
+};
+
+/**
+ * Applies the persona's sub-menu hides to the main nav: a module whose every
+ * sub-item is hidden is dropped, and a module whose default sub-item
+ * (Governance → Glossary) is hidden opens its first visible one instead, so the
+ * main nav never lands on a page the sub-menu no longer lists
+ * (ADR:2026-12-09-persona-sub-menu-hides-are-stored-as-module-children).
+ */
+export const applySubNavVisibility = (
+  nodes: MainNavNode[],
+  subNavs: Record<string, SubNavConfig>,
+  hiddenIds: Set<string>
+): MainNavNode[] =>
+  nodes.flatMap((node): MainNavNode[] =>
+    node.type === 'item'
+      ? withVisibleSubNav(node.item, subNavs, hiddenIds).map((item) => ({
+          type: 'item',
+          item,
+        }))
+      : [
+          {
+            ...node,
+            children: node.children.flatMap((item) =>
+              withVisibleSubNav(item, subNavs, hiddenIds)
+            ),
+          },
+        ]
+  );

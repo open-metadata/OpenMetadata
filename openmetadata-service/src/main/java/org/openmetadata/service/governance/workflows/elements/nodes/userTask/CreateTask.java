@@ -93,6 +93,9 @@ import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.helper.WorkflowVariableResolver;
+import org.openmetadata.service.governance.workflows.read.DeclaredFields;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContextFactory;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.PriorStart;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
@@ -178,7 +181,14 @@ public class CreateTask implements TaskListener {
                   varHandler.getNamespacedVariable(
                       inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE),
                       RELATED_ENTITY_VARIABLE));
-      EntityInterface<?> entity = Entity.getEntity(entityLink, "*", Include.ALL);
+      // The task copies the entity out, so it reads every field.
+      EntityInterface<?> entity =
+          (EntityInterface<?>)
+              WorkflowReadContextFactory.related(
+                      delegateTask,
+                      varHandler,
+                      inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE))
+                  .entity(DeclaredFields.every());
 
       // Get approval threshold, default to 1 if not set
       Integer approvalThreshold =
@@ -607,7 +617,8 @@ public class CreateTask implements TaskListener {
               ? requestedAssignees.stream().map(EntityReference::getName).toList()
               : null);
       Task currentTask =
-          taskRepository.get(null, existingTask.getId(), taskRepository.getFields("*"));
+          taskRepository.get(
+              null, existingTask.getId(), DeclaredFields.every().fieldsOf(taskRepository));
       Task updatedTask = JsonUtils.deepCopy(currentTask, Task.class);
       UUID effectiveWorkflowDefinitionId =
           resolvedWorkflowDefinitionId != null
@@ -704,7 +715,9 @@ public class CreateTask implements TaskListener {
             // entity
             // stays one stage behind the (already committed) Flowable runtime and self-heals on the
             // next stage advance, which re-reads the current task.
-            Task latest = taskRepository.get(null, persistTaskId, taskRepository.getFields("*"));
+            Task latest =
+                taskRepository.get(
+                    null, persistTaskId, DeclaredFields.every().fieldsOf(taskRepository));
             taskRepository.updateWorkflowStage(latest, desired, updatedBy);
           });
       return updatedTask;
@@ -1364,7 +1377,7 @@ public class CreateTask implements TaskListener {
         reentering ? ownApprovalRange(variables, entity.getId()) : Optional.empty();
     ApprovalCycle.clearReviewedRange(variables);
     CyclePreview preview;
-    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+    try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
       ApprovalCycleHistory history =
           ApprovalCycleHistory.forWorkflow(entityType, workflowFqn, variables);
       EntityInterface<?> current =
