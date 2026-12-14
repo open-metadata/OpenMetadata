@@ -273,7 +273,9 @@ describe('Preferences › Profiler Configuration', suiteTimeout(150_000), () => 
     await expect
       .element(byTestId('profiler-data-type-1'), { timeout: scaled(30_000) })
       .toHaveTextContent('VARCHAR');
-    await expect.element(byTestId('profiler-data-type-0')).toHaveTextContent('INT');
+    await expect
+      .element(byTestId('profiler-data-type-0'))
+      .toHaveTextContent('INT');
 
     expect(settings.puts).toEqual([]);
 
