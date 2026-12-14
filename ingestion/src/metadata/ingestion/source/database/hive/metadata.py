@@ -34,6 +34,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
 from metadata.ingestion.api.steps import InvalidSourceException
+from metadata.ingestion.connections.test_connections import raise_test_connection_exception
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.common_db_source import (
     CommonDbSourceService,
@@ -76,6 +77,21 @@ class HiveSource(CommonDbSourceService):
     """
 
     service_connection: HiveConnection
+
+    def _select_engine(self, connection, service_connection):
+        # Metadata extraction reads the catalog in bulk from the metastore
+        # when configured; profiler/data quality keep the HiveServer2 client.
+        metastore = connection.metastore_client if connection is not None else None
+        return metastore if metastore is not None else super()._select_engine(connection, service_connection)
+
+    def test_connection(self) -> None:
+        # Metadata ingestion must not depend on HiveServer2 when a metastore
+        # is configured: only the engine extraction reads from is validated.
+        result = self._connection.test_metastore_connection(self.metadata) if self._connection else None
+        if result is not None:
+            raise_test_connection_exception(result)
+        else:
+            super().test_connection()
 
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
@@ -159,8 +175,8 @@ class HiveSource(CommonDbSourceService):
         Fetching views in hive server with query "SHOW VIEWS" was possible
         only after hive 2.2.0 version
         """
-        # The engine is owned by HiveConnection, which already picked the metastore engine when one
-        # is configured. Dialect patching only applies to the HiveServer2 engine.
+        # _select_engine picked the metastore engine when one is configured.
+        # Dialect patching only applies to the HiveServer2 engine.
         if not get_validated_metastore_connection(self.service_connection.metastoreConnection):
             with self.engine.connect() as conn:
                 result = conn.execute(text("SELECT VERSION()")).fetchone()._asdict()

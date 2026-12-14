@@ -1105,7 +1105,7 @@ class HiveUnitTest(TestCase):
     @patch("metadata.ingestion.source.database.hive.connection.get_metastore_connection")
     def test_get_client_with_postgres_connection_object(self, mock_get_metastore):
         """
-        Test the client is the metastore engine when metastoreConnection is a PostgresConnection
+        Test client stays HiveServer2 and metastore_client is the metastore engine (PostgresConnection)
         """
         mock_metastore_engine = Mock()
         mock_get_metastore.return_value = mock_metastore_engine
@@ -1122,15 +1122,15 @@ class HiveUnitTest(TestCase):
             metastoreConnection=postgres_conn,
         )
 
-        client = HiveConnectionHandler(hive_conn)._get_client()
-
+        handler = HiveConnectionHandler(hive_conn)
+        self.assertEqual(handler.client.url.drivername, "hive")
+        self.assertEqual(handler.metastore_client, mock_metastore_engine)
         mock_get_metastore.assert_called_once_with(postgres_conn)
-        self.assertEqual(client, mock_metastore_engine)
 
     @patch("metadata.ingestion.source.database.hive.connection.get_metastore_connection")
     def test_get_client_with_mysql_connection_object(self, mock_get_metastore):
         """
-        Test the client is the metastore engine when metastoreConnection is a MysqlConnection
+        Test client stays HiveServer2 and metastore_client is the metastore engine (MysqlConnection)
         """
         mock_metastore_engine = Mock()
         mock_get_metastore.return_value = mock_metastore_engine
@@ -1147,10 +1147,10 @@ class HiveUnitTest(TestCase):
             metastoreConnection=mysql_conn,
         )
 
-        client = HiveConnectionHandler(hive_conn)._get_client()
-
+        handler = HiveConnectionHandler(hive_conn)
+        self.assertEqual(handler.client.url.drivername, "hive")
+        self.assertEqual(handler.metastore_client, mock_metastore_engine)
         mock_get_metastore.assert_called_once_with(mysql_conn)
-        self.assertEqual(client, mock_metastore_engine)
 
     @patch("metadata.ingestion.source.database.hive.connection.get_metastore_connection")
     def test_close_disposes_metastore_engine(self, mock_get_metastore):
@@ -1171,7 +1171,8 @@ class HiveUnitTest(TestCase):
         )
 
         connection = HiveConnectionHandler(hive_conn)
-        self.assertEqual(connection.client, mock_metastore_engine)
+        self.assertEqual(connection.client.url.drivername, "hive")
+        self.assertEqual(connection.metastore_client, mock_metastore_engine)
 
         connection.close()
 
@@ -1196,7 +1197,7 @@ class HiveUnitTest(TestCase):
     @patch("metadata.ingestion.source.database.hive.connection.get_metastore_connection")
     def test_get_client_with_postgres_dict(self, mock_get_metastore):
         """
-        Test the raw dict form is validated and used to build the metastore engine
+        Test the raw dict form is validated and used to build the metastore_client engine
         """
         mock_metastore_engine = Mock()
         mock_get_metastore.return_value = mock_metastore_engine
@@ -1214,16 +1215,16 @@ class HiveUnitTest(TestCase):
             metastoreConnection=postgres_dict,
         )
 
-        client = HiveConnectionHandler(hive_conn)._get_client()
-
+        handler = HiveConnectionHandler(hive_conn)
+        self.assertEqual(handler.client.url.drivername, "hive")
+        self.assertEqual(handler.metastore_client, mock_metastore_engine)
         mock_get_metastore.assert_called_once()
-        self.assertEqual(client, mock_metastore_engine)
         self.assertIsInstance(mock_get_metastore.call_args.args[0], PostgresConnection)
 
     @patch("metadata.ingestion.source.database.hive.connection.get_metastore_connection")
     def test_get_client_with_mysql_dict(self, mock_get_metastore):
         """
-        Test the raw dict form is validated and used to build the metastore engine
+        Test the raw dict form is validated and used to build the metastore_client engine
         """
         mock_metastore_engine = Mock()
         mock_get_metastore.return_value = mock_metastore_engine
@@ -1241,10 +1242,10 @@ class HiveUnitTest(TestCase):
             metastoreConnection=mysql_dict,
         )
 
-        client = HiveConnectionHandler(hive_conn)._get_client()
-
+        handler = HiveConnectionHandler(hive_conn)
+        self.assertEqual(handler.client.url.drivername, "hive")
+        self.assertEqual(handler.metastore_client, mock_metastore_engine)
         mock_get_metastore.assert_called_once()
-        self.assertEqual(client, mock_metastore_engine)
         self.assertIsInstance(mock_get_metastore.call_args.args[0], MysqlConnection)
         self.assertIsInstance(hive_conn.metastoreConnection, MysqlConnection)
 
@@ -1339,6 +1340,34 @@ class HiveUnitTest(TestCase):
         mock_test_db_schema.assert_called_once()
         call_kwargs = mock_test_db_schema.call_args
         self.assertEqual(call_kwargs.kwargs["engine"], mock_engine)
+
+    @patch("metadata.ingestion.source.database.hive.connection.test_connection_db_schema_sources")
+    @patch("metadata.ingestion.source.database.hive.connection.get_metastore_connection")
+    def test_test_connection_validates_both_engines(self, mock_get_metastore, mock_test_db_schema):
+        from types import SimpleNamespace
+
+        from metadata.generated.schema.entity.services.connections.testConnectionResult import StatusType
+
+        mock_metastore_engine = Mock()
+        mock_get_metastore.return_value = mock_metastore_engine
+        mock_test_db_schema.side_effect = [
+            SimpleNamespace(steps=[SimpleNamespace(name="CheckAccess")], status=StatusType.Successful),
+            SimpleNamespace(steps=[SimpleNamespace(name="CheckAccess")], status=StatusType.Failed),
+        ]
+        hive_conn = HiveConnection(
+            type="Hive",
+            hostPort="localhost:10000",
+            metastoreConnection=MysqlConnection(
+                username="mysql_user", hostPort="localhost:3306", databaseSchema="hive_metastore"
+            ),
+        )
+        handler = HiveConnectionHandler(hive_conn)
+        handler._client = Mock()
+        result = handler.test_connection(Mock())
+        engines = [c.kwargs["engine"] for c in mock_test_db_schema.call_args_list]
+        self.assertEqual(engines, [handler._client, mock_metastore_engine])
+        self.assertEqual([step.name for step in result.steps], ["CheckAccess", "CheckAccess (metastore)"])
+        self.assertEqual(result.status, StatusType.Failed)
 
     @patch("metadata.ingestion.source.database.hive.connection.test_connection_db_schema_sources")
     @patch("metadata.ingestion.source.database.hive.connection.get_metastore_connection")
