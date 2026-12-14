@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { ENTITY_TYPES } from '../../constant/entity';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { EntityType } from '../../support/entity/EntityDataClass.interface';
 import { TableClass } from '../../support/entity/TableClass';
@@ -26,6 +27,24 @@ import { selectDataAssetFilter } from '../../utils/explore';
 import { sidebarClick } from '../../utils/sidebar';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
+
+const panelTest = (type: string) =>
+  `src/test/browser/explore-right-panel/ExploreRightPanel.${type}.browser.test.tsx`;
+
+const SUMMARY_PANEL_TESTS: Record<string, string> = {
+  table: panelTest('Table'),
+  tableColumn:
+    'src/test/browser/entity-features/EntitySummaryPanel.browser.test.tsx',
+  database: panelTest('Database'),
+  databaseSchema: panelTest('DatabaseSchema'),
+  dashboard: panelTest('Dashboard'),
+  dashboardDataModel: panelTest('DashboardDataModel'),
+  pipeline: panelTest('Pipeline'),
+  topic: panelTest('Topic'),
+  mlmodel: panelTest('MlModel'),
+  container: panelTest('Container'),
+  searchIndex: panelTest('SearchIndex'),
+};
 
 async function openEntitySummaryPanel(page: Page, entityType: EntityType) {
   await selectDataAssetFilter(page, entityType);
@@ -85,107 +104,147 @@ test.describe('Entity Summary Panel', () => {
   });
 
   ENTITY_TYPES.forEach((entityType) => {
-    test(`should display summary panel for ${entityType}`, async ({ page }) => {
-      await openEntitySummaryPanel(page, entityType as EntityType);
+    test(
+      `should display summary panel for ${entityType}`,
+      migratedTo.browser(SUMMARY_PANEL_TESTS[entityType]),
+      async ({ page }) => {
+        await openEntitySummaryPanel(page, entityType as EntityType);
 
-      await expect(
-        page.locator('.entity-summary-panel-container')
-      ).toBeVisible();
+        await expect(
+          page.locator('.entity-summary-panel-container')
+        ).toBeVisible();
 
-      await verifyEntitySummaryPanelStructure(page);
-      await verifyEntityDetailsInPanel(page);
-    });
+        await verifyEntitySummaryPanelStructure(page);
+        await verifyEntityDetailsInPanel(page);
+      }
+    );
   });
 
-  test('should render entity title section with link', async ({ page }) => {
-    await openEntitySummaryPanel(page, 'table');
+  test(
+    'should render entity title section with link',
+    migratedTo.browser(
+      'src/test/browser/entity-features/EntitySummaryPanel.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openEntitySummaryPanel(page, 'table');
 
-    const summaryPanel = page.locator('.entity-summary-panel-container');
-    const hasSummaryPanel = await summaryPanel.isVisible();
+      const summaryPanel = page.locator('.entity-summary-panel-container');
+      const hasSummaryPanel = await summaryPanel.isVisible();
 
-    if (hasSummaryPanel) {
-      await expect(summaryPanel.locator('.title-section')).toBeVisible();
+      if (hasSummaryPanel) {
+        await expect(summaryPanel.locator('.title-section')).toBeVisible();
 
-      const entityLink = summaryPanel
-        .locator('[data-testid="entity-link"]')
-        .first();
-      if (await entityLink.isVisible()) {
-        await expect(entityLink).toHaveAttribute('href', /.+/);
+        const entityLink = summaryPanel
+          .locator('[data-testid="entity-link"]')
+          .first();
+        if (await entityLink.isVisible()) {
+          await expect(entityLink).toHaveAttribute('href', /.+/);
+        }
       }
     }
-  });
+  );
 
-  test('should display owners section', async ({ page }) => {
-    await openEntitySummaryPanel(page, 'table');
+  test(
+    'should display owners section',
+    migratedTo.browser(
+      'src/test/browser/explore-right-panel/ExploreRightPanel.Table.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openEntitySummaryPanel(page, 'table');
 
-    const hasSummaryPanel = await page
-      .locator('.entity-summary-panel-container')
-      .isVisible();
+      const hasSummaryPanel = await page
+        .locator('.entity-summary-panel-container')
+        .isVisible();
 
-    if (hasSummaryPanel) {
-      const ownersSection = page.locator('.owners-section');
-      if (await ownersSection.isVisible()) {
-        await expect(ownersSection).toBeVisible();
+      if (hasSummaryPanel) {
+        const ownersSection = page.locator('.owners-section');
+        if (await ownersSection.isVisible()) {
+          await expect(ownersSection).toBeVisible();
+        }
       }
     }
-  });
+  );
 
-  test('should display domain section', async ({ page }) => {
-    await openEntitySummaryPanel(page, 'table');
+  test(
+    'should display domain section',
+    migratedTo.browser(
+      'src/test/browser/explore-right-panel/ExploreRightPanel.Table.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openEntitySummaryPanel(page, 'table');
 
-    const hasSummaryPanel = await page
-      .locator('.entity-summary-panel-container')
-      .isVisible();
+      const hasSummaryPanel = await page
+        .locator('.entity-summary-panel-container')
+        .isVisible();
 
-    if (hasSummaryPanel) {
-      const domainSection = page.locator('.domains-section');
-      if (await domainSection.isVisible()) {
-        await expect(domainSection).toBeVisible();
+      if (hasSummaryPanel) {
+        const domainSection = page.locator('.domains-section');
+        if (await domainSection.isVisible()) {
+          await expect(domainSection).toBeVisible();
+        }
       }
     }
-  });
+  );
 
-  test('should display tags section', async ({ page }) => {
-    await openEntitySummaryPanel(page, 'table');
+  test(
+    'should display tags section',
+    migratedTo.browser(
+      'src/test/browser/explore-right-panel/ExploreRightPanel.Table.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openEntitySummaryPanel(page, 'table');
 
-    const hasSummaryPanel = await page
-      .locator('.entity-summary-panel-container')
-      .isVisible();
+      const hasSummaryPanel = await page
+        .locator('.entity-summary-panel-container')
+        .isVisible();
 
-    if (hasSummaryPanel) {
-      const tagsSection = page.locator('.tags-section');
-      if (await tagsSection.isVisible()) {
-        await expect(tagsSection).toBeVisible();
+      if (hasSummaryPanel) {
+        const tagsSection = page.locator('.tags-section');
+        if (await tagsSection.isVisible()) {
+          await expect(tagsSection).toBeVisible();
+        }
       }
     }
-  });
+  );
 
-  test('should navigate between tabs', async ({ page }) => {
-    await openEntitySummaryPanel(page, 'table');
+  test(
+    'should navigate between tabs',
+    migratedTo.browser(
+      'src/test/browser/explore-right-panel/ExploreRightPanel.Table.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openEntitySummaryPanel(page, 'table');
 
-    const hasSummaryPanel = await page
-      .locator('.entity-summary-panel-container')
-      .isVisible();
+      const hasSummaryPanel = await page
+        .locator('.entity-summary-panel-container')
+        .isVisible();
 
-    if (hasSummaryPanel) {
-      await verifyTabNavigation(page);
-    }
-  });
-
-  test('should display description section', async ({ page }) => {
-    await openEntitySummaryPanel(page, 'table');
-
-    const hasSummaryPanel = await page
-      .locator('.entity-summary-panel-container')
-      .isVisible();
-
-    if (hasSummaryPanel) {
-      const descriptionSection = page.locator('.description-section');
-      if (await descriptionSection.isVisible()) {
-        await expect(descriptionSection).toBeVisible();
+      if (hasSummaryPanel) {
+        await verifyTabNavigation(page);
       }
     }
-  });
+  );
+
+  test(
+    'should display description section',
+    migratedTo.browser(
+      'src/test/browser/explore-right-panel/ExploreRightPanel.Table.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await openEntitySummaryPanel(page, 'table');
+
+      const hasSummaryPanel = await page
+        .locator('.entity-summary-panel-container')
+        .isVisible();
+
+      if (hasSummaryPanel) {
+        const descriptionSection = page.locator('.description-section');
+        if (await descriptionSection.isVisible()) {
+          await expect(descriptionSection).toBeVisible();
+        }
+      }
+    }
+  );
 });
 
 test.describe('Entity Title Section - Edit Display Name', () => {
@@ -197,42 +256,52 @@ test.describe('Entity Title Section - Edit Display Name', () => {
     await afterAction();
   });
 
-  test('should edit display name from entity summary panel', async ({
-    page,
-  }) => {
-    const newDisplayName = `Updated Table ${uuid()}`;
+  test(
+    'should edit display name from entity summary panel',
+    migratedTo.browser(
+      'src/test/browser/entity-features/EntitySummaryPanel.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const newDisplayName = `Updated Table ${uuid()}`;
 
-    await navigateToExploreAndSelectTable(
-      page,
-      getEntityDisplayName(table.entityResponseData)
-    );
+      await navigateToExploreAndSelectTable(
+        page,
+        getEntityDisplayName(table.entityResponseData)
+      );
 
-    const summaryPanel = page.locator('.entity-summary-panel-container');
-    await expect(summaryPanel).toBeVisible();
+      const summaryPanel = page.locator('.entity-summary-panel-container');
+      await expect(summaryPanel).toBeVisible();
 
-    await editDisplayNameFromPanel(page, newDisplayName);
+      await editDisplayNameFromPanel(page, newDisplayName);
 
-    const entityLink = summaryPanel.getByTestId('entity-link').first();
-    await expect(entityLink).toContainText(newDisplayName);
-  });
+      const entityLink = summaryPanel.getByTestId('entity-link').first();
+      await expect(entityLink).toContainText(newDisplayName);
+    }
+  );
 
-  test('should cancel edit display name modal', async ({ page }) => {
-    await navigateToExploreAndSelectTable(
-      page,
-      getEntityDisplayName(table.entityResponseData)
-    );
+  test(
+    'should cancel edit display name modal',
+    migratedTo.browser(
+      'src/test/browser/entity-features/EntitySummaryPanel.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await navigateToExploreAndSelectTable(
+        page,
+        getEntityDisplayName(table.entityResponseData)
+      );
 
-    const summaryPanel = page.locator('.entity-summary-panel-container');
-    await expect(summaryPanel).toBeVisible();
+      const summaryPanel = page.locator('.entity-summary-panel-container');
+      await expect(summaryPanel).toBeVisible();
 
-    const editButton = summaryPanel.getByTestId('edit-displayName-button');
-    await editButton.click();
+      const editButton = summaryPanel.getByTestId('edit-displayName-button');
+      await editButton.click();
 
-    const modal = page.getByTestId('entity-name-modal');
-    await expect(modal).toBeVisible();
+      const modal = page.getByTestId('entity-name-modal');
+      await expect(modal).toBeVisible();
 
-    await modal.getByRole('button', { name: 'Cancel' }).click();
+      await modal.getByRole('button', { name: 'Cancel' }).click();
 
-    await expect(modal).not.toBeVisible();
-  });
+      await expect(modal).not.toBeVisible();
+    }
+  );
 });
