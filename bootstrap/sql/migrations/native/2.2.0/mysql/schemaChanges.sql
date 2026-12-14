@@ -131,3 +131,52 @@ SET @task_entity_test_case_class_idx_ddl = (
 PREPARE task_entity_test_case_class_idx_stmt FROM @task_entity_test_case_class_idx_ddl;
 EXECUTE task_entity_test_case_class_idx_stmt;
 DEALLOCATE PREPARE task_entity_test_case_class_idx_stmt;
+
+-- Change event consumers (ADR:2026-12-09-a-change-event-consumer-is-owned-by-a-lease-per-turn).
+-- One claim row per consumer: the lease of the turn running it, with its token and its expiry on
+-- the database's clock, when and on which server its last turn ended, and whether an operator
+-- paused it. Positions stay in change_event_consumers.
+CREATE TABLE IF NOT EXISTS consumer_claim (
+  consumerKey VARCHAR(256) NOT NULL,
+  token VARCHAR(36) NULL,
+  leaseUntil BIGINT NULL,
+  lastTurnEndedAt BIGINT NULL,
+  lastTurnBy VARCHAR(256) NULL,
+  paused BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY (consumerKey)
+);
+
+-- Each event's size, set when it is stored, so a read's byte budget needs no JSON. Nullable with no
+-- default, which MySQL 8 adds in place; an event stored before it keeps NULL and is measured the
+-- way every read measured events before.
+SET @change_event_bytes_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = DATABASE() AND table_name = 'change_event' AND column_name = 'bytes'
+    ),
+    'SELECT 1',
+    'ALTER TABLE change_event ADD COLUMN bytes INT NULL'
+  )
+);
+PREPARE change_event_bytes_stmt FROM @change_event_bytes_ddl;
+EXECUTE change_event_bytes_stmt;
+DEALLOCATE PREPARE change_event_bytes_stmt;
+
+-- The scan reads the offset, entity type, time and size of new events from this index alone. A
+-- consumer's read by type uses entity_type_index, which already carries the offset.
+SET @change_event_scan_ddl = (
+  SELECT IF(
+    EXISTS (
+      SELECT 1 FROM information_schema.statistics
+      WHERE table_schema = DATABASE() AND table_name = 'change_event'
+        AND index_name = 'change_event_scan'
+    ),
+    'SELECT 1',
+    'CREATE INDEX change_event_scan ON change_event (`offset`, entityType, eventTime, bytes)'
+  )
+);
+PREPARE change_event_scan_stmt FROM @change_event_scan_ddl;
+EXECUTE change_event_scan_stmt;
+DEALLOCATE PREPARE change_event_scan_stmt;
+-- End of change event consumers.

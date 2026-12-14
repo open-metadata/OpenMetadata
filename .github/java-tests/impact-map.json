@@ -550,6 +550,7 @@
       ],
       "tests": [
         "org/openmetadata/it/tests/alerts/**",
+        "org/openmetadata/it/alerts/**",
         "*EventSubscription*IT",
         "*Alert*IT",
         "*Notification*IT",
@@ -1120,6 +1121,7 @@
         "conf/operations.yaml"
       ],
       "tests": [
+        "org/openmetadata/it/platform/migration/**",
         "*Migration*IT",
         "org/openmetadata/it/tests/migration/**",
         "*SeedData*IT",
