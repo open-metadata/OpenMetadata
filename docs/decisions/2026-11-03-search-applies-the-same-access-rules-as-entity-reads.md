@@ -5,7 +5,8 @@
   (query-string field names are read as the engine reads them); v4 2026-12-04 (matching on email
   moved to ADR:2026-12-04-every-caller-searches-user-email); v5 2026-12-10 (snapshot charts are
   filtered by the caller's policy, see
-  ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy)
+  ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy); v6 2026-12-14
+  (how long counts can lead the hits after an access-field change)
 - **Deciders:** Mohit Yadav
 - **Guard:** `SearchAccessRulesIT`, `McpSearchEmailIT`, `FieldVisibilityTest`,
   `SearchGatewayTest`, `ValueReadsTest`,
@@ -16,7 +17,7 @@
   `PIIMaskerTest.aUserChangeEventIsMaskedAsAReadOfTheUserIs`,
   `AuditLogRepositoryTest` (`anEventAboutAUserListsItsEmailMaskedForCallersWhoDoNotReadEmails`,
   `anExportMasksUserEmailsForARequesterWhoDoesNotReadThem`)
-- **Related:** open-metadata/openmetadata-collate#8018;
+- **Related:** open-metadata/openmetadata-collate#8018, open-metadata/openmetadata-collate#9307;
   ADR:2026-10-08-column-entries-carry-only-their-own-tags
 
 ## Context
@@ -84,3 +85,30 @@ rendered for the snapshot copy, and are refused (403) when that policy cannot be
 it. The rule that such a chart or preview scoped by the caller's own filter comes back empty is
 withdrawn. See ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy. The
 other rules of this record stand.
+
+## Amendment (v6, 2026-12-14): how long counts can lead the hits after an access-field change
+
+Search filters on the owners, domains and tags a document carries, and the entity read checks the
+live entity, so for a restricted caller a total or a facet count can be higher than the rows the
+caller may view while a document still carries a former value. Rows returned by endpoints that
+check each result against live permissions (vector search) are not affected, only the counts. The
+decision (open-metadata/openmetadata-collate#9307) is to keep the engine's counts, not to check
+every matching asset on each request, and to state the window. Measured on the integration stack
+on an idle laptop (MySQL + Elasticsearch 9.3, PostgreSQL + OpenSearch 3.10), so a lower bound and
+not production:
+
+- **An entity's own owner, domain or tag change:** keyword search results, total and facet counts
+  were right on the first request after the change returned (0 stale of 90 trials per engine, at
+  about 20 ms resolution), because the search write is synchronous. Totals that count vector chunks follow
+  the entity's chunk documents, which are restamped in the background: p50 0.86 to 0.94 s, max
+  1.1 s (n = 30 per engine); a remote embedding provider or load lengthens it.
+- **A parent's change (schema, database or service owner or domain):** the children's table and
+  column documents are updated by a background update-by-query: p50 1.6 to 3.1 s at 1,000 tables
+  (max 3.9 s). On main the children's vector chunks are not updated by a parent change (0 of
+  1,000 after 15 s), so vector search totals for them stay as they were until a child is written or
+  reindexed. #40571 (open, not merged) changes this to a background rewrite of the chunks' access
+  fields (4 to 23 s measured there).
+- **Caches:** policies are cached for 2 minutes and user contexts for 15 minutes. Both are dropped
+  at once on the server that wrote the change; with Redis the other servers are told by publish
+  and subscribe, and without Redis another server waits out the time to live. Read from code, not
+  measured.
