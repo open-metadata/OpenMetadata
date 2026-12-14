@@ -146,13 +146,6 @@ export interface AutocompleteProps
   multiple?: boolean;
   allowsCreation?: boolean;
   hideDropdown?: boolean;
-  /**
-   * Close the list when a container around the field scrolls (react-aria's
-   * default, since the list does not follow the field). Turn it off for a field
-   * that sits at the clipped edge of a scrolling modal or drawer, where opening
-   * or typing scrolls the body and would otherwise close the list straight away.
-   */
-  shouldCloseOnScroll?: boolean;
 }
 
 const CHIP_MIN_VISIBLE_CHARS = 5;
@@ -519,7 +512,6 @@ export const AutocompleteBase = ({
   wrapSelectedItems = maxVisibleItems === undefined,
   allowsCreation = false,
   hideDropdown = false,
-  shouldCloseOnScroll = true,
   onOpenChange,
   name: _name,
   className: _className,
@@ -908,13 +900,6 @@ export const AutocompleteBase = ({
                     size="md"
                     style={{ width: popoverWidth }}
                     triggerRef={triggerRef}
-                    // The popover's only own close request is react-aria's
-                    // close-on-ancestor-scroll; Escape, blur, selection and
-                    // outside presses close through the ComboBox state it follows.
-                    {...(!shouldCloseOnScroll && {
-                      isOpen: state.isOpen,
-                      onOpenChange: () => undefined,
-                    })}
                     onScroll={
                       isVirtualized || hasPopoverChrome
                         ? undefined

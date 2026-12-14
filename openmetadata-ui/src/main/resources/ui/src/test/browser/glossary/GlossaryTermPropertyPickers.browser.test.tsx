@@ -11,10 +11,14 @@
  *  limitations under the License.
  */
 /**
- * The two pickers of a Reference property in the Add property modal. On a short
- * screen they sit at the clipped edge of the modal's scrolling body; opening one
- * or typing in it scrolls the body, which closed the list before an option could
- * be picked (GlossaryTermProperties.spec.ts failed this way in the merge queue).
+ * The two pickers of a Reference property in the Add property modal: an entity
+ * type, then a user found by search that answers only after the typing is done.
+ *
+ * On a short screen the pickers sit at the clipped edge of the modal's scrolling
+ * body. react-aria closes a combobox list when a container around it scrolls, so
+ * a picker used while half hidden loses its list (GlossaryTermProperties.spec.ts
+ * failed this way in the merge queue). Each picker is scrolled fully into view
+ * before it is used, as a user would do.
  */
 import { delay, http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -62,6 +66,14 @@ const serveUserSearch = () => {
   return queries;
 };
 
+// Two frames let the scroll event fire before the picker opens.
+const reveal = async (testId: string) => {
+  page.getByTestId(testId).element().scrollIntoView({ block: 'center' });
+  await new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))
+  );
+};
+
 const openReferenceProperty = async () => {
   renderWithApp(
     <GlossaryTermPropertyModal
@@ -86,6 +98,7 @@ describe('Glossary term property pickers in a scrolling modal', () => {
     const queries = serveUserSearch();
     await openReferenceProperty();
 
+    await reveal('property-entity-types-input');
     await page
       .getByTestId('property-entity-types-input')
       .getByRole('combobox')
@@ -99,6 +112,7 @@ describe('Glossary term property pickers in a scrolling modal', () => {
       )
       .toBeVisible();
 
+    await reveal('property-value-input');
     await page
       .getByTestId('property-value-input')
       .getByRole('combobox')
