@@ -27,6 +27,7 @@ import org.openmetadata.schema.type.Status;
 import org.openmetadata.schema.type.StatusType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.util.PipelineStatusUtils;
 
 /**
  * Alerts notify on a pipeline run's outcome, not on every write of the run
@@ -101,6 +102,27 @@ class RepeatedPipelineOutcomeTest {
             .withEndTime(TASK_END + 70 * MINUTE);
 
     assertFalse(AlertMatching.isRepeatedPipelineOutcome(event(run(StatusType.Failed), rerun)));
+  }
+
+  @Test
+  @DisplayName("a rerun sent without a start is a new failure once the server fills it in")
+  void rerunWithoutSentStartIsNew() {
+    long rerunTaskStart = TASK_END + 60 * MINUTE;
+    PipelineStatus rerun =
+        new PipelineStatus()
+            .withTimestamp(KEY)
+            .withExecutionStatus(StatusType.Failed)
+            .withTaskStatus(
+                List.of(
+                    new Status()
+                        .withName("t1")
+                        .withExecutionStatus(StatusType.Failed)
+                        .withStartTime(rerunTaskStart)
+                        .withEndTime(rerunTaskStart + 5 * MINUTE)));
+
+    assertFalse(
+        AlertMatching.isRepeatedPipelineOutcome(
+            event(run(StatusType.Failed), PipelineStatusUtils.withStartTime(rerun))));
   }
 
   @Test

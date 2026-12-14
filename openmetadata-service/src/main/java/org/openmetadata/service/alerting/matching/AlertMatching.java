@@ -292,14 +292,10 @@ public final class AlertMatching {
   }
 
   /**
-   * Only notification and observability subscriptions suppress historical executions. Custom and
-   * governance-workflow consumers drive integrations that may legitimately need the full stream.
+   * Only notification and observability subscriptions suppress historical executions and repeated
+   * outcomes. Custom and governance-workflow consumers drive integrations that may legitimately
+   * need the full stream.
    */
-  public static Long alertingWatermark(
-      EventSubscription eventSubscription, Long startingTimestamp) {
-    return isAlerting(eventSubscription) ? startingTimestamp : null;
-  }
-
   private static boolean isAlerting(EventSubscription eventSubscription) {
     AlertType alertType = eventSubscription.getAlertType();
     return alertType == AlertType.NOTIFICATION || alertType == AlertType.OBSERVABILITY;

@@ -33,7 +33,10 @@ every recent failed run would have notified again on the first ingestion after t
 ## Consequences
 - An alert notifies once per run outcome: a run seen for the first time, a status change, or a
   rerun of the same key that started after the run had ended.
-- A rerun that fails again under the same key, seen only as failed to failed, notifies again only
-  when the connector sends the run's `startTime`; other connectors' reruns notify once.
+- A rerun that fails again under the same key, seen only as failed to failed, notifies again when
+  its new start is later than its old end. The start is the `startTime` the connector sends, else
+  the earliest task start the server fills in, so a full rerun notifies whichever the connector. A
+  partial rerun that keeps the earlier start times of the tasks it did not rerun, from a connector
+  that sends no `startTime`, notifies once, as does a rerun sent with no start or task times.
 - Revisit if alerts need to notify on other run changes, such as a different failing task in a
   run that stays failed.

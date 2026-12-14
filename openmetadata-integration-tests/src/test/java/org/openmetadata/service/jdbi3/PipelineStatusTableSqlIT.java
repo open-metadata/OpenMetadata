@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.PipelineExecutionTrend;
 import org.openmetadata.schema.type.PipelineExecutionTrendList;
 import org.openmetadata.schema.type.Status;
@@ -32,6 +35,7 @@ import org.openmetadata.service.jdbi3.locator.ConnectionAwareAnnotationSqlLocato
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.v220.PipelineStatusTableMigration;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PipelineStatusUtils;
 import org.openmetadata.service.util.RestUtil;
 
 /**
@@ -45,6 +49,7 @@ class PipelineStatusTableSqlIT {
   private static final String FQN = "pipeline_service.backfilled_pipeline";
   private static final String DELETED_FQN = "pipeline_service.hard_deleted_pipeline";
   private static final String SHARED_EXTENSION = "pipeline.pipelineStatus";
+  private static final String START_TIME = "startTime";
   private static final List<String> OTHER_FQNS =
       List.of("pipeline_service.other_pipeline_a", "pipeline_service.other_pipeline_b");
 
@@ -71,6 +76,44 @@ class PipelineStatusTableSqlIT {
   /** A slot 40 days old whose run started at BASE + 1,000 and ended 600 ms later. */
   private static final long OLD_SLOT = BASE - Duration.ofDays(40).toMillis();
 
+  private static final String EDGE_FQN = "pipeline_service.edge_case_pipeline";
+
+  /**
+   * Stored runs in shapes a connector or an older server may have left, each with the start time
+   * it must move with (null: none). The migration computes it in SQL and the server with {@code
+   * PipelineStatusUtils.withStartTime}, so the two must agree.
+   */
+  private static final List<EdgeRun> EDGE_RUNS =
+      List.of(
+          new EdgeRun(
+              1,
+              "\"taskStatus\":[{\"name\":\"a\",\"startTime\":300},{\"name\":\"b\",\"startTime\":100}]",
+              100L),
+          new EdgeRun(
+              2, "\"startTime\":0,\"taskStatus\":[{\"name\":\"a\",\"startTime\":500}]", 500L),
+          new EdgeRun(
+              3, "\"startTime\":null,\"taskStatus\":[{\"name\":\"a\",\"startTime\":600}]", 600L),
+          new EdgeRun(
+              4, "\"startTime\":900,\"taskStatus\":[{\"name\":\"a\",\"startTime\":100}]", 900L),
+          new EdgeRun(
+              5,
+              "\"startTime\":-5,\"taskStatus\":[{\"name\":\"a\",\"startTime\":0},{\"name\":\"b\"}]",
+              null),
+          new EdgeRun(
+              6,
+              "\"taskStatus\":[{\"name\":\"a\",\"startTime\":null},"
+                  + "{\"name\":\"b\",\"startTime\":-1},{\"name\":\"c\",\"startTime\":700}]",
+              700L),
+          new EdgeRun(7, "\"taskStatus\":[]", null),
+          new EdgeRun(8, "\"taskStatus\":null", null),
+          new EdgeRun(9, "\"error\":{\"message\":\"\\\"quoted\\\" é\"}", null),
+          new EdgeRun(
+              10,
+              "\"startTime\":\"soon\",\"taskStatus\":[{\"name\":\"a\",\"startTime\":\"later\"},"
+                  + "{\"name\":\"b\",\"startTime\":800}]",
+              800L),
+          new EdgeRun(11, "\"taskStatus\":{\"name\":\"not a list\"}", null));
+
   @Test
   void runsMoveAndRankByTheirStartOnMysql() {
     assumeTrue(ScratchDatabase.dialect() == ConnectionType.MYSQL, "MySQL only");
@@ -95,6 +138,10 @@ class PipelineStatusTableSqlIT {
       PipelineStatusTables.create(handle, dialect);
       String pipelineId = PipelineStatusTables.addPipeline(handle, dialect, FQN);
       seedSharedTable(handle, dialect);
+      String edgePipelineId = PipelineStatusTables.addPipeline(handle, dialect, EDGE_FQN);
+      for (EdgeRun edge : EDGE_RUNS) {
+        insertShared(handle, dialect == ConnectionType.MYSQL, edge.key(), edge.json());
+      }
       for (String other : OTHER_FQNS) {
         PipelineStatusTables.addPipeline(handle, dialect, other);
         insertShared(
@@ -105,13 +152,15 @@ class PipelineStatusTableSqlIT {
             run(BASE, StatusType.Successful));
       }
 
-      // Batches of two, so the pages of pipelines and of runs both continue (three pipelines, five
+      // Batches of two, so the pages of pipelines and of runs both continue (four pipelines, five
       // runs of FQN): one pass moves every run. The rerun moves nothing more.
+      int storedRuns = OTHER_FQNS.size() + 5 + EDGE_RUNS.size();
       PipelineStatusTableMigration.moveRuns(handle, dialect, 2);
-      assertEquals(OTHER_FQNS.size() + 5, countMovedRuns(handle));
+      assertEquals(storedRuns, countMovedRuns(handle));
       PipelineStatusTableMigration.moveRuns(handle, dialect);
-      assertEquals(OTHER_FQNS.size() + 5, countMovedRuns(handle));
+      assertEquals(storedRuns, countMovedRuns(handle));
       checkMove(handle, pipelineId);
+      checkEdgeRuns(handle, edgePipelineId);
 
       CollectionDAO dao = jdbi.onDemand(CollectionDAO.class);
       Entity.setCollectionDAO(dao);
@@ -178,6 +227,42 @@ class PipelineStatusTableSqlIT {
                         + "/"
                         + rs.getString("extension"))
             .list());
+  }
+
+  /** Each edge run moves with the start the server would give it, and nothing else changes. */
+  private static void checkEdgeRuns(Handle handle, String pipelineId) {
+    for (EdgeRun edge : EDGE_RUNS) {
+      JsonNode moved =
+          JsonUtils.readTree(
+              handle
+                  .createQuery(
+                      "SELECT json FROM pipeline_status_time_series "
+                          + "WHERE pipelineId = :pipelineId AND timestamp = :timestamp")
+                  .bind("pipelineId", pipelineId)
+                  .bind("timestamp", edge.key())
+                  .mapTo(String.class)
+                  .one());
+      assertEquals(edge.start(), moved.has(START_TIME) ? moved.get(START_TIME).asLong() : null);
+      assertEquals(withoutStart(JsonUtils.readTree(edge.json())), withoutStart(moved));
+      assertServerAgrees(edge);
+    }
+  }
+
+  // The server's rule, for the runs its model can read.
+  private static void assertServerAgrees(EdgeRun edge) {
+    PipelineStatus status;
+    try {
+      status = JsonUtils.readValue(edge.json(), PipelineStatus.class);
+    } catch (JsonParsingException unreadable) {
+      return;
+    }
+    assertEquals(edge.start(), PipelineStatusUtils.withStartTime(status).getStartTime());
+  }
+
+  private static JsonNode withoutStart(JsonNode run) {
+    ObjectNode copy = run.deepCopy();
+    copy.remove(START_TIME);
+    return copy;
   }
 
   /** The status list orders, ranges and pages runs by their start, newest first. */
@@ -319,6 +404,20 @@ class PipelineStatusTableSqlIT {
         .execute();
   }
 
+  private static void insertShared(Handle handle, boolean mysql, long timestamp, String json) {
+    handle
+        .createUpdate(
+            "INSERT INTO entity_extension_time_series (entityFQNHash, extension, timestamp, json) "
+                + "VALUES (:fqn, :extension, :timestamp, "
+                + (mysql ? "CAST(:json AS JSON)" : "CAST(:json AS JSONB)")
+                + ")")
+        .bind("fqn", FullyQualifiedName.buildHash(EDGE_FQN))
+        .bind("extension", SHARED_EXTENSION)
+        .bind("timestamp", timestamp)
+        .bind("json", json)
+        .execute();
+  }
+
   private static long latest(PipelineStatusTimeSeriesDAO runs, String pipelineId) {
     return JsonUtils.readValue(runs.getLatestPipelineStatus(pipelineId), PipelineStatus.class)
         .getTimestamp();
@@ -352,5 +451,11 @@ class PipelineStatusTableSqlIT {
 
   private static List<Long> keys(ResultList<PipelineStatus> page) {
     return page.getData().stream().map(PipelineStatus::getTimestamp).toList();
+  }
+
+  private record EdgeRun(long key, String fields, Long start) {
+    String json() {
+      return "{\"timestamp\":" + key + ",\"executionStatus\":\"Failed\"," + fields + "}";
+    }
   }
 }

@@ -13,28 +13,24 @@
 
 package org.openmetadata.service.migration.utils.v220;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
-import java.util.OptionalLong;
-import java.util.stream.StreamSupport;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
-import org.jdbi.v3.core.statement.PreparedBatch;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 /**
  * Moves pipeline runs from {@code entity_extension_time_series} into {@code
  * pipeline_status_time_series}, keyed by the pipeline's id
- * (ADR:2026-12-11-each-time-series-kind-has-its-own-table-and-contract). A run without {@code
- * startTime} gets its earliest task start on the way, as the server sets on write
+ * (ADR:2026-12-11-each-time-series-kind-has-its-own-table-and-contract). A run without a positive
+ * {@code startTime} gets its earliest positive task start on the way, the rule the server applies on
+ * write, and loses the field when no task started
  * (ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time).
  *
- * <p>It walks {@code pipeline_entity}, so it reads only the runs of pipelines that exist, each by
- * an index seek; it never scans the shared table. Each batch is inserted and then deleted from the
- * shared table in one transaction, so an interrupted run carries on where it stopped. Runs left
- * under the name of a pipeline hard-deleted earlier are not read here and stay where they are.
+ * <p>The database copies and rewrites the runs itself: no run is read into the server, so a run's
+ * size does not matter. It walks {@code pipeline_entity}, so it reads only the runs of pipelines
+ * that exist, each by an index seek. Each pipeline's runs move in batches of keys, each inserted and
+ * deleted from the shared table in one transaction, so an interrupted run carries on where it
+ * stopped. Runs left under the name of a pipeline hard-deleted earlier stay where they are.
  */
 @Slf4j
 public final class PipelineStatusTableMigration {
@@ -42,28 +38,67 @@ public final class PipelineStatusTableMigration {
   public static final String STEP_NAME = "movePipelineRunsToTheirOwnTable";
 
   private static final String EXTENSION = "pipeline.pipelineStatus";
-  private static final String START_TIME = "startTime";
-  private static final String TASK_STATUS = "taskStatus";
   private static final int BATCH_SIZE = 500;
 
   private static final String NEXT_PIPELINES =
       "SELECT id, fqnHash FROM pipeline_entity WHERE id > :afterId ORDER BY id LIMIT :limit";
-  private static final String NEXT_RUNS =
+
+  /** The last key of the next batch, read from the index alone; null when none is left. */
+  private static final String BATCH_END =
       """
-      SELECT timestamp, json FROM entity_extension_time_series
-      WHERE entityFQNHash = :hash AND extension = :extension
-      ORDER BY timestamp LIMIT :limit
+      SELECT MAX(timestamp) FROM (
+        SELECT timestamp FROM entity_extension_time_series
+        WHERE entityFQNHash = :hash AND extension = :extension
+        ORDER BY timestamp LIMIT :limit
+      ) batch
       """;
-  private static final String MYSQL_INSERT =
-      """
-      INSERT INTO pipeline_status_time_series (pipelineId, json) VALUES (:pipelineId, :json)
-      ON DUPLICATE KEY UPDATE pipelineId = pipelineId
-      """;
-  private static final String POSTGRES_INSERT =
+
+  // MySQL orders a JSON string above any number, so the start is compared only when it is one.
+  private static final String MYSQL_MOVE =
       """
       INSERT INTO pipeline_status_time_series (pipelineId, json)
-      VALUES (:pipelineId, CAST(:json AS jsonb)) ON CONFLICT (pipelineId, timestamp) DO NOTHING
+      SELECT :pipelineId,
+        CASE
+          WHEN JSON_TYPE(JSON_EXTRACT(run.json, '$.startTime'))
+                 IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE')
+               AND JSON_EXTRACT(run.json, '$.startTime') > 0 THEN run.json
+          WHEN first_task.startTime IS NULL THEN JSON_REMOVE(run.json, '$.startTime')
+          ELSE JSON_SET(run.json, '$.startTime', first_task.startTime)
+        END
+      FROM entity_extension_time_series run
+      LEFT JOIN LATERAL (
+        SELECT MIN(task.startTime) startTime
+        FROM JSON_TABLE(run.json, '$.taskStatus[*]' COLUMNS (
+          startTime BIGINT PATH '$.startTime' NULL ON ERROR)) task
+        WHERE task.startTime > 0
+      ) first_task ON TRUE
+      WHERE run.entityFQNHash = :hash AND run.extension = :extension AND run.timestamp <= :last
+      ON DUPLICATE KEY UPDATE pipelineId = pipelineId
       """;
+
+  private static final String POSTGRES_MOVE =
+      """
+      INSERT INTO pipeline_status_time_series (pipelineId, json)
+      SELECT :pipelineId,
+        CASE
+          WHEN (CASE WHEN jsonb_typeof(run.json->'startTime') = 'number'
+                  THEN (run.json->>'startTime')::numeric END) > 0 THEN run.json
+          WHEN first_task.startTime IS NULL THEN run.json - 'startTime'
+          ELSE jsonb_set(run.json, '{startTime}', to_jsonb(first_task.startTime))
+        END
+      FROM entity_extension_time_series run
+      LEFT JOIN LATERAL (
+        SELECT MIN(CASE WHEN jsonb_typeof(task.value->'startTime') = 'number'
+                     THEN (task.value->>'startTime')::numeric END)::bigint startTime
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(run.json->'taskStatus') = 'array'
+                                    THEN run.json->'taskStatus' ELSE '[]'::jsonb END) task(value)
+        WHERE (CASE WHEN jsonb_typeof(task.value->'startTime') = 'number'
+                 THEN (task.value->>'startTime')::numeric END) > 0
+      ) first_task ON TRUE
+      WHERE run.entityFQNHash = :hash AND run.extension = :extension AND run.timestamp <= :last
+      ON CONFLICT (pipelineId, timestamp) DO NOTHING
+      """;
+
   private static final String DELETE_MOVED =
       """
       DELETE FROM entity_extension_time_series
@@ -76,17 +111,17 @@ public final class PipelineStatusTableMigration {
     moveRuns(handle, connectionType, BATCH_SIZE);
   }
 
-  /** The same move, reading pipelines and runs {@code batchSize} at a time. */
+  /** The same move, reading pipelines and run keys {@code batchSize} at a time. */
   public static void moveRuns(
       final Handle handle, final ConnectionType connectionType, final int batchSize) {
-    final String insert = connectionType == ConnectionType.MYSQL ? MYSQL_INSERT : POSTGRES_INSERT;
+    final String move = connectionType == ConnectionType.MYSQL ? MYSQL_MOVE : POSTGRES_MOVE;
     long moved = 0;
     String afterId = "";
     boolean hasMore = true;
     while (hasMore) {
       final List<PipelineRow> pipelines = nextPipelines(handle, afterId, batchSize);
       for (final PipelineRow pipeline : pipelines) {
-        moved += movePipeline(handle, insert, pipeline, batchSize);
+        moved += movePipeline(handle, move, pipeline, batchSize);
       }
       hasMore = pipelines.size() == batchSize;
       if (hasMore) {
@@ -107,88 +142,47 @@ public final class PipelineStatusTableMigration {
   }
 
   private static long movePipeline(
-      final Handle handle, final String insert, final PipelineRow pipeline, final int batchSize) {
+      final Handle handle, final String move, final PipelineRow pipeline, final int batchSize) {
     long moved = 0;
-    boolean hasMore = true;
-    while (hasMore) {
-      final List<StoredRun> batch = nextRuns(handle, pipeline.fqnHash(), batchSize);
-      final int deleted =
-          batch.isEmpty() ? 0 : handle.inTransaction(tx -> moveBatch(tx, insert, pipeline, batch));
-      moved += batch.size();
-      // The next read starts over, so a batch that left the shared table untouched would repeat.
-      hasMore = batch.size() == batchSize && requireProgress(deleted, pipeline);
+    Long last = batchEnd(handle, pipeline.fqnHash(), batchSize);
+    while (last != null) {
+      final long end = last;
+      final int deleted = handle.inTransaction(tx -> moveBatch(tx, move, pipeline, end));
+      // The next batch is read from what is left, so a batch that deleted nothing would repeat.
+      if (deleted == 0) {
+        throw new IllegalStateException(
+            "Moving the runs of pipeline " + pipeline.id() + " stalled");
+      }
+      moved += deleted;
+      last = batchEnd(handle, pipeline.fqnHash(), batchSize);
     }
     return moved;
   }
 
-  private static boolean requireProgress(final int deleted, final PipelineRow pipeline) {
-    if (deleted == 0) {
-      throw new IllegalStateException("Moving the runs of pipeline " + pipeline.id() + " stalled");
-    }
-    return true;
-  }
-
-  private static List<StoredRun> nextRuns(
-      final Handle handle, final String hash, final int batchSize) {
+  private static Long batchEnd(final Handle handle, final String hash, final int batchSize) {
     return handle
-        .createQuery(NEXT_RUNS)
+        .createQuery(BATCH_END)
         .bind("hash", hash)
         .bind("extension", EXTENSION)
         .bind("limit", batchSize)
-        .map((rs, ctx) -> new StoredRun(rs.getLong("timestamp"), rs.getString("json")))
-        .list();
+        .mapTo(Long.class)
+        .one();
   }
 
   private static int moveBatch(
-      final Handle tx,
-      final String insert,
-      final PipelineRow pipeline,
-      final List<StoredRun> batch) {
-    final PreparedBatch inserts = tx.prepareBatch(insert);
-    for (final StoredRun run : batch) {
-      inserts.bind("pipelineId", pipeline.id()).bind("json", withStartTime(run.json())).add();
-    }
-    inserts.execute();
+      final Handle tx, final String move, final PipelineRow pipeline, final long last) {
+    tx.createUpdate(move)
+        .bind("pipelineId", pipeline.id())
+        .bind("hash", pipeline.fqnHash())
+        .bind("extension", EXTENSION)
+        .bind("last", last)
+        .execute();
     return tx.createUpdate(DELETE_MOVED)
         .bind("hash", pipeline.fqnHash())
         .bind("extension", EXTENSION)
-        .bind("last", batch.getLast().timestamp())
+        .bind("last", last)
         .execute();
   }
 
-  /**
-   * The run with its earliest positive task start as {@code startTime} when it has no positive one,
-   * and without the field when no task started either, so it ranks by its key.
-   */
-  static String withStartTime(final String json) {
-    final JsonNode run = JsonUtils.readTree(json);
-    if (isMissing(run.get(START_TIME)) && run instanceof ObjectNode object) {
-      final OptionalLong taskStart = earliestTaskStart(run);
-      if (taskStart.isPresent()) {
-        object.put(START_TIME, taskStart.getAsLong());
-      } else {
-        object.remove(START_TIME);
-      }
-    }
-    return JsonUtils.pojoToJson(run);
-  }
-
-  private static OptionalLong earliestTaskStart(final JsonNode run) {
-    final JsonNode tasks = run.get(TASK_STATUS);
-    return tasks == null || !tasks.isArray()
-        ? OptionalLong.empty()
-        : StreamSupport.stream(tasks.spliterator(), false)
-            .map(task -> task.get(START_TIME))
-            .filter(time -> time != null && time.canConvertToLong() && time.asLong() > 0)
-            .mapToLong(JsonNode::asLong)
-            .min();
-  }
-
-  private static boolean isMissing(final JsonNode time) {
-    return time == null || time.isNull() || time.asLong() <= 0;
-  }
-
   private record PipelineRow(String id, String fqnHash) {}
-
-  private record StoredRun(long timestamp, String json) {}
 }
