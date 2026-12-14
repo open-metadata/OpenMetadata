@@ -15,6 +15,7 @@ import {
   APIResponse,
   expect,
   Locator,
+  mergeTests,
   Page,
 } from '@playwright/test';
 import * as fs from 'fs';
@@ -22,7 +23,6 @@ import { ACTION_TIMEOUT, EXTENDED_TEST_TIMEOUT } from '../../constant/common';
 
 import { RDG_ACTIVE_CELL_SELECTOR } from '../../constant/bulkImportExport';
 import { migratedTo } from '../../constant/migration';
-import { VIEW_ONLY_RULE } from '../../constant/permission';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
 import { UserClass } from '../../support/user/UserClass';
@@ -35,7 +35,15 @@ import {
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { verifyPageAccess } from '../../utils/testCases';
 import { clickUntilVisible } from '../../utils/waitHelpers';
-import { test } from '../fixtures/pages';
+import { test as isolatedUserTest } from '../../support/fixtures/isolatedUser';
+import { test as base } from '../fixtures/pages';
+
+// The export/import tests run as an admin of their own, not the shared admin:
+// export jobs land in the signed-in user's tray, and a full tray would cover
+// the page for every other test that shares the admin session.
+const test = mergeTests(base, isolatedUserTest);
+
+test.use({ isolatedUserOptions: { isAdmin: true } });
 
 interface EntityReference {
   id: string;
@@ -187,16 +195,9 @@ const METRIC_EDITOR_RULES = [
 let apiContext: APIRequestContext;
 let disposeApiContext: () => Promise<void>;
 let fixtures: MetricBulkFixtures;
-let viewOnlyUser: UserClass;
-let viewOnlyPolicy: PolicyClass;
-let viewOnlyRole: RolesClass;
 let metricEditorUser: UserClass;
 let metricEditorPolicy: PolicyClass;
 let metricEditorRole: RolesClass;
-// Dedicated admin user for export/import tests so that completed background
-// jobs accumulate in this user's tray instead of the shared admin session,
-// preventing the tray from blocking other admin tests in the same worker.
-let metricExportUser: UserClass;
 let metricTypeId: string | undefined;
 let metricCustomPropertyName: string;
 
@@ -996,27 +997,6 @@ test.describe(
       await createMetricStringCustomProperty(metricCustomPropertyName);
       fixtures = await createFixtures(metricCustomPropertyName);
 
-      viewOnlyUser = new UserClass();
-      viewOnlyPolicy = new PolicyClass();
-      viewOnlyRole = new RolesClass();
-      await viewOnlyUser.create(apiContext, false);
-      await viewOnlyPolicy.create(apiContext, VIEW_ONLY_RULE);
-      await viewOnlyRole.create(apiContext, [viewOnlyPolicy.responseData.name]);
-      await viewOnlyUser.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'add',
-            path: '/roles/0',
-            value: {
-              id: viewOnlyRole.responseData.id,
-              type: 'role',
-              name: viewOnlyRole.responseData.name,
-            },
-          },
-        ],
-      });
-
       metricEditorUser = new UserClass();
       metricEditorPolicy = new PolicyClass();
       metricEditorRole = new RolesClass();
@@ -1039,21 +1019,14 @@ test.describe(
           },
         ],
       });
-
-      metricExportUser = new UserClass(undefined, true);
-      await metricExportUser.create(apiContext);
     });
 
     test.afterAll(async () => {
       test.setTimeout(EXTENDED_TEST_TIMEOUT);
       await Promise.allSettled([
-        viewOnlyUser?.delete(apiContext),
-        viewOnlyRole?.delete(apiContext),
-        viewOnlyPolicy?.delete(apiContext),
         metricEditorUser?.delete(apiContext),
         metricEditorRole?.delete(apiContext),
         metricEditorPolicy?.delete(apiContext),
-        metricExportUser?.delete(apiContext),
       ]);
       await cleanupFixtures();
       await cleanupMetricCustomProperty();
@@ -1063,108 +1036,91 @@ test.describe(
     test(
       'Admin starts exactly one async export job from the metrics listing',
       BROWSER_TEST,
-      async ({ browser }) => {
-        const page = await browser.newPage();
-        await metricExportUser.signIn(page);
-        try {
-          await redirectToHomePage(page);
-          await waitForMetricsPage(page);
-          await filterMetrics(page, fixtures.prefix);
-          await openMetricActions(page);
+      async ({ isolatedUserPage: page }) => {
+        await redirectToHomePage(page);
+        await waitForMetricsPage(page);
+        await filterMetrics(page, fixtures.prefix);
+        await openMetricActions(page);
 
-          let exportRequestCount = 0;
-          page.on('request', (request) => {
-            if (request.url().includes('/api/v1/metrics/name/*/exportAsync')) {
-              exportRequestCount += 1;
-            }
-          });
+        let exportRequestCount = 0;
+        page.on('request', (request) => {
+          if (request.url().includes('/api/v1/metrics/name/*/exportAsync')) {
+            exportRequestCount += 1;
+          }
+        });
 
-          const exportResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/metrics/name/*/exportAsync') &&
-              response.request().method() === 'GET'
-          );
+        const exportResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/metrics/name/*/exportAsync') &&
+            response.request().method() === 'GET'
+        );
 
-          await clickMetricAction(page, 'Export');
-          const response = await exportResponse;
-          expect(response.status()).toBe(202);
-          // Verify exactly one export request was fired (no duplicate calls).
-          await expect.poll(() => exportRequestCount).toBe(1);
-          // A job reaching a terminal state auto-opens the tray, and the launcher
-          // button only renders while the tray is closed -- so a fast export
-          // removes the very element this used to wait for, and the test lost a
-          // race it could not win. Accept either state, and click only if the
-          // tray has not opened itself.
-          const trayLauncher = page.locator('.csv-jobs-tray-launcher');
-          const trayPopover = page.locator('.csv-jobs-tray-popover');
+        await clickMetricAction(page, 'Export');
+        const response = await exportResponse;
+        expect(response.status()).toBe(202);
+        // Verify exactly one export request was fired (no duplicate calls).
+        await expect.poll(() => exportRequestCount).toBe(1);
+        // A job reaching a terminal state auto-opens the tray, and the launcher
+        // button only renders while the tray is closed -- so a fast export
+        // removes the very element this used to wait for, and the test lost a
+        // race it could not win. Accept either state, and click only if the
+        // tray has not opened itself.
+        const trayLauncher = page.locator('.csv-jobs-tray-launcher');
+        const trayPopover = page.locator('.csv-jobs-tray-popover');
 
-          await expect(trayLauncher.or(trayPopover)).toBeVisible({
-            timeout: ACTION_TIMEOUT,
-          });
+        await expect(trayLauncher.or(trayPopover)).toBeVisible({
+          timeout: ACTION_TIMEOUT,
+        });
 
-          // The job can finish between a visibility check and the click, unmounting
-          // the launcher mid-click; retry until the popover is open either way.
-          await clickUntilVisible(trayLauncher, trayPopover);
-          // Verify the export job appears in the tray. Each test uses a dedicated
-          // user session so only this test's own job is visible — checking the
-          // label is sufficient.
-          await expect(
-            page
-              .locator('.csv-jobs-tray-item')
-              .filter({ hasText: /Exporting Metrics|Exported Metrics/ })
-          ).toBeVisible();
-        } finally {
-          // A failed test tears the context down first, so closing here throws a
-          // protocol error that replaces the real failure in the report.
-          await page.close().catch(() => undefined);
-        }
+        // The job can finish between a visibility check and the click, unmounting
+        // the launcher mid-click; retry until the popover is open either way.
+        await clickUntilVisible(trayLauncher, trayPopover);
+        // Verify the export job appears in the tray. The isolated admin's tray
+        // holds only this file's jobs, so checking the label is sufficient.
+        await expect(
+          page
+            .locator('.csv-jobs-tray-item')
+            .filter({ hasText: /Exporting Metrics|Exported Metrics/ })
+        ).toBeVisible();
       }
     );
 
     test('Admin imports a metric CSV through preview and async apply', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.slow();
-      const page = await browser.newPage();
-      await metricExportUser.signIn(page);
-      try {
-        const importedMetricName = `${fixtures.prefix}_imported`;
-        fixtures.metrics.push({
-          id: '',
-          name: importedMetricName,
-          fullyQualifiedName: importedMetricName,
-        });
+      const importedMetricName = `${fixtures.prefix}_imported`;
+      fixtures.metrics.push({
+        id: '',
+        name: importedMetricName,
+        fullyQualifiedName: importedMetricName,
+      });
 
-        await redirectToHomePage(page);
-        await waitForMetricsPage(page);
-        await openMetricActions(page);
-        await clickMetricAction(page, 'Import');
-        await expect(page).toHaveURL(/\/bulk\/import\/metric\/\*/);
+      await redirectToHomePage(page);
+      await waitForMetricsPage(page);
+      await openMetricActions(page);
+      await clickMetricAction(page, 'Import');
+      await expect(page).toHaveURL(/\/bulk\/import\/metric\/\*/);
 
-        const csvPath = createMetricCsvFile(importedMetricName);
-        await uploadMetricCsvAndWaitForPreview(page, csvPath);
-        await expect(
-          page.getByRole('gridcell', { exact: true, name: importedMetricName })
-        ).toBeVisible();
-        await expect(
-          page.getByRole('button', { name: /Start Import/i })
-        ).toBeVisible();
+      const csvPath = createMetricCsvFile(importedMetricName);
+      await uploadMetricCsvAndWaitForPreview(page, csvPath);
+      await expect(
+        page.getByRole('gridcell', { exact: true, name: importedMetricName })
+      ).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: /Start Import/i })
+      ).toBeVisible();
 
-        const applyResponse = waitForMetricImportResponse(page, false);
-        await page.getByRole('button', { name: /Start Import/i }).click();
-        await applyResponse;
-        await expectMetricImportStatus(page, {
-          processed: '1',
-          passed: '1',
-          failed: '0',
-        });
+      const applyResponse = waitForMetricImportResponse(page, false);
+      await page.getByRole('button', { name: /Start Import/i }).click();
+      await applyResponse;
+      await expectMetricImportStatus(page, {
+        processed: '1',
+        passed: '1',
+        failed: '0',
+      });
 
-        await expectImportedMetricComplexFields(importedMetricName);
-      } finally {
-        // A failed test tears the context down first, so closing here throws a
-        // protocol error that replaces the real failure in the report.
-        await page.close().catch(() => undefined);
-      }
+      await expectImportedMetricComplexFields(importedMetricName);
     });
 
     test('Admin sees metric CSV validation failures for missing names and invalid references', async ({
@@ -1192,80 +1148,72 @@ test.describe(
     });
 
     test('Admin imports a CSV update for an existing metric', async ({
-      browser,
+      isolatedUserPage: page,
     }) => {
       test.slow();
-      const page = await browser.newPage();
-      await metricExportUser.signIn(page);
-      try {
-        const existingMetricName = fixtures.metrics[1].name;
-        const updatedDisplayName = `${fixtures.prefix} Import Updated`;
-        const csv = createCsv([
-          [
-            existingMetricName,
-            updatedDisplayName,
-            'Metric updated from Playwright CSV',
-            'COUNT',
-            'COUNT',
-            '',
-            'MONTH',
-            'SQL',
-            'COUNT(order_id)',
-            fixtures.metrics[0].fullyQualifiedName,
-            fixtures.secondTag.fullyQualifiedName,
-            fixtures.nestedGlossaryTerm.fullyQualifiedName,
-            'Tier.Tier3',
-            `user:${fixtures.owner.name}`,
-            `team:${fixtures.reviewer.name}`,
-            fixtures.domain.fullyQualifiedName,
-            fixtures.dataProduct.fullyQualifiedName,
-            // MetricApprovalWorkflow owns metric stages, so a CSV row cannot move one; blank keeps it.
-            '',
-            `${metricCustomPropertyName}:updated custom value`,
-            '',
-            '',
-            '',
-          ],
-        ]);
-        const csvPath = test
-          .info()
-          .outputPath(`${existingMetricName}-update.csv`);
-        fs.writeFileSync(csvPath, csv);
+      const existingMetricName = fixtures.metrics[1].name;
+      const updatedDisplayName = `${fixtures.prefix} Import Updated`;
+      const csv = createCsv([
+        [
+          existingMetricName,
+          updatedDisplayName,
+          'Metric updated from Playwright CSV',
+          'COUNT',
+          'COUNT',
+          '',
+          'MONTH',
+          'SQL',
+          'COUNT(order_id)',
+          fixtures.metrics[0].fullyQualifiedName,
+          fixtures.secondTag.fullyQualifiedName,
+          fixtures.nestedGlossaryTerm.fullyQualifiedName,
+          'Tier.Tier3',
+          `user:${fixtures.owner.name}`,
+          `team:${fixtures.reviewer.name}`,
+          fixtures.domain.fullyQualifiedName,
+          fixtures.dataProduct.fullyQualifiedName,
+          // MetricApprovalWorkflow owns metric stages, so a CSV row cannot move one; blank keeps it.
+          '',
+          `${metricCustomPropertyName}:updated custom value`,
+          '',
+          '',
+          '',
+        ],
+      ]);
+      const csvPath = test
+        .info()
+        .outputPath(`${existingMetricName}-update.csv`);
+      fs.writeFileSync(csvPath, csv);
 
-        await redirectToHomePage(page);
-        await waitForMetricsPage(page);
-        await openMetricActions(page);
-        await clickMetricAction(page, 'Import');
-        await expect(page).toHaveURL(/\/bulk\/import\/metric\/\*/);
+      await redirectToHomePage(page);
+      await waitForMetricsPage(page);
+      await openMetricActions(page);
+      await clickMetricAction(page, 'Import');
+      await expect(page).toHaveURL(/\/bulk\/import\/metric\/\*/);
 
-        await uploadMetricCsvAndWaitForPreview(page, csvPath);
-        await expect(page.getByText(updatedDisplayName)).toBeVisible();
+      await uploadMetricCsvAndWaitForPreview(page, csvPath);
+      await expect(page.getByText(updatedDisplayName)).toBeVisible();
 
-        const applyResponse = waitForMetricImportResponse(page, false);
-        await page.getByRole('button', { name: /Start Import/i }).click();
-        const response = await applyResponse;
-        expect(response.status()).toBe(200);
-        await expectMetricImportStatus(page, {
-          processed: '1',
-          passed: '1',
-          failed: '0',
-        });
+      const applyResponse = waitForMetricImportResponse(page, false);
+      await page.getByRole('button', { name: /Start Import/i }).click();
+      const response = await applyResponse;
+      expect(response.status()).toBe(200);
+      await expectMetricImportStatus(page, {
+        processed: '1',
+        passed: '1',
+        failed: '0',
+      });
 
-        const updatedMetric = await parseResponse<MetricResponse>(
-          await apiContext.get(
-            `/api/v1/metrics/name/${existingMetricName}?fields=extension&include=all`
-          ),
-          'fetch CSV-updated metric'
-        );
-        expect(updatedMetric.displayName).toBe(updatedDisplayName);
-        expect(updatedMetric.extension).toMatchObject({
-          [metricCustomPropertyName]: 'updated custom value',
-        });
-      } finally {
-        // A failed test tears the context down first, so closing here throws a
-        // protocol error that replaces the real failure in the report.
-        await page.close().catch(() => undefined);
-      }
+      const updatedMetric = await parseResponse<MetricResponse>(
+        await apiContext.get(
+          `/api/v1/metrics/name/${existingMetricName}?fields=extension&include=all`
+        ),
+        'fetch CSV-updated metric'
+      );
+      expect(updatedMetric.displayName).toBe(updatedDisplayName);
+      expect(updatedMetric.extension).toMatchObject({
+        [metricCustomPropertyName]: 'updated custom value',
+      });
     });
 
     test('Admin bulk edits filtered metrics from the listing API without export jobs', async ({
@@ -1525,42 +1473,30 @@ test.describe(
     test(
       'Restricted roles cannot access metric import or bulk edit',
       BROWSER_TEST,
-      async ({ browser, dataConsumerPage, dataStewardPage, viewOnlyPage }) => {
+      async ({ dataConsumerPage, dataStewardPage, viewOnlyPage }) => {
         test.slow();
-        const customViewOnlyPage = await browser.newPage();
-        await viewOnlyUser.signIn(customViewOnlyPage);
-
-        try {
-          for (const restrictedPage of [
-            dataConsumerPage,
-            dataStewardPage,
-            viewOnlyPage,
-            customViewOnlyPage,
-          ]) {
-            await redirectToHomePage(restrictedPage);
-            await waitForMetricsPage(restrictedPage);
-            await expect(
-              restrictedPage.getByTestId('create-metric')
-            ).not.toBeVisible();
-            await expect(
-              restrictedPage.getByTestId('bulk-edit-metric')
-            ).not.toBeVisible();
-            await expect(
-              restrictedPage.getByTestId('metric-actions')
-            ).not.toBeVisible();
-            await verifyPageAccess(
-              restrictedPage,
-              '/bulk/import/metric/*',
-              false
-            );
-            await verifyPageAccess(
-              restrictedPage,
-              '/bulk/edit/metric/*',
-              false
-            );
-          }
-        } finally {
-          await customViewOnlyPage.close();
+        for (const restrictedPage of [
+          dataConsumerPage,
+          dataStewardPage,
+          viewOnlyPage,
+        ]) {
+          await redirectToHomePage(restrictedPage);
+          await waitForMetricsPage(restrictedPage);
+          await expect(
+            restrictedPage.getByTestId('create-metric')
+          ).not.toBeVisible();
+          await expect(
+            restrictedPage.getByTestId('bulk-edit-metric')
+          ).not.toBeVisible();
+          await expect(
+            restrictedPage.getByTestId('metric-actions')
+          ).not.toBeVisible();
+          await verifyPageAccess(
+            restrictedPage,
+            '/bulk/import/metric/*',
+            false
+          );
+          await verifyPageAccess(restrictedPage, '/bulk/edit/metric/*', false);
         }
       }
     );
