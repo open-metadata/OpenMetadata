@@ -59,21 +59,34 @@ public final class TriggerIndexBuilder {
     definitions.stream()
         .filter(TriggerIndexBuilder::startsFromChangeEvents)
         .forEach(definition -> add(definition, bySignal, botsByType, entityTypes));
+    Set<String> reviewedTypes = new HashSet<>();
+    definitions.stream()
+        .filter(TriggerIndexBuilder::isEntityWorkflow)
+        .forEach(
+            definition ->
+                reviewedTypes.addAll(
+                    GovernanceApprovalRegistry.targetEntityTypes(
+                        JsonUtils.valueToTree(definition.getTrigger()).path("config"))));
     Map<String, List<TriggerCandidate>> frozen = new HashMap<>();
     bySignal.forEach((signal, candidates) -> frozen.put(signal, List.copyOf(candidates)));
     Map<String, Set<String>> frozenBots = new HashMap<>();
     botsByType.forEach((type, users) -> frozenBots.put(type, Set.copyOf(users)));
-    return new TriggerIndex(epoch, frozen, botUsers, frozenBots, entityTypes);
+    return new TriggerIndex(epoch, frozen, botUsers, frozenBots, entityTypes, reviewedTypes);
   }
 
   // A suspended workflow starts nothing, and a workflow that holds edits starts only from change
   // requests.
   private static boolean startsFromChangeEvents(WorkflowDefinition definition) {
-    JsonNode trigger = JsonUtils.valueToTree(definition.getTrigger());
     return !Boolean.TRUE.equals(definition.getSuspended())
-        && trigger != null
-        && EVENT_BASED_ENTITY.equals(trigger.path("type").asText(null))
+        && isEntityWorkflow(definition)
         && !GovernanceApprovalRegistry.holdsChanges(definition);
+  }
+
+  // Its open tasks follow the owners and reviewers of the entity they are about, whether it starts
+  // from change events or from change requests, and while it is suspended.
+  private static boolean isEntityWorkflow(WorkflowDefinition definition) {
+    JsonNode trigger = JsonUtils.valueToTree(definition.getTrigger());
+    return trigger != null && EVENT_BASED_ENTITY.equals(trigger.path("type").asText(null));
   }
 
   private void add(

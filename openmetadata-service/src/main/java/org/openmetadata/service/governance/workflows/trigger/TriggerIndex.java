@@ -26,6 +26,7 @@ public final class TriggerIndex {
   private final Set<String> botUsers;
   private final Map<String, Set<String>> triggeringBotsByType;
   private final Set<String> entityTypes;
+  private final Set<String> reviewedTypes;
 
   /** Who made a change, as far as deciding which workflows it reaches. */
   public enum Author {
@@ -40,12 +41,14 @@ public final class TriggerIndex {
       Map<String, List<TriggerCandidate>> bySignal,
       Set<String> botUsers,
       Map<String, Set<String>> triggeringBotsByType,
-      Set<String> entityTypes) {
+      Set<String> entityTypes,
+      Set<String> reviewedTypes) {
     this.epoch = epoch;
     this.bySignal = Map.copyOf(bySignal);
     this.botUsers = Set.copyOf(botUsers);
     this.triggeringBotsByType = Map.copyOf(triggeringBotsByType);
     this.entityTypes = Set.copyOf(entityTypes);
+    this.reviewedTypes = Set.copyOf(reviewedTypes);
   }
 
   /** The workflow-definition epoch the snapshot was built at. */
@@ -56,6 +59,15 @@ public final class TriggerIndex {
   /** The entity types whose events can start a workflow. */
   public Set<String> entityTypes() {
     return entityTypes;
+  }
+
+  /**
+   * The entity types some entity workflow's tasks can be about, including workflows that hold edits
+   * for review or are suspended: a change to their owners or reviewers, or a parent's, moves those
+   * tasks.
+   */
+  public Set<String> reviewedTypes() {
+    return reviewedTypes;
   }
 
   /** The workflows the event could start, before their filters; empty for most events. */
