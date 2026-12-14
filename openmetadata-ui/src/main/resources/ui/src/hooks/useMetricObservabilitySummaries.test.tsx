@@ -39,9 +39,10 @@ const renderSummaries = (ids: string[], enabled = true) => {
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
 
-  return renderHook(() => useMetricObservabilitySummaries(ids, { enabled }), {
-    wrapper,
-  });
+  return renderHook(
+    ({ metricIds }) => useMetricObservabilitySummaries(metricIds, { enabled }),
+    { wrapper, initialProps: { metricIds: ids } }
+  );
 };
 
 describe('useMetricObservabilitySummaries', () => {
@@ -92,6 +93,30 @@ describe('useMetricObservabilitySummaries', () => {
     expect(mockGetSummaries.mock.calls[1][0]).toEqual([
       `metric-${METRIC_OBSERVABILITY_SUMMARY_BATCH_SIZE}`,
     ]);
+  });
+
+  it('fetches only newly added ids and keeps loaded rows resolved', async () => {
+    mockGetSummaries.mockImplementation(async (ids: string[]) =>
+      ids.map((id) => summaryFor(id))
+    );
+
+    const { result, rerender } = renderSummaries(['a', 'b']);
+
+    await waitFor(() => expect(result.current.get('b')?.isLoading).toBe(false));
+
+    rerender({ metricIds: ['a', 'child', 'b'] });
+
+    expect(result.current.get('a')).toEqual(
+      expect.objectContaining({ isLoading: false })
+    );
+    expect(result.current.get('a')?.observability?.health).toBe(Health.Healthy);
+
+    await waitFor(() =>
+      expect(result.current.get('child')?.observability).toBeDefined()
+    );
+
+    expect(mockGetSummaries).toHaveBeenCalledTimes(2);
+    expect(mockGetSummaries).toHaveBeenLastCalledWith(['child']);
   });
 
   it('marks a failed batch and retries it', async () => {

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-14 (initial)
 - **Deciders:** Anuj Kumar Yadav, Sonika
-- **Guard:** `MetricResourceIT#get_metricObservabilitySummaries_scoresEachMetricFromItsUpstreamTables`, `MetricResourceTest#parseSummaryIdsTrimsDeduplicatesAndRejectsBadInput`, `useMetricObservabilitySummaries.test.tsx`
+- **Guard:** `MetricResourceIT#get_metricObservabilitySummaries_scoresEachMetricFromItsUpstreamTables`, `MetricResourceTest#parseSummaryIdsTrimsDeduplicatesAndRejectsBadInput`, `MetricObservabilityBuilderTest#buildSummariesLoadsTheUnionOfUpstreamTablesInBoundedChunks`, `useMetricObservabilitySummaries.test.tsx`
 - **Related:** #40583, Sentry COLLATE-FRONTEND-2T
 
 ## Context
@@ -18,10 +18,14 @@ could not avoid the per-row calls on its own.
 - List views read health from `GET /api/v1/metrics/observability/summary?ids=<id>,<id>,...`.
   It returns `[{ metric, health, score, reasonCode, rollupReason, evaluatedAt }]`, computed live
   with the same rules as the single-metric rollup, and loads test data for the union of the
-  requested metrics' upstream tables once. Linked assets are still resolved per metric. A summary
+  requested metrics' upstream tables, in chunks of at most 1,000 tables (the single-metric asset
+  limit), so one request never binds more parameters than one metric's rollup does. Linked assets
+  are still resolved per metric. A summary
   carries no detail rows, so its reason code is never `PartialDetails`.
 - One request accepts at most **100** ids, the same cap as `GET /glossaryTerms/byIds`; a larger
-  list, or an invalid UUID, is a 400. The UI splits longer lists into batches of 100.
+  list, or an invalid UUID, is a 400. The UI caches health per metric id and sends every id that
+  is not cached yet, in batches of 100, so loading more rows or expanding a tree node fetches only
+  the new rows.
 - Ids that are missing, deleted or not visible to the caller (`VIEW_BASIC`) are omitted, so the
   response can be shorter than the input. A metric whose linked assets exceed the rollup's asset
   limit comes back `Unavailable` instead of failing the batch.

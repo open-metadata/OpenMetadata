@@ -19,7 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -30,10 +32,12 @@ import static org.mockito.Mockito.when;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -198,6 +202,56 @@ class MetricObservabilityBuilderTest {
             assertTrue(summary.getTests().isEmpty());
             assertTrue(summary.getEvaluatedAt() > 0);
           });
+    }
+  }
+
+  @Test
+  void buildSummariesLoadsTheUnionOfUpstreamTablesInBoundedChunks() {
+    int tablesPerMetric = MetricObservabilityBuilder.OBSERVATION_TABLE_CHUNK / 2 + 100;
+    MetricRepository repository = mock(MetricRepository.class);
+    List<EntityReference> metrics =
+        List.of(
+            new EntityReference().withId(UUID.randomUUID()).withType("metric"),
+            new EntityReference().withId(UUID.randomUUID()).withType("metric"));
+    for (EntityReference metric : metrics) {
+      List<MetricAssetDirection> linked =
+          IntStream.range(0, tablesPerMetric)
+              .mapToObj(
+                  index ->
+                      new MetricAssetDirection()
+                          .withAsset(table("t" + index))
+                          .withDirection(MetricAssetDirection.Direction.UPSTREAM))
+              .toList();
+      when(repository.getAssetsWithDirection(metric.getId())).thenReturn(linked);
+    }
+    CollectionDAO.EntityRelationshipDAO relationshipDAO =
+        mock(CollectionDAO.EntityRelationshipDAO.class);
+    List<Integer> tableLookupSizes = new ArrayList<>();
+    when(relationshipDAO.findToBatch(anyList(), anyInt(), eq(Entity.TABLE), eq(Entity.TEST_SUITE)))
+        .thenAnswer(
+            invocation -> {
+              tableLookupSizes.add(invocation.<List<String>>getArgument(0).size());
+              return List.of();
+            });
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    when(collectionDAO.relationshipDAO()).thenReturn(relationshipDAO);
+    MetricObservabilityBuilder builder =
+        new MetricObservabilityBuilder(repository, new SimpleMeterRegistry());
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      entity
+          .when(() -> Entity.getEntityReferencesByIds(any(), anyList(), any()))
+          .thenReturn(List.of());
+
+      List<MetricObservability> summaries = builder.buildSummaries(metrics);
+
+      assertEquals(
+          List.of(MetricObservabilityBuilder.OBSERVATION_TABLE_CHUNK, 200), tableLookupSizes);
+      summaries.forEach(
+          summary ->
+              assertEquals(
+                  MetricObservabilityReasonCode.NO_TERMINAL_RESULTS, summary.getReasonCode()));
     }
   }
 

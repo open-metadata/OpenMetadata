@@ -20,6 +20,7 @@ import static org.openmetadata.service.Entity.TEST_CASE_RESULT;
 import static org.openmetadata.service.Entity.TEST_DEFINITION;
 import static org.openmetadata.service.Entity.TEST_SUITE;
 
+import com.google.common.collect.Lists;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -68,6 +69,9 @@ import org.openmetadata.service.util.FullyQualifiedName;
 public class MetricObservabilityBuilder {
   static final double HEALTHY_THRESHOLD = 90.0;
   static final double AT_RISK_THRESHOLD = 75.0;
+  // A batch's tables are loaded in chunks no larger than one metric's own cap, so the union of up
+  // to 100 metrics never binds more parameters than the single-metric endpoint already does.
+  static final int OBSERVATION_TABLE_CHUNK = MetricRepository.MAX_OBSERVABILITY_ASSET_DETAILS;
 
   private final MetricRepository metricRepository;
   private final Timer latency;
@@ -181,7 +185,8 @@ public class MetricObservabilityBuilder {
       }
     }
     Map<UUID, List<Observation>> observationsByTable =
-        loadObservations(new ArrayList<>(allUpstreamTables.values())).stream()
+        Lists.partition(List.copyOf(allUpstreamTables.values()), OBSERVATION_TABLE_CHUNK).stream()
+            .flatMap(chunk -> loadObservations(chunk).stream())
             .collect(Collectors.groupingBy(observation -> observation.asset().getId()));
     long evaluatedAt = System.currentTimeMillis();
     return metrics.stream()
