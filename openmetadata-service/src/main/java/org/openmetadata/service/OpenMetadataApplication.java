@@ -31,6 +31,7 @@ import io.dropwizard.jetty.HttpConnectorFactory;
 import io.dropwizard.jetty.HttpsConnectorFactory;
 import io.dropwizard.jetty.MutableServletContextHandler;
 import io.dropwizard.lifecycle.Managed;
+import io.micrometer.core.instrument.Metrics;
 import io.socket.engineio.server.EngineIoServerOptions;
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
@@ -128,6 +129,9 @@ import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.csv.CsvImportExportJobHandler;
 import org.openmetadata.service.events.EventFilter;
 import org.openmetadata.service.events.consumer.ServerStopping;
+import org.openmetadata.service.events.consumer.bootstrap.ConsumerRuntimeAssembly;
+import org.openmetadata.service.events.consumer.bootstrap.ServerContext;
+import org.openmetadata.service.events.consumer.runtime.ConsumerRuntime;
 import org.openmetadata.service.events.consumer.schedule.EventSubscriptionScheduler;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.CatalogGenericExceptionMapper;
@@ -243,6 +247,7 @@ import org.openmetadata.service.swagger.SwaggerBundle;
 import org.openmetadata.service.swagger.SwaggerBundleConfiguration;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.CustomParameterNameProvider;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 import org.openmetadata.service.util.PerRequestContextCleanupFilter;
 import org.openmetadata.service.util.StartupTimer;
 import org.openmetadata.service.util.incidentSeverityClassifier.IncidentSeverityClassifierInterface;
@@ -528,6 +533,8 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
         .lifecycle()
         .manage(RdfDisabledMark.atStop(catalogConfig.getRdfConfiguration(), jdbi));
     environment.lifecycle().manage(new ManagedShutdown());
+    // After the database pool, so it stops before the pool closes.
+    environment.lifecycle().manage(changeEventConsumers(catalogConfig));
 
     JobHandlerRegistry registry = getJobHandlerRegistry();
     environment
@@ -1714,6 +1721,18 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
   public static void main(String[] args) throws Exception {
     OpenMetadataApplication openMetadataApplication = new OpenMetadataApplication();
     openMetadataApplication.run(args);
+  }
+
+  private ConsumerRuntime changeEventConsumers(OpenMetadataApplicationConfig catalogConfig) {
+    ServerContext server = new ServerContext(jdbi, catalogConfig);
+    return ConsumerRuntimeAssembly.build(
+        new ConsumerRuntimeAssembly.Server(
+            server,
+            catalogConfig.getDataSourceFactory().getMaxSize(),
+            Metrics.globalRegistry,
+            PerRequestContextCleaner::clear,
+            ServerStopping::isSet),
+        List.of());
   }
 
   public static class ManagedShutdown implements Managed {

@@ -1,0 +1,61 @@
+{
+  "$id": "https://open-metadata.org/schema/events/api/changeEventConsumer.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ChangeEventConsumer",
+  "description": "One change event consumer as operators see it: a system consumer, an alert or a consumer another distribution adds. It shows how far behind the consumer is, whether a turn of it is running, whether it is paused, and when and on which server its last turn ended.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.events.ChangeEventConsumer",
+  "properties": {
+    "key": {
+      "description": "The consumer's key: an alert's id, or a name such as system.auditLog.",
+      "type": "string"
+    },
+    "priority": {
+      "description": "System consumers may also use the worker kept for them.",
+      "type": "string",
+      "enum": ["system", "standard"]
+    },
+    "kind": {
+      "description": "A log consumer reads change events; a timed consumer runs on an interval and makes its own work. Absent when the answering server cannot build the consumer.",
+      "type": "string",
+      "enum": ["log", "timed"]
+    },
+    "position": {
+      "description": "The offset the consumer has handled every change event up to. Absent for a timed consumer and before a log consumer's first commit.",
+      "type": "integer",
+      "existingJavaType": "Long"
+    },
+    "lagEvents": {
+      "description": "Change events of the consumer's interest past its position, as the answering server last scanned them.",
+      "type": "integer",
+      "existingJavaType": "Long"
+    },
+    "lagSeconds": {
+      "description": "How long the consumer has been behind, in seconds; 0 when it is caught up.",
+      "type": "integer",
+      "existingJavaType": "Long"
+    },
+    "running": {
+      "description": "Whether a server holds a turn of the consumer now.",
+      "type": "boolean"
+    },
+    "runnable": {
+      "description": "False when a source of the answering server lists the consumer but the server cannot build it, for example an alert naming a consumer this server does not carry: no turn of it runs there.",
+      "type": "boolean"
+    },
+    "paused": {
+      "description": "A paused consumer is taken by no server until it is resumed.",
+      "type": "boolean"
+    },
+    "lastTurnEndedAt": {
+      "description": "When the consumer's last turn ended. Absent before its first turn.",
+      "$ref": "../../type/basic.json#/definitions/timestamp"
+    },
+    "lastTurnBy": {
+      "description": "The server that ran the consumer's last turn.",
+      "type": "string"
+    }
+  },
+  "required": ["key", "priority", "lagEvents", "lagSeconds", "running", "paused", "runnable"],
+  "additionalProperties": false
+}
