@@ -15,13 +15,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateContainer;
@@ -70,7 +76,22 @@ import org.openmetadata.service.Entity;
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
+@ResourceLock(value = SharedResourceLocks.RBAC_LIST_APIS, mode = ResourceAccessMode.READ_WRITE)
 public class ListRowPolicyConditionsIT {
+  private static Runnable restoreListApis;
+
+  @BeforeAll
+  static void enforceListApis() {
+    restoreListApis =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
+  }
+
+  @AfterAll
+  static void restoreListApisEnforcement() {
+    restoreListApis.run();
+  }
+
   // A policy change bumps the policy generation as the writing request returns, so the snapshot of
   // team policies is replaced before the next listing; the bound only absorbs a read that races
   // the change.

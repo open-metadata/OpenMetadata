@@ -12,8 +12,8 @@
  */
 
 import { Box, Typography } from '@openmetadata/ui-core-components';
+import { ExploreHeaderIcon } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as ExploreHeaderIcon } from '../../../../assets/svg/explore-header-icon.svg';
 import {
   GRAY_700,
   TEST_STATUS_COLORS,
@@ -32,8 +32,9 @@ export const ExploreSearchCardInfo = ({
     <div className="tw:relative tw:mr-5 tw:shrink-0 tw:self-start">
       <Box align="start" className="tw:flex tw:gap-4" direction="row">
         <ExploreHeaderIcon
-          className="tw:mt-1.5 tw:size-10 tw:shrink-0"
+          className="tw:mt-1.5 tw:shrink-0"
           data-testid="explore-search-card-icon"
+          size={40}
         />
         <div className="tw:flex tw:min-w-0 tw:flex-col">
           <div className="tw:flex tw:flex-col tw:gap-0.5">

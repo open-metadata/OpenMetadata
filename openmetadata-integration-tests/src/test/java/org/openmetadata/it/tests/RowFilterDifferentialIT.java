@@ -40,6 +40,7 @@ import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.SearchServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.EntityInterface;
@@ -242,9 +243,13 @@ public class RowFilterDifferentialIT {
 
   private static TestNamespace ns;
   private static Fixture fixture;
+  private static Runnable restoreListApis;
 
   @BeforeAll
   static void buildFixture() {
+    restoreListApis =
+        RbacPreferencesFixture.enforceUntilRestored(
+            SdkClients.adminClient(), RbacPreferencesFixture.Surface.LIST_APIS);
     ns = new TestNamespace("RowFilterDifferentialIT");
     ns.setMethodId("fixture");
     fixture = new Fixture(ns).build();
@@ -252,7 +257,11 @@ public class RowFilterDifferentialIT {
 
   @AfterAll
   static void deleteFixture() {
-    NamespaceCleanup.deleteRoots(ns.drainTrackedRoots());
+    try {
+      NamespaceCleanup.deleteRoots(ns.drainTrackedRoots());
+    } finally {
+      restoreListApis.run();
+    }
   }
 
   static Stream<Arguments> cases() {

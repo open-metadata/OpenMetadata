@@ -20,7 +20,7 @@ import {
 } from '../../../hooks/useAppMode';
 import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
-import { renderApp } from '../renderWithApp';
+import { renderApp, RenderAppOptions } from '../renderWithApp';
 
 const NO_HITS = { hits: { total: { value: 0 }, hits: [] }, aggregations: {} };
 
@@ -46,19 +46,6 @@ export const serveShellChrome = () =>
       HttpResponse.json({})
     ),
     // The landing page's widgets, all empty.
-    http.get('/api/v1/limits/config', () =>
-      HttpResponse.json({ enable: false })
-    ),
-    http.get('/api/v1/system/settings/lineageSettings', () =>
-      HttpResponse.json({
-        config_type: 'lineageSettings',
-        config_value: {
-          upstreamDepth: 2,
-          downstreamDepth: 2,
-          lineageLayer: 'EntityLineage',
-        },
-      })
-    ),
     http.get('/api/v1/domains/hierarchy', () => HttpResponse.json(EMPTY_LIST)),
     http.get('/api/v1/domains/assets/counts', () => HttpResponse.json({})),
     http.get('/api/v1/dataProducts/assets/counts', () => HttpResponse.json({})),
@@ -91,10 +78,14 @@ export const serveShellChrome = () =>
  * directly, so the boot resolver is not under test. Expects
  * `serveShellChrome` to be registered.
  */
-export const mountApp = (url: string, mode: DefaultAppMode) => {
+export const mountApp = (
+  url: string,
+  mode: DefaultAppMode,
+  options: Omit<RenderAppOptions, 'router'> = {}
+) => {
   useAppModeStore.setState({ currentMode: CONFIG_MODE_TO_RUNTIME[mode] });
 
-  return renderApp(url, ADMIN_USER, { router: <AppRouter /> });
+  return renderApp(url, ADMIN_USER, { ...options, router: <AppRouter /> });
 };
 
 /**

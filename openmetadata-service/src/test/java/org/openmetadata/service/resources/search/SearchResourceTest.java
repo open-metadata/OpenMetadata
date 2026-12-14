@@ -33,6 +33,7 @@ import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class SearchResourceTest {
@@ -130,9 +131,8 @@ class SearchResourceTest {
       auth.when(() -> DefaultAuthorizer.getSubjectContext(securityContext)).thenReturn(nonAdmin);
       settings
           .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
-          .thenReturn(
-              new SearchSettings()
-                  .withGlobalSettings(new GlobalSettings().withEnableAccessControl(true)));
+          .thenReturn(new SearchSettings().withGlobalSettings(new GlobalSettings()));
+      PolicyEnforcementStubs.enforceSearch(settings, true);
 
       Response response =
           new SearchResource(mock(Authorizer.class))

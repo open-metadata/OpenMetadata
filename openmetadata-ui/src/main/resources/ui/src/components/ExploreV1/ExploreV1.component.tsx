@@ -71,7 +71,10 @@ import { parseExportErrorMessage } from '../../utils/APIUtils';
 import { highlightEntityNameAndDescription } from '../../utils/EntitySearchUtils';
 import { getCombinedQueryFilterObject } from '../../utils/ExplorePage/ExplorePageUtils';
 import {
+  buildQuickFilterWithChips,
+  getCustomPropertyQueryFilter,
   getExploreQueryFilterMust,
+  getNonChipQuickFilter,
   getSelectedValuesFromQuickFilter,
   truncateBrowsePath,
 } from '../../utils/ExplorePureUtils';
@@ -86,6 +89,8 @@ import {
 } from '../common/EntityImport/CsvJobsTray/CsvJobsTray.constants';
 import Loader from '../common/Loader/Loader';
 import ResizableLeftPanels from '../common/ResizablePanels/ResizableLeftPanels';
+import CustomPropertyQuickFilter from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter';
+import { getCustomPropertyFilterText } from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter.utils';
 import {
   ExploreProps,
   ExploreQuickFilterField,
@@ -356,6 +361,7 @@ const ExploreExportScopeModal = ({
 
 interface ExploreFilterStatusRowProps {
   shouldShowQueryFilterChips: boolean;
+  hasNonChipFilter: boolean;
   browseFields: ExploreQuickFilterField[];
   searchQueryParam: string;
   quickFilterFields: ExploreQuickFilterField[];
@@ -369,12 +375,16 @@ interface ExploreFilterStatusRowProps {
   sqlQuery?: string;
   onResetQueryFilter: () => void;
   onEditQueryFilter: () => void;
+  customPropertyFilterText?: string;
+  onClearCustomPropertyFilter: () => void;
+  onEditCustomPropertyFilter: () => void;
   t: (key: string) => string;
 }
 
 /** The row of applied-filter chips, the "index not found" banner, and the SQL filter text. */
 const ExploreFilterStatusRow = ({
   shouldShowQueryFilterChips,
+  hasNonChipFilter,
   browseFields,
   searchQueryParam,
   quickFilterFields,
@@ -385,6 +395,9 @@ const ExploreFilterStatusRow = ({
   sqlQuery,
   onResetQueryFilter,
   onEditQueryFilter,
+  customPropertyFilterText,
+  onClearCustomPropertyFilter,
+  onEditCustomPropertyFilter,
   t,
 }: ExploreFilterStatusRowProps) => {
   const isAiMode = useIsAiMode();
@@ -401,6 +414,7 @@ const ExploreFilterStatusRow = ({
                 : t('message.browse-estate-query-placeholder')
             }
             fields={quickFilterFields}
+            hasNonChipFilter={hasNonChipFilter}
             onClearAll={clearFilters}
             onRemoveBrowseLevel={handleRemoveBrowseLevel}
             onRemoveValue={handleRemoveQuickFilterValue}
@@ -422,6 +436,17 @@ const ExploreFilterStatusRow = ({
             filterText={sqlQuery}
             onClear={onResetQueryFilter}
             onEdit={onEditQueryFilter}
+          />
+        </div>
+      )}
+      {customPropertyFilterText && (
+        <div className="tw:relative tw:max-w-full tw:min-h-px tw:flex-[0_0_100%]">
+          <AppliedFilterText
+            filterText={customPropertyFilterText}
+            label={t('label.custom-property-plural')}
+            testIdPrefix="custom-property"
+            onClear={onClearCustomPropertyFilter}
+            onEdit={onEditCustomPropertyFilter}
           />
         </div>
       )}
@@ -619,6 +644,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
   sortValue,
   onChangeSort,
   onChangeShowDeleted,
+  onChangeCustomPropertyFilter,
   onChangeSearchIndex,
   showDeleted,
   onChangePage = noop,
@@ -682,6 +708,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
   );
 
   const {
+    config,
     toggleModal,
     sqlQuery,
     queryFilter,
@@ -701,9 +728,40 @@ const ExploreV1: React.FC<ExploreProps> = ({
     () => Boolean(searchQueryParam),
     [searchQueryParam]
   );
+  const customPropertyFilter = isString(parsedSearch.customPropertyFilter)
+    ? parsedSearch.customPropertyFilter
+    : '';
+  const [isCustomPropertyFilterOpen, setIsCustomPropertyFilterOpen] =
+    useState(false);
+  const customPropertyFilterText = useMemo(
+    () => getCustomPropertyFilterText(customPropertyFilter, config),
+    [customPropertyFilter, config]
+  );
+  // The browse tree counts within everything the results are filtered by.
+  const treeQueryFilter = useMemo(
+    () =>
+      getCombinedQueryFilterObject(
+        queryFilter as QueryFilterInterface | undefined,
+        getCustomPropertyQueryFilter(customPropertyFilter)
+      ),
+    [queryFilter, customPropertyFilter]
+  );
   const hasActiveFilters = useMemo(
-    () => Boolean(queryFilter || quickFilters || sqlQuery || searchQueryParam),
-    [queryFilter, quickFilters, sqlQuery, searchQueryParam]
+    () =>
+      [
+        queryFilter,
+        quickFilters,
+        sqlQuery,
+        searchQueryParam,
+        customPropertyFilter,
+      ].some(Boolean),
+    [
+      queryFilter,
+      quickFilters,
+      sqlQuery,
+      searchQueryParam,
+      customPropertyFilter,
+    ]
   );
   const pageResultCount = useMemo(
     () => searchResults?.hits?.hits?.length ?? 0,
@@ -936,23 +994,26 @@ const ExploreV1: React.FC<ExploreProps> = ({
     onResetAllFilters();
   };
 
+  const dropdownItems = useMemo(
+    () => getDropDownItems(activeTabKey),
+    [activeTabKey]
+  );
+
+  const nonChipQuickFilter = useMemo(
+    () => getNonChipQuickFilter(dropdownItems, quickFilters),
+    [dropdownItems, quickFilters]
+  );
+
   const handleQuickFiltersChange = useCallback(
     (data: ExploreQuickFilterField[]) => {
-      const must = getExploreQueryFilterMust(data);
-
       onChangeAdvancedSearchQuickFilters(
-        isEmpty(must)
-          ? undefined
-          : {
-              query: {
-                bool: {
-                  must,
-                },
-              },
-            }
+        buildQuickFilterWithChips(
+          getExploreQueryFilterMust(data),
+          nonChipQuickFilter
+        )
       );
     },
-    [onChangeAdvancedSearchQuickFilters]
+    [onChangeAdvancedSearchQuickFilters, nonChipQuickFilter]
   );
 
   const handleQuickFiltersValueSelect = (field: ExploreQuickFilterField) => {
@@ -1022,16 +1083,16 @@ const ExploreV1: React.FC<ExploreProps> = ({
 
         setSelectedQuickFilters(merged);
 
-        const must = getExploreQueryFilterMust(merged);
         onTreeSelect({
           browseFields: updatedBrowseFields,
-          quickFilter: isEmpty(must)
-            ? undefined
-            : { query: { bool: { must } } },
+          quickFilter: buildQuickFilterWithChips(
+            getExploreQueryFilterMust(merged),
+            nonChipQuickFilter
+          ),
         });
       }
     },
-    [onTreeSelect, selectedQuickFilters]
+    [onTreeSelect, selectedQuickFilters, nonChipQuickFilter]
   );
 
   const handleRemoveBrowseLevel = useCallback(
@@ -1056,9 +1117,10 @@ const ExploreV1: React.FC<ExploreProps> = ({
     index: activeTabKey,
   });
 
+  const hasNonChipFilter = !isUndefined(nonChipQuickFilter);
   const hasActiveFilterQuery = useMemo(
-    () => hasQuickFilterValues || !isEmpty(browseFields),
-    [hasQuickFilterValues, browseFields]
+    () => hasQuickFilterValues || hasNonChipFilter || !isEmpty(browseFields),
+    [hasQuickFilterValues, hasNonChipFilter, browseFields]
   );
   const shouldShowQueryFilterChips = useMemo(
     () => hasActiveFilterQuery || !searchQueryParam,
@@ -1145,7 +1207,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
 
     return (
       <ExploreTree
-        additionalQueryFilter={queryFilter as QueryFilterInterface | undefined}
+        additionalQueryFilter={treeQueryFilter}
         selectedEntityTypes={selectedEntityTypes}
         onFieldValueSelect={handleQuickFiltersChange}
         onTreeSelect={handleExploreTreeSelect}
@@ -1160,7 +1222,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
     loading,
     onChangeSearchIndex,
     selectedEntityTypes,
-    queryFilter,
+    treeQueryFilter,
     t,
   ]);
 
@@ -1178,11 +1240,6 @@ const ExploreV1: React.FC<ExploreProps> = ({
   }, []);
 
   useEffect(() => {
-    const dropdownItems: Array<{
-      label: string;
-      key: string;
-    }> = getDropDownItems(activeTabKey);
-
     const selectedValuesFromQuickFilter = getSelectedValuesFromQuickFilter(
       dropdownItems,
       quickFilters
@@ -1194,7 +1251,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
         value: selectedValuesFromQuickFilter?.[item.label] ?? [],
       }))
     );
-  }, [activeTabKey, quickFilters]);
+  }, [dropdownItems, quickFilters]);
 
   useEffect(() => {
     if (!isUndefined(searchResults) && searchResults?.hits?.hits[0]) {
@@ -1248,6 +1305,14 @@ const ExploreV1: React.FC<ExploreProps> = ({
             <ExploreQuickFilters
               immediateApply
               showSelectedCounts
+              additionalActions={
+                <CustomPropertyQuickFilter
+                  isOpen={isCustomPropertyFilterOpen}
+                  value={customPropertyFilter}
+                  onApply={onChangeCustomPropertyFilter}
+                  onOpenChange={setIsCustomPropertyFilterOpen}
+                />
+              }
               aggregations={aggregations}
               defaultQueryFilter={
                 browseQueryFilter as unknown as Record<string, unknown>
@@ -1344,14 +1409,20 @@ const ExploreV1: React.FC<ExploreProps> = ({
           <ExploreFilterStatusRow
             browseFields={browseFields}
             clearFilters={clearFilters}
+            customPropertyFilterText={customPropertyFilterText}
             handleRemoveBrowseLevel={handleRemoveBrowseLevel}
             handleRemoveQuickFilterValue={handleRemoveQuickFilterValue}
+            hasNonChipFilter={hasNonChipFilter}
             isElasticSearchIssue={isElasticSearchIssue}
             quickFilterFields={quickFilterFields}
             searchQueryParam={searchQueryParam}
             shouldShowQueryFilterChips={shouldShowQueryFilterChips}
             sqlQuery={sqlQuery}
             t={t}
+            onClearCustomPropertyFilter={() => onChangeCustomPropertyFilter('')}
+            onEditCustomPropertyFilter={() =>
+              setIsCustomPropertyFilterOpen(true)
+            }
             onEditQueryFilter={() => toggleModal(true)}
             onResetQueryFilter={() => onResetQueryFilter()}
           />

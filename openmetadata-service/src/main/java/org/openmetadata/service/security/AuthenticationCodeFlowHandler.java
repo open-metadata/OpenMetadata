@@ -622,6 +622,20 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
   }
 
   /**
+   * Whether this request's cookie names the pending login that sent {@code state} to the provider.
+   * Unlike {@link SessionService#getPendingSession}, it leaves the browser's cookie alone.
+   */
+  public boolean hasPendingLoginFor(HttpServletRequest req, String state) {
+    return sessionService
+        .getSession(req)
+        .filter(session -> session.getStatus() == SessionStatus.PENDING)
+        .filter(session -> !session.isExpired(System.currentTimeMillis()))
+        .map(UserSession::getState)
+        .filter(pendingState -> pendingState.equals(state))
+        .isPresent();
+  }
+
+  /**
    * The pending session's cookie replaces the browser's current one, and nothing reaches that
    * session again. Left active, it would keep its refresh tokens until it expires and count toward
    * maxActiveSessionsPerUser, so signing in again on one browser could evict another device.

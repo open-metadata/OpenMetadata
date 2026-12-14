@@ -302,8 +302,13 @@ export const PeopleAndAccess: Story = {
     <ContextCard family="people">
       <ContextCard.Header
         icon={<Avatar initials="AJ" size="md" />}
-        path={['Organization', 'Data Platform']}
+        path={['@aaron_johnson0', 'aaron.j@example.com']}
         title="Aaron Johnson"
+        titleBadge={
+          <Badge color="blue" size="sm" type="color">
+            Admin
+          </Badge>
+        }
       />
       <ContextCard.Pills
         pills={[

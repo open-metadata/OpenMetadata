@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
@@ -49,9 +50,11 @@ import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.api.lineage.LineageAggregationRequest;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateCustomMetric;
 import org.openmetadata.schema.dataInsight.kpi.Kpi;
 import org.openmetadata.schema.dataInsight.type.KpiTargetType;
@@ -73,6 +76,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
+import org.openmetadata.schema.search.AggregationRequest;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.ColumnProfile;
@@ -717,6 +721,235 @@ public class SubResourceAuthorizationIT {
   }
 
   /**
+   * The lineage filter options must name what the lineage graph shows and leave out what it leaves
+   * out: a neighbour the caller cannot view, and an asset reachable only through it. A root the
+   * caller cannot view is a 403, as on the graph.
+   */
+  @Test
+  void lineageAggregate_leavesOutNeighboursTheCallerCannotView(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table open = createTable(ns, schema, "agg_open", List.of());
+    Table sensitive = createTable(ns, schema, "agg_sensitive", List.of(piiSensitiveTag()));
+    Table behind = createTable(ns, schema, "agg_behind", List.of());
+    Table visible = createTable(ns, schema, "agg_visible", List.of());
+    addLineage(behind, sensitive);
+    addLineage(sensitive, open);
+    addLineage(visible, open);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("aggregate"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    LineageAggregationRequest request = fqnAggregation(open);
+    Set<String> everyNode = lowerFqns(open, sensitive, behind, visible);
+    Awaitility.await("the admin aggregate names every node of the lineage")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> bucketKeys(SdkClients.adminClient(), request).containsAll(everyNode));
+
+    assertEquals(lowerFqns(open, visible), bucketKeys(denied, request));
+    assertHttpStatusFor(
+        denied, 403, HttpMethod.POST, "/v1/lineage/aggregate", fqnAggregation(sensitive));
+  }
+
+  /**
+   * A user limited to their domains gets filter options from the assets of the lineage they can
+   * reach in it, and only those: not an asset of another domain, nor one reachable only through it.
+   */
+  @Test
+  void lineageAggregate_leavesOutAssetsOutsideTheCallersDomains(TestNamespace ns) {
+    Domain allowed = createDomain(ns, "agg_allowed");
+    Domain foreign = createDomain(ns, "agg_foreign");
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTableInDomain(ns, schema, "dom_root", allowed);
+    Table outside = createTableInDomain(ns, schema, "dom_outside", foreign);
+    Table behind = createTableInDomain(ns, schema, "dom_behind", allowed);
+    Table inside = createTableInDomain(ns, schema, "dom_inside", allowed);
+    addLineage(behind, outside);
+    addLineage(outside, root);
+    addLineage(inside, root);
+    OpenMetadataClient restricted = domainOnlyClient(ns, "domonly", allowed);
+    LineageAggregationRequest request = fqnAggregation(root);
+    Awaitility.await("the admin aggregate names every node of the lineage")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () ->
+                bucketKeys(SdkClients.adminClient(), request)
+                    .containsAll(lowerFqns(root, outside, behind, inside)));
+
+    assertEquals(lowerFqns(root, inside), bucketKeys(restricted, request));
+  }
+
+  /**
+   * A filtered Load more pages a node's children out of the walk from the root. It must show what
+   * asking for that node as the root shows: not a neighbour the caller cannot view, nor an asset
+   * reachable only through it, and a node the caller cannot view is a 403.
+   */
+  @Test
+  void lineageParentPage_leavesOutWhatIsReachableOnlyThroughAHiddenAsset(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTable(ns, schema, "pp_root", List.of());
+    Table parent = createTable(ns, schema, "pp_parent", List.of());
+    Table open = createTable(ns, schema, "pp_open", List.of());
+    Table sensitive = createTable(ns, schema, "pp_sensitive", List.of(piiSensitiveTag()));
+    Table behind = createTable(ns, schema, "pp_behind", List.of());
+    addLineage(root, parent);
+    addLineage(parent, open);
+    addLineage(parent, sensitive);
+    addLineage(sensitive, behind);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("parentpage"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String page = parentPagePath(root, parent);
+    Awaitility.await("the admin's page of the parent's children reaches the asset behind")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> adminGet(page).contains(behind.getFullyQualifiedName()));
+
+    String view = denied.getHttpClient().executeForString(HttpMethod.GET, page, null);
+
+    assertTrue(view.contains(open.getFullyQualifiedName()), view);
+    assertFalse(view.contains(sensitive.getFullyQualifiedName()), view);
+    assertFalse(view.contains(behind.getFullyQualifiedName()), view);
+    assertHttpStatusFor(denied, 403, HttpMethod.GET, parentPagePath(root, sensitive), null);
+  }
+
+  /**
+   * A domain-restricted user pages a node's children like anyone else: the domain filter keeps what
+   * is reachable from that node within their domain, not an asset of another domain nor one behind
+   * it, and not nothing because the page leaves out the root.
+   */
+  @Test
+  void lineageParentPage_showsADomainUserTheChildrenInTheirDomain(TestNamespace ns) {
+    Domain allowed = createDomain(ns, "pp_allowed");
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Domain foreign = createDomain(ns, "pp_foreign");
+    Table root = createTableInDomain(ns, schema, "ppd_root", allowed);
+    Table parent = createTableInDomain(ns, schema, "ppd_parent", allowed);
+    Table child = createTableInDomain(ns, schema, "ppd_child", allowed);
+    Table outside = createTableInDomain(ns, schema, "ppd_outside", foreign);
+    Table behind = createTableInDomain(ns, schema, "ppd_behind", allowed);
+    addLineage(root, parent);
+    addLineage(parent, child);
+    addLineage(parent, outside);
+    addLineage(outside, behind);
+    OpenMetadataClient restricted = domainOnlyClient(ns, "ppdomain", allowed);
+    String page = parentPagePath(root, parent);
+    Awaitility.await("the admin's page of the parent's children reaches the asset behind")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> adminGet(page).contains(behind.getFullyQualifiedName()));
+
+    String view = restricted.getHttpClient().executeForString(HttpMethod.GET, page, null);
+
+    assertTrue(view.contains(child.getFullyQualifiedName()), view);
+    assertFalse(view.contains(outside.getFullyQualifiedName()), view);
+    assertFalse(view.contains(behind.getFullyQualifiedName()), view);
+  }
+
+  /** A filtered Load more: the children of {@code parent}, walked from {@code root}. */
+  private static String parentPagePath(Table root, Table parent) {
+    String filter =
+        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"serviceType\":\""
+            + root.getServiceType().value()
+            + "\"}}]}}}";
+    return "/v1/lineage/getLineage/Downstream?type=table&upstreamDepth=0&downstreamDepth=3"
+        + "&from=0&size=10&fqn="
+        + encodeURIComponent(root.getFullyQualifiedName())
+        + "&parent_fqn="
+        + encodeURIComponent(parent.getFullyQualifiedName())
+        + "&query_filter="
+        + encodeURIComponent(filter);
+  }
+
+  private static OpenMetadataClient domainOnlyClient(TestNamespace ns, String name, Domain domain) {
+    String email = ns.shortPrefix(name) + "@test.openmetadata.org";
+    SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(ns.shortPrefix(name))
+                .withEmail(email)
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withRoles(
+                    List.of(
+                        SdkClients.adminClient()
+                            .roles()
+                            .getByName("DomainOnlyAccessRole")
+                            .getId())));
+    return SdkClients.createClient(email, email, new String[] {});
+  }
+
+  private static Domain createDomain(TestNamespace ns, String name) {
+    return SdkClients.adminClient()
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.prefix(name))
+                .withDomainType(DomainType.AGGREGATE)
+                .withDescription("Lineage aggregate domain scope"));
+  }
+
+  private static Table createTableInDomain(
+      TestNamespace ns, DatabaseSchema schema, String baseName, Domain domain) {
+    return SdkClients.adminClient()
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(ns.prefix(baseName))
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)))
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
+  private static LineageAggregationRequest fqnAggregation(Table root) {
+    return new LineageAggregationRequest()
+        .withFqn(root.getFullyQualifiedName())
+        .withType("table")
+        .withUpstreamDepth(2)
+        .withDownstreamDepth(0)
+        .withAggregation(
+            new AggregationRequest()
+                .withIndex("all")
+                .withFieldName("fullyQualifiedName")
+                .withFieldValue(".*")
+                .withSize(10));
+  }
+
+  private static Set<String> bucketKeys(
+      OpenMetadataClient client, LineageAggregationRequest request) {
+    String response =
+        client.getHttpClient().executeForString(HttpMethod.POST, "/v1/lineage/aggregate", request);
+    Set<String> keys = new HashSet<>();
+    JsonUtils.readTree(response)
+        .path("aggregations")
+        .forEach(
+            aggregation ->
+                aggregation
+                    .path("buckets")
+                    .forEach(bucket -> keys.add(bucket.path("key").asText())));
+    return keys;
+  }
+
+  private static Set<String> lowerFqns(Table... tables) {
+    Set<String> fqns = new HashSet<>();
+    for (Table table : tables) {
+      fqns.add(table.getFullyQualifiedName().toLowerCase(Locale.ROOT));
+    }
+    return fqns;
+  }
+
+  /**
    * An async lineage export runs after the request, as the user who asked. A deny that holds only
    * for impersonated requests must hold for the export a bot started on that user's behalf too, on
    * both export routes.
@@ -856,6 +1089,265 @@ public class SubResourceAuthorizationIT {
         nodeKeys(restricted.getHttpClient().executeForString(HttpMethod.GET, path, null));
 
     assertTrue(nodes.containsAll(tables), nodes.toString());
+  }
+
+  /**
+   * A pipeline reaches the table it writes only through the edge it carries. A filter that matches
+   * that table keeps the edge whole, with the table it reads, so a caller who can view both sees
+   * them joined as an admin does.
+   */
+  @Test
+  void lineageSearch_aFilteredPipelineKeepsTheTableItWrites(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table source = createTable(ns, schema, "plf_source", List.of());
+    Table target = createTable(ns, schema, "plf_target", List.of());
+    Pipeline pipeline =
+        SdkClients.adminClient()
+            .pipelines()
+            .create(
+                new CreatePipeline()
+                    .withName(ns.prefix("plf_edge"))
+                    .withService(
+                        PipelineServiceTestFactory.createAirflow(ns).getFullyQualifiedName()));
+    addLineage(source, target, pipeline);
+    OpenMetadataClient restricted =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("pipelinefilter"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String onlyTheTarget =
+        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"fullyQualifiedName\":\""
+            + target.getFullyQualifiedName()
+            + "\"}}]}}}";
+    // A pipeline's walk reaches the tables its edges write through its upstream lineage.
+    String path =
+        "/v1/lineage/getLineage?type=pipeline&upstreamDepth=1&downstreamDepth=0&fqn="
+            + encodeURIComponent(pipeline.getFullyQualifiedName())
+            + "&query_filter="
+            + encodeURIComponent(onlyTheTarget);
+    Set<String> expected =
+        Set.of(
+            pipeline.getFullyQualifiedName(),
+            source.getFullyQualifiedName(),
+            target.getFullyQualifiedName());
+    Awaitility.await("the admin's filtered pipeline lineage keeps the edge it carries")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals(expected, nodeKeys(adminGet(path))));
+
+    String view = restricted.getHttpClient().executeForString(HttpMethod.GET, path, null);
+
+    assertEquals(expected, nodeKeys(view));
+    assertEquals(
+        Set.of(source.getFullyQualifiedName() + "->" + target.getFullyQualifiedName()),
+        edgeKeys(view));
+  }
+
+  /**
+   * A filtered page draws each node under one parent. A node whose drawn parent the caller cannot
+   * view, but which the root reaches another way through nodes they can view, is still shown, as it
+   * is without the filter; and so in a filtered export and a filtered Impact Analysis.
+   */
+  @Test
+  void lineageFilteredPage_keepsANodeTheRootReachesAnotherWay(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTable(ns, schema, "sl_root", List.of());
+    Table hidden = createTable(ns, schema, "sl_hidden", List.of(piiSensitiveTag()));
+    Table open = createTable(ns, schema, "sl_open", List.of());
+    Table beside = createTable(ns, schema, "sl_beside", List.of());
+    Table match = createTable(ns, schema, "sl_match", List.of());
+    addLineage(root, hidden);
+    addLineage(hidden, match);
+    addLineage(root, open);
+    addLineage(open, beside);
+    addLineage(beside, match);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("samelevel"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String fqn = encodeURIComponent(root.getFullyQualifiedName());
+    String filter = "&query_filter=" + encodeURIComponent(fqnFilter(match, beside));
+    String graph =
+        "/v1/lineage/getLineage?type=table&upstreamDepth=0&downstreamDepth=3&fqn=" + fqn + filter;
+    List<String> paths =
+        List.of(
+            graph,
+            "/v1/lineage/export?type=table&upstreamDepth=0&downstreamDepth=3&fqn=" + fqn + filter,
+            "/v1/lineage/getLineageByEntityCount?entityType=table&direction=Downstream"
+                + "&nodeDepth=3&fqn="
+                + fqn
+                + filter);
+    Awaitility.await("the admin finds the match on every path")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              for (String path : paths) {
+                assertTrue(adminGet(path).contains(match.getFullyQualifiedName()), path);
+              }
+            });
+
+    for (String path : paths) {
+      String view = denied.getHttpClient().executeForString(HttpMethod.GET, path, null);
+      assertTrue(view.contains(match.getFullyQualifiedName()), path + " -> " + view);
+      assertFalse(view.contains(hidden.getFullyQualifiedName()), path + " -> " + view);
+    }
+  }
+
+  /**
+   * A cross link can name a node on another page of the graph. The hidden table feeds the match,
+   * so it is kept on the longer route to it, and sorts after the match, so a page of one child
+   * shows only the match: the hidden table reaches that page only as the source of a cross link,
+   * which must go with it.
+   */
+  @Test
+  void lineageFilteredPage_dropsACrossLinkFromAHiddenNodeOnAnotherPage(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTable(ns, schema, "cx_root", List.of());
+    Table match = createTable(ns, schema, "cx_match", List.of());
+    Table hidden = createTable(ns, schema, "cx_zhidden", List.of(piiSensitiveTag()));
+    addLineage(root, match);
+    addLineage(root, hidden);
+    addLineage(hidden, match);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("crosslink"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String page =
+        "/v1/lineage/getLineage?type=table&upstreamDepth=0&downstreamDepth=2&size=1&fqn="
+            + encodeURIComponent(root.getFullyQualifiedName())
+            + "&query_filter="
+            + encodeURIComponent(fqnFilter(match));
+    Awaitility.await("the admin's page links the hidden table to the match across pages")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              JsonNode adminView = JsonUtils.readTree(adminGet(page));
+              assertFalse(adminView.path("nodes").has(hidden.getFullyQualifiedName()));
+              assertTrue(
+                  adminView.path("crossEdges").toString().contains(hidden.getFullyQualifiedName()));
+            });
+
+    String view = denied.getHttpClient().executeForString(HttpMethod.GET, page, null);
+
+    assertTrue(view.contains(match.getFullyQualifiedName()), view);
+    assertFalse(view.contains(hidden.getFullyQualifiedName()), view);
+  }
+
+  /**
+   * A filtered export keeps what the root reaches through nodes the caller can view on the whole
+   * lineage, not only on the paths the filter keeps: X is kept as the path to the match through a
+   * node they cannot view, and the root reaches it another way, through nodes the filter leaves
+   * out.
+   */
+  @Test
+  void lineageFilteredExport_keepsWhatTheRootReachesOnTheWholeLineage(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTable(ns, schema, "fx_root", List.of());
+    Table hidden = createTable(ns, schema, "fx_hidden", List.of(piiSensitiveTag()));
+    Table path = createTable(ns, schema, "fx_path", List.of());
+    Table match = createTable(ns, schema, "fx_match", List.of());
+    Table around = createTable(ns, schema, "fx_around", List.of());
+    Table beside = createTable(ns, schema, "fx_beside", List.of());
+    addLineage(root, hidden);
+    addLineage(hidden, path);
+    addLineage(path, match);
+    addLineage(root, around);
+    addLineage(around, beside);
+    addLineage(beside, path);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("filteredexport"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String export =
+        "/v1/lineage/export?type=table&upstreamDepth=0&downstreamDepth=3&fqn="
+            + encodeURIComponent(root.getFullyQualifiedName())
+            + "&query_filter="
+            + encodeURIComponent(fqnFilter(match));
+    Awaitility.await("the admin's filtered export lists the match")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> adminGet(export).contains(match.getFullyQualifiedName()));
+
+    String view = denied.getHttpClient().executeForString(HttpMethod.GET, export, null);
+
+    assertTrue(view.contains(match.getFullyQualifiedName()), view);
+    assertTrue(view.contains(path.getFullyQualifiedName()), view);
+    assertFalse(view.contains(hidden.getFullyQualifiedName()), view);
+  }
+
+  /**
+   * A page of a node's children shows only what the root reaches through nodes the caller can
+   * view: a node behind an asset they cannot view has no children to page, even though they can
+   * view it.
+   */
+  @Test
+  void lineageParentPage_ofANodeBehindAHiddenAssetIsEmpty(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table root = createTable(ns, schema, "pb_root", List.of());
+    Table hidden = createTable(ns, schema, "pb_hidden", List.of(piiSensitiveTag()));
+    Table behind = createTable(ns, schema, "pb_behind", List.of());
+    Table further = createTable(ns, schema, "pb_further", List.of());
+    addLineage(root, hidden);
+    addLineage(hidden, behind);
+    addLineage(behind, further);
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("parentbehind"),
+            "table",
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+    String page = parentPagePath(root, behind);
+    Awaitility.await("the admin's page of the node's children holds the node further on")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> adminGet(page).contains(further.getFullyQualifiedName()));
+
+    String view = denied.getHttpClient().executeForString(HttpMethod.GET, page, null);
+
+    assertFalse(view.contains(behind.getFullyQualifiedName()), view);
+    assertFalse(view.contains(further.getFullyQualifiedName()), view);
+  }
+
+  /** A node-level filter matching exactly {@code tables}. */
+  private static String fqnFilter(Table... tables) {
+    StringBuilder should = new StringBuilder();
+    for (Table table : tables) {
+      should
+          .append(should.isEmpty() ? "" : ",")
+          .append("{\"term\":{\"fullyQualifiedName\":\"")
+          .append(table.getFullyQualifiedName())
+          .append("\"}}");
+    }
+    return "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":[" + should + "]}}]}}}";
+  }
+
+  private static Set<String> edgeKeys(String lineage) {
+    Set<String> keys = new HashSet<>();
+    JsonNode tree = JsonUtils.readTree(lineage);
+    for (String field : List.of("upstreamEdges", "downstreamEdges")) {
+      tree.path(field)
+          .forEach(
+              edge ->
+                  keys.add(
+                      edge.path("fromEntity").path("fullyQualifiedName").asText()
+                          + "->"
+                          + edge.path("toEntity").path("fullyQualifiedName").asText()));
+    }
+    return keys;
   }
 
   private static Set<String> nodeKeys(String lineage) {

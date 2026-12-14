@@ -161,7 +161,7 @@ const buildSinkConfig = (
 
 type SinkSecretField = 'token' | 'signingPrivateKey' | 'signingPassphrase';
 
-const CLEARING_KEYS = ['Backspace', 'Delete'];
+const CLEARING_KEYS = new Set(['Backspace', 'Delete']);
 
 // A masked secret stands for the stored value. Focusing it empties the field, so
 // what the user types or pastes is taken as is; until the field changes, it
@@ -279,7 +279,7 @@ export const SinkTaskForm: React.FC<SinkTaskFormProps> = ({
   // secret: the field is already empty, so no change event would report it.
   const handleSecretKeyDown = useCallback(
     (field: SinkSecretField, key: string) => {
-      if (CLEARING_KEYS.includes(key) && pendingMasks.includes(field)) {
+      if (CLEARING_KEYS.has(key) && pendingMasks.includes(field)) {
         handleSecretChange(field, '');
       }
     },

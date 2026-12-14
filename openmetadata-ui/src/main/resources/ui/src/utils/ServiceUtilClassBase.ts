@@ -11,19 +11,19 @@
  *  limitations under the License.
  */
 
+import bookOutlineLogo from '@openmetadata/ui-core-components/svg/icons/book-outline.svg';
+import contextCenterLogo from '@openmetadata/ui-core-components/svg/icons/context-center.svg';
+import dataProductLogo from '@openmetadata/ui-core-components/svg/icons/data-product.svg';
+import databaseLogo from '@openmetadata/ui-core-components/svg/icons/database.svg';
+import lineChartLogo from '@openmetadata/ui-core-components/svg/icons/line-chart-up-01.svg';
+import metricLogo from '@openmetadata/ui-core-components/svg/icons/metric.svg';
+import quickLinkLogo from '@openmetadata/ui-core-components/svg/icons/QuickLink.svg';
+import schemaLogo from '@openmetadata/ui-core-components/svg/icons/schema-03.svg';
+import tagLogo from '@openmetadata/ui-core-components/svg/icons/tag01.svg';
 import { ObjectFieldTemplatePropertyType, RJSFSchema } from '@rjsf/utils';
 import { get, isEmpty } from 'lodash';
 import { ServiceTypes } from 'Models';
 import type { ComponentType } from 'react';
-import GlossaryIcon from '../assets/svg/book.svg';
-import ChartIcon from '../assets/svg/chart.svg';
-import KnowledgeCenterIcon from '../assets/svg/context-center.svg';
-import DataProductIcon from '../assets/svg/ic-data-product.svg';
-import DatabaseIcon from '../assets/svg/ic-database.svg';
-import QuickLinkIcon from '../assets/svg/ic-quick-link.svg';
-import DatabaseSchemaIcon from '../assets/svg/ic-schema.svg';
-import MetricIcon from '../assets/svg/metric.svg';
-import TagIcon from '../assets/svg/tag-grey.svg';
 import { ManageMenuItem } from '../components/common/EntityPageInfos/ManageButton/ManageMenu';
 import { EntityType } from '../enums/entity.enum';
 import { ExplorePageTabs } from '../enums/Explore.enum';
@@ -116,6 +116,7 @@ class ServiceUtilClassBase {
     DatabaseServiceType.SapSuccessFactors,
     DatabaseServiceType.SapBw4Hana,
     PipelineServiceType.SapBw4HanaPipeline,
+    PipelineServiceType.Lobster,
   ];
 
   DatabaseServiceTypeSmallCase = this.convertEnumToLowerCase<
@@ -343,7 +344,7 @@ class ServiceUtilClassBase {
         (searchSource as KnowledgePageSearchSource)?.pageType ===
         PageType.QUICK_LINK;
 
-      return isQuickLink ? QuickLinkIcon : KnowledgeCenterIcon;
+      return isQuickLink ? quickLinkLogo : contextCenterLogo;
     }
 
     const ownIcon = searchSource?.style?.iconURL;
@@ -362,7 +363,7 @@ class ServiceUtilClassBase {
     }
 
     if (entityType === EntityType.CHART) {
-      return ChartIcon;
+      return lineChartLogo;
     }
 
     return this.getServiceLogo(type);
@@ -371,17 +372,17 @@ class ServiceUtilClassBase {
   private getEntitySpecificLogo(entityType: string): string {
     switch (entityType) {
       case EntityType.TAG:
-        return TagIcon;
+        return tagLogo;
       case EntityType.GLOSSARY_TERM:
-        return GlossaryIcon;
+        return bookOutlineLogo;
       case EntityType.DATABASE:
-        return DatabaseIcon;
+        return databaseLogo;
       case EntityType.DATABASE_SCHEMA:
-        return DatabaseSchemaIcon;
+        return schemaLogo;
       case EntityType.METRIC:
-        return MetricIcon;
+        return metricLogo;
       case EntityType.DATA_PRODUCT:
-        return DataProductIcon;
+        return dataProductLogo;
       default:
         return this.getServiceLogo('');
     }

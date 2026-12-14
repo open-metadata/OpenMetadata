@@ -33,6 +33,7 @@ import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
@@ -178,6 +179,16 @@ public class SearchMetadataTool implements McpTool {
   @Override
   public Map<String, Object> execute(
       Authorizer authorizer, CatalogSecurityContext securityContext, Map<String, Object> params)
+      throws IOException {
+    return execute(authorizer, securityContext, params, null);
+  }
+
+  /** Executes keyword search using the Search decision captured by a server caller. */
+  public Map<String, Object> execute(
+      Authorizer authorizer,
+      CatalogSecurityContext securityContext,
+      Map<String, Object> params,
+      SearchAccessDecision searchAccessDecision)
       throws IOException {
     LOG.debug("Executing searchMetadata with params: {}", params);
     String query = stringParam(params, "query", MATCH_ANY_QUERY);
@@ -327,7 +338,11 @@ public class SearchMetadataTool implements McpTool {
             .withTrackTotalHits(true);
 
     SubjectContext subjectContext = getSubjectContext(securityContext);
-    Response response = Entity.getSearchRepository().search(searchRequest, subjectContext);
+    Response response =
+        searchAccessDecision == null
+            ? Entity.getSearchRepository().search(searchRequest, subjectContext)
+            : Entity.getSearchRepository()
+                .search(searchRequest, subjectContext, searchAccessDecision);
     response =
         TestCaseSearchMasker.maskSearch(
             response, authorizer, securityContext, Entity.getSearchRepository(), searchRequest);

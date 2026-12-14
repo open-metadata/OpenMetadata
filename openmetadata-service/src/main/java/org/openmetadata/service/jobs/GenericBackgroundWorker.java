@@ -19,6 +19,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 @Slf4j
 public class GenericBackgroundWorker implements Managed {
@@ -177,7 +178,8 @@ public class GenericBackgroundWorker implements Managed {
         if (isMemoryJob(job)) {
           memoryJobsInFlight.incrementAndGet();
         }
-        workerPool.submit(() -> runClaimedJob(job));
+        workerPool.submit(
+            () -> PerRequestContextCleaner.runInCleanContext(() -> runClaimedJob(job)));
         slotHandedToTask = true;
         dispatched = true;
       } else if (jobOpt.isEmpty()) {
@@ -248,9 +250,17 @@ public class GenericBackgroundWorker implements Managed {
   // requeue. Other types are still marked FAILED, which Collate's admin-ops jobs depend on.
   // ADR:2026-11-09-a-server-stop-leaves-memory-extraction-for-recovery
   static boolean isLeftForRecovery(BackgroundJob job, Throwable failure) {
-    return BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION.equals(job.getJobType())
+    return RECOVERED_AFTER_STOP.contains(job.getJobType())
         && Interruptions.isStopInterruption(failure);
   }
+
+  // A stopped inherited-change fan-out page or assignee refresh is requeued too, so it goes on
+  // after a restart.
+  private static final Set<String> RECOVERED_AFTER_STOP =
+      Set.of(
+          BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
+          BackgroundJobTypes.INHERITED_CHANGE_FAN_OUT,
+          BackgroundJobTypes.DERIVED_ASSIGNEE_REFRESH);
 
   private void markJobAsFailedAndNotify(BackgroundJob job, BackgroundJobException e) {
     markJobAsFailed(job, e);

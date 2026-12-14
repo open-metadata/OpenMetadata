@@ -39,6 +39,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.search.OntologyChunkIndex;
 import org.openmetadata.service.search.OntologyTermSearch;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
 import org.openmetadata.service.search.vector.ChunkSetStore.ChunkHeader;
@@ -81,6 +82,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   @Getter private final EmbeddingClient embeddingClient;
   private final Function<VectorSearchParameters, Set<String>> readableAnchors;
   private final Function<VectorSearchParameters, String> rbacFilter;
+  private final VectorMemoryAdmission memoryAdmission = new VectorMemoryAdmission();
   private final Clock clock;
   private final ChunkIndexCleanup cleanup;
   private final AtomicBoolean cleanupWatched = new AtomicBoolean();
@@ -171,7 +173,11 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
   @Override
   public String knnQueryClause(float[] vector, VectorSearchParameters parameters) {
     return buildKnnQueryClause(
-        vector, parameters, readableAnchors.apply(parameters), rbacFilter.apply(parameters));
+        vector, parameters, readableAnchors.apply(parameters), compileRbacFilter(parameters));
+  }
+
+  private String compileRbacFilter(VectorSearchParameters parameters) {
+    return parameters.skipsSearchPolicy() ? null : rbacFilter.apply(parameters);
   }
 
   /**
@@ -687,43 +693,77 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         first.getValue().getMessage());
   }
 
-  /**
-   * Progressive disclosure for a single knowledge entity (the issue #4789 payoff): KNN over just
-   * this parent's chunks in the dedicated chunk index, returning the {@code textToLLMContext} of the
-   * top {@code k} chunks most relevant to {@code query}. Unlike {@link #search}, results are not
-   * collapsed by parent, so this yields several passages of one long article rather than a single
-   * representative — the mechanism that lets a get_asset_context bundle carry only excerpts.
-   *
-   * <p>Context memory visibility is resolved for {@code subjectContext} even though the parent is
-   * known: a parent may be a restricted memory, which yields no passages without it.
-   */
   @Override
-  public List<String> searchChunksByParent(
+  public List<ChunkHit> searchChunkHitsByParent(
       String parentId, String query, int k, SubjectContext subjectContext) {
-    List<String> passages = new ArrayList<>();
+    List<ChunkHit> passages = List.of();
     try {
-      Map<String, List<String>> filters = Map.of("parentId", List.of(parentId));
-      VectorSearchParameters parameters =
-          new VectorSearchParameters(null, filters, k, 0, k, 0.0, null, subjectContext, null);
-      String rbacFilterJson = rbacFilter.apply(parameters);
-      if (!VectorSearchRbacFilter.MATCH_NONE_JSON.equals(rbacFilterJson)) {
-        ensureChunkIndex();
-        float[] vector = embeddingClient.embedQuery(query);
-        String queryJson = buildKnnSearch(vector, parameters, Set.of(), rbacFilterJson);
-        String response =
-            executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
-        JsonNode hits = MAPPER.readTree(response).path("hits").path("hits");
-        for (JsonNode hit : hits) {
-          String text = hit.path("_source").path("textToLLMContext").asText(null);
-          if (text != null && !text.isBlank()) {
-            passages.add(text);
-          }
-        }
-      }
-    } catch (Exception e) {
+      passages = requireChunkHitsByParent(parentId, query, k, subjectContext);
+    } catch (IOException | RuntimeException e) {
       LOG.warn("Chunk retrieval failed for parent {}: {}", parentId, e.getMessage());
     }
     return passages;
+  }
+
+  @Override
+  public List<ChunkHit> requireChunkHitsByParent(
+      String parentId, String query, int k, SubjectContext subjectContext) throws IOException {
+    return requireChunkHitsByParent(parentId, query, k, subjectContext, null);
+  }
+
+  @Override
+  public List<ChunkHit> requireChunkHitsByParent(
+      String parentId,
+      String query,
+      int k,
+      SubjectContext subjectContext,
+      SearchAccessDecision searchAccessDecision)
+      throws IOException {
+    final Map<String, List<String>> filters = Map.of(PARENT_ID_FIELD, List.of(parentId));
+    final VectorSearchParameters parameters =
+        new VectorSearchParameters(
+            null, filters, k, 0, k, 0.0, null, subjectContext, null, searchAccessDecision);
+    final String rbacFilterJson = compileRbacFilter(parameters);
+    return VectorSearchRbacFilter.MATCH_NONE_JSON.equals(rbacFilterJson)
+        ? List.of()
+        : fetchChunkHits(query, parameters, rbacFilterJson);
+  }
+
+  private List<ChunkHit> fetchChunkHits(
+      String query, VectorSearchParameters parameters, String rbacFilterJson) throws IOException {
+    ensureChunkIndex();
+    final float[] vector = embedChunkQuery(query);
+    // The strict passage caller uses Context Files. Parent passage queries and admission both
+    // pass an empty readable-anchor set, including when a generic caller supplies a memory parent.
+    final String queryJson = buildKnnSearch(vector, parameters, Set.of(), rbacFilterJson);
+    final String response =
+        executeGenericRequest("POST", "/" + getChunkIndexName() + "/_search", queryJson);
+    final List<ChunkHit> passages = new ArrayList<>();
+    final JsonNode hits = MAPPER.readTree(response).path("hits").path("hits");
+    for (JsonNode hit : memoryAdmission.retain(hits.valueStream().toList(), parameters, Set.of())) {
+      final JsonNode source = hit.path("_source");
+      final String text = source.path("textToLLMContext").asText(null);
+      if (text != null && !text.isBlank()) {
+        passages.add(
+            new ChunkHit(
+                source.path("chunkIndex").asInt(-1), source.path("chunkCount").asInt(0), text));
+      }
+    }
+    return List.copyOf(passages);
+  }
+
+  private float[] embedChunkQuery(String query) {
+    final float[] vector;
+    try {
+      vector = embeddingClient.embedQuery(query);
+    } catch (EmbeddingUnavailableException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      // The embedding client's circuit already counts every provider RuntimeException as an outage.
+      throw new EmbeddingUnavailableException(
+          "Failed to embed chunk search query: " + e.getMessage(), e);
+    }
+    return vector;
   }
 
   // --- Staged chunk-index recreate: generation indexes promoted behind the read alias ---
@@ -1961,7 +2001,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
     long start = System.currentTimeMillis();
     try {
       VectorSearchResponse searchResponse;
-      String rbacFilterJson = rbacFilter.apply(parameters);
+      String rbacFilterJson = compileRbacFilter(parameters);
       if (VectorSearchRbacFilter.MATCH_NONE_JSON.equals(rbacFilterJson)) {
         searchResponse =
             new VectorSearchResponse(System.currentTimeMillis() - start, List.of(), 0L, false);
@@ -1970,6 +2010,7 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         LinkedHashMap<String, List<Map<String, Object>>> byParent = new LinkedHashMap<>();
         int rawOffset = 0;
         long totalHits = -1L;
+        boolean rejectedMemoryCandidates = false;
         boolean exhausted = false;
         int requestedParents = from + size + 1; // Fetch one extra parent so hasMore is accurate.
         int overFetchSize =
@@ -2004,7 +2045,19 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
           JsonNode hitsNode = root.path("hits").path("hits");
           totalHits = extractTotalHits(root);
 
-          int pageHitCount = collectSearchHits(hitsNode, threshold, byParent);
+          // OpenSearch supports min_score. Elasticsearch has no kNN min_score, and k-bounded
+          // retrieval can return lower-scoring neighbors, so enforce the threshold here too.
+          List<JsonNode> scoredHits =
+              hitsNode
+                  .valueStream()
+                  .filter(hit -> !(hit.path("_score").asDouble(0.0) < threshold))
+                  .toList();
+          List<JsonNode> admittedHits =
+              memoryAdmission.retain(scoredHits, parameters, readableAnchorIds);
+          rejectedMemoryCandidates |= admittedHits.size() < scoredHits.size();
+          collectSearchHits(admittedHits, byParent);
+          // Refill from the next engine hit even when current memory access rejected this page.
+          int pageHitCount = hitsNode.size();
           if (pageHitCount == 0) {
             exhausted = true;
             break;
@@ -2031,9 +2084,9 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
 
         boolean hasMore = byParent.size() > (from + parentCount);
         long tookMillis = System.currentTimeMillis() - start;
-        searchResponse =
-            new VectorSearchResponse(
-                tookMillis, results, totalHits >= 0 ? totalHits : null, hasMore);
+        // A filled page can leave unchecked candidates behind, so the exact total is unknown.
+        Long currentTotal = totalHits >= 0 && !rejectedMemoryCandidates ? totalHits : null;
+        searchResponse = new VectorSearchResponse(tookMillis, results, currentTotal, hasMore);
       }
       return searchResponse;
     } catch (Exception e) {
@@ -2080,20 +2133,10 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         : Entity.getSearchRepository().getIndexOrAliasName(OntologyTermSearch.ALIAS);
   }
 
-  private static int collectSearchHits(
-      JsonNode hitsNode,
-      double threshold,
-      LinkedHashMap<String, List<Map<String, Object>>> byParent) {
-    int pageHitCount = 0;
-    for (JsonNode hit : hitsNode) {
-      pageHitCount++;
+  private static void collectSearchHits(
+      List<JsonNode> hits, LinkedHashMap<String, List<Map<String, Object>>> byParent) {
+    for (JsonNode hit : hits) {
       double score = hit.path("_score").asDouble(0.0);
-      // OpenSearch applies a positive threshold as min_score in the query. Elasticsearch's kNN
-      // has no such option, and k-based retrieval on either engine returns low-scoring
-      // neighbors to fill the k count, so the threshold is enforced here as well.
-      if (score < threshold) {
-        continue;
-      }
 
       Map<String, Object> hitMap = MAPPER.convertValue(hit.path("_source"), Map.class);
       hitMap.put("_score", score);
@@ -2111,7 +2154,6 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
         group.add(hitMap);
       }
     }
-    return pageHitCount;
   }
 
   private static boolean isDuplicateChunk(List<Map<String, Object>> group, Object chunkIndex) {
@@ -2352,14 +2394,19 @@ public abstract class AbstractVectorIndexService implements VectorIndexService {
 
   @Override
   public String executeGenericRequest(String method, String endpoint, String body) {
+    final String response;
     try {
-      return GENERIC_REQUEST_RETRY.executeSupplier(
-          () -> executeGenericRequestAttempt(method, endpoint, body));
+      response =
+          GENERIC_REQUEST_RETRY.executeSupplier(
+              () -> executeGenericRequestAttempt(method, endpoint, body));
+    } catch (UncheckedIOException e) {
+      LOG.error("Generic request failed: {} {}", method, endpoint, e.getCause());
+      throw new UncheckedIOException(engineName() + " generic request failed", e.getCause());
     } catch (RuntimeException e) {
-      Throwable cause = e instanceof UncheckedIOException ? e.getCause() : e;
-      LOG.error("Generic request failed: {} {}", method, endpoint, cause);
-      throw new RuntimeException(engineName() + " generic request failed", cause);
+      LOG.error("Generic request failed: {} {}", method, endpoint, e);
+      throw new RuntimeException(engineName() + " generic request failed", e);
     }
+    return response;
   }
 
   private String executeGenericRequestAttempt(String method, String endpoint, String body) {

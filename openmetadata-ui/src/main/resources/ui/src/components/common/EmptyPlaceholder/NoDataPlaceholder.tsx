@@ -12,7 +12,7 @@
  */
 
 import { EmptyPlaceholder } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { EmptyPlaceholderVariantProps } from './EmptyPlaceholder.interface';
 
@@ -41,7 +41,7 @@ const NoDataPlaceholder = ({
     <EmptyPlaceholder
       description={description}
       footer={footer}
-      icon={icon ?? <Database01 />}
+      icon={icon ?? <Database />}
       title={title ?? defaultTitle}
       variant="blank"
       {...props}

@@ -11,13 +11,14 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, useParams } from 'react-router-dom';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
 import { EntityTabs } from '../../../enums/entity.enum';
 import {
   mockColumnDiffPipelineVersionMockProps,
   pipelineVersionMockProps,
 } from '../../../mocks/PipelineVersion.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import PipelineVersion from './PipelineVersion.component';
 
 // Chip styles are looked up through React Query; these tests do not cover
@@ -100,9 +101,9 @@ afterEach(() => {
 describe('PipelineVersion tests', () => {
   it('Should render component properly if not loading', async () => {
     await act(async () => {
-      render(<PipelineVersion {...mockColumnDiffPipelineVersionMockProps} />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <PipelineVersion {...mockColumnDiffPipelineVersionMockProps} />
+      );
     });
 
     const dataAssetsVersionHeader = screen.getByText('DataAssetsVersionHeader');
@@ -124,11 +125,8 @@ describe('PipelineVersion tests', () => {
 
   it('Should display Loader if isVersionLoading is true', async () => {
     await act(async () => {
-      render(
-        <PipelineVersion {...pipelineVersionMockProps} isVersionLoading />,
-        {
-          wrapper: MemoryRouter,
-        }
+      renderWithQueryClient(
+        <PipelineVersion {...pipelineVersionMockProps} isVersionLoading />
       );
     });
 
@@ -153,9 +151,7 @@ describe('PipelineVersion tests', () => {
 
   it('Should update url on click of tab', async () => {
     await act(async () => {
-      render(<PipelineVersion {...pipelineVersionMockProps} />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(<PipelineVersion {...pipelineVersionMockProps} />);
     });
 
     const customPropertyTabLabel = screen.getByText(
@@ -173,9 +169,7 @@ describe('PipelineVersion tests', () => {
 
   it('Should show task name if no displayName is present', async () => {
     await act(async () => {
-      render(<PipelineVersion {...pipelineVersionMockProps} />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(<PipelineVersion {...pipelineVersionMockProps} />);
     });
 
     const taskWithoutDisplayName = screen.getByText('snowflake_task');
@@ -187,7 +181,7 @@ describe('PipelineVersion tests', () => {
     (useParams as jest.Mock).mockReturnValue({
       tab: EntityTabs.CUSTOM_PROPERTIES,
     });
-    const { rerender } = render(
+    const { rerender } = renderWithQueryClient(
       <PipelineVersion {...pipelineVersionMockProps} />
     );
 
@@ -218,15 +212,14 @@ describe('PipelineVersion ViewCustomFields permission', () => {
   ).CustomPropertyTable;
 
   const renderWithViewCustomFields = (viewCustomFields: boolean) => {
-    render(
+    renderWithQueryClient(
       <PipelineVersion
         {...pipelineVersionMockProps}
         entityPermissions={{
           ...pipelineVersionMockProps.entityPermissions,
           ViewCustomFields: viewCustomFields,
         }}
-      />,
-      { wrapper: MemoryRouter }
+      />
     );
   };
 

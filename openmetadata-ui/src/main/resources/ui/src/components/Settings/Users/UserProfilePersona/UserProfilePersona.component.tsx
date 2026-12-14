@@ -22,7 +22,6 @@ import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { useFqn } from '../../../../hooks/useFqn';
 import Chip from '../../../common/Chip/Chip.component';
 import { PersonaSelectableList } from '../../../MyData/Persona/PersonaSelectableList/PersonaSelectableList.component';
-import '../users.less';
 
 interface UserProfileProps {
   userData: User;
@@ -99,6 +98,7 @@ const UserProfilePersonas = ({
               selectedPersonas={
                 userData.defaultPersona ? [userData.defaultPersona] : []
               }
+              titleProps={{ size: 'text-sm', weight: 'semibold' }}
               onUpdate={handleDefaultPersonaUpdate}
             />
           </div>
@@ -147,6 +147,7 @@ const UserProfilePersonas = ({
             hasPermission={Boolean(isAdminUser) && !userData.deleted}
             isDefaultPersona={false}
             selectedPersonas={userData.personas ?? []}
+            titleProps={{ size: 'text-sm', weight: 'semibold' }}
             onUpdate={handlePersonaUpdate}
           />
         </div>

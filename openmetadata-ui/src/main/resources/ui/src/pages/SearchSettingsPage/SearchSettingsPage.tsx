@@ -310,7 +310,7 @@ const SearchSettingsPage = () => {
             ...searchConfig.globalSettings,
             ...(enabled === undefined
               ? { [field as PropertyKey]: value }
-              : { [field ?? 'enableAccessControl']: enabled }),
+              : { [field as PropertyKey]: enabled }),
           },
         },
       };
@@ -605,27 +605,6 @@ const SearchSettingsPage = () => {
           <Box
             className="layout-row p-x-xs global-settings-cards-container tw:-mx-2.5 tw:-mt-2.5 tw:mb-2 tw:gap-5"
             wrap="wrap">
-            <Box className={GLOBAL_SETTING_CARD_CLASS_NAME}>
-              <Typography
-                className="global-setting-card__content tw:mr-4 tw:min-w-0 tw:flex-1"
-                weight="medium">
-                {t('label.enable-roles-polices-in-search')}
-              </Typography>
-              <Toggle
-                className="m-l-xlg global-setting-card__action tw:shrink-0"
-                data-testid="enable-roles-polices-in-search-switch"
-                isDisabled={isUpdating}
-                isSelected={Boolean(
-                  searchConfig?.globalSettings?.enableAccessControl
-                )}
-                onChange={() =>
-                  handleUpdateSearchConfig({
-                    enabled: !searchConfig?.globalSettings?.enableAccessControl,
-                    field: 'enableAccessControl',
-                  })
-                }
-              />
-            </Box>
             <Box className={GLOBAL_SETTING_CARD_CLASS_NAME}>
               <Typography
                 className="global-setting-card__content tw:mr-4 tw:min-w-0 tw:flex-1"

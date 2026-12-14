@@ -1310,7 +1310,7 @@ class LineageSceneResolverTest {
   }
 
   @Test
-  void fieldSceneCapsVisibleFieldsToCurrentPageSize() {
+  void fieldSceneKeepsEveryLinkedColumnOnWideNodes() {
     List<String> sourceColumns = numberedColumns("source_", 12);
     List<String> targetColumns = numberedColumns("target_", 12);
     List<ColumnLineage> columnLineage =
@@ -1339,9 +1339,9 @@ class LineageSceneResolverTest {
         RESOLVER.resolveScene(
             ORDERS, Entity.TABLE, LineageLens.SERVICE, LineageBand.FIELD, lineage, 200);
 
-    assertEquals(10, scene.getEdges().size());
-    assertTrue(scene.getNodes().stream().allMatch(node -> node.getFields().size() == 10));
-    assertTrue(scene.getNodes().stream().allMatch(node -> node.getHiddenChildrenCount() == 2));
+    assertEquals(12, scene.getEdges().size());
+    assertTrue(scene.getNodes().stream().allMatch(node -> node.getFields().size() == 12));
+    assertTrue(scene.getNodes().stream().allMatch(node -> node.getHiddenChildrenCount() == 0));
   }
 
   private static SearchLineageResult result(

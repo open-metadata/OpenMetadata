@@ -11,41 +11,14 @@
  *  limitations under the License.
  */
 import { expect, type Locator, type Page } from '@playwright/test';
-import {
-  redirectToHomePage,
-  toastNotification,
-  visitOwnProfilePage,
-} from './common';
+import { redirectToHomePage, visitOwnProfilePage } from './common';
 import { waitForAllLoadersToDisappear } from './entity';
-
-// The default landing layout, in DEFAULT_LANDING_PAGE_LAYOUT order. MyData,
-// DataAssets and Following are gone: the topic cards replaced them, and
-// `getExcludedWidgetFqns` keeps their keys out of both the grid and the Add
-// Widgets picker, so waiting on one now waits forever. TotalAssets and MyTask
-// are back, holding the Total data assets and My tasks topic cards.
-const DEFAULT_LANDING_PAGE_WIDGETS = [
-  'KnowledgePanel.PlatformHealth',
-  'KnowledgePanel.DataEstate',
-  'KnowledgePanel.TotalAssets',
-  'KnowledgePanel.MyTask',
-  'KnowledgePanel.PipelineStatus',
-  'KnowledgePanel.ActivityFeed',
-  'KnowledgePanel.YoursAndFollowed',
-  'KnowledgePanel.KnowledgeCenter',
-  'KnowledgePanel.CuratedAssets',
-  'KnowledgePanel.DataQuality',
-  'KnowledgePanel.Domains',
-  'KnowledgePanel.DataProducts',
-  'KnowledgePanel.KPI',
-];
 
 export const CURATED_ASSETS_WIDGET_KEY = 'KnowledgePanel.CuratedAssets';
 
 // Root of the live landing page. The old `page-layout-v1` handle came from
 // PageLayoutV1, which the home route only renders for the welcome screen now.
 export const LANDING_PAGE_ROOT = 'home-landing-page';
-// Root of the persona customize page, which is still built on PageLayoutV1.
-const CUSTOMIZE_PAGE_ROOT = 'page-layout-v1';
 
 export type NameableEntityResponse = {
   name?: string;
@@ -361,36 +334,6 @@ export const toNameableEntity = (
   return holder?.entityResponseData;
 };
 
-export const checkAllDefaultWidgets = async (page: Page) => {
-  await waitForAllLoadersToDisappear(page);
-  await waitForAllLoadersToDisappear(page, 'entity-list-skeleton');
-
-  // Called on both surfaces: the landing page is built on the core PageLayout
-  // now, but the persona customize page still renders inside PageLayoutV1.
-  // Neither renders the other's root, so the union resolves to one element.
-  await expect(
-    page
-      .getByTestId(LANDING_PAGE_ROOT)
-      .or(page.getByTestId(CUSTOMIZE_PAGE_ROOT))
-  ).toBeVisible();
-  await page.evaluate(
-    ([landingRoot, customizeRoot]) => {
-      window.scrollTo(0, 0);
-      document
-        .querySelectorAll(
-          `[data-testid="${landingRoot}"] [class*='overflow-y-auto'], ` +
-            `[data-testid="${customizeRoot}"] .page-layout-v1-vertical-scroll`
-        )
-        .forEach((scroller) => scroller.scrollTo({ top: 0 }));
-    },
-    [LANDING_PAGE_ROOT, CUSTOMIZE_PAGE_ROOT]
-  );
-
-  for (const widgetKey of DEFAULT_LANDING_PAGE_WIDGETS) {
-    await waitForLandingPageWidget(page, widgetKey);
-  }
-};
-
 export const setUserDefaultPersona = async (
   page: Page,
   personaName: string
@@ -438,113 +381,6 @@ export const openAddCustomizeWidgetModal = async (page: Page) => {
     .click();
 
   await fetchResponse;
-};
-
-export const saveCustomizeLayoutPage = async (page: Page) => {
-  const saveResponse = page.waitForResponse((response) =>
-    response.url().includes('/api/v1/docStore')
-  );
-  await page.locator('[data-testid="save-button"]').click();
-  await saveResponse;
-
-  await toastNotification(page, /Page layout (created|updated) successfully\./);
-};
-
-export const removeAndVerifyWidget = async (
-  page: Page,
-  widgetKey: string,
-  personaName: string
-) => {
-  await navigateToCustomizeLandingPage(page, {
-    personaName,
-  });
-
-  await removeAndCheckWidget(page, {
-    widgetKey,
-  });
-
-  const saveLayout = page.waitForResponse((response) =>
-    response.url().includes('/api/v1/docStore')
-  );
-
-  await page.locator('[data-testid="save-button"]').click();
-
-  await saveLayout;
-
-  await redirectToHomePage(page);
-
-  await waitForAllLoadersToDisappear(page);
-
-  // Assert on the deferred slot rather than the widget: the slot renders for every layout
-  // entry, whereas the widget stays unmounted while below the fold — so
-  // `not.toBeVisible()` on the widget would pass whether it was removed or merely deferred.
-  await expect(getLandingPageWidgetSlot(page, widgetKey)).toHaveCount(0);
-};
-
-export const addAndVerifyWidget = async (
-  page: Page,
-  widgetKey: string,
-  personaName: string
-) => {
-  await navigateToCustomizeLandingPage(page, {
-    personaName,
-  });
-
-  // "Add" has to mean "ensure present". The picker refuses to re-add a widget
-  // the layout already holds (`handleSelectWidget` returns early), so the click
-  // is a no-op, `apply-btn` stays `disabled={!hasChanges}`, and clicking it
-  // waits out the action timeout -- which several widgets now hit, because they
-  // are in the default layout.
-  //
-  // Bounded wait rather than a single read: the editor grid paints after the
-  // header `navigateToCustomizeLandingPage` waited for, so an immediate probe
-  // can report a widget missing that is merely not mounted yet, landing on that
-  // same dead end.
-  const isAlreadyOnLayout = await getLandingPageWidget(page, widgetKey)
-    .waitFor({ state: 'attached', timeout: 10_000 })
-    .then(() => true)
-    .catch(() => false);
-
-  if (!isAlreadyOnLayout) {
-    await openAddCustomizeWidgetModal(page);
-    await waitForAllLoadersToDisappear(page);
-
-    await page
-      .getByRole('dialog', { name: 'Customize Home' })
-      .getByTestId(widgetKey)
-      .click();
-
-    await page.locator('[data-testid="apply-btn"]').click();
-  }
-
-  await waitForLandingPageWidget(page, widgetKey);
-
-  // Save is gated on the layout actually differing from the saved document, so
-  // a second "ensure present" pass over an unchanged layout has nothing to
-  // write and leaves the button disabled. Clicking it then waits out the
-  // action timeout instead of failing on the thing under test.
-  const saveButton = page.locator('[data-testid="save-button"]');
-
-  if (await saveButton.isEnabled()) {
-    const saveLayout = page.waitForResponse((response) =>
-      response.url().includes('/api/v1/docStore')
-    );
-    await saveButton.click();
-    await saveLayout;
-    await toastNotification(
-      page,
-      /Page layout (created|updated) successfully\./
-    );
-  }
-
-  await redirectToHomePage(page, false);
-
-  await waitForAllLoadersToDisappear(page).catch(() => undefined);
-
-  // The save response is awaited and its toast asserted above, and `redirectToHomePage`
-  // disables ETag conditional reads, so the first read-back is authoritative — the widget
-  // helper's own web-first assertions do the waiting from here.
-  await waitForLandingPageWidget(page, widgetKey);
 };
 
 /**
@@ -631,50 +467,6 @@ export const selectAssetTypes = async (
   await expect(tree).toBeHidden();
 };
 
-// Helper function to test widget footer "View More" button
-
-export const verifyWidgetTitleAndNavigation = async (
-  page: Page,
-  widgetKey: string,
-  expectedTitle: string,
-  navigationUrl: string,
-  destinationTestId?: string
-) => {
-  const widget = await waitForLandingPageWidget(page, widgetKey);
-
-  // Wait for loaders before interacting with widget header
-  await waitForAllLoadersToDisappear(page);
-
-  // The title is the card's collapse toggle now, not a link: the way out to the
-  // full view is the footer action. So assert the card still names itself, then
-  // navigate the way a reader actually can.
-  await expect(widget).toContainText(expectedTitle);
-
-  const footerAction = widget.locator('[data-testid^="topic-action-"]');
-
-  await expect(footerAction).toBeVisible();
-  await footerAction.click();
-
-  // Poll instead of reading page.url() once: the click starts a client-side
-  // navigation, so a single read can still observe the landing page URL.
-  await expect.poll(() => page.url()).toContain(navigationUrl);
-
-  // Optionally prove the destination rendered. A URL check alone cannot tell a
-  // working page from one stuck on its loader. Must run before the redirect
-  // below, which takes the browser back to the landing page.
-  if (destinationTestId) {
-    await expect(page.getByTestId(destinationTestId)).toBeVisible();
-  }
-
-  // Home keeps background requests alive on some persona routes; use the lighter
-  // redirect path and wait on rendered state instead of networkidle.
-  await redirectToHomePage(page, false);
-  await waitForAllLoadersToDisappear(page).catch(() => undefined);
-  await waitForAllLoadersToDisappear(page, 'entity-list-skeleton').catch(
-    () => undefined
-  );
-};
-
 // Read a landing-page widget's rendered count once, or null if the widget isn't
 // ready yet (slot not revealed, still showing its skeleton, or the target card
 // not painted). Never throws — a detached node during a remount resolves to null
@@ -758,40 +550,6 @@ const pollLandingWidgetCount = async (
       { timeout: 60_000, intervals: [1_000, 2_000, 5_000] }
     )
     .toBe(expected);
-};
-
-export const verifyDomainCountInDomainWidget = async (
-  page: Page,
-  domainId: string,
-  expectedCount: number
-) => {
-  const widgetCardSelector = `[data-testid="domain-card-${domainId}"] [data-testid="domain-asset-count"]`;
-
-  await redirectToHomePage(page, false);
-
-  await pollLandingWidgetCount(
-    page,
-    'KnowledgePanel.Domains',
-    widgetCardSelector,
-    expectedCount
-  );
-};
-
-export const verifyDataProductCountInDataProductWidget = async (
-  page: Page,
-  dataProductId: string,
-  expectedCount: number
-) => {
-  const widgetCardSelector = `[data-testid="data-product-card-${dataProductId}"] [data-testid="data-product-asset-count"]`;
-
-  await redirectToHomePage(page, false);
-
-  await pollLandingWidgetCount(
-    page,
-    'KnowledgePanel.DataProducts',
-    widgetCardSelector,
-    expectedCount
-  );
 };
 
 export const verifyWidgetCountOnCurrentPage = async (

@@ -153,17 +153,19 @@ function AgentsStatusWidget({
                       className="agent-status-card"
                       color={agent.isCollateAgent ? 'brand' : 'default'}
                       data-testid={`agent-status-card-${agent.label}`}>
-                      <Card.Content className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-                        <Box
-                          inline
-                          align="center"
-                          className="layout-space layout-space-horizontal"
-                          gap={2}
-                          itemClassName="layout-space-item">
-                          {agent.agentIcon}
-                          <Typography>{agent.label}</Typography>
+                      <Card.Content>
+                        <Box align="center" gap={2} justify="between">
+                          <Box
+                            inline
+                            align="center"
+                            className="layout-space layout-space-horizontal"
+                            gap={2}
+                            itemClassName="layout-space-item">
+                            {agent.agentIcon}
+                            <Typography>{agent.label}</Typography>
+                          </Box>
+                          {getIconFromStatus(agent.status)}
                         </Box>
-                        {getIconFromStatus(agent.status)}
                       </Card.Content>
                     </Card>
                   </Grid.Item>

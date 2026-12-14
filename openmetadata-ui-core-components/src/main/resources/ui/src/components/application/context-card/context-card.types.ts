@@ -63,8 +63,13 @@ export interface ContextCardHeaderProps {
   iconSrc?: string;
   /** The entity type, read out for the icon tile. */
   typeLabel?: string;
-  /** displayName, else name. */
-  title: string;
+  /**
+   * displayName, else name. A node only when the title is itself a control,
+   * such as a link to a person's profile; it then carries `data-card-control`.
+   */
+  title: ReactNode;
+  /** Beside the title, such as a person's "Admin" badge. */
+  titleBadge?: ReactNode;
   /** Parent hierarchy, outermost first. */
   path?: string[];
 }
@@ -149,6 +154,10 @@ export interface ContextCardVisualProps {
 /** A one-line preview of code, such as a query's SQL; the rest ellipsizes. */
 export interface ContextCardCodeProps {
   children?: string;
+}
+
+export interface ContextCardToneProps {
+  tone: ContextCardTone;
 }
 
 export interface ContextCardStripProps {
