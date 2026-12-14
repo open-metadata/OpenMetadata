@@ -377,6 +377,7 @@ test.describe('Glossary term properties', () => {
         200
       );
       await adminPage.getByTestId(`delete-property-${propertyName}`).click();
+      await impactResponse;
       await expect(adminPage.getByTestId('delete-modal')).toContainText(
         childTerm.responseData.fullyQualifiedName
       );
