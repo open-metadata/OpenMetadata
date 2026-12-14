@@ -32,6 +32,7 @@ import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
 import org.openmetadata.service.governance.workflows.inheritance.InheritedChange;
+import org.openmetadata.service.governance.workflows.read.DeclaredFields;
 import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
 import org.openmetadata.service.governance.workflows.read.WorkflowReadContextFactory;
 import org.openmetadata.service.governance.workflows.trigger.AllOf;
@@ -116,7 +117,7 @@ public class FilterEntityImpl implements JavaDelegate {
                   excludedFilter,
                   includeFields,
                   filterLogic)
-              && !leavesDecided(execution, varHandler, entityLinkStr);
+              && !leavesDecided(execution, varHandler);
     }
 
     // Duplicate-instance supersede is intentionally NOT done here. Deciding "the new event
@@ -133,14 +134,16 @@ public class FilterEntityImpl implements JavaDelegate {
   }
 
   // A run a parent's change started leaves an asset whose review ended to the workflow that decided
-  // it (InheritedChange#leavesDecided); any other run is judged by its change alone.
-  private boolean leavesDecided(
-      DelegateExecution execution, WorkflowVariableHandler varHandler, String entityLinkStr) {
+  // it (InheritedChange#leavesDecided); any other run is judged by its change alone. The status is
+  // read through the run's read context, which the filters above already filled.
+  private boolean leavesDecided(DelegateExecution execution, WorkflowVariableHandler varHandler) {
     return varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE) != null
         && InheritedChange.leavesDecided(
             Entity.getEntityByName(
                 Entity.WORKFLOW_DEFINITION, mainWorkflowName(execution), "", Include.NON_DELETED),
-            Entity.getEntity(MessageParser.EntityLink.parse(entityLinkStr), "*", Include.ALL));
+            (EntityInterface<?>)
+                WorkflowReadContextFactory.related(execution, varHandler, GLOBAL_NAMESPACE)
+                    .entity(DeclaredFields.of(List.of(InheritedChange.STATUS_FIELD))));
   }
 
   // A suspended workflow starts no new run; the runs it already started keep going
