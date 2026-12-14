@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-14 (initial)
 - **Deciders:** Harsha (product), Karan Hotchandani
-- **Guard:** `ImageClassBase.test.ts`
+- **Guard:** `ImageClassBase.test.ts`, `GlossaryTermDescriptionImage.browser.test.tsx`, `AttachmentResourceTest`
 - **Related:** #40355, #30145, #27658
 
 ## Context
@@ -15,10 +15,16 @@ been kept Collate-only; Context Center later brought uploads to OSS.
 
 ## Decision
 `ImageClassBase.getBlockEditorAttachmentProps` returns `allowImageUpload: true` for every entity
-type. Description images upload against the entity's `description` field link; Knowledge Pages
-keep the entity-level link.
+type, and an image block's popover offers the Upload tab whenever `allowImageUpload` is set (other
+media still follow `allowFileUpload`). Description images upload against the entity's
+`description` field link; Knowledge Pages keep the entity-level link.
+
+`POST /v1/attachments/upload` refuses an upload with a 400 before reading the body when object
+storage is missing or resolves to the NoOp provider, which would discard the bytes and leave a link
+that never loads.
 
 ## Consequences
-Users can paste, drop or upload images in any entity description. Uploads still need object
-storage configured on the server; the UI has no signal for whether it is, so it does not gate on
-it. Restricting upload per entity type again would reverse this record and needs a new one.
+Users can paste, drop or upload images in any entity description. The UI has no signal for
+whether object storage is configured, so it does not gate on it; on a server without storage the
+user sees the server's error instead of a silently broken image. Restricting upload per entity
+type again would reverse this record and needs a new one.
