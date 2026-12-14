@@ -20,7 +20,6 @@ import {
   BrowserRouter,
   Route,
   Routes,
-  useHref,
   useLocation,
   useNavigate,
 } from 'react-router-dom';
@@ -37,6 +36,7 @@ import { ThemeProvider as UntitledUIThemeProvider } from '../../context/Untitled
 import { User } from '../../generated/entity/teams/user';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../hooks/useAppMode';
+import { useRouterHref } from '../../hooks/useRouterHref';
 import { ADMIN_USER } from './fixtures/user';
 import { worker } from './msw';
 
@@ -45,7 +45,7 @@ const AriaRouterBridge = ({ children }: { children: ReactNode }) => {
   const navigate = useNavigate();
 
   return (
-    <RouterProvider navigate={navigate} useHref={useHref}>
+    <RouterProvider navigate={navigate} useHref={useRouterHref}>
       {children}
     </RouterProvider>
   );

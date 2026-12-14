@@ -544,6 +544,68 @@ describe('Data Quality test cases list pagination (Classic)', () => {
   );
 });
 
+describe('Data Quality test cases list sorting (Classic)', () => {
+  const sortByName = () =>
+    userEvent.click(page.getByRole('columnheader', { name: /^Name/ }));
+
+  test(
+    'sorting by Name sends the sort, and Next keeps it',
+    async () => {
+      const { calls } = await mountList('/data-quality/test-cases');
+
+      await expect.element(row(1), { timeout: scaled(60_000) }).toBeVisible();
+
+      // Ascending, then descending.
+      await sortByName();
+
+      await expect.poll(() => lastParams(calls)?.get('sortType')).toBe('asc');
+
+      await sortByName();
+
+      await expect.poll(() => lastParams(calls)?.get('sortType')).toBe('desc');
+      expect(lastParams(calls)?.get('sortField')).toBe('name.keyword');
+      await expect.element(row(TOTAL)).toBeVisible();
+
+      await userEvent.click(page.getByTestId('next'));
+
+      await expect.element(row(TOTAL - PAGE_SIZE)).toBeVisible();
+      await expect.element(row(TOTAL)).not.toBeInTheDocument();
+      expect(lastParams(calls)?.get('offset')).toBe(String(PAGE_SIZE));
+      expect(lastParams(calls)?.get('sortField')).toBe('name.keyword');
+      expect(lastParams(calls)?.get('sortType')).toBe('desc');
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'with a sort on, a search or a status that matches nothing shows the empty state',
+    async () => {
+      const { calls } = await mountList('/data-quality/test-cases');
+      const empty = page.getByTestId('empty-placeholder');
+
+      await expect.element(row(1), { timeout: scaled(60_000) }).toBeVisible();
+
+      await sortByName();
+      await userEvent.fill(page.getByTestId('searchbar'), 'temp-test-case');
+
+      await expect.element(empty).toBeVisible();
+      expect(lastParams(calls)?.get('q')).toBe('temp-test-case');
+
+      await userEvent.clear(page.getByTestId('searchbar'));
+
+      await expect.element(row(1)).toBeVisible();
+
+      // No test case is Queued.
+      await pickOption('status-select-filter', TestCaseStatus.Queued);
+      await userEvent.keyboard('{Escape}');
+
+      await expect.element(empty).toBeVisible();
+      expect(lastParams(calls)?.get('testCaseStatus')).toBe('Queued');
+    },
+    scaled(90_000)
+  );
+});
+
 describe('Data Quality test cases list bulk selection (Classic)', () => {
   test(
     'selecting rows shows the count and the bundle action; Clear selection and unselect all hide them',
