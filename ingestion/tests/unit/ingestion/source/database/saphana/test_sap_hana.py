@@ -246,10 +246,13 @@ def test_schema_mapping_in_datasource():
         mock_get_mapped.return_value = "PHYSICAL_SCHEMA_1"
 
         # Call get_entity which should use the mapped schema
-        ds.get_entity(metadata=mock_metadata, engine=mock_engine, service_name="test_service")
+        entity = ds.get_entity(metadata=mock_metadata, engine=mock_engine, service_name="test_service")
 
         # Verify _get_mapped_schema was called with the correct parameters
         mock_get_mapped.assert_called_once_with(engine=mock_engine, schema_name="AUTHORING_SCHEMA")
+        assert entity is mock_metadata.get_by_name.return_value
+        searched = mock_metadata.es_search_from_fqn.call_args.kwargs["fqn_search_string"]
+        assert searched == "test_service.*.PHYSICAL_SCHEMA_1.TEST_TABLE"
 
     # Test case 2: Schema has no mapping (returns original)
     mock_result.scalar.return_value = None
@@ -260,6 +263,8 @@ def test_schema_mapping_in_datasource():
         ds.get_entity(metadata=mock_metadata, engine=mock_engine, service_name="test_service")
 
         mock_get_mapped.assert_called_once()
+        searched = mock_metadata.es_search_from_fqn.call_args.kwargs["fqn_search_string"]
+        assert searched == "test_service.*.AUTHORING_SCHEMA.TEST_TABLE"
 
 
 def test_parsed_lineage_with_schema_mapping():
@@ -286,16 +291,26 @@ def test_parsed_lineage_with_schema_mapping():
     mock_to_entity = MagicMock()
 
     # Mock the to_entity to return a table
-    mock_table = MagicMock()
-    mock_table.fullyQualifiedName.root = "test.schema.table"
-    mock_to_entity.return_value = mock_table
+    mock_table = Table(
+        id=uuid.uuid4(),
+        name="table",
+        fullyQualifiedName="test.schema.table",
+        columns=[Column(name="TARGET_COL", dataType=DataType.INT, fullyQualifiedName="test.schema.table.TARGET_COL")],
+    )
+    source_table = Table(
+        id=uuid.uuid4(),
+        name="TEST_TABLE",
+        fullyQualifiedName="test.TEST_SCHEMA.TEST_TABLE",
+        columns=[Column(name="COL1", dataType=DataType.INT, fullyQualifiedName="test.TEST_SCHEMA.TEST_TABLE.COL1")],
+    )
+    mock_to_entity.return_value = source_table
 
     with patch(
         "metadata.ingestion.source.database.saphana.cdata_parser.DataSource.get_entity",
         mock_to_entity,
     ):
         # Call to_request which should pass engine to get_entity
-        list(
+        requests = list(
             parsed_lineage.to_request(
                 metadata=mock_metadata,
                 engine=mock_engine,
@@ -306,6 +321,13 @@ def test_parsed_lineage_with_schema_mapping():
 
         # Verify get_entity was called with engine parameter
         mock_to_entity.assert_called_with(metadata=mock_metadata, engine=mock_engine, service_name="test_service")
+
+    assert [request.left for request in requests] == [None]
+    edge = requests[0].right.edge
+    assert (edge.fromEntity.id, edge.toEntity.id) == (source_table.id, mock_table.id)
+    assert [(column.fromColumns[0].root, column.toColumn.root) for column in edge.lineageDetails.columnsLineage] == [
+        ("test.TEST_SCHEMA.TEST_TABLE.COL1", "test.schema.table.TARGET_COL")
+    ]
 
 
 def test_join_view_duplicate_column_mapping() -> None:

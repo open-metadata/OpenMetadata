@@ -28,9 +28,4 @@ def test_metric_registry():
     registry_has_all = registry_set - schema_set
     schema_has_all = schema_set - registry_set
 
-    missing = False
-    for t in [registry_has_all, schema_has_all]:
-        if t:
-            missing = True
-
-    assert not missing, f"registry: {registry_has_all}\nschema: {schema_has_all}"
+    assert registry_set == schema_set, f"registry: {registry_has_all}\nschema: {schema_has_all}"

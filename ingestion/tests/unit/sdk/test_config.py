@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from metadata.generated.schema.security.ssl.verifySSLConfig import VerifySSL
-from metadata.sdk import configure, reset
+from metadata.sdk import client, configure, reset
 from metadata.sdk.client import verify_ssl_mode
 from metadata.sdk.config import OpenMetadataConfig
 from metadata.utils.ssl_registry import get_verify_ssl_fn
@@ -90,13 +90,16 @@ class TestOpenMetadataConfig(unittest.TestCase):
         env = {"OPENMETADATA_HOST": "https://localhost:8585/api", "OPENMETADATA_JWT_TOKEN": "token"}
         with patch.dict(os.environ, env, clear=True):
             self.assertTrue(OpenMetadataConfig.from_env().verify_ssl)
+            self.assertEqual(verify_ssl_mode(OpenMetadataConfig.from_env()), VerifySSL.no_ssl)
         with patch.dict(os.environ, {**env, "OPENMETADATA_VERIFY_SSL": "false"}, clear=True):
             self.assertFalse(OpenMetadataConfig.from_env().verify_ssl)
+            self.assertEqual(verify_ssl_mode(OpenMetadataConfig.from_env()), VerifySSL.ignore)
 
     def test_config_builder_verifies_ssl_by_default(self):
         """Test the builder keeps certificate verification on unless disabled"""
         config = OpenMetadataConfig.builder().server_url("https://localhost:8585/api").jwt_token("t").build()
         self.assertTrue(config.verify_ssl)
+        self.assertEqual(verify_ssl_mode(config), VerifySSL.no_ssl)
 
     def test_config_builder(self):
         """Test config builder pattern"""
@@ -225,8 +228,10 @@ class TestConfigureFunction(unittest.TestCase):
     def test_configure_with_config_object(self, mock_initialize):
         """Test configure with OpenMetadataConfig object"""
         config = OpenMetadataConfig(server_url="http://localhost:8585/api", jwt_token="config-token")
-        configure(config)
+        configured = configure(config)
         mock_initialize.assert_called_once_with(config)
+        self.assertIs(configured, mock_initialize.return_value)
+        self.assertIs(client(), mock_initialize.return_value)
 
     def test_configure_rejects_mixed_config_and_kwargs(self):
         """Test configure raises error when both config and kwargs provided"""

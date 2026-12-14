@@ -14,6 +14,7 @@ Test Salesforce using the topology
 Here we don't need to patch, as we can just create our own metastore
 """
 
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -532,6 +533,9 @@ class SalesforceUnitTest(TestCase):
         )
         self.assertTrue(self.salesforce_source.config.serviceConnection.root.config.consumerKey)
         self.assertTrue(self.salesforce_source.config.serviceConnection.root.config.consumerSecret)
+        oauth_config = self.salesforce_source.config.serviceConnection.root.config
+        self.assertEqual(oauth_config.consumerKey, "test_consumer_key")
+        self.assertEqual(oauth_config.consumerSecret.get_secret_value(), "test_consumer_secret")
 
     @patch("metadata.ingestion.source.database.salesforce.metadata.SalesforceSource.test_connection")
     @patch("metadata.ingestion.source.database.salesforce.connection.Salesforce")
@@ -564,6 +568,11 @@ class SalesforceUnitTest(TestCase):
         self.assertTrue(self.salesforce_source.ssl_manager.ca_file_path)
         self.assertTrue(self.salesforce_source.ssl_manager.cert_file_path)
         self.assertTrue(self.salesforce_source.ssl_manager.key_file_path)
+        ssl_config = mock_salesforce_config["source"]["serviceConnection"]["config"]["sslConfig"]
+        ssl_manager = self.salesforce_source.ssl_manager
+        self.assertEqual(Path(ssl_manager.ca_file_path).read_text(), ssl_config["caCertificate"])
+        self.assertEqual(Path(ssl_manager.cert_file_path).read_text(), ssl_config["sslCertificate"])
+        self.assertEqual(Path(ssl_manager.key_file_path).read_text(), ssl_config["sslKey"])
 
     @patch("metadata.ingestion.source.database.salesforce.metadata.SalesforceSource.test_connection")
     @patch("metadata.ingestion.source.database.salesforce.connection.Salesforce")

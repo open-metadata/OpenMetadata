@@ -10,6 +10,7 @@
 #  limitations under the License.
 """Lifecycle tests for the diagnostics public API: install / shutdown / no-op."""
 
+import logging
 import threading
 
 import pytest
@@ -49,8 +50,11 @@ def test_operation_is_noop_when_not_installed():
         pass
 
 
-def test_dump_is_noop_when_not_installed():
-    diagnostics.dump("not-installed")
+def test_dump_is_noop_when_not_installed(caplog, capsys):
+    with caplog.at_level(logging.DEBUG, logger="metadata.Diagnostics"):
+        diagnostics.dump("not-installed")
+    assert caplog.records == []
+    assert capsys.readouterr().err == ""
 
 
 def test_install_only_when_logger_level_is_debug():

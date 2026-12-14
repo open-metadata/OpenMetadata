@@ -634,9 +634,17 @@ class unitycatalogUnitTest(TestCase):  # noqa: N801
             [("table_no_constraints", TableType.Regular)],
         ]
 
-        list(self.unitycatalog_source.get_tables_name_and_type())
+        tables = list(self.unitycatalog_source.get_tables_name_and_type())
         # Verify that the get method was called for the table with constraints
         mock_dbx_get_table.assert_called_once()
+        # Only the constrained table is swapped for its detailed fetch before processing
+        processed = [call.args[0] for call in mock_process_table.call_args_list]
+        assert processed[0] is mock_dbx_get_table.return_value
+        assert processed[1].name == "table_no_constraints"
+        assert tables == [
+            ("table_with_constraints", TableType.Regular),
+            ("table_no_constraints", TableType.Regular),
+        ]
 
     @patch("databricks.sdk.service.catalog.CatalogsAPI.list")
     def test_get_database_names_raw(self, mock_list):

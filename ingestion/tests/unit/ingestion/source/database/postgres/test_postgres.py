@@ -476,6 +476,8 @@ class PostgresUnitTest(TestCase):
     def test_close_connection(self, engine, connection):
         connection.return_value = True
         self.postgres_source.close()
+        self.assertIsNone(self.postgres_source.engine)
+        self.assertIsNone(self.postgres_source.connection_obj)
 
     def test_query_statement_source_default(self):
         """Test that default query statement source is pg_stat_statements"""

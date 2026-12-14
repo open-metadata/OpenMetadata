@@ -201,7 +201,10 @@ class TestProgressTrackerState:
 
     def test_reset_entity_does_not_raise_for_unknown_entity(self) -> None:
         tracker = ProgressTrackerState()
+        tracker.set_total("Table", 100)
         tracker.reset_entity("Unknown")  # Should not raise
+        assert list(tracker.get_all_progress()) == ["Table"]
+        assert tracker.get_progress("Table").total == 100
 
     def test_thread_safety(self) -> None:
         tracker = ProgressTrackerState()

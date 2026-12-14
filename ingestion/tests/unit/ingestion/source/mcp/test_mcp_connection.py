@@ -12,6 +12,7 @@
 Unit tests for MCP connection module
 """
 
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -229,7 +230,7 @@ class TestConnectToServersStep:
             servers=list(servers),
         )
 
-    def test_all_stdio_passes_without_connecting(self):
+    def test_all_stdio_passes_without_connecting(self, caplog):
         """All-Stdio config: nothing to connect to, step passes, no McpClient built."""
         connection = self._direct(
             McpServerConfig(name="a", transport=TransportType.Stdio, command="npx", args=["x"]),
@@ -238,9 +239,11 @@ class TestConnectToServersStep:
         manager = McpConnectionManager(connection)
         manager.test_server_connection = MagicMock()
 
-        _test_connect_to_servers(manager)  # must not raise
+        with caplog.at_level(logging.WARNING):
+            _test_connect_to_servers(manager)  # must not raise
 
         manager.test_server_connection.assert_not_called()
+        assert "Only Stdio MCP servers were discovered" in caplog.text
 
     def test_unreachable_http_still_fails(self):
         """A non-Stdio (HTTP) server that cannot connect must fail the step."""

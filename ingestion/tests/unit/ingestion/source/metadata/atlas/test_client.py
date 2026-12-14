@@ -71,9 +71,10 @@ class TestAtlasClientGetEntity(TestCase):
     @patch(f"{CLIENT_MODULE}.TrackedREST")
     def test_get_entity_with_single_guid_string_builds_one_param(self, _mock_rest):
         client = _build_client()
-        client.client.get = MagicMock(return_value={"entities": []})
+        response = {"entities": [{"guid": "b233b2ae-8a4a-44a3-b446-4027462b2cc6"}]}
+        client.client.get = MagicMock(return_value=response)
 
         guid = "b233b2ae-8a4a-44a3-b446-4027462b2cc6"
-        client.get_entity(guid)
+        assert client.get_entity(guid) == response
 
         client.client.get.assert_called_once_with("/atlas/v2/entity/bulk?guid=" + guid)

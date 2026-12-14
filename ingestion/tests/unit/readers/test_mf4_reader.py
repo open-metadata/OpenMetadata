@@ -108,6 +108,9 @@ class TestMF4DataFrameReader(TestCase):
         self.assertIsNotNone(result)
         self.assertIsNotNone(result.dataframes)
         self.assertIsNotNone(result.dataframes())
+        mock_mdf_class.assert_called_once_with("test.mf4")
+        self.assertEqual(result.raw_data, {"test_key": "test_value"})
+        self.assertEqual([df.to_dict("records") for df in result.dataframes()], [[{"test_key": "test_value"}]])
 
     @patch("asammdf.MDF")
     @patch("tempfile.NamedTemporaryFile")
@@ -145,6 +148,8 @@ class TestMF4DataFrameReader(TestCase):
         self.assertIsNotNone(result.dataframes)
         dataframes = result.dataframes()
         self.assertIsNotNone(dataframes)
+        self.assertEqual(result.raw_data, {"measurement_id": "TEST"})
+        self.assertEqual([df.to_dict("records") for df in dataframes], [[{"measurement_id": "TEST"}]])
 
     @patch("asammdf.MDF")
     @patch("gcsfs.GCSFileSystem")
@@ -176,6 +181,8 @@ class TestMF4DataFrameReader(TestCase):
         self.assertIsNotNone(result.dataframes)
         dataframes = result.dataframes()
         self.assertIsNotNone(dataframes)
+        self.assertEqual(result.raw_data, {"vehicle_id": "VEH_123"})
+        self.assertEqual([df.to_dict("records") for df in dataframes], [[{"vehicle_id": "VEH_123"}]])
 
     @patch("asammdf.MDF")
     @patch("adlfs.AzureBlobFileSystem")
@@ -212,3 +219,5 @@ class TestMF4DataFrameReader(TestCase):
         self.assertIsNotNone(result.dataframes)
         dataframes = result.dataframes()
         self.assertIsNotNone(dataframes)
+        self.assertEqual(result.raw_data, {"test_date": "2025-01-01"})
+        self.assertEqual([df.to_dict("records") for df in dataframes], [[{"test_date": "2025-01-01"}]])

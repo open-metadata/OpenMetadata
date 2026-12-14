@@ -91,10 +91,28 @@ def configure_logging():
 _last_package: dict = {"name": None}
 
 
+def _suite_of(directories: list[str]) -> str | None:
+    """The suite a test directory belongs to, below tests/integration.
+
+    Connector suites sit at ingestion/source/<type>/<connector>, package suites at ingestion/<package> or
+    workflow/<package>, and the rest at their first directory: ingestion/source/database/trino,
+    ingestion/ometa, workflow/usage, profiler.
+    """
+    depth = (
+        4
+        if directories[:2] == ["ingestion", "source"]
+        else 2
+        if directories[:1] in (["ingestion"], ["workflow"])
+        else 1
+    )
+    return "/".join(directories[: min(depth, len(directories))]) or None
+
+
 def _package_of(item) -> str | None:
-    """Top-level package under tests/integration, e.g. 'tests/integration/trino'."""
-    parts = item.nodeid.split("/")
-    return "/".join(parts[:3]) if len(parts) > 3 else None
+    """The suite package of a test, e.g. 'tests/integration/ingestion/source/database/trino'."""
+    parts = item.nodeid.split("::")[0].split("/")
+    suite = _suite_of(parts[2:-1])
+    return f"tests/integration/{suite}" if suite else None
 
 
 # Headroom below which image reuse stops being worth the risk of filling the disk.
@@ -166,19 +184,18 @@ def pytest_collection_modifyitems(config, items):
     SAME worker, allowing them to share module-scoped container fixtures.
 
     Examples:
-        tests/integration/mysql/test_metadata.py      -> xdist_group("mysql_suite")
-        tests/integration/postgres/test_metadata.py   -> xdist_group("postgres_suite")
-        tests/integration/ometa/test_domains.py       -> xdist_group("ometa_suite")
+        tests/integration/ingestion/source/database/mysql/test_metadata.py -> xdist_group("mysql_suite")
+        tests/integration/ingestion/source/database/postgres/test_metadata.py -> xdist_group("postgres_suite")
+        tests/integration/ingestion/ometa/test_domains.py -> xdist_group("ometa_suite")
     """
     for item in items:
         test_path = str(item.fspath)
 
         if "/integration/" in test_path:
-            parts = test_path.split("/integration/")
-            if len(parts) > 1:
-                source_name = parts[1].split("/")[0]
-                group_name = f"{source_name}_suite"
-                item.add_marker(pytest.mark.xdist_group(group_name))
+            directories = test_path.split("/integration/", 1)[1].split("/")[:-1]
+            suite = _suite_of(directories)
+            if suite:
+                item.add_marker(pytest.mark.xdist_group(f"{suite.rsplit('/', 1)[-1]}_suite"))
 
 
 # TODO: Will be addressed when cleaning up integration tests.

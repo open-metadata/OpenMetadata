@@ -269,16 +269,21 @@ class OpenLineageUnitTest(unittest.TestCase):
         """Test conversion with a valid event."""
         result = message_to_open_lineage_event(VALID_EVENT)
         self.assertIsInstance(result, OpenLineageEvent)
+        self.assertEqual(result.job, VALID_EVENT["job"])
+        self.assertEqual(result.run_facet, VALID_EVENT["run"])
+        self.assertEqual(result.event_type, VALID_EVENT["eventType"])
 
     def test_message_to_ol_event_missing_run_facets_parent_job_name(self):
         """Test that parent facet is optional - missing parent job name is allowed."""
         result = message_to_open_lineage_event(MISSING_RUN_FACETS_PARENT_JOB_NAME_EVENT)
         self.assertIsInstance(result, OpenLineageEvent)
+        self.assertEqual(result.run_facet, MISSING_RUN_FACETS_PARENT_JOB_NAME_EVENT["run"])
 
     def test_message_to_ol_event_malformed_nested_structure(self):
         """Test that parent facet is optional - malformed parent structure is allowed."""
         result = message_to_open_lineage_event(MALFORMED_NESTED_STRUCTURE_EVENT)
         self.assertIsInstance(result, OpenLineageEvent)
+        self.assertEqual(result.run_facet, MALFORMED_NESTED_STRUCTURE_EVENT["run"])
 
     def test_render_pipeline_name_falls_back_to_job_when_no_parent_facet(self):
         """Test that pipeline name uses job namespace/name when parent facet is absent."""
@@ -1375,16 +1380,15 @@ class OpenLineageUnitTest(unittest.TestCase):
     def test_prepare_passes_include_owners_to_owner_resolver(self):
         self.open_lineage_source.source_config.includeOwners = False
 
-        with (
-            patch.object(self.open_lineage_source, "_build_db_service_type_map", return_value={}),
-            patch("metadata.ingestion.source.pipeline.openlineage.metadata.OpenLineageOwnerResolver") as resolver_cls,
-        ):
+        with patch.object(self.open_lineage_source, "_build_db_service_type_map", return_value={}):
             self.open_lineage_source.prepare()
 
-        resolver_cls.assert_called_once_with(
-            self.open_lineage_source.metadata,
-            include_owners=False,
-            ownership_update_mode=self.open_lineage_source.source_config.ownershipUpdateMode,
+        owner_resolver = self.open_lineage_source._owner_resolver
+        assert owner_resolver.metadata is self.open_lineage_source.metadata
+        assert owner_resolver.include_owners is False
+        assert (
+            owner_resolver.ownership_update_mode.value
+            == self.open_lineage_source.source_config.ownershipUpdateMode.value
         )
 
     @patch("metadata.ingestion.source.pipeline.openlineage.metadata.OpenlineageSource._get_table_fqn_from_om")

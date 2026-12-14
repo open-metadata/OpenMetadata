@@ -1,5 +1,6 @@
 from unittest import TestCase
 
+from metadata.generated.schema.entity.data.table import DataType
 from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
 
 SQLTYPES = {
@@ -98,5 +99,6 @@ class DataTypeTest(TestCase):
         for types in SQLTYPES:
             with self.subTest(line=types):
                 col_type = ColumnTypeParser.get_column_type(types)
+                self.assertIn(col_type, {data_type.value for data_type in DataType} - {"NULL"}, msg=types)
                 col_type = True if col_type != "NULL" else False  # noqa: SIM210
                 self.assertTrue(col_type, msg=types)

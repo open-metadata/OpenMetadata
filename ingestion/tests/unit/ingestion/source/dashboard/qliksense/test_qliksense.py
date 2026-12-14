@@ -269,24 +269,22 @@ class QlikSenseUnitTest(TestCase):
     @pytest.mark.order(5)
     def test_include_owners_flag_enabled(self):
         """
-        Test that when includeOwners is True, owner information is processed
+        Qlik Sense does not resolve owners, so enabling includeOwners still yields none
         """
-        # Mock the source config to have includeOwners = True
         self.qliksense.source_config.includeOwners = True
 
-        # Test that owner information is processed when includeOwners is True
         self.assertTrue(self.qliksense.source_config.includeOwners)
+        assert self.qliksense.get_owner_ref(dashboard_details=MOCK_DASHBOARD_DETAILS) is None
 
     @pytest.mark.order(6)
     def test_include_owners_flag_disabled(self):
         """
-        Test that when includeOwners is False, owner information is not processed
+        With includeOwners disabled, Qlik Sense yields no owner
         """
-        # Mock the source config to have includeOwners = False
         self.qliksense.source_config.includeOwners = False
 
-        # Test that owner information is not processed when includeOwners is False
         self.assertFalse(self.qliksense.source_config.includeOwners)
+        assert self.qliksense.get_owner_ref(dashboard_details=MOCK_DASHBOARD_DETAILS) is None
 
     @pytest.mark.order(7)
     def test_include_owners_flag_in_config(self):
@@ -301,15 +299,16 @@ class QlikSenseUnitTest(TestCase):
     @pytest.mark.order(8)
     def test_include_owners_flag_affects_owner_processing(self):
         """
-        Test that the includeOwners flag affects how owner information is processed
+        Qlik Sense does not resolve owners, so includeOwners has no effect:
+        both flag values yield no owner
         """
-        # Test with includeOwners = True
         self.qliksense.source_config.includeOwners = True
         self.assertTrue(self.qliksense.source_config.includeOwners)
+        assert self.qliksense.get_owner_ref(dashboard_details=MOCK_DASHBOARD_DETAILS) is None
 
-        # Test with includeOwners = False
         self.qliksense.source_config.includeOwners = False
         self.assertFalse(self.qliksense.source_config.includeOwners)
+        assert self.qliksense.get_owner_ref(dashboard_details=MOCK_DASHBOARD_DETAILS) is None
 
     @pytest.mark.order(9)
     def test_get_dashboard_models_via_get_tables_and_keys(self):
@@ -505,6 +504,7 @@ class QlikSenseUnitTest(TestCase):
             self.qliksense._fetch_script_table_sources()
 
         mock_get.assert_called_once()
+        assert self.qliksense.script_table_sources == {"Sales": {"mydb.public.orders"}}
 
     def test_chart_source_state_populated(self):
         """Verify register_record_chart populates chart_source_state after yield_dashboard_chart."""

@@ -89,8 +89,9 @@ def test_standard_strategy_does_not_resolve_connection_arguments_before_the_buil
 
 def test_get_client_selects_the_standard_strategy_without_an_assume_role():
     with patch.object(AthenaStandardStrategy, "build", return_value=MagicMock()) as mock_build:
-        _ = AthenaConnection(_config()).client
+        client = AthenaConnection(_config()).client
 
+    assert client is mock_build.return_value
     mock_build.assert_called_once_with()
 
 
@@ -103,8 +104,9 @@ def test_get_client_selects_the_assume_role_strategy_with_an_assume_role():
     )
 
     with patch.object(AthenaAssumeRoleStrategy, "build", return_value=MagicMock()) as mock_build:
-        _ = AthenaConnection(config).client
+        client = AthenaConnection(config).client
 
+    assert client is mock_build.return_value
     mock_build.assert_called_once_with()
 
 

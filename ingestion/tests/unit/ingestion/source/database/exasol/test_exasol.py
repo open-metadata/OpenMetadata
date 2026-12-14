@@ -75,7 +75,11 @@ class ExasolUnitTest(TestCase):
     @patch("metadata.ingestion.source.database.common_db_source.CommonDbSourceService.connection")
     def test_close_connection(self, engine, connection):
         connection.return_value = True
+        self.assertIsNotNone(self.exasol_source.engine)
         self.exasol_source.close()
+        self.assertIsNone(self.exasol_source.engine)
+        self.assertIsNone(self.exasol_source.connection_obj)
+        self.assertEqual(self.exasol_source._connection_map, {})
 
 
 class ExasolUsageTest(TestCase):

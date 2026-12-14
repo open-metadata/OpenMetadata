@@ -119,4 +119,8 @@ class TestShippedBundleStaysInContract:
         if not folder.is_dir():
             pytest.skip(f"sample data bundle not present at {folder}")
 
-        assert AIGovernanceSampleData.load_optional(folder, metadata) is not None
+        loaded = AIGovernanceSampleData.load_optional(folder, metadata)
+
+        assert loaded is not None
+        assert loaded.fixture_folder == folder
+        assert (len(loaded.llm_models), len(loaded.mcp_servers), len(loaded.lineage)) == (6, 5, 11)

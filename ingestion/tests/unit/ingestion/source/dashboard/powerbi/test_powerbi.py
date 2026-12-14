@@ -1101,6 +1101,8 @@ class PowerBIUnitTest(TestCase):
             self.powerbi.create_dataflow_upstream_dataflow_lineage(MOCK_DATAMODEL_2, MOCK_DATAMODEL_ENTITY_2)
         )
         assert lineage_request[0].right is not None
+        edge = lineage_request[0].right.edge
+        assert (edge.fromEntity.id, edge.toEntity.id) == (MOCK_DATAMODEL_ENTITY.id, MOCK_DATAMODEL_ENTITY_2.id)
 
     @pytest.mark.order(6)
     def test_include_owners_flag_enabled(self):

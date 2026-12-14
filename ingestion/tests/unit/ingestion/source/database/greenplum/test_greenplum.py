@@ -74,7 +74,11 @@ class greenplumUnitTest(TestCase):  # noqa: N801
     @patch("metadata.ingestion.source.database.common_db_source.CommonDbSourceService.connection")
     def test_close_connection(self, engine, connection):
         connection.return_value = True
+        self.assertIsNotNone(self.greenplum_source.engine)
         self.greenplum_source.close()
+        self.assertIsNone(self.greenplum_source.engine)
+        self.assertIsNone(self.greenplum_source.connection_obj)
+        self.assertEqual(self.greenplum_source._connection_map, {})
 
     def test_query_view_names_and_types_includes_materialized_views(self):
         """

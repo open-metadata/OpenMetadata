@@ -238,8 +238,8 @@ class TestServiceSpec:
     def test_schema_declares_lineage_and_usage(self):
         """The UI offers a pipeline type only when the connection declares it."""
         declared = config()
-        assert declared.supportsLineageExtraction
-        assert declared.supportsUsageExtraction
+        assert declared.supportsLineageExtraction.root is True
+        assert declared.supportsUsageExtraction.root is True
 
     def test_rejects_foreign_connection_config(self):
         cockroach = {
@@ -346,8 +346,8 @@ class TestStoredProcedures:
 
     def test_routine_type_is_kept(self):
         routines = list_routines()
-        assert not routines["add_two"].is_function
-        assert routines["scale"].is_function
+        assert routines["add_two"].is_function is False
+        assert routines["scale"].is_function is True
 
     @pytest.mark.parametrize(
         ("filter_pattern", "expected"),

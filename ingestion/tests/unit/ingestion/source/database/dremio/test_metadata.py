@@ -140,9 +140,10 @@ class TestDeletion:
     def test_schemas_are_marked_deleted_after_a_complete_walk(self, make_source):
         source = make_source(CATALOG, source_config=DELETE_SCHEMAS)
         schemas_of(source, "reporting")
+        deletion = object()
 
-        with patch(DELETE_FROM_SOURCE, return_value=iter(())) as delete_entity_from_source:
-            list(source.mark_schemas_as_deleted())
+        with patch(DELETE_FROM_SOURCE, return_value=iter([deletion])) as delete_entity_from_source:
+            assert list(source.mark_schemas_as_deleted()) == [deletion]
 
         delete_entity_from_source.assert_called_once()
 
@@ -157,9 +158,10 @@ class TestDeletion:
         )
         schemas_of(source, "reporting")
         schemas_of(source, "lake")
+        deletion = object()
 
-        with patch(DELETE_FROM_SOURCE, return_value=iter(())) as delete_entity_from_source:
-            list(source.mark_schemas_as_deleted())
+        with patch(DELETE_FROM_SOURCE, return_value=iter([deletion])) as delete_entity_from_source:
+            assert list(source.mark_schemas_as_deleted()) == [deletion]
 
         delete_entity_from_source.assert_called_once()
 

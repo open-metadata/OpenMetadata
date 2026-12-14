@@ -106,7 +106,7 @@ class LookerUtilsTest(TestCase):
             gitHostURL="https://git.company.com",
         )
 
-        _clone_repo("owner/repo", "/test/path", github_creds)
+        assert _clone_repo("owner/repo", "/test/path", github_creds) is True
 
         expected_url = "https://x-oauth-basic:test_token@git.company.com/owner/repo.git"
         mock_clone_from.assert_called_once_with(expected_url, "/test/path", allow_unsafe_protocols=False)
@@ -129,7 +129,7 @@ class LookerUtilsTest(TestCase):
         )
 
         # repo_name passed from __init_repo: "{repositoryOwner}/{repositoryName}"
-        _clone_repo("payoneer/data-platform/Looker_Custom_Queries", "/test/path", azure_creds)
+        assert _clone_repo("payoneer/data-platform/Looker_Custom_Queries", "/test/path", azure_creds) is True
 
         expected_url = "https://my_pat_token@dev.azure.com/payoneer/data-platform/_git/Looker_Custom_Queries"
         mock_clone_from.assert_called_once_with(expected_url, "/test/path", allow_unsafe_protocols=False)
@@ -149,7 +149,7 @@ class LookerUtilsTest(TestCase):
             gitHostURL="https://myorg.visualstudio.com",
         )
 
-        _clone_repo("myorg/myproject/MyRepo", "/test/path", azure_creds)
+        assert _clone_repo("myorg/myproject/MyRepo", "/test/path", azure_creds) is True
 
         expected_url = "https://my_pat_token@myorg.visualstudio.com/myorg/myproject/_git/MyRepo"
         mock_clone_from.assert_called_once_with(expected_url, "/test/path", allow_unsafe_protocols=False)
@@ -164,7 +164,7 @@ class LookerUtilsTest(TestCase):
 
         gitlab_creds = GitlabCredentials(repositoryOwner="owner", repositoryName="repo", token="test_token")
 
-        _clone_repo("owner/repo", "/test/path", gitlab_creds)
+        assert _clone_repo("owner/repo", "/test/path", gitlab_creds) is True
 
         expected_url = "https://x-token-auth:test_token@gitlab.com/owner/repo.git"
         mock_clone_from.assert_called_once_with(expected_url, "/test/path", allow_unsafe_protocols=False)
@@ -184,7 +184,7 @@ class LookerUtilsTest(TestCase):
             gitHostURL="https://gitlab.internal.company.com",
         )
 
-        _clone_repo("owner/repo", "/test/path", gitlab_creds)
+        assert _clone_repo("owner/repo", "/test/path", gitlab_creds) is True
 
         expected_url = "https://x-token-auth:test_token@gitlab.internal.company.com/owner/repo.git"
         mock_clone_from.assert_called_once_with(expected_url, "/test/path", allow_unsafe_protocols=False)
@@ -204,7 +204,7 @@ class LookerUtilsTest(TestCase):
             branch="main",
         )
 
-        _clone_repo("owner/repo", "/test/path", bitbucket_creds)
+        assert _clone_repo("owner/repo", "/test/path", bitbucket_creds) is True
 
         expected_url = "https://x-token-auth:test_token@bitbucket.org/owner/repo.git"
         mock_clone_from.assert_called_once_with(expected_url, "/test/path", allow_unsafe_protocols=True)
@@ -225,7 +225,7 @@ class LookerUtilsTest(TestCase):
             gitHostURL="https://bitbucket.company.com",
         )
 
-        _clone_repo("owner/repo", "/test/path", bitbucket_creds)
+        assert _clone_repo("owner/repo", "/test/path", bitbucket_creds) is True
 
         expected_url = "https://x-token-auth:test_token@bitbucket.company.com/owner/repo.git"
         mock_clone_from.assert_called_once_with(expected_url, "/test/path", allow_unsafe_protocols=True)
@@ -245,7 +245,7 @@ class LookerUtilsTest(TestCase):
             gitHostURL="https://git.company.com:8080",
         )
 
-        _clone_repo("owner/repo", "/test/path", github_creds)
+        assert _clone_repo("owner/repo", "/test/path", github_creds) is True
 
         expected_url = "https://x-oauth-basic:test_token@git.company.com:8080/owner/repo.git"
         mock_clone_from.assert_called_once_with(expected_url, "/test/path", allow_unsafe_protocols=False)
@@ -265,7 +265,7 @@ class LookerUtilsTest(TestCase):
             gitHostURL="http://internal-git.company.com",
         )
 
-        _clone_repo("owner/repo", "/test/path", github_creds)
+        assert _clone_repo("owner/repo", "/test/path", github_creds) is True
 
         expected_url = "https://x-oauth-basic:test_token@internal-git.company.com/owner/repo.git"
         mock_clone_from.assert_called_once_with(expected_url, "/test/path", allow_unsafe_protocols=False)
@@ -280,7 +280,7 @@ class LookerUtilsTest(TestCase):
         github_creds = GitHubCredentials(repositoryOwner="owner", repositoryName="repo", token="test_token")
 
         with patch.object(Repo, "clone_from") as mock_clone_from:
-            _clone_repo("owner/repo", "/test/path", github_creds)
+            assert _clone_repo("owner/repo", "/test/path", github_creds) is True
             mock_clone_from.assert_not_called()
 
     @patch.object(shutil, "rmtree")
@@ -295,7 +295,7 @@ class LookerUtilsTest(TestCase):
 
         github_creds = GitHubCredentials(repositoryOwner="owner", repositoryName="repo", token="test_token")
 
-        _clone_repo("owner/repo", "/test/path", github_creds, overwrite=True)
+        assert _clone_repo("owner/repo", "/test/path", github_creds, overwrite=True) is True
 
         mock_rmtree.assert_called_once_with("/test/path", ignore_errors=True)
         expected_url = "https://x-oauth-basic:test_token@github.com/owner/repo.git"
@@ -312,7 +312,7 @@ class LookerUtilsTest(TestCase):
         no_git_creds = NoGitCredentials()
 
         # Should not raise an exception, but should log an error and not call clone_from
-        _clone_repo("owner/repo", "/test/path", no_git_creds)
+        assert _clone_repo("owner/repo", "/test/path", no_git_creds) is False
         mock_clone_from.assert_not_called()
 
     @patch.object(Repo, "clone_from")

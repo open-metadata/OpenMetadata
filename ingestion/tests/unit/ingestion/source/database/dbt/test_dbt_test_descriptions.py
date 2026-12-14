@@ -161,8 +161,9 @@ class TestDbtTestCaseDescriptionOnReIngestion:
     def test_nothing_is_patched_when_dbt_has_no_description(self):
         source = _make_dbt_source(existing_entity=_make_existing_test_case(), update_descriptions=True)
 
-        _run_create_test_case(source, _make_generic_test_node(meta={}))
+        results = _run_create_test_case(source, _make_generic_test_node(meta={}))
 
+        assert results == []
         source.metadata.patch_description.assert_not_called()
 
     def test_existing_test_definition_description_is_never_patched(self):

@@ -747,6 +747,8 @@ class TableauUnitTest(TestCase):
             # This would typically be tested in the yield_dashboard method
             # For now, we'll test the configuration is properly set
             self.assertTrue(self.tableau.source_config.includeOwners)
+            assert self.tableau.get_owner_ref(MOCK_DASHBOARD).root[0].name == "Dashboard Owner"
+            mock_get_ref.assert_called_once_with("samplemail@sample.com")
 
     def test_include_owners_flag_disabled(self):
         """
@@ -757,6 +759,15 @@ class TableauUnitTest(TestCase):
 
         # Test that owner information is not processed when includeOwners is False
         self.assertFalse(self.tableau.source_config.includeOwners)
+        with patch.object(
+            self.tableau.metadata,
+            "get_reference_by_email",
+            side_effect=lambda email: EntityReferenceList(
+                root=[EntityReference(id=uuid.uuid4(), name=email, type="user")]
+            ),
+        ):
+            owners = self.tableau.get_owner_ref(MOCK_DASHBOARD)
+        assert owners is None
 
     def test_include_owners_flag_in_config(self):
         """
@@ -774,10 +785,28 @@ class TableauUnitTest(TestCase):
         # Test with includeOwners = True
         self.tableau.source_config.includeOwners = True
         self.assertTrue(self.tableau.source_config.includeOwners)
+        with patch.object(
+            self.tableau.metadata,
+            "get_reference_by_email",
+            side_effect=lambda email: EntityReferenceList(
+                root=[EntityReference(id=uuid.uuid4(), name=email, type="user")]
+            ),
+        ):
+            owners = self.tableau.get_owner_ref(MOCK_DASHBOARD)
+        assert owners.root[0].name == "samplemail@sample.com"
 
         # Test with includeOwners = False
         self.tableau.source_config.includeOwners = False
         self.assertFalse(self.tableau.source_config.includeOwners)
+        with patch.object(
+            self.tableau.metadata,
+            "get_reference_by_email",
+            side_effect=lambda email: EntityReferenceList(
+                root=[EntityReference(id=uuid.uuid4(), name=email, type="user")]
+            ),
+        ):
+            owners = self.tableau.get_owner_ref(MOCK_DASHBOARD)
+        assert owners is None
 
     def test_get_table_entities_from_api_with_none_db_service_entity(self):
         """
@@ -1247,17 +1276,18 @@ class TableauUnitTest(TestCase):
         )
         with patch.object(self.tableau, "_get_datamodel", return_value=mock_data_model_entity):  # noqa: SIM117
             with patch.object(
-                self.tableau, "_get_datamodel_table_lineage", return_value=iter([])
+                self.tableau, "_get_datamodel_table_lineage", return_value=iter(["via published datasource"])
             ) as mock_datasource_lineage:
                 with patch.object(
-                    self.tableau, "_get_table_datamodel_lineage", return_value=iter([])
+                    self.tableau, "_get_table_datamodel_lineage", return_value=iter(["via upstream table"])
                 ) as mock_table_lineage:
-                    list(self.tableau.yield_dashboard_lineage_details(mock_dashboard))
+                    results = list(self.tableau.yield_dashboard_lineage_details(mock_dashboard))
                     mock_datasource_lineage.assert_called_once()
                     mock_table_lineage.assert_called_once()
+        assert results == ["via published datasource", "via upstream table"]
 
     def _lineage_paths(self, datamodel: DataSource):
-        """Run lineage for one embedded datasource and return the mocks of both table paths."""
+        """Run lineage for one embedded datasource and return the mocks of both table paths and what it yielded."""
         dashboard = TableauDashboard(id="wb-001", name="Test Workbook", dataModels=[datamodel])
         entity = DashboardDataModel(
             id=uuid.uuid4(),
@@ -1268,11 +1298,13 @@ class TableauUnitTest(TestCase):
         )
         with (
             patch.object(self.tableau, "_get_datamodel", return_value=entity),
-            patch.object(self.tableau, "_get_datamodel_table_lineage", return_value=iter([])) as through_published,
-            patch.object(self.tableau, "_get_table_datamodel_lineage", return_value=iter([])) as direct,
+            patch.object(
+                self.tableau, "_get_datamodel_table_lineage", return_value=iter(["through published"])
+            ) as through_published,
+            patch.object(self.tableau, "_get_table_datamodel_lineage", return_value=iter(["direct"])) as direct,
         ):
-            list(self.tableau.yield_dashboard_lineage_details(dashboard))
-        return through_published, direct
+            results = list(self.tableau.yield_dashboard_lineage_details(dashboard))
+        return through_published, direct, results
 
     def test_tables_read_through_a_published_datasource_are_not_linked_to_the_embedded_one(self):
         """The Metadata API lists a published datasource's tables among the embedded one's too."""
@@ -1283,9 +1315,10 @@ class TableauUnitTest(TestCase):
             upstreamDatasources=[DataSource(id="ds-published", name="Published", upstreamTables=tables)],
             upstreamTables=tables,
         )
-        through_published, direct = self._lineage_paths(datamodel)
+        through_published, direct, results = self._lineage_paths(datamodel)
         through_published.assert_called_once()
         direct.assert_not_called()
+        assert results == ["through published"]
 
     def test_only_the_embedded_datasources_own_tables_are_linked_to_it(self):
         shared = UpstreamTable(id="tbl-shared", luid="luid-shared", name="shared")
@@ -1296,7 +1329,7 @@ class TableauUnitTest(TestCase):
             upstreamDatasources=[DataSource(id="ds-published", name="Published", upstreamTables=[shared])],
             upstreamTables=[shared, own],
         )
-        _, direct = self._lineage_paths(datamodel)
+        _, direct, _ = self._lineage_paths(datamodel)
         direct.assert_called_once()
         assert [table.id for table in direct.call_args.kwargs["datamodel"].upstreamTables] == ["tbl-own"]
         assert direct.call_args.kwargs["upstream_data_model"] is datamodel

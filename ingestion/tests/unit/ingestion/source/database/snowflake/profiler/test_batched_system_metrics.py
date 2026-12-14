@@ -416,9 +416,10 @@ def test_history_stream_closes_the_cursor_when_consumption_stops(dynamic):
         session, ["orders"], SnowflakeConnection.model_construct(accountUsageSchema="SNOWFLAKE.ACCOUNT_USAGE")
     )
 
-    next(stream)
+    first = next(stream)
     stream.close()
 
+    assert (first.database_name, first.schema_name, first.rows_inserted) == (DATABASE, SCHEMA, 1)
     assert result.closed
 
 

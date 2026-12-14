@@ -397,11 +397,14 @@ class TestSftpConnectionModule(TestCase):
         self.assertEqual(client.sftp, mock_sftp_instance)
         self.assertEqual(client.transport, mock_transport_instance)
 
-    @patch("metadata.ingestion.source.drive.sftp.connection._parse_private_key")
     @patch("metadata.ingestion.source.drive.sftp.connection.Transport")
     @patch("metadata.ingestion.source.drive.sftp.connection.SFTPClient")
-    def test_get_connection_key_auth(self, mock_sftp_client, mock_transport, mock_parse_key):
+    def test_get_connection_key_auth(self, mock_sftp_client, mock_transport):
         """Test get_connection with key auth"""
+        import io
+
+        import paramiko
+
         from metadata.ingestion.source.drive.sftp.connection import (
             SftpConnection as SftpConnectionHandler,
         )
@@ -410,22 +413,25 @@ class TestSftpConnectionModule(TestCase):
         mock_transport.return_value = mock_transport_instance
         mock_sftp_instance = MagicMock()
         mock_sftp_client.from_transport.return_value = mock_sftp_instance
-        mock_pkey = MagicMock()
-        mock_parse_key.return_value = mock_pkey
+        key = paramiko.RSAKey.generate(1024)
+        pem = io.StringIO()
+        key.write_private_key(pem)
 
         connection = SftpConnection(
             host="localhost",
             port=2222,
-            authType=PrivateKeyAuthentication(
-                username="user",
-                privateKey="-----BEGIN RSA PRIVATE KEY-----\ntest\n-----END RSA PRIVATE KEY-----",
-            ),
+            authType=PrivateKeyAuthentication(username="user", privateKey=pem.getvalue()),
         )
 
-        client = SftpConnectionHandler(connection)._get_client()  # noqa: F841
+        client = SftpConnectionHandler(connection)._get_client()
 
         mock_transport.assert_called_once_with(("localhost", 2222))
-        mock_transport_instance.connect.assert_called_once_with(username="user", pkey=mock_pkey)
+        mock_transport_instance.connect.assert_called_once()
+        connect_kwargs = mock_transport_instance.connect.call_args.kwargs
+        assert connect_kwargs["username"] == "user"
+        assert connect_kwargs["pkey"].get_fingerprint() == key.get_fingerprint()
+        self.assertEqual(client.sftp, mock_sftp_instance)
+        self.assertEqual(client.transport, mock_transport_instance)
 
     @patch("metadata.ingestion.source.drive.sftp.connection.paramiko")
     def test_parse_private_key_rsa(self, mock_paramiko):
@@ -595,7 +601,7 @@ class TestConfigOptions(TestCase):
             host="localhost",
             authType=UsernamePasswordAuthentication(username="user", password="pass"),
         )
-        self.assertFalse(connection.structuredDataFilesOnly)
+        assert connection.structuredDataFilesOnly is False
 
     def test_structured_data_files_only_enabled(self):
         """Test structuredDataFilesOnly can be enabled"""
@@ -604,7 +610,7 @@ class TestConfigOptions(TestCase):
             authType=UsernamePasswordAuthentication(username="user", password="pass"),
             structuredDataFilesOnly=True,
         )
-        self.assertTrue(connection.structuredDataFilesOnly)
+        assert connection.structuredDataFilesOnly is True
 
     def test_extract_sample_data_default(self):
         """Test extractSampleData defaults to False"""
@@ -612,7 +618,7 @@ class TestConfigOptions(TestCase):
             host="localhost",
             authType=UsernamePasswordAuthentication(username="user", password="pass"),
         )
-        self.assertFalse(connection.extractSampleData)
+        assert connection.extractSampleData is False
 
     def test_extract_sample_data_enabled(self):
         """Test extractSampleData can be enabled"""
@@ -621,7 +627,7 @@ class TestConfigOptions(TestCase):
             authType=UsernamePasswordAuthentication(username="user", password="pass"),
             extractSampleData=True,
         )
-        self.assertTrue(connection.extractSampleData)
+        assert connection.extractSampleData is True
 
     def test_both_options_enabled(self):
         """Test both options can be enabled together"""
@@ -631,8 +637,8 @@ class TestConfigOptions(TestCase):
             structuredDataFilesOnly=True,
             extractSampleData=True,
         )
-        self.assertTrue(connection.structuredDataFilesOnly)
-        self.assertTrue(connection.extractSampleData)
+        assert connection.structuredDataFilesOnly is True
+        assert connection.extractSampleData is True
 
 
 class TestSampleDataIngestion(TestCase):

@@ -139,3 +139,10 @@ def test_uninstall_is_idempotent(registry):
     intro.install()
     intro.uninstall()
     intro.uninstall()  # must not raise
+
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    assert event.contains(Engine, "before_cursor_execute", intro._before) is False
+    assert event.contains(Engine, "after_cursor_execute", intro._after) is False
+    assert event.contains(Engine, "handle_error", intro._error) is False

@@ -24,16 +24,16 @@ class _FakeReporter:
         return self._line
 
 
-def test_emit_report_skips_reporters_with_no_data():
-    with patch("metadata.ingestion.diagnostics.reporting.summary.emit_log") as spy:
+def test_emit_report_skips_reporters_with_no_data(caplog):
+    with caplog.at_level(logging.DEBUG, logger="metadata.Diagnostics"):
         emit_report([_FakeReporter(None)])
-    spy.assert_not_called()
+    assert caplog.records == []
 
 
-def test_emit_report_emits_a_non_empty_line():
-    with patch("metadata.ingestion.diagnostics.reporting.summary.emit_log") as spy:
+def test_emit_report_emits_a_non_empty_line(caplog):
+    with caplog.at_level(logging.DEBUG, logger="metadata.Diagnostics"):
         emit_report([_FakeReporter("diag.time_budget elapsed=1.0s")])
-    spy.assert_called_once_with(logging.INFO, "diag.time_budget elapsed=1.0s")
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [(logging.INFO, "diag.time_budget elapsed=1.0s")]
 
 
 def test_emit_report_emits_only_reporters_that_have_data():

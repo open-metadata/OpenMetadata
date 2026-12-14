@@ -118,7 +118,9 @@ def test_an_unresolvable_host_is_diagnosed():
     error = requests.ConnectionError("Failed to resolve 'mstr.internal'")
     error.__cause__ = socket.gaierror(-2, "Name or service not known")
 
-    assert MICROSTRATEGY_ERRORS.classify(error) is not None
+    diagnosis = MICROSTRATEGY_ERRORS.classify(error)
+    assert diagnosis is not None
+    assert diagnosis.title == "Host could not be resolved"
 
 
 @pytest.mark.parametrize(

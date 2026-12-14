@@ -57,6 +57,7 @@ def test_get_connection_url_returns_a_url_object():
     # only a URL object is guaranteed to bypass make_url's regex re-parsing.
     url = get_connection_url(_config("my-project"))
     assert isinstance(url, URL)
+    assert url == URL.create("bigquery", host="my-project", query={"location": "us"})
 
 
 def test_get_connection_url_uses_default_scheme_when_unset():

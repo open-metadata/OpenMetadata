@@ -53,6 +53,8 @@ from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.models.ometa_lineage import OMetaFQNLineageRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.progress.modes import TotalsDeclarer
+from metadata.ingestion.progress.registry import ProgressRegistry
 from metadata.ingestion.source.pipeline.dbtcloud.client import build_created_at_range
 from metadata.ingestion.source.pipeline.dbtcloud.metadata import (
     DEFAULT_TASK_NAME,
@@ -563,31 +565,31 @@ class DBTCloudUnitTest(TestCase):
         self.assertEqual([EXPECTED_JOB_DETAILS], results)
 
     def test_declare_progress_totals_sets_pipeline_total(self):
-        totals = MagicMock()
+        registry = ProgressRegistry()
         with patch.object(self.dbtcloud.client, "get_jobs_count", return_value=5):
-            self.dbtcloud.declare_progress_totals(totals)
-        totals.set_total.assert_called_once_with("Pipeline", 5)
+            self.dbtcloud.declare_progress_totals(TotalsDeclarer(registry))
+        assert registry.global_counters() == [("Pipeline", 0, 5)]
 
     def test_declare_progress_totals_skips_when_none(self):
-        totals = MagicMock()
+        registry = ProgressRegistry()
         with patch.object(self.dbtcloud.client, "get_jobs_count", return_value=None):
-            self.dbtcloud.declare_progress_totals(totals)
-        totals.set_total.assert_not_called()
+            self.dbtcloud.declare_progress_totals(TotalsDeclarer(registry))
+        assert registry.global_counters() == []
 
     def test_declare_progress_totals_skips_when_zero(self):
-        totals = MagicMock()
+        registry = ProgressRegistry()
         with patch.object(self.dbtcloud.client, "get_jobs_count", return_value=0):
-            self.dbtcloud.declare_progress_totals(totals)
-        totals.set_total.assert_not_called()
+            self.dbtcloud.declare_progress_totals(TotalsDeclarer(registry))
+        assert registry.global_counters() == []
 
     def test_declare_progress_totals_skips_when_pipeline_filter_configured(self):
-        totals = MagicMock()
+        registry = ProgressRegistry()
         with (
             patch.object(self.dbtcloud, "has_pipeline_filter", return_value=True),
             patch.object(self.dbtcloud.client, "get_jobs_count", return_value=5) as get_jobs_count,
         ):
-            self.dbtcloud.declare_progress_totals(totals)
-        totals.set_total.assert_not_called()
+            self.dbtcloud.declare_progress_totals(TotalsDeclarer(registry))
+        assert registry.global_counters() == []
         get_jobs_count.assert_not_called()
 
     def test_get_jobs_count_uses_job_ids_length(self):
@@ -2456,7 +2458,7 @@ class DBTCloudUnitTest(TestCase):
 
             list(self.dbtcloud.yield_pipeline_lineage_details(EXPECTED_JOB_DETAILS))
 
-        self.assertIsInstance(ctx.current_table_fqns, set)
+        self.assertEqual(ctx.current_table_fqns, {"local_redshift.dev.dbt_test_new.model_32"})
 
     def test_get_jobs_url_construction_with_project_id(self):
         """

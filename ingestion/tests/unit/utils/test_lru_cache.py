@@ -11,6 +11,8 @@ class TestLRUCache:
     def test_create_cache(self) -> None:
         cache = LRUCache(2)
         cache.put(1, 1)
+        assert len(cache) == 1
+        assert cache.get(1) == 1
 
     def test_get_fails_if_key_doesnt_exist(self) -> None:
         cache = LRUCache(2)

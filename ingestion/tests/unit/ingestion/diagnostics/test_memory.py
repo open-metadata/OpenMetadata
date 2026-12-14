@@ -91,11 +91,12 @@ def test_format_signed_bytes_has_explicit_sign():
     assert format_signed_bytes(None) == "?"
 
 
-def test_ring_buffer_captures_growth():
+def test_ring_buffer_captures_growth(monkeypatch):
     tracker = MemoryTracker()
-    # Take two samples — the delta API should not crash regardless of
-    # actual rss growth.
+    # Pin the rss readings so the delta reflects the samples, not this process.
+    monkeypatch.setattr(tracker, "_read_rss", iter([100 * 1024, 101 * 1024]).__next__)
     tracker.sample()
     tracker.sample()
     delta = tracker.rss_delta_bytes_since(30.0)
     assert isinstance(delta, int)
+    assert delta == 1024

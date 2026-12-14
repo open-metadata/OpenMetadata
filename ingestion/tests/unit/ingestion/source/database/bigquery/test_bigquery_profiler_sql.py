@@ -30,6 +30,7 @@ from metadata.profiler.interface.sqlalchemy.profiler_interface import (
 )
 from metadata.profiler.metrics.registry import Metrics
 from metadata.profiler.metrics.static.unique_count import UniqueCount
+from metadata.profiler.orm.functions.unique_count import UNIQUE_COUNT_GROUP_ALIAS
 
 TABLE_NAME = "users"
 # Mirrors BigQueryProfilerInterface._get_struct_columns, which names a STRUCT subfield
@@ -174,7 +175,8 @@ def test_countif_column_is_untyped():
     metric_query = UniqueCount(sa.Column(NESTED_COLUMN, sa.String)).query(sample=None, session=session)
 
     countif_operand = next(iter(metric_query.element.clauses))
-    assert isinstance(countif_operand.left.type, NullType)
+    assert countif_operand.left.name == UNIQUE_COUNT_GROUP_ALIAS
+    assert type(countif_operand.left.type) is NullType
 
 
 def test_non_bigquery_dialects_keep_the_grouped_having_implementation():

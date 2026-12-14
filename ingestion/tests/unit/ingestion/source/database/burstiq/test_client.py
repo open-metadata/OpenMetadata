@@ -10,6 +10,7 @@
 #  limitations under the License.
 """Unit tests for BurstIQClient system-wallet validation used by test connection."""
 
+import logging
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -62,11 +63,22 @@ def test_validate_system_wallet_invalid_raises_actionable_error():
     assert "does not exist" in message
 
 
-def test_validate_system_wallet_valid_passes():
+def test_validate_system_wallet_valid_passes(caplog):
     client = _build_client(wallet_id=WALLET_ID)
 
-    with patch.object(client, "_make_request", return_value=[]):
+    with (
+        patch.object(client, "_make_request", return_value=[]) as mock_req,
+        caplog.at_level(logging.DEBUG, logger="metadata.Ingestion"),
+    ):
         client.validate_system_wallet()
+
+    mock_req.assert_called_once_with(
+        "GET",
+        "/api/metadata/dictionary",
+        params={"limit": 1},
+        headers={"biq_system_wallet_id": WALLET_ID},
+    )
+    assert "deferred to GetDictionaries" not in caplog.text
 
 
 def test_validate_system_wallet_absent_raises():
@@ -89,13 +101,18 @@ def test_validate_system_wallet_passes_wallet_header_explicitly():
     assert mock_req.call_args.kwargs["headers"]["biq_system_wallet_id"] == WALLET_ID
 
 
-def test_validate_system_wallet_defers_non_wallet_error():
+def test_validate_system_wallet_defers_non_wallet_error(caplog):
     """Non-wallet 400 errors must not raise — deferred to GetDictionaries step."""
     client = _build_client(wallet_id=WALLET_ID)
     privilege_error = _http_error('{"status":400,"message":"user lacks read privileges"}')
 
-    with patch.object(client, "_make_request", side_effect=privilege_error):
+    with (
+        patch.object(client, "_make_request", side_effect=privilege_error),
+        caplog.at_level(logging.DEBUG, logger="metadata.Ingestion"),
+    ):
         client.validate_system_wallet()
+
+    assert "System wallet validation deferred to GetDictionaries (non-wallet error)" in caplog.text
 
 
 def test_validate_system_wallet_reraises_network_error():

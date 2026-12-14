@@ -1466,9 +1466,12 @@ class TestViewLineage:
 
     def test_view_lineage_can_be_turned_off(self, lineage_source):
         lineage_source.source_config.processViewLineage = False
+        tables = {"cat.s.src": a_table("src"), "cat.s.tgt": a_table("tgt")}
 
         with self._parse_views(lineage_source, Either(right=None)) as parse:
-            run(lineage_source)
+            results = run(lineage_source, [table_row("cat.s.src", "cat.s.tgt")], tables)
 
         parse.assert_not_called()
         lineage_source.metadata.yield_es_view_def.assert_not_called()
+        assert len(results) == 1
+        assert table_edges(results, tables) == [("cat.s.src", "cat.s.tgt")]

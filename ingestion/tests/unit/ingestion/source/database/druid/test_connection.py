@@ -76,3 +76,4 @@ def test_every_scheme_maps_to_an_installed_dialect(scheme):
     """
     connection = DruidConnectionConfig(scheme=scheme, hostPort="localhost:8082")
     assert make_url(DruidConnection.get_connection_url(connection)).get_dialect() is not None
+    assert make_url(DruidConnection.get_connection_url(connection)).get_dialect().name == "druid"

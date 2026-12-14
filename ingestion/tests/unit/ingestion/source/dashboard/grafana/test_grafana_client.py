@@ -85,8 +85,9 @@ class TestGrafanaApiClient(TestCase):
         mock_response.json.return_value = []
         mock_request.return_value = mock_response
 
-        self.client.search_dashboards(folder_id=5)
+        dashboards = self.client.search_dashboards(folder_id=5)
 
+        self.assertEqual(dashboards, [])
         mock_request.assert_called_once_with(
             method="GET",
             url="https://grafana.example.com/api/search",
@@ -232,7 +233,7 @@ class TestGrafanaApiClient(TestCase):
 
         result = self.client.test_connection()
 
-        self.assertFalse(result)
+        self.assertIs(result, False)
 
     def test_close_session(self):
         """Test closing the HTTP session"""
@@ -254,4 +255,4 @@ class TestGrafanaApiClient(TestCase):
         )
 
         session = client.session
-        self.assertFalse(session.verify)
+        self.assertIs(session.verify, False)

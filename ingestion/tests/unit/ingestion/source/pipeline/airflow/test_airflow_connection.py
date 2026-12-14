@@ -203,8 +203,9 @@ class TestBuildBasicAuthCallback:
     )
     def test_passes_host_and_credentials_to_jwt_exchange(self, mock_jwt):
         cb, _ = build_basic_auth_callback("http://my.airflow.com", "alice", "pw", False)
-        cb()
+        token, _ = cb()
         mock_jwt.assert_called_once_with("http://my.airflow.com", "alice", "pw", False)
+        assert token == f"Basic {base64.b64encode(b'alice:pw').decode()}"
 
 
 # ── build_gcp_token_callback ─────────────────────────────────────────────────
@@ -294,8 +295,9 @@ class TestBuildGcpTokenCallback:
         cb = build_gcp_token_callback(gcp_creds)
 
         with patch("google.auth.transport.requests.Request"):
-            cb()
+            token, _ = cb()
 
+        assert token == "tok"
         mock_impersonate.assert_not_called()
         mock_default.assert_called_once()
 

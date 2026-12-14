@@ -1944,6 +1944,13 @@ class DbtUnitTest(TestCase):
 
         mock_find_domain.assert_called_once()
         mock_patch_domain.assert_called_once()
+        patch_kwargs = mock_patch_domain.call_args.kwargs
+        self.assertIs(patch_kwargs["entity"], Table)
+        self.assertIs(patch_kwargs["source"], mock_table)
+        self.assertEqual(
+            [(ref.type, ref.name, ref.fullyQualifiedName) for ref in patch_kwargs["domains"].root],
+            [("domain", "Finance", "Finance")],
+        )
 
     def test_process_dbt_domain_no_domain(self):
         """
@@ -1957,7 +1964,14 @@ class DbtUnitTest(TestCase):
 
         self.dbt_source_obj.extracted_domains = {}
 
-        self.dbt_source_obj.process_dbt_domain(data_model_link)
+        with (
+            patch.object(self.dbt_source_obj.metadata, "patch_domain") as mock_patch_domain,
+            self.assertLogs(logger, level="DEBUG") as logs,
+        ):
+            self.dbt_source_obj.process_dbt_domain(data_model_link)
+
+        self.assertIn("No domain found for table service.db.schema.table1", "\n".join(logs.output))
+        mock_patch_domain.assert_not_called()
 
     @patch("metadata.ingestion.source.database.dbt.metadata.find_domain_by_name")
     def test_process_dbt_domain_entity_not_found(self, mock_find_domain):
@@ -1974,7 +1988,21 @@ class DbtUnitTest(TestCase):
 
         self.dbt_source_obj.extracted_domains = {"service.db.schema.table1": "NonExistentDomain"}
 
-        self.dbt_source_obj.process_dbt_domain(data_model_link)
+        with (
+            patch.object(self.dbt_source_obj.metadata, "patch_domain") as mock_patch_domain,
+            self.assertLogs(logger, level="WARNING") as logs,
+        ):
+            self.dbt_source_obj.process_dbt_domain(data_model_link)
+
+        self.assertEqual(
+            logs.output,
+            [
+                f"WARNING:{logger.name}:Domain 'NonExistentDomain' not found in OpenMetadata "
+                "for table service.db.schema.table1"
+            ],
+        )
+        mock_find_domain.assert_called_once_with(self.dbt_source_obj.metadata, "NonExistentDomain")
+        mock_patch_domain.assert_not_called()
 
     @patch("metadata.ingestion.ometa.ometa_api.OpenMetadata.patch_custom_properties")
     def test_process_dbt_custom_properties_success(self, mock_patch_custom_properties):
@@ -2009,6 +2037,11 @@ class DbtUnitTest(TestCase):
         self.dbt_source_obj.process_dbt_custom_properties(data_model_link)
 
         mock_patch_custom_properties.assert_called_once()
+        patch_kwargs = mock_patch_custom_properties.call_args.kwargs
+        self.assertIs(patch_kwargs["entity"], Table)
+        self.assertEqual(patch_kwargs["entity_id"], mock_table.id)
+        self.assertEqual(patch_kwargs["custom_properties"], {"dataRetentionDays": 90, "businessOwner": "john.doe"})
+        self.assertIs(patch_kwargs["force"], False)
 
     def test_process_dbt_custom_properties_no_properties(self):
         """
@@ -2022,7 +2055,14 @@ class DbtUnitTest(TestCase):
 
         self.dbt_source_obj.extracted_custom_properties = {}
 
-        self.dbt_source_obj.process_dbt_custom_properties(data_model_link)
+        with (
+            patch.object(self.dbt_source_obj.metadata, "patch_custom_properties") as mock_patch_custom_properties,
+            self.assertLogs(logger, level="DEBUG") as logs,
+        ):
+            self.dbt_source_obj.process_dbt_custom_properties(data_model_link)
+
+        self.assertIn("No custom_properties found for table service.db.schema.table1", "\n".join(logs.output))
+        mock_patch_custom_properties.assert_not_called()
 
     def test_validate_custom_properties_success(self):
         """
@@ -2123,6 +2163,8 @@ class DbtUnitTest(TestCase):
         is_valid, error = validate_date_time_format("15-01-2024", "yyyy-MM-dd", "date-cp")
         self.assertFalse(is_valid)
         self.assertIsNotNone(error)
+        self.assertIn("Expected 'yyyy-MM-dd'", error)
+        self.assertIn("time data '15-01-2024' does not match format '%Y-%m-%d'", error)
 
     def test_validate_enum_single_value_valid(self):
         """Test single enum value validation"""
@@ -2135,9 +2177,11 @@ class DbtUnitTest(TestCase):
     def test_validate_enum_single_value_invalid(self):
         """Test invalid single enum value"""
         config = {"values": ["option1", "option2"], "multiSelect": False}
-        is_valid, error, value = validate_enum_value("invalid", config)  # noqa: RUF059
+        is_valid, error, value = validate_enum_value("invalid", config)
         self.assertFalse(is_valid)
         self.assertIsNotNone(error)
+        self.assertEqual(error, "Invalid value 'invalid'. Allowed values: ['option1', 'option2']")
+        self.assertIsNone(value)
 
     def test_validate_enum_multi_select_all_valid(self):
         """Test multi-select enum with all valid values"""
@@ -2158,9 +2202,11 @@ class DbtUnitTest(TestCase):
     def test_validate_enum_multi_select_all_invalid(self):
         """Test multi-select enum with all invalid values"""
         config = {"values": ["opt1", "opt2"], "multiSelect": True}
-        is_valid, error, value = validate_enum_value(["bad1", "bad2"], config)  # noqa: RUF059
+        is_valid, error, value = validate_enum_value(["bad1", "bad2"], config)
         self.assertFalse(is_valid)
         self.assertIsNotNone(error)
+        self.assertEqual(error, "All values are invalid: ['bad1', 'bad2']. Allowed values: ['opt1', 'opt2']")
+        self.assertIsNone(value)
 
     def test_validate_table_structure_valid(self):
         """Test valid table structure"""
@@ -2306,6 +2352,7 @@ class DbtUnitTest(TestCase):
         with patch.object(self.dbt_source_obj.metadata, "get_by_name", return_value=mock_entity):
             result = find_entity_by_type_and_fqn(self.dbt_source_obj.metadata, "table", "service.db.schema.test_table")
             self.assertIsNotNone(result)
+            self.assertIs(result, mock_entity)
 
     def test_format_entity_reference(self):
         """Test entity reference formatting"""
@@ -2527,10 +2574,10 @@ class DbtUnitTest(TestCase):
             OpenMetadata(config.workflowConfig.openMetadataServerConfig),
         )
 
-        self.assertTrue(dbt_source.source_config.overrideLineage)
+        self.assertIs(dbt_source.source_config.overrideLineage, True)
 
         # Test default (when not set) is False
-        self.assertFalse(self.dbt_source_obj.source_config.overrideLineage)
+        self.assertIs(self.dbt_source_obj.source_config.overrideLineage, False)
 
     def test_constants_exposure_type_map(self):
         """Test ExposureTypeMap constant"""
@@ -2577,27 +2624,19 @@ class DbtUnitTest(TestCase):
                 "is_filtered",
                 return_value=MagicMock(is_filtered=False),
             ):
-                with patch(
-                    "metadata.ingestion.source.database.dbt.dbt_utils.get_dbt_model_name",
-                    return_value="test_source",
-                ):
-                    with patch(
-                        "metadata.ingestion.source.database.dbt.dbt_utils.get_corrected_name",
-                        side_effect=lambda x: x,
-                    ):
-                        with patch("metadata.utils.fqn.build") as mock_fqn_build:
-                            mock_fqn_build.return_value = "test.*.test_schema.test_source"
+                with patch("metadata.utils.fqn.build") as mock_fqn_build:
+                    mock_fqn_build.return_value = "test.*.test_schema.test_source"
 
-                            self.dbt_source_obj.parse_upstream_nodes(manifest_entities, mock_model_node)
+                    self.dbt_source_obj.parse_upstream_nodes(manifest_entities, mock_model_node)
 
-                            # Verify that schema_name="*" was used for source node
-                            calls = mock_fqn_build.call_args_list
-                            schema_name_used = None
-                            for call in calls:
-                                if "schema_name" in call[1]:
-                                    schema_name_used = call[1]["schema_name"]
-                                    break
-                            self.assertEqual(schema_name_used, "test_schema")
+                    # Verify that schema_name="*" was used for source node
+                    calls = mock_fqn_build.call_args_list
+                    schema_name_used = None
+                    for call in calls:
+                        if "schema_name" in call[1]:
+                            schema_name_used = call[1]["schema_name"]
+                            break
+                    self.assertEqual(schema_name_used, "test_schema")
 
     def test_yield_data_models_processes_sources_key(self):
         """Test that yield_data_models processes both nodes and sources keys from manifest"""
@@ -2656,28 +2695,20 @@ class DbtUnitTest(TestCase):
                 "_get_table_entity",
                 return_value=MOCK_TABLE_ENTITIES[0],
             ):
-                with patch(
-                    "metadata.ingestion.source.database.dbt.dbt_utils.get_dbt_model_name",
-                    return_value="test_source",
-                ):
-                    with patch(
-                        "metadata.ingestion.source.database.dbt.dbt_utils.get_corrected_name",
-                        side_effect=lambda x: x,
-                    ):
-                        with patch("metadata.utils.fqn.build") as mock_fqn_build:
-                            mock_fqn_build.return_value = "test_service.test_db.*.test_source"
+                with patch("metadata.utils.fqn.build") as mock_fqn_build:
+                    mock_fqn_build.return_value = "test_service.test_db.*.test_source"
 
-                            # Process the source node
-                            list(self.dbt_source_obj.yield_data_models(mock_dbt_objects))
+                    # Process the source node
+                    list(self.dbt_source_obj.yield_data_models(mock_dbt_objects))
 
-                            # Verify that schema_name="*" was used for source node
-                            calls = mock_fqn_build.call_args_list
-                            schema_name_used = None
-                            for call in calls:
-                                if "schema_name" in call[1]:
-                                    schema_name_used = call[1]["schema_name"]
-                                    break
-                            self.assertEqual(schema_name_used, "actual_schema")
+                    # Verify that schema_name="*" was used for source node
+                    calls = mock_fqn_build.call_args_list
+                    schema_name_used = None
+                    for call in calls:
+                        if "schema_name" in call[1]:
+                            schema_name_used = call[1]["schema_name"]
+                            break
+                    self.assertEqual(schema_name_used, "actual_schema")
 
     @patch("metadata.utils.tag_utils.get_ometa_tag_and_classification")
     @patch("metadata.utils.fqn.build")
@@ -2756,8 +2787,9 @@ class DbtUnitTest(TestCase):
         mock_dbt_objects.dbt_manifest.nodes = {"model.test.table1": mock_node}
         mock_dbt_objects.dbt_manifest.sources = {}
 
-        list(self.dbt_source_obj.yield_dbt_tags(mock_dbt_objects))
+        tags = list(self.dbt_source_obj.yield_dbt_tags(mock_dbt_objects))
 
+        self.assertEqual(tags, [])
         mock_fqn_build.assert_not_called()
 
     @patch("metadata.utils.tag_utils.get_ometa_tag_and_classification")
@@ -2898,20 +2930,12 @@ class DbtUnitTest(TestCase):
                 return_value=MagicMock(is_filtered=False),
             ):
                 with patch(
-                    "metadata.ingestion.source.database.dbt.metadata.get_dbt_model_name",
-                    return_value="snap_orders",
+                    "metadata.ingestion.source.database.dbt.metadata.fqn.build",
+                    side_effect=lambda *args, **kwargs: (
+                        f"dbt_test.{kwargs.get('database_name')}.{kwargs.get('schema_name')}.{kwargs.get('table_name')}"
+                    ),
                 ):
-                    with patch(
-                        "metadata.ingestion.source.database.dbt.metadata.get_corrected_name",
-                        side_effect=lambda x: x,
-                    ):
-                        with patch(
-                            "metadata.ingestion.source.database.dbt.metadata.fqn.build",
-                            side_effect=lambda *args, **kwargs: (
-                                f"dbt_test.{kwargs.get('database_name')}.{kwargs.get('schema_name')}.{kwargs.get('table_name')}"
-                            ),
-                        ):
-                            result = self.dbt_source_obj.parse_upstream_nodes(manifest_entities, model_node)
+                    result = self.dbt_source_obj.parse_upstream_nodes(manifest_entities, model_node)
 
         assert result == [expected_fqn], f"Expected lineage to resolve via target_schema 'snapshots', got: {result}"
 
@@ -4006,6 +4030,9 @@ class TestAddDbtTestResultSkipsCompiledOnly(TestCase):
             source.add_dbt_test_result(dbt_test)
 
         source.metadata.add_test_case_results.assert_called_once()
+        test_case_result = source.metadata.add_test_case_results.call_args.kwargs["test_results"]
+        assert test_case_result.testCaseStatus == TestCaseStatus.Success
+        assert test_case_result.result is None
 
     def test_parsed_pass_result_with_null_message_is_ingested(self):
         """
@@ -4121,6 +4148,9 @@ class TestAddDbtTestResultSkipsCompiledOnly(TestCase):
             source.add_dbt_test_result(dbt_test)
 
         source.metadata.add_test_case_results.assert_called_once()
+        test_case_result = source.metadata.add_test_case_results.call_args.kwargs["test_results"]
+        # 2026-07-22T09:27:12.979492Z, the nanoseconds truncated to microseconds
+        assert test_case_result.timestamp.root == 1784712432979
 
 
 class TestAddDbtTestResultNullMessage:
@@ -5501,13 +5531,17 @@ class TestDbtDataProducts:
         source.metadata.get_by_name.assert_not_called()
         source.metadata.add_assets_to_data_product.assert_not_called()
 
-    def test_unknown_product_is_skipped_never_created(self):
+    def test_unknown_product_is_skipped_never_created(self, caplog):
         source = self._source()
         source.extracted_data_products = {"service.db.schema.table1": ["Ghost"]}
         source.metadata.get_by_name.return_value = None
 
-        DbtSource.process_dbt_data_products(source, self._link())
+        with caplog.at_level(logging.WARNING):
+            DbtSource.process_dbt_data_products(source, self._link())
 
+        assert caplog.messages == [
+            "Data Product 'Ghost' not found in OpenMetadata for table service.db.schema.table1; skipping assignment"
+        ]
         source.metadata.add_assets_to_data_product.assert_not_called()
 
     def test_assignment_failure_is_a_bounded_warning(self, caplog):

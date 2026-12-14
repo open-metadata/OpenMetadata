@@ -213,10 +213,14 @@ class TestHexApiClient(TestCase):
         """The workspace id is looked up once per run, not per project"""
         self.client.client.get = MagicMock(return_value={"org": {"id": "ws-uuid"}})
 
-        self.client.get_project_url(Project(id="a", title="A"))
-        self.client.get_project_url(Project(id="b", title="B"))
+        url_a = self.client.get_project_url(Project(id="a", title="A"))
+        url_b = self.client.get_project_url(Project(id="b", title="B"))
 
         self.client.client.get.assert_called_once()
+        self.assertEqual(
+            (url_a, url_b),
+            ("https://app.hex.tech/ws-uuid/hex/a", "https://app.hex.tech/ws-uuid/hex/b"),
+        )
 
     def test_get_project_url_without_workspace_is_none(self):
         """No URL rather than a broken one when the workspace can't be resolved"""
@@ -335,16 +339,14 @@ class TestHexApiClient(TestCase):
         # The actual count depends on how the model validation works
         self.assertGreaterEqual(len(projects), 0)
 
-    @patch("metadata.ingestion.source.dashboard.hex.client.clean_uri")
-    def test_clean_uri_called(self, mock_clean_uri):
-        """Test that clean_uri is properly called"""
-        mock_clean_uri.return_value = "https://app.hex.tech"
+    def test_clean_uri_called(self):
+        """The client's base URL is the host with its trailing slash removed"""
+        config = HexConnection(type="Hex", hostPort="https://app.hex.tech/", token="test_token_123456")
 
-        with patch("metadata.ingestion.source.dashboard.hex.client.TrackedREST"):
-            client = HexApiClient(self.config)  # noqa: F841
+        with patch("metadata.ingestion.source.dashboard.hex.client.TrackedREST") as mock_rest:
+            HexApiClient(config)
 
-            # Verify clean_uri was called for initialization
-            mock_clean_uri.assert_called()
+            self.assertEqual(mock_rest.call_args[0][0].base_url, "https://app.hex.tech")
 
     def test_headers_configuration(self):
         """Test that proper headers are configured"""

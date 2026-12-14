@@ -289,8 +289,9 @@ def test_a_missing_tag_alone_is_not_reported_as_a_problem(tmp_path):
         "metadata.ingestion.source.mlmodel.mlflow.metadata.download_artifacts",
         return_value=write_mlmodel(tmp_path),
     ):
-        source._get_ml_features(make_run_data(), RUN_ID, MODEL_NAME, version)
+        features = source._get_ml_features(make_run_data(), RUN_ID, MODEL_NAME, version)
 
+    assert [f.name.root for f in features] == ["store_id", "week_of_year", "prior_sales"]
     source.status.warning.assert_not_called()
 
 
@@ -669,9 +670,9 @@ def test_a_complete_listing_still_reconciles_deletions():
 
     with patch(
         "metadata.ingestion.source.mlmodel.mlmodel_service.delete_entity_from_source",
-        return_value=iter([]),
+        return_value=iter(["delete stale model"]),
     ) as delete:
-        list(source.mark_mlmodels_as_deleted())
+        assert list(source.mark_mlmodels_as_deleted()) == ["delete stale model"]
 
     delete.assert_called_once()
 

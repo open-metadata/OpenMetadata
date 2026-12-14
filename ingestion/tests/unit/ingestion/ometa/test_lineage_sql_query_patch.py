@@ -173,10 +173,13 @@ class TestReturnLineageSkipsGraphGet:
 
     def test_add_lineage_default_fetches_graph(self):
         service = StubbedLineage(edge_lookup(None))
+        graph = {"entity": {"id": FROM_ID}, "downstreamEdges": [{"toEntity": TO_ID}]}
+        service.get_lineage_by_id.return_value = graph
 
-        service.add_lineage(id_request(), check_patch=True)
+        result = service.add_lineage(id_request(), check_patch=True)
 
         service.get_lineage_by_id.assert_called_once()
+        assert result == graph
 
     def test_add_lineage_by_name_skips_graph_get(self):
         # No pre-existing edge: the write must land as a PUT, not a PATCH.
@@ -198,8 +201,10 @@ class TestReturnLineageSkipsGraphGet:
 
     def test_add_lineage_by_name_default_fetches_graph(self):
         service = StubbedLineage(edge_lookup(None))
+        graph = {"entity": {"fullyQualifiedName": FROM_FQN}, "downstreamEdges": [{"toEntity": TO_ID}]}
+        service.get_lineage_by_name.return_value = graph
 
-        service.add_lineage_by_name(
+        result = service.add_lineage_by_name(
             from_entity_fqn=FROM_FQN,
             from_entity_type="table",
             to_entity_fqn=TO_FQN,
@@ -209,6 +214,7 @@ class TestReturnLineageSkipsGraphGet:
         )
 
         service.get_lineage_by_name.assert_called_once()
+        assert result == graph
 
 
 class TestEntityRefSummary:

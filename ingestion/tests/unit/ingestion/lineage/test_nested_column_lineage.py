@@ -343,9 +343,9 @@ def test_a_query_whose_subqueries_cannot_be_read_counts_as_having_them():
     unreadable = LineageParser("SELECT id FROM ds.users", Dialect.BIGQUERY)
     unreadable.parser._sql_holder = None
 
-    assert unparsed.has_subqueries
-    assert unreadable.has_subqueries
-    assert not LineageParser("SELECT id FROM ds.users", Dialect.BIGQUERY).has_subqueries
+    assert unparsed.has_subqueries is True
+    assert unreadable.has_subqueries is True
+    assert LineageParser("SELECT id FROM ds.users", Dialect.BIGQUERY).has_subqueries is False
 
 
 @pytest.mark.parametrize(

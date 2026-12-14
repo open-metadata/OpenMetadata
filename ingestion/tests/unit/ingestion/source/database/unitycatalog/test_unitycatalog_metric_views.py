@@ -361,6 +361,7 @@ def test_the_stage_emits_a_barrier_before_looking_the_view_up():
     records = _run(FakeSource(ORDERS_YAML))
 
     assert isinstance(records[0], Barrier)
+    assert [type(record) for record in records] == [Barrier, CreateMetricRequest, CreateMetricRequest]
 
 
 def test_the_stage_emits_one_metric_per_measure_linked_to_its_view():
@@ -588,4 +589,5 @@ def test_a_backtick_in_a_name_is_escaped_rather_than_closing_the_quoting():
 def test_an_empty_describe_result_falls_back_to_the_reduced_copy():
     source = StubbedUnityCatalogSource(REDUCED_YAML, json.dumps({"view_text": None}))
 
+    assert source.get_metric_view_text(VIEW) == REDUCED_YAML
     assert parse_metric_view(source.get_metric_view_text(VIEW)) is not None

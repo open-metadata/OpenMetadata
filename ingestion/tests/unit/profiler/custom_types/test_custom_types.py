@@ -79,7 +79,9 @@ class TestCustomTypes(TestCase):
 
     def test_bytea_to_hex(self):
         """test HexByteString correctly returns a string from a memoryview value"""
-        assert isinstance(self.session.query(User.config).first().config, str)
+        config = self.session.query(User.config).order_by(User.id).first().config
+        assert isinstance(config, str)
+        assert config == "foo"
 
     @classmethod
     def tearDownClass(cls) -> None:

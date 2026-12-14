@@ -48,6 +48,7 @@ from metadata.generated.schema.type.basic import FullyQualifiedEntityName, Uuid
 from metadata.generated.schema.type.entityLineage import EntitiesEdge, LineageDetails
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.dashboard.metabase.client import MetabaseClient
@@ -60,6 +61,7 @@ from metadata.ingestion.source.dashboard.metabase.models import (
     MetabaseDatabase,
     MetabaseDatabaseDetails,
     MetabaseTable,
+    MetabaseUser,
     Native,
 )
 from metadata.utils.constants import DEFAULT_DASHBOARD
@@ -191,6 +193,10 @@ EXPECTED_CHART_LINEAGE = AddLineageRequest(
         ),
         lineageDetails=LineageDetails(source=LineageSource.DashboardLineage),
     )
+)
+
+OWNERS = EntityReferenceList(
+    root=[EntityReference(id="5f6d7e8a-9b0c-4d3e-9c1a-1e2b4b6c8f4a", type="user", name="owner")]
 )
 
 MOCK_DASHBOARD_DETAILS = MetabaseDashboardDetails(
@@ -437,6 +443,13 @@ class MetabaseUnitTest(TestCase):
             )
             self.assertEqual(list(result), [])
 
+    def _resolve_owner(self) -> EntityReferenceList | None:
+        """Resolve the owner of a dashboard whose creator has a known email"""
+        self.metabase.client.get_user_details = lambda _: MetabaseUser(id="7", email="owner@example.com")
+        dashboard = MOCK_DASHBOARD_DETAILS.model_copy(update={"creator_id": "7"})
+        with patch.object(OpenMetadata, "get_reference_by_email", return_value=OWNERS):
+            return self.metabase.get_owner_ref(dashboard)
+
     def test_include_owners_flag_enabled(self):
         """
         Test that when includeOwners is True, owner information is processed
@@ -446,6 +459,7 @@ class MetabaseUnitTest(TestCase):
 
         # Test that owner information is processed when includeOwners is True
         self.assertTrue(self.metabase.source_config.includeOwners)
+        self.assertEqual(self._resolve_owner(), OWNERS)
 
     def test_include_owners_flag_disabled(self):
         """
@@ -456,6 +470,7 @@ class MetabaseUnitTest(TestCase):
 
         # Test that owner information is not processed when includeOwners is False
         self.assertFalse(self.metabase.source_config.includeOwners)
+        self.assertIsNone(self._resolve_owner())
 
     def test_include_owners_flag_in_config(self):
         """
@@ -473,10 +488,12 @@ class MetabaseUnitTest(TestCase):
         # Test with includeOwners = True
         self.metabase.source_config.includeOwners = True
         self.assertTrue(self.metabase.source_config.includeOwners)
+        self.assertEqual(self._resolve_owner(), OWNERS)
 
         # Test with includeOwners = False
         self.metabase.source_config.includeOwners = False
         self.assertFalse(self.metabase.source_config.includeOwners)
+        self.assertIsNone(self._resolve_owner())
 
     def test_dataset_query_string_parsing(self):
         """

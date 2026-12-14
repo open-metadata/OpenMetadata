@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-25 (initial)
 - **Deciders:** ulixius9
-- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/ssrs/test_ssrs.py` (`TestSsrsOutageProtection`), `ingestion/tests/integration/ssrs/test_outage_nodrop.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/ssrs/test_ssrs.py` (`TestSsrsOutageProtection`), `ingestion/tests/integration/ingestion/source/dashboard/ssrs/test_outage_nodrop.py`
 - **Related:** #38362, ADR:2026-10-30-an-empty-seen-set-deletes-the-scope-only-when-the-connector-confirms-its-listing, ADR:2026-11-05-microstrategy-charts-are-named-by-dossier-and-the-search-is-paged
 
 ## Context

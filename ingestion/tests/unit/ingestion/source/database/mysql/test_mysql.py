@@ -110,6 +110,8 @@ class MysqlUnitTest(TestCase):
     def test_close_connection(self, engine, connection):
         connection.return_value = True
         self.mysql_source.close()
+        self.assertIsNone(self.mysql_source.engine)
+        self.assertIsNone(self.mysql_source.connection_obj)
 
     @patch("metadata.ingestion.source.database.common_db_source.CommonDbSourceService.connection")
     def test_get_stored_procedures(self, connection):

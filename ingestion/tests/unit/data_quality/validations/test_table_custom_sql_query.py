@@ -207,6 +207,7 @@ class TestTableCustomSQLQueryValidator(unittest.TestCase):
         result = self.validator._replace_where_clause(sql, partition_expr)
 
         self.assertIsNotNone(result)
+        self.assertEqual(result, "SELECT FROM WHERE status = 'active'")
 
     def test_case_insensitive_keywords(self):
         """Test that keyword matching is case insensitive"""

@@ -249,8 +249,10 @@ class TestBackfillDetection:
         client = tableau_client(tableau_server(["wb-1"]))
 
         client.cache_custom_sql_tables()
-        client.get_datasources("wb-1")
+        datasources = client.get_datasources("wb-1")
 
+        assert [datasource.id for datasource in datasources] == ["ds-wb-1"]
+        assert client.get_custom_sql_table_queries("ds-wb-1") == ["SELECT * FROM orders"]
         assert not client.metadata_api_backfill_running
 
     def test_an_error_without_a_code_is_not_a_backfill(self):

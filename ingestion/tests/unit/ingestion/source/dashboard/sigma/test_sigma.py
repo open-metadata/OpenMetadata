@@ -77,6 +77,7 @@ from metadata.ingestion.source.dashboard.sigma.models import (
     Elements,
     ElementsResponse,
     NodeDetails,
+    OwnerDetails,
     Workbook,
     WorkbookDetails,
     WorkbookQueriesResponse,
@@ -335,6 +336,15 @@ class SigmaUnitTest(TestCase):
         for expected, original in zip(EXPECTED_CHARTS, chart_list):  # noqa: B905
             self.assertEqual(expected, original)
 
+    def _owner_ref_of_an_owned_workbook(self):
+        self.sigma.client.get_owner_detail = lambda owner_id: OwnerDetails(
+            organizationId="org", email=f"{owner_id}@Example.com"
+        )
+        self.sigma.metadata.get_reference_by_email = lambda email: EntityReferenceList(
+            root=[EntityReference(id=str(uuid5(NAMESPACE_URL, email)), type="user", name=email)]
+        )
+        return self.sigma.get_owner_ref(MOCK_DASHBOARD_DETAILS.model_copy(update={"ownerId": "Owner1"}))
+
     def test_include_owners_flag_enabled(self):
         """
         Test that when includeOwners is True, owner information is processed
@@ -344,6 +354,7 @@ class SigmaUnitTest(TestCase):
 
         # Test that owner information is processed when includeOwners is True
         self.assertTrue(self.sigma.source_config.includeOwners)
+        assert self._owner_ref_of_an_owned_workbook().root[0].name == "owner1@example.com"
 
     def test_include_owners_flag_disabled(self):
         """
@@ -354,6 +365,7 @@ class SigmaUnitTest(TestCase):
 
         # Test that owner information is not processed when includeOwners is False
         self.assertFalse(self.sigma.source_config.includeOwners)
+        assert self._owner_ref_of_an_owned_workbook() is None
 
     def test_include_owners_flag_in_config(self):
         """
@@ -371,10 +383,12 @@ class SigmaUnitTest(TestCase):
         # Test with includeOwners = True
         self.sigma.source_config.includeOwners = True
         self.assertTrue(self.sigma.source_config.includeOwners)
+        assert self._owner_ref_of_an_owned_workbook().root[0].name == "owner1@example.com"
 
         # Test with includeOwners = False
         self.sigma.source_config.includeOwners = False
         self.assertFalse(self.sigma.source_config.includeOwners)
+        assert self._owner_ref_of_an_owned_workbook() is None
 
     def test_query_based_lineage_with_queries(self):
         """
@@ -419,12 +433,15 @@ class SigmaUnitTest(TestCase):
         self.sigma._get_table_entity_from_node = MagicMock(return_value=MOCK_TABLE_ENTITY)
 
         # Execute
-        results = list(  # noqa: F841
+        results = list(
             self.sigma.yield_dashboard_lineage_details(MOCK_DASHBOARD_DETAILS, db_service_prefix="mock_mysql")
         )
 
         # Verify file-based lineage was used
         self.sigma._get_table_entity_from_node.assert_called()
+        assert [(r.right.edge.fromEntity.id, r.right.edge.toEntity.id) for r in results] == [
+            (MOCK_TABLE_ENTITY.id, MOCK_DATA_MODEL.id)
+        ]
 
     def test_query_based_lineage_no_sql_in_query(self):
         """
@@ -520,6 +537,8 @@ class SigmaUnitTest(TestCase):
 
         # node_schema should parse dotted format from path
         self.assertIsNotNone(node.node_schema)
+        # No dotted DB.SCHEMA segment in the path, so the last segment is used
+        assert node.node_schema == "test_table"
 
     def test_workbook_query_model(self):
         """

@@ -76,6 +76,10 @@ class TestBurstIQLineage(TestCase):
         with patch.object(BurstiqLineageSource, "test_connection"):
             source = BurstiqLineageSource.create(config_dict, mock_metadata)
             self.assertIsNotNone(source)
+            self.assertEqual(source.config.serviceName, "test_burstiq")
+            self.assertEqual(source.service_connection.username, "test_user")
+            self.assertEqual(source.service_connection.biqSdzName, "test_sdz")
+            self.assertIs(source.metadata, mock_metadata)
 
     def test_edge_model_validation(self):
         """Test BurstIQEdge model validation"""
@@ -224,8 +228,11 @@ class TestBurstIQLineage(TestCase):
             source = BurstiqLineageSource.create(config_dict, mock_metadata)
             source.metadata = mock_metadata
 
-            list(source._iter())
+            results = list(source._iter())
 
+            # Neither edge resolves to OpenMetadata tables, so nothing is emitted -
+            # and in particular no Either(left=...) from a failed extraction.
+            self.assertEqual(results, [])
             mock_request.assert_called_once()
 
     @patch("metadata.ingestion.source.database.burstiq.client.requests.post")

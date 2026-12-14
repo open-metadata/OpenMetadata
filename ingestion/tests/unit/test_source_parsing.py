@@ -124,6 +124,7 @@ def test_amundsen():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, AmundsenConnection)
+    assert config.serviceConnection.root.config.username == "neo4j"
 
 
 def test_atlas():
@@ -164,6 +165,7 @@ def test_azure_sql():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, AzureSQLConnection)
+    assert config.serviceConnection.root.config.database == "database_name"
 
 
 def test_bigquery():
@@ -194,6 +196,7 @@ def test_bigquery():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, BigQueryConnection)
+    assert config.serviceConnection.root.config.credentials.gcpConfig.privateKeyId == "privateKeyId"
 
 
 def test_clickhouse():
@@ -225,6 +228,7 @@ def test_clickhouse():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, ClickhouseConnection)
+    assert config.serviceConnection.root.config.databaseSchema == "default"
 
 
 def test_databricks():
@@ -248,6 +252,7 @@ def test_databricks():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, DatabricksConnection)
+    assert config.serviceConnection.root.config.hostPort == "localhost:443"
 
 
 def test_db2():
@@ -268,6 +273,7 @@ def test_db2():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, Db2Connection)
+    assert config.serviceConnection.root.config.database == "db"
 
 
 def test_druid():
@@ -300,6 +306,7 @@ def test_dynamo_db():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, DynamoDBConnection)
+    assert config.serviceConnection.root.config.awsConfig.awsRegion == "us-east-2"
 
 
 def test_glue():
@@ -322,6 +329,7 @@ def test_glue():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, GlueConnection)
+    assert config.serviceConnection.root.config.awsConfig.awsRegion == "us-east-1"
 
 
 def test_hive():
@@ -334,6 +342,7 @@ def test_hive():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, HiveConnection)
+    assert config.serviceConnection.root.config.hostPort == "localhost:10000"
 
 
 def test_impala():
@@ -346,6 +355,7 @@ def test_impala():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, ImpalaConnection)
+    assert config.serviceConnection.root.config.hostPort == "localhost:21050"
 
 
 def test_kafka():
@@ -373,6 +383,7 @@ def test_looker():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, LookerConnection)
+    assert config.serviceConnection.root.config.clientId == "username"
 
 
 def test_mariadb():
@@ -392,6 +403,7 @@ def test_mariadb():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, MariaDBConnection)
+    assert config.serviceConnection.root.config.username == "openmetadata_user"
 
 
 def test_metabase():
@@ -411,6 +423,7 @@ def test_metabase():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, MetabaseConnection)
+    assert config.serviceConnection.root.config.username == "username"
 
 
 def test_metadata():
@@ -439,6 +452,7 @@ def test_mssql():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, MssqlConnection)
+    assert config.serviceConnection.root.config.database == "catalog_test"
 
 
 def test_mysql():
@@ -458,6 +472,7 @@ def test_mysql():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, MysqlConnection)
+    assert config.serviceConnection.root.config.authType.password.get_secret_value() == "openmetadata_password"
 
 
 def test_oracle():
@@ -478,6 +493,7 @@ def test_oracle():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, OracleConnection)
+    assert config.serviceConnection.root.config.oracleConnectionType.oracleServiceName == "TESTDB"
 
 
 def test_postgres():
@@ -500,6 +516,7 @@ def test_postgres():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, PostgresConnection)
+    assert config.serviceConnection.root.config.database == "pagila"
 
 
 def test_powerbi():
@@ -520,6 +537,7 @@ def test_powerbi():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, PowerBIConnection)
+    assert config.serviceConnection.root.config.tenantId == "tenant_id"
 
 
 def test_presto():
@@ -540,6 +558,7 @@ def test_presto():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, PrestoConnection)
+    assert config.serviceConnection.root.config.catalog == "tpcds"
 
 
 def test_redash():
@@ -559,6 +578,7 @@ def test_redash():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, RedashConnection)
+    assert config.serviceConnection.root.config.apiKey.get_secret_value() == "api_key"
 
 
 def test_redshift():
@@ -579,6 +599,7 @@ def test_redshift():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, RedshiftConnection)
+    assert config.serviceConnection.root.config.database == "dev"
 
 
 def test_s3():
@@ -604,6 +625,7 @@ def test_salesforce():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, SalesforceConnection)
+    assert config.serviceConnection.root.config.sobjectNames == ["sobjectName"]
 
 
 def test_sample_data():
@@ -625,6 +647,10 @@ def test_sample_data():
         config.serviceConnection.root.config,
         customDatabaseConnection.CustomDatabaseConnection,
     )
+    assert (
+        config.serviceConnection.root.config.sourcePythonClass
+        == "metadata.ingestion.source.database.sample_data.SampleDataSource"
+    )
 
 
 def test_singlestore():
@@ -644,6 +670,7 @@ def test_singlestore():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, SingleStoreConnection)
+    assert config.serviceConnection.root.config.hostPort == "localhost:3306"
 
 
 def test_snowflake():
@@ -677,6 +704,7 @@ def test_snowflake():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, SnowflakeConnection)
+    assert config.serviceConnection.root.config.warehouse == "warehouse_name"
 
 
 def test_sqlite():
@@ -689,6 +717,7 @@ def test_sqlite():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, SQLiteConnection)
+    assert config.serviceConnection.root.config.type.value == "SQLite"
 
 
 def test_superset():
@@ -711,6 +740,7 @@ def test_superset():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, SupersetConnection)
+    assert config.serviceConnection.root.config.connection.username == "admin"
 
 
 def test_tableau():
@@ -730,6 +760,7 @@ def test_tableau():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, TableauConnection)
+    assert config.serviceConnection.root.config.siteName == "site_name"
 
 
 def test_trino():
@@ -749,6 +780,7 @@ def test_trino():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, TrinoConnection)
+    assert config.serviceConnection.root.config.catalog == "tpcds"
 
 
 def test_vertica():
@@ -769,3 +801,4 @@ def test_vertica():
 
     config: WorkflowSource = WorkflowSource.model_validate(source)
     assert isinstance(config.serviceConnection.root.config, VerticaConnection)
+    assert config.serviceConnection.root.config.database == "custom_database_name"

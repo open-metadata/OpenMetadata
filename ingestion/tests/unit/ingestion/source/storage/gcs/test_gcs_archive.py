@@ -131,32 +131,36 @@ class TestGCSArchiveIntegration:
     def test_archive_format_routes_to_handler(self):
         entry = MetadataEntry(dataPath="data.zip", structureFormat="zip")
 
-        self.gcs_source._generate_archive_containers = MagicMock(return_value=iter([]))
+        archive_container = MagicMock()
+        self.gcs_source._generate_archive_containers = MagicMock(return_value=iter([archive_container]))
         self.gcs_source._generate_container_details = MagicMock()
 
-        list(
+        containers = list(
             self.gcs_source._generate_structured_containers(
                 bucket_response=self.bucket,
                 entries=[entry],
             )
         )
 
+        assert containers == [archive_container]
         self.gcs_source._generate_archive_containers.assert_called_once()
         self.gcs_source._generate_container_details.assert_not_called()
 
     def test_non_archive_does_not_call_handler(self):
         entry = MetadataEntry(dataPath="data/", structureFormat="csv")
 
+        csv_container = MagicMock()
         self.gcs_source._generate_archive_containers = MagicMock()
-        self.gcs_source._generate_container_details = MagicMock(return_value=None)
+        self.gcs_source._generate_container_details = MagicMock(return_value=csv_container)
 
-        list(
+        containers = list(
             self.gcs_source._generate_structured_containers(
                 bucket_response=self.bucket,
                 entries=[entry],
             )
         )
 
+        assert containers == [csv_container]
         self.gcs_source._generate_archive_containers.assert_not_called()
 
     def test_yields_parent_then_two_children(self):
@@ -216,7 +220,7 @@ class TestGCSArchiveIntegration:
                 wraps=infer_columns_from_archive_entry,
             ) as mock_infer,
         ):
-            list(
+            results = list(
                 self.gcs_source._generate_archive_containers(
                     bucket_response=self.bucket,
                     metadata_entry=MetadataEntry(dataPath="archive.zip", structureFormat="zip"),
@@ -224,6 +228,10 @@ class TestGCSArchiveIntegration:
             )
 
         mock_infer.assert_called_once()
+        assert [[column.name.root for column in child.data_model.columns] for child in results[1:]] == [
+            ["id", "name", "value"],
+            ["id", "name", "value"],
+        ]
 
     def test_children_share_same_columns(self):
         zip_bytes = _make_zip({"a.csv": _CSV_CONTENT, "b.csv": _CSV2_CONTENT})
@@ -313,12 +321,8 @@ class TestGCSArchiveIntegration:
                     read_all=MagicMock(return_value=zip_bytes),
                 ),
             ) as mock_adapter,
-            patch(
-                "metadata.ingestion.source.storage.gcs.metadata.open_archive_reader",
-                return_value=ZipArchiveReader(zip_bytes),
-            ),
         ):
-            list(
+            results = list(
                 self.gcs_source._generate_archive_containers(
                     bucket_response=self.bucket,
                     metadata_entry=MetadataEntry(dataPath="archive.zip", structureFormat="zip"),
@@ -326,6 +330,7 @@ class TestGCSArchiveIntegration:
             )
 
         mock_adapter.assert_called_once()
+        assert [container.name for container in results] == ["archive.zip", "file.csv"]
 
     def test_open_reader_called_with_archive_format(self):
         tar_bytes = _make_tar({"file.csv": _CSV_CONTENT})

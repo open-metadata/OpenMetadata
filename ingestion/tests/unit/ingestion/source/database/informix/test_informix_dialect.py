@@ -40,6 +40,8 @@ class TestInformixDialect:
     def test_engine_resolves_registered_dialect(self):
         engine = create_engine("informix://user:pw@host:9088/db?INFORMIXSERVER=ol_prod")
         assert isinstance(engine.dialect, InformixDialect)
+        assert engine.dialect.name == "informix"
+        assert engine.url.query == {"INFORMIXSERVER": "ol_prod"}
 
     def test_jdbc_url_carries_informixserver(self, dialect):
         _, kwargs = dialect.create_connect_args(make_url("informix://user:pw@host:9088/db?INFORMIXSERVER=ol_prod"))

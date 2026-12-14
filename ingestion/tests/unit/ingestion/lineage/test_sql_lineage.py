@@ -480,8 +480,9 @@ class SqlLineageTest(TestCase):
 
         for query in snowflake_copy_queries:
             result = LineageParser.clean_raw_query(query)
-            self.assertIsNotNone(
+            self.assertEqual(
                 result,
+                query,
                 f"Query should NOT be filtered: {query}",
             )
 
@@ -541,8 +542,9 @@ class SqlLineageTest(TestCase):
 
         for query in snowflake_unload_queries:
             result = LineageParser.clean_raw_query(query)
-            self.assertIsNotNone(
+            self.assertEqual(
                 result,
+                query,
                 f"COPY INTO @stage FROM table should NOT be filtered: {query}",
             )
 

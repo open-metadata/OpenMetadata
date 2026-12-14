@@ -357,6 +357,8 @@ class TestPrefectSourceCreate:
             source = PrefectSource.create(MOCK_CONFIG["source"], Mock())
 
         assert isinstance(source, PrefectSource)
+        assert source.config.serviceName == "test_prefect"
+        assert str(source.service_connection.hostPort) == "https://api.prefect.cloud"
 
 
 class TestPrefectSource:

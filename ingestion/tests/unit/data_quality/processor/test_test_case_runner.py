@@ -328,8 +328,9 @@ class TestAbortedTestCasesAreCounted:
         suite_runner = Mock()
         suite_runner.run_and_handle.return_value = _result(status)
 
-        runner._run_test_case(test_case, suite_runner)
+        result = runner._run_test_case(test_case, suite_runner)
 
+        assert result.testCaseResult.testCaseStatus is status, "the result still goes to the sink"
         runner.status.scanned.assert_called_once()
         runner.status.failed.assert_not_called()
 
@@ -339,8 +340,9 @@ class TestAbortedTestCasesAreCounted:
         suite_runner = Mock()
         suite_runner.run_and_handle.return_value = None
 
-        runner._run_test_case(test_case, suite_runner)
+        result = runner._run_test_case(test_case, suite_runner)
 
+        assert result is None, "nothing is sent to the sink"
         runner.status.scanned.assert_called_once()
         runner.status.failed.assert_not_called()
 
@@ -378,8 +380,9 @@ class TestAbortedTestCasesAreCounted:
         suite_runner = Mock()
         suite_runner.run_and_handle.return_value = _result(None, "no status reported")
 
-        runner._run_test_case(test_case, suite_runner)
+        result = runner._run_test_case(test_case, suite_runner)
 
+        assert result.testCaseResult.result == "no status reported", "the result still goes to the sink"
         runner.status.scanned.assert_called_once()
         runner.status.failed.assert_not_called()
 

@@ -442,8 +442,9 @@ END $$"""
 
         for query in queries:
             result = LineageParser.clean_raw_query(query)
-            self.assertIsNotNone(
+            self.assertEqual(
                 result,
+                query,
                 f"COPY INTO table FROM @stage should NOT be filtered: {query}",
             )
 
@@ -464,8 +465,9 @@ END $$"""
 
         for query in queries:
             result = LineageParser.clean_raw_query(query)
-            self.assertIsNotNone(
+            self.assertEqual(
                 result,
+                query,
                 f"COPY INTO @stage FROM table should NOT be filtered: {query}",
             )
 

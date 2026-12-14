@@ -186,6 +186,7 @@ class TestConfluentCloudSupport(TestCase):
 
         client = KafkaConnectClient(confluent_config)
         self.assertTrue(client.is_confluent_cloud)
+        self.assertEqual(client._confluent_kafka_cluster_id(), "lkc-456")
 
     def test_self_hosted_detection(self):
         """Test that self-hosted Kafka Connect is detected correctly"""
@@ -196,6 +197,7 @@ class TestConfluentCloudSupport(TestCase):
 
         client = KafkaConnectClient(self_hosted_config)
         self.assertFalse(client.is_confluent_cloud)
+        self.assertIsNone(client._confluent_kafka_cluster_id())
 
     def test_confluent_cloud_get_cluster_info(self):
         """Test that get_cluster_info works for Confluent Cloud"""
@@ -1175,8 +1177,9 @@ class TestGetDatasetEntityContainerSearch:
         with patch(_FQN_BUILD, return_value=None):  # noqa: SIM117
             with patch(_SEARCH_CONTAINER) as mock_search:
                 with patch.object(source, "get_storage_service_names", return_value=[None]):
-                    source.get_dataset_entity(pipeline, dataset)
+                    result = source.get_dataset_entity(pipeline, dataset)
 
+        assert result is None
         mock_search.assert_not_called()
 
 

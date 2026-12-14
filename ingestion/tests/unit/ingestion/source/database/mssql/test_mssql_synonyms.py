@@ -345,7 +345,7 @@ class TestBuildSynonymMap:
             fqn_builder=_fqn_builder,
         )
 
-        assert synonym_map.aliases_for("svc.master_db.dbo.orders") is not None
+        assert synonym_map.aliases_for("svc.master_db.dbo.orders") == ["svc.good.dbo.orders"]
 
     def test_database_name_with_bracket_is_escaped(self):
         engine = _engine_returning({})

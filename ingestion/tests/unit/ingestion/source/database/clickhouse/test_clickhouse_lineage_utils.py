@@ -1134,7 +1134,7 @@ class TestDistributedTableLineage:
 
     def test_override_ignores_edges_into_other_entities(self, metadata, tables, lineage, system_tables):
         distributed = self._add_table(tables, "default", "events")
-        self._add_table(tables, "default", "events_local")
+        local = self._add_table(tables, "default", "events_local")
         old_local = self._add_table(tables, "default", "events_local_v1")
         self._add_row(system_tables, "default", "events", "Distributed", "Distributed('c', 'default', 'events_local')")
         metadata.get_lineage_by_id.side_effect = lambda *args, **kwargs: {
@@ -1148,8 +1148,10 @@ class TestDistributedTableLineage:
             ]
         }
 
-        self._run(metadata, system_tables, DatabaseServiceQueryLineagePipeline(overrideViewLineage=True))
+        (request,) = self._run(metadata, system_tables, DatabaseServiceQueryLineagePipeline(overrideViewLineage=True))
 
+        assert request.edge.fromEntity.id == local.id
+        assert request.edge.toEntity.id == distributed.id
         metadata.get_lineage_by_id.assert_called_once_with(Table, str(distributed.id.root), up_depth=1, down_depth=0)
         metadata.delete_lineage_edge.assert_not_called()
 

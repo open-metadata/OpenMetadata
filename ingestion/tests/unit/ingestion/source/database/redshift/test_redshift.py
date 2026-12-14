@@ -79,6 +79,8 @@ class RedshiftUnitTest(unittest.TestCase):
         """Test connection closing"""
         mock_connection.return_value = True
         self.redshift_source.close()
+        self.assertIsNone(self.redshift_source.engine)
+        self.assertIsNone(self.redshift_source.connection_obj)
 
     def test_connection_defaults_filter_internal_materialized_view_tables(self):
         table_filter = self.redshift_source.service_connection.tableFilterPattern

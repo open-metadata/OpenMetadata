@@ -16,7 +16,7 @@ Builds a TableaupipelineSource backed by an in-memory fake TableauPipelineClient
 returning the same shapes the real TSC-backed client produces, so the source's
 topology stages run on production-accurate data. The client itself is tested
 against a fake Tableau at the HTTP transport in test_tableaupipeline_client.py,
-and the whole workflow against a live server in tests/integration/tableaupipeline.
+and the whole workflow against a live server in tests/integration/ingestion/source/pipeline/tableaupipeline.
 """
 
 from collections.abc import Iterable

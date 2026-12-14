@@ -361,6 +361,10 @@ class TestOwnerConfig(TestCase):
         config = OpenMetadataWorkflowConfig.model_validate(workflow_config)
 
         assert config.source.sourceConfig.config.ownerConfig is not None
+        parsed = config.source.sourceConfig.config.ownerConfig
+        assert unwrap_owner_value(parsed.database["finance_db"]) == ["finance-team", "audit-team", "compliance-team"]
+        assert unwrap_owner_value(parsed.table["finance_db.accounting.revenue"]) == ["alice", "bob", "finance-team"]
+        assert unwrap_owner_value(parsed.table["finance_db.accounting.expenses"]) == "expense-team"
 
     def test_05_inheritance_enabled(self) -> None:
         """
@@ -558,3 +562,8 @@ class TestOwnerConfig(TestCase):
         config = OpenMetadataWorkflowConfig.model_validate(workflow_config)
 
         assert config.source.sourceConfig.config is not None
+        owner_config = config.source.sourceConfig.config.ownerConfig
+        assert owner_config.default is None
+        assert owner_config.database is None
+        assert owner_config.databaseSchema is None
+        assert owner_config.table is None

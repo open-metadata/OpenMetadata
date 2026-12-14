@@ -199,9 +199,8 @@ class TestSsrsSource:
 
     def test_hidden_reports_recorded_in_status(self, ssrs_source):
         ssrs_source.client.get_reports = lambda: iter(MOCK_REPORTS_WITH_HIDDEN)
-        ssrs_source.status = MagicMock()
         list(ssrs_source.get_dashboards_list())
-        ssrs_source.status.filter.assert_called_once_with("Hidden Report", "Hidden report")
+        assert ssrs_source.status.filtered == [{"Hidden Report": "Hidden report"}]
 
     def test_project_name(self, ssrs_source):
         assert ssrs_source.get_project_name(MOCK_REPORTS[0]) == "Finance"
@@ -291,7 +290,7 @@ class TestSsrsOwnership:
         ssrs_source.metadata = MagicMock()
         ssrs_source.metadata.get_reference_by_name = MagicMock(return_value=None)
 
-        ssrs_source.get_owner_ref(report)
+        assert ssrs_source.get_owner_ref(report) is None
         ssrs_source.metadata.get_reference_by_name.assert_called_once_with(name="bob", is_owner=True)
 
     def test_get_owner_ref_skipped_when_include_owners_false(self, ssrs_source):

@@ -151,9 +151,11 @@ class TestLkmlParser(TestCase):
             path=Includes("recursive.explore.lkml"),
         )
         self.assertIsNotNone(view)
+        self.assertEqual((view.name, [dim.name for dim in view.dimensions]), ("recursive_call", ["dim2"]))
 
         view = parser.find_view(view_name=ViewName("recursive"), path=Includes("recursive.explore.lkml"))
         self.assertIsNotNone(view)
+        self.assertEqual((view.name, [dim.name for dim in view.dimensions]), ("recursive", ["dim"]))
 
     def test_get_path_from_link(self):
         """

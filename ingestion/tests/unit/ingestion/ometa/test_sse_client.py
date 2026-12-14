@@ -281,9 +281,20 @@ def test_stream_with_get_method_converts_data_to_params(sse_client):
     ]
     mock_response = MockSSEResponse(sse_lines)
     mock_session = MockRequestsSession(mock_response)
+    sent = {}
+
+    def record_request(**kwargs):
+        sent.update(kwargs)
+        return mock_response
+
+    mock_session.request = record_request
 
     with patch("requests.Session", return_value=mock_session):
-        list(sse_client.stream("GET", "/events", data={"key": "value"}))
+        events = list(sse_client.stream("GET", "/events", data={"key": "value"}))
+
+    assert sent["params"] == {"key": "value"}
+    assert sent["json"] is None
+    assert events[0] == {"event": "message", "data": "response"}
 
 
 def test_stream_http_error_raises_immediately(sse_client):

@@ -539,7 +539,8 @@ class TestConnectedDatabases:
     """
 
     def test_a_connectable_local_database_keeps_the_base_strategy(self, env):
-        env.database_names(set(), databases=[LOCAL_DATABASE])
+        assert env.database_names(set(), databases=[LOCAL_DATABASE]) == [LOCAL_DATABASE]
+        assert env.connected_databases == [LOCAL_DATABASE]
         env.expect_base_strategy()
 
     def test_schema_names_come_from_the_inspector(self, env):

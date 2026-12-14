@@ -18,9 +18,13 @@ class TestAzureClient(unittest.TestCase):
         # Test with ClientSecretCredential
         credentials = AzureCredentials(clientId="clientId", clientSecret="clientSecret", tenantId="tenantId")
         instance = AzureClient(credentials)
-        instance.create_client()
+        client = instance.create_client()
 
-        mock_client_secret_credential.assert_called_once()
+        assert client is mock_client_secret_credential.return_value
+        mock_client_secret_credential.assert_called_once_with(
+            tenant_id="tenantId", client_id="clientId", client_secret="clientSecret"
+        )
+        mock_default_credential.assert_not_called()
         mock_client_secret_credential.reset_mock()
 
         credentials = AzureCredentials(
@@ -28,9 +32,11 @@ class TestAzureClient(unittest.TestCase):
         )
         instance = AzureClient(credentials)
 
-        instance.create_client()
+        client = instance.create_client()
 
-        mock_default_credential.assert_called_once()
+        assert client is mock_default_credential.return_value
+        mock_default_credential.assert_called_once_with()
+        mock_client_secret_credential.assert_not_called()
 
     @patch("azure.storage.blob.BlobServiceClient")
     def test_create_blob_client(self, mock_blob_service_client):

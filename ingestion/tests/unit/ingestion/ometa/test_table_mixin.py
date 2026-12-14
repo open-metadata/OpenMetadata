@@ -223,6 +223,7 @@ class TestSanitizeSampleDataValue:
     def test_timedelta_to_string(self):
         result = _sanitize_sample_data_value(datetime.timedelta(days=2, hours=3))
         assert isinstance(result, str)
+        assert result == "2 days, 3:00:00"
 
     def test_list_recursively_sanitized(self):
         # Simulates a PostgreSQL ARRAY column returning UUIDs
@@ -275,6 +276,7 @@ class TestSanitizeSampleDataValue:
     def test_float_nan_to_string(self):
         result = _sanitize_sample_data_value(float("nan"))
         assert isinstance(result, str)
+        assert result == "nan"
 
     # --- Gap 2: datetime.datetime and datetime.date ---
 

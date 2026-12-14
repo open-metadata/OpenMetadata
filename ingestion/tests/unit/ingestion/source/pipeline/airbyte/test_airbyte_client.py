@@ -83,8 +83,13 @@ class TestAirbyteClientPublicApiDetection:
             apiVersion="api/v1",
             auth=BasicAuthentication(username="user", password="pass"),
         )
-        client = AirbyteClient(config)
-        assert client.client is not None
+        AirbyteClient(config)
+
+        client_config = mock_rest.call_args.args[0]
+        assert client_config.auth_header == "Authorization"
+        assert client_config.auth_token_mode == "Basic"
+        assert client_config.auth_token() == ("basic-token", 0)
+        mock_generate_token.assert_called_once_with("user", "pass")
 
 
 class TestAirbyteClientInternalApi:
@@ -480,7 +485,7 @@ class TestAirbyteClientUrlEncoding:
         config = AirbyteConnection(hostPort="http://localhost:8001", apiVersion="api/public/v1")
         client = AirbyteClient(config)
 
-        client.get_source("src/id")
+        assert client.get_source("src/id").sourceName == "test"
 
         mock_rest_instance.get.assert_called_once_with("/sources/src%2Fid")
 
@@ -492,7 +497,7 @@ class TestAirbyteClientUrlEncoding:
         config = AirbyteConnection(hostPort="http://localhost:8001", apiVersion="api/public/v1")
         client = AirbyteClient(config)
 
-        client.get_destination("dst/id")
+        assert client.get_destination("dst/id").destinationName == "test"
 
         mock_rest_instance.get.assert_called_once_with("/destinations/dst%2Fid")
 

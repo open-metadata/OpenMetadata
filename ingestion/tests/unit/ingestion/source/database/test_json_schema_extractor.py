@@ -422,6 +422,14 @@ class TestJsonSchemaExtractionEdgeCases:
 
         assert schema_str is not None
         assert children is not None
+        assert json.loads(schema_str)["properties"] == {
+            "user-name": {"type": "string"},
+            "email@domain": {"type": "string"},
+        }
+        assert [(child.name.root, child.dataType) for child in children] == [
+            ("user-name", DataType.STRING),
+            ("email@domain", DataType.STRING),
+        ]
 
     def test_unicode_values(self):
         """Test handling unicode values."""
@@ -430,6 +438,11 @@ class TestJsonSchemaExtractionEdgeCases:
 
         assert schema_str is not None
         assert children is not None
+        assert json.loads(schema_str)["properties"] == {"name": {"type": "string"}, "emoji": {"type": "string"}}
+        assert [(child.name.root, child.dataType) for child in children] == [
+            ("name", DataType.STRING),
+            ("emoji", DataType.STRING),
+        ]
 
     def test_large_numbers(self):
         """Test handling large numbers."""
@@ -437,6 +450,7 @@ class TestJsonSchemaExtractionEdgeCases:
         schema_str, children = infer_json_schema_from_sample(json_values)  # noqa: RUF059
 
         assert schema_str is not None
+        assert json.loads(schema_str)["properties"] == {"big_int": {"type": "integer"}, "big_float": {"type": "number"}}
 
 
 class TestJsonColumnTypeDetection:
@@ -884,6 +898,11 @@ class TestAllStringColumnTypes:
 
         assert schema_str is not None
         assert children is not None
+        assert [(child.name.root, child.dataType) for child in children] == [
+            ("name", DataType.STRING),
+            ("emoji", DataType.STRING),
+            ("special", DataType.STRING),
+        ]
 
     def test_string_types_with_escaped_json(self):
         """Test STRING types with JSON containing escaped characters."""

@@ -297,22 +297,18 @@ def test_set_inspector_uses_catalog_field(mock_kill, mock_get_conn):
     mock_engine = MagicMock()
     mock_get_conn.return_value = mock_engine
 
-    with patch(
-        "metadata.ingestion.source.database.iomete.metadata.IometeSource.__init__",
-        return_value=None,
-    ):
-        source = IometeSource.__new__(IometeSource)
-        source.engine = MagicMock()
-        source.service_connection = IometeConnection(
-            hostPort="dev.iomete.cloud:443",
-            username="alice",
-            password="secret",
-            cluster="dwh",
-            dataPlane="spark-resources",
-            catalog="old_catalog",
-        )
-        source._connection_map = {}
-        source._inspector_map = {}
+    source = IometeSource.__new__(IometeSource)
+    source.engine = MagicMock()
+    source.service_connection = IometeConnection(
+        hostPort="dev.iomete.cloud:443",
+        username="alice",
+        password="secret",
+        cluster="dwh",
+        dataPlane="spark-resources",
+        catalog="old_catalog",
+    )
+    source._connection_map = {}
+    source._inspector_map = {}
 
     source.set_inspector("new_catalog")
 
@@ -329,21 +325,17 @@ def test_set_inspector_resets_connection_maps(mock_kill, mock_get_conn):
     cached inspectors for the old catalog are not reused."""
     mock_get_conn.return_value = MagicMock()
 
-    with patch(
-        "metadata.ingestion.source.database.iomete.metadata.IometeSource.__init__",
-        return_value=None,
-    ):
-        source = IometeSource.__new__(IometeSource)
-        source.engine = MagicMock()
-        source.service_connection = IometeConnection(
-            hostPort="dev.iomete.cloud:443",
-            username="alice",
-            password="secret",
-            cluster="dwh",
-            dataPlane="spark-resources",
-        )
-        source._connection_map = {"stale": object()}
-        source._inspector_map = {"stale": object()}
+    source = IometeSource.__new__(IometeSource)
+    source.engine = MagicMock()
+    source.service_connection = IometeConnection(
+        hostPort="dev.iomete.cloud:443",
+        username="alice",
+        password="secret",
+        cluster="dwh",
+        dataPlane="spark-resources",
+    )
+    source._connection_map = {"stale": object()}
+    source._inspector_map = {"stale": object()}
 
     source.set_inspector("some_catalog")
 

@@ -319,6 +319,10 @@ class TestAnalyzeWithAnyLanguage:
         )
         result = analyzer.analyze(str_values=[], run_column_analysis=True)
         assert result is not None
+        assert result.tag == tag
+        assert result.target == recognizer.Target.column_name
+        assert result.column_name_matched is True
+        assert result.score == pytest.approx(0.9)
 
 
 class TestNormalizeRecognizerLanguage:
@@ -417,6 +421,8 @@ class TestAnalyzeWithAnyLanguageRecognizerRealPresidia:
         )
         result = analyzer.analyze(str_values=["user@example.com", "not-an-email"])
         assert result is not None
+        assert result.target == recognizer.Target.content
+        assert result.score == pytest.approx(0.8)
 
     def test_any_language_recognizer_matches_content_with_specific_language_agent(self, any_language_email_tag, column):
         """An any-language pattern recognizer must actually score > 0 when data matches."""
@@ -453,6 +459,8 @@ class TestAnalyzeWithAnyLanguageRecognizerRealPresidia:
         )
         result = analyzer.analyze(str_values=["user@example.com", "not-an-email"])
         assert result is not None
+        assert result.target == recognizer.Target.content
+        assert result.score == pytest.approx(0.8)
 
     def test_any_language_recognizer_matches_content_with_fr_agent(self, any_language_email_tag, column):
         """Agent=fr, Recognizer=any: pattern must still fire when data matches."""

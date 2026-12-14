@@ -358,17 +358,17 @@ class TestTableResolutionResult(TestCase):
             databaseSchema=EntityReference(id="85811038-099a-11ed-861d-0242ac120002", type="databaseSchema"),
         )
         result = TableResolutionResult(table_fqn="service.db.schema.table", table_entity=mock_table)
-        self.assertTrue(result.is_resolved)
+        self.assertIs(result.is_resolved, True)
 
     def test_is_resolved_without_table(self):
         """Test is_resolved returns False when table_entity is None"""
         result = TableResolutionResult()
-        self.assertFalse(result.is_resolved)
+        self.assertIs(result.is_resolved, False)
 
     def test_is_resolved_with_fqn_only(self):
         """Test is_resolved returns False when only fqn is set but entity is None"""
         result = TableResolutionResult(table_fqn="service.db.schema.table")
-        self.assertFalse(result.is_resolved)
+        self.assertIs(result.is_resolved, False)
 
 
 class TestDagsterAssetModels(TestCase):

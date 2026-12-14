@@ -36,11 +36,7 @@ class TestExecutionDateColumnDetection:
         "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.session",
         new_callable=PropertyMock,
     )
-    @patch(
-        "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.__init__",
-        return_value=None,
-    )
-    def test_detects_logical_date_column(self, mock_init, mock_session):
+    def test_detects_logical_date_column(self, mock_session):
         """When database has logical_date column, it should be detected."""
         from metadata.ingestion.source.pipeline.airflow.metadata import AirflowSource
 
@@ -71,11 +67,7 @@ class TestExecutionDateColumnDetection:
         "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.session",
         new_callable=PropertyMock,
     )
-    @patch(
-        "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.__init__",
-        return_value=None,
-    )
-    def test_detects_execution_date_column(self, mock_init, mock_session):
+    def test_detects_execution_date_column(self, mock_session):
         """When database has execution_date column (Airflow 2.x), it should be detected."""
         from metadata.ingestion.source.pipeline.airflow.metadata import AirflowSource
 
@@ -106,11 +98,7 @@ class TestExecutionDateColumnDetection:
         "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.session",
         new_callable=PropertyMock,
     )
-    @patch(
-        "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.__init__",
-        return_value=None,
-    )
-    def test_caches_column_detection(self, mock_init, mock_session):
+    def test_caches_column_detection(self, mock_session):
         """Column detection should be cached after first call."""
         from metadata.ingestion.source.pipeline.airflow.metadata import AirflowSource
 
@@ -126,11 +114,7 @@ class TestExecutionDateColumnDetection:
         "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.session",
         new_callable=PropertyMock,
     )
-    @patch(
-        "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.__init__",
-        return_value=None,
-    )
-    def test_fallback_on_inspection_error(self, mock_init, mock_session):
+    def test_fallback_on_inspection_error(self, mock_session):
         """On inspection error, should fallback to execution_date."""
         from metadata.ingestion.source.pipeline.airflow.metadata import AirflowSource
 
@@ -160,11 +144,7 @@ class TestGetPipelineStatus:
         "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.execution_date_column",
         new_callable=PropertyMock,
     )
-    @patch(
-        "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.__init__",
-        return_value=None,
-    )
-    def test_handles_query_exception(self, mock_init, mock_exec_col, mock_session):
+    def test_handles_query_exception(self, mock_exec_col, mock_session):
         """When query fails, should return empty list and log warning."""
         from metadata.ingestion.source.pipeline.airflow.metadata import AirflowSource
 
@@ -191,11 +171,7 @@ class TestGetPipelineStatus:
         "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.execution_date_column",
         new_callable=PropertyMock,
     )
-    @patch(
-        "metadata.ingestion.source.pipeline.airflow.metadata.AirflowSource.__init__",
-        return_value=None,
-    )
-    def test_returns_empty_list_for_no_results(self, mock_init, mock_exec_col, mock_session):
+    def test_returns_empty_list_for_no_results(self, mock_exec_col, mock_session):
         """When no dag runs found, should return empty list."""
         from metadata.ingestion.source.pipeline.airflow.metadata import AirflowSource
 

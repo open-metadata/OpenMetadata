@@ -171,8 +171,9 @@ class TestGetRedshiftIAMCredentials:
             database="",
         )
 
-        _get_redshift_iam_credentials(connection)
+        credential = _get_redshift_iam_credentials(connection)
 
+        assert (credential.user, credential.password) == ("admin", "pass")
         mock_client.get_credentials.assert_called_once_with(
             workgroupName="my-workgroup",
             dbName="dev",

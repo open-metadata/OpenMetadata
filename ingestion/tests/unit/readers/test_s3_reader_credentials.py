@@ -22,6 +22,7 @@ unit tests in test_parquet_reader.py with mocked s3fs.
 """
 
 import io
+from unittest.mock import patch
 
 import boto3
 import fastavro
@@ -151,6 +152,13 @@ class TestParquetSessionCredentialExtraction:
 
         assert creds.access_key is not None
         assert creds.secret_key is not None
+
+        # The session's keys come from moto and its token from AWS_SESSION_TOKEN; the config has no token.
+        with patch("s3fs.S3FileSystem") as s3fs_cls:
+            reader._build_s3fs_filesystem()
+        s3fs_cls.assert_called_once_with(
+            key=creds.access_key, secret=creds.secret_key, token="testing", client_kwargs={"region_name": REGION}
+        )
 
     def test_build_s3fs_passes_region(self, s3_bucket):
         """s3fs should receive the region from config."""

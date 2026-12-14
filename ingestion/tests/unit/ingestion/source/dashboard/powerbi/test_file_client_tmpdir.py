@@ -60,6 +60,8 @@ class TestDeleteTmpFiles:
         # Directory was never created — calling delete_tmp_files must not raise.
         file_client.delete_tmp_files()  # should not raise FileNotFoundError
 
+        assert (tmp_path / "pbitFiles").exists() is False
+
     def test_delete_tmp_files_no_error_on_second_call(self, tmp_path):
         extract_dir = str(tmp_path / "pbitFiles")
         (tmp_path / "pbitFiles").mkdir()
@@ -68,6 +70,8 @@ class TestDeleteTmpFiles:
 
         file_client.delete_tmp_files()  # removes the dir
         file_client.delete_tmp_files()  # second call must not raise
+
+        assert (tmp_path / "pbitFiles").exists() is False
 
     def test_delete_tmp_files_preserves_permission_error(self, tmp_path: Path):
         extract_dir = tmp_path / "pbitFiles"
@@ -87,9 +91,8 @@ class TestExtractDirRecreatedBeforeDownload:
     """After delete_tmp_files removes the extract dir, the next get_pbit_files
     invocation must recreate it so that file downloads succeed."""
 
-    @patch("metadata.ingestion.source.dashboard.powerbi.file_client.get_reader")
     @patch("metadata.ingestion.source.dashboard.powerbi.file_client.AWSClient")
-    def test_extract_dir_created_when_absent(self, mock_aws, _mock_get_reader, tmp_path):
+    def test_extract_dir_created_when_absent(self, mock_aws, tmp_path):
         extract_dir = tmp_path / "pbitFiles"
         # Intentionally do not create extract_dir to simulate post-cleanup state.
         assert not extract_dir.exists()

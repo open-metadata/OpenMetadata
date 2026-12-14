@@ -67,3 +67,5 @@ class TestVerticaTypeMappingResolution:
         assert not isinstance(instance, sqltypes.NullType), (
             f"'{type_key}' resolved to NullType — custom type was not registered"
         )
+        expected_name = "ARRAY" if type_key == "NATIVE ARRAY" else type_key
+        assert repr(instance) == f"{expected_name}()"

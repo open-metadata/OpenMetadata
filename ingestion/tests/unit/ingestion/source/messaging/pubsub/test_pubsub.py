@@ -269,7 +269,11 @@ class TestPubSubConnection:
         )
         mock_connection.gcpConfig.gcpImpersonateServiceAccount.lifetime = 3600
 
-        PubSubConnection(mock_connection)._get_client()
+        client = PubSubConnection(mock_connection)._get_client()
+        assert client.project_id == "test-project"
+        assert client.publisher is mock_publisher.return_value
+        assert client.subscriber is mock_subscriber.return_value
+        assert client.schema_client is mock_schema_client.return_value
 
         # Shared helper must have been called with the correct target SA and lifetime.
         mock_get_impersonate_creds.assert_called_once_with(
@@ -305,7 +309,9 @@ class TestPubSubConnection:
         mock_connection.gcpConfig.gcpImpersonateServiceAccount = MagicMock()
         mock_connection.gcpConfig.gcpImpersonateServiceAccount.impersonateServiceAccount = "   "
 
-        PubSubConnection(mock_connection)._get_client()
+        client = PubSubConnection(mock_connection)._get_client()
+        assert client.project_id == "test-project"
+        assert client.publisher is mock_publisher.return_value
 
         mock_get_default_creds.assert_called_once()
         mock_publisher.assert_called_once_with(credentials=default_creds)
@@ -806,10 +812,12 @@ class TestPubSubTopicLineage:
             BrokerTopicDetails,
         )
 
+        table_uuid = uuid.uuid4()
+        topic_uuid = uuid.uuid4()
         mock_table = MagicMock()
-        mock_table.id = "table-id"
+        mock_table.id = table_uuid
         mock_topic = MagicMock()
-        mock_topic.id = "topic-id"
+        mock_topic.id = topic_uuid
 
         mock_pubsub_source.metadata.get_by_name.side_effect = lambda entity, fqn: (
             mock_topic if entity == Topic else None
@@ -834,7 +842,11 @@ class TestPubSubTopicLineage:
         ):
             mock_search.return_value = mock_table
             mock_fqn_build.return_value = "test-pubsub-service.test-topic"
-            list(mock_pubsub_source.yield_topic_lineage(topic_details))
+            result = list(mock_pubsub_source.yield_topic_lineage(topic_details))
+
+        assert [(r.right.edge.fromEntity.id.root, r.right.edge.toEntity.id.root) for r in result] == [
+            (topic_uuid, table_uuid)
+        ]
 
         mock_search.assert_called_once_with(
             metadata=mock_pubsub_source.metadata,

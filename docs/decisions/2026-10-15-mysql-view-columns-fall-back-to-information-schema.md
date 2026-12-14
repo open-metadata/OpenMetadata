@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-15 (initial)
 - **Deciders:** Sriharsha Chintalapani
-- **Guard:** `ingestion/tests/integration/mysql/test_view_columns_without_select.py`
+- **Guard:** `ingestion/tests/integration/ingestion/source/database/mysql/test_view_columns_without_select.py`
 - **Related:** #35581; `describe_or_read_view_columns` in `ingestion/src/metadata/ingestion/source/database/mysql/utils.py`
 
 ## Context

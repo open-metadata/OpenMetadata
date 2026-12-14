@@ -110,8 +110,8 @@ class TestSwitchParsing:
     def test_switch_is_only_rewritten_for_tsql(self):
         parser = LineageParser("ALTER TABLE dbo.stage SWITCH TO dbo.archive", Dialect.MYSQL)
 
-        assert not parser.source_tables
-        assert not parser.target_tables
+        assert _table_names(parser.source_tables) == set()
+        assert _table_names(parser.target_tables) == set()
 
     def test_other_alter_table_statements_are_not_rewritten(self):
         query = "ALTER TABLE dbo.stage ADD loaded_at DATETIME"

@@ -18,10 +18,15 @@ import pytest
 from sqlalchemy import create_engine, inspect, text
 from testcontainers.core import waiting_utils
 
-from ..integration.cassandra.conftest import ReadyCassandraContainer  # noqa: TID252
+from ingestion.tests.integration.ingestion.source.database.cassandra.conftest import (
+    ReadyCassandraContainer,
+)
+from ingestion.tests.integration.ingestion.source.database.mssql.conftest import (
+    CustomSqlServerContainer,
+)
+
 from ..integration.great_expectations import test_great_expectation_integration as gx  # noqa: TID252
 from ..integration.orm_profiler import test_orm_profiler_e2e as orm  # noqa: TID252
-from ..integration.sql_server.conftest import CustomSqlServerContainer  # noqa: TID252
 
 
 @pytest.mark.parametrize("uri", [orm.sqlite_shared, gx.SQLLITE_SHARD], ids=["orm", "great-expectations"])
@@ -126,3 +131,23 @@ def test_database_readiness_ignores_import_time_timeout(container_type, marker, 
     else:
         container_type._connect(container)
         assert elapsed == ready_after
+
+
+@pytest.mark.parametrize(
+    ("directories", "suite"),
+    [
+        (["ingestion", "source", "database", "trino"], "ingestion/source/database/trino"),
+        (["ingestion", "source", "database", "mysql", "data"], "ingestion/source/database/mysql"),
+        (["ingestion", "source", "drive"], "ingestion/source/drive"),
+        (["ingestion", "ometa"], "ingestion/ometa"),
+        (["ingestion", "lineage", "e2e"], "ingestion/lineage"),
+        (["workflow", "usage"], "workflow/usage"),
+        (["workflow"], "workflow"),
+        (["profiler"], "profiler"),
+        ([], None),
+    ],
+)
+def test_each_connector_and_package_is_its_own_integration_suite(directories, suite):
+    from ingestion.tests.integration.conftest import _suite_of
+
+    assert _suite_of(directories) == suite

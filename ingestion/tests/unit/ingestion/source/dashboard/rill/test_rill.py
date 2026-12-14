@@ -1149,9 +1149,13 @@ class TestRillSource:
         )
         source.source_config.lineageInformation = SimpleNamespace(dbServicePrefixes=["Clickhouse"])
 
-        list(source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
+        results = list(source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
 
         source.metadata.search_in_any_service.assert_not_called()
+        assert errors(results) == []
+        assert lineage_edges(results) == [
+            ("mock_rill.model.raw_pull_requests_model", "mock_rill.model.pull_requests_model")
+        ]
 
     @pytest.mark.parametrize("parser_type", list(QueryParserType))
     @pytest.mark.parametrize("sql", ["SELECT * FROM my_schema.MY_TABLE", "SELECT * FROM MY_TABLE"])

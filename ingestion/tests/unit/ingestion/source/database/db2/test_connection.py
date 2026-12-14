@@ -131,22 +131,31 @@ def test_get_client_dispatches_db2_scheme_to_standard_strategy():
 
 def test_ibmi_strategy_patches_the_dialect_before_building_the_engine():
     config = _ibmi_config()
+    order = []
     with (
-        patch(f"{CONNECTION_MODULE}.create_generic_db_connection"),
-        patch(f"{CONNECTION_MODULE}.patch_ibmi_dialect") as mock_patch,
+        patch(
+            f"{CONNECTION_MODULE}.create_generic_db_connection",
+            side_effect=lambda **_: order.append("build_engine"),
+        ),
+        patch(
+            f"{CONNECTION_MODULE}.patch_ibmi_dialect",
+            side_effect=lambda: order.append("patch_dialect"),
+        ) as mock_patch,
     ):
         _ = Db2Connection(config).client
+    assert order == ["patch_dialect", "build_engine"]
     mock_patch.assert_called_once()
 
 
 def test_standard_strategy_does_not_patch_the_ibmi_dialect():
     config = _db2_config()
     with (
-        patch(f"{CONNECTION_MODULE}.create_generic_db_connection"),
+        patch(f"{CONNECTION_MODULE}.create_generic_db_connection") as mock_connection,
         patch(f"{CONNECTION_MODULE}.check_ssl_and_init", return_value=None),
         patch(f"{CONNECTION_MODULE}.patch_ibmi_dialect") as mock_patch,
     ):
-        _ = Db2Connection(config).client
+        client = Db2Connection(config).client
+    assert client is mock_connection.return_value
     mock_patch.assert_not_called()
 
 

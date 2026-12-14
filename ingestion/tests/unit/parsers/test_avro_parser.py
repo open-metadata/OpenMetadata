@@ -662,14 +662,14 @@ class AvroParserTests(TestCase):
 
         self.assertEqual(field_types, {"STRING"})
 
-    def parse_schema_assert_without_child(self, schema: str, display: str):
+    def assert_parsed_without_child(self, schema: str, display: str):
         example = parse_avro_schema(schema)
         self.assertIsNotNone(example)  # is parsed
         field = example[0].children[0]
         self.assertEqual(field.dataTypeDisplay, display)
         self.assertIsNone(field.children)  # no child
 
-    def parse_schema_assert_one_child(self, schema: str, display: str):
+    def assert_parsed_with_one_child(self, schema: str, display: str):
         example = parse_avro_schema(schema)
         self.assertIsNotNone(example)  # is parsed
         field = example[0].children[0]
@@ -682,11 +682,11 @@ class AvroParserTests(TestCase):
         """
         Test array parsing
         """
-        self.parse_schema_assert_without_child(ARRAY_OF_STR, "ARRAY<string>")
-        self.parse_schema_assert_without_child(ARRAY_OF_ARRAY, "ARRAY<ARRAY<int>>")
-        self.parse_schema_assert_without_child(ARRAY_OF_NESTED_ARRAY, "ARRAY<ARRAY<ARRAY<ARRAY<ARRAY<int>>>>>")
-        self.parse_schema_assert_one_child(ARRAY_OF_ARRAY_OF_RECORD, "ARRAY<ARRAY<record>>")
-        self.parse_schema_assert_one_child(
+        self.assert_parsed_without_child(ARRAY_OF_STR, "ARRAY<string>")
+        self.assert_parsed_without_child(ARRAY_OF_ARRAY, "ARRAY<ARRAY<int>>")
+        self.assert_parsed_without_child(ARRAY_OF_NESTED_ARRAY, "ARRAY<ARRAY<ARRAY<ARRAY<ARRAY<int>>>>>")
+        self.assert_parsed_with_one_child(ARRAY_OF_ARRAY_OF_RECORD, "ARRAY<ARRAY<record>>")
+        self.assert_parsed_with_one_child(
             ARRAY_OF_NESTED_ARRAY_WITH_CHILD,
             "ARRAY<ARRAY<ARRAY<ARRAY<ARRAY<record>>>>>",
         )
@@ -695,14 +695,14 @@ class AvroParserTests(TestCase):
         """
         Test union parsing
         """
-        self.parse_schema_assert_without_child(UNION_EXAMPLE_1, "UNION<null,int>")
-        self.parse_schema_assert_without_child(UNION_EXAMPLE_2, "UNION<null,int,string,boolean>")
-        self.parse_schema_assert_one_child(UNION_EXAMPLE_3, "UNION<null,record>")
-        self.parse_schema_assert_without_child(UNION_EXAMPLE_4, "UNION<null,record,record>")
-        self.parse_schema_assert_without_child(UNION_OF_ARRAY, "UNION<null,ARRAY<int>>")
-        self.parse_schema_assert_without_child(UNION_OF_STR_AND_RECORD, "UNION<string,record>")
-        self.parse_schema_assert_one_child(UNION_OF_ARRAY_OF_RECORD, "UNION<null,ARRAY<record>>")
-        self.parse_schema_assert_without_child(UNION_OF_ARRAY_OF_RECORD_1, "UNION<int,array>")
+        self.assert_parsed_without_child(UNION_EXAMPLE_1, "UNION<null,int>")
+        self.assert_parsed_without_child(UNION_EXAMPLE_2, "UNION<null,int,string,boolean>")
+        self.assert_parsed_with_one_child(UNION_EXAMPLE_3, "UNION<null,record>")
+        self.assert_parsed_without_child(UNION_EXAMPLE_4, "UNION<null,record,record>")
+        self.assert_parsed_without_child(UNION_OF_ARRAY, "UNION<null,ARRAY<int>>")
+        self.assert_parsed_without_child(UNION_OF_STR_AND_RECORD, "UNION<string,record>")
+        self.assert_parsed_with_one_child(UNION_OF_ARRAY_OF_RECORD, "UNION<null,ARRAY<record>>")
+        self.assert_parsed_without_child(UNION_OF_ARRAY_OF_RECORD_1, "UNION<int,array>")
 
     def test_nested_record_parsing(self):
         parsed_record_schema = parse_avro_schema(RECORD_INSIDE_RECORD)

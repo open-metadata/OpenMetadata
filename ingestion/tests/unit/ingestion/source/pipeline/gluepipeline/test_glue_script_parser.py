@@ -15,6 +15,7 @@ Tests for Glue PySpark/GlueContext script lineage parser
 from unittest import TestCase
 
 from metadata.ingestion.source.pipeline.gluepipeline.script_parser import (
+    ScriptLineageResult,
     parse_glue_script,
 )
 
@@ -23,10 +24,12 @@ class TestGlueScriptParser(TestCase):
     def test_empty_script(self):
         result = parse_glue_script("")
         self.assertFalse(result.has_lineage)
+        self.assertEqual(result, ScriptLineageResult())
 
     def test_none_script(self):
         result = parse_glue_script(None)
         self.assertFalse(result.has_lineage)
+        self.assertEqual(result, ScriptLineageResult())
 
     def test_from_options_s3_source(self):
         script = """
@@ -274,6 +277,7 @@ x = 42
 """
         result = parse_glue_script(script)
         self.assertFalse(result.has_lineage)
+        self.assertEqual(result, ScriptLineageResult())
 
     def test_purge_table_target(self):
         script = """

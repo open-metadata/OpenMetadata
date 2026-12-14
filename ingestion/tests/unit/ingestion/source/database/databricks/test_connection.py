@@ -198,7 +198,7 @@ def test_construction_does_not_build_the_inspector():
     with patch(f"{CONNECTION_MODULE}.inspect") as mock_inspect:
         checks = DatabricksChecks(db=Borrowed.of(MagicMock()), service_connection=_config())
         mock_inspect.assert_not_called()
-        _ = checks._engine_wrapper.inspector
+        assert checks._engine_wrapper.inspector is mock_inspect.return_value
         mock_inspect.assert_called_once()
 
 
@@ -261,7 +261,7 @@ def test_listing_caps_rows_at_the_sample_size_at_the_source():
     wrapper = DatabricksEngineWrapper(Borrowed.of(engine))
     wrapper.first_catalog = "my_catalog"
     wrapper.first_schema = "my_schema"
-    wrapper.get_tables()
+    assert wrapper.get_tables() == [("t",)]
     result.fetchmany.assert_called_once_with(DEFAULT_SAMPLE_ROWS)
     result.fetchall.assert_not_called()
 

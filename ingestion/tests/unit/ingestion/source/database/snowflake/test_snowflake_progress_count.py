@@ -56,8 +56,9 @@ class TestSnowflakeDatabaseCount:
     def test_filtered_names_are_cached_so_status_is_not_double_emitted(self):
         source = _source(["A", "DROP"])
         with patch.object(snowflake_metadata, "filter_by_database", side_effect=lambda _pattern, name: name == "DROP"):
-            source._filtered_database_names()
-            source._filtered_database_names()
+            first = source._filtered_database_names()
+            second = source._filtered_database_names()
+        assert first == second == ["A"]
         source.get_database_names_raw.assert_called_once()
         source.status.filter.assert_called_once()
 

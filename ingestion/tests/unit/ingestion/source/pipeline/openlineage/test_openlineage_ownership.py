@@ -160,7 +160,9 @@ def test_builds_pipeline_owner_cache_with_filtered_owns_api():
     team = build_team("data-platform", owns=[pipeline_ref])
     resolver, metadata = build_resolver(users=[user], teams=[team])
 
-    resolver.get_pipeline_job_owners(build_job(["team:data-platform"]))
+    owners = resolver.get_pipeline_job_owners(build_job(["team:data-platform"]))
+
+    assert [(owner.type, owner.name) for owner in owners.root] == [("team", "data-platform")]
 
     metadata.list_all_entities.assert_any_call(
         entity=Team,
