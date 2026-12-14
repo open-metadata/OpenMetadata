@@ -96,9 +96,12 @@ const ADDRESS = makeColumn(1, {
     }),
   ],
 });
+// The server returns a flat column with an empty children array, list and
+// PUT alike; the page must not read that as nested (#22790).
 const FLAT = makeColumn(3, {
   name: 'location_id',
   fullyQualifiedName: `${TABLE_FQN}.location_id`,
+  children: [],
 });
 const expandIcon = (fqn: string) => row(fqn).getByTestId('expand-icon');
 
@@ -233,7 +236,7 @@ describe('Table page', suiteTimeout(120_000), () => {
     const last = COLUMNS[50];
     const lastFqn = last.fullyQualifiedName ?? '';
 
-    test('copying a searched column link does not open its panel; the link opens it and closing it keeps the table URL', async () => {
+    test('copying a searched column link does not open its panel; the link lands on its page with the panel open, and closing it keeps the table URL', async () => {
       const copy = vi
         .spyOn(navigator.clipboard, 'writeText')
         .mockResolvedValue(undefined);
@@ -257,12 +260,47 @@ describe('Table page', suiteTimeout(120_000), () => {
 
       expect(copied.pathname).toBe(`/table/${lastFqn}`);
 
+      // Record what the reopened page asks for; each handler falls through
+      // to the column server.
+      const columnReads: URL[] = [];
+      const listOffsets: (string | null)[] = [];
+      worker.use(
+        http.get('/api/v1/columns/name/:fqn', ({ request }) => {
+          columnReads.push(new URL(request.url));
+        }),
+        http.get('/api/v1/tables/name/:fqn/columns', ({ request }) => {
+          listOffsets.push(new URL(request.url).searchParams.get('offset'));
+        })
+      );
+
       // Opened in a fresh page load, as pasting it in the address bar would.
       entityPage.config.url = copied.pathname;
       await entityPage.reload();
 
       await expect.element(detailPanel()).toHaveTextContent(last.name);
-      await expect.poll(() => entityPage.columns.reads).toContain(lastFqn);
+      await expect.poll(() => columnReads.length).toBeGreaterThan(0);
+      expect(Object.fromEntries(columnReads[0].searchParams)).toMatchObject({
+        entityType: 'table',
+        fields: 'tags,customMetrics,extension,profile',
+      });
+
+      // The link lands on the page holding the column (page 4 of 15 rows),
+      // without loading page 1 first, and scrolls its highlighted row into view.
+      await expect.element(row(lastFqn)).toHaveClass('highlighted-row');
+      await expect
+        .element(page.getByTestId('page-indicator'))
+        .toHaveTextContent(/Page 4 of/);
+      expect(new URL(location.href).searchParams.get('currentPage')).toBe('4');
+      expect(listOffsets).not.toContain('0');
+      await expect
+        .poll(() => {
+          const { top, bottom } = row(lastFqn)
+            .element()
+            .getBoundingClientRect();
+
+          return bottom > 0 && top < window.innerHeight;
+        })
+        .toBe(true);
 
       await userEvent.click(detailPanel().getByTestId('close-button'));
 
@@ -301,15 +339,17 @@ describe('Table page', suiteTimeout(120_000), () => {
       'its path',
       { path: 'seeds/sample_seed.csv' },
       () => page.getByText('seeds/sample_seed.csv'),
+      'seeds/sample_seed.csv',
     ],
     [
       'its source project',
       { dbtSourceProject: 'test_dbt_project' },
       () => page.getByTestId('dbt-source-project-id'),
+      'test_dbt_project',
     ],
   ])(
     'a dbt seed with only %s gets a dbt tab, with no SQL',
-    async (_, dataModel, shown) => {
+    async (_, dataModel, shown, text) => {
       await openTable({
         dataModel: {
           modelType: 'DBT',
@@ -320,7 +360,7 @@ describe('Table page', suiteTimeout(120_000), () => {
 
       await userEvent.click(page.getByTestId('dbt'));
 
-      await expect.element(shown()).toBeVisible();
+      await expect.element(shown()).toHaveTextContent(text);
       await expect
         .element(
           page

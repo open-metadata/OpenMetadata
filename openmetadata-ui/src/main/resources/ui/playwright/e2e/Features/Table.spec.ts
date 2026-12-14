@@ -49,8 +49,6 @@ const TEST_CASES_LIST_TEST =
   'src/test/browser/data-quality/test-cases/TestCasesList.browser.test.tsx';
 const SCHEMA_TABLES_TEST =
   'src/pages/DatabaseSchemaPage/SchemaTablesTab.browser.test.tsx';
-const SCHEMA_TABLE_TEST =
-  'src/components/Database/SchemaTable/SchemaTable.browser.test.tsx';
 const TABLE_PAGE_TEST =
   'src/pages/TableDetailsPageV1/TableDetailsPage.browser.test.tsx';
 
@@ -940,7 +938,7 @@ test.describe('Large Table Column Search & Copy Link', () => {
 
   test(
     'Opening a column link lands on the page holding the column and highlights it',
-    migratedTo.browser(SCHEMA_TABLE_TEST),
+    migratedTo.browser(TABLE_PAGE_TEST),
     async ({ page }) => {
       test.slow();
 

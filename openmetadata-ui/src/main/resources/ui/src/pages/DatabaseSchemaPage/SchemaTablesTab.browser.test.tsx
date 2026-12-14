@@ -60,7 +60,7 @@ describePaginatedList({
 
 describe('Database schema › Tables page size', () => {
   test(
-    'a page size picked on the list is used again the next time the page opens',
+    'a page size picked on the list is used the next time the schema is opened',
     async () => {
       serveSchema();
       const list = serveList('/api/v1/tables', tables, isListPage);
@@ -81,13 +81,15 @@ describe('Database schema › Tables page size', () => {
         .poll(() => list.at(-1)?.searchParams.get('limit'))
         .toBe('25');
 
-      // Opening a table and coming back mounts the list again, with no page
-      // size in its URL.
+      // Opening the schema again from a link, with no page size in its
+      // URL, uses the saved size.
       await networkIdle();
+      const before = list.length;
       await screen.unmount();
       await renderApp(ROUTE);
 
       await expect.element(dropdown).toHaveTextContent('25 / Page');
+      await expect.poll(() => list.length).toBeGreaterThan(before);
       expect(list.at(-1)?.searchParams.get('limit')).toBe('25');
       await expect
         .element(page.getByText(tables[24].displayName ?? ''))

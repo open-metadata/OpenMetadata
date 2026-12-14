@@ -590,6 +590,8 @@ describe('Data Quality test cases list sorting (Classic)', () => {
 
       await expect.element(empty).toBeVisible();
       expect(lastParams(calls)?.get('q')).toBe('temp-test-case');
+      expect(lastParams(calls)?.get('sortField')).toBe('name.keyword');
+      expect(lastParams(calls)?.get('sortType')).toBe('asc');
 
       await userEvent.clear(page.getByTestId('searchbar'));
 
@@ -601,6 +603,8 @@ describe('Data Quality test cases list sorting (Classic)', () => {
 
       await expect.element(empty).toBeVisible();
       expect(lastParams(calls)?.get('testCaseStatus')).toBe('Queued');
+      expect(lastParams(calls)?.get('sortField')).toBe('name.keyword');
+      expect(lastParams(calls)?.get('sortType')).toBe('asc');
     },
     scaled(90_000)
   );
