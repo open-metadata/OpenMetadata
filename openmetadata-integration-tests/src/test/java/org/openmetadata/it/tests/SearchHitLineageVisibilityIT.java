@@ -283,6 +283,16 @@ class SearchHitLineageVisibilityIT extends McpTestBase {
       String search(Table target, String token) throws Exception {
         return getSearch("search/nlq/query", target, token);
       }
+    },
+    SOURCE_URL {
+      @Override
+      String search(Table target, String token) throws Exception {
+        return send(
+            HttpRequest.newBuilder(
+                    apiUri("search/sourceUrl?sourceUrl=" + encode(target.getSourceUrl())))
+                .GET(),
+            token);
+      }
     };
 
     abstract String search(Table target, String token) throws Exception;
@@ -338,6 +348,7 @@ class SearchHitLineageVisibilityIT extends McpTestBase {
             .withName(ns.prefix(name))
             .withDatabaseSchema(schemaFqn)
             .withColumns(COLUMNS)
+            .withSourceUrl("https://source.example.org/" + ns.prefix(name))
             .withTags(restricted ? List.of(restrictedTag()) : List.of());
     return SdkClients.adminClient().tables().create(create);
   }

@@ -1,7 +1,7 @@
 # Search hits name only the lineage the caller can view
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-11 (initial); v2 2026-12-14 (aggregate top hits)
+- **Revisions:** v1 2026-12-11 (initial); v2 2026-12-14 (aggregate top hits, source URL lookup)
 - **Deciders:** Search and lineage maintainers
 - **Guard:** `SearchHitLineageVisibilityIT`, `SearchHitLineageFilterTest`,
   `UpstreamLineageEntriesTest`, `SearchLineagePermissionFilterTest`, `SearchLineageNodeSqlTest`
@@ -27,16 +27,16 @@ those entries per caller (`SearchLineagePermissionFilter`); the ordinary search 
   - the document keeps a query in `lineageSqlQueries` only while a kept entry names it. A document
     whose entries are not in the response (excluded by a source filter) keeps none.
 - `SearchHitLineageFilter` applies the rule to search responses: `GET` and `POST /v1/search/query`,
-  `/v1/search/nlq/query`, `/v1/search/fieldQuery`, `GET` and `POST /v1/search/aggregate` and
-  `POST /v1/lineage/aggregate` (whose buckets return documents as top hits), and MCP
-  `search_metadata` when `upstreamLineage` or `lineageSqlQueries` is requested. It covers hits,
+  `/v1/search/nlq/query`, `/v1/search/fieldQuery`, `/v1/search/sourceUrl`, `GET` and
+  `POST /v1/search/aggregate` and `POST /v1/lineage/aggregate` (whose buckets return documents as
+  top hits), and MCP `search_metadata` when `upstreamLineage` or `lineageSqlQueries` is requested. It covers hits,
   inner hits and aggregation hits. The search-lineage endpoints apply the same rule to their nodes:
   graphs, filtered pages (decided on the page or on the walk from the root), entity-count pages and
   the data-quality lineage.
 - It applies only when the caller's search reads are filtered: a non-admin, bots included, under an
   `ENFORCED` Search decision. On the query routes and MCP the decision is captured once per request
-  and decides both the query and the lineage; NLQ, `fieldQuery` and the aggregate routes capture it
-  just before their read. Admins and callers under `NOT_ENFORCED` get the entries as stored.
+  and decides both the query and the lineage; NLQ, `fieldQuery`, `sourceUrl` and the aggregate
+  routes capture it just before their read. Admins and callers under `NOT_ENFORCED` get the entries as stored.
 - The decision is one batched `ViewPermissionFilter` call per response, under the same 1000-reference
   ceiling as search lineage, past which references are hidden unchecked.
 

@@ -941,12 +941,16 @@ public class SearchResource {
       @Parameter(description = "source url") @QueryParam("sourceUrl") String sourceUrl)
       throws IOException {
 
-    return filterTestCaseResponses(
+    final var subject = getSubjectContext(securityContext);
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
+    return filterSearchResponses(
         searchRepository
             .getSearchGateway()
             .searchBySourceUrl(sourceUrl, AccessScope.forSecurityContext(securityContext)),
         securityContext,
-        new SearchRequest().withIndex("all"));
+        new SearchRequest().withIndex("all"),
+        subject,
+        decision);
   }
 
   @GET
