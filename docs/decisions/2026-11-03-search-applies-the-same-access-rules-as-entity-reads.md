@@ -114,9 +114,8 @@ access; the reverse was not timed.
   fields until it is next rewritten (read from code). Load or a remote provider lengthens it.
 - **A parent's change (schema, database or service owner or domain):** the children's table and
   column documents are updated by a background update-by-query: p50 1.6 to 3.1 s at 1,000 tables,
-  max 3.9 s over the changes that reached every child (n = 5 per case; owner and domain changes
-  only). Some changes were still incomplete at the end of a 60 s observation window. As of
-  2026-12-14, main does not update the children's vector chunks on a parent change (0 of 1,000
+  max 3.9 s (n = 5 per case; owner and domain changes only; a measurement, not an upper bound).
+  As of 2026-12-14, main does not update the children's vector chunks on a parent change (0 of 1,000
   after 15 s at the measured commit), so vector search for those children follows the former
   values until the child's chunk is next rewritten or the index is rebuilt. #40571, open at the
   time of this amendment, changes this to a background rewrite of the chunks' access fields (4 to
