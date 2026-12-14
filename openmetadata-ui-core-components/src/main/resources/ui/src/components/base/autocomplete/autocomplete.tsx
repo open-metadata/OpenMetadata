@@ -897,9 +897,16 @@ export const AutocompleteBase = ({
                         'tw:flex tw:flex-col tw:overflow-hidden tw:py-0',
                       popoverClassName
                     )}
+                    isOpen={state.isOpen}
                     size="md"
                     style={{ width: popoverWidth }}
                     triggerRef={triggerRef}
+                    // `isNonModal` makes react-aria close the popover on any
+                    // ancestor scroll, so a field near the edge of a scrolling
+                    // modal or drawer lost its list as the body scrolled it into
+                    // view. The ComboBox owns dismissal (Escape, blur, selection,
+                    // outside press), so the popover's own close request is dropped.
+                    onOpenChange={() => undefined}
                     onScroll={
                       isVirtualized || hasPopoverChrome
                         ? undefined

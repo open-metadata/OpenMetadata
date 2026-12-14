@@ -720,3 +720,44 @@ describe('Autocomplete – creatable tag field without a dropdown', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('Autocomplete – inside a scrolling container', () => {
+  const renderInScroller = () =>
+    render(
+      <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+        <Autocomplete items={OPTIONS} placeholder="Select" selectedItems={[]}>
+          {(item) => (
+            <Autocomplete.Item id={item.id}>{item.label}</Autocomplete.Item>
+          )}
+        </Autocomplete>
+      </div>
+    );
+
+  it('keeps the list open when the container scrolls', async () => {
+    renderInScroller();
+
+    await userEvent.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('listbox')).toBeVisible();
+
+    fireEvent.scroll(screen.getByTestId('scroller'));
+
+    expect(screen.getByRole('combobox')).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+    expect(screen.getByRole('option', { name: 'PII' })).toBeVisible();
+  });
+
+  it('still closes the list on Escape', async () => {
+    renderInScroller();
+
+    await userEvent.click(screen.getByRole('combobox'));
+    await screen.findByRole('listbox');
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() =>
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    );
+  });
+});
