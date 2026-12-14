@@ -1,18 +1,27 @@
 package org.openmetadata.it.tests.search;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.DATA_ASSET_INDEX;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.DELETED;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.awaitExactIds;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.awaitResult;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.certificationOp;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.classification;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.client;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.createGlossaryTerm;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.createOwner;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.hits;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.idsQuery;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.label;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.must;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.patched;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.pinned;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.query;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.search;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.tagsOp;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.term;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,6 +35,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TagLabel.TagSource;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 
 /**
@@ -95,7 +105,10 @@ class EntityPageSearchIT {
     awaitFound(asset, TAGS_FIELD, secondTerm, id, false);
   }
 
-  /** A follow puts the asset in its follower's followed-assets search; an un-follow takes it out. */
+  /**
+   * A follow puts the asset in its follower's followed-assets search, and a repeated follow leaves
+   * the follower in its search document once; an un-follow takes it out.
+   */
   @ParameterizedTest
   @EnumSource(
       value = ExploreAsset.class,
@@ -115,10 +128,36 @@ class EntityPageSearchIT {
     client().getHttpClient().execute(HttpMethod.PUT, followers, follower, ChangeEvent.class);
     awaitExactIds(asset + " followed", followed, List.of(id));
 
+    client().getHttpClient().execute(HttpMethod.PUT, followers, follower, ChangeEvent.class);
+    assertThat(indexedFollowers(id, follower))
+        .as(asset + " followers after a repeated follow")
+        .containsExactly(follower.toString());
+
     client()
         .getHttpClient()
         .execute(HttpMethod.DELETE, followers + "/" + follower, null, ChangeEvent.class);
     awaitExactIds(asset + " un-followed", followed, List.of());
+  }
+
+  /** The follower ids the asset's search document holds, once it holds {@code follower}. */
+  private static List<String> indexedFollowers(String id, UUID follower) {
+    return awaitResult(
+        "search document followers of " + id,
+        () -> followersOf(id),
+        followers -> followers.contains(follower.toString()));
+  }
+
+  private static List<String> followersOf(String id) {
+    List<String> followers = new ArrayList<>();
+    hits(search(
+            DATA_ASSET_INDEX,
+            "",
+            JsonUtils.pojoToJson(query(idsQuery(List.of(id)))),
+            Map.of(DELETED, "false")))
+        .forEach(
+            hit ->
+                hit.path("_source").path(FOLLOWERS_FIELD).forEach(f -> followers.add(f.asText())));
+    return followers;
   }
 
   private static TagLabel glossary(String termFqn) {

@@ -2906,17 +2906,14 @@ class SearchRepositoryBehaviorTest {
     when(queryEntity.getUpdatedAt()).thenReturn(1234L);
     when(queryEntity.getDescription()).thenReturn("Updated query description");
     when(queryEntity.getDomains()).thenReturn(List.of(queryDomain));
+    EntityReference follower = new EntityReference().withId(UUID.randomUUID());
+    when(queryEntity.getFollowers()).thenReturn(List.of(follower));
 
     Map<String, Object> params = new HashMap<>();
     ChangeDescription changeDescription =
         changeDescription(
             List.of(
-                new FieldChange()
-                    .withName(Entity.FIELD_FOLLOWERS)
-                    .withNewValue(
-                        List.of(
-                            new EntityReference().withId(UUID.randomUUID()),
-                            new EntityReference().withId(UUID.randomUUID()))),
+                new FieldChange().withName(Entity.FIELD_FOLLOWERS).withNewValue(List.of(follower)),
                 new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("ignored")),
             List.of(
                 new FieldChange()
@@ -2930,14 +2927,14 @@ class SearchRepositoryBehaviorTest {
     String script = repository.getScriptWithParams(queryEntity, params, changeDescription);
 
     assertTrue(script.contains("ctx._source.updatedAt=params.updatedAt;"));
-    assertTrue(script.contains("ctx._source.followers.addAll(params.followers);"));
+    assertTrue(script.contains("ctx._source.followers = params.followers;"));
     assertTrue(script.contains("ctx._source.description = params.description;"));
     assertTrue(script.contains("ctx._source.usageSummary = params.usageSummary;"));
     assertTrue(script.contains("ctx._source.queryUsedIn = params.queryUsedIn;"));
     assertTrue(script.contains("ctx._source.domains = params.domains;"));
     assertEquals(1234L, params.get("updatedAt"));
     assertEquals("Updated query description", params.get(Entity.FIELD_DESCRIPTION));
-    assertNotNull(params.get(Entity.FIELD_FOLLOWERS));
+    assertEquals(List.of(follower.getId().toString()), params.get(Entity.FIELD_FOLLOWERS));
     assertNotNull(params.get(Entity.FIELD_USAGE_SUMMARY));
     assertEquals(List.of(Map.of("name", "dashboard")), params.get("queryUsedIn"));
     assertEquals(
@@ -4035,6 +4032,8 @@ class SearchRepositoryBehaviorTest {
   void getScriptWithParamsRemovesFollowersAndDescriptions() {
     EntityInterface<?> entity = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
     EntityReference removedFollower = new EntityReference().withId(UUID.randomUUID());
+    EntityReference remainingFollower = new EntityReference().withId(UUID.randomUUID());
+    when(entity.getFollowers()).thenReturn(List.of(remainingFollower));
     Map<String, Object> params = new HashMap<>();
     ChangeDescription changeDescription =
         changeDescription(
@@ -4050,11 +4049,34 @@ class SearchRepositoryBehaviorTest {
 
     String script = repository.getScriptWithParams(entity, params, changeDescription);
 
-    assertTrue(
-        script.contains(
-            "ctx._source.followers.removeAll(Collections.singleton(params.followers));"));
+    assertTrue(script.contains("ctx._source.followers = params.followers;"));
     assertTrue(script.contains("ctx._source.description = null;"));
-    assertEquals(removedFollower.getId().toString(), params.get(Entity.FIELD_FOLLOWERS));
+    assertEquals(List.of(remainingFollower.getId().toString()), params.get(Entity.FIELD_FOLLOWERS));
+  }
+
+  @Test
+  void getScriptWithParamsWritesTheWholeFollowerListOnAFollow() {
+    EntityInterface<?> entity = mockEntity(Entity.TOPIC, UUID.randomUUID(), "orders");
+    EntityReference earlierFollower = new EntityReference().withId(UUID.randomUUID());
+    EntityReference newFollower = new EntityReference().withId(UUID.randomUUID());
+    when(entity.getFollowers()).thenReturn(List.of(earlierFollower, newFollower));
+    Map<String, Object> params = new HashMap<>();
+    ChangeDescription changeDescription =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_FOLLOWERS)
+                    .withNewValue(List.of(newFollower))),
+            List.of(),
+            List.of());
+
+    String script = repository.getScriptWithParams(entity, params, changeDescription);
+
+    assertEquals(
+        "ctx._source.updatedAt=params.updatedAt;ctx._source.followers = params.followers;", script);
+    assertEquals(
+        List.of(earlierFollower.getId().toString(), newFollower.getId().toString()),
+        params.get(Entity.FIELD_FOLLOWERS));
   }
 
   @Test
