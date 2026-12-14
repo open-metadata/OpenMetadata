@@ -36,16 +36,16 @@ import {
 
 const CHART = makeChart();
 
+type RowLabel = Extract<EntityLabel, 'Dashboard' | 'Container' | 'Worksheet'>;
+
 /** The page's first row, added to the entity the matrix serves. */
-const ROWS: Partial<
-  Record<
-    EntityLabel,
-    {
-      rowId: string;
-      add: (entity: EntityLike) => EntityLike;
-      serve?: () => void;
-    }
-  >
+const ROWS: Record<
+  RowLabel,
+  {
+    rowId: string;
+    add: (entity: EntityLike) => EntityLike;
+    serve?: () => void;
+  }
 > = {
   Dashboard: {
     rowId: CHART.fullyQualifiedName ?? '',
@@ -100,14 +100,11 @@ const ROWS: Partial<
   },
 };
 
-describe.each(Object.keys(ROWS) as EntityLabel[])(
+describe.each(Object.keys(ROWS) as RowLabel[])(
   'Admin on a %s row',
   suiteTimeout(60_000),
   (label) => {
-    const { rowId, add, serve } = ROWS[label] ?? {
-      rowId: '',
-      add: (entity: EntityLike) => entity,
-    };
+    const { rowId, add, serve } = ROWS[label];
     const base = entityConfig(label);
     const config: PageConfig = {
       ...base,
