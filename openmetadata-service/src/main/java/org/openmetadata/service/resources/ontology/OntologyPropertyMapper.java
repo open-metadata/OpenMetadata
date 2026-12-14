@@ -15,6 +15,7 @@ public final class OntologyPropertyMapper
             Entity.getEntityReferenceByName(
                 Entity.ONTOLOGY, request.getOntology(), Include.NON_DELETED))
         .withIri(request.getIri())
+        .withTextAnnotations(request.getTextAnnotations())
         .withKind(request.getKind())
         .withDomain(request.getDomain())
         .withRange(request.getRange())

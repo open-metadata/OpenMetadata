@@ -142,6 +142,17 @@
         "`markdownCp:# Sample Markdown Text`",
         "\"\"\"tableCp:row_1_col1_Value,row_1_col2_Value,row_1_col3_Value\"\"\""
       ]
+    },
+    {
+      "name": "properties",
+      "required": false,
+      "description": "Values of the properties the glossary term has, its own definitions, those of its ancestors and those of its glossary. Write `name:value` pairs separated by `;`, and separate the values of a multi-valued property by `|`. For an `entityReference` property pass `type:fqn`. A name or value that holds `;`, `|`, a double quote or a line break is wrapped in double quotes with each quote doubled. The cell names only the properties it sets: a property it leaves out keeps its stored value, an empty cell keeps every stored value, and `name:` with no value removes that property's value. Property definitions cannot be set here. Changing the values of an existing term needs the EditPropertyValues permission. A new term must carry a value for each required property. A file without this column is read as if the column were empty.",
+      "examples": [
+        "`region:EU`",
+        "`regulatoryScope:GDPR|CCPA;retentionDays:30`",
+        "`stewards:team:Data.Stewards|user:alice`",
+        "`\"notes:\"\"# Title\nBody; with a semicolon\"\"\"`"
+      ]
     }
   ]
 }

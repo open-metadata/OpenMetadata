@@ -22,10 +22,31 @@ jest.mock('../../../../rest/miscAPI', () => ({
   getAggregateFieldOptions: jest.fn(),
 }));
 
-// The advanced-search context is mounted by the Explore page, not the modal.
+jest.mock('../../../../utils/AdvancedSearchClassBase', () =>
+  jest.requireActual('../../../../utils/AdvancedSearchClassBase')
+);
+
+// The provider loads the custom properties; here it hands the builder fixture ones straight away.
 jest.mock(
   '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component',
-  () => ({ useAdvanceSearch: () => ({ queryFilter: undefined }) })
+  () => ({
+    AdvanceSearchProvider: ({ children }: { children: React.ReactNode }) =>
+      children,
+    useAdvanceSearch: () => ({
+      queryFilter: undefined,
+      config: {
+        fields: {
+          extension: {
+            label: 'Custom Properties',
+            type: '!group',
+            subfields: jest
+              .requireActual('../../../../test/unit/queryBuilderHarness')
+              .getCustomPropertySubfields(false),
+          },
+        },
+      },
+    }),
+  })
 );
 
 const renderBar = (category?: string, hostUrl = '/') =>
@@ -33,8 +54,10 @@ const renderBar = (category?: string, hostUrl = '/') =>
     <MemoryRouter initialEntries={[hostUrl]}>
       <GlobalSearchFilterBar
         category={category}
+        customPropertyFilter=""
         facets={{}}
         query="customer"
+        onCustomPropertyFilterChange={jest.fn()}
         onFacetChange={jest.fn()}
       />
     </MemoryRouter>
@@ -90,5 +113,11 @@ describe('GlobalSearchFilterBar', () => {
       false,
       'customer'
     );
+  });
+
+  it('offers the Custom Properties filter beside the tab filters', () => {
+    renderBar('table');
+
+    expect(screen.getByTestId('search-dropdown-extension')).toBeInTheDocument();
   });
 });
