@@ -92,6 +92,10 @@ import {
   useTermApprovalTasks,
   useTermDerivations,
 } from '../../../hooks/governance/glossary/useGlossaryProposals';
+import {
+  isGlossaryTermMoveBlocked,
+  useGlossaryTermMoveCheck,
+} from '../../../hooks/governance/useGlossaryTermMoveCheck';
 import { usePaging } from '../../../hooks/paging/usePaging';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import {
@@ -127,6 +131,7 @@ import {
   groupApprovalTasksByTerm,
   withTermStatuses,
 } from '../../../utils/GlossaryReview/GlossaryReview.utils';
+import { hasEffectiveProperties } from '../../../utils/governance/glossary/GlossaryTermProperties.utils';
 import { Transi18next } from '../../../utils/i18next/LocalUtil';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getGlossaryPath } from '../../../utils/RouterUtils';
@@ -149,6 +154,8 @@ import Table from '../../common/Table/TableV2';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import ProposalSourceMark from '../../governance/glossary/GlossaryReview/ProposalSourceMark';
 import ProposalStatusBadge from '../../governance/glossary/GlossaryReview/ProposalStatusBadge';
+import GlossaryTermMoveCheckAlert from '../../governance/glossary/GlossaryTermMoveCheck/GlossaryTermMoveCheckAlert';
+import GlossaryTermPropertyCounts from '../../governance/glossary/GlossaryTermProperties/GlossaryTermPropertyCounts';
 import { SynonymBadge } from '../GlossaryTermBadges/GlossaryTermBadges';
 import { ModifiedGlossary, useGlossaryStore } from '../useGlossary.store';
 import GlossaryTermEmptyPlaceholder from './GlossaryTermEmptyPlaceholder.component';
@@ -188,12 +195,11 @@ interface PendingGlossaryTermRejection {
   taskId: string | number;
 }
 
-const getTransferTargetName = (
-  movedGlossaryTerm: GlossaryTermMoveConfirmationModalProps['movedGlossaryTerm'],
-  activeGlossary: GlossaryTermMoveConfirmationModalProps['activeGlossary']
-) =>
-  movedGlossaryTerm?.to?.name ??
-  (activeGlossary && getEntityName(activeGlossary));
+// A drop outside any row sends no parent, which places the term at the root of its own glossary,
+// whatever glossary or term page the table is shown on.
+const getMoveDestination = (
+  movedGlossaryTerm: GlossaryTermMoveConfirmationModalProps['movedGlossaryTerm']
+) => movedGlossaryTerm?.to ?? movedGlossaryTerm?.from.glossary;
 
 const GlossaryTermMoveConfirmationModal = ({
   isModalOpen,
@@ -202,11 +208,19 @@ const GlossaryTermMoveConfirmationModal = ({
   confirmCheckboxChecked,
   onConfirmCheckboxChange,
   movedGlossaryTerm,
-  activeGlossary,
   onDragConfirmationModalClose,
   onChangeGlossaryTerm,
   t,
 }: GlossaryTermMoveConfirmationModalProps) => {
+  const destination = getMoveDestination(movedGlossaryTerm);
+  const moveCheck = useGlossaryTermMoveCheck(
+    isModalOpen ? movedGlossaryTerm?.from.id : undefined,
+    destination && {
+      id: destination.id,
+      type: movedGlossaryTerm?.to ? 'glossaryTerm' : 'glossary',
+    }
+  );
+
   return (
     <ModalOverlay
       isDismissable={false}
@@ -241,13 +255,16 @@ const GlossaryTermMoveConfirmationModal = ({
                 renderElement={<strong />}
                 values={{
                   from: movedGlossaryTerm?.from.name,
-                  to: getTransferTargetName(movedGlossaryTerm, activeGlossary),
+                  to: movedGlossaryTerm?.to
+                    ? movedGlossaryTerm.to.name
+                    : destination && getEntityName(destination),
                   entity: isUndefined(movedGlossaryTerm?.to)
                     ? ''
                     : t('label.term-lowercase'),
                 }}
               />
             </Typography>
+            <GlossaryTermMoveCheckAlert state={moveCheck} />
             {hasReviewers && (
               // StatusBadge renders a <div>, which the core Checkbox label's <p> cannot
               // hold, so the row is composed from the aria Checkbox and CheckboxBase.
@@ -294,7 +311,10 @@ const GlossaryTermMoveConfirmationModal = ({
             </Button>
             <Button
               color="primary"
-              isDisabled={hasReviewers && !confirmCheckboxChecked}
+              isDisabled={
+                isGlossaryTermMoveBlocked(moveCheck) ||
+                (hasReviewers && !confirmCheckboxChecked)
+              }
               isLoading={isTableLoading}
               onPress={onChangeGlossaryTerm}>
               {t('label.move')}
@@ -614,6 +634,12 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     [glossaryChildTerms, expandedRowKeys]
   );
 
+  // The column stays out of glossaries that do not use properties.
+  const termsUseProperties = useMemo(
+    () => hasEffectiveProperties(glossaryTerms),
+    [glossaryTerms]
+  );
+
   // The evidence behind the AI drafts among the loaded rows, for their status badges.
   const aiDraftIds = useMemo(
     () => Array.from(new Set(collectAiDraftIds(glossaryTerms))),
@@ -850,7 +876,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
         limit: pageSize,
         offset: options?.offset ?? 0,
         fields:
-          'relatedTerms,reviewers,owners,tags,usageCount,domains,extension,childrenCount',
+          'relatedTerms,reviewers,owners,tags,usageCount,domains,extension,childrenCount,effectiveProperties',
         entityStatus: entityStatusParam,
       });
 
@@ -973,6 +999,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           TabSpecificField.PARENT,
           TabSpecificField.CHILDREN,
           TabSpecificField.CHILDREN_COUNT,
+          TabSpecificField.EFFECTIVE_PROPERTIES,
         ],
       });
 
@@ -1389,6 +1416,22 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           );
         },
       },
+      ...(termsUseProperties
+        ? [
+            {
+              title: t('label.property-plural'),
+              dataIndex: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.PROPERTIES,
+              key: GLOSSARY_TERM_TABLE_COLUMNS_KEYS.PROPERTIES,
+              width: tableColumnsWidth.properties,
+              render: (_: unknown, record: ModifiedGlossaryTerm) =>
+                record.isLoadMoreButton ? null : (
+                  <GlossaryTermPropertyCounts
+                    effectiveProperties={record.effectiveProperties}
+                  />
+                ),
+            },
+          ]
+        : []),
       ...ownerTableObject<ModifiedGlossaryTerm>().map((col) => ({
         ...col,
         render: (owners: EntityReference[], record: ModifiedGlossaryTerm) => {
@@ -1459,6 +1502,7 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
     expandedRowKeys,
     loadedNestedCountByFqn,
     derivationByTermId,
+    termsUseProperties,
   ]);
 
   const handleCheckboxChange = useCallback(
@@ -2253,7 +2297,6 @@ const GlossaryTermTab = ({ isGlossary, className }: GlossaryTermTabProps) => {
           </Modal>
         </ModalOverlay>
         <GlossaryTermMoveConfirmationModal
-          activeGlossary={activeGlossary}
           confirmCheckboxChecked={confirmCheckboxChecked}
           hasReviewers={hasReviewers}
           isModalOpen={isModalOpen}
