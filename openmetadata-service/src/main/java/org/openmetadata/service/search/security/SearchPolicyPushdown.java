@@ -60,7 +60,13 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
      * Vector / chunk aliases ({@code dataAssetEmbeddings}, {@code ontologyTerms}) carrying both
      * chunk documents ({@code parentId}, {@code entityType}) and legacy entity documents.
      */
-    VECTOR_INDEX
+    VECTOR_INDEX,
+    /**
+     * The Data Insights snapshot copy ({@code di-data-assets-*}): data-asset documents only, matched
+     * to a resource by {@code entityType.keyword}, with the Tier tag read from {@code tags}
+     * (ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy).
+     */
+    DI_SNAPSHOT
   }
 
   private static final String POLICY_TAGS_FIELD = "policyTags";
@@ -74,6 +80,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
   private static final String DOMAINS_ID_FIELD = "domains.id";
   private static final String DOMAINS_FQN_FIELD = "domains.fullyQualifiedName";
   private static final String ENTITY_TYPE_FIELD = "entityType";
+  private static final String ENTITY_TYPE_KEYWORD_FIELD = "entityType.keyword";
   private static final String FQN_FIELD = "fullyQualifiedName";
   private static final String ID_KEYWORD_FIELD = "id.keyword";
   private static final String PARENT_ID_FIELD = "parentId";
@@ -284,46 +291,64 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     // Every User document is implicitly self-owned (ResourceContext.getOwners) and
     // user_search_index
     // has no mapped owners field, so exclude entityType=user alongside documents with owners.id.
-    return queryBuilderFactory
-        .boolQuery()
-        .mustNot(
-            List.of(
-                queryBuilderFactory.nestedQuery(
-                    OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD)),
-                queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER)));
+    return queryBuilderFactory.boolQuery().mustNot(ownerPresence());
   }
 
   private OMQueryBuilder hasAnyOwner() {
-    return queryBuilderFactory
-        .boolQuery()
-        .should(
-            List.of(
-                queryBuilderFactory.nestedQuery(
-                    OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD)),
-                queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER)));
+    return combineDisjunction(ownerPresence(), false);
+  }
+
+  private List<OMQueryBuilder> ownerPresence() {
+    return withEntityBranch(
+        queryBuilderFactory.nestedQuery(
+            OWNERS_PATH, queryBuilderFactory.existsQuery(OWNERS_ID_FIELD)),
+        queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER));
   }
 
   private OMQueryBuilder ownersIncludingUserSelf(Set<UUID> ids) {
     List<String> sorted = sortedUuids(ids);
     OMQueryBuilder nestedOwners =
         queryBuilderFactory.nestedQuery(OWNERS_PATH, termOrTerms(OWNERS_ID_FIELD, sorted));
-    OMQueryBuilder userSelfOwner =
-        queryBuilderFactory
+    OMQueryBuilder query;
+    if (holdsUserAndDomainDocuments()) {
+      OMQueryBuilder userSelfOwner =
+          queryBuilderFactory
+              .boolQuery()
+              .must(
+                  List.of(
+                      queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER),
+                      entityIdMatches(sorted)));
+      query = queryBuilderFactory.boolQuery().should(List.of(nestedOwners, userSelfOwner));
+    } else {
+      query = nestedOwners;
+    }
+    return query;
+  }
+
+  /**
+   * The snapshot copy holds data assets only: no user, domain or service documents, so the branches
+   * that match those entities themselves are left out of its rendering.
+   */
+  private boolean holdsUserAndDomainDocuments() {
+    return target != Target.DI_SNAPSHOT;
+  }
+
+  private List<OMQueryBuilder> withEntityBranch(
+      OMQueryBuilder attributeMatch, OMQueryBuilder entityMatch) {
+    return holdsUserAndDomainDocuments()
+        ? List.of(attributeMatch, entityMatch)
+        : List.of(attributeMatch);
+  }
+
+  private OMQueryBuilder renderUserFlag(String booleanField) {
+    return holdsUserAndDomainDocuments()
+        ? queryBuilderFactory
             .boolQuery()
             .must(
                 List.of(
                     queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER),
-                    entityIdMatches(sorted)));
-    return queryBuilderFactory.boolQuery().should(List.of(nestedOwners, userSelfOwner));
-  }
-
-  private OMQueryBuilder renderUserFlag(String booleanField) {
-    return queryBuilderFactory
-        .boolQuery()
-        .must(
-            List.of(
-                queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.USER),
-                queryBuilderFactory.termQuery(booleanField, true)));
+                    queryBuilderFactory.termQuery(booleanField, true)))
+        : queryBuilderFactory.matchNoneQuery();
   }
 
   private static Set<UUID> combineOwners(Set<UUID> teams, Set<UUID> members) {
@@ -341,8 +366,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     List<OMQueryBuilder> clauses = new ArrayList<>();
     List<String> ids = sortedUuids(inDomains.domainIds());
     if (!ids.isEmpty()) {
-      clauses.add(termOrTerms(DOMAINS_ID_FIELD, ids));
-      clauses.add(entityIdMatches(ids));
+      clauses.addAll(withEntityBranch(termOrTerms(DOMAINS_ID_FIELD, ids), entityIdMatches(ids)));
     }
     List<String> fqns = sortedStrings(inDomains.domainFqns());
     if (!fqns.isEmpty()) {
@@ -363,13 +387,15 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
       domainEntityMatches.add(
           queryBuilderFactory.prefixQuery(FQN_FIELD, prefix.toLowerCase(Locale.ROOT)));
     }
-    clauses.add(
-        queryBuilderFactory
-            .boolQuery()
-            .must(
-                List.of(
-                    queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN),
-                    combineDisjunction(domainEntityMatches, false))));
+    if (holdsUserAndDomainDocuments()) {
+      clauses.add(
+          queryBuilderFactory
+              .boolQuery()
+              .must(
+                  List.of(
+                      queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN),
+                      combineDisjunction(domainEntityMatches, false))));
+    }
   }
 
   private OMQueryBuilder renderExactDomains(Set<String> domainFqns) {
@@ -378,13 +404,15 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     for (String fqn : fqns) {
       clauses.add(queryBuilderFactory.termQuery(DOMAINS_FQN_FIELD, fqn));
     }
-    clauses.add(
-        queryBuilderFactory
-            .boolQuery()
-            .must(
-                List.of(
-                    queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN),
-                    queryBuilderFactory.termsQuery(FQN_FIELD, fqns))));
+    if (holdsUserAndDomainDocuments()) {
+      clauses.add(
+          queryBuilderFactory
+              .boolQuery()
+              .must(
+                  List.of(
+                      queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN),
+                      queryBuilderFactory.termsQuery(FQN_FIELD, fqns))));
+    }
     return queryBuilderFactory.boolQuery().should(clauses);
   }
 
@@ -392,7 +420,7 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     return queryBuilderFactory
         .boolQuery()
         .mustNot(
-            List.of(
+            withEntityBranch(
                 queryBuilderFactory.existsQuery(DOMAINS_ID_FIELD),
                 queryBuilderFactory.termQuery(ENTITY_TYPE_FIELD, Entity.DOMAIN)));
   }
@@ -413,11 +441,22 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     return combineConjunction(clauses, false);
   }
 
+  /**
+   * The snapshot copy keeps the Tier tag in {@code tags} and has no {@code policyTags}; a type whose
+   * policy tags differ from its own tags never reaches this leaf there (DataInsightSnapshotPolicy).
+   */
   private List<OMQueryBuilder> carriesTag(String tag) {
-    String field = tag.startsWith(TIER_PREFIX) ? TIER_TAG_FIELD : TAG_FQN_FIELD;
-    return List.of(
-        queryBuilderFactory.termQuery(field, tag),
-        queryBuilderFactory.termQuery(POLICY_TAGS_FIELD, tag));
+    List<OMQueryBuilder> clauses;
+    if (target == Target.DI_SNAPSHOT) {
+      clauses = List.of(queryBuilderFactory.termQuery(TAG_FQN_FIELD, tag));
+    } else {
+      String field = tag.startsWith(TIER_PREFIX) ? TIER_TAG_FIELD : TAG_FQN_FIELD;
+      clauses =
+          List.of(
+              queryBuilderFactory.termQuery(field, tag),
+              queryBuilderFactory.termQuery(POLICY_TAGS_FIELD, tag));
+    }
+    return clauses;
   }
 
   private OMQueryBuilder renderServiceIds(
@@ -429,11 +468,10 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     } else {
       List<String> ids = sortedStrings(serviceIds);
       query =
-          queryBuilderFactory
-              .boolQuery()
-              .should(
-                  List.of(
-                      queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids), entityIdMatches(ids)));
+          combineDisjunction(
+              withEntityBranch(
+                  queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids), entityIdMatches(ids)),
+              false);
     }
     return query;
   }
@@ -445,8 +483,9 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
     Set<String> serviceIds = ServiceAttributeResolver.serviceIdsForTypes(types);
     if (!serviceIds.isEmpty()) {
       List<String> ids = sortedStrings(serviceIds);
-      clauses.add(queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids));
-      clauses.add(entityIdMatches(ids));
+      clauses.addAll(
+          withEntityBranch(
+              queryBuilderFactory.termsQuery(SERVICE_ID_FIELD, ids), entityIdMatches(ids)));
     }
     return combineDisjunction(clauses, false);
   }
@@ -459,6 +498,9 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
           types.isEmpty()
               ? queryBuilderFactory.matchNoneQuery()
               : termOrTerms(ENTITY_TYPE_FIELD, types);
+    } else if (target == Target.DI_SNAPSHOT) {
+      // entityType is mapped dynamically on the copy, so an exact match needs its keyword twin.
+      query = queryBuilderFactory.termsQuery(ENTITY_TYPE_KEYWORD_FIELD, sortedStrings(resources));
     } else {
       SearchRepository searchRepository = Entity.getSearchRepository();
       List<String> indices = new ArrayList<>();

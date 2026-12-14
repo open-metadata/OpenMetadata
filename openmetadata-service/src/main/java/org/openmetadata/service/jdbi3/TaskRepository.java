@@ -30,6 +30,8 @@ import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -82,6 +84,7 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TaskCloseRequest;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.FieldRelationshipDAO.FieldRelationship;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
@@ -368,6 +371,7 @@ public class TaskRepository extends EntityRepository<Task> {
     }
     fetchAndSetFields(entities, withoutBatched(fields));
     setDomainsAndReviewers(entities, fields);
+    setBatchedReferences(entities, fields);
     setInheritedFields(entities, fields);
     RelationIncludes defaultIncludes = RelationIncludes.fromInclude(NON_DELETED);
     final Fields perTask = withoutBatched(fields);
@@ -455,11 +459,108 @@ public class TaskRepository extends EntityRepository<Task> {
     return references;
   }
 
-  /** The fields that {@link #setDomainsAndReviewers} sets for the whole list in one read. */
+  /**
+   * Reads the assignees, the creator and the entity of all the tasks in one statement, instead of
+   * three reads per task, and gives each task what a GET of it gives: live edges, references
+   * resolved deleted included, sorted, the first one for a single-valued field.
+   */
+  private void setBatchedReferences(final List<Task> tasks, final Fields fields) {
+    final Set<Relationship> relations = batchedRelations(fields);
+    if (!relations.isEmpty()) {
+      final List<EntityRelationshipObject> edges =
+          daoCollection
+              .relationshipDAO()
+              .findFromBatchWithRelations(
+                  entityListToStrings(tasks),
+                  Entity.TASK,
+                  relations.stream().map(Relationship::ordinal).toList(),
+                  NON_DELETED);
+      final Map<UUID, Map<Relationship, List<EntityReference>>> byTask =
+          referencesByTask(edges, sourceReferences(edges));
+      tasks.forEach(
+          task -> applyReferences(task, relations, byTask.getOrDefault(task.getId(), Map.of())));
+    }
+  }
+
+  /** The relations of the requested fields that are read for the whole list. */
+  private static Set<Relationship> batchedRelations(final Fields fields) {
+    final Set<Relationship> relations = EnumSet.noneOf(Relationship.class);
+    if (fields.contains(FIELD_ASSIGNEES) && !isLockingAssigneeReadActive()) {
+      relations.add(Relationship.ASSIGNED_TO);
+    }
+    if (fields.contains(FIELD_CREATED_BY)) {
+      relations.add(Relationship.CREATED);
+    }
+    if (fields.contains(FIELD_ABOUT)) {
+      relations.add(Relationship.MENTIONED_IN);
+    }
+    return relations;
+  }
+
+  /** Each source entity of the edges, resolved once however many tasks point at it. */
+  private static Map<UUID, EntityReference> sourceReferences(
+      final List<EntityRelationshipObject> edges) {
+    final Map<UUID, EntityRelationshipRecord> sources = new LinkedHashMap<>();
+    for (EntityRelationshipObject edge : edges) {
+      final UUID sourceId = UUID.fromString(edge.getFromId());
+      sources.putIfAbsent(
+          sourceId,
+          EntityRelationshipRecord.builder().id(sourceId).type(edge.getFromEntity()).build());
+    }
+    return EntityUtil.getEntityReferences(new ArrayList<>(sources.values())).stream()
+        .collect(Collectors.toMap(EntityReference::getId, reference -> reference, (a, b) -> a));
+  }
+
+  private static Map<UUID, Map<Relationship, List<EntityReference>>> referencesByTask(
+      final List<EntityRelationshipObject> edges, final Map<UUID, EntityReference> references) {
+    final Map<UUID, Map<Relationship, List<EntityReference>>> byTask = new HashMap<>();
+    for (EntityRelationshipObject edge : edges) {
+      final EntityReference reference = references.get(UUID.fromString(edge.getFromId()));
+      if (reference != null) {
+        byTask
+            .computeIfAbsent(
+                UUID.fromString(edge.getToId()), id -> new EnumMap<>(Relationship.class))
+            .computeIfAbsent(Relationship.values()[edge.getRelation()], r -> new ArrayList<>())
+            .add(reference);
+      }
+    }
+    byTask.values().forEach(lists -> lists.values().forEach(TaskRepository::sortReferences));
+    return byTask;
+  }
+
+  private static void sortReferences(final List<EntityReference> references) {
+    references.sort(EntityUtil.compareEntityReference);
+  }
+
+  private static void applyReferences(
+      final Task task,
+      final Set<Relationship> relations,
+      final Map<Relationship, List<EntityReference>> references) {
+    if (relations.contains(Relationship.ASSIGNED_TO)) {
+      task.setAssignees(references.getOrDefault(Relationship.ASSIGNED_TO, List.of()));
+    }
+    if (relations.contains(Relationship.CREATED)) {
+      task.setCreatedBy(firstOrNull(references.get(Relationship.CREATED)));
+    }
+    if (relations.contains(Relationship.MENTIONED_IN)) {
+      task.setAbout(firstOrNull(references.get(Relationship.MENTIONED_IN)));
+    }
+  }
+
+  private static EntityReference firstOrNull(final List<EntityReference> references) {
+    return nullOrEmpty(references) ? null : references.getFirst();
+  }
+
+  /** The fields set for the whole list in one read, which the per-task pass then skips. */
   private static Fields withoutBatched(final Fields fields) {
     final Set<String> rest = new HashSet<>(fields.getFieldList());
     rest.remove(Entity.FIELD_DOMAINS);
     rest.remove(Entity.FIELD_REVIEWERS);
+    rest.remove(FIELD_CREATED_BY);
+    rest.remove(FIELD_ABOUT);
+    if (!isLockingAssigneeReadActive()) {
+      rest.remove(FIELD_ASSIGNEES);
+    }
     return new Fields(rest);
   }
 

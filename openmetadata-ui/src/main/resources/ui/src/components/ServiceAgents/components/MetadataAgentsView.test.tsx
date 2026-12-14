@@ -328,7 +328,7 @@ describe('MetadataAgentsView', () => {
     const lastCall = (getErrorPlaceHolder as jest.Mock).mock.calls.at(-1);
 
     expect(lastCall?.[4]).toBe(
-      'tw:bg-primary tw:border tw:border-secondary tw:rounded-xl'
+      'tw:bg-surface tw:border tw:border-secondary tw:rounded-xl'
     );
   });
 

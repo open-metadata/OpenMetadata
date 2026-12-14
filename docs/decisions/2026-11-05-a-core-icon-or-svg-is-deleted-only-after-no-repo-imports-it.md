@@ -1,7 +1,7 @@
 # A core icon or assets/svg file is deleted only after no repository imports it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-05 (initial) · v2 2026-12-10 (`*Application.svg` no longer loaded at runtime)
+- **Revisions:** v1 2026-11-05 (initial) · v2 2026-12-10 (`*Application.svg` no longer loaded at runtime) · v3 2026-12-10 (service logos are WebP, not svgs)
 - **Deciders:** Rohit Jain
 - **Guard:** reviewer; `yarn tw-guard` blocks new `assets/svg` imports
 - **Related:** open-metadata/OpenMetadata#37093, open-metadata/openmetadata-collate#8278,
@@ -44,3 +44,9 @@ open-metadata/OpenMetadata#40226 and `ApplicationsClassCollate.assets.ts` in
 open-metadata/openmetadata-collate#9507. Nothing loads those files by name any more, so they fall
 under the first rule like any other svg and can be deleted once no repository imports them. Svgs
 that a runtime glob still loads by name, such as the Collate onboarding icons, stay excluded.
+
+v3, 2026-12-10. The bullet "Svgs used only as image URLs for brand or service logos … stay svgs" no
+longer covers service logos — they are WebP files in OpenMetadata `assets/img`
+(ADR:2026-12-08-image-urls-come-from-core-svg-files v2). The service svgs they replace, in
+`assets/img` and core `icons-custom/`, are removed by this record's rule: only after collate-ui and
+collate-local-webserver no longer import them.

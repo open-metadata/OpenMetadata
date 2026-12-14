@@ -12,7 +12,7 @@
  */
 
 import { APIRequestContext, expect, Page } from '@playwright/test';
-import { isEmpty, startCase } from 'lodash';
+import { startCase } from 'lodash';
 import {
   ALERT_DESCRIPTION,
   ALERT_WITHOUT_PERMISSION_POLICY_DETAILS,
@@ -39,11 +39,7 @@ import {
   toastNotification,
   uuid,
 } from './common';
-import {
-  getEntityDisplayName,
-  getTextFromHtmlString,
-  waitForAllLoadersToDisappear,
-} from './entity';
+import { getEntityDisplayName, waitForAllLoadersToDisappear } from './entity';
 import { validateFormNameFieldInput } from './form';
 import {
   addFilterWithUsersListInput,
@@ -612,111 +608,6 @@ export const addGMEFilter = async ({
   }
 };
 
-const checkActionOrFilterDetails = async ({
-  page,
-  filters,
-  isFilter = true,
-}: {
-  page: Page;
-  filters: AlertDetails['input']['filters'];
-  isFilter?: boolean;
-}) => {
-  if (!isEmpty(filters)) {
-    for (const filter of filters) {
-      const index = filters.indexOf(filter);
-
-      await expect(page.getByTestId(`filter-${index}`)).toBeAttached();
-
-      const switchTestId = `${isFilter ? 'filter' : 'trigger'}-switch-${index}`;
-
-      const effectSwitch = page.getByTestId(switchTestId).getByRole('switch');
-
-      await expect(effectSwitch).toBeDisabled();
-
-      if (filter.effect === 'include') {
-        await expect(effectSwitch).toBeChecked();
-      } else {
-        await expect(effectSwitch).not.toBeChecked();
-      }
-    }
-  }
-};
-
-export const verifyAlertDetails = async ({
-  page,
-  alertDetails,
-  isObservabilityAlert = false,
-}: {
-  page: Page;
-  alertDetails: AlertDetails;
-  isObservabilityAlert?: boolean;
-}) => {
-  const {
-    name,
-    displayName,
-    description,
-    filteringRules,
-    input,
-    destinations,
-  } = alertDetails;
-
-  const triggerName = filteringRules.resources[0];
-  const filters = input.filters;
-
-  // Check created alert details
-  await expect(page.getByTestId('alert-details-container')).toBeAttached();
-
-  // Check alert name
-  await expect(page.getByTestId('entity-header-name')).toContainText(name);
-  await expect(page.getByTestId('entity-header-display-name')).toContainText(
-    displayName
-  );
-
-  if (description) {
-    // Check alert description
-    await expect(page.getByTestId('markdown-parser')).toContainText(
-      getTextFromHtmlString(description)
-    );
-  }
-
-  // Check trigger name
-  await expect(page.getByTestId('source-select')).toContainText(
-    sourceLabelOf(triggerName)
-  );
-
-  // Check filter details
-  await checkActionOrFilterDetails({ page, filters });
-
-  if (isObservabilityAlert) {
-    const actions = input.actions;
-
-    // Check action details
-    await checkActionOrFilterDetails({
-      page,
-      filters: actions,
-      isFilter: false,
-    });
-  }
-
-  if (!isEmpty(destinations)) {
-    // Check connection timeout details
-    await expect(page.getByTestId('connection-timeout-input')).toHaveValue(
-      destinations[0].timeout.toString()
-    );
-
-    // Check read timeout details
-    await expect(page.getByTestId('read-timeout-input')).toHaveValue(
-      destinations[0].readTimeout.toString()
-    );
-
-    for (const destinationNumber in destinations) {
-      await expect(
-        page.getByTestId(`destination-${destinationNumber}`)
-      ).toBeAttached();
-    }
-  }
-};
-
 export const addGetSchemaChangesAction = async ({
   page,
   filterNumber,
@@ -743,72 +634,6 @@ export const addGetSchemaChangesAction = async ({
     await expect(filterSwitch).toBeVisible();
     await expect(filterSwitch).toBeEnabled();
     await filterSwitch.click();
-  }
-};
-
-export const addPipelineStatusUpdatesAction = async ({
-  page,
-  filterNumber,
-  statusName,
-  exclude = false,
-}: {
-  page: Page;
-  filterNumber: number;
-  statusName: string;
-  exclude?: boolean;
-}) => {
-  // Ensure no dropdowns are visible before starting
-  await ensureNoDropdownVisible(page);
-
-  // Select pipeline status action
-  await chooseSelectOption(
-    page.getByTestId(`trigger-select-${filterNumber}`),
-    page
-      .getByRole('listbox')
-      .getByTestId('Get Pipeline Status Updates-filter-option')
-  );
-
-  // Verify trigger dropdown closed before next interaction
-  await expect(page.getByRole('listbox')).toHaveCount(0);
-
-  // Ensure no dropdowns visible before opening status selector
-  await ensureNoDropdownVisible(page);
-
-  // Search and select pipeline status input
-  const pipelineStatusInput = page.locator(
-    '[data-testid="pipeline-status-select"] [role="combobox"]'
-  );
-  await expect(pipelineStatusInput).toBeVisible();
-  await expect(pipelineStatusInput).toBeEnabled();
-  await pipelineStatusInput.click();
-
-  // CRITICAL: Verify EXACTLY one dropdown is visible
-  await expect(page.getByRole('listbox')).toHaveCount(1);
-
-  await pipelineStatusInput.fill(statusName);
-
-  // Use :visible selector chain pattern for search results
-  const searchResult = page
-    .getByRole('listbox')
-    .getByRole('option', { name: statusName, exact: true });
-  await expect(searchResult).toBeVisible();
-  await searchResult.click();
-
-  // Verify selection is displayed
-  await expect(
-    page
-      .getByTestId('pipeline-status-select')
-      .getByText(statusName, { exact: true })
-  ).toBeVisible();
-
-  // Ensure dropdown is closed before proceeding
-  await ensureNoDropdownVisible(page);
-
-  if (exclude) {
-    const triggerSwitch = page.getByTestId(`trigger-switch-${filterNumber}`);
-    await expect(triggerSwitch).toBeVisible();
-    await expect(triggerSwitch.getByRole('switch')).toBeEnabled();
-    await triggerSwitch.click();
   }
 };
 
@@ -977,55 +802,9 @@ export const watchPerSourceListRequests = (page: Page) => {
     expect(asked, 'No page asks for the per-source list').toEqual([]);
 };
 
-// Adds a source to the ones already chosen, and waits for what the server says about them all.
-export const addAlertSource = async (
-  page: Page,
-  sourceName: string,
-  chosenSources: string[]
-) => {
-  const answered = waitForCapabilitiesOf(page, [...chosenSources, sourceName]);
-  await page.getByTestId('source-select').getByRole('combobox').click();
-  await page.getByRole('listbox').getByTestId(`${sourceName}-option`).click();
-  await answered;
-  await page.keyboard.press('Escape');
-  // The picker gives focus back to its input once it has closed; a click before that loses it.
-  await expect(page.getByRole('listbox')).toBeHidden();
-};
-
 // A source is shown by the name the list gives it: "ingestionPipeline" reads "Ingestion Pipeline".
 export const sourceLabelOf = (sourceName: string) =>
   new RegExp(sourceName.replace(/([a-z])([A-Z])/g, '$1\\s*$2'), 'i');
-
-// The source picker holds several sources, so choosing another one adds it. Replacing the
-// source means removing what is selected first: some sources, such as All, cannot be combined.
-export const replaceAlertSource = async ({
-  page,
-  sourceName,
-  sourceDisplayName,
-}: {
-  page: Page;
-  sourceName: string;
-  sourceDisplayName: string;
-}) => {
-  const sourceSelect = page.getByTestId('source-select');
-  const input = sourceSelect.getByRole('combobox');
-  // The only buttons in the control are the chosen sources' remove buttons.
-  const chosen = sourceSelect.getByRole('button');
-
-  // Backspace in the empty input moves to the last chosen source; Backspace there removes it.
-  for (let left = await chosen.count(); left > 0; left--) {
-    await input.click();
-    await input.press('Backspace');
-    await page.keyboard.press('Backspace');
-    await expect(chosen).toHaveCount(left - 1);
-  }
-
-  await input.fill(sourceDisplayName);
-  await page.getByRole('listbox').getByTestId(`${sourceName}-option`).click();
-  await page.keyboard.press('Escape');
-
-  await expect(sourceSelect).toHaveText(sourceDisplayName);
-};
 
 export const saveAlertAndVerifyResponse = async (page: Page) => {
   const data = {

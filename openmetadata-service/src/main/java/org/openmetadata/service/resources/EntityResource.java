@@ -100,6 +100,8 @@ import org.openmetadata.service.cache.CacheProvider;
 import org.openmetadata.service.csv.BulkImportVersioning;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
+import org.openmetadata.service.events.ChangeEventHandler;
+import org.openmetadata.service.events.RecordedEntity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -164,7 +166,6 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   protected final Map<String, MetadataOperation> fieldsToViewOperations = new HashMap<>();
   protected final ViewPermissionFilter viewPermissionFilter;
 
-  private static final List<MetadataOperation> VIEW_BASIC_ONLY = List.of(VIEW_BASIC);
   private static final List<MetadataOperation> VIEW_CUSTOM_FIELDS_ONLY =
       List.of(MetadataOperation.VIEW_CUSTOM_FIELDS);
 
@@ -220,9 +221,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       SecurityContext securityContext, UUID entityId, UUID userId) {
     authorizeFollowerMutation(securityContext, userId);
     authorizeView(securityContext, entityId);
-    return repository
-        .addFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
-        .toResponse();
+    return withViewableValues(
+        securityContext,
+        repository
+            .addFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
+            .toResponse());
   }
 
   protected Response deleteFollowerInternal(
@@ -230,18 +233,22 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     authorizeFollowerMutation(securityContext, userId);
     // The response carries the entity, so a follower who has since lost access must not read it.
     authorizeView(securityContext, entityId);
-    return repository
-        .deleteFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
-        .toResponse();
+    return withViewableValues(
+        securityContext,
+        repository
+            .deleteFollower(securityContext.getUserPrincipal().getName(), entityId, userId)
+            .toResponse());
   }
 
   /** The vote response carries the whole entity, so voting takes the same view as reading it. */
   protected Response updateVoteInternal(
       SecurityContext securityContext, UUID entityId, VoteRequest request) {
     authorizeView(securityContext, entityId);
-    return repository
-        .updateVote(securityContext.getUserPrincipal().getName(), entityId, request)
-        .toResponse();
+    return withViewableValues(
+        securityContext,
+        repository
+            .updateVote(securityContext.getUserPrincipal().getName(), entityId, request)
+            .toResponse());
   }
 
   private void authorizeView(SecurityContext securityContext, UUID entityId) {
@@ -410,6 +417,50 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     }
   }
 
+  /**
+   * Hides, in the entities a read returns, the values that name entities the caller may not view.
+   * For values nested in a field that {@link #viewFilteredReferenceFields} cannot describe. None
+   * by default.
+   */
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<T> entities) {}
+
+  /** The entity as a write response shows it to the caller; the entity itself when nothing hides. */
+  protected T viewableValues(SecurityContext securityContext, T entity) {
+    return entity;
+  }
+
+  /** Adds back to a PUT the stored values the caller was not shown. None by default. */
+  protected void keepHiddenValues(SecurityContext securityContext, T entity, T stored) {}
+
+  /**
+   * The response with the entity it carries shown as a read shows it, whether the entity is the
+   * body or the entity of the change event a vote or a follower change answers with. The change
+   * event of the write still records the entity as it was handed in: the copy is for the caller.
+   */
+  @SuppressWarnings("unchecked")
+  private Response withViewableValues(SecurityContext securityContext, Response response) {
+    Object body = response.getEntity();
+    Response shown = response;
+    if (entityClass.isInstance(body)) {
+      T viewable = viewableValues(securityContext, (T) body);
+      shown = viewable == body ? response : showing(response, viewable);
+    } else if (body instanceof ChangeEvent event && entityClass.isInstance(event.getEntity())) {
+      T viewable = viewableValues(securityContext, (T) event.getEntity());
+      shown =
+          viewable == event.getEntity()
+              ? response
+              : showing(response, ChangeEventHandler.copyChangeEvent(event).withEntity(viewable));
+    }
+    return shown;
+  }
+
+  private static Response showing(Response response, Object callerView) {
+    return Response.fromResponse(response)
+        .entity(RecordedEntity.shownAs(callerView, response.getEntity()))
+        .build();
+  }
+
   /** A reference-list field of {@code E} whose targets are filtered per caller. */
   public record ReferenceListField<E>(
       String name,
@@ -435,6 +486,9 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
 
   protected final void retainViewableReferences(
       SecurityContext securityContext, Fields fields, List<T> entities) {
+    if (fields != null && !nullOrEmpty(entities)) {
+      retainViewableValues(securityContext, fields, entities);
+    }
     List<ReferenceListField<T>> requested =
         viewFilteredReferenceFields().stream()
             .filter(field -> fields != null && fields.contains(field.name()))
@@ -454,31 +508,14 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    */
   private Set<UUID> hiddenReferences(
       SecurityContext securityContext, List<ReferenceListField<T>> lists, List<T> entities) {
-    SubjectContext subject = getSubjectContext(securityContext);
-    Map<String, Boolean> typeMayDiffer = new HashMap<>();
-    List<EntityReference> toCheck =
+    return viewPermissionFilter.hiddenIds(
+        securityContext,
         entities.stream()
             .flatMap(
                 entity ->
                     lists.stream()
                         .flatMap(list -> listOrEmpty(list.getter().apply(entity)).stream()))
-            .filter(
-                ref ->
-                    ref.getType() != null
-                        && ref.getId() != null
-                        && typeMayDiffer.computeIfAbsent(
-                            ref.getType(),
-                            type -> RowDecisionGate.mayDiffer(subject, type, VIEW_BASIC_ONLY)))
-            .toList();
-    Set<UUID> hidden = new HashSet<>();
-    if (!toCheck.isEmpty()) {
-      Set<UUID> viewable = viewPermissionFilter.viewableIds(securityContext, toCheck);
-      toCheck.stream()
-          .map(EntityReference::getId)
-          .filter(id -> !viewable.contains(id))
-          .forEach(hidden::add);
-    }
-    return hidden;
+            .toList());
   }
 
   /**
@@ -486,11 +523,16 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * filters them. The entity is the one the repository wrote, which handlers that run after the
    * write may still read, so the response carries a filtered copy instead.
    */
-  private Response withViewableReferences(SecurityContext securityContext, Response response) {
-    Object written = response.getEntity();
-    return entityClass.isInstance(written)
-        ? filterWriteResponse(securityContext, response, entityClass.cast(written))
-        : response;
+  private Response withViewableReferences(SecurityContext securityContext, Response sent) {
+    Object written = sent.getEntity();
+    Response response =
+        entityClass.isInstance(written)
+            ? filterWriteResponse(securityContext, sent, entityClass.cast(written))
+            : sent;
+    // Last, so the change event keeps the glossary property values the write stored. Reference
+    // lists and custom property values are recorded as this caller is shown them: the readers of
+    // events filter only glossary property values.
+    return withViewableValues(securityContext, response);
   }
 
   private Response filterWriteResponse(
@@ -563,6 +605,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view).
    */
   private void keepHiddenReferences(SecurityContext securityContext, T entity, T stored) {
+    keepHiddenValues(securityContext, entity, stored);
     List<ReferenceListField<T>> lists = writtenReferenceLists(repository.getPutFields());
     if (lists.isEmpty() || getSubjectContext(securityContext).isAdmin()) {
       return;
@@ -1493,9 +1536,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
           getResourceContextByName(
               entity.getFullyQualifiedName(), ResourceContextInterface.Operation.PUT);
       authorizer.authorize(securityContext, operationContext, resourceContext);
+      // The hidden entries go back first: authorization diffs what is written against what is
+      // stored, and a PUT that returns what the caller was shown must not look like a change.
+      keepHiddenReferences(securityContext, entity, stored);
       authorizeUpdate(securityContext, entity, stored);
       authorizeCustomPropertyWrite(securityContext, entity, resourceContext);
-      keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
       addHref(uriInfo, response.getEntity());
@@ -1533,9 +1578,11 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       }
       authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
       T stored = entityClass.cast(resourceContext.getEntity());
+      // The hidden entries go back first: authorization diffs what is written against what is
+      // stored, and a PUT that returns what the caller was shown must not look like a change.
+      keepHiddenReferences(securityContext, entity, stored);
       authorizeUpdate(securityContext, entity, stored);
       authorizeCustomPropertyWrite(securityContext, entity, resourceContext);
-      keepHiddenReferences(securityContext, entity, stored);
       PutResponse<T> response =
           repository.createOrUpdate(uriInfo, entity, securityContext.getUserPrincipal().getName());
       addHref(uriInfo, response.getEntity());
@@ -1691,7 +1738,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       limits.invalidateCache(entityType);
     }
     addHref(uriInfo, response.entity());
-    return response.toResponse();
+    return withViewableValues(securityContext, response.toResponse());
   }
 
   public Response deleteByIdAsync(
@@ -1784,7 +1831,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         repository.deleteByName(
             securityContext.getUserPrincipal().getName(), name, recursive, hardDelete);
     addHref(uriInfo, response.entity());
-    return response.toResponse();
+    return withViewableValues(securityContext, response.toResponse());
   }
 
   public Response restoreEntity(UriInfo uriInfo, SecurityContext securityContext, UUID id) {
@@ -1821,7 +1868,7 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         "Restored {}:{}",
         Entity.getEntityTypeFromObject(response.getEntity()),
         response.getEntity().getId());
-    return response.toResponse();
+    return withViewableValues(securityContext, response.toResponse());
   }
 
   /**
