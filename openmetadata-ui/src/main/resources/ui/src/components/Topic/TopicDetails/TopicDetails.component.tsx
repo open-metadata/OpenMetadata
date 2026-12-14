@@ -513,7 +513,7 @@ const TopicDetails: React.FC<TopicDetailsProps> = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateTopicDetailsState}
+            afterEntityUpdateAction={updateTopicDetailsState}
             dataAsset={topicDetails}
             entityType={EntityType.TOPIC}
             openTaskCount={feedCount.openTaskCount}

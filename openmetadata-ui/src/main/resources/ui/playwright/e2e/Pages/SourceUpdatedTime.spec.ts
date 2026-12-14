@@ -16,6 +16,7 @@ import { PipelineClass } from '../../support/entity/PipelineClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { performAdminLogin } from '../../utils/admin';
 import { redirectToHomePage } from '../../utils/common';
+import { expandHeaderProperties } from '../../utils/entity';
 import { test } from '../fixtures/pages';
 
 const SOURCE_UPDATED_AT = Date.UTC(2026, 10, 25, 1, 32);
@@ -83,6 +84,8 @@ test.describe('Asset source update time in the entity header', () => {
       page,
     }) => {
       await entity.visitEntityPage(page);
+      await expect(page.getByTestId('data-assets-header')).toBeVisible();
+      await expandHeaderProperties(page);
 
       const header = page.getByTestId('data-asset-header-metadata');
       const sourceUpdated = header.getByTestId('source-updated-at');
@@ -104,7 +107,7 @@ test.describe('Asset source update time in the entity header', () => {
   }
 
   for (const { name, entity } of assetsWithoutSourceUpdate) {
-    test(`omits the source update time when the ${name} source reported none`, async ({
+    test(`shows a dash for the source update time when the ${name} source reported none`, async ({
       page,
     }) => {
       await entity.visitEntityPage(page);
@@ -112,8 +115,11 @@ test.describe('Asset source update time in the entity header', () => {
       const header = page.getByTestId('data-assets-header');
 
       await expect(header).toBeVisible();
+      await expandHeaderProperties(page);
+      await expect(
+        header.getByTestId('header-property-sourceUpdatedAt')
+      ).toContainText('--');
       await expect(header.getByTestId('source-updated-at')).toHaveCount(0);
-      await expect(header.getByText('Updated at source')).toHaveCount(0);
     });
   }
 });

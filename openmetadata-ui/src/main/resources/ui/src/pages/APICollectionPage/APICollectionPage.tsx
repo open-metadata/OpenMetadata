@@ -664,7 +664,7 @@ const APICollectionPage: FunctionComponent = () => {
             <DataAssetsHeader
               isRecursiveDelete
               afterDeleteAction={afterDeleteAction}
-              afterDomainUpdateAction={afterDomainUpdateAction}
+              afterEntityUpdateAction={afterDomainUpdateAction}
               dataAsset={apiCollection}
               entityType={EntityType.API_COLLECTION}
               extraDropdownContent={extraDropdownContent}

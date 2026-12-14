@@ -31,7 +31,7 @@ export const OwnerAvatarStack = ({
   // happens here.
   if (owners.length === 1) {
     return (
-      <div className={cx('tw:flex tw:items-center', className)}>
+      <div className={cx('tw:flex tw:min-w-0 tw:items-center', className)}>
         <OwnerChip
           avatarSize={avatarSize}
           isCompactView={false}

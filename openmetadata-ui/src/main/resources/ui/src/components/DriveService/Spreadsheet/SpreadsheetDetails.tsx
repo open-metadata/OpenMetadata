@@ -409,7 +409,7 @@ function SpreadsheetDetails({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateSpreadsheetDetailsState}
+            afterEntityUpdateAction={updateSpreadsheetDetailsState}
             dataAsset={spreadsheetDetails}
             entityType={EntityType.SPREADSHEET}
             openTaskCount={feedCount.openTaskCount}

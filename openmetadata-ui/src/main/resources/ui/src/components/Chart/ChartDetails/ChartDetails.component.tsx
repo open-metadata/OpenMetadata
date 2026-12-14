@@ -300,7 +300,7 @@ const ChartDetails = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateChartDetailsState}
+            afterEntityUpdateAction={updateChartDetailsState}
             dataAsset={chartDetails}
             entityType={EntityType.CHART}
             openTaskCount={feedCount.openTaskCount}

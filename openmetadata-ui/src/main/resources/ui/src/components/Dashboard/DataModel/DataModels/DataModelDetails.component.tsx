@@ -287,7 +287,7 @@ const DataModelDetails = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateDataModelDetailsState}
+            afterEntityUpdateAction={updateDataModelDetailsState}
             dataAsset={dataModelData}
             entityType={EntityType.DASHBOARD_DATA_MODEL}
             openTaskCount={feedCount.openTaskCount}

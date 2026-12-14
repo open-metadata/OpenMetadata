@@ -356,7 +356,7 @@ const PipelineDetails = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updatePipelineDetailsState}
+            afterEntityUpdateAction={updatePipelineDetailsState}
             dataAsset={pipelineDetails}
             entityType={EntityType.PIPELINE}
             openTaskCount={feedCount.openTaskCount}

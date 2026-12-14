@@ -428,7 +428,7 @@ function DirectoryDetails({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={updateDirectoryDetailsState}
+            afterEntityUpdateAction={updateDirectoryDetailsState}
             dataAsset={directoryDetails}
             entityType={EntityType.DIRECTORY}
             openTaskCount={feedCount.openTaskCount}

@@ -661,7 +661,7 @@ const StoredProcedurePage = () => {
           <DataAssetsHeader
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={afterDomainUpdateAction}
+            afterEntityUpdateAction={afterDomainUpdateAction}
             dataAsset={storedProcedure}
             entityType={EntityType.STORED_PROCEDURE}
             openTaskCount={feedCount.openTaskCount}

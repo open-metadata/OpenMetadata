@@ -325,7 +325,7 @@ const APIEndpointDetails: React.FC<APIEndpointDetailsProps> = ({
             isDqAlertSupported
             isRecursiveDelete
             afterDeleteAction={afterDeleteAction}
-            afterDomainUpdateAction={onUpdateApiEndpointDetails}
+            afterEntityUpdateAction={onUpdateApiEndpointDetails}
             dataAsset={apiEndpointDetails}
             entityType={EntityType.API_ENDPOINT}
             openTaskCount={feedCount.openTaskCount}
