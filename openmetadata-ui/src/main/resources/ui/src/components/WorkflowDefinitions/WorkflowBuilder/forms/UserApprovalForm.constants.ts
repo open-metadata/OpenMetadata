@@ -38,9 +38,25 @@ export const NONE_IN_TASK_WORKFLOW_OPTION = {
   hintKey: 'message.empty-assignee-strategy-none-task-workflow-hint',
 };
 
+export interface NoApproverChoice {
+  cascadeOwners: boolean;
+  strategy: EmptyAssigneeStrategy;
+}
+
+export const OWNERS_FIRST_LABEL_KEYS: Record<EmptyAssigneeStrategy, string> = {
+  [EmptyAssigneeStrategy.None]: 'label.owners-then-approve-automatically',
+  [EmptyAssigneeStrategy.AssignAdmins]: 'label.owners-then-assign-to-admins',
+  [EmptyAssigneeStrategy.Wait]: 'label.owners-then-keep-open-unassigned',
+};
+
+export const OWNERS_FIRST_IN_TASK_WORKFLOW_LABEL_KEY =
+  'label.owners-then-go-to-asset-owners';
+
 // The builder offers these, the default first. `wait` is not offered: a task nobody is asked to act
 // on helps no one. A step that already stores it still shows it, so its value never goes blank.
-export const SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES: EmptyAssigneeStrategy[] = [
-  EmptyAssigneeStrategy.None,
-  EmptyAssigneeStrategy.AssignAdmins,
+export const SELECTABLE_NO_APPROVER_CHOICES: NoApproverChoice[] = [
+  { cascadeOwners: false, strategy: EmptyAssigneeStrategy.None },
+  { cascadeOwners: false, strategy: EmptyAssigneeStrategy.AssignAdmins },
+  { cascadeOwners: true, strategy: EmptyAssigneeStrategy.None },
+  { cascadeOwners: true, strategy: EmptyAssigneeStrategy.AssignAdmins },
 ];
