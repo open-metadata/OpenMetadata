@@ -16,25 +16,20 @@ import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
 import classNames from 'classnames';
 import { isEmpty, noop } from 'lodash';
-import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { PageType } from '../../../generated/system/ui/page';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useCustomPages } from '../../../hooks/useCustomPages';
-import type { FeedCounts } from '../../../interface/feed.interface';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import {
   checkIfExpandViewSupported,
   getDetailsTabWithNewLabel,
   getRenderedActiveTab,
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getReviewTab } from '../../../utils/GlossaryUtils';
 import { getGlossaryTermDetailsPath } from '../../../utils/RouterUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
@@ -42,7 +37,6 @@ import { ActivityFeedLayoutType } from '../../ActivityFeed/ActivityFeedTab/Activ
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import Loader from '../../common/Loader/Loader';
 import { useGlossaryStore } from '../useGlossary.store';
-import './glossary-details.less';
 import type { GlossaryDetailsProps } from './GlossaryDetails.interface';
 
 const GlossaryHeader = withSuspenseFallback(
@@ -85,41 +79,17 @@ const GlossaryDetails = ({
 }: GlossaryDetailsProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const isAiMode = useIsAiMode();
   const { activeGlossary: glossary } = useGlossaryStore();
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
+  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
+    EntityType.GLOSSARY,
+    glossary.fullyQualifiedName
   );
   const { onAddGlossaryTerm } = useGlossaryStore();
 
   // Since we are rendering this component for all customized tabs we need tab ID to get layout form store
   const { tab: activeTab } = useRequiredParams<{ tab: EntityTabs }>();
   const { customizedPage, isLoading } = useCustomPages(PageType.Glossary);
-
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(
-      EntityType.GLOSSARY,
-      glossary.fullyQualifiedName ?? '',
-      handleFeedCount
-    );
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    const fqn = glossary.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityTaskCountsInto(fqn, setFeedCount);
-    }
-  }, [glossary.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    const fqn = glossary.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityActivityCountInto(EntityType.GLOSSARY, fqn, setFeedCount);
-    }
-  }, [glossary.fullyQualifiedName]);
 
   const handleTabChange = (activeKey: string) => {
     if (activeKey !== activeTab) {
@@ -152,7 +122,7 @@ const GlossaryDetails = ({
               entityFqn: glossary.fullyQualifiedName ?? '',
               name: tabLabelMap[EntityTabs.REVIEW],
               openTaskCount: feedCount.openTaskCount,
-              onTasksChange: fetchTaskCounts,
+              onTasksChange: getEntityFeedCount,
             }),
             {
               label: (
@@ -190,8 +160,6 @@ const GlossaryDetails = ({
               key: EntityTabs.ACTIVITY_FEED,
               children: (
                 <ActivityFeedTab
-                  refetchFeed
-                  entityFeedTotalCount={feedCount.totalCount}
                   entityType={EntityType.GLOSSARY}
                   feedCount={feedCount}
                   hasGlossaryReviewer={!isEmpty(glossary.reviewers)}
@@ -217,14 +185,14 @@ const GlossaryDetails = ({
     // Activity and task reads resolve separately, and the tab body consumes
     // the complete count object as well as the total shown in its label.
     feedCount,
-    fetchTaskCounts,
+    getEntityFeedCount,
     activeTab,
     isVersionView,
   ]);
 
-  useEffect(() => {
-    Promise.all([fetchTaskCounts(), fetchActivityCount()]);
-  }, [glossary.fullyQualifiedName]);
+  const fillsSpaceUnderHeader = (key: string) =>
+    key === EntityTabs.RELATIONS_GRAPH ||
+    (isAiMode && key === EntityTabs.ACTIVITY_FEED);
 
   const isExpandViewSupported = useMemo(
     () => checkIfExpandViewSupported(tabs[0], activeTab, PageType.Glossary),
@@ -279,17 +247,19 @@ const GlossaryDetails = ({
           </Tabs.List>
           {tabs.map(({ key, children }) => (
             <Tabs.Panel
-              className={classNames(
-                'tw:flex tw:flex-col',
-                // The graph pins its toolbar to its own bottom edge, so it must
-                // fill the space left under the header rather than a fixed
-                // viewport calc that ignores the header's actual height.
-                key === EntityTabs.RELATIONS_GRAPH
-                  ? 'tw:min-h-0 tw:flex-1 tw:overflow-hidden'
-                  : // The widget grid sizes itself to its content, so the panel
-                    // scrolls to keep the last terms and pagination reachable.
-                    'tw:h-[calc(100vh-176px-var(--navbar-height))] tw:overflow-y-auto'
-              )}
+              className={classNames('tw:flex tw:flex-col', {
+                // The graph pins its toolbar to its own bottom edge, and the AI
+                // mode feed fits itself to its panel, so both fill the space
+                // left under the header rather than a fixed viewport calc that
+                // ignores the header's actual height.
+                'tw:min-h-0 tw:flex-1': fillsSpaceUnderHeader(key),
+                'tw:overflow-hidden': key === EntityTabs.RELATIONS_GRAPH,
+                // The widget grid sizes itself to its content, so the panel
+                // scrolls to keep the last terms and pagination reachable.
+                'tw:overflow-y-auto': key !== EntityTabs.RELATIONS_GRAPH,
+                'tw:h-[calc(100vh-176px-var(--navbar-height))]':
+                  !fillsSpaceUnderHeader(key),
+              })}
               id={key}
               key={key}>
               {children}

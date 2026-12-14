@@ -15,7 +15,8 @@ Please follow the steps mentioned <a href="https://docs.microsoft.com/en-us/powe
 Login to <a href="https://app.powerbi.com/" target="_blank">Power BI</a> as Admin and from the `Tenant` settings allow the following permissions:
 - Allow service principles to use Power BI APIs,
 - Allow service principals to use read-only Power BI admin APIs,
-- Enhance admin APIs responses with detailed metadata.
+- Enhance admin APIs responses with detailed metadata,
+- Service principals can call Fabric public APIs (optional). Needed only for the table lineage of Dataflow Gen2 items created with CI/CD (Git integration, deployment pipelines and Public API scenarios): their definition is read through the Fabric API, which also needs the service principal to have the **Contributor** role on the workspaces that hold them. Without it, these dataflows and their lineage to semantic models are still ingested.
 
 ### Step 2: Provide necessary API permissions to the app
 
@@ -130,4 +131,15 @@ Using the non-admin APIs will only fetch the dashboard and chart metadata from t
 Also lineage information can only be generated if the dataset is a <a href="https://learn.microsoft.com/en-us/rest/api/power-bi/push-datasets" target="_blank">Push Dataset</a>.
 For more information please visit the PowerBI official documentation <a href="https://learn.microsoft.com/en-us/rest/api/power-bi/push-datasets/datasets-get-tables#limitations" target="_blank">here</a>.
 
+$$
+
+$$section
+### Include Hidden Fields $(id="includeHiddenFields")
+
+Option for ingesting the tables, columns and measures that are marked as hidden in Power BI:
+- `Enabled` (default)
+Hidden tables, columns and measures are ingested into the Dashboard Data Model. Hidden measures keep the `MEASURE_HIDDEN` data type.
+
+- `Disabled`
+Hidden tables, columns and measures are skipped. Hidden fields that were already ingested are removed on the next ingestion, together with their tags and descriptions. Metrics already created for measures of hidden tables are not removed.
 $$

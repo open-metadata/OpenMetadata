@@ -153,15 +153,7 @@ function AlertEditModal({
     title,
     subtitle: t('message.alerts-description'),
     icon: Alert,
-    // The close button centres on the whole header box, so the padding above
-    // and below the title row must match; the margin keeps the 24px top gap.
-    className: 'tw:border-b tw:border-secondary tw:mt-2 tw:pt-4 tw:pb-4',
-    // pr-10 keeps the Show Hint toggle clear of the header's close button.
-    actions: (
-      <Box className="tw:pr-10">
-        <ShowHintToggle isSelected={showHint} onChange={setShowHint} />
-      </Box>
-    ),
+    actions: <ShowHintToggle isSelected={showHint} onChange={setShowHint} />,
     onClose: handleClose,
   });
 
@@ -180,7 +172,6 @@ function AlertEditModal({
 
   return (
     <SlideoutMenu
-      isDismissable
       aria-label={title}
       // The width follows the Form Hint column, which collapses over 240ms, so
       // the drawer animates with it. Not while sliding in or out: `duration-*`
@@ -190,8 +181,8 @@ function AlertEditModal({
           ? ''
           : 'tw:transition-[max-width] tw:duration-[240ms] tw:ease-in-out'
       }
-      dialogClassName="tw:gap-0"
       isOpen={isOpen}
+      variant="floating"
       width={
         showHint ? FORM_DRAWER_WIDTH_WITH_HINT : FORM_DRAWER_WIDTH_WITHOUT_HINT
       }
@@ -199,7 +190,7 @@ function AlertEditModal({
       {drawerHeader}
       {/* The form and the Form Hint column each scroll on their own and run to
           the drawer's edges, so the content row carries no padding. */}
-      <SlideoutMenu.Content className="tw:flex-row tw:gap-0 tw:px-0 tw:md:px-0">
+      <SlideoutMenu.Content className="tw:flex-row tw:gap-0 tw:p-0 tw:md:px-0">
         {isLoading || (isEditMode && isUndefined(alert)) ? (
           <div className="tw:flex tw:flex-1 tw:items-center tw:justify-center">
             <Loader />
@@ -224,7 +215,7 @@ function AlertEditModal({
         )}
       </SlideoutMenu.Content>
       <SlideoutMenu.Footer>
-        <Box gap={3} justify="end">
+        <Box className="tw:ml-auto" gap={3} justify="end">
           <Button
             color="secondary"
             data-testid="cancel-button"

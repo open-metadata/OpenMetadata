@@ -1,10 +1,10 @@
 # PR jobs never receive credentials, including same-repository PRs
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-10 (initial) · v2 2026-11-10 (manual checkouts retain their event cache scope)
+- **Revisions:** v1 2026-11-10 (initial) · v2 2026-11-10 (manual checkouts retain their event cache scope) · v3 2026-11-30 (the guard runs in the CI rule checks)
 - **Deciders:** @pmbrull
 - **Guard:** `.github/scripts/check_pr_workflow_security.py` and its regression tests run in
-  `validate-jsons-yamls.yml`; reviewer checks credential access through actions, scripts, and runners.
+  `.github/scripts/validate_ci_rules.sh`; reviewer checks credential access through actions, scripts, and runners.
 - **Related:** #35426, ADR:2026-10-14-pr-code-never-runs-on-pull-request-target
 
 ## Context
@@ -60,3 +60,10 @@ Type generation and impact-map validation remove their `pr_number` and `branch` 
 check out the PR head SHA. Manual runs check out `github.sha`, matching the run's ref and cache
 scope. The workflow ref selector still supports manual runs without executing another revision
 under the default branch's cache scope. Regression tests verify both checkout contracts.
+
+## Amendment: the guard runs in the CI rule checks (2026-11-30)
+
+`validate-jsons-yamls.yml` is gone. `.github/scripts/validate_ci_rules.sh` runs the workflow
+security check and its tests in the `validate-config` job of `ci-pr` and `ci-merge-queue`,
+whenever a workflow, an action or another path in the `ci-rules` filter of `.github/ci/paths.yml`
+changes.

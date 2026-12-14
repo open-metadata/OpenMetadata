@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -297,21 +298,7 @@ class OntologyReleaseProjectionTest {
   @ParameterizedTest
   @EnumSource(OntologyAxiomType.class)
   void everyAxiomKindReimportsWithoutDuplicateOperations(OntologyAxiomType kind) {
-    final OntologyAxiom value = axiom("meaning").withAxiomType(kind);
-    switch (kind) {
-      case OBJECT_PROPERTY_ASSERTION -> value
-          .withExpressions(List.of())
-          .withPropertyIri(URI.create(EX + "knows"))
-          .withTargetIri(URI.create(EX + "person"));
-      case DATA_PROPERTY_ASSERTION -> value
-          .withExpressions(List.of())
-          .withPropertyIri(URI.create(EX + "age"))
-          .withLiteral(
-              new OntologyLiteral()
-                  .withValue("7")
-                  .withDatatypeIri(URI.create(XSD.integer.getURI())));
-      default -> {}
-    }
+    final OntologyAxiom value = exampleAxiom(kind);
     assertNativeReimportIsNoOp(bundle(List.of(value)), RdfSerializationFormat.N_TRIPLES);
   }
 
@@ -531,6 +518,37 @@ class OntologyReleaseProjectionTest {
     } finally {
       model.close();
     }
+  }
+
+  @Test
+  void displayNameIntentSurvivesTurtleExportAndImport() {
+    final Bundle bundle =
+        bundle(
+            List.of(
+                property("name").withKind(OntologyPropertyKind.DATA).withIsDisplayName(true),
+                property("code").withKind(OntologyPropertyKind.DATA)));
+    final Model exported =
+        new OntologyReleaseProjection().build(bundle.release(), bundle.members());
+    try {
+      final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      RDFDataMgr.write(bytes, exported, RdfSerializationFormat.TURTLE.rdfFormat());
+      final Model parsed =
+          new NativeOntologyRdfImporter()
+              .parse(bytes.toString(StandardCharsets.UTF_8), RdfSerializationFormat.TURTLE);
+      try {
+        final var flags =
+            NativeOntologyRdfImporter.read(parsed).properties().stream()
+                .collect(
+                    java.util.stream.Collectors.toMap(
+                        p -> p.getIri().toString(), p -> String.valueOf(p.getIsDisplayName())));
+        assertEquals(Map.of(EX + "name", "true", EX + "code", "null"), flags);
+      } finally {
+        parsed.close();
+      }
+    } finally {
+      exported.close();
+    }
+    assertNativeReimportIsNoOp(bundle, RdfSerializationFormat.TURTLE);
   }
 
   private static Stream<List<OntologyLiteral>> enumeratedValues() {
@@ -776,21 +794,7 @@ class OntologyReleaseProjectionTest {
   @ParameterizedTest
   @EnumSource(OntologyAxiomType.class)
   void everyAxiomKindRetainsItsLogicalMeaningAndProvenance(OntologyAxiomType kind) {
-    var axiom = axiom("meaning").withAxiomType(kind);
-    switch (kind) {
-      case OBJECT_PROPERTY_ASSERTION -> axiom
-          .withExpressions(List.of())
-          .withPropertyIri(URI.create(EX + "knows"))
-          .withTargetIri(URI.create(EX + "person"));
-      case DATA_PROPERTY_ASSERTION -> axiom
-          .withExpressions(List.of())
-          .withPropertyIri(URI.create(EX + "age"))
-          .withLiteral(
-              new OntologyLiteral()
-                  .withValue("7")
-                  .withDatatypeIri(URI.create(XSD.integer.getURI())));
-      default -> {}
-    }
+    var axiom = exampleAxiom(kind);
     Model model = projection(axiom);
     try {
       var parsed = OwlApiProjection.parse(model);
@@ -900,7 +904,7 @@ class OntologyReleaseProjectionTest {
   @Test
   void unsupportedMembersAndMissingRootsCannotDisappearFromExport() {
     Bundle bundle = bundle(List.of(concept("Customer")));
-    bundle.members().getLast().setMemberKind(MemberKind.SHAPE);
+    bundle.members().getLast().setMemberKind(MemberKind.ASSOCIATION);
     reseal(bundle);
     assertThrows(
         BadRequestException.class,
@@ -1004,6 +1008,29 @@ class OntologyReleaseProjectionTest {
         .withIri(URI.create(EX + name))
         .withOntology(ROOT.getEntityReference())
         .withKind(OntologyPropertyKind.OBJECT);
+  }
+
+  private static OntologyAxiom exampleAxiom(OntologyAxiomType kind) {
+    final OntologyAxiom value = axiom("meaning").withAxiomType(kind);
+    switch (kind) {
+      case OBJECT_PROPERTY_ASSERTION -> value
+          .withExpressions(List.of())
+          .withPropertyIri(URI.create(EX + "knows"))
+          .withTargetIri(URI.create(EX + "person"));
+      case DATA_PROPERTY_ASSERTION -> value
+          .withExpressions(List.of())
+          .withPropertyIri(URI.create(EX + "age"))
+          .withLiteral(
+              new OntologyLiteral()
+                  .withValue("7")
+                  .withDatatypeIri(URI.create(XSD.integer.getURI())));
+      case OWL_AXIOM -> value
+          .withExpressions(List.of())
+          .withFunctionalSyntax(
+              "DifferentIndividuals(<" + EX + "Customer> <" + EX + "Party> <" + EX + "Vendor>)");
+      case SUBCLASS_OF, EQUIVALENT_CLASS, DISJOINT_WITH, CLASS_ASSERTION -> {}
+    }
+    return value;
   }
 
   private static OntologyAxiom axiom(String name) {

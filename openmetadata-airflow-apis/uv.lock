@@ -318,9 +318,12 @@ wheels = [
 name = "apache-airflow"
 version = "3.3.2"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.11'",
+]
 dependencies = [
-    { name = "apache-airflow-core" },
-    { name = "apache-airflow-task-sdk" },
+    { name = "apache-airflow-core", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-task-sdk", version = "1.3.2", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e9/9e/148e8d9211c57689af9a8aafa228ff4d9b23bf23c203e973cd2fed9f1353/apache_airflow-3.3.2.tar.gz", hash = "sha256:cdbe0dcd47ff2e9ab267fcc050bc6e4fa6e40fb86bf3671e05d9672206da59bb", size = 31774, upload-time = "2026-09-17T08:39:00.645Z" }
 wheels = [
@@ -328,48 +331,61 @@ wheels = [
 ]
 
 [[package]]
+name = "apache-airflow"
+version = "3.4.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+]
+dependencies = [
+    { name = "apache-airflow-core", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-task-sdk", version = "1.4.0", source = { registry = "https://pypi.org/simple" } },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9f/41/c77165caa98bca7ac2d65224138da662e43ee7c704dbd9089b84fc469354/apache_airflow-3.4.0.tar.gz", hash = "sha256:831e2c96654720944ec2a73df285524cbee84403a1175b89aa341bb10d3be754", size = 34534, upload-time = "2026-11-06T11:54:17.545Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d6/a3/de1423530bcaa5f83d06575d3ddabd63fb13a337c070ef263a3b68fdfd7e/apache_airflow-3.4.0-py3-none-any.whl", hash = "sha256:3d58ee1725712299658f3b453cab9a74391f4e80555fe3843b16b02a90b63c21", size = 13542, upload-time = "2026-11-06T11:54:10.054Z" },
+]
+
+[[package]]
 name = "apache-airflow-core"
 version = "3.3.2"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.11'",
+]
 dependencies = [
     { name = "a2wsgi" },
     { name = "aiosqlite" },
     { name = "alembic" },
-    { name = "apache-airflow-providers-common-compat", version = "1.20.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "apache-airflow-providers-common-io", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "apache-airflow-providers-common-io", version = "1.11.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "apache-airflow-providers-common-sql", version = "2.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "apache-airflow-providers-common-sql", version = "3.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "apache-airflow-providers-smtp", version = "3.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "apache-airflow-providers-smtp", version = "3.2.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "apache-airflow-providers-standard", version = "1.20.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "apache-airflow-providers-standard", version = "1.22.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "apache-airflow-task-sdk" },
+    { name = "apache-airflow-providers-common-compat", version = "1.20.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-io", version = "1.10.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-sql", version = "2.2.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-smtp", version = "3.1.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-standard", version = "1.20.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-task-sdk", version = "1.3.2", source = { registry = "https://pypi.org/simple" } },
     { name = "argcomplete" },
-    { name = "asgiref", version = "3.12.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "asgiref", version = "3.13.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "asgiref", version = "3.12.1", source = { registry = "https://pypi.org/simple" } },
     { name = "attrs" },
-    { name = "cachetools", version = "7.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "cachetools", version = "8.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "cadwyn" },
+    { name = "cachetools", version = "7.3.3", source = { registry = "https://pypi.org/simple" } },
+    { name = "cadwyn", version = "7.0.0", source = { registry = "https://pypi.org/simple" } },
     { name = "colorlog" },
     { name = "cron-descriptor" },
     { name = "croniter" },
     { name = "cryptography" },
-    { name = "deprecated", version = "1.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "deprecated", version = "3.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "deprecated", version = "1.3.1", source = { registry = "https://pypi.org/simple" } },
     { name = "dill" },
-    { name = "fastapi", extra = ["standard-no-fastapi-cloud-cli"] },
+    { name = "fastapi", version = "0.136.3", source = { registry = "https://pypi.org/simple" }, extra = ["standard-no-fastapi-cloud-cli"] },
     { name = "httpx" },
-    { name = "importlib-metadata", version = "9.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "importlib-metadata", version = "10.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "importlib-metadata", version = "9.0.1", source = { registry = "https://pypi.org/simple" } },
     { name = "isoduration" },
     { name = "itsdangerous" },
     { name = "jinja2" },
     { name = "jsonschema" },
-    { name = "lazy-object-proxy", version = "1.12.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "lazy-object-proxy", version = "1.13.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "lazy-object-proxy", version = "1.12.0", source = { registry = "https://pypi.org/simple" } },
     { name = "libcst" },
     { name = "linkify-it-py" },
     { name = "lockfile" },
@@ -397,8 +413,7 @@ dependencies = [
     { name = "rich-argparse" },
     { name = "setproctitle" },
     { name = "sqlalchemy", extra = ["asyncio"] },
-    { name = "starlette", version = "1.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "starlette", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "starlette", version = "1.7.0", source = { registry = "https://pypi.org/simple" } },
     { name = "structlog" },
     { name = "svcs" },
     { name = "tabulate" },
@@ -415,6 +430,90 @@ wheels = [
 ]
 
 [[package]]
+name = "apache-airflow-core"
+version = "3.4.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+]
+dependencies = [
+    { name = "a2wsgi" },
+    { name = "aiosqlite" },
+    { name = "alembic" },
+    { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-io", version = "1.11.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-sql", version = "3.1.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-smtp", version = "3.2.2", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-standard", version = "1.22.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-task-sdk", version = "1.4.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "argcomplete" },
+    { name = "asgiref", version = "3.13.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "attrs" },
+    { name = "cachetools", version = "8.0.2", source = { registry = "https://pypi.org/simple" } },
+    { name = "cadwyn", version = "9.1.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "colorlog" },
+    { name = "cron-descriptor" },
+    { name = "croniter" },
+    { name = "cryptography" },
+    { name = "deprecated", version = "1.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "deprecated", version = "3.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "dill" },
+    { name = "fastapi", version = "0.165.2", source = { registry = "https://pypi.org/simple" }, extra = ["standard-no-fastapi-cloud-cli"] },
+    { name = "httpx2" },
+    { name = "importlib-metadata", version = "10.2.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "isoduration" },
+    { name = "itsdangerous" },
+    { name = "jinja2" },
+    { name = "jsonschema" },
+    { name = "lazy-object-proxy", version = "1.13.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "libcst" },
+    { name = "linkify-it-py" },
+    { name = "lockfile" },
+    { name = "methodtools" },
+    { name = "msgspec" },
+    { name = "natsort" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp" },
+    { name = "opentelemetry-proto" },
+    { name = "packaging" },
+    { name = "pathspec" },
+    { name = "pendulum" },
+    { name = "pluggy" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pygments" },
+    { name = "pygtrie" },
+    { name = "pyjwt" },
+    { name = "python-daemon" },
+    { name = "python-dateutil" },
+    { name = "python-slugify" },
+    { name = "pyyaml" },
+    { name = "requests" },
+    { name = "rich" },
+    { name = "rich-argparse" },
+    { name = "setproctitle" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+    { name = "starlette", version = "1.10.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "structlog" },
+    { name = "svcs" },
+    { name = "tabulate" },
+    { name = "tenacity" },
+    { name = "termcolor" },
+    { name = "typing-extensions" },
+    { name = "universal-pathlib" },
+    { name = "uuid6" },
+    { name = "uvicorn" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a0/e7/920d67ae32a7b2cb45786c3ab7c11c431eb5be53813e10aeecbe9c357da5/apache_airflow_core-3.4.0.tar.gz", hash = "sha256:2779881392fb4915b370f58a003d4375e92acbeb0167b0ef8208869e7e255ec4", size = 10583463, upload-time = "2026-11-06T11:54:19.207Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/79/1a/4bd900a65ae6d3808cbd6454dc353f00ccb00b86fcdd32b1c320c1311ed6/apache_airflow_core-3.4.0-py3-none-any.whl", hash = "sha256:f04800503c650a63c2f0ab84c7bc68658f2ca4a4fa2838c14f7cba6c9a94a241", size = 9788318, upload-time = "2026-11-06T11:54:15.262Z" },
+]
+
+[[package]]
 name = "apache-airflow-providers-common-compat"
 version = "1.20.0"
 source = { registry = "https://pypi.org/simple" }
@@ -422,7 +521,7 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
     { name = "asgiref", version = "3.12.1", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/93/5b/3095cec8f5170a10695c770d6bcf4abce69c5475af294b5dfc4e7e6f3005/apache_airflow_providers_common_compat-1.20.0.tar.gz", hash = "sha256:2b94a1e75142917a1ca4d4dd5315328d79be5a3a67220d697b4f3b996b46dda1", size = 51496, upload-time = "2026-09-29T06:55:24.833Z" }
@@ -442,7 +541,7 @@ resolution-markers = [
     "python_full_version == '3.11.*'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "asgiref", version = "3.13.0", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/84/fb/4ffc23f418bbcae1ae60b1a2dc628d3a8875d877d40e84dae0d6cb2f5bbc/apache_airflow_providers_common_compat-1.23.1.tar.gz", hash = "sha256:b1c31d63a37ac0adf8f6683d86692eddc645c91955b7f4c446f5ded547559fec", size = 59662, upload-time = "2026-11-09T18:25:37.746Z" }
@@ -458,7 +557,7 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.20.0", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c7/60/f9653ca7799f152dd42f59b92ca44cfbb265367504fadae97b9f1bd16ad3/apache_airflow_providers_common_io-1.10.0.tar.gz", hash = "sha256:e0c2c4e348e5389204b990492759a1a8c060cd99da7821501a3e39954b5d25f7", size = 29771, upload-time = "2026-09-29T06:55:25.802Z" }
@@ -478,7 +577,7 @@ resolution-markers = [
     "python_full_version == '3.11.*'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6e/5e/25d36e82e2251d64b1d9e191e4638772bdd7527f2c9e5a685501028b77ad/apache_airflow_providers_common_io-1.11.1.tar.gz", hash = "sha256:c0ff638569e337b4dcd2d1dae0019a14aa5676c10676505ff732c87210da1fd5", size = 32761, upload-time = "2026-11-09T18:25:38.494Z" }
@@ -494,7 +593,7 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.20.0", source = { registry = "https://pypi.org/simple" } },
     { name = "methodtools" },
     { name = "more-itertools", version = "11.1.0", source = { registry = "https://pypi.org/simple" } },
@@ -517,7 +616,7 @@ resolution-markers = [
     "python_full_version == '3.11.*'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
     { name = "methodtools" },
     { name = "more-itertools", version = "11.2.1", source = { registry = "https://pypi.org/simple" } },
@@ -536,7 +635,7 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.20.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-sql", version = "2.2.0", source = { registry = "https://pypi.org/simple" } },
     { name = "elasticsearch" },
@@ -558,7 +657,7 @@ resolution-markers = [
     "python_full_version == '3.11.*'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-sql", version = "3.1.0", source = { registry = "https://pypi.org/simple" } },
     { name = "elasticsearch" },
@@ -576,7 +675,7 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.20.0", source = { registry = "https://pypi.org/simple" } },
     { name = "blinker" },
     { name = "cachetools", version = "7.3.3", source = { registry = "https://pypi.org/simple" } },
@@ -611,7 +710,7 @@ resolution-markers = [
     "python_full_version == '3.11.*'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
     { name = "blinker" },
     { name = "cachetools", version = "8.0.2", source = { registry = "https://pypi.org/simple" } },
@@ -643,7 +742,7 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "aiohttp" },
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.20.0", source = { registry = "https://pypi.org/simple" } },
     { name = "asgiref", version = "3.12.1", source = { registry = "https://pypi.org/simple" } },
     { name = "pydantic" },
@@ -668,7 +767,7 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "aiohttp" },
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
     { name = "asgiref", version = "3.13.0", source = { registry = "https://pypi.org/simple" } },
     { name = "pydantic" },
@@ -688,7 +787,7 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.20.0", source = { registry = "https://pypi.org/simple" } },
     { name = "opensearch-py" },
 ]
@@ -709,7 +808,7 @@ resolution-markers = [
     "python_full_version == '3.11.*'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
     { name = "opensearch-py" },
 ]
@@ -727,7 +826,7 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "aiosmtplib" },
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.20.0", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/3d/b9/aa8cdc6b6e8068d21c9e7f9295d07a89c5f7baa87799f4f574961da56169/apache_airflow_providers_smtp-3.1.0.tar.gz", hash = "sha256:a0f1b0587d0550de123b443635e245c7a5641b33867c7ee30974bd97a2174780", size = 48437, upload-time = "2026-09-29T06:56:11.377Z" }
@@ -748,7 +847,7 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "aiosmtplib" },
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/3d/b2/c234a7fc1fafeb2a2faab71bed775841889ca30132dc9436ea098c42769f/apache_airflow_providers_smtp-3.2.2.tar.gz", hash = "sha256:bddbfcf118e77e4ab01f95bc48504a7fc31e5b13c682ddd5699b7b49ce40deec", size = 56622, upload-time = "2026-11-23T19:17:00.705Z" }
@@ -764,7 +863,7 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.20.0", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/64/d0/a4753cb5501d2f5b4c386c48a07cf8311bae482f9ca99f78e042598e8caf/apache_airflow_providers_standard-1.20.0.tar.gz", hash = "sha256:ca51783ee22184a18c59bccb014a07d8998a6123d1fae892ad6c765aa0332ddc", size = 227174, upload-time = "2026-09-29T06:56:15.224Z" }
@@ -784,7 +883,7 @@ resolution-markers = [
     "python_full_version == '3.11.*'",
 ]
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/45/83/4e0b1679994f5e2510c25856d523e026435a85c9fea8c161ac737f4dd831/apache_airflow_providers_standard-1.22.0.tar.gz", hash = "sha256:d88c232fa32b26b29ef4a81ba7e6502ac6b60eb0e929f6511a641f6df31a6453", size = 261623, upload-time = "2026-11-23T19:17:02.172Z" }
@@ -796,18 +895,19 @@ wheels = [
 name = "apache-airflow-task-sdk"
 version = "1.3.2"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.11'",
+]
 dependencies = [
-    { name = "apache-airflow-core" },
-    { name = "asgiref", version = "3.12.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "asgiref", version = "3.13.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "apache-airflow-core", version = "3.3.2", source = { registry = "https://pypi.org/simple" } },
+    { name = "asgiref", version = "3.12.1", source = { registry = "https://pypi.org/simple" } },
     { name = "attrs" },
     { name = "babel" },
     { name = "colorlog" },
     { name = "fsspec" },
     { name = "greenback" },
     { name = "httpx" },
-    { name = "importlib-metadata", version = "9.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "importlib-metadata", version = "10.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "importlib-metadata", version = "9.0.1", source = { registry = "https://pypi.org/simple" } },
     { name = "isoduration" },
     { name = "jinja2" },
     { name = "jsonschema" },
@@ -829,6 +929,53 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/52/23/b80ddd45781d46c5924fceeb62dccffa8c7695b83ae98d5b26abad0dc442/apache_airflow_task_sdk-1.3.2.tar.gz", hash = "sha256:d9a1c7785684a215df3927b028a44b2b6927dacebd54c0d281b5906febc3efef", size = 1714211, upload-time = "2026-09-17T08:40:19.774Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/39/55/6739ddc778d08cae398c388e8ad72d2fae054a58dd32a7e0f75eac81a502/apache_airflow_task_sdk-1.3.2-py3-none-any.whl", hash = "sha256:5ff196842b7bc203e13332592ab78ed82cfa1225368a16bb91bf9d5705c62293", size = 607451, upload-time = "2026-09-17T08:39:56.324Z" },
+]
+
+[[package]]
+name = "apache-airflow-task-sdk"
+version = "1.4.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+]
+dependencies = [
+    { name = "apache-airflow-core", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "asgiref", version = "3.13.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "attrs" },
+    { name = "babel" },
+    { name = "cadwyn", version = "9.1.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "colorlog" },
+    { name = "fsspec" },
+    { name = "greenback" },
+    { name = "httpx2" },
+    { name = "importlib-metadata", version = "10.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "isoduration" },
+    { name = "jinja2" },
+    { name = "jsonschema" },
+    { name = "methodtools" },
+    { name = "msgspec" },
+    { name = "opentelemetry-api" },
+    { name = "packaging" },
+    { name = "pathspec" },
+    { name = "pendulum" },
+    { name = "pluggy" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pygtrie" },
+    { name = "python-dateutil" },
+    { name = "pyyaml" },
+    { name = "structlog" },
+    { name = "tenacity" },
+    { name = "truststore" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/31/f1/9ba7d36d64a761c63b20b58e37386e3d8a924bb4b8ce39df59ac03978867/apache_airflow_task_sdk-1.4.0.tar.gz", hash = "sha256:90ca443fcef88201d237ea15f2676a79c8250b5141f1221cb74ff1d709af5c2e", size = 1957886, upload-time = "2026-11-06T11:54:45.672Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/27/b5/6e6b06d4d20cbf65dbacd10231a99dbd233f8e0cd31059f48959324437d2/apache_airflow_task_sdk-1.4.0-py3-none-any.whl", hash = "sha256:714b5ecc3ab800f97fdc0667160434bc22b199b1c1abfb3b2df8c99e2a8abf54", size = 737354, upload-time = "2026-11-06T11:54:43.43Z" },
 ]
 
 [[package]]
@@ -1232,19 +1379,60 @@ wheels = [
 name = "cadwyn"
 version = "7.0.0"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.11'",
+]
 dependencies = [
-    { name = "backports-strenum", marker = "python_full_version < '3.11'" },
-    { name = "fastapi" },
+    { name = "backports-strenum" },
+    { name = "fastapi", version = "0.136.3", source = { registry = "https://pypi.org/simple" } },
     { name = "jinja2" },
     { name = "pydantic" },
-    { name = "starlette", version = "1.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "starlette", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "starlette", version = "1.7.0", source = { registry = "https://pypi.org/simple" } },
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/80/31/9a986a9fe20c6b52bde0dd23c9fc002388ab0c8f7b30a37217b07aa1875f/cadwyn-7.0.0.tar.gz", hash = "sha256:3b57549a37e218dffb55ac5d188639de0516207f05642b084f23627c5a44d614", size = 662353, upload-time = "2026-06-06T16:34:39.492Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/73/c4/efee5781dc8b3a50fd876d413cad6db6ee69e1f21d5a07ca469cec03cd22/cadwyn-7.0.0-py3-none-any.whl", hash = "sha256:727d3c444ae992bb2a238246d13f173e4802c92e1c901458975549e6f0522560", size = 61194, upload-time = "2026-06-06T16:34:37.768Z" },
+]
+
+[[package]]
+name = "cadwyn"
+version = "9.1.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+]
+dependencies = [
+    { name = "cadwyn-core" },
+    { name = "fastapi", version = "0.165.2", source = { registry = "https://pypi.org/simple" } },
+    { name = "jinja2" },
+    { name = "pydantic" },
+    { name = "starlette", version = "1.10.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/bb/ae/0d160d3e7f7babaf80313b2936de35b217a19fb40762158dd8adb09e4d3c/cadwyn-9.1.0.tar.gz", hash = "sha256:2ec7d057b6fac1a085d5c1c9fe4bce4ecb5abd055e44b83cbb02b5c6025b0e72", size = 1065165, upload-time = "2026-11-21T13:10:43.822Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/38/00/569e2f7cf962b88a5800f0b76d7ba477f79369f13b9f864be4a98a122dfd/cadwyn-9.1.0-py3-none-any.whl", hash = "sha256:8c7c8bb7fb4302702ebb8f74988a8bf4fb59fb05458bf5b4a74c42864dabea15", size = 94094, upload-time = "2026-11-21T13:10:42.677Z" },
+]
+
+[[package]]
+name = "cadwyn-core"
+version = "9.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2b/3c/bca2ccc88b975ff79d1b318975ea26f48122df7164f0efa38f63ba59c430/cadwyn_core-9.1.0.tar.gz", hash = "sha256:acbaf5feee7bbcffc4cec111d2afb89a359217851666f02b7a4e6c7fe4c9b36b", size = 137875, upload-time = "2026-11-21T13:10:40.052Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/87/3d/cf454d845fe5ea536ffc03761a4dae6633117011b7b863d3c76d076e9ec0/cadwyn_core-9.1.0-py3-none-any.whl", hash = "sha256:9c869f065a27e371b2275560299d5948ec183aa51ae6a240bef5bda255e8760b", size = 159065, upload-time = "2026-11-21T13:10:41.035Z" },
 ]
 
 [[package]]
@@ -1598,7 +1786,7 @@ wheels = [
 
 [[package]]
 name = "collate-sqlfluff"
-version = "3.5.3"
+version = "3.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "chardet" },
@@ -1610,7 +1798,6 @@ dependencies = [
     { name = "pathspec" },
     { name = "platformdirs", version = "4.12.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "platformdirs", version = "4.14.8", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "pytest" },
     { name = "pyyaml" },
     { name = "regex", version = "2026.9.29", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "regex", version = "2026.11.19", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -1618,14 +1805,14 @@ dependencies = [
     { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8c/08/2a666ccaf1fe9d5722b1be5f7e3086b6581d9a71ab245432fb54605c06b5/collate_sqlfluff-3.5.3.tar.gz", hash = "sha256:feed770a232250b66f77d34aa1c1471a09e4f77b78f1824aca6d2400a06ec9ca", size = 919496, upload-time = "2026-05-28T12:30:05.872Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/58/27/8e9f7d7cdd0680c0e4bb23859087f09378f0d3e3cc87c1d7c29cd1643eb7/collate_sqlfluff-3.6.0.tar.gz", hash = "sha256:cb9df9cb1b0dcba7791ba9635b0303afc8cf0b767aacf970af6920b11148ede7", size = 924025, upload-time = "2026-11-19T10:39:13.023Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/29/f1/a8a878b20c3dd575ff54f45180da5bebe39935cc2576ddc2cf1e68596d11/collate_sqlfluff-3.5.3-py3-none-any.whl", hash = "sha256:1022ae3362f749e330adc173aa3962864caaae05ab231280b2ce66e44f41080e", size = 923298, upload-time = "2026-05-28T12:30:04.312Z" },
+    { url = "https://files.pythonhosted.org/packages/e0/fe/bceb3aad6c80d52e25d215863e4d4e59593e047d6167340b7b440a2e45c6/collate_sqlfluff-3.6.0-py3-none-any.whl", hash = "sha256:429c8e53aba604e9220257fdbc1a04435fdc06993e2cf855fff726ef30708fae", size = 928933, upload-time = "2026-11-19T10:39:11.585Z" },
 ]
 
 [[package]]
 name = "collate-sqllineage"
-version = "2.1.9"
+version = "2.1.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "collate-sqlfluff" },
@@ -1635,9 +1822,9 @@ dependencies = [
     { name = "sqlglot" },
     { name = "sqlparse" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/85/bb/b887135efedb5cc0df011ab81e7919c9f81e00ada184b9b9b71796a37c8c/collate_sqllineage-2.1.9.tar.gz", hash = "sha256:86c37ee89be99aa4ec3cf3562302e8098f620a9d64b3bae116c8c3de8b97d256", size = 557543, upload-time = "2026-11-05T10:06:07.709Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/dc/b44cd923ea39e480d4324512f75fa80e4480f770ca7b3bff00cc9d58542d/collate_sqllineage-2.1.11.tar.gz", hash = "sha256:cf4adc6a7513af0a6ce113a196ff6cce4dcebb238e0ba47ae462a5b9ee1c2aa3", size = 462819, upload-time = "2026-11-30T06:41:12.158Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/26/a4/ee253440feea0c4104a37edcac3efb560b1bb39c561e0bf66c5b9da43c44/collate_sqllineage-2.1.9-py3-none-any.whl", hash = "sha256:7259930e54b939de6d48a9e019860170684e6b6f60114739041e1965b773eff7", size = 268844, upload-time = "2026-11-05T10:06:06.192Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/0b/35c2b626844350680da60acae29cfad5bf78b2a172082a5efeaf7686998b/collate_sqllineage-2.1.11-py3-none-any.whl", hash = "sha256:e311e1d965ba4f44161af996bb2c231c51f414725f601c095b4f331bb95ee95c", size = 163483, upload-time = "2026-11-30T06:41:10.874Z" },
 ]
 
 [[package]]
@@ -2110,29 +2297,6 @@ wheels = [
 ]
 
 [[package]]
-name = "dbt-extractor"
-version = "0.6.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f1/06/1f7b5d277af4bd7c3ab5065f79407c46a73950f0879fac69e51067c87649/dbt_extractor-0.6.0.tar.gz", hash = "sha256:d6cf08ec793b8bc2bd6e260ef818230ae68a4f71436fa489f08d7db1a52e2ffe", size = 270461, upload-time = "2025-04-07T16:46:30.532Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/9f/dd/ec8f9e48e7dd5a52a69cca7907681d1779cf1cc8b02f2aa2acb6a2bf8bb4/dbt_extractor-0.6.0-cp39-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl", hash = "sha256:4b6b1e70dde78cb904ca7a8958c2c803e77779b6ce108f4ea7ac479f5700db89", size = 790206, upload-time = "2025-04-07T16:46:05.352Z" },
-    { url = "https://files.pythonhosted.org/packages/03/5f/233f326336aa21fbd9e7268f239a8464af145abd398a360d894c3286699d/dbt_extractor-0.6.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:dcf14ed245de8df269815ff4c4f555fa72d2621f4fff37c023b8c99d0e421b4f", size = 404381, upload-time = "2025-04-07T16:46:07.471Z" },
-    { url = "https://files.pythonhosted.org/packages/c9/2a/e14c13b9a437780c5712525ce537915b531bba45481fc7102deb4492ff83/dbt_extractor-0.6.0-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:af451633390ac19669d3bde6c79822e657d32f5d903b3388bb00d56333fd52d5", size = 435109, upload-time = "2025-04-07T16:46:09.443Z" },
-    { url = "https://files.pythonhosted.org/packages/58/2e/1ef1cd2b36973bea0a6823a7b7cd1b3db29b61ddebb015ceaea88b9e9347/dbt_extractor-0.6.0-cp39-abi3-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:05bcfab7ebd70296ceb31742e8333ba66a2c939de44e61a7088bebafa939aaf6", size = 434550, upload-time = "2025-04-07T16:46:10.916Z" },
-    { url = "https://files.pythonhosted.org/packages/40/5a/468a2855181aaee5402efbf9ef757d074cd306eec22bbcd267cdd0edbe94/dbt_extractor-0.6.0-cp39-abi3-manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:71b3f8897138cc6698d313b9a3d0450fd021937ff5463269ee18ed415541781b", size = 470137, upload-time = "2025-04-07T16:46:12.36Z" },
-    { url = "https://files.pythonhosted.org/packages/b2/18/611dceb2fa7ea668471f290f34fec55fa3283e3ee9d0475d964e6ffaff97/dbt_extractor-0.6.0-cp39-abi3-manylinux_2_17_ppc64.manylinux2014_ppc64.whl", hash = "sha256:868af715a6328d7317ce6e4db238f850f660fef13fb36b7ab4cf9163ed5f54ff", size = 524331, upload-time = "2025-04-07T16:46:14.177Z" },
-    { url = "https://files.pythonhosted.org/packages/9e/ad/9dd410d4d95e336ae6b10c53c939bf1ff8e9991e1adb5ea4aefc4a87c445/dbt_extractor-0.6.0-cp39-abi3-manylinux_2_17_ppc64le.manylinux2014_ppc64le.whl", hash = "sha256:c1fd2b083a75e80b13e9874dc9699bfdfddf3baa9b6a8dea48de06d51a082733", size = 517959, upload-time = "2025-04-07T16:46:15.68Z" },
-    { url = "https://files.pythonhosted.org/packages/a4/4f/6994cdfb51c5652fad0c8f9cf5b3ec1816cb10e99ed145eb27e6a9bcc16b/dbt_extractor-0.6.0-cp39-abi3-manylinux_2_17_s390x.manylinux2014_s390x.whl", hash = "sha256:311f0d3a4994751c541a4fa303d205727ba90e90c85286c03d3d9284e2bf0bd4", size = 494850, upload-time = "2025-04-07T16:46:17.265Z" },
-    { url = "https://files.pythonhosted.org/packages/df/5e/fad01e18d68ffd09c0f39cdedeed8fcaaea74a8b46d1a944472b5f95b72b/dbt_extractor-0.6.0-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:aecfa43f7e6f139e76d47e4e1d7b189655ae19a8cf697686230bacb89a94ae74", size = 442739, upload-time = "2025-04-07T16:46:19.002Z" },
-    { url = "https://files.pythonhosted.org/packages/9d/82/49068ee2b9f38aa34d0f3196bb7b71d11af86630d5ed5cb6626108c97cd6/dbt_extractor-0.6.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:a5cb810edc60c0486f78cc29739ebda70c81b10a1686861e78addc9f91fcd7de", size = 618014, upload-time = "2025-04-07T16:46:21.571Z" },
-    { url = "https://files.pythonhosted.org/packages/18/c6/cdaf1ac8959d571b5cb3587b8afef9e5fe60b99fe59aca94560808501d8b/dbt_extractor-0.6.0-cp39-abi3-musllinux_1_2_armv7l.whl", hash = "sha256:080fd1edf123926ed97929c65a75874d0fea687ccd5d3ebbc9e81b339f099604", size = 697290, upload-time = "2025-04-07T16:46:23.089Z" },
-    { url = "https://files.pythonhosted.org/packages/94/6d/46bdb9a809c66784fcc19b853311568cfd3041c075f0a578cb7116686841/dbt_extractor-0.6.0-cp39-abi3-musllinux_1_2_i686.whl", hash = "sha256:1b9ed7b15df983a735f87773f6765db8458680c02fcebbf89df4e238503c0e08", size = 644443, upload-time = "2025-04-07T16:46:24.463Z" },
-    { url = "https://files.pythonhosted.org/packages/3b/02/b111856273e414ac80ef58d2103c9b7c6a5b29b1ec248999d3d5873ada00/dbt_extractor-0.6.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:caeaba8d8c813f8e32d586c12615c0c7d6b99bee4f1be845312e80ef731de164", size = 613017, upload-time = "2025-04-07T16:46:25.913Z" },
-    { url = "https://files.pythonhosted.org/packages/c4/de/d1492ab6beaf0a18aee17c7a9562592ac2981e962b4058262f5eb6dabfc5/dbt_extractor-0.6.0-cp39-abi3-win32.whl", hash = "sha256:369dcc3499f160256756585783f1308868076d5a65d0a051348d22da8b90e67d", size = 252721, upload-time = "2025-04-07T16:46:27.295Z" },
-    { url = "https://files.pythonhosted.org/packages/60/36/f5b1c4159fa911607f3a49fcbc535e4783870fd887bc0a1b3ad42587cb73/dbt_extractor-0.6.0-cp39-abi3-win_amd64.whl", hash = "sha256:a79a570fdcb672505ac2bdc12360a2a7aec622ef604d8c607225854ff862518c", size = 277146, upload-time = "2025-04-07T16:46:28.991Z" },
-]
-
-[[package]]
 name = "deepdiff"
 version = "8.6.2"
 source = { registry = "https://pypi.org/simple" }
@@ -2360,12 +2524,13 @@ wheels = [
 name = "fastapi"
 version = "0.136.3"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.11'",
+]
 dependencies = [
-    { name = "annotated-doc", version = "0.0.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "annotated-doc", version = "0.0.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "annotated-doc", version = "0.0.6", source = { registry = "https://pypi.org/simple" } },
     { name = "pydantic" },
-    { name = "starlette", version = "1.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "starlette", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "starlette", version = "1.7.0", source = { registry = "https://pypi.org/simple" } },
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
@@ -2377,15 +2542,52 @@ wheels = [
 [package.optional-dependencies]
 standard-no-fastapi-cloud-cli = [
     { name = "email-validator" },
-    { name = "fastapi-cli", version = "0.0.33", source = { registry = "https://pypi.org/simple" }, extra = ["standard-no-fastapi-cloud-cli"], marker = "python_full_version < '3.11'" },
-    { name = "fastapi-cli", version = "0.0.34", source = { registry = "https://pypi.org/simple" }, extra = ["standard-no-fastapi-cloud-cli"], marker = "python_full_version >= '3.11'" },
+    { name = "fastapi-cli", version = "0.0.33", source = { registry = "https://pypi.org/simple" }, extra = ["standard-no-fastapi-cloud-cli"] },
     { name = "httpx" },
     { name = "jinja2" },
     { name = "pydantic-extra-types" },
-    { name = "pydantic-settings", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "pydantic-settings", version = "2.16.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "python-multipart", version = "0.0.32", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "python-multipart", version = "0.0.34", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pydantic-settings", version = "2.15.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "python-multipart", version = "0.0.32", source = { registry = "https://pypi.org/simple" } },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[[package]]
+name = "fastapi"
+version = "0.165.2"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version == '3.14.*'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version == '3.11.*'",
+]
+dependencies = [
+    { name = "annotated-doc", version = "0.0.7", source = { registry = "https://pypi.org/simple" } },
+    { name = "anyio" },
+    { name = "opentelemetry-api" },
+    { name = "pydantic" },
+    { name = "starlette", version = "1.10.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a4/c9/de721ad29209ed50c8a364d119462c02ff49e53c9116f31586f2b8443766/fastapi-0.165.2.tar.gz", hash = "sha256:ffafd88c235d7b710f37f4192ad1cb66ec893ca58dc4af7df7d40914ea703f16", size = 558982, upload-time = "2026-12-05T12:53:15.935Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/47/8b/384714796410f3b953ecd5487ba70d0df8ee5dd9021dd9165e598f962e16/fastapi-0.165.2-py3-none-any.whl", hash = "sha256:152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1", size = 160295, upload-time = "2026-12-05T12:53:14.663Z" },
+]
+
+[package.optional-dependencies]
+standard-no-fastapi-cloud-cli = [
+    { name = "email-validator" },
+    { name = "fastapi-cli", version = "0.0.34", source = { registry = "https://pypi.org/simple" }, extra = ["standard-no-fastapi-cloud-cli"] },
+    { name = "httpx" },
+    { name = "httpx2" },
+    { name = "jinja2" },
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-sdk" },
+    { name = "pydantic-extra-types" },
+    { name = "pydantic-settings", version = "2.16.3", source = { registry = "https://pypi.org/simple" } },
+    { name = "python-multipart", version = "0.0.34", source = { registry = "https://pypi.org/simple" } },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -3077,6 +3279,19 @@ wheels = [
 ]
 
 [[package]]
+name = "httpcore2"
+version = "2.18.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "h11" },
+    { name = "truststore" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/05/38/48d4836fd8711f0ab56f33a4018dcd1a3bea4ba783780c8750f4c2ecbd62/httpcore2-2.18.0.tar.gz", hash = "sha256:b1214ec379c7f96d8c7c587fb4d7fe13489c399899705c2f2d99a1a1051d3e18", size = 72522, upload-time = "2026-12-04T11:08:49.627Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/66/7c/20362d5cb203f5be2b182128967b5fb77dbeb159a5bcda4402468c9b24b0/httpcore2-2.18.0-py3-none-any.whl", hash = "sha256:6e41b9eb2ab5ec4a295cdb5aafe829bc927870fea18c08b68a59e38401727486", size = 87148, upload-time = "2026-12-04T11:08:46.93Z" },
+]
+
+[[package]]
 name = "httptools"
 version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3201,6 +3416,32 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/b1/df/48c586a5fe32a0f01324ee087459e112ebb7224f646c0b5023f5e79e9956/httpx-0.28.1.tar.gz", hash = "sha256:75e98c5f16b0f35b567856f597f06ff2270a374470a5c2392242528e3e3e42fc", size = 141406, upload-time = "2024-12-06T15:37:23.222Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl", hash = "sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad", size = 73517, upload-time = "2024-12-06T15:37:21.509Z" },
+]
+
+[[package]]
+name = "httpx2"
+version = "2.18.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio", marker = "sys_platform != 'emscripten'" },
+    { name = "httpcore2", marker = "sys_platform != 'emscripten'" },
+    { name = "httpx2-jsfetch", marker = "python_full_version >= '3.12' and sys_platform == 'emscripten'" },
+    { name = "idna" },
+    { name = "truststore", marker = "sys_platform != 'emscripten'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/4b/4d/9ed9d75337432185bb42e00b615ad6054db6a9e09157533cce0cc71ce824/httpx2-2.18.0.tar.gz", hash = "sha256:a979cb9e0b67d5de238b5abb039f5342c2501fd2d09772843947ebe7bc699601", size = 106421, upload-time = "2026-12-04T11:08:50.931Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a8/a5/fe74fb4529649e553510ab82feb8108e2994935b52ff7e6afe7188d895ed/httpx2-2.18.0-py3-none-any.whl", hash = "sha256:38208e71fc37da11d103abdcfa47811d3c18eb0f4d1bcab87c7734fc8857e9bf", size = 99738, upload-time = "2026-12-04T11:08:48.333Z" },
+]
+
+[[package]]
+name = "httpx2-jsfetch"
+version = "1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/cd/c4/0e5636363151a2a1795e0a77617168b9ca438e1748ec05fc9b5687f93d64/httpx2_jsfetch-1.0.tar.gz", hash = "sha256:70a0e3eabfef7cce5ad9c629f7d01ca05e418f586646f4ddf14782e4c1454c60", size = 6872, upload-time = "2026-08-07T00:13:07.492Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9b/43/832f631d32e4f1211caa2ba368317739fe71f0b8530e4c9d15dc454bac2a/httpx2_jsfetch-1.0-py3-none-any.whl", hash = "sha256:cb916b707601e69a07721aabc8f3f6659be3a6893bc1ff5c6f9e02241df2da32", size = 6382, upload-time = "2026-08-07T00:13:06.567Z" },
 ]
 
 [[package]]
@@ -5135,7 +5376,6 @@ dependencies = [
     { name = "collate-data-diff" },
     { name = "collate-sqllineage" },
     { name = "cryptography" },
-    { name = "dbt-extractor" },
     { name = "dnspython", version = "2.9.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "email-validator" },
     { name = "filelock", version = "4.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -5180,7 +5420,8 @@ dependencies = [
 
 [package.optional-dependencies]
 airflow = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "apache-airflow-providers-elasticsearch", version = "6.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "apache-airflow-providers-elasticsearch", version = "6.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "apache-airflow-providers-http", version = "6.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -5242,9 +5483,12 @@ requires-dist = [
     { name = "antlr4-python3-runtime", marker = "extra == 'all'", specifier = "==4.9.2" },
     { name = "antlr4-python3-runtime", marker = "extra == 'all-dev-env'", specifier = "==4.9.2" },
     { name = "antlr4-python3-runtime", marker = "extra == 'slim'", specifier = "==4.9.2" },
-    { name = "apache-airflow", marker = "extra == 'airflow'", specifier = "==3.3.2" },
-    { name = "apache-airflow", marker = "extra == 'playwright'", specifier = "==3.3.2" },
-    { name = "apache-airflow", marker = "extra == 'test'", specifier = "==3.3.2" },
+    { name = "apache-airflow", marker = "python_full_version >= '3.11' and extra == 'airflow'", specifier = "==3.4.0" },
+    { name = "apache-airflow", marker = "python_full_version >= '3.11' and extra == 'playwright'", specifier = "==3.4.0" },
+    { name = "apache-airflow", marker = "python_full_version >= '3.11' and extra == 'test'", specifier = "==3.4.0" },
+    { name = "apache-airflow", marker = "python_full_version < '3.11' and extra == 'airflow'", specifier = "==3.3.2" },
+    { name = "apache-airflow", marker = "python_full_version < '3.11' and extra == 'playwright'", specifier = "==3.3.2" },
+    { name = "apache-airflow", marker = "python_full_version < '3.11' and extra == 'test'", specifier = "==3.3.2" },
     { name = "apache-airflow-providers-elasticsearch", marker = "extra == 'airflow'", specifier = ">=6.5.3" },
     { name = "apache-airflow-providers-elasticsearch", marker = "extra == 'playwright'", specifier = ">=6.5.3" },
     { name = "apache-airflow-providers-http", marker = "extra == 'airflow'", specifier = ">=6.0.0" },
@@ -5261,12 +5505,12 @@ requires-dist = [
     { name = "asammdf", marker = "extra == 'test'", specifier = ">=8.2,<8.8" },
     { name = "attrs", marker = "extra == 'airflow'" },
     { name = "attrs", marker = "extra == 'playwright'" },
-    { name = "authlib", marker = "extra == 'all'", specifier = ">=1.6.9" },
-    { name = "authlib", marker = "extra == 'all-dev-env'", specifier = ">=1.6.9" },
-    { name = "authlib", marker = "extra == 'data360'", specifier = ">=1.6.9" },
-    { name = "authlib", marker = "extra == 'data360pipeline'", specifier = ">=1.6.9" },
-    { name = "authlib", marker = "extra == 'salesforce'", specifier = ">=1.6.9" },
-    { name = "authlib", marker = "extra == 'slim'", specifier = ">=1.6.9" },
+    { name = "authlib", marker = "extra == 'all'", specifier = ">=1.9.1" },
+    { name = "authlib", marker = "extra == 'all-dev-env'", specifier = ">=1.9.1" },
+    { name = "authlib", marker = "extra == 'data360'", specifier = ">=1.9.1" },
+    { name = "authlib", marker = "extra == 'data360pipeline'", specifier = ">=1.9.1" },
+    { name = "authlib", marker = "extra == 'salesforce'", specifier = ">=1.9.1" },
+    { name = "authlib", marker = "extra == 'slim'", specifier = ">=1.9.1" },
     { name = "avro", marker = "extra == 'all'", specifier = ">=1.11.4,<1.12" },
     { name = "avro", marker = "extra == 'all-dev-env'", specifier = ">=1.11.4,<1.12" },
     { name = "avro", marker = "extra == 'datalake-azure'", specifier = ">=1.11.4,<1.12" },
@@ -5382,10 +5626,10 @@ requires-dist = [
     { name = "cloud-sql-python-connector", extras = ["pymysql"], marker = "extra == 'mysql'", specifier = ">=1.0.0,<2.0.0" },
     { name = "cloud-sql-python-connector", extras = ["pymysql"], marker = "extra == 'playwright'", specifier = ">=1.0.0,<2.0.0" },
     { name = "cloud-sql-python-connector", extras = ["pymysql"], marker = "extra == 'slim'", specifier = ">=1.0.0,<2.0.0" },
-    { name = "collate-data-diff", specifier = ">=0.11.18" },
-    { name = "collate-data-diff", marker = "extra == 'all'", specifier = ">=0.11.18" },
-    { name = "collate-data-diff", marker = "extra == 'all-dev-env'", specifier = ">=0.11.18" },
-    { name = "collate-data-diff", marker = "extra == 'slim'", specifier = ">=0.11.18" },
+    { name = "collate-data-diff", specifier = ">=0.11.19" },
+    { name = "collate-data-diff", marker = "extra == 'all'", specifier = ">=0.11.19" },
+    { name = "collate-data-diff", marker = "extra == 'all-dev-env'", specifier = ">=0.11.19" },
+    { name = "collate-data-diff", marker = "extra == 'slim'", specifier = ">=0.11.19" },
     { name = "collate-data-diff", extras = ["clickhouse"], marker = "extra == 'all'" },
     { name = "collate-data-diff", extras = ["clickhouse"], marker = "extra == 'all-dev-env'" },
     { name = "collate-data-diff", extras = ["clickhouse"], marker = "extra == 'clickhouse'" },
@@ -5432,10 +5676,10 @@ requires-dist = [
     { name = "collate-dbt-artifacts-parser", marker = "extra == 'playwright'", specifier = ">=0.1.5" },
     { name = "collate-dbt-artifacts-parser", marker = "extra == 'slim'", specifier = ">=0.1.5" },
     { name = "collate-dbt-artifacts-parser", marker = "extra == 'test'", specifier = ">=0.1.5" },
-    { name = "collate-sqllineage", specifier = "==2.1.9" },
-    { name = "collate-sqllineage", marker = "extra == 'all'", specifier = "==2.1.9" },
-    { name = "collate-sqllineage", marker = "extra == 'all-dev-env'", specifier = "==2.1.9" },
-    { name = "collate-sqllineage", marker = "extra == 'slim'", specifier = "==2.1.9" },
+    { name = "collate-sqllineage", specifier = "==2.1.11" },
+    { name = "collate-sqllineage", marker = "extra == 'all'", specifier = "==2.1.11" },
+    { name = "collate-sqllineage", marker = "extra == 'all-dev-env'", specifier = "==2.1.11" },
+    { name = "collate-sqllineage", marker = "extra == 'slim'", specifier = "==2.1.11" },
     { name = "confluent-kafka", extras = ["schemaregistry"], marker = "extra == 'all'", specifier = ">=2.15.0,<3" },
     { name = "confluent-kafka", extras = ["schemaregistry"], marker = "extra == 'all-dev-env'", specifier = ">=2.15.0,<3" },
     { name = "confluent-kafka", extras = ["schemaregistry"], marker = "extra == 'kafka'", specifier = ">=2.15.0,<3" },
@@ -5491,16 +5735,22 @@ requires-dist = [
     { name = "databricks-sqlalchemy", marker = "extra == 'databricks'", specifier = "~=2.0.9" },
     { name = "databricks-sqlalchemy", marker = "extra == 'slim'", specifier = "~=2.0.9" },
     { name = "datamodel-code-generator", marker = "extra == 'dev'", specifier = "==0.83.0" },
-    { name = "dbt-extractor", specifier = ">=0.5.0" },
-    { name = "dbt-extractor", marker = "extra == 'all'", specifier = ">=0.5.0" },
-    { name = "dbt-extractor", marker = "extra == 'all-dev-env'", specifier = ">=0.5.0" },
-    { name = "dbt-extractor", marker = "extra == 'slim'", specifier = ">=0.5.0" },
     { name = "dirty-equals", marker = "extra == 'test'" },
     { name = "dirty-equals", marker = "extra == 'test-unit'" },
     { name = "dnspython", marker = "python_full_version >= '3.11'", specifier = ">=2.9.2" },
     { name = "dnspython", marker = "python_full_version >= '3.11' and extra == 'all'", specifier = ">=2.9.2" },
     { name = "dnspython", marker = "python_full_version >= '3.11' and extra == 'all-dev-env'", specifier = ">=2.9.2" },
     { name = "dnspython", marker = "python_full_version >= '3.11' and extra == 'slim'", specifier = ">=2.9.2" },
+    { name = "duckdb", marker = "extra == 'all'", specifier = ">=1.1.0,<3" },
+    { name = "duckdb", marker = "extra == 'all-dev-env'", specifier = ">=1.1.0,<3" },
+    { name = "duckdb", marker = "extra == 'duckdb'", specifier = ">=1.1.0,<3" },
+    { name = "duckdb", marker = "extra == 'slim'", specifier = ">=1.1.0,<3" },
+    { name = "duckdb", marker = "extra == 'test'", specifier = ">=1.1.0,<3" },
+    { name = "duckdb-engine", marker = "extra == 'all'", specifier = "~=0.17" },
+    { name = "duckdb-engine", marker = "extra == 'all-dev-env'", specifier = "~=0.17" },
+    { name = "duckdb-engine", marker = "extra == 'duckdb'", specifier = "~=0.17" },
+    { name = "duckdb-engine", marker = "extra == 'slim'", specifier = "~=0.17" },
+    { name = "duckdb-engine", marker = "extra == 'test'", specifier = "~=0.17" },
     { name = "elasticsearch", marker = "extra == 'all'", specifier = ">=8.19.3,<9" },
     { name = "elasticsearch", marker = "extra == 'all-dev-env'", specifier = ">=8.19.3,<9" },
     { name = "elasticsearch", marker = "extra == 'data-insight'", specifier = ">=8.19.3,<9" },
@@ -5530,10 +5780,10 @@ requires-dist = [
     { name = "fastavro", marker = "extra == 'redpanda'", specifier = ">=1.2.0" },
     { name = "fastavro", marker = "extra == 'slim'", specifier = ">=1.2.0" },
     { name = "fastavro", marker = "extra == 'test'", specifier = ">=1.2.0" },
-    { name = "filelock", marker = "python_full_version >= '3.11'", specifier = ">=4.2.1" },
-    { name = "filelock", marker = "python_full_version >= '3.11' and extra == 'all'", specifier = ">=4.2.1" },
-    { name = "filelock", marker = "python_full_version >= '3.11' and extra == 'all-dev-env'", specifier = ">=4.2.1" },
-    { name = "filelock", marker = "python_full_version >= '3.11' and extra == 'slim'", specifier = ">=4.2.1" },
+    { name = "filelock", marker = "python_full_version >= '3.11'", specifier = ">=4.3.0" },
+    { name = "filelock", marker = "python_full_version >= '3.11' and extra == 'all'", specifier = ">=4.3.0" },
+    { name = "filelock", marker = "python_full_version >= '3.11' and extra == 'all-dev-env'", specifier = ">=4.3.0" },
+    { name = "filelock", marker = "python_full_version >= '3.11' and extra == 'slim'", specifier = ">=4.3.0" },
     { name = "freezegun", marker = "extra == 'test'" },
     { name = "gcsfs", marker = "extra == 'all'", specifier = "~=2026.3" },
     { name = "gcsfs", marker = "extra == 'all-dev-env'", specifier = "~=2026.3" },
@@ -5713,6 +5963,11 @@ requires-dist = [
     { name = "mako", marker = "extra == 'all'", specifier = ">=1.3.12" },
     { name = "mako", marker = "extra == 'all-dev-env'", specifier = ">=1.3.12" },
     { name = "mako", marker = "extra == 'slim'", specifier = ">=1.3.12" },
+    { name = "mcp", marker = "extra == 'all'", specifier = "~=2.3" },
+    { name = "mcp", marker = "extra == 'all-dev-env'", specifier = "~=2.3" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = "~=2.3" },
+    { name = "mcp", marker = "extra == 'slim'", specifier = "~=2.3" },
+    { name = "mcp", marker = "extra == 'test-unit'", specifier = "~=2.3" },
     { name = "memory-profiler" },
     { name = "memory-profiler", marker = "extra == 'all'" },
     { name = "memory-profiler", marker = "extra == 'all-dev-env'" },
@@ -6101,6 +6356,10 @@ requires-dist = [
     { name = "sqlalchemy-hana", marker = "extra == 'all-dev-env'" },
     { name = "sqlalchemy-hana", marker = "extra == 'sap-hana'" },
     { name = "sqlalchemy-hana", marker = "extra == 'slim'" },
+    { name = "sqlalchemy-jdbcapi", marker = "extra == 'all'", specifier = ">=2.2.1,<3" },
+    { name = "sqlalchemy-jdbcapi", marker = "extra == 'all-dev-env'", specifier = ">=2.2.1,<3" },
+    { name = "sqlalchemy-jdbcapi", marker = "extra == 'informix'", specifier = ">=2.2.1,<3" },
+    { name = "sqlalchemy-jdbcapi", marker = "extra == 'slim'", specifier = ">=2.2.1,<3" },
     { name = "sqlalchemy-pgspider", marker = "extra == 'all'" },
     { name = "sqlalchemy-pgspider", marker = "extra == 'all-dev-env'" },
     { name = "sqlalchemy-pgspider", marker = "extra == 'pgspider'" },
@@ -6196,7 +6455,7 @@ requires-dist = [
     { name = "werkzeug", marker = "extra == 'airflow'", specifier = ">=3.0.6" },
     { name = "werkzeug", marker = "extra == 'playwright'", specifier = ">=3.0.6" },
 ]
-provides-extras = ["dev", "test", "test-unit", "e2e-test", "exasol-test", "data-insight", "airflow", "amundsen", "athena", "atlas", "azuresql", "azure-sso", "backup", "googledrive", "bigquery", "bigtable", "clickhouse", "clickzetta", "dagster", "dbt", "db2", "db2-ibmi", "databend", "databricks", "datalake-azure", "datalake-gcs", "datalake-s3", "s3", "gcs", "domo", "doris", "starrocks", "druid", "dynamodb", "elasticsearch", "opensearch", "exasol", "glue", "great-expectations", "greenplum", "cockroach", "hive", "iomete", "impala", "kafka", "kafkaconnect", "kinesis", "nats", "pubsub", "looker", "mlflow", "mongo", "cassandra", "couchbase", "mssql", "mssql-odbc", "mysql", "neo4j", "nifi", "openlineage", "oracle", "pgspider", "pinotdb", "postgres", "powerbi", "prefect", "qliksense", "presto", "pymssql", "questdb", "quicksight", "redash", "redpanda", "redshift", "sagemaker", "salesforce", "data360", "data360pipeline", "sample-data", "sap-hana", "sas", "sftp", "singlestore", "sklearn", "snowflake", "ssrs", "superset", "tableau", "tableaupipeline", "teradata", "trino", "vertica", "pandas", "pyarrow", "pii-processor", "presidio-analyzer", "all-dev-env", "all", "playwright", "slim", "docs"]
+provides-extras = ["dev", "test", "test-unit", "e2e-test", "exasol-test", "data-insight", "airflow", "amundsen", "athena", "atlas", "azuresql", "azure-sso", "backup", "googledrive", "bigquery", "bigtable", "clickhouse", "clickzetta", "dagster", "dbt", "db2", "db2-ibmi", "databend", "databricks", "datalake-azure", "datalake-gcs", "datalake-s3", "s3", "gcs", "domo", "doris", "starrocks", "druid", "duckdb", "dynamodb", "elasticsearch", "opensearch", "exasol", "glue", "great-expectations", "greenplum", "cockroach", "hive", "informix", "iomete", "impala", "kafka", "kafkaconnect", "kinesis", "nats", "pubsub", "looker", "mcp", "mlflow", "mongo", "cassandra", "couchbase", "mssql", "mssql-odbc", "mysql", "neo4j", "nifi", "openlineage", "oracle", "pgspider", "pinotdb", "postgres", "powerbi", "prefect", "qliksense", "presto", "pymssql", "questdb", "quicksight", "redash", "redpanda", "redshift", "sagemaker", "salesforce", "data360", "data360pipeline", "sample-data", "sap-hana", "sas", "sftp", "singlestore", "sklearn", "snowflake", "ssrs", "superset", "tableau", "tableaupipeline", "teradata", "trino", "vertica", "pandas", "pyarrow", "pii-processor", "presidio-analyzer", "all-dev-env", "all", "playwright", "slim", "docs"]
 
 [package.metadata.requires-dev]
 bootstrap = [
@@ -6312,9 +6571,11 @@ version = "2.0.0.0.dev0"
 source = { editable = "." }
 default-groups = []
 dependencies = [
-    { name = "apache-airflow" },
+    { name = "apache-airflow", version = "3.3.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "apache-airflow-providers-fab", version = "3.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "apache-airflow-providers-fab", version = "3.11.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "dnspython", version = "2.9.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "flask" },
     { name = "packaging" },
     { name = "pendulum" },
@@ -6329,17 +6590,20 @@ dev = [
 
 [package.dev-dependencies]
 test = [
+    { name = "filelock", version = "4.3.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "nox" },
     { name = "openmetadata-ingestion", extra = ["airflow", "pii-processor"] },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-timeout" },
+    { name = "tornado", version = "6.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "apache-airflow", specifier = ">=2.2.2" },
     { name = "apache-airflow-providers-fab", specifier = ">=1.0.0" },
+    { name = "dnspython", marker = "python_full_version >= '3.11'", specifier = ">=2.9.2" },
     { name = "flask", specifier = "==3.1.3" },
     { name = "packaging", specifier = ">=20.0" },
     { name = "pendulum", specifier = "~=3.0" },
@@ -6351,11 +6615,13 @@ provides-extras = ["dev"]
 
 [package.metadata.requires-dev]
 test = [
+    { name = "filelock", marker = "python_full_version >= '3.11'", specifier = ">=4.3.0" },
     { name = "nox" },
     { name = "openmetadata-ingestion", extras = ["airflow", "pii-processor"], editable = "../ingestion" },
     { name = "pytest", specifier = "==9.0.3" },
     { name = "pytest-cov" },
     { name = "pytest-timeout", specifier = "~=2.4" },
+    { name = "tornado", marker = "python_full_version >= '3.11'", specifier = ">=6.6.1" },
 ]
 
 [[package]]
@@ -9284,6 +9550,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/0d/ea/b2a5bd54b28a324dae8211928b2d730b6547500342c7e6c6dea08bd0a485/tqdm-4.70.1.tar.gz", hash = "sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4", size = 171846, upload-time = "2026-09-11T07:25:16.601Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl", hash = "sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73", size = 80199, upload-time = "2026-09-11T07:25:14.599Z" },
+]
+
+[[package]]
+name = "truststore"
+version = "0.10.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ee/9f/c5201d42a484c061e528825fc8e2d565f5abd50a4ced6fb7d29c4ec99b2b/truststore-0.10.5.tar.gz", hash = "sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd", size = 28091, upload-time = "2026-10-12T22:27:31.808Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl", hash = "sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c", size = 19017, upload-time = "2026-10-12T22:27:30.377Z" },
 ]
 
 [[package]]

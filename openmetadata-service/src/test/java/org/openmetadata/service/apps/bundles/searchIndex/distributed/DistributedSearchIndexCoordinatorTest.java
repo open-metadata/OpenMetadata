@@ -35,14 +35,12 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,9 +53,10 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.system.EventPublisherJob;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO;
@@ -67,7 +66,6 @@ import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO.
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO.EntityStatsRecord;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexPartitionDAO.SearchIndexPartitionRecord;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchReindexLockDAO;
-import org.openmetadata.service.search.vector.VectorIndexService;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -118,26 +116,81 @@ class DistributedSearchIndexCoordinatorTest {
     }
   }
 
+  /**
+   * A partition starting at row N resumes after the row at offset N - 1, read for every boundary
+   * at once through the repository's reindex filter. The precompute used to page full entity
+   * documents to find those rows, which exhausted the heap on large table catalogs.
+   */
   @Test
-  void precomputedPartitionCursorsUseRepositoryReindexFilter() throws Exception {
+  void initializePartitionsSeedsEachPartitionWithTheCursorOfTheRowBeforeIt() {
+    UUID jobId = UUID.randomUUID();
+    Set<String> entities = Set.of(Entity.TABLE);
+    when(jobDAO.findById(jobId.toString())).thenReturn(initializingJobRecord(jobId, entities));
+    when(jobDAO.markReadyIfInitializing(eq(jobId.toString()), anyString(), anyLong()))
+        .thenReturn(1);
+    when(partitionCalculator.calculatePartitions(jobId, entities, null))
+        .thenReturn(
+            List.of(
+                tablePartition(jobId, 0, 0, 6666),
+                tablePartition(jobId, 1, 6666, 13332),
+                tablePartition(jobId, 2, 13332, 19998)));
+    ListFilter reindexFilter = new ListFilter(Include.ALL);
     @SuppressWarnings("unchecked")
     EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
-    @SuppressWarnings("unchecked")
-    EntityDAO<EntityInterface<?>> dao = mock(EntityDAO.class);
-    ListFilter reindexFilter = mock(ListFilter.class);
     when(repository.getReindexFilter()).thenReturn(reindexFilter);
-    when(repository.getDao()).thenReturn(dao);
-    when(dao.listAfter(any(ListFilter.class), eq(1), eq(""), eq(""))).thenReturn(List.of());
+    when(repository.getCursorsAtOffsets(reindexFilter, List.of(6665, 13331)))
+        .thenReturn(Map.of(6665, "cursor-of-row-6665", 13331, "cursor-of-row-13331"));
 
-    Method walkAndRecord =
-        DistributedSearchIndexCoordinator.class.getDeclaredMethod(
-            "walkAndRecord", EntityRepository.class, List.class, Map.class);
-    walkAndRecord.setAccessible(true);
-    walkAndRecord.invoke(coordinator, repository, List.of(1L), new HashMap<Long, String>());
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      coordinator.initializePartitions(jobId);
+    }
 
-    ArgumentCaptor<ListFilter> filterCaptor = ArgumentCaptor.forClass(ListFilter.class);
-    verify(dao).listAfter(filterCaptor.capture(), eq(1), eq(""), eq(""));
-    assertSame(reindexFilter, filterCaptor.getValue());
+    assertEquals(
+        "cursor-of-row-6665", coordinator.getPartitionStartCursor(jobId, Entity.TABLE, 6666));
+    assertEquals(
+        "cursor-of-row-13331", coordinator.getPartitionStartCursor(jobId, Entity.TABLE, 13332));
+    assertNull(coordinator.getPartitionStartCursor(jobId, Entity.TABLE, 0));
+  }
+
+  private static SearchIndexJobRecord initializingJobRecord(UUID jobId, Set<String> entities) {
+    long now = System.currentTimeMillis();
+    return new SearchIndexJobRecord(
+        jobId.toString(),
+        IndexJobStatus.INITIALIZING.name(),
+        JsonUtils.pojoToJson(new EventPublisherJob().withEntities(entities)),
+        "staged_123_",
+        null,
+        19998,
+        0,
+        0,
+        0,
+        "{}",
+        "admin",
+        now,
+        null,
+        null,
+        now,
+        null,
+        now - 5000,
+        1);
+  }
+
+  private static SearchIndexPartition tablePartition(
+      UUID jobId, int partitionIndex, long rangeStart, long rangeEnd) {
+    return SearchIndexPartition.builder()
+        .id(UUID.randomUUID())
+        .jobId(jobId)
+        .entityType(Entity.TABLE)
+        .partitionIndex(partitionIndex)
+        .rangeStart(rangeStart)
+        .rangeEnd(rangeEnd)
+        .estimatedCount(rangeEnd - rangeStart)
+        .workUnits(rangeEnd - rangeStart)
+        .priority(50)
+        .status(PartitionStatus.PENDING)
+        .cursor(rangeStart)
+        .build();
   }
 
   @Test
@@ -871,124 +924,6 @@ class DistributedSearchIndexCoordinatorTest {
 
     assertEquals(PartitionStatus.PENDING.name(), statusCaptor.getValue());
     assertEquals(1, retryCaptor.getValue()); // retryCount incremented
-  }
-
-  @Test
-  void aPartitionThatLostAStagedChunkDeleteFailsForGoodAndNoLaterCallRewritesIt() {
-    AtomicReference<SearchIndexPartitionRecord> row = partitionRowInTheDatabase();
-    UUID partitionId = UUID.fromString(row.get().id());
-    String lost = VectorIndexService.UNRECORDED_STAGED_DELETE + ": chunks_g1";
-
-    coordinator.failPartitionWithoutRetry(partitionId, lost);
-    // No node can claim it for a retry: claims take PENDING rows only. A stray worker that still
-    // holds it can neither fail it with another error nor complete it.
-    coordinator.failPartition(partitionId, "read timeout");
-    coordinator.completePartition(partitionId, 2, 0, 0);
-
-    assertEquals(PartitionStatus.FAILED.name(), row.get().status());
-    assertEquals(lost, row.get().lastError());
-    assertEquals(0, row.get().retryCount(), "it never went back to PENDING for a retry");
-  }
-
-  @Test
-  void aRetriedPartitionThatThenLosesAStagedChunkDeleteEndsFailedWithThatError() {
-    AtomicReference<SearchIndexPartitionRecord> row = partitionRowInTheDatabase();
-    UUID partitionId = UUID.fromString(row.get().id());
-    String lost = VectorIndexService.UNRECORDED_STAGED_DELETE + ": chunks_g1";
-
-    coordinator.failPartition(partitionId, "read timeout");
-    assertEquals(PartitionStatus.PENDING.name(), row.get().status(), "an ordinary failure retries");
-    row.set(withState(row.get(), PartitionStatus.PROCESSING.name(), row.get().lastError(), 1));
-    coordinator.failPartitionWithoutRetry(partitionId, lost);
-    coordinator.completePartition(partitionId, 2, 0, 0);
-
-    assertEquals(PartitionStatus.FAILED.name(), row.get().status());
-    assertEquals(lost, row.get().lastError());
-  }
-
-  /** One PROCESSING partition row whose guarded updates behave as the database's do. */
-  private AtomicReference<SearchIndexPartitionRecord> partitionRowInTheDatabase() {
-    AtomicReference<SearchIndexPartitionRecord> row =
-        new AtomicReference<>(
-            new SearchIndexPartitionRecord(
-                UUID.randomUUID().toString(),
-                UUID.randomUUID().toString(),
-                "table",
-                0,
-                0,
-                5000,
-                5000,
-                7500,
-                50,
-                PartitionStatus.PROCESSING.name(),
-                2500,
-                2500,
-                2400,
-                100,
-                TEST_SERVER_ID,
-                System.currentTimeMillis() - 10000,
-                System.currentTimeMillis() - 10000,
-                null,
-                System.currentTimeMillis() - 1000,
-                null,
-                0,
-                0L));
-    when(partitionDAO.findById(row.get().id())).thenAnswer(invocation -> row.get());
-    when(partitionDAO.updateIfProcessing(
-            anyString(),
-            anyString(),
-            anyLong(),
-            anyLong(),
-            anyLong(),
-            anyLong(),
-            any(),
-            any(),
-            any(),
-            any(),
-            anyLong(),
-            any(),
-            anyInt()))
-        .thenAnswer(
-            invocation -> {
-              boolean processing = PartitionStatus.PROCESSING.name().equals(row.get().status());
-              if (processing) {
-                row.set(
-                    withState(
-                        row.get(),
-                        invocation.getArgument(1),
-                        invocation.getArgument(11),
-                        invocation.getArgument(12)));
-              }
-              return processing ? 1 : 0;
-            });
-    return row;
-  }
-
-  private static SearchIndexPartitionRecord withState(
-      SearchIndexPartitionRecord row, String status, String lastError, int retryCount) {
-    return new SearchIndexPartitionRecord(
-        row.id(),
-        row.jobId(),
-        row.entityType(),
-        row.partitionIndex(),
-        row.rangeStart(),
-        row.rangeEnd(),
-        row.estimatedCount(),
-        row.workUnits(),
-        row.priority(),
-        status,
-        row.cursor(),
-        row.processedCount(),
-        row.successCount(),
-        row.failedCount(),
-        row.assignedServer(),
-        row.claimedAt(),
-        row.startedAt(),
-        row.completedAt(),
-        row.lastUpdateAt(),
-        lastError,
-        retryCount,
-        row.claimableAt());
   }
 
   @Test

@@ -11,7 +11,11 @@
  *  limitations under the License.
  */
 
-@import (reference) '../../../styles/variables.less';
+// Kept as LESS: these rules shape the shared entity summary panel (sticky
+// title, scroll area, drawer sizing) that Explore, Lineage, glossary assets,
+// the ontology explorer and the column panel all mount;
+// no component prop exposes these parts yet.
+// They read Tailwind bridge variables, not variables.less.
 
 .entity-summary-panel-container {
   height: 100%;
@@ -75,7 +79,7 @@
     }
 
     .summary-panel-statistics-count {
-      color: @text-color;
+      color: var(--tw-text-color-primary);
       font-size: var(--om-font-size-lg);
       line-height: 24px;
       font-weight: var(--om-font-weight-bold);
@@ -87,7 +91,7 @@
     }
 
     .summary-panel-title {
-      color: @primary-color;
+      color: var(--tw-text-color-brand-secondary);
       font-weight: var(--om-font-weight-medium);
       font-size: var(--om-font-size-lg);
       word-break: break-all;
@@ -97,7 +101,7 @@
       font-size: var(--om-font-size-sm);
       line-height: 24px;
       font-weight: var(--om-font-weight-semibold);
-      color: @text-color;
+      color: var(--tw-text-color-primary);
     }
 
     .summary-panel-divider {
@@ -112,12 +116,12 @@
 
     .summary-schema-editor {
       margin: var(--om-space-16) 0;
-      border: @global-border;
+      border: 1px solid var(--tw-border-color-secondary);
       border-radius: var(--om-radius-sm);
     }
 
     .link {
-      color: @primary-color;
+      color: var(--tw-text-color-brand-secondary);
     }
   }
 
@@ -126,11 +130,11 @@
   }
 
   .summary-panel-custom-query-editor {
-    border: @global-border;
-    border-radius: @border-rad-base;
+    border: 1px solid var(--tw-border-color-secondary);
+    border-radius: var(--tw-radius-sm);
 
     .cm-editor {
-      border-radius: @border-rad-base;
+      border-radius: var(--tw-radius-sm);
       height: 300px;
     }
   }
@@ -141,7 +145,7 @@
     box-shadow: var(--om-shadow-card);
   }
   .entity-icon {
-    color: @primary-7;
+    color: var(--tw-text-color-brand-secondary);
     width: 18px !important;
     height: 18px !important;
     margin-left: var(--om-space-4);
@@ -185,11 +189,11 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       text-decoration: none;
-      color: @primary-color;
+      color: var(--tw-text-color-brand-secondary);
       display: block;
 
       .text-highlighter {
-        color: @primary-color;
+        color: var(--tw-text-color-brand-secondary);
       }
     }
   }

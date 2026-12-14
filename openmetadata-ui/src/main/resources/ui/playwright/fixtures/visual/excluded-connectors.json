@@ -81,6 +81,11 @@
   },
   {
     "category": "pipelineServices",
+    "connector": "Lobster",
+    "reason": "Explicitly excluded by the OSS service registry"
+  },
+  {
+    "category": "pipelineServices",
     "connector": "Matillion",
     "reason": "Explicitly excluded by the OSS service registry"
   },

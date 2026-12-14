@@ -42,6 +42,7 @@ import {
   getEncodedFqn,
   getPermissionErrorText,
   getQueryWithSlash,
+  getSafeEmbedUrl,
   getSafeHttpUrl,
   jsonToCSV,
   ordinalize,
@@ -90,15 +91,15 @@ describe('StringUtils', () => {
     it('should return a hexadecimal string between 0 and f when character is x', () => {
       const result = replaceCallback('x');
 
-      expect(parseInt(result, 16)).toBeGreaterThanOrEqual(0);
-      expect(parseInt(result, 16)).toBeLessThanOrEqual(15);
+      expect(Number.parseInt(result, 16)).toBeGreaterThanOrEqual(0);
+      expect(Number.parseInt(result, 16)).toBeLessThanOrEqual(15);
     });
 
     it('should return a hexadecimal string between 8 and b when character is not x', () => {
       const result = replaceCallback('y');
 
-      expect(parseInt(result, 16)).toBeGreaterThanOrEqual(8);
-      expect(parseInt(result, 16)).toBeLessThanOrEqual(11);
+      expect(Number.parseInt(result, 16)).toBeGreaterThanOrEqual(8);
+      expect(Number.parseInt(result, 16)).toBeLessThanOrEqual(11);
     });
   });
 
@@ -685,6 +686,24 @@ describe('StringUtils', () => {
       'not a url',
     ])('should return undefined for unsafe or invalid URL %s', (url) => {
       expect(getSafeHttpUrl(url)).toBeUndefined();
+    });
+  });
+
+  describe('getSafeEmbedUrl', () => {
+    it('should return an http(s) URL on another origin unchanged', () => {
+      expect(getSafeEmbedUrl('https://www.youtube.com/embed/abc')).toBe(
+        'https://www.youtube.com/embed/abc'
+      );
+    });
+
+    it.each([
+      undefined,
+      'javascript:alert(1)',
+      'not a url',
+      `${window.location.origin}/settings`,
+      window.location.origin.toUpperCase(),
+    ])('should return undefined for a non-web or same-origin URL %s', (url) => {
+      expect(getSafeEmbedUrl(url)).toBeUndefined();
     });
   });
 });

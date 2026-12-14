@@ -125,7 +125,8 @@ public final class OwlEntityDeclarations {
     if (OWL2.topDataProperty.getURI().equals(iri) || OWL2.bottomDataProperty.getURI().equals(iri)) {
       return EntityKind.DATA_PROPERTY;
     }
-    return BUILT_IN_ANNOTATIONS.contains(iri)
+    return (BUILT_IN_ANNOTATIONS.contains(iri)
+            || OntologyRdfVocabulary.SOURCE_VERSION_IRI.getURI().equals(iri))
         ? EntityKind.ANNOTATION_PROPERTY
         : SKOS_KINDS.get(iri);
   }

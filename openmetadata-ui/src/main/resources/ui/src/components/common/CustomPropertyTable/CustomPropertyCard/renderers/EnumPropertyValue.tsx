@@ -34,13 +34,15 @@ const toValueList = (value: unknown): string[] =>
     (item): item is string => typeof item === 'string' && item !== ''
   );
 
-const EnumPropertyView = ({ value }: PropertyViewProps) => (
+const EnumPropertyView = ({ value, isCompact }: PropertyViewProps) => (
   <CollapsibleChipList
     data-testid="enum-value"
     getKey={(option) => option}
     items={toValueList(value)}
     renderItem={(option) => (
-      <PropertyValueChip data-testid={`enum-option-${option}`}>
+      <PropertyValueChip
+        data-testid={`enum-option-${option}`}
+        isTruncated={isCompact}>
         {option}
       </PropertyValueChip>
     )}

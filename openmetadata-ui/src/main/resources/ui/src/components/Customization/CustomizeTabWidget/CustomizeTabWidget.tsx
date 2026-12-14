@@ -317,6 +317,11 @@ export const CustomizeTabWidget = () => {
   const handleSideLayoutUpdate = useCallback(
     (updatedLayout: Layout[]) => {
       const drop = takeDrop();
+      // Removing the panel's only widget would empty it; it stays, as when
+      // that widget is dragged out, and the user is told why.
+      if (isEmpty(updatedLayout) && !isEmpty(leftPanelWidget?.children)) {
+        handleLastPanelWidgetKept();
+      }
       if (!isEmpty(tabLayouts) && !isEmpty(updatedLayout)) {
         const newLayout = cloneDeep(persistedTabLayouts);
         const sidePanelLayout = newLayout.find((layout) =>
@@ -354,6 +359,8 @@ export const CustomizeTabWidget = () => {
       tabLayouts,
       persistedTabLayouts,
       takeDrop,
+      leftPanelWidget,
+      handleLastPanelWidgetKept,
       currentPage,
       items,
       activeKey,

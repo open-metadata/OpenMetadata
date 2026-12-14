@@ -10,6 +10,7 @@ import java.util.stream.IntStream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.Type;
 import org.openmetadata.schema.entity.type.CustomProperty;
+import org.openmetadata.schema.type.CustomPropertyConfig;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -36,9 +37,20 @@ public final class CustomPropertyTestSupport {
   public static void registerProperty(
       OpenMetadataClient client, String entityType, String propertyName, String propertyType)
       throws JsonProcessingException {
-    Type fieldType = getTypeByName(client, propertyType);
-    Type owningType = getTypeByName(client, entityType);
-    CustomProperty property =
+    registerProperty(client, entityType, propertyName, propertyType, null);
+  }
+
+  /** Registers a property whose type takes a config, e.g. a {@code table-cp}'s columns. */
+  public static void registerProperty(
+      final OpenMetadataClient client,
+      final String entityType,
+      final String propertyName,
+      final String propertyType,
+      final Object config)
+      throws JsonProcessingException {
+    final Type fieldType = getTypeByName(client, propertyType);
+    final Type owningType = getTypeByName(client, entityType);
+    final CustomProperty property =
         new CustomProperty()
             .withName(propertyName)
             .withDescription("Registered by an integration test")
@@ -46,7 +58,9 @@ public final class CustomPropertyTestSupport {
                 new EntityReference()
                     .withId(fieldType.getId())
                     .withType("type")
-                    .withName(propertyType));
+                    .withName(propertyType))
+            .withCustomPropertyConfig(
+                config == null ? null : new CustomPropertyConfig().withConfig(config));
     client
         .getHttpClient()
         .execute(HttpMethod.PUT, "/v1/metadata/types/" + owningType.getId(), property, Type.class);

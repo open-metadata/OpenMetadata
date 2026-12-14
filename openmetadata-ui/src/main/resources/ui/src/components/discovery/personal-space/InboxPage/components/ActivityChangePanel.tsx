@@ -134,7 +134,7 @@ const ChangeHeader = ({
  */
 const ActivityChangePanel = ({ change }: { change: ActivityChange }) => {
   const { t } = useTranslation();
-  const { labelKey, before, after, isText, unchanged = [] } = change;
+  const { labelKey, label, before, after, isText, unchanged = [] } = change;
   // Kept values belong to both sides, so either shows when there are any.
   const showBefore = before.length > 0 || unchanged.length > 0;
   const showAfter = after.length > 0 || unchanged.length > 0;
@@ -151,7 +151,7 @@ const ActivityChangePanel = ({ change }: { change: ActivityChange }) => {
       <ChangeHeader
         added={after.length}
         isText={isText}
-        label={t(labelKey)}
+        label={label ?? t(labelKey)}
         removed={before.length}
       />
       {/* Top-aligned columns split by a rule, the arrow sitting on it. */}

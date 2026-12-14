@@ -1,0 +1,16 @@
+{
+  "$comment": "Lets Storybook's docgen resolve the @/* alias when it reads components through a story (the root tsconfig excludes stories). Without it, props typed `keyof typeof styles.x` reach the agent manifest as `string | number | symbol`.",
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["../**/*"],
+  "exclude": [
+    "../../node_modules",
+    "../../dist",
+    "../**/*.test.ts",
+    "../**/*.test.tsx"
+  ]
+}

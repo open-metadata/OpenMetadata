@@ -55,6 +55,8 @@ import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.BoundConcep
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.BoundTable;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.Generated;
 import org.openmetadata.service.ontology.OntologyConceptSqlGenerator.Hop;
+import org.openmetadata.service.ontology.OntologyMappingReader.SearchStart.IdentityTable;
+import org.openmetadata.service.ontology.OntologyMappingReader.SearchStart.OnlyTable;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.BulkFieldHydrator;
@@ -65,16 +67,23 @@ import org.openmetadata.service.util.FreshReadScope;
 
 /**
  * Reads what SQL generation needs in a fixed number of batched statements, whatever the hop count:
- * the concepts, the hop properties and their inverses, each concept's first bound tables, those
- * tables twice (for the view check, then columns of the kept ones), and the properties their
- * columns bind. Tables the reader may not view are treated as unbound, so their columns never
- * appear in the SQL. The call writes nothing.
+ * the concepts, the hop properties and their inverses, the table of the concept the statement
+ * starts from, the first bound tables of each concept a hop reaches, those tables twice (for the
+ * view check, then columns of the kept ones), and the properties their columns bind. The call
+ * writes nothing.
+ *
+ * <p>The table bindings of a concept pick the table its statement starts from, and who asks never
+ * does (ADR:2026-11-22-record-statements-start-from-the-identity-table). A concept with one table
+ * binding starts from that table, and a concept with several starts from its identity table. A
+ * table the reader may not view is treated as unbound, so its columns never appear in the SQL.
+ * The one exception is the identity table of a concept that binds several tables, which is a 403.
  */
 @Slf4j
 public final class OntologyConceptQueryService {
   /**
-   * Each concept reads its first 100 table bindings and keeps the first 10 the reader may view, in
-   * asset-id order (ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension).
+   * Each concept a hop reaches reads its first 100 table bindings and keeps the first 10 the reader
+   * may view, in asset-id order
+   * (ADR:2026-10-21-ontology-live-data-execution-is-a-collate-extension).
    */
   public static final int TABLE_BINDINGS_READ = 100;
 
@@ -83,6 +92,7 @@ public final class OntologyConceptQueryService {
   private final OntologyConceptBindingStore store;
   private final Authorizer authorizer;
   private final Function<String, EntityRepository<?>> repositories;
+  private final OntologyMappingReader mapping;
 
   public OntologyConceptQueryService(
       final OntologyConceptBindingStore store,
@@ -91,6 +101,8 @@ public final class OntologyConceptQueryService {
     this.store = store;
     this.authorizer = authorizer;
     this.repositories = repositories;
+    this.mapping =
+        new OntologyMappingReader(store, new OntologyBindingAccess(authorizer, repositories));
   }
 
   public OntologyConceptQuery generate(
@@ -103,7 +115,8 @@ public final class OntologyConceptQueryService {
       store.requireLiveOntology(root);
       final Map<UUID, OntologyProperty> relations = relations(access, root, hops);
       final Inverses inverses = inverses(access, root, relations.values());
-      final Map<UUID, BoundConcept> bound = bind(access, concepts.values());
+      final Map<UUID, BoundConcept> bound =
+          bind(access, hops.stream().map(hop -> concepts.get(hop.getTarget())).distinct().toList());
       final List<Hop> steps = new ArrayList<>();
       final List<OntologyConceptQueryHop> labeled = new ArrayList<>();
       for (final OntologyConceptQueryHop hop : hops) {
@@ -121,7 +134,7 @@ public final class OntologyConceptQueryService {
                 .withDirection(hop.getDirection())
                 .withLabel(step.label()));
       }
-      return response(OntologyConceptSqlGenerator.generate(bound.get(conceptId), steps), labeled);
+      return response(OntologyConceptSqlGenerator.generate(start(access, root), steps), labeled);
     }
   }
 
@@ -266,11 +279,47 @@ public final class OntologyConceptQueryService {
     return properties;
   }
 
+  /**
+   * The concept a statement starts from, with the one table it starts from. The only table of a
+   * concept follows the rule of every bound table. A reader who may not view it gets the 400 of a
+   * concept with no table.
+   */
+  private BoundConcept start(final Access access, final OntologyConcept root) {
+    return switch (mapping.searchStart(root.getId(), root.getIri())) {
+      case OnlyTable only -> bound(access, List.of(root), only.rows()).get(root.getId());
+      case IdentityTable several -> identityBound(access, root, several.row());
+    };
+  }
+
+  /**
+   * A concept with its identity table. A reader who may not view that table gets a 403 that names
+   * the concept and never the table.
+   */
+  private BoundConcept identityBound(
+      final Access access, final OntologyConcept root, final BindingRow identity) {
+    final List<BindingRow> rows = List.of(identity);
+    OntologyMappingReader.identity(root.getIri(), identity, mapping.tables(access, rows));
+    final Table table = tablesWithColumns(access, rows).get(identity.assetId());
+    return new BoundConcept(
+        label(root),
+        List.of(OntologyBoundTables.of(table, identity, boundProperties(access, rows))));
+  }
+
+  /** The tables that each concept a hop reaches binds and the reader may view. */
   private Map<UUID, BoundConcept> bind(
       final Access access, final Collection<OntologyConcept> concepts) {
-    final List<BindingRow> rows =
+    return bound(
+        access,
+        concepts,
         store.firstTables(
-            concepts.stream().map(OntologyConcept::getId).toList(), TABLE_BINDINGS_READ);
+            concepts.stream().map(OntologyConcept::getId).toList(), TABLE_BINDINGS_READ));
+  }
+
+  /** Each concept with the tables among {@code rows} that it binds and the reader may view. */
+  private Map<UUID, BoundConcept> bound(
+      final Access access,
+      final Collection<OntologyConcept> concepts,
+      final List<BindingRow> rows) {
     final Map<UUID, List<BindingRow>> visible =
         firstVisibleTables(rows, viewableTableIds(access, rows)::contains);
     final List<BindingRow> kept = visible.values().stream().flatMap(List::stream).toList();
@@ -280,7 +329,7 @@ public final class OntologyConceptQueryService {
     for (final OntologyConcept concept : concepts) {
       final List<BoundTable> conceptTables =
           visible.getOrDefault(concept.getId(), List.of()).stream()
-              .map(row -> boundTable(tables.get(row.assetId()), row, properties))
+              .map(row -> OntologyBoundTables.of(tables.get(row.assetId()), row, properties))
               .toList();
       bound.put(concept.getId(), new BoundConcept(label(concept), conceptTables));
     }
@@ -372,56 +421,6 @@ public final class OntologyConceptQueryService {
             .collect(Collectors.toMap(OntologyProperty::getId, Function.identity()));
   }
 
-  private static BoundTable boundTable(
-      final Table table, final BindingRow row, final Map<UUID, OntologyProperty> properties) {
-    final List<OntologyColumnBinding> resolved =
-        row.columns().stream()
-            .filter(binding -> properties.containsKey(binding.getPropertyId()))
-            .filter(
-                binding ->
-                    OntologyBindingRules.resolveColumn(table, binding.getColumnPath()) != null)
-            .toList();
-    return new BoundTable(
-        table.getFullyQualifiedName(),
-        table.getServiceType() == null ? null : table.getServiceType().value(),
-        resolved.stream().map(OntologyColumnBinding::getColumnPath).toList(),
-        objectColumns(resolved, properties),
-        identifierColumn(resolved, properties),
-        listOrEmpty(table.getTableConstraints()));
-  }
-
-  /** The column each object property is bound to, the first binding winning. */
-  private static Map<UUID, List<String>> objectColumns(
-      final List<OntologyColumnBinding> resolved, final Map<UUID, OntologyProperty> properties) {
-    return resolved.stream()
-        .filter(binding -> kindOf(properties, binding) == OntologyPropertyKind.OBJECT)
-        .collect(
-            Collectors.toMap(
-                OntologyColumnBinding::getPropertyId,
-                OntologyColumnBinding::getColumnPath,
-                (first, ignored) -> first,
-                LinkedHashMap::new));
-  }
-
-  private static List<String> identifierColumn(
-      final List<OntologyColumnBinding> resolved, final Map<UUID, OntologyProperty> properties) {
-    return resolved.stream()
-        .filter(binding -> isIdentifier(properties.get(binding.getPropertyId())))
-        .findFirst()
-        .map(OntologyColumnBinding::getColumnPath)
-        .orElse(List.of());
-  }
-
-  private static OntologyPropertyKind kindOf(
-      final Map<UUID, OntologyProperty> properties, final OntologyColumnBinding binding) {
-    return properties.get(binding.getPropertyId()).getKind();
-  }
-
-  private static boolean isIdentifier(final OntologyProperty property) {
-    return property.getKind() == OntologyPropertyKind.DATA
-        && Boolean.TRUE.equals(property.getIsIdentifier());
-  }
-
   private <T extends EntityInterface<?>> Map<UUID, T> authorizedAll(
       final Access access, final String type, final Set<UUID> ids, final Class<T> kind) {
     final EntityRepository<?> repository = repositories.apply(type);
@@ -476,6 +475,7 @@ public final class OntologyConceptQueryService {
     return new OntologyConceptQuery()
         .withHops(hops)
         .withSql(generated.sql())
+        .withEscapedSql(generated.escapedSql())
         .withDialect(generated.dialect())
         .withService(generated.service())
         .withServiceType(generated.serviceType())

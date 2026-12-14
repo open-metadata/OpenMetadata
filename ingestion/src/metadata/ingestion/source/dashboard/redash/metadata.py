@@ -20,7 +20,7 @@ from packaging import version
 from metadata.generated.schema.api.data.createChart import CreateChartRequest
 from metadata.generated.schema.api.data.createDashboard import CreateDashboardRequest
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
-from metadata.generated.schema.entity.data.chart import Chart
+from metadata.generated.schema.entity.data.chart import Chart, ChartType
 from metadata.generated.schema.entity.data.dashboard import (
     Dashboard as LineageDashboard,
 )
@@ -58,6 +58,27 @@ logger = ingestion_logger()
 REDASH_TAG_CATEGORY = "RedashTags"
 
 INCOMPATIBLE_REDASH_VERSION = "8.0.0"
+
+# Series types of a CHART visualization whose OpenMetadata chart type has another name.
+REDASH_SERIES_TYPES = {"column": "bar"}
+
+
+def _dashboard_description(dashboard_details: dict) -> str | None:
+    """The text of the dashboard's last text box: Redash dashboards have no description of their own."""
+    texts = [
+        widget["text"]
+        for widget in dashboard_details.get("widgets") or []
+        if not widget.get("visualization") and widget.get("text")
+    ]
+    return texts[-1] if texts else None
+
+
+def _chart_type(visualization: dict) -> ChartType:
+    """A CHART visualization's type is its series type (bar, line, pie...); any other's is its own type."""
+    if visualization.get("type") == "CHART":
+        series = str((visualization.get("options") or {}).get("globalSeriesType") or "").lower()
+        return get_standard_chart_type(REDASH_SERIES_TYPES.get(series, series))
+    return get_standard_chart_type(visualization.get("type") or "")
 
 
 class RedashSource(DashboardServiceSource):
@@ -141,9 +162,7 @@ class RedashSource(DashboardServiceSource):
     def yield_dashboard(self, dashboard_details: dict) -> Iterable[Either[CreateDashboardRequest]]:
         """Method to Get Dashboard Entity"""
         try:
-            dashboard_description = ""
-            for widgets in dashboard_details.get("widgets") or []:
-                dashboard_description = widgets.get("text")
+            dashboard_description = _dashboard_description(dashboard_details)
 
             dashboard_request = CreateDashboardRequest(
                 name=EntityName(str(dashboard_details["id"])),
@@ -288,18 +307,21 @@ class RedashSource(DashboardServiceSource):
         for widgets in dashboard_details.get("widgets") or []:
             try:
                 visualization = widgets.get("visualization")
-                chart_display_name = str(visualization["query"]["name"] if visualization else widgets["id"])
+                if not visualization:
+                    # A text box is no chart: its text is the dashboard's description.
+                    continue
+                chart_display_name = str(visualization["query"]["name"])
                 if filter_by_chart(self.source_config.chartFilterPattern, chart_display_name):
                     self.status.filter(chart_display_name, "Chart Pattern not allowed")
                     continue
 
                 chart_request = CreateChartRequest(
                     name=EntityName(str(widgets["id"])),
-                    displayName=(chart_display_name if visualization and visualization["query"] else ""),
-                    chartType=get_standard_chart_type(visualization["type"] if visualization else ""),
+                    displayName=chart_display_name,
+                    chartType=_chart_type(visualization),
                     service=FullyQualifiedEntityName(self.context.get().dashboard_service),
                     sourceUrl=SourceUrl(self.get_dashboard_url(dashboard_details)),
-                    description=(Markdown(visualization["description"]) if visualization else None),
+                    description=(Markdown(visualization["description"]) if visualization.get("description") else None),
                 )
                 yield Either(right=chart_request)
                 self.register_record_chart(chart_request=chart_request)

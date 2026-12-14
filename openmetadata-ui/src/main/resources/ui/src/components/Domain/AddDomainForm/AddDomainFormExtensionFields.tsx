@@ -31,6 +31,7 @@ import { Users01 } from '@openmetadata/ui-core-components/icons';
 import { debounce } from 'lodash';
 import { DateTime } from 'luxon';
 import {
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -68,12 +69,12 @@ import {
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
+import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import TableTypePropertyEditTable from '../../common/CustomPropertyTable/TableTypeProperty/TableTypePropertyEditTable';
 import type { TableTypePropertyEditTableProps } from '../../common/CustomPropertyTable/TableTypeProperty/TableTypePropertyEditTable.interface';
 import CustomPropertyTypeBadge from '../../common/CustomPropertyTypeBadge/CustomPropertyTypeBadge.component';
 import { lazyTextEditor } from '../../common/DataGrid/LazyDataGrid';
 import RichTextEditor from '../../common/RichTextEditor/RichTextEditor';
-import SchemaEditor from '../../Database/SchemaEditor/SchemaEditor';
 import {
   DomainFormSelectItem,
   DomainFormValues,
@@ -84,6 +85,10 @@ import {
   getExtensionFormKey,
   getExtensionPropertyName,
 } from './AddDomainFormExtensionFields.utils';
+
+const SchemaEditor = withSuspenseFallback(
+  lazy(() => import('../../Database/SchemaEditor/SchemaEditor'))
+);
 
 interface AddDomainFormExtensionFieldsProps {
   control: Control<DomainFormValues>;

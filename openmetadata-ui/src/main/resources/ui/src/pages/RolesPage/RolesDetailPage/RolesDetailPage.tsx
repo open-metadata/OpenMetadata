@@ -15,18 +15,21 @@ import {
   Box,
   Button,
   Card,
+  FeaturedIcon,
   SimpleModal,
   Tabs,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import {
+  Database,
+  Role as RoleIcon,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { isEmpty, isUndefined } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as RoleIcon } from '../../../assets/svg/role-colored.svg';
 import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import Description from '../../../components/common/EntityDescription/Description';
 import ManageButton from '../../../components/common/EntityPageInfos/ManageButton/ManageButton';
@@ -364,7 +367,7 @@ const RolesDetailPage = () => {
                   {t('label.go-back')}
                 </Button>
               }
-              icon={<Database01 />}
+              icon={<Database />}
               title={t('message.no-entity-found-for-name', {
                 entity: t('label.role'),
                 name: fqn,
@@ -379,7 +382,7 @@ const RolesDetailPage = () => {
                   className="w-max-full"
                   displayName={role.displayName}
                   icon={
-                    <RoleIcon className="tw:align-middle tw:py-1 tw:size-[50px] tw:shrink-0" />
+                    <FeaturedIcon color="brand" icon={RoleIcon} size="lg" />
                   }
                   name={role?.name ?? ''}
                   serviceName="role"
@@ -425,7 +428,7 @@ const RolesDetailPage = () => {
               </Tabs.List>
               {tabItems.map(({ key, children }) => (
                 <Tabs.Panel
-                  className="tw:rounded-xl tw:bg-primary"
+                  className="tw:rounded-xl tw:bg-surface"
                   id={key}
                   key={key}>
                   {children}

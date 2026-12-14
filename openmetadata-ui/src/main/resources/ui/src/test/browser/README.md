@@ -36,6 +36,23 @@ ADR:2026-10-28-page-behaviour-is-tested-in-vitest-browser-mode-and-e2e-tests-lea
    (recorded request params) — never component internals.
 5. Do not `vi.mock` our own components. If you need to, the test belongs in Jest.
 
+### Data Quality fixtures
+
+`fixtures/dataQuality.ts` serves the Data Quality pages:
+
+- Factories: `makeTestCase`, `makeBasicTestSuite`, `makeLogicalTestSuite`, `makeIncident`.
+- Handlers: `serveTestCases`, `serveTestSuites` and `serveIncidents` (the search-backed lists,
+  offset paged with `offsetPage` from `fixtures/paging.ts`), `serveDataQualityReport` (the
+  summary counts, GET and POST `/batch`) and `serveTableProfile` (the profiler tabs' calls for
+  a table with no profile). `serveTestCases(testCases, persona)` returns each row's
+  `entityPermissions` for the persona when the page asks with `includePermissions=true`, as
+  the server does. `serveTestSuites` also answers a suite by name.
+- Personas with exact grants: `TEST_CASE_VIEWER`, `TEST_CASE_CREATOR`, `TEST_CASE_DELETER`,
+  `TEST_CASE_EDITOR`, `TABLE_TESTS_CREATOR`, `TABLE_TESTS_EDITOR`, `TABLE_TESTS_VIEWER`,
+  `TEST_SUITE_MANAGER` and `TEST_SUITE_EDITOR`. The `/data-quality/*` routes and the test
+  suite page need test suite view, so add `testSuite: [ViewBasic]` when a test case persona
+  opens them.
+
 ## Rules
 
 - File name: `<Component>.browser.test.tsx`, next to the component.
@@ -58,8 +75,8 @@ keys select the tests whose code names them.
 
 Everything runs when the map is missing, or when a change touches test setup,
 the Vitest/Vite config or dependencies. Changed code that no browser test
-executes is listed in the job summary of the `UI Browser Tests` run, along with how many of the changed lines
-the tests that ran executed. Main runs every test file every 6 hours when the UI
+executes is listed in the job summary of the `UI Browser Tests` run. Pull requests run without
+coverage; only runs on code that reaches main collect it, for the map. Main runs every test file every 6 hours when the UI
 changed since the last full run (and by hand from the Actions tab), which refreshes the map and surfaces anything a
 selection missed. This is the only full run. To
 see what a branch would run:

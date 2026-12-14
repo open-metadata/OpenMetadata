@@ -34,7 +34,7 @@ import org.openmetadata.service.search.indexes.DomainIndex;
 import org.openmetadata.service.search.indexes.TestCaseResolutionStatusIndex;
 import org.openmetadata.service.search.opensearch.OsUtils;
 import org.openmetadata.service.util.FullyQualifiedName;
-import org.opensearch.testcontainers.OpensearchContainer;
+import org.opensearch.testcontainers.OpenSearchContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import os.org.opensearch.client.json.jackson.JacksonJsonpMapper;
@@ -147,8 +147,8 @@ class SearchConsumerFieldBehaviorIT {
           "ko", new String[] {"월간 매출이 증가했다", "매출"});
 
   @Container
-  static OpensearchContainer<?> opensearch =
-      new OpensearchContainer<>(
+  static OpenSearchContainer<?> opensearch =
+      new OpenSearchContainer<>(
               SearchTestImages.openSearchWithAnalysisPlugins(SearchTestImages.OPENSEARCH_IMAGE))
           .withStartupTimeout(Duration.ofMinutes(5))
           .withEnv("discovery.type", "single-node")

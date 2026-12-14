@@ -46,15 +46,20 @@ import {
   getWorkflowBuilderTabs,
   tabTestIds,
 } from '../../../constants/WorkflowBuilder.constants';
+import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import {
   useWorkflowModeContext,
   WorkflowModeProvider,
 } from '../../../contexts/WorkflowModeContext';
 import { ClientErrors } from '../../../enums/Axios.enum';
+import { ResourceEntity } from '../../../enums/permissions.enum';
+import { Operation as PermissionOperation } from '../../../generated/entity/policies/policy';
 import { NodeType } from '../../../generated/governance/workflows/elements/nodeType';
 import { ApprovalMode } from '../../../generated/governance/workflows/elements/triggers/eventBasedEntityTrigger';
 import { WorkflowDefinition } from '../../../generated/governance/workflows/workflowDefinition';
+import { useAuth } from '../../../hooks/authHooks';
 import { useIsAiMode } from '../../../hooks/useAppMode';
+import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../../hooks/useFqn';
 import { useWorkflowActions } from '../../../hooks/useWorkflowActions';
 import { useWorkflowHistory } from '../../../hooks/useWorkflowHistory';
@@ -74,6 +79,7 @@ import {
   triggerWorkflow,
 } from '../../../rest/workflowDefinitionsAPI';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import { checkPermission } from '../../../utils/PermissionsUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import workflowClassBase from '../../../utils/WorkflowClassBase';
 import { isGitSinkNode } from '../../../utils/WorkflowConfigUtils';
@@ -826,9 +832,22 @@ const WorkflowBuilderWrapper: React.FC<WorkflowBuilderWrapperProps> = ({
 }) => {
   const workflowLogic = useWorkflowLogic({ fqn: workflowFqn });
   const { workflowDefinition } = workflowLogic;
+  const { isAdminUser } = useAuth();
+  const { canEditAll, canDelete } = useEntityPermissions(
+    ResourceEntity.WORKFLOW_DEFINITION,
+    workflowFqn ?? '',
+    { enabled: Boolean(workflowFqn) }
+  );
+  // Admins skip the deny-all default the lookup returns while it loads, so their controls
+  // don't flicker in. An unsaved workflow (no FQN) already passed WorkflowBuilder's Create check.
+  const editPermissions = {
+    canEdit: Boolean(isAdminUser) || !workflowFqn || canEditAll,
+    canDelete: Boolean(isAdminUser) || canDelete,
+  };
 
   return (
     <WorkflowModeProvider
+      editPermissions={editPermissions}
       workflowDefinition={workflowDefinition ?? undefined}
       workflowFqn={workflowFqn}>
       <WorkflowBuilderInternal
@@ -860,10 +879,23 @@ export const EmbeddedWorkflowBuilder: React.FC<{
 
 const WorkflowBuilder: React.FC = () => {
   const { fqn } = useFqn();
-  const allowCreateWorkflow =
-    workflowClassBase.getCapabilities().allowCreateWorkflow;
+  const { permissions, isPermissionsLoading } = usePermissionProvider();
+  const isNewWorkflow = !fqn?.trim();
+  const canCreateWorkflow =
+    workflowClassBase.getCapabilities().allowCreateWorkflow &&
+    Boolean(
+      checkPermission(
+        PermissionOperation.Create,
+        ResourceEntity.WORKFLOW_DEFINITION,
+        permissions
+      )
+    );
 
-  if (!fqn?.trim() && !allowCreateWorkflow) {
+  if (isNewWorkflow && isPermissionsLoading) {
+    return <Loader />;
+  }
+
+  if (isNewWorkflow && !canCreateWorkflow) {
     return <Navigate replace to={getWorkflowDefinitionsListPath()} />;
   }
 

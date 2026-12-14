@@ -81,7 +81,12 @@ class Sum(StaticMetric):
             try:
                 accumulator = computation.update_accumulator(accumulator, df)
             except Exception as err:
-                logger.debug(f"Error while computing min for column {self.col.name}: {err}")
+                col = self.col
+                logger.debug(
+                    "Error while computing sum for column %s: %s",
+                    col.name if col is not None else "<unknown>",
+                    err,
+                )
                 return None
         return computation.aggregate_accumulator(accumulator)
 
@@ -95,10 +100,10 @@ class Sum(StaticMetric):
 
     @staticmethod
     def update_accumulator(current_sum: float | None, df: "pd.DataFrame", column) -> float | None:
-        """Computes one DataFrame chunk and updates the running maximum
+        """Computes one DataFrame chunk and updates the running sum
 
-        Maintains a single maximum value (not a list). Compares chunk's max
-        with current maximum and returns the larger value.
+        Maintains a single sum value (not a list). Adds the chunk's sum
+        to the current sum and returns the total.
         """
         import pandas as pd
 

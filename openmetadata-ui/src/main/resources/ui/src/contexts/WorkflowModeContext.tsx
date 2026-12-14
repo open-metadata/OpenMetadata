@@ -16,12 +16,14 @@ import { WorkflowDefinition } from '../generated/governance/workflows/workflowDe
 import {
   useWorkflowMode,
   UseWorkflowModeReturn,
+  WorkflowEditPermissions,
 } from '../hooks/useWorkflowMode';
 
 interface WorkflowModeContextProps {
   children: ReactNode;
   workflowFqn?: string;
   workflowDefinition?: WorkflowDefinition;
+  editPermissions?: WorkflowEditPermissions;
 }
 
 const WorkflowModeContext = createContext<UseWorkflowModeReturn | undefined>(
@@ -32,8 +34,13 @@ export const WorkflowModeProvider: React.FC<WorkflowModeContextProps> = ({
   children,
   workflowFqn,
   workflowDefinition,
+  editPermissions,
 }) => {
-  const modeState = useWorkflowMode(workflowFqn, workflowDefinition);
+  const modeState = useWorkflowMode(
+    workflowFqn,
+    workflowDefinition,
+    editPermissions
+  );
 
   return (
     <WorkflowModeContext.Provider value={modeState}>

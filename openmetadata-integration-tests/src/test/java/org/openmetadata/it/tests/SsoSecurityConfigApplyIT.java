@@ -56,6 +56,8 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.ClientType;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
+import org.openmetadata.schema.security.client.OidcClientConfig;
+import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.system.SecurityValidationResponse;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -221,6 +223,36 @@ class SsoSecurityConfigApplyIT {
     } finally {
       heldBind.answer();
       admin.shutdownNow();
+      directory.shutDown(true);
+      securityConfig.restoreBaseline();
+    }
+  }
+
+  @Test
+  @DisplayName("an LDAP save is applied next to an OIDC block left from an earlier setup")
+  void ldapSaveIsAppliedNextToALeftoverOidcBlock() throws Exception {
+    InMemoryDirectoryServer directory = startDirectory();
+    try {
+      SecurityConfiguration ldap =
+          SsoConfigs.ldap(
+              securityConfig.originalCopy(),
+              directory.getListenPort(),
+              LDAP_BIND_DN,
+              LDAP_BIND_PASSWORD,
+              LDAP_USERS_DN);
+      ldap.getAuthenticationConfiguration()
+          .withClientType(ClientType.CONFIDENTIAL)
+          .withOidcConfiguration(
+              new OidcClientConfig()
+                  .withClientAuthenticationMethod(
+                      OidcClientConfig.ClientAuthenticationMethod.PRIVATE_KEY_JWT));
+
+      Answer answer = SecurityConfigSwap.attemptPut(ldap);
+
+      assertEquals(200, answer.status(), answer.body());
+      assertEquals(
+          AuthProvider.LDAP, SecurityConfigurationManager.getCurrentAuthConfig().getProvider());
+    } finally {
       directory.shutDown(true);
       securityConfig.restoreBaseline();
     }

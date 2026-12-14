@@ -170,6 +170,7 @@ export const SERVICE_TYPES_ENUM = {
 };
 
 export const BETA_SERVICES = [
+  SearchServiceType.Solr,
   PipelineServiceType.Ssis,
   DatabaseServiceType.Ssas,
   DatabaseServiceType.Epic,
@@ -195,10 +196,12 @@ export const BETA_SERVICES = [
   PipelineServiceType.SapBw4HanaPipeline,
   PipelineServiceType.Prefect,
   PipelineServiceType.TableauPipeline,
+  PipelineServiceType.Lobster,
   DatabaseServiceType.Iomete,
   DatabaseServiceType.Clickzetta,
   DatabaseServiceType.Databend,
   DatabaseServiceType.Neo4J,
+  DatabaseServiceType.DuckDB,
 ];
 
 export const TEST_CONNECTION_INITIAL_MESSAGE =

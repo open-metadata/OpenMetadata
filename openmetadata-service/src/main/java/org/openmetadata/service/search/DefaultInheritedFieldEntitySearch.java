@@ -45,6 +45,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 @Slf4j
@@ -121,7 +123,7 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
               query.getSortField(),
               query.getSortOrder());
 
-      Response response = searchRepository.search(searchRequest, query.getSubjectContext());
+      Response response = searchRepository.getSearchGateway().search(searchRequest, scopeOf(query));
       String responseBody = extractResponseBody(response);
       JsonNode searchResponse = JsonUtils.readTree(responseBody);
 
@@ -155,7 +157,7 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
           buildSearchRequest(
               0, 0, queryFilter, false, null, DEFAULT_SORT_FIELD, DEFAULT_SORT_ORDER);
 
-      Response response = searchRepository.search(searchRequest, query.getSubjectContext());
+      Response response = searchRepository.getSearchGateway().search(searchRequest, scopeOf(query));
 
       String responseBody = extractResponseBody(response);
       JsonNode searchResponse = JsonUtils.readTree(responseBody);
@@ -337,6 +339,18 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
       LOG.warn("Failed to fetch ontology asset previews", exception);
       return List.of();
     }
+  }
+
+  /**
+   * The caller's access policies apply when the query names a caller. A query without one comes
+   * from a system job, such as the data contract validation app collecting a data product's
+   * assets, and reads every asset.
+   */
+  private static AccessScope scopeOf(InheritedFieldQuery query) {
+    SubjectContext caller = query.getSubjectContext();
+    return caller != null
+        ? AccessScope.forUser(caller)
+        : AccessScope.system(SystemReason.INHERITED_FIELD_SEARCH);
   }
 
   private JsonObject executeOntologyAssetAggregation(

@@ -33,7 +33,7 @@ type TaskRouteAction =
   | 'update-description'
   | 'update-tags';
 
-export interface CreatedTask {
+interface CreatedTask {
   id: string;
   taskId: string;
   status?: string;
@@ -120,7 +120,8 @@ const selectTagSuggestion = async ({
 // The dialog is visible before its body has mounted, so a one-shot isVisible()
 // on the comment field races the mount and silently skips the required comment.
 const fillModalComment = async (modal: Locator, comment: string) => {
-  const commentInput = modal.locator('textarea').last();
+  // A transition's comment field is a rich-text editor, not a <textarea>.
+  const commentInput = modal.getByRole('textbox', { name: /comment/i });
   const hasCommentField = await commentInput
     .waitFor({ state: 'visible', timeout: 3000 })
     .then(() => true)
@@ -365,7 +366,7 @@ export const openEntityTasksTab = async (page: Page) => {
   logTaskDebug('openEntityTasksTab:done');
 };
 
-export const getTaskCard = (page: Page, task: CreatedTask) => {
+const getTaskCard = (page: Page, task: CreatedTask) => {
   const taskDisplayId = getTaskDisplayId(task.taskId);
 
   // The card renders aria-label="#<displayId> <type>", so its accessible name

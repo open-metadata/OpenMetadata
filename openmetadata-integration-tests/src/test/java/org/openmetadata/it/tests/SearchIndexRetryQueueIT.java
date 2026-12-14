@@ -4,14 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -25,10 +30,16 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.factories.TeamHierarchyTestFactory;
+import org.openmetadata.it.search.SearchClient;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
@@ -36,11 +47,16 @@ import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchIndexRetryWorker;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.util.LineageUtil;
 
 @ExtendWith(TestNamespaceExtension.class)
 @Isolated("Owns the global retry queue and application worker lifecycle")
 @Execution(ExecutionMode.SAME_THREAD)
 class SearchIndexRetryQueueIT {
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String LIVE_INDEXING_QUEUE_PATH =
+      "/v1/apps/name/SearchIndexingApplication/live-indexing-queue";
 
   private static CollectionDAO collectionDAO;
   private static SearchIndexRetryQueueDAO retryQueueDAO;
@@ -102,6 +118,69 @@ class SearchIndexRetryQueueIT {
             SearchIndexRetryQueue.STATUS_IN_PROGRESS,
             SearchIndexRetryQueue.STATUS_COMPLETED,
             SearchIndexRetryQueue.STATUS_FAILED));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Live Indexing tab endpoint
+  // ---------------------------------------------------------------------------
+
+  /** The Search Indexing app's Live Indexing tab lists the queue through this endpoint. */
+  @Test
+  void testLiveIndexingQueueListsQueuedRecords(TestNamespace ns) throws Exception {
+    String entityId = UUID.randomUUID().toString();
+    String entityFqn = ns.prefix("rq") + ".failed_table";
+    // FAILED: a status the retry worker never claims, so the row stays put.
+    retryQueueDAO.upsert(
+        entityId,
+        entityFqn,
+        "Bulk request timeout after 60s",
+        SearchIndexRetryQueue.STATUS_FAILED,
+        "table");
+
+    try {
+      JsonNode page =
+          MAPPER.readTree(
+              SdkClients.adminClient()
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET,
+                      LIVE_INDEXING_QUEUE_PATH + "?limit=1000&offset=0",
+                      null,
+                      RequestOptions.builder().build()));
+
+      JsonNode listed = null;
+      for (JsonNode record : page.path("data")) {
+        if (entityId.equals(record.path("entityId").asText())) {
+          listed = record;
+        }
+      }
+      assertNotNull(listed, "the queued record should be listed: " + page);
+      assertEquals(entityFqn, listed.path("entityFqn").asText());
+      assertEquals(SearchIndexRetryQueue.STATUS_FAILED, listed.path("status").asText());
+      assertEquals("table", listed.path("entityType").asText());
+      assertEquals("Bulk request timeout after 60s", listed.path("failureReason").asText());
+      assertTrue(page.path("paging").path("total").asInt() >= 1);
+    } finally {
+      retryQueueDAO.deleteByEntity(entityId, entityFqn);
+    }
+  }
+
+  @Test
+  void testLiveIndexingQueueIsOnlyForSearchIndexing() {
+    Exception error =
+        assertThrows(
+            Exception.class,
+            () ->
+                SdkClients.adminClient()
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET,
+                        "/v1/apps/name/DataInsightsApplication/live-indexing-queue",
+                        null,
+                        RequestOptions.builder().build()));
+    assertTrue(
+        error.getMessage().contains("only available for SearchIndexingApplication"),
+        "another app's queue should be rejected, got: " + error.getMessage());
   }
 
   // ---------------------------------------------------------------------------
@@ -720,6 +799,93 @@ class SearchIndexRetryQueueIT {
   // ---------------------------------------------------------------------------
   // Worker integration tests
   // ---------------------------------------------------------------------------
+
+  @Test
+  void failedLineageRemovalQueuesTheDownstreamTableAndService(final TestNamespace ns)
+      throws Exception {
+    final var edge = LineageIndexWriteOrderIT.TableEdge.create(ns);
+    final var sourceDomain = assignDomain(ns, edge.from(), "source");
+    final var targetDomain = assignDomain(ns, edge.to(), "target");
+    edge.add();
+    edge.assertIndexed();
+    LineageIndexWriteOrderIT.assertIndexedEdge(sourceDomain, targetDomain);
+    withLineageWritesBlocked(
+        () -> {
+          LineageUtil.removeDomainLineage(edge.from().getId(), Entity.TABLE, sourceDomain);
+          edge.delete();
+        });
+    assertQueuedRemovals(
+        "deleteLineageFromSearch", edge.to().getEntityReference(), edge.to().getService());
+    assertQueuedRemovals("deleteDerivedLineageFromSearch", targetDomain);
+    assertRepairClearsIndexedEdges(
+        edge.to().getEntityReference(), edge.to().getService(), targetDomain);
+  }
+
+  private static void assertRepairClearsIndexedEdges(final EntityReference... downstream) {
+    final var worker = new SearchIndexRetryWorker(collectionDAO, searchRepository);
+    worker.start();
+    try {
+      Awaitility.await()
+          .atMost(Duration.ofSeconds(30))
+          .untilAsserted(
+              () -> {
+                for (final var entity : downstream) {
+                  assertTrue(
+                      LineageIndexWriteOrderIT.indexedEdges(entity).isEmpty(),
+                      entity.getFullyQualifiedName());
+                }
+              });
+    } finally {
+      worker.stop();
+    }
+  }
+
+  private static EntityReference assignDomain(
+      final TestNamespace ns, final Table table, final String name) {
+    final var domain = TeamHierarchyTestFactory.domain(ns, name).getEntityReference();
+    SdkClients.adminClient()
+        .tables()
+        .update(table.getId().toString(), table.withDomains(List.of(domain)));
+    return domain;
+  }
+
+  private static void withLineageWritesBlocked(final Runnable remove) {
+    final var search = new SearchClient(OssTestServer.defaultHandle());
+    final String settings =
+        "/"
+            + String.join(
+                ",",
+                writeIndex(Entity.TABLE),
+                writeIndex(Entity.DOMAIN),
+                writeIndex(Entity.DATABASE_SERVICE))
+            + "/_settings";
+    try {
+      search.put(settings, "{\"index.blocks.write\":true}");
+      remove.run();
+    } finally {
+      search.put(settings, "{\"index.blocks.write\":null}");
+    }
+  }
+
+  private static String writeIndex(final String entityType) {
+    return searchRepository.getWriteIndexName(searchRepository.getIndexMapping(entityType));
+  }
+
+  private static void assertQueuedRemovals(
+      final String operation, final EntityReference... expected) {
+    final var queued =
+        retryQueueDAO.findByStatus(SearchIndexRetryQueue.STATUS_PENDING, 1000).stream()
+            .filter(row -> row.getFailureReason().startsWith(operation + ":"))
+            .collect(
+                Collectors.toMap(
+                    SearchIndexRetryRecord::getEntityId, SearchIndexRetryRecord::getEntityFqn));
+    assertEquals(
+        Arrays.stream(expected)
+            .collect(
+                Collectors.toMap(
+                    ref -> ref.getId().toString(), EntityReference::getFullyQualifiedName)),
+        queued);
+  }
 
   @Test
   void testWorkerProcessesValidEntityRetry(TestNamespace ns) throws Exception {

@@ -82,6 +82,17 @@ describe('ContextRuleEditor', () => {
     rule,
   };
 
+  it('opens the explore preview link in a new tab without an opener', () => {
+    render(<ContextRuleEditor {...defaultProps} />);
+
+    const exploreLink = within(
+      screen.getByTestId('context-rule-match-preview')
+    ).getByRole('link', { name: 'label.view-in-explore' });
+
+    expect(exploreLink).toHaveAttribute('target', '_blank');
+    expect(exploreLink).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
   it('rejects a whitespace-only name at the field', async () => {
     const onSubmit = jest.fn();
     render(<ContextRuleEditor {...defaultProps} onSubmit={onSubmit} />);

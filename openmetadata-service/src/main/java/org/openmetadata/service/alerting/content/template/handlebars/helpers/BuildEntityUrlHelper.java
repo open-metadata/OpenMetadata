@@ -31,6 +31,7 @@ import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsH
 import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsHelperMetadata;
 import org.openmetadata.service.alerting.content.template.handlebars.HandlebarsHelperUsage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.util.EntityUrls;
 import org.openmetadata.service.util.email.EmailUtil;
 
 /**
@@ -291,10 +292,8 @@ public class BuildEntityUrlHelper implements HandlebarsHelper {
         // APPLICATION: /automations/{serviceFqn}/automator-details
         buildUrl(baseUrl, "automations", serviceFqn, "automator-details");
 
-        default -> {
-          // DEFAULT: /service/{serviceType}s/{serviceFqn}/ingestions
-          yield buildUrl(baseUrl, "service/" + serviceType + "s", serviceFqn, "ingestions");
-        }
+        default -> buildUrl(
+            baseUrl, "service/" + serviceType + "s", serviceFqn, EntityUrls.SERVICE_AGENTS_TAB);
       };
 
     } catch (Exception e) {

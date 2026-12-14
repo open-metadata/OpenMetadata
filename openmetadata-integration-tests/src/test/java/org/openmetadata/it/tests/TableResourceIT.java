@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -47,6 +48,7 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
@@ -78,6 +80,7 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Pipeline;
+import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
@@ -99,6 +102,7 @@ import org.openmetadata.schema.type.DmlOperationType;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.JoinedWith;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.schema.type.PartitionColumnDetails;
@@ -106,6 +110,7 @@ import org.openmetadata.schema.type.PartitionIntervalTypes;
 import org.openmetadata.schema.type.ProfileSampleConfig;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.StaticSamplingConfig;
+import org.openmetadata.schema.type.StatusType;
 import org.openmetadata.schema.type.SystemProfile;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableData;
@@ -1154,6 +1159,179 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
         "Non-matching top-level column should not appear");
   }
 
+  @Test
+  void searchColumns_missingDescriptionFilterReturnsMatchesAcrossPages(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+
+    int totalColumns = 60;
+    int nullDescriptionIndex = 55;
+    int blankDescriptionIndex = 58;
+    List<Column> columns = new ArrayList<>();
+    for (int i = 0; i < totalColumns; i++) {
+      Column column =
+          new Column()
+              .withName(String.format("col_%02d", i))
+              .withDataType(ColumnDataType.VARCHAR)
+              .withDataLength(100)
+              .withDescription("Described column " + i);
+      if (i == nullDescriptionIndex) {
+        column.withDescription(null);
+      }
+      if (i == blankDescriptionIndex) {
+        column.withDescription("   ");
+      }
+      columns.add(column);
+    }
+
+    CreateTable request = new CreateTable();
+    request.setName(ns.prefix("col_missing_desc_filter"));
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setColumns(columns);
+    Table table = createEntity(request);
+
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+    String nullDescriptionColumn = String.format("col_%02d", nullDescriptionIndex);
+    String blankDescriptionColumn = String.format("col_%02d", blankDescriptionIndex);
+
+    TableColumnList withoutFilter = searchColumns(client, encodedFqn, "limit=50&offset=0");
+    assertEquals(totalColumns, withoutFilter.getPaging().getTotal());
+
+    TableColumnList described =
+        searchColumns(client, encodedFqn, "limit=100&offset=0&hasDescription=true");
+    assertEquals(
+        totalColumns - 2,
+        described.getPaging().getTotal(),
+        "hasDescription=true counts every described column and leaves out null and blank ones");
+    assertEquals(totalColumns - 2, described.getData().size());
+    assertFalse(
+        described.getData().stream()
+            .anyMatch(
+                c ->
+                    nullDescriptionColumn.equals(c.getName())
+                        || blankDescriptionColumn.equals(c.getName())));
+
+    TableColumnList filtered =
+        searchColumns(client, encodedFqn, "limit=50&offset=0&hasDescription=false");
+    assertEquals(
+        2,
+        filtered.getPaging().getTotal(),
+        "Missing description total should count all matches, not a page");
+    assertEquals(
+        List.of(nullDescriptionColumn, blankDescriptionColumn),
+        filtered.getData().stream().map(Column::getName).toList(),
+        "Null and blank descriptions both count as missing; described columns are excluded");
+
+    TableColumnList filteredById =
+        searchColumnsById(
+            client, table.getId().toString(), "limit=50&offset=0&hasDescription=false");
+    assertEquals(
+        2,
+        filteredById.getPaging().getTotal(),
+        "By-id endpoint should honour the same missing description filter");
+
+    TableColumnList filteredWithQuery =
+        searchColumns(
+            client,
+            encodedFqn,
+            "limit=50&offset=0&hasDescription=false&q=" + blankDescriptionColumn);
+    assertEquals(1, filteredWithQuery.getPaging().getTotal(), "q and hasDescription AND");
+    assertEquals(blankDescriptionColumn, filteredWithQuery.getData().get(0).getName());
+  }
+
+  @Test
+  void searchColumns_missingDescriptionKeepsNestedMatchesAndCombinesWithTags(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+
+    String tagFqn = createClassificationWithTag(client, ns.prefix("MissingDescTag"), "Pii");
+    TagLabel piiLabel =
+        new TagLabel()
+            .withTagFQN(tagFqn)
+            .withSource(TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL)
+            .withState(TagLabel.State.CONFIRMED);
+
+    Column undescribedTaggedChild =
+        new Column()
+            .withName("child_no_desc_tagged")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100)
+            .withTags(List.of(piiLabel));
+    Column undescribedPlainChild =
+        new Column()
+            .withName("child_no_desc_plain")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100);
+    Column describedTaggedChild =
+        new Column()
+            .withName("child_described_tagged")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100)
+            .withDescription("Documented child")
+            .withTags(List.of(piiLabel));
+    Column describedParent =
+        new Column()
+            .withName("struct_parent")
+            .withDataType(ColumnDataType.STRUCT)
+            .withDescription("Documented parent")
+            .withChildren(
+                List.of(undescribedTaggedChild, describedTaggedChild, undescribedPlainChild));
+    Column undescribedFlat =
+        new Column()
+            .withName("flat_no_desc")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100);
+    Column describedFlat =
+        new Column()
+            .withName("flat_described")
+            .withDataType(ColumnDataType.VARCHAR)
+            .withDataLength(100)
+            .withDescription("Documented flat column");
+
+    CreateTable request = new CreateTable();
+    request.setName(ns.prefix("col_missing_desc_nested"));
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setColumns(List.of(describedParent, undescribedFlat, describedFlat));
+    Table table = createEntity(request);
+
+    String encodedFqn = URLEncoder.encode(table.getFullyQualifiedName(), StandardCharsets.UTF_8);
+
+    TableColumnList filtered =
+        searchColumns(client, encodedFqn, "limit=50&offset=0&hasDescription=false");
+    assertEquals(
+        List.of("flat_no_desc", "struct_parent"),
+        filtered.getData().stream().map(Column::getName).toList(),
+        "A described parent stays as the ancestor of its undescribed children");
+    assertEquals(2, filtered.getPaging().getTotal(), "Total counts top-level columns");
+    Column returnedParent =
+        filtered.getData().stream()
+            .filter(c -> "struct_parent".equals(c.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(
+        Set.of("child_no_desc_tagged", "child_no_desc_plain"),
+        returnedParent.getChildren().stream().map(Column::getName).collect(Collectors.toSet()),
+        "Only undescribed children stay under the parent");
+
+    String encodedTag = URLEncoder.encode(tagFqn, StandardCharsets.UTF_8);
+    TableColumnList filteredWithTag =
+        searchColumns(
+            client,
+            encodedFqn,
+            "limit=50&offset=0&fields=tags&hasDescription=false&tags=" + encodedTag);
+    assertEquals(1, filteredWithTag.getPaging().getTotal(), "tags and hasDescription AND");
+    Column taggedParent = filteredWithTag.getData().get(0);
+    assertEquals("struct_parent", taggedParent.getName());
+    assertEquals(
+        List.of("child_no_desc_tagged"),
+        taggedParent.getChildren().stream().map(Column::getName).toList(),
+        "Only the child that is both tagged and undescribed is kept");
+  }
+
   private String createGlossaryTermWithTag(
       OpenMetadataClient client, String glossaryName, String termName, String tagFqn) {
     CreateGlossary createGlossary =
@@ -1609,6 +1787,321 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
         "FOREIGN_KEY constraint should be removed when referenced column is removed");
   }
 
+  private static final String PARENT_KEY_COLUMN = "pos_id";
+
+  private record ForeignKeyFixture(
+      Table parent, Table child, DatabaseSchema childSchema, DatabaseSchema parentSchema) {}
+
+  /** A child table whose foreign key points at a column of a parent table in another schema. */
+  private ForeignKeyFixture createForeignKeyAcrossSchemas(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema parentSchema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    DatabaseSchema childSchema =
+        DatabaseSchemaTestFactory.create(
+            parentSchema.getDatabase().getFullyQualifiedName(), ns.prefix("child_schema"));
+
+    CreateTable parentRequest = new CreateTable();
+    parentRequest.setName(ns.prefix("fk_parent"));
+    parentRequest.setDatabaseSchema(parentSchema.getFullyQualifiedName());
+    parentRequest.setColumns(
+        List.of(
+            ColumnBuilder.of("id", "BIGINT").build(),
+            ColumnBuilder.of(PARENT_KEY_COLUMN, "BIGINT").build()));
+    Table parent = client.tables().create(parentRequest);
+
+    CreateTable childRequest = new CreateTable();
+    childRequest.setName(ns.prefix("fk_child"));
+    childRequest.setDatabaseSchema(childSchema.getFullyQualifiedName());
+    childRequest.setColumns(
+        List.of(
+            ColumnBuilder.of("id", "BIGINT").build(),
+            ColumnBuilder.of("parent_pos_id", "BIGINT").build()));
+    childRequest.setTableConstraints(
+        List.of(
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.PRIMARY_KEY)
+                .withColumns(List.of("id")),
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                .withColumns(List.of("parent_pos_id"))
+                .withReferredColumns(
+                    List.of(parent.getFullyQualifiedName() + "." + PARENT_KEY_COLUMN))));
+    Table child = client.tables().create(childRequest);
+    return new ForeignKeyFixture(parent, child, childSchema, parentSchema);
+  }
+
+  private void removeParentKeyColumn(Table parent) {
+    Table current =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(parent.getFullyQualifiedName(), "columns,tableConstraints");
+    current.setColumns(
+        current.getColumns().stream()
+            .filter(column -> !PARENT_KEY_COLUMN.equals(column.getName()))
+            .toList());
+    patchEntity(current.getId().toString(), current);
+  }
+
+  private List<TableConstraint.ConstraintType> storedConstraintTypes(Table table) {
+    Table stored =
+        SdkClients.adminClient()
+            .tables()
+            .get(table.getId().toString(), "tableConstraints", Include.ALL.value());
+    return stored.getTableConstraints() == null
+        ? List.of()
+        : stored.getTableConstraints().stream().map(TableConstraint::getConstraintType).toList();
+  }
+
+  private void softDeleteSchema(DatabaseSchema schema) {
+    SdkClients.adminClient()
+        .databaseSchemas()
+        .delete(schema.getId().toString(), Map.of("recursive", "true"));
+  }
+
+  private void assertTableRestored(Table table) {
+    Table restored =
+        SdkClients.adminClient()
+            .tables()
+            .get(table.getId().toString(), "deleted", Include.ALL.value());
+    assertFalse(Boolean.TRUE.equals(restored.getDeleted()), "the table was not restored");
+  }
+
+  /** The reported case: a column removed from the parent, then the child's schema deleted and restored. */
+  @Test
+  void removeColumn_dropsForeignKeysReferringToIt_andSchemaRestores(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+
+    removeParentKeyColumn(fixture.parent());
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()),
+        "only the foreign key that referred to the removed column goes");
+
+    softDeleteSchema(fixture.childSchema());
+    SdkClients.adminClient().databaseSchemas().restore(fixture.childSchema().getId());
+
+    assertTableRestored(fixture.child());
+  }
+
+  @Test
+  void removeColumn_dropsForeignKeysOfSoftDeletedTables(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    softDeleteSchema(fixture.childSchema());
+
+    removeParentKeyColumn(fixture.parent());
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()),
+        "a soft-deleted table's foreign key to the removed column goes too");
+    SdkClients.adminClient().databaseSchemas().restore(fixture.childSchema().getId());
+    assertTableRestored(fixture.child());
+  }
+
+  /** A data type change replaces the column under the same name: nothing refers to a gone column. */
+  @Test
+  void patch_changeColumnDataType_keepsForeignKeysReferringToIt(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    Table parent =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(fixture.parent().getFullyQualifiedName(), "columns,tableConstraints");
+    parent.getColumns().stream()
+        .filter(column -> PARENT_KEY_COLUMN.equals(column.getName()))
+        .forEach(column -> column.setDataType(ColumnDataType.INT));
+
+    patchEntity(parent.getId().toString(), parent);
+
+    assertEquals(
+        List.of(
+            TableConstraint.ConstraintType.PRIMARY_KEY, TableConstraint.ConstraintType.FOREIGN_KEY),
+        storedConstraintTypes(fixture.child()),
+        "the foreign key still refers to a column of that name");
+  }
+
+  /** Foreign keys left stale by older versions must not block the table from being written. */
+  @Test
+  void restore_keepsStoredForeignKeyWhoseReferredColumnIsGone(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    forgetForeignKeyLink(fixture.child(), fixture.parent());
+    removeParentKeyColumn(fixture.parent());
+    assertEquals(
+        List.of(
+            TableConstraint.ConstraintType.PRIMARY_KEY, TableConstraint.ConstraintType.FOREIGN_KEY),
+        storedConstraintTypes(fixture.child()).stream().sorted().toList(),
+        "without the link the removal cannot find the child, as for data stored by older versions");
+
+    softDeleteSchema(fixture.childSchema());
+    SdkClients.adminClient().databaseSchemas().restore(fixture.childSchema().getId());
+
+    assertTableRestored(fixture.child());
+    assertEquals(2, storedConstraintTypes(fixture.child()).size(), "the stale key is kept");
+  }
+
+  @Test
+  void put_newForeignKeyToMissingColumn_400_namesTheTable(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    Table child =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(fixture.child().getFullyQualifiedName(), "columns,tableConstraints");
+    child.setTableConstraints(
+        List.of(
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                .withColumns(List.of("parent_pos_id"))
+                .withReferredColumns(
+                    List.of(fixture.parent().getFullyQualifiedName() + ".no_such_column"))));
+
+    OpenMetadataException failure =
+        ApiAssertions.assertBadRequest(
+            () -> patchEntity(child.getId().toString(), child),
+            "a new foreign key must refer to an existing column");
+
+    assertTrue(failure.getMessage().contains("Invalid column name no_such_column"));
+    assertTrue(failure.getMessage().contains(fixture.parent().getFullyQualifiedName()));
+  }
+
+  /** Issue #25491: hard-deleting the parent must not leave the child's foreign key dangling. */
+  @Test
+  void deleteParentTable_dropsForeignKeysReferringToIt(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+
+    hardDeleteEntity(fixture.parent().getId().toString());
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()),
+        "the foreign key to the deleted table goes with it");
+  }
+
+  /** The dangling key also blocked the child's next write: unlinking it failed on the missing table. */
+  @Test
+  void deleteParentTable_childStaysWritable(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+
+    hardDeleteEntity(fixture.parent().getId().toString());
+
+    Table child =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(fixture.child().getFullyQualifiedName(), "columns,tableConstraints");
+    child.setTableConstraints(droppingForeignKeyConstraints(child));
+
+    patchEntity(child.getId().toString(), child);
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()));
+  }
+
+  /**
+   * Legacy data: a key whose table is gone and whose link is already swept must not block
+   * unlinking it, the way a stale key from an older version cannot block a write (#39793).
+   */
+  @Test
+  void staleForeignKeyOfHardDeletedTable_canBeRemovedFromChild(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    forgetForeignKeyLink(fixture.child(), fixture.parent());
+
+    hardDeleteEntity(fixture.parent().getId().toString());
+    assertEquals(
+        2,
+        storedConstraintTypes(fixture.child()).size(),
+        "without the link the delete cannot find the child, as for data stored by older versions");
+
+    Table child =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(fixture.child().getFullyQualifiedName(), "columns,tableConstraints");
+    child.setTableConstraints(droppingForeignKeyConstraints(child));
+
+    patchEntity(child.getId().toString(), child);
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()));
+  }
+
+  /** The bulk delete path runs the same cleanup per chunk; the child sits outside the deleted schema. */
+  @Test
+  void recursiveHardDeleteSchema_dropsForeignKeyOfReferringTableOutsideTheSchema(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+
+    SdkClients.adminClient()
+        .databaseSchemas()
+        .delete(
+            fixture.parentSchema().getId().toString(),
+            Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()),
+        "the bulk delete path drops the foreign key of a table outside the deleted schema");
+  }
+
+  /** A cascade deleting both tables of an FK pair skips the referring one: the cascade deletes it anyway. */
+  @Test
+  void recursiveHardDeleteSchema_dropsBothTablesOfAForeignKeyPairInIt(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+
+    CreateTable parentRequest = new CreateTable();
+    parentRequest.setName(ns.prefix("fk_pair_parent"));
+    parentRequest.setDatabaseSchema(schema.getFullyQualifiedName());
+    parentRequest.setColumns(List.of(ColumnBuilder.of("id", "BIGINT").build()));
+    Table parent = client.tables().create(parentRequest);
+
+    CreateTable childRequest = new CreateTable();
+    childRequest.setName(ns.prefix("fk_pair_child"));
+    childRequest.setDatabaseSchema(schema.getFullyQualifiedName());
+    childRequest.setColumns(List.of(ColumnBuilder.of("id", "BIGINT").build()));
+    childRequest.setTableConstraints(
+        List.of(
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                .withColumns(List.of("id"))
+                .withReferredColumns(List.of(parent.getFullyQualifiedName() + ".id"))));
+    Table child = client.tables().create(childRequest);
+
+    client
+        .databaseSchemas()
+        .delete(schema.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    ApiAssertions.assertNotFound(
+        () -> client.tables().get(child.getId().toString()),
+        "the cascade deletes the referring table too");
+    ApiAssertions.assertNotFound(
+        () -> client.tables().get(parent.getId().toString()),
+        "the cascade deletes the referred table");
+  }
+
+  private List<TableConstraint> droppingForeignKeyConstraints(Table table) {
+    return table.getTableConstraints().stream()
+        .filter(
+            constraint ->
+                constraint.getConstraintType() != TableConstraint.ConstraintType.FOREIGN_KEY)
+        .toList();
+  }
+
+  /** Drops the RELATED_TO link a foreign key leaves, so the child can no longer be found from the parent. */
+  private void forgetForeignKeyLink(Table child, Table parent) {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle ->
+                handle
+                    .createUpdate(
+                        "DELETE FROM entity_relationship WHERE fromId = :fromId "
+                            + "AND toId = :toId AND relation = :relation")
+                    .bind("fromId", child.getId().toString())
+                    .bind("toId", parent.getId().toString())
+                    .bind("relation", Relationship.RELATED_TO.ordinal())
+                    .execute());
+  }
+
   @Test
   void test_patchTable_removeColumnWithUniqueConstraint(TestNamespace ns) {
 
@@ -2038,19 +2531,34 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     CreateTable createRequest = createRequest(ns.prefix("profile_table"), ns);
     Table table = createEntity(createRequest);
 
-    // Create table profile
+    long timestamp = System.currentTimeMillis();
+    String columnName = table.getColumns().getFirst().getName();
     TableProfile tableProfile =
-        new TableProfile()
-            .withTimestamp(System.currentTimeMillis())
-            .withRowCount(100.0)
-            .withColumnCount(3.0);
+        new TableProfile().withTimestamp(timestamp).withRowCount(100.0).withColumnCount(3.0);
+    ColumnProfile columnProfile =
+        new ColumnProfile()
+            .withName(columnName)
+            .withTimestamp(timestamp)
+            .withNullCount(3.0)
+            .withNullMissingCount(8.0);
+    CreateTableProfile profileRequest =
+        new CreateTableProfile()
+            .withTableProfile(tableProfile)
+            .withColumnProfile(List.of(columnProfile));
 
-    CreateTableProfile profileRequest = new CreateTableProfile().withTableProfile(tableProfile);
-
-    // Update profile
     Table updated = client.tables().updateTableProfile(table.getId(), profileRequest);
     assertNotNull(updated.getProfile());
     assertNotNull(updated.getProfile().getRowCount());
+
+    ColumnProfile storedProfile =
+        getLatestTableProfile(client, table.getFullyQualifiedName()).getColumns().stream()
+            .filter(column -> columnName.equals(column.getName()))
+            .findFirst()
+            .orElseThrow()
+            .getProfile();
+    assertNotNull(storedProfile);
+    assertEquals(3.0, storedProfile.getNullCount());
+    assertEquals(8.0, storedProfile.getNullMissingCount());
   }
 
   // ===================================================================
@@ -3451,6 +3959,64 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     // Change source tracking verified by the API
   }
 
+  /**
+   * The tag picker saves an add and a removal in one write: the tag that stays keeps who applied
+   * it, the removed one goes and the added one is applied.
+   */
+  @Test
+  void patch_addOneTagRemoveAnother_keepsAppliedByOnTheKeptTag(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = client.tables().create(createRequest(ns.prefix("patch_keep_applied_by"), ns));
+    // Seeded by another user so that re-stamping the kept tag with the admin's save would show.
+    OpenMetadataClient seeder = SdkClients.user1Client();
+    Table seeded = seeder.tables().get(table.getId().toString(), "tags");
+    seeded.setTags(List.of(personalDataTagLabel(), piiSensitiveTagLabel()));
+    seeder.tables().update(table.getId().toString(), seeded);
+
+    Table before = client.tables().get(table.getId().toString(), "tags");
+    TagLabel kept =
+        before.getTags().stream()
+            .filter(t -> t.getTagFQN().equals(personalDataTagLabel().getTagFQN()))
+            .findFirst()
+            .orElseThrow();
+    String seededBy = kept.getAppliedBy();
+    assertNotNull(seededBy);
+    assertNotEquals("admin", seededBy);
+    Classification classification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.prefix("applied_by_cls"))
+                    .withDescription("Classification of the added tag"));
+    Tag addedTag =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName(ns.prefix("applied_by_added"))
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withDescription("Tag added in the same save"));
+    TagLabel added = new TagLabel().withTagFQN(addedTag.getFullyQualifiedName());
+    added.setSource(TagLabel.TagSource.CLASSIFICATION);
+    added.setLabelType(TagLabel.LabelType.MANUAL);
+    added.setState(TagLabel.State.CONFIRMED);
+
+    before.setTags(List.of(kept, added));
+    Table patched = client.tables().update(table.getId().toString(), before);
+
+    assertEquals(
+        Set.of(kept.getTagFQN(), added.getTagFQN()),
+        patched.getTags().stream().map(TagLabel::getTagFQN).collect(Collectors.toSet()));
+    TagLabel survivor =
+        patched.getTags().stream()
+            .filter(t -> t.getTagFQN().equals(kept.getTagFQN()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(seededBy, survivor.getAppliedBy());
+    assertEquals(kept.getAppliedAt(), survivor.getAppliedAt());
+  }
+
   @Test
   void patch_removeTagAppliedBy_200_ok(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -4126,6 +4692,82 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                 return upstreamLineage.contains(renamedColFqn)
                     && !upstreamLineage.contains(sourceColFqn);
               });
+    }
+  }
+
+  // A new pipeline run must reach the downstream table's upstreamLineage[].pipeline copy, which
+  // the lineage edge colour reads; a stale per-thread read on the background rebuild keeps the old
+  // run.
+  @Test
+  void test_pipelineStatusPropagatesToDownstreamLineageInSearch(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    Table sourceTable =
+        client
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("pipe_status_src"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build())));
+    Table targetTable =
+        client
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("pipe_status_tgt"))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build())));
+    // A short pipeline FQN keeps the cross-index reference lookup independent of the long
+    // namespaced names other tests in this class index.
+    String pipelineServiceName = "airflow_" + UUID.randomUUID().toString().substring(0, 8);
+    ns.trackRoot(
+        Entity.PIPELINE_SERVICE,
+        client
+            .pipelineServices()
+            .create(
+                new org.openmetadata.schema.api.services.CreatePipelineService()
+                    .withName(pipelineServiceName)
+                    .withServiceType(
+                        org.openmetadata.schema.api.services.CreatePipelineService
+                            .PipelineServiceType.Airflow)));
+    Pipeline pipeline =
+        client
+            .pipelines()
+            .create(new CreatePipeline().withName("pipe_status").withService(pipelineServiceName));
+    addLineage(
+        client,
+        sourceTable,
+        targetTable,
+        new LineageDetails().withPipeline(pipeline.getEntityReference()));
+
+    long now = System.currentTimeMillis();
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      Awaitility.await("downstream upstreamLineage carries the pipeline")
+          .atMost(Duration.ofSeconds(30))
+          .pollInterval(Duration.ofSeconds(1))
+          .ignoreExceptions()
+          .until(
+              () ->
+                  getUpstreamLineageFromIndex(searchClient, targetTable.getId().toString())
+                      .contains(pipeline.getFullyQualifiedName()));
+      for (StatusType status : List.of(StatusType.Successful, StatusType.Failed)) {
+        client
+            .pipelines()
+            .addPipelineStatus(
+                pipeline.getFullyQualifiedName(),
+                new PipelineStatus().withExecutionStatus(status).withTimestamp(now++));
+        String expected = "\"executionStatus\":\"" + status.value() + "\"";
+        Awaitility.await("downstream upstreamLineage shows pipeline status " + status)
+            .atMost(Duration.ofSeconds(30))
+            .pollInterval(Duration.ofSeconds(1))
+            .ignoreExceptions()
+            .until(
+                () ->
+                    getUpstreamLineageFromIndex(searchClient, targetTable.getId().toString())
+                        .contains(expected));
+      }
     }
   }
 

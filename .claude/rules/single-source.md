@@ -32,7 +32,7 @@ Every one started as "quicker to write than to find". This rule makes finding ma
 | Status badge/chip | ui-core `Badge`/`BadgeWithDot` + a status→colour map | new badge/pill/chip components |
 | Confirm/delete dialog | `common/DeleteModal` / `Modals/ConfirmationModal` | inline Dialog compositions for yes/no |
 | Modal shell | ui-core `Dialog.Header/Content/Footer` | hand-rolled headers with own close button |
-| Drawer | ui-core `SlideoutMenu` | — |
+| Drawer | ui-core `SlideoutMenu`; create/edit forms via `useFormDrawer`, which renders its `floating` variant (ADR:2026-12-04-creation-drawers-are-slideout-menu-guide-variants) | a second drawer component, per-feature drawer headers/footers |
 | Date range | `common/DatePickerMenu` / ui-core `DateRangePicker` | hand-rolled preset pickers |
 | Pagination | `usePaging` + `common/NextPrevious` | per-feature pagination |
 | Search input | `common/SearchBarComponent` | per-file `<Input>` + hand-rolled debounce |

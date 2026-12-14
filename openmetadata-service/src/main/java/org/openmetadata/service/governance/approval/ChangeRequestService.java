@@ -81,6 +81,16 @@ public final class ChangeRequestService {
 
   private ChangeRequestService() {}
 
+  /**
+   * The stored status values the asset-page indicator treats as "open" (Pending or Approved). The
+   * open set is owned by the service so the indicator cannot drift from it; an intercepted request
+   * is unique per asset and requester, so the set is bounded by the number of people holding an
+   * edit, never by the asset's history.
+   */
+  static List<String> openStatusValues() {
+    return OPEN_STATUS_VALUES;
+  }
+
   public static ChangeRequest submit(StagedChange staged) {
     EntityRepository<?> repository = Entity.getEntityRepository(staged.entityType());
     try {
@@ -288,6 +298,43 @@ public final class ChangeRequestService {
               });
     }
     return reviewable;
+  }
+
+  /**
+   * Sets the thresholds of the review task {@code taskId}'s policy after the task's assignees were
+   * derived again, recomputed by the caller from the node's configured ones. Read and written under
+   * the entity and request locks, and only while the request is still reviewing that revision with
+   * that task, as {@link #attachTask} links it.
+   * ADR:2026-12-09-derived-task-assignees-follow-the-entity
+   */
+  public static void followReviewThresholds(
+      UUID changeRequestId,
+      int revisionNumber,
+      UUID taskId,
+      int approvalThreshold,
+      int rejectionThreshold) {
+    ChangeRequest snapshot = dao().changeRequestDAO().findById(changeRequestId);
+    if (snapshot != null) {
+      EntityRepository<?> repository = Entity.getEntityRepository(snapshot.getEntityType());
+      repository.executeInTransaction(
+          () -> {
+            ChangeRequest locked = lockForUpdate(repository, snapshot);
+            if (reviewsActiveRevision(locked, revisionNumber)
+                && taskId.equals(locked.getTaskId())
+                && locked.getReviewPolicy() != null) {
+              dao()
+                  .changeRequestDAO()
+                  .update(
+                      locked.withReviewPolicy(
+                          new ReviewPolicy()
+                              .withApprovalThreshold(approvalThreshold)
+                              .withRejectionThreshold(rejectionThreshold)
+                              .withPartialDecisions(
+                                  locked.getReviewPolicy().getPartialDecisions())));
+            }
+            return locked;
+          });
+    }
   }
 
   /** Whether {@code revisionNumber} is still the active revision of an open request. */

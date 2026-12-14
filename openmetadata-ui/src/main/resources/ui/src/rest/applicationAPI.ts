@@ -28,6 +28,7 @@ import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
 const BASE_URL = '/apps';
+const ALL_AI_AUTOMATIONS_PAGE_SIZE = 100;
 
 type AppListParams = ListParams & {
   agentType?: AgentType[];
@@ -213,23 +214,35 @@ export const getAiAutomationsByService = async (
   serviceFqn: string,
   serviceType: string
 ) => {
-  const response = await APIClient.get<
-    PagingResponse<CollateAgentAutomation[]>
-  >('/ai/automations', {
-    // The list endpoint defaults to provider=user when omitted, which filters
-    // out AutoPilot's provider=automation entries; request them explicitly.
-    // Service names are unique only within a service type, so the type is sent
-    // too: without it, a name two types share is rejected
-    // (ADR:openmetadata-collate/2026-10-15-an-autopilot-automation-name-carries-its-service-type-on-a-clash).
-    params: {
-      service: serviceFqn,
-      serviceType,
-      isTemplate: false,
-      provider: ProviderType.Automation,
-    },
-  });
+  const automations: CollateAgentAutomation[] = [];
+  let after: string | undefined;
 
-  return response.data;
+  // The endpoint pages at 10 by default and the Collate AI tab lists the whole set, so follow the
+  // cursor rather than rely on the template count staying under one page
+  // (ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request).
+  do {
+    const response = await APIClient.get<
+      PagingResponse<CollateAgentAutomation[]>
+    >('/ai/automations', {
+      // The list endpoint defaults to provider=user when omitted, which filters
+      // out AutoPilot's provider=automation entries; request them explicitly.
+      // Service names are unique only within a service type, so the type is sent
+      // too: without it, a name two types share is rejected
+      // (ADR:openmetadata-collate/2026-10-15-an-autopilot-automation-name-carries-its-service-type-on-a-clash).
+      params: {
+        service: serviceFqn,
+        serviceType,
+        isTemplate: false,
+        provider: ProviderType.Automation,
+        limit: ALL_AI_AUTOMATIONS_PAGE_SIZE,
+        after,
+      },
+    });
+    automations.push(...(response.data.data ?? []));
+    after = response.data.paging?.after;
+  } while (after);
+
+  return { data: automations };
 };
 
 export const getAiAutomationRuns = async (

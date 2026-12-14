@@ -18,13 +18,18 @@ from unittest.mock import patch
 
 import pytest
 
+from metadata.generated.schema.entity.services.connections.database.customDatabaseConnection import (
+    CustomDatabaseConnection,
+)
 from metadata.generated.schema.entity.services.serviceType import ServiceType
 from metadata.utils.importer import (
     DynamicImportException,
     get_class_name_root,
+    get_custom_source_python_class,
     get_module_name,
     get_source_module_name,
     import_bulk_sink_type,
+    import_connection_fn,
     import_from_module,
     import_processor_class,
     import_sink_class,
@@ -115,3 +120,20 @@ def test_import_from_module_does_not_wrap_module_level_attribute_error() -> None
         pytest.raises(AttributeError, match="boom inside the module"),
     ):
         import_from_module("metadata.ingestion.source.database.mysql.metadata.MysqlSource")
+
+
+def test_custom_connector_without_source_python_class_names_the_setting() -> None:
+    """An empty `sourcePythonClass` must not fail with `'NoneType' object has no attribute 'rsplit'`."""
+    connection = CustomDatabaseConnection(type="CustomDatabase")
+
+    with pytest.raises(ValueError, match="sourcePythonClass is required"):
+        get_custom_source_python_class(connection)
+
+    with pytest.raises(ValueError, match="sourcePythonClass is required"):
+        import_connection_fn(connection=connection, function_name="get_connection")
+
+
+def test_custom_connector_source_python_class_is_returned() -> None:
+    connection = CustomDatabaseConnection(type="CustomDatabase", sourcePythonClass="my_connectors.database.MySource")
+
+    assert get_custom_source_python_class(connection) == "my_connectors.database.MySource"
