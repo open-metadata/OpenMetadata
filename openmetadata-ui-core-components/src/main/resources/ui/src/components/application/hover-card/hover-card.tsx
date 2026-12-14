@@ -205,7 +205,7 @@ export const HoverCard = ({
           event.target === controls[0] ? focusables(trigger)[0] : undefined;
       } else if (event.key === 'Tab') {
         target =
-          event.target === controls.at(-1)
+          event.target === controls[controls.length - 1]
             ? nextFocusableAfter(trigger, card)
             : undefined;
       }
