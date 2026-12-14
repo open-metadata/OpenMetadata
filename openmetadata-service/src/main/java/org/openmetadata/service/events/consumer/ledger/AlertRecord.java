@@ -15,22 +15,24 @@ import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.events.consumer.api.ConsumerKey;
+import org.openmetadata.service.events.consumer.bootstrap.ConsumerRuntimeAssembly;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EventSubscriptionDAOs.EventSubscriptionDAO;
 import org.openmetadata.service.jdbi3.EventSubscriptionDAOs.EventSubscriptionDAO.AlertExtension;
-import org.openmetadata.service.jdbi3.EventSubscriptionDAOs.EventSubscriptionDAO.SubscriberExtension;
 
 /**
- * The record plane's entry point: everything an alert's runs leave behind lives in rows, and this
- * is where those rows are created, opened for a tick, and removed with their alert.
+ * The record plane's entry point: everything an alert's turns leave behind lives in rows, and this
+ * is where those rows are created, opened for a turn, and removed with their alert.
  */
 @Slf4j
 public final class AlertRecord {
   private static final int HEALTH_READ_BATCH = 500;
+  private static final AlertStore STORED = new JdbiAlertStore();
 
   private AlertRecord() {}
 
-  /** Creates the position and health rows of an alert that is being scheduled, if absent. */
+  /** Creates the position and health rows of an alert that starts, if absent. */
   public static void start(EventSubscription alert) {
     long now = System.currentTimeMillis();
     String alertId = alert.getId().toString();
@@ -64,7 +66,7 @@ public final class AlertRecord {
                   .computeIfAbsent(row.id(), id -> new HashMap<>())
                   .put(row.extension(), row.json()));
       byAlert.entrySet().stream()
-          .filter(alert -> isScheduled(alert.getValue()))
+          .filter(alert -> hasStarted(alert.getValue()))
           .filter(alert -> alert.getValue().containsKey(LedgerKeys.HEALTH))
           .forEach(
               alert ->
@@ -81,23 +83,20 @@ public final class AlertRecord {
     return destinations == null ? Map.of() : destinations;
   }
 
-  /** Empty when the alert has no position row, which means it was never scheduled or is gone. */
+  /** Empty when the alert has no position row, which means it never started or is gone. */
   public static Optional<AlertLedger> open(EventSubscription alert) {
-    Map<String, String> rows = new LinkedHashMap<>();
-    for (SubscriberExtension row : dao().listSubscriberExtensions(alert.getId().toString())) {
-      rows.put(row.extension(), row.json());
-    }
-    return isScheduled(rows) ? Optional.of(new AlertLedger(alert, rows)) : Optional.empty();
+    Map<String, String> rows = STORED.onTheirOwn().of(alert.getId().toString());
+    return hasStarted(rows) ? Optional.of(new AlertLedger(alert, rows, STORED)) : Optional.empty();
   }
 
-  // An alert with no position row was never scheduled, or is gone: nothing it holds speaks.
-  private static boolean isScheduled(Map<String, String> rows) {
+  // An alert with no position row never started, or is gone: nothing it holds speaks.
+  private static boolean hasStarted(Map<String, String> rows) {
     return rows.containsKey(LedgerKeys.POSITION);
   }
 
   /**
-   * Moves the position and the watermark to now, unconditionally. A tick running at this moment
-   * loses its compare-and-set and keeps the skip.
+   * Moves the position and the watermark to now, unconditionally. A turn running at this moment
+   * commits only past the skip, as a position never moves backwards.
    */
   public static EventSubscriptionOffset skipBacklog(UUID alertId) {
     long now = System.currentTimeMillis();
@@ -114,19 +113,28 @@ public final class AlertRecord {
             LedgerKeys.POSITION,
             LedgerKeys.POSITION_SCHEMA,
             JsonUtils.pojoToJson(skipped));
-    dao().deleteSubscriberExtension(alertId.toString(), LedgerKeys.GAP_WAIT);
     return skipped;
   }
 
-  /** Removes every row of a deleted alert, whatever path the delete took. */
+  /**
+   * Removes every row of a deleted alert, whatever path the delete took: its claim first, so a turn
+   * still running for it can no longer commit, then its ledger rows, in one transaction.
+   */
   public static void forget(UUID alertId) {
     String id = alertId.toString();
-    dao().deleteAlertMetrics(id);
-    dao().deleteSuccessfulChangeEventBySubscriptionId(id);
-    dao().deleteFailedRecordsBySubscriptionId(id);
+    ConsumerRuntimeAssembly.states(Entity.getJdbi())
+        .forget(
+            new ConsumerKey(id),
+            tx -> {
+              EventSubscriptionDAO ledger = tx.attach(EventSubscriptionDAO.class);
+              ledger.deleteAlertMetrics(id);
+              ledger.deleteSuccessfulChangeEventBySubscriptionId(id);
+              ledger.deleteFailedRecordsBySubscriptionId(id);
+              return null;
+            });
   }
 
-  /** Read only. An alert that has never been scheduled reads as standing at the latest offset. */
+  /** Read only. An alert that has never started reads as standing at the latest offset. */
   public static EventSubscriptionOffset positionOrLatest(UUID alertId) {
     String stored = dao().getSubscriberExtension(alertId.toString(), LedgerKeys.POSITION);
     long latest = stored == null ? Entity.getCollectionDAO().changeEventDAO().getLatestOffset() : 0;
@@ -135,7 +143,7 @@ public final class AlertRecord {
         : new EventSubscriptionOffset().withCurrentOffset(latest).withStartingOffset(latest);
   }
 
-  /** Read only. What the alert's ticks counted, zero while none has counted anything. */
+  /** Read only. What the alert's turns counted, zero while none has counted anything. */
   public static AlertMetrics counters(UUID alertId) {
     return countersIn(dao().getSubscriberExtension(alertId.toString(), LedgerKeys.COUNTERS));
   }
@@ -146,17 +154,12 @@ public final class AlertRecord {
         : JsonUtils.readValue(stored, AlertMetrics.class);
   }
 
-  /** Every id with rows under the ledger's own keys, as stored, including any that name no alert. */
-  public static List<String> alertIdsWithRows() {
-    return dao().listIdsHavingExtensions(LedgerKeys.all());
-  }
-
   public static boolean hasRows(UUID alertId) {
     return dao().listSubscriberExtensions(alertId.toString()).stream()
         .anyMatch(row -> LedgerKeys.all().contains(row.extension()));
   }
 
-  // Health holds only what ticks reported: nothing before the first one.
+  // Health holds only what turns reported: nothing before the first one.
   static AlertHealth initialHealth(long now) {
     return new AlertHealth().withDestinations(new LinkedHashMap<>()).withTimestamp(now);
   }

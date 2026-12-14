@@ -46,6 +46,7 @@ import org.openmetadata.service.governance.workflows.WorkflowExpressionValidator
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowTriggeringBots;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
+import org.openmetadata.service.governance.workflows.trigger.SignalWaits;
 import org.openmetadata.service.resources.governance.WorkflowDefinitionResource;
 import org.openmetadata.service.secrets.WorkflowSinkSecrets;
 import org.openmetadata.service.secrets.masker.WorkflowDefinitionMasker;
@@ -236,11 +237,24 @@ public class WorkflowDefinitionRepository extends EntityRepository<WorkflowDefin
   // refused here instead of being stored behind a failed deploy.
   private static void requireDeployable(WorkflowDefinition workflowDefinition) {
     try {
-      WorkflowHandler.toBpmn(new Workflow(workflowDefinition));
+      Workflow workflow = new Workflow(workflowDefinition);
+      requireNoSignalWaitInRun(workflowDefinition, workflow);
+      WorkflowHandler.toBpmn(workflow);
     } catch (XMLException e) {
       throw BadRequestException.of(
           "Workflow '%s' cannot be deployed: %s"
               .formatted(workflowDefinition.getName(), e.getMessage()));
+    }
+  }
+
+  // Change events start workflows only through their triggers' start subscriptions.
+  private static void requireNoSignalWaitInRun(
+      WorkflowDefinition workflowDefinition, Workflow workflow) {
+    List<String> waits = SignalWaits.inRun(workflow);
+    if (!waits.isEmpty()) {
+      throw BadRequestException.of(
+          "Workflow '%s' cannot wait on a signal inside a run: %s"
+              .formatted(workflowDefinition.getName(), String.join(", ", waits)));
     }
   }
 

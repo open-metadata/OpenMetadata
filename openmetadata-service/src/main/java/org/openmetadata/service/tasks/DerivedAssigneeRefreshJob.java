@@ -16,7 +16,7 @@ package org.openmetadata.service.tasks;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.JobHandler;
@@ -37,7 +37,7 @@ public class DerivedAssigneeRefreshJob implements JobHandler {
             BackgroundJobTypes.DERIVED_ASSIGNEE_REFRESH,
             new DerivedAssigneeRefreshJob(),
             JsonUtils.pojoToJson(change),
-            change.updatedBy() != null ? change.updatedBy() : WorkflowEventConsumer.GOVERNANCE_BOT,
+            change.updatedBy() != null ? change.updatedBy() : WorkflowEventChecks.GOVERNANCE_BOT,
             null);
   }
 

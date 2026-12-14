@@ -11,6 +11,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.openmetadata.it.alerts.AlertTrail;
+import org.openmetadata.it.util.EventConsumers;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -73,10 +75,10 @@ class GlossaryAlertListingIT {
       receiver.answer("/failing", 500);
       EventSubscription delivered = termAlert(admin, ns, "term_delivered", receiver, "/webhook");
       EventSubscription failed = termAlert(admin, ns, "term_failed", receiver, "/failing");
-      QuietAlert.settle(delivered);
+      QuietAlert.pause(delivered);
       EventSubscription unread = termAlert(admin, ns, "term_unread", receiver, "/webhook");
-      QuietAlert.settle(failed);
-      QuietAlert.settle(unread);
+      QuietAlert.pause(failed);
+      QuietAlert.pause(unread);
       admin
           .glossaryTerms()
           .patch(
@@ -87,8 +89,8 @@ class GlossaryAlertListingIT {
                       + "\",\""
                       + shown
                       + "\"]}]"));
-      DirectTick.run(delivered);
-      DirectTick.run(failed);
+      runUntilOnRecord(delivered, term);
+      runUntilOnRecord(failed, term);
 
       List<String> paths = new ArrayList<>(deliveriesOf(delivered));
       paths.addAll(failuresOf(failed));
@@ -102,6 +104,13 @@ class GlossaryAlertListingIT {
         assertTrue(readerSees.contains(shown), path + " hid a viewable value: " + readerSees);
       }
     }
+  }
+
+  // The server's runtime sends the term's event once the alert is resumed; the unread alert stays
+  // paused, so its event stays unread.
+  private static void runUntilOnRecord(EventSubscription alert, GlossaryTerm term) {
+    EventConsumers.resume(alert.getId().toString());
+    AlertTrail.awaitOnRecord(alert.getId(), term.getId());
   }
 
   private static List<String> deliveriesOf(EventSubscription alert) {

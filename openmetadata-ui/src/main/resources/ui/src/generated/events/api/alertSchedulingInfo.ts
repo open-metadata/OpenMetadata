@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 /**
- * How one alert is scheduled right now: its job, its trigger, how far it has read and what
- * the last reconcile found. It answers why an alert is not firing in one request.
+ * How one alert stands right now: whether it is enabled, how far it has read, and when and
+ * on which server its last turn ended. It answers why an alert is not firing in one request.
  */
 export interface AlertSchedulingInfo {
     /**
@@ -20,40 +20,23 @@ export interface AlertSchedulingInfo {
      */
     currentOffset: number;
     /**
-     * Whether the stored alert is enabled. A disabled alert has no job.
+     * Whether the stored alert is enabled. A disabled alert runs no turns.
      */
     enabled: boolean;
-    /**
-     * Class the job is stored with. Absent when the alert has no job.
-     */
-    jobClass?: string;
     /**
      * Change events the alert has not read yet.
      */
     lag: number;
     /**
-     * When a reconcile on the answering server last looked at this alert.
+     * The server that ran the alert's last turn.
      */
-    lastReconcileAt?: number;
+    lastTurnBy?: string;
     /**
-     * What that reconcile found: healthy, or what it repaired.
+     * When the alert's last turn ended. Absent before its first turn.
      */
-    lastReconcileVerdict?: string;
+    lastTurnEndedAt?: number;
     /**
      * The offset of the newest change event.
      */
     latestOffset: number;
-    /**
-     * When the trigger fires next.
-     */
-    nextFireTime?: number;
-    /**
-     * When the trigger last fired.
-     */
-    previousFireTime?: number;
-    /**
-     * State of the alert's own trigger in the job store, such as NORMAL, BLOCKED or ERROR. NONE
-     * when it has no trigger.
-     */
-    triggerState: string;
 }

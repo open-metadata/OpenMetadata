@@ -78,7 +78,12 @@ class BatchModeNodesTest {
     doAnswer(invocation -> variables.put(invocation.getArgument(0), invocation.getArgument(1)))
         .when(execution)
         .setVariable(anyString(), any());
+    // mockStatic(Entity) stays until the static Entity lookups have an interface a test can fake.
+    // TODO(issue): an interface for the static Entity lookups, so governance step tests fake it
     entityStatics = mockStatic(Entity.class);
+    entityStatics
+        .when(() -> Entity.getEntityRepository(anyString()))
+        .thenAnswer(call -> mock(EntityRepository.class));
     entityStatics
         .when(() -> Entity.getEntity(any(MessageParser.EntityLink.class), anyString(), any()))
         .thenAnswer(invocation -> entityFor(invocation.getArgument(0)));

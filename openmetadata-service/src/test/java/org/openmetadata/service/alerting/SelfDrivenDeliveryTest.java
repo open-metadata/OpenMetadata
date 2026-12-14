@@ -14,170 +14,160 @@
 package org.openmetadata.service.alerting;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.SLACK;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
-import java.util.Arrays;
-import java.util.HashMap;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentMatcher;
-import org.mockito.MockedStatic;
+import org.openmetadata.schema.entity.events.AlertHealth;
+import org.openmetadata.schema.entity.events.DestinationHealth;
 import org.openmetadata.schema.entity.events.EventSubscription;
-import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.events.SubscriptionStatus;
 import org.openmetadata.schema.type.ChangeEvent;
-import org.openmetadata.service.Entity;
-import org.openmetadata.service.alerting.channel.Delivery;
-import org.openmetadata.service.alerting.channel.Destination;
-import org.openmetadata.service.alerting.delivery.AlertFactory;
-import org.openmetadata.service.events.consumer.ConsumerInternals;
-import org.openmetadata.service.events.consumer.SelfDrivenConsumer;
-import org.openmetadata.service.events.consumer.TestLedgers;
-import org.openmetadata.service.events.consumer.ledger.AlertLedger;
-import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.util.DIContainer;
-import org.quartz.JobDetail;
-import org.quartz.JobExecutionContext;
-import org.quartz.Scheduler;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.alerting.channel.FakeDestination;
+import org.openmetadata.service.alerting.consumer.AlertConsumerFactory;
+import org.openmetadata.service.alerting.consumer.AlertConsumerKind;
+import org.openmetadata.service.alerting.consumer.AlertParts;
+import org.openmetadata.service.alerting.consumer.AlertTimedConsumer;
+import org.openmetadata.service.alerting.consumer.AlertTurn;
+import org.openmetadata.service.events.consumer.LedgerFixtures;
+import org.openmetadata.service.events.consumer.api.FencedWork;
+import org.openmetadata.service.events.consumer.api.Lease;
+import org.openmetadata.service.events.consumer.api.TimedTurn;
+import org.openmetadata.service.events.consumer.ledger.InMemoryAlertStore;
+import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
+import org.openmetadata.service.events.consumer.runtime.fake.FakeCommits;
 
 /**
  * A consumer that makes its own work sends it through the alert's channels, as an event alert's
- * changes are sent: the same isolation, and the same health, written when the tick ends.
+ * changes are sent: the same isolation, and the same health, written when its turn commits.
  */
 class SelfDrivenDeliveryTest {
   private static final ChangeEvent WORK = new ChangeEvent().withId(UUID.randomUUID());
 
+  private final FakeDestination webhook = FakeDestination.of(WEBHOOK);
+  private final FakeDestination slack =
+      FakeDestination.of(SLACK).answering(FakeDestination.Answer.fails("channel archived"));
+  private final EventSubscription alert =
+      new EventSubscription()
+          .withId(UUID.randomUUID())
+          .withName("credits")
+          .withDestinations(
+              List.of(webhook.getSubscriptionDestination(), slack.getSubscriptionDestination()));
+  private final InMemoryAlertStore store = new InMemoryAlertStore();
+
   @Test
-  void itDeliversThroughTheAlertsChannelsAndTheTickWritesTheirHealth() throws Exception {
-    EventSubscription alert = alertWith(WEBHOOK, SLACK);
-    Destination<ChangeEvent> webhook = publisherOf(alert.getDestinations().get(0));
-    Destination<ChangeEvent> slack = publisherOf(alert.getDestinations().get(1));
-    doThrow(new IllegalStateException("channel archived")).when(slack).sendTo(any(), any());
-    MakesItsOwnWork consumer = new MakesItsOwnWork();
-    AlertLedger ledger = spy(TestLedgers.fresh(alert.getId()));
+  void itsWorkGoesThroughEveryChannelOfTheAlert() throws Exception {
+    run();
 
-    tick(consumer, alert, ledger, List.of(webhook, slack));
-
-    verify(webhook).sendTo(any(), any());
-    verify(slack).sendTo(any(), any());
-    assertEquals(1, consumer.delivery.delivered());
-    assertEquals(1, consumer.delivery.failures().size());
-    assertEquals(1, ledger.pending().successEvents());
-    assertEquals(1, ledger.pending().failedEvents());
-    Map<UUID, SubscriptionStatus> health = healthReportedTo(ledger, alert);
-    assertEquals(SubscriptionStatus.Status.ACTIVE, health.get(idOf(webhook)).getStatus());
-    assertEquals(SubscriptionStatus.Status.FAILED, health.get(idOf(slack)).getStatus());
+    assertEquals(
+        List.of(1, 1),
+        List.of(webhook.attempts(), slack.attempts()),
+        "sends through the webhook and through slack");
   }
 
   @Test
-  void itsChannelsExistOnlyWhileItsTickRuns() {
-    MakesItsOwnWork consumer = new MakesItsOwnWork();
+  void itsTurnWritesTheHealthOfEveryChannelItSentThrough() throws Exception {
+    run();
 
-    assertThrows(IllegalStateException.class, consumer::channels);
+    Map<String, DestinationHealth> destinations = storedHealth().getDestinations();
+    assertEquals(
+        List.of(SubscriptionStatus.Status.ACTIVE, SubscriptionStatus.Status.FAILED),
+        List.of(statusOf(destinations, webhook), statusOf(destinations, slack)),
+        "the webhook delivered and slack failed");
   }
 
-  /** Sends one piece of work through the alert's channels and counts what they did with it. */
-  static final class MakesItsOwnWork extends AlertPublisher implements SelfDrivenConsumer {
-    private Delivery delivery;
+  @Test
+  void aTurnOfAnAlertDisabledSinceItWasBuiltMakesNoWork() throws Exception {
+    EventSubscription disabled = JsonUtils.deepCopy(alert, EventSubscription.class);
+    disabled.setEnabled(false);
 
-    MakesItsOwnWork() {
-      super(mock(DIContainer.class));
+    new AlertTimedConsumer(alert, new MakesItsOwnWork(), parts(disabled)).run(new OneTurn());
+
+    assertEquals(
+        List.of(0, 0),
+        List.of(webhook.attempts(), slack.attempts()),
+        "no send through the webhook or slack");
+  }
+
+  private void run() throws Exception {
+    new AlertTimedConsumer(alert, new MakesItsOwnWork(), parts(alert)).run(new OneTurn());
+  }
+
+  private AlertHealth storedHealth() {
+    return JsonUtils.readValue(
+        store.rowsOf(alert.getId().toString()).get(LedgerKeys.HEALTH), AlertHealth.class);
+  }
+
+  private static SubscriptionStatus.Status statusOf(
+      Map<String, DestinationHealth> destinations, FakeDestination destination) {
+    return destinations.get(destination.id().toString()).getStatus().getStatus();
+  }
+
+  /** Sends one piece of work through the alert's channels and records what they did with it. */
+  static final class MakesItsOwnWork implements AlertConsumerFactory {
+    @Override
+    public String id() {
+      return "makes-its-own-work";
     }
 
     @Override
-    protected void doInit(JobExecutionContext context) {
-      delivery = channels().deliver(WORK);
-      recordDelivery(delivery.delivered(), delivery.failures().size());
+    public AlertConsumerKind kind() {
+      return AlertConsumerKind.TIMED;
     }
 
     @Override
-    public void commit(JobExecutionContext jobExecutionContext) {}
+    public Duration interval(EventSubscription alert) {
+      return Duration.ofMinutes(5);
+    }
+
+    @Override
+    public void run(AlertTurn turn, Instant from, Instant to) {
+      turn.channels().deliver(WORK);
+    }
   }
 
-  private static void tick(
-      MakesItsOwnWork consumer,
-      EventSubscription alert,
-      AlertLedger ledger,
-      List<Destination<ChangeEvent>> publishers) {
-    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
-        MockedStatic<AlertFactory> factory = mockStatic(AlertFactory.class)) {
-      entity.when(Entity::getCollectionDAO).thenReturn(mock(CollectionDAO.class));
-      for (Destination<ChangeEvent> publisher : publishers) {
-        UUID id = idOf(publisher);
-        factory.when(() -> AlertFactory.getAlert(any(), argThat(isThe(id)))).thenReturn(publisher);
+  /** A turn that holds its lease; its fenced work commits through the fake database. */
+  private static final class OneTurn implements TimedTurn {
+    @Override
+    public Optional<Instant> previousRun() {
+      return Optional.empty();
+    }
+
+    @Override
+    public Lease lease() {
+      return () -> true;
+    }
+
+    @Override
+    public boolean shouldStop() {
+      return false;
+    }
+
+    @Override
+    public <T> T fenced(FencedWork<T> work) {
+      try {
+        return FakeCommits.commit(work);
+      } catch (RuntimeException e) {
+        throw e;
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
       }
-      ConsumerInternals.tick(consumer, alert, ledger, contextOfAnUnscheduledJob());
     }
   }
 
-  private static Map<UUID, SubscriptionStatus> healthReportedTo(
-      AlertLedger ledger, EventSubscription alert) {
-    Map<UUID, SubscriptionStatus> reported = new HashMap<>();
-    for (SubscriptionDestination destination : alert.getDestinations()) {
-      verify(ledger)
-          .destinationOutcome(
-              argThat(destination.getId()::equals),
-              argThat(
-                  outcome -> {
-                    reported.put(destination.getId(), outcome.status());
-                    return true;
-                  }));
-    }
-    return reported;
-  }
-
-  private static EventSubscription alertWith(SubscriptionDestination.SubscriptionType... types) {
-    List<SubscriptionDestination> destinations =
-        Arrays.stream(types)
-            .map(
-                type ->
-                    new SubscriptionDestination()
-                        .withId(UUID.randomUUID())
-                        .withType(type)
-                        .withEnabled(true))
-            .toList();
-    return new EventSubscription()
-        .withId(UUID.randomUUID())
-        .withName("credits")
-        .withDestinations(destinations);
-  }
-
-  // Its own target, so nobody is looked up.
-  @SuppressWarnings("unchecked")
-  private static Destination<ChangeEvent> publisherOf(SubscriptionDestination destination)
-      throws Exception {
-    Destination<ChangeEvent> publisher = mock(Destination.class);
-    when(publisher.getSubscriptionDestination()).thenReturn(destination);
-    when(publisher.getEnabled()).thenReturn(true);
-    when(publisher.requiresRecipients()).thenReturn(false);
-    when(publisher.prepare(any(), any())).thenReturn(WORK);
-    return publisher;
-  }
-
-  private static ArgumentMatcher<SubscriptionDestination> isThe(UUID id) {
-    return destination -> destination != null && id.equals(destination.getId());
-  }
-
-  private static UUID idOf(Destination<ChangeEvent> publisher) {
-    return publisher.getSubscriptionDestination().getId();
-  }
-
-  private static JobExecutionContext contextOfAnUnscheduledJob() {
-    JobExecutionContext context = mock(JobExecutionContext.class);
-    when(context.getJobDetail()).thenReturn(mock(JobDetail.class));
-    when(context.getScheduler()).thenReturn(mock(Scheduler.class));
-    return context;
+  private AlertParts parts(EventSubscription read) {
+    return new AlertParts(
+        id -> read,
+        stored -> LedgerFixtures.fresh(alert.getId(), store),
+        DispatchFixtures.over(DispatchFixtures.UNPACED, List.of(webhook, slack)),
+        Clock.systemUTC());
   }
 }

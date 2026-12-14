@@ -591,6 +591,7 @@
       ],
       "tests": [
         "org/openmetadata/it/tests/alerts/**",
+        "org/openmetadata/it/alerts/**",
         "*EventSubscription*IT",
         "*Alert*IT",
         "*Notification*IT",
@@ -905,6 +906,7 @@
         "openmetadata-spec/src/main/resources/json/schema/api/governance/**"
       ],
       "tests": [
+        "org/openmetadata/it/governance/**",
         "*Workflow*IT",
         "*Approval*IT",
         "ChangeRequest*IT",
@@ -1224,6 +1226,7 @@
         "conf/operations.yaml"
       ],
       "tests": [
+        "org/openmetadata/it/platform/migration/**",
         "*Migration*IT",
         "org/openmetadata/it/tests/migration/**",
         "*SeedData*IT",
@@ -1289,6 +1292,7 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Audit*"
       ],
       "tests": [
+        "org/openmetadata/it/platform/audit/**",
         "*Audit*IT"
       ]
     },

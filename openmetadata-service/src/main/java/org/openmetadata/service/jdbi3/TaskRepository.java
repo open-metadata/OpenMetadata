@@ -79,7 +79,7 @@ import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestTasks;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TaskCloseRequest;
@@ -1875,7 +1875,7 @@ public class TaskRepository extends EntityRepository<Task> {
         || nullOrEmpty(note)
         || note.equals(previousNote)
         || (TestCaseResultRepository.AUTO_RESOLVED_COMMENT.equals(note)
-            && WorkflowEventConsumer.GOVERNANCE_BOT.equals(updatedBy))) {
+            && WorkflowEventChecks.GOVERNANCE_BOT.equals(updatedBy))) {
       return resolved;
     }
     Task commented =
@@ -2136,10 +2136,10 @@ public class TaskRepository extends EntityRepository<Task> {
             null,
             original,
             updated,
-            WorkflowEventConsumer.GOVERNANCE_BOT,
+            WorkflowEventChecks.GOVERNANCE_BOT,
             null,
             Set.of(FIELD_ASSIGNEES));
-    recordTaskChangeEvent(response, WorkflowEventConsumer.GOVERNANCE_BOT);
+    recordTaskChangeEvent(response, WorkflowEventChecks.GOVERNANCE_BOT);
     return response.getEntity();
   }
 

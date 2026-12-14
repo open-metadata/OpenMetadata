@@ -4,8 +4,6 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.FIELD_TAGS;
 import static org.openmetadata.service.audit.AuditFieldValues.getFieldValue;
 
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
@@ -13,10 +11,10 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -66,90 +64,80 @@ public class AuditLogRepository {
   private static final Set<String> AGENT_INDICATORS =
       Set.of("agent", "documentation", "classification", "automator");
 
-  /**
-   * Bounded cache of {@code userName -> isBot}. Without it the audit write path issues one user
-   * lookup per change event, and a single ingestion run replays the same handful of actors
-   * thousands of times.
-   */
-  private static final Cache<String, Boolean> IS_BOT_CACHE =
-      CacheBuilder.newBuilder().maximumSize(1000).expireAfterWrite(10, TimeUnit.MINUTES).build();
-
   private static final AuditLogger AUDIT_LOGGER = AuditLogger.getLogger(AuditLogRepository.class);
 
   private final CollectionDAO.AuditLogDAO auditLogDAO;
+  private final BotUsers bots;
 
-  public AuditLogRepository(CollectionDAO daoCollection) {
-    this.auditLogDAO = daoCollection.auditLogDAO();
+  public AuditLogRepository(CollectionDAO.AuditLogDAO auditLogDAO, BotUsers bots) {
+    this.auditLogDAO = auditLogDAO;
+    this.bots = bots;
   }
 
   public void write(ChangeEvent changeEvent) {
-    if (!SUPPORTED_EVENT_TYPES.contains(changeEvent.getEventType())) {
-      LOG.debug(
-          "Skipping unsupported event type {} for change event {}",
-          changeEvent.getEventType(),
-          changeEvent.getId());
-      return;
-    }
-    UUID changeEventId = changeEvent.getId();
-    if (changeEventId == null) {
-      LOG.warn(
-          "Skipping change event with null ID: type={}, entityType={}",
-          changeEvent.getEventType(),
-          changeEvent.getEntityType());
-      return;
-    }
-
-    LOG.debug(
-        "Writing audit log for change event {} type {} entity {}",
-        changeEventId,
-        changeEvent.getEventType(),
-        changeEvent.getEntityType());
     try {
-      String entityFqn = changeEvent.getEntityFullyQualifiedName();
-      String entityFqnHash =
-          nullOrEmpty(entityFqn) ? null : FullyQualifiedName.buildHash(entityFqn);
-
-      AuditLogRecord.ActorType actorType = determineActorType(changeEvent.getUserName());
-      String serviceName = extractServiceName(entityFqn);
-
-      AuditLogRecord record =
-          AuditLogRecord.builder()
-              .changeEventId(changeEventId.toString())
-              .eventTs(
-                  changeEvent.getTimestamp() != null
-                      ? changeEvent.getTimestamp()
-                      : System.currentTimeMillis())
-              .eventType(changeEvent.getEventType().value())
-              .userName(changeEvent.getUserName())
-              .actorType(actorType.name())
-              .impersonatedBy(changeEvent.getImpersonatedBy())
-              .serviceName(serviceName)
-              .entityType(changeEvent.getEntityType())
-              .entityId(
-                  changeEvent.getEntityId() != null ? changeEvent.getEntityId().toString() : null)
-              .entityFQN(entityFqn)
-              .entityFQNHash(entityFqnHash)
-              .eventJson(JsonUtils.pojoToJson(changeEvent))
-              .searchText(buildSearchText(changeEvent))
-              .createdAt(System.currentTimeMillis())
-              .build();
-      LOG.debug(
-          "Inserting audit log record: changeEventId={}, actorType={}, entityType={}, entityId={}",
-          record.getChangeEventId(),
-          record.getActorType(),
-          record.getEntityType(),
-          record.getEntityId());
-      int inserted = auditLogDAO.insert(record);
-      if (inserted > 0) {
-        logAuditTrail(record);
-      }
-      LOG.debug("Successfully inserted audit log for change event {}", changeEvent.getId());
+      recordOf(changeEvent)
+          .filter(record -> insert(auditLogDAO, record))
+          .ifPresent(this::logAuditTrail);
     } catch (Exception ex) {
       LOG.warn("Failed to persist audit log for change event {}", changeEvent.getId(), ex);
     }
   }
 
-  private void logAuditTrail(AuditLogRecord record) {
+  /** The audit row of a change event; empty for an event the audit log does not keep. */
+  public Optional<AuditLogRecord> recordOf(ChangeEvent changeEvent) {
+    boolean kept = SUPPORTED_EVENT_TYPES.contains(changeEvent.getEventType());
+    boolean identified = changeEvent.getId() != null;
+    if (!kept) {
+      LOG.debug(
+          "Skipping unsupported event type {} for change event {}",
+          changeEvent.getEventType(),
+          changeEvent.getId());
+    }
+    if (kept && !identified) {
+      LOG.warn(
+          "Skipping change event with null ID: type={}, entityType={}",
+          changeEvent.getEventType(),
+          changeEvent.getEntityType());
+    }
+    return kept && identified ? Optional.of(buildRecord(changeEvent)) : Optional.empty();
+  }
+
+  /**
+   * Inserts the row through {@code dao}, which may be bound to another transaction. A row already
+   * written for the same change event is left as it is: false.
+   */
+  public static boolean insert(CollectionDAO.AuditLogDAO dao, AuditLogRecord record) {
+    return dao.insert(record) > 0;
+  }
+
+  private AuditLogRecord buildRecord(ChangeEvent changeEvent) {
+    String entityFqn = changeEvent.getEntityFullyQualifiedName();
+    String entityFqnHash = nullOrEmpty(entityFqn) ? null : FullyQualifiedName.buildHash(entityFqn);
+    AuditLogRecord.ActorType actorType = determineActorType(changeEvent.getUserName());
+    return AuditLogRecord.builder()
+        .changeEventId(changeEvent.getId().toString())
+        .eventTs(
+            changeEvent.getTimestamp() != null
+                ? changeEvent.getTimestamp()
+                : System.currentTimeMillis())
+        .eventType(changeEvent.getEventType().value())
+        .userName(changeEvent.getUserName())
+        .actorType(actorType.name())
+        .impersonatedBy(changeEvent.getImpersonatedBy())
+        .serviceName(extractServiceName(entityFqn))
+        .entityType(changeEvent.getEntityType())
+        .entityId(changeEvent.getEntityId() != null ? changeEvent.getEntityId().toString() : null)
+        .entityFQN(entityFqn)
+        .entityFQNHash(entityFqnHash)
+        .eventJson(JsonUtils.pojoToJson(changeEvent))
+        .searchText(buildSearchText(changeEvent))
+        .createdAt(System.currentTimeMillis())
+        .build();
+  }
+
+  /** Writes a new row's line to the audit trail log, once its row is committed. */
+  public void logAuditTrail(AuditLogRecord record) {
     AUDIT_LOGGER.log(
         "eventType={} user={} actorType={} entityType={} entityFQN={} entityId={} service={} ts={}",
         record.getEventType(),
@@ -204,28 +192,13 @@ public class AuditLogRepository {
       return AuditLogRecord.ActorType.BOT;
     }
     try {
-      if (Boolean.TRUE.equals(IS_BOT_CACHE.get(userName, () -> lookupIsBot(userName)))) {
+      if (bots.isBot(userName)) {
         return AuditLogRecord.ActorType.BOT;
       }
     } catch (Exception e) {
       LOG.debug("Could not resolve user entity for actor type detection: {}", userName);
     }
     return AuditLogRecord.ActorType.USER;
-  }
-
-  /**
-   * Swallows the lookup failure rather than propagating it so that an unresolvable actor — a deleted
-   * user, a name that never was one — caches as "not a bot" instead of re-querying on every event.
-   */
-  private static boolean lookupIsBot(String userName) {
-    try {
-      org.openmetadata.schema.entity.teams.User user =
-          Entity.getEntityByName(Entity.USER, userName, "isBot", Include.ALL);
-      return Boolean.TRUE.equals(user.getIsBot());
-    } catch (Exception e) {
-      LOG.debug("Could not resolve user entity for actor type detection: {}", userName);
-      return false;
-    }
   }
 
   private String extractServiceName(String entityFqn) {

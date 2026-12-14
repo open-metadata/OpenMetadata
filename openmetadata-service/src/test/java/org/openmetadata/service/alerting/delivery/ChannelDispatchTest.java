@@ -16,290 +16,312 @@ package org.openmetadata.service.alerting.delivery;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.SubscriptionAction;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionCategory;
+import org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType;
 import org.openmetadata.schema.entity.events.SubscriptionStatus;
 import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.service.alerting.audience.AddressDirectory;
 import org.openmetadata.service.alerting.audience.EmailRecipient;
 import org.openmetadata.service.alerting.audience.Recipient;
 import org.openmetadata.service.alerting.audience.RecipientResolver;
 import org.openmetadata.service.alerting.audience.Recipients;
 import org.openmetadata.service.alerting.channel.Channel;
-import org.openmetadata.service.alerting.channel.Destination;
+import org.openmetadata.service.alerting.channel.FakeChannel;
+import org.openmetadata.service.alerting.channel.FakeDestination;
 import org.openmetadata.service.alerting.content.EventContent;
-import org.openmetadata.service.events.consumer.AlertingSettings;
-import org.openmetadata.service.events.consumer.AlertingSettings.Sending;
 
 class ChannelDispatchTest {
   private static final ChangeEvent EVENT = new ChangeEvent().withId(UUID.randomUUID());
   private static final EventContent CONTENT = new EventContent(EVENT, new EventSubscription());
-  private final TickHealth health = new TickHealth();
-  private final Channel channel = mock(Channel.class);
+  private static final Recipient ALICE = new EmailRecipient("alice@corp.com", "alice");
+  private static final Recipient BOB = new EmailRecipient("bob@corp.com", "bob");
+  private final TurnHealth health = new TurnHealth();
+  private final FakeChannel channel = new FakeChannel();
+  private final TargetRates unpaced = new TargetRates(type -> Optional.empty(), () -> 0L);
 
   // A destination that is its own target has an outcome, so it has a health of its own.
   @Test
-  void activityFeedDestinationHasHealth() throws Exception {
-    Destination<ChangeEvent> feed = publisher(false);
+  void aDestinationThatIsItsOwnTargetHasAHealth() throws Exception {
+    FakeDestination feed = email();
 
-    ChannelResult result = dispatch(Set.of(), feed).send(EVENT, CONTENT);
+    dispatch(Set.of(), feed).send(EVENT, CONTENT);
 
-    assertEquals(ChannelResult.DELIVERED, result);
-    verify(feed).sendTo(any(), any());
     assertEquals(SubscriptionStatus.Status.ACTIVE, statusOf(feed).getStatus());
   }
 
   // Asked of the channel once, before anyone is looked up or anything is rendered.
   @Test
-  void unavailableChannelResolvesNothing() throws Exception {
-    Destination<ChangeEvent> email = publisher(true);
-    when(channel.unavailableBecause()).thenReturn(Optional.of("the mail server is not enabled"));
+  void anUnavailableChannelLooksNobodyUp() throws Exception {
     List<SubscriptionDestination> asked = new ArrayList<>();
     RecipientResolver resolver =
-        recipients(
+        answering(
             (event, destination) -> {
               asked.add(destination);
               return Recipients.none();
             });
 
+    new ChannelDispatch(
+            channel.unavailableBecause("the mail server is not enabled"),
+            List.of(email().needingRecipients()),
+            resolver,
+            health,
+            unpaced,
+            wait -> {})
+        .send(EVENT, CONTENT);
+
+    assertEquals(List.of(), asked, "destinations looked up");
+  }
+
+  @Test
+  void anUnavailableChannelFailsTheEventWithItsReason() throws Exception {
+    FakeDestination email = email().needingRecipients();
+
     ChannelResult result =
-        new ChannelDispatch(channel, List.of(email), resolver, health).send(EVENT, CONTENT);
+        dispatch(channel.unavailableBecause("the mail server is not enabled"), Set.of(ALICE), email)
+            .send(EVENT, CONTENT);
 
     assertNotAttempted("the mail server is not enabled", email, result);
-    assertTrue(asked.isEmpty());
-    verify(email, never()).prepare(any(), any());
-    verify(email, never()).sendTo(any(), any());
-    assertEquals(
-        "Not attempted: the mail server is not enabled", statusOf(email).getLastFailedReason());
+  }
+
+  @Test
+  void anUnavailableChannelSendsNothing() throws Exception {
+    FakeDestination email = email().needingRecipients();
+
+    dispatch(channel.unavailableBecause("the mail server is not enabled"), Set.of(ALICE), email)
+        .send(EVENT, CONTENT);
+
+    assertEquals(List.of(0, 0), List.of(email.prepared(), email.attempts()), "prepared and sent");
   }
 
   // A report whose file could not be produced sends nothing through a channel that carries
   // files. A channel that never carries files sends its message, as it always has.
   @Test
-  void requiredFileMissingIsNotAttemptedOnlyWhereFilesAreAccepted() throws Exception {
-    EventContent fileNotProduced = mock(EventContent.class);
-    when(fileNotProduced.requiredFileMissing()).thenReturn(true);
-    Channel reportChannel = mock(Channel.class);
-    when(reportChannel.acceptsFiles()).thenReturn(true);
-    Destination<ChangeEvent> report = publisher(true);
-    Destination<ChangeEvent> email = publisher(true);
-    RecipientResolver alice =
-        recipients(
-            (event, destination) -> Recipients.of(new EmailRecipient("alice@corp.com", "alice")));
+  void aRequiredFileMissingIsNotAttemptedWhereFilesAreAccepted() throws Exception {
+    FakeDestination report = email().needingRecipients();
 
-    ChannelResult reportResult =
-        new ChannelDispatch(reportChannel, List.of(report), alice, health)
-            .send(EVENT, fileNotProduced);
-    new ChannelDispatch(channel, List.of(email), alice, health).send(EVENT, fileNotProduced);
+    ChannelResult result =
+        dispatch(channel.carryingFiles(), Set.of(ALICE), report).send(EVENT, fileNotProduced());
 
-    assertNotAttempted("the file it carries could not be produced", report, reportResult);
-    verify(report, never()).sendTo(any(), any());
-    assertEquals(
-        "Not attempted: the file it carries could not be produced",
-        statusOf(report).getLastFailedReason());
-    verify(email).sendTo(any(), any());
+    assertNotAttempted("the file it carries could not be produced", report, result);
+  }
+
+  @Test
+  void aRequiredFileMissingIsSentWhereFilesAreNotAccepted() throws Exception {
+    FakeDestination email = email().needingRecipients();
+
+    dispatch(channel, Set.of(ALICE), email).send(EVENT, fileNotProduced());
+
+    assertEquals(List.of(ALICE), email.reached(), "reached without the file");
   }
 
   // An audience the channel reaches nobody in sends nothing: the event failed, and the destination
   // reads why.
   @Test
   void nobodyToSendToFailsTheEvent() throws Exception {
-    Destination<ChangeEvent> owners = publisher(true, SubscriptionCategory.OWNERS);
+    FakeDestination owners = email().needingRecipients();
+    owners.getSubscriptionDestination().withCategory(SubscriptionCategory.OWNERS);
 
     ChannelResult result = dispatch(Set.of(), owners).send(EVENT, CONTENT);
 
     assertNotAttempted("no Owners with an Email address", owners, result);
-    verify(owners, never()).prepare(any(), any());
-    verify(owners, never()).sendTo(any(), any());
-    assertEquals(
-        "Not attempted: no Owners with an Email address", statusOf(owners).getLastFailedReason());
   }
 
-  // Reaching someone for one event of the tick is enough to read delivered; the event that had
+  // Reaching someone for one event of the turn is enough to read delivered; the event that had
   // nobody still failed.
   @Test
-  void aDestinationThatReachedSomeoneInTheTickReadsActive() throws Exception {
-    Destination<ChangeEvent> owners = publisher(true, SubscriptionCategory.OWNERS);
-    Recipient alice = new EmailRecipient("alice@corp.com", "alice");
+  void aDestinationThatReachedSomeoneInTheTurnReadsActive() throws Exception {
+    FakeDestination owners = email().needingRecipients();
+    owners.getSubscriptionDestination().withCategory(SubscriptionCategory.OWNERS);
 
-    ChannelResult reached = dispatch(Set.of(alice), owners).send(EVENT, CONTENT);
-    ChannelResult nobody = dispatch(Set.of(), owners).send(EVENT, CONTENT);
+    dispatch(Set.of(ALICE), owners).send(EVENT, CONTENT);
+    dispatch(Set.of(), owners).send(EVENT, CONTENT);
 
-    assertEquals(ChannelResult.DELIVERED, reached);
-    assertInstanceOf(ChannelResult.Failed.class, nobody);
     assertEquals(SubscriptionStatus.Status.ACTIVE, statusOf(owners).getStatus());
   }
 
   @Test
-  void oneFailingTargetCostsOnlyItself() throws Exception {
-    Destination<ChangeEvent> owners = publisher(true);
-    Recipient alice = new EmailRecipient("alice@corp.com", "alice");
-    Recipient bob = new EmailRecipient("bob@corp.com", "bob");
-    doThrow(new IllegalStateException("mailbox full")).when(owners).sendTo(any(), eq(bob));
+  void aFailingTargetCostsOnlyItself() throws Exception {
+    FakeDestination owners =
+        email()
+            .needingRecipients()
+            .answering(FakeDestination.Answer.ok(), FakeDestination.Answer.fails("mailbox full"));
 
-    ChannelResult result = dispatch(Set.of(alice, bob), owners).send(EVENT, CONTENT);
+    dispatch(Set.of(ALICE, BOB), owners).send(EVENT, CONTENT);
 
-    verify(owners).sendTo(any(), eq(alice));
-    assertTrue(
-        assertInstanceOf(ChannelResult.Failed.class, result)
-            .failure()
-            .reason()
-            .contains("1 of 2 recipients failed"));
+    assertEquals(List.of(ALICE), owners.reached(), "reached despite bob's failure");
+  }
+
+  @Test
+  void aFailingTargetIsNamedInItsDestinationsHealth() throws Exception {
+    FakeDestination owners =
+        email()
+            .needingRecipients()
+            .answering(FakeDestination.Answer.ok(), FakeDestination.Answer.fails("mailbox full"));
+
+    dispatch(Set.of(ALICE, BOB), owners).send(EVENT, CONTENT);
+
     assertEquals(
         "1 of 2 recipients failed. bob: mailbox full", statusOf(owners).getLastFailedReason());
   }
 
+  // Every target of an event is done before the next one starts, so the next event never starts
+  // early and what each send learned is recorded in target order.
   @Test
-  void targetsOfOneEventAreSentTogetherOnlyWhenSet() throws Exception {
-    assertEquals(1, mostSendsAtOnce(1), "one after another, as the server has always sent");
-    assertTrue(mostSendsAtOnce(3) > 1, "together when the setting says so");
+  void theTargetsOfOneEventAreSentOneAfterAnother() throws Exception {
+    FakeDestination owners = email().needingRecipients();
+
+    dispatch(people(6), owners).send(EVENT, CONTENT);
+
+    assertEquals(1, owners.mostInFlight(), "the most sends in flight at once");
+  }
+
+  // Two destinations of one channel that lead to one person send to them once, through the one
+  // the alert declares first, which also makes what is sent.
+  @Test
+  void aTargetTwoDestinationsShareIsSentToThroughTheOneDeclaredFirst() throws Exception {
+    FakeDestination first = email().needingRecipients();
+    FakeDestination second = email().needingRecipients();
+
+    new ChannelDispatch(
+            channel,
+            List.of(first, second),
+            answering((event, destination) -> Recipients.of(ALICE)),
+            health,
+            unpaced,
+            wait -> {})
+        .send(EVENT, CONTENT);
+
+    assertEquals(
+        List.of(List.of(ALICE), List.of()),
+        List.of(first.reached(), second.reached()),
+        "whom each destination sent to");
   }
 
   @Test
-  void nextEventStartsAfterEveryTargetOfThePreviousOne() throws Exception {
-    AlertingSettings.use(AlertingSettings.current().withSending(new Sending(false, false, 4)));
-    try {
-      AtomicInteger done = new AtomicInteger();
-      Destination<ChangeEvent> owners = publisher(true);
-      doAnswer(
-              send -> {
-                TimeUnit.MILLISECONDS.sleep(30);
-                return done.incrementAndGet();
-              })
-          .when(owners)
-          .sendTo(any(), any());
+  void whatTwoDestinationsSendIsMadeOnceByTheOneDeclaredFirst() throws Exception {
+    FakeDestination first = email().needingRecipients();
+    FakeDestination second = email().needingRecipients();
 
-      dispatch(people(6), owners).send(EVENT, CONTENT);
+    new ChannelDispatch(
+            channel,
+            List.of(first, second),
+            answering((event, destination) -> Recipients.of(ALICE)),
+            health,
+            unpaced,
+            wait -> {})
+        .send(EVENT, CONTENT);
 
-      assertEquals(6, done.get(), "every target is done by the time the event is");
-    } finally {
-      AlertingSettings.use(AlertingSettings.current().withSending(Sending.AS_BEFORE));
-    }
-  }
-
-  private int mostSendsAtOnce(int targetSendConcurrency) throws Exception {
-    AlertingSettings.use(
-        AlertingSettings.current().withSending(new Sending(false, false, targetSendConcurrency)));
-    try {
-      AtomicInteger inFlight = new AtomicInteger();
-      AtomicInteger most = new AtomicInteger();
-      Destination<ChangeEvent> owners = publisher(true);
-      doAnswer(
-              send -> {
-                most.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
-                TimeUnit.MILLISECONDS.sleep(40);
-                return inFlight.decrementAndGet();
-              })
-          .when(owners)
-          .sendTo(any(), any());
-
-      dispatch(people(6), owners).send(EVENT, CONTENT);
-
-      return most.get();
-    } finally {
-      AlertingSettings.use(AlertingSettings.current().withSending(Sending.AS_BEFORE));
-    }
+    assertEquals(List.of(1, 0), List.of(first.prepared(), second.prepared()), "made by each");
   }
 
   // A team that could not be read fails its destination; the people who were found still receive.
   @Test
-  void lookupFailureFailsTheDestinationAndFoundRecipientsStillReceive() throws Exception {
-    Destination<ChangeEvent> owners = publisher(true);
-    Recipient alice = new EmailRecipient("alice@corp.com", "alice");
-    ChannelDispatch dispatch =
-        new ChannelDispatch(
-            channel,
-            List.of(owners),
-            recipients(
-                (event, destination) ->
-                    Recipients.of(alice).and(Recipients.failed("team A: no answer"))),
-            health);
+  void aLookupFailureLeavesTheFoundRecipientsTheirSend() throws Exception {
+    FakeDestination owners = email().needingRecipients();
 
-    ChannelResult result = dispatch.send(EVENT, CONTENT);
+    teamUnreadable(owners).send(EVENT, CONTENT);
 
-    verify(owners).sendTo(any(), eq(alice));
-    assertInstanceOf(ChannelResult.Failed.class, result);
-    assertEquals(SubscriptionStatus.Status.FAILED, statusOf(owners).getStatus());
-    assertTrue(statusOf(owners).getLastFailedReason().contains("team A: no answer"));
+    assertEquals(List.of(ALICE), owners.reached(), "reached though the team could not be read");
+  }
+
+  @Test
+  void aLookupFailureFailsItsDestinationWithTheReason() throws Exception {
+    FakeDestination owners = email().needingRecipients();
+
+    teamUnreadable(owners).send(EVENT, CONTENT);
+
+    String reason = statusOf(owners).getLastFailedReason();
+    assertTrue(reason.contains("team A: no answer"), "the reason names the team: " + reason);
+  }
+
+  private ChannelDispatch teamUnreadable(FakeDestination owners) {
+    return new ChannelDispatch(
+        channel,
+        List.of(owners),
+        answering(
+            (event, destination) ->
+                Recipients.of(ALICE).and(Recipients.failed("team A: no answer"))),
+        health,
+        unpaced,
+        wait -> {});
+  }
+
+  private static EventContent fileNotProduced() {
+    EventContent fileNotProduced = mock(EventContent.class);
+    when(fileNotProduced.requiredFileMissing()).thenReturn(true);
+    return fileNotProduced;
   }
 
   private static Set<Recipient> people(int howMany) {
-    Set<Recipient> people = new HashSet<>();
+    Set<Recipient> people = new LinkedHashSet<>();
     for (int person = 0; person < howMany; person++) {
       people.add(new EmailRecipient("person" + person + "@corp.com", "person" + person));
     }
     return people;
   }
 
-  private ChannelDispatch dispatch(Set<Recipient> found, Destination<ChangeEvent> publisher) {
+  private ChannelDispatch dispatch(Set<Recipient> found, FakeDestination destination) {
+    return dispatch(channel, found, destination);
+  }
+
+  private ChannelDispatch dispatch(
+      Channel through, Set<Recipient> found, FakeDestination destination) {
     return new ChannelDispatch(
-        channel,
-        List.of(publisher),
-        recipients((event, destination) -> Recipients.of(found)),
-        health);
+        through,
+        List.of(destination),
+        answering((event, of) -> Recipients.of(found)),
+        health,
+        unpaced,
+        wait -> {});
+  }
+
+  private static FakeDestination email() {
+    return FakeDestination.of(SubscriptionType.EMAIL);
   }
 
   private static void assertNotAttempted(
-      String why, Destination<ChangeEvent> publisher, ChannelResult result) {
+      String why, FakeDestination destination, ChannelResult result) {
     ChannelResult.Failed failed =
         assertInstanceOf(ChannelResult.Failed.class, result, "nothing went out, so it failed");
-    assertEquals(publisher.getSubscriptionDestination().getId(), failed.failure().destinationId());
+    assertEquals(destination.id(), failed.failure().destinationId());
     assertTrue(
         failed.failure().reason().contains("Not attempted: " + why), failed.failure().reason());
   }
 
-  private SubscriptionStatus statusOf(Destination<ChangeEvent> publisher) {
+  private SubscriptionStatus statusOf(FakeDestination destination) {
     Map<UUID, SubscriptionStatus> reported = new HashMap<>();
     health.reportTo((destinationId, outcome) -> reported.put(destinationId, outcome.status()));
-    return reported.get(publisher.getSubscriptionDestination().getId());
-  }
-
-  private static Destination<ChangeEvent> publisher(boolean requiresRecipients) throws Exception {
-    return publisher(requiresRecipients, null);
-  }
-
-  @SuppressWarnings("unchecked")
-  private static Destination<ChangeEvent> publisher(
-      boolean requiresRecipients, SubscriptionCategory category) throws Exception {
-    Destination<ChangeEvent> publisher = mock(Destination.class);
-    SubscriptionDestination destination =
-        new SubscriptionDestination()
-            .withType(SubscriptionDestination.SubscriptionType.EMAIL)
-            .withId(UUID.randomUUID())
-            .withEnabled(true)
-            .withCategory(category);
-    when(publisher.getSubscriptionDestination()).thenReturn(destination);
-    when(publisher.requiresRecipients()).thenReturn(requiresRecipients);
-    return publisher;
+    return reported.get(destination.id());
   }
 
   // Answers every lookup the way the test says, whatever the channel's directory and receivers.
-  private static RecipientResolver recipients(
+  private static RecipientResolver answering(
       BiFunction<ChangeEvent, SubscriptionDestination, Recipients> answer) {
-    RecipientResolver resolver = mock(RecipientResolver.class);
-    when(resolver.recipientsOf(any(), any(), any(), any()))
-        .thenAnswer(lookup -> answer.apply(lookup.getArgument(0), lookup.getArgument(1)));
-    return resolver;
+    return new RecipientResolver() {
+      @Override
+      public Recipients recipientsOf(
+          ChangeEvent event,
+          SubscriptionDestination destination,
+          AddressDirectory directory,
+          SubscriptionAction receivers) {
+        return answer.apply(event, destination);
+      }
+    };
   }
 }

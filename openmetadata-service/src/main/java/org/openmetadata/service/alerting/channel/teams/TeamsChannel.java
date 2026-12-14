@@ -18,6 +18,7 @@ import static org.openmetadata.schema.entity.events.SubscriptionDestination.Subs
 import org.openmetadata.schema.type.profile.SubscriptionConfig;
 import org.openmetadata.service.alerting.channel.Channel;
 import org.openmetadata.service.alerting.channel.ComposedChannel;
+import org.openmetadata.service.alerting.channel.DocumentedRate;
 import org.openmetadata.service.alerting.channel.webhook.HttpWebhookTransport;
 import org.openmetadata.service.alerting.channel.webhook.SecretWebhookConfigRules;
 import org.openmetadata.service.alerting.channel.webhook.WebhookAddresses;
@@ -25,17 +26,22 @@ import org.openmetadata.service.alerting.channel.webhook.WebhookConfigRules;
 
 /** Microsoft Teams messages, posted through an incoming webhook as adaptive cards. */
 public final class TeamsChannel {
+  // Teams' incoming webhooks page (Workflows): more than four requests in a second are throttled.
+  private static final double MESSAGES_PER_SECOND = 4.0;
+
   private TeamsChannel() {}
 
   public static Channel create() {
-    return new ComposedChannel(
-        MS_TEAMS.value(),
-        TeamsAdaptiveCardRenderer::create,
-        HttpWebhookTransport.shared(),
-        new WebhookAddresses(SubscriptionConfig::getMsTeams),
-        new SecretWebhookConfigRules(),
-        (alert, destination, renderer) ->
-            new MSTeamsPublisher(
-                alert, destination, WebhookConfigRules.stored(destination), renderer));
+    return new DocumentedRate(
+        new ComposedChannel(
+            MS_TEAMS.value(),
+            TeamsAdaptiveCardRenderer::create,
+            HttpWebhookTransport.shared(),
+            new WebhookAddresses(SubscriptionConfig::getMsTeams),
+            new SecretWebhookConfigRules(),
+            (alert, destination, renderer) ->
+                new MSTeamsPublisher(
+                    alert, destination, WebhookConfigRules.stored(destination), renderer)),
+        MESSAGES_PER_SECOND);
   }
 }

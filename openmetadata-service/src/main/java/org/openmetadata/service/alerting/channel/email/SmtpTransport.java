@@ -21,6 +21,11 @@ import org.openmetadata.service.util.email.EmailUtil;
 
 final class SmtpTransport implements Transport {
   @Override
+  public boolean oneServerForEveryTarget() {
+    return true;
+  }
+
+  @Override
   public Optional<String> unavailableBecause() {
     boolean smtpOn = Boolean.TRUE.equals(EmailUtil.getSmtpSettings().getEnableSmtpServer());
     return smtpOn ? Optional.empty() : Optional.of("the mail server is not enabled");

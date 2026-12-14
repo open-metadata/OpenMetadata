@@ -94,6 +94,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.OpenMetadataApplicationConfigHolder;
 import org.openmetadata.service.TypeRegistry;
+import org.openmetadata.service.alerting.AlertBacklogs;
 import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.bundles.insights.DataInsightsApp;
 import org.openmetadata.service.apps.bundles.searchIndex.OrphanedIndexCleaner;
@@ -2224,6 +2225,46 @@ public class OpenMetadataOperations implements Callable<Integer> {
       return 0;
     }
     return (int) Math.ceil((double) totalRecords / (double) batchSize);
+  }
+
+  @Command(
+      name = "alert-backlogs",
+      description =
+          "Lists enabled alerts whose backlog of unread change events is above a threshold. On the"
+              + " consumer runtime an alert delivers its backlog as fast as its destinations take"
+              + " it, so run this before upgrading, and skip the backlogs nobody is waiting for.")
+  public Integer alertBacklogs(
+      @Option(
+              names = {"-t", "--threshold"},
+              description = "List alerts with more unread change events than this.",
+              defaultValue = "" + AlertBacklogs.DEFAULT_THRESHOLD)
+          long threshold,
+      @Option(
+              names = {"--skip"},
+              description = "Skip the listed backlogs: each alert starts from the newest change.",
+              defaultValue = "false")
+          boolean skip) {
+    try {
+      parseConfig();
+      CollectionRegistry.initialize();
+      List<AlertBacklogs.Backlog> backlogs = AlertBacklogs.above(threshold);
+      backlogs.forEach(
+          backlog ->
+              LOG.info(
+                  "Alert {} ({}) has {} unread change events",
+                  backlog.name(),
+                  backlog.alertId(),
+                  backlog.unread()));
+      LOG.info("{} alerts have more than {} unread change events", backlogs.size(), threshold);
+      if (skip) {
+        AlertBacklogs.skip(backlogs);
+        LOG.info("Skipped the backlogs of {} alerts", backlogs.size());
+      }
+      return 0;
+    } catch (Exception e) {
+      LOG.error("Failed to list alert backlogs", e);
+      return 1;
+    }
   }
 
   @Command(name = "syncAlertOffset", description = "Sync the Alert Offset.")

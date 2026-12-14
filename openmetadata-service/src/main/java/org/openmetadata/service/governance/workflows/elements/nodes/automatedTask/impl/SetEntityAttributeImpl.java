@@ -5,7 +5,7 @@ import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAME
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
-import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
+import static org.openmetadata.service.governance.workflows.WorkflowEventChecks.GOVERNANCE_BOT;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
 import java.util.Optional;
@@ -22,6 +22,9 @@ import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
+import org.openmetadata.service.governance.workflows.read.DeclaredFields;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContextFactory;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.util.EntityFieldUtils;
@@ -43,7 +46,7 @@ public class SetEntityAttributeImpl implements JavaDelegate {
           new BatchEntities.NodeExecution(
               batchExecutionExpr, execution, varHandler, inputNamespaces),
           entityLink -> setEntityField(entityOf(entityLink), entityLink, update),
-          () -> setRelatedEntityField(varHandler, inputNamespaces, update));
+          () -> setRelatedEntityField(execution, varHandler, inputNamespaces, update));
     } catch (BpmnError batchFailure) {
       // Raised by a batch the action failed on entirely, after it recorded the per-entity summary
       // and the first cause in global_exception.
@@ -57,14 +60,21 @@ public class SetEntityAttributeImpl implements JavaDelegate {
   }
 
   private static void setRelatedEntityField(
-      WorkflowVariableHandler varHandler, InputNamespaces inputNamespaces, FieldUpdate update) {
+      DelegateExecution scope,
+      WorkflowVariableHandler varHandler,
+      InputNamespaces inputNamespaces,
+      FieldUpdate update) {
     String relatedEntityValue =
         (String)
             varHandler.getNamespacedVariable(
                 inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE), RELATED_ENTITY_VARIABLE);
-    MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(relatedEntityValue);
+    // The write diffs the whole entity, so it reads every field; the next step reads what it wrote.
+    WorkflowReadContext context =
+        WorkflowReadContextFactory.related(
+            scope, varHandler, inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE));
     setEntityField(
-        varHandler.getRelatedEntity(entityLink, "*", Include.ALL), relatedEntityValue, update);
+        (EntityInterface<?>) context.entity(DeclaredFields.every()), relatedEntityValue, update);
+    context.wrote();
   }
 
   private FieldUpdate fieldUpdate(
@@ -96,7 +106,9 @@ public class SetEntityAttributeImpl implements JavaDelegate {
   }
 
   private static EntityInterface<?> entityOf(String entityLink) {
-    return Entity.getEntity(MessageParser.EntityLink.parse(entityLink), "*", Include.ALL);
+    return (EntityInterface<?>)
+        WorkflowReadContextFactory.of(MessageParser.EntityLink.parse(entityLink))
+            .entity(DeclaredFields.every());
   }
 
   private static void setEntityField(

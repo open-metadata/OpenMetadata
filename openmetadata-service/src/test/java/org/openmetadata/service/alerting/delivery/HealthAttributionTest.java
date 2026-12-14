@@ -36,7 +36,7 @@ class HealthAttributionTest {
 
   @Test
   void fanOutDestinationReportsHowManyFailed() {
-    TickHealth health = new TickHealth();
+    TurnHealth health = new TurnHealth();
     for (int person = 0; person < 8; person++) {
       health.delivered(owners, "person-" + person);
     }
@@ -51,7 +51,7 @@ class HealthAttributionTest {
 
   @Test
   void everyTargetDeliveredReadsActive() {
-    TickHealth health = new TickHealth();
+    TurnHealth health = new TurnHealth();
     health.delivered(owners, "alice");
 
     SubscriptionStatus status = reported(health).get(owners);
@@ -63,7 +63,7 @@ class HealthAttributionTest {
   // An endpoint that answered with an error was at least reached.
   @Test
   void failedIsMoreSeriousThanAwaitingRetry() {
-    TickHealth health = new TickHealth();
+    TurnHealth health = new TurnHealth();
     SubscriptionStatus answeredWithAnError =
         new SubscriptionStatus().withStatus(SubscriptionStatus.Status.AWAITING_RETRY);
     health.failed(owners, "carol", "carol", "HTTP 500", answeredWithAnError);
@@ -78,7 +78,7 @@ class HealthAttributionTest {
   @Test
   void lookupFailureIsChargedToItsDestinationOnly() {
     UUID followers = UUID.randomUUID();
-    TickHealth health = new TickHealth();
+    TurnHealth health = new TurnHealth();
     health.lookupFailed(owners, "team A: no answer");
     health.delivered(owners, "alice");
     health.delivered(followers, "bob");
@@ -94,12 +94,12 @@ class HealthAttributionTest {
 
   @Test
   void destinationWithNoTargetSaysNothing() {
-    assertTrue(reported(new TickHealth()).isEmpty());
+    assertTrue(reported(new TurnHealth()).isEmpty());
   }
 
   @Test
   void notAttemptedReadsFailedWithItsReason() {
-    TickHealth health = new TickHealth();
+    TurnHealth health = new TurnHealth();
     health.notAttempted(owners, "email", Cause.CHANNEL_UNAVAILABLE, MAIL_SERVER_OFF);
 
     SubscriptionStatus status = reported(health).get(owners);
@@ -108,10 +108,10 @@ class HealthAttributionTest {
     assertEquals("Not attempted: the mail server is not enabled", status.getLastFailedReason());
   }
 
-  // Nobody to send to in the whole tick reads not attempted, with why, and starts no streak.
+  // Nobody to send to in the whole turn reads not attempted, with why, and starts no streak.
   @Test
-  void aTickThatReachedNobodyReadsNotAttempted() {
-    TickHealth health = new TickHealth();
+  void aTurnThatReachedNobodyReadsNotAttempted() {
+    TurnHealth health = new TurnHealth();
     health.nobodyToSendTo(owners, NO_OWNERS);
     health.nobodyToSendTo(owners, NO_OWNERS);
 
@@ -127,8 +127,8 @@ class HealthAttributionTest {
 
   // It is the weakest outcome: one event that reached someone is enough to read delivered.
   @Test
-  void aTickThatReachedSomeoneReadsActiveWhateverElseFoundNobody() {
-    TickHealth health = new TickHealth();
+  void aTurnThatReachedSomeoneReadsActiveWhateverElseFoundNobody() {
+    TurnHealth health = new TurnHealth();
     health.nobodyToSendTo(owners, NO_OWNERS);
     health.delivered(owners, "alice");
     health.nobodyToSendTo(owners, NO_OWNERS);
@@ -141,24 +141,24 @@ class HealthAttributionTest {
     long since = 1_789_983_600_000L;
     DestinationHealth before =
         new DestinationHealth().withConsecutiveFailedTicks(11).withFailingSince(since);
-    SubscriptionStatus thisTick =
+    SubscriptionStatus thisTurn =
         new SubscriptionStatus()
             .withStatus(SubscriptionStatus.Status.FAILED)
             .withLastFailedReason("1 of 9 recipients failed. bob: Connection refused")
             .withTimestamp(since + 1);
 
-    DestinationHealth after = HealthStreak.after(before, DestinationOutcome.failed(thisTick));
+    DestinationHealth after = HealthStreak.after(before, DestinationOutcome.failed(thisTurn));
 
     assertEquals(12, after.getConsecutiveFailedTicks());
     assertEquals(
-        "1 of 9 recipients failed. bob: Connection refused, failing for 12 ticks since "
+        "1 of 9 recipients failed. bob: Connection refused, failed 12 times in a row since "
             + Instant.ofEpochMilli(since).truncatedTo(ChronoUnit.MINUTES),
         after.getStatus().getLastFailedReason());
   }
 
   @Test
-  void firstFailingTickSaysNoStreak() {
-    SubscriptionStatus thisTick =
+  void firstFailingTurnSaysNoStreak() {
+    SubscriptionStatus thisTurn =
         new SubscriptionStatus()
             .withStatus(SubscriptionStatus.Status.FAILED)
             .withLastFailedReason("Connection refused")
@@ -166,16 +166,16 @@ class HealthAttributionTest {
 
     assertEquals(
         "Connection refused",
-        HealthStreak.after(null, DestinationOutcome.failed(thisTick))
+        HealthStreak.after(null, DestinationOutcome.failed(thisTurn))
             .getStatus()
             .getLastFailedReason());
   }
 
-  // A mail server that is off is not the destination failing, however many ticks it lasts.
+  // A mail server that is off is not the destination failing, however many turns it lasts.
   @Test
-  void threeNotAttemptedTicksCarryNoStreak() {
+  void threeNotAttemptedTurnsCarryNoStreak() {
     DestinationHealth health = null;
-    for (int tick = 0; tick < 3; tick++) {
+    for (int turn = 0; turn < 3; turn++) {
       health = HealthStreak.after(health, notAttempted());
     }
 
@@ -184,7 +184,7 @@ class HealthAttributionTest {
   }
 
   @Test
-  void aFailureAfterNotAttemptedTicksStartsItsOwnStreak() {
+  void aFailureAfterNotAttemptedTurnsStartsItsOwnStreak() {
     DestinationHealth health = HealthStreak.after(null, notAttempted());
     health = HealthStreak.after(health, notAttempted());
 
@@ -205,11 +205,11 @@ class HealthAttributionTest {
     assertNull(after.getFailingSince());
   }
 
-  // What a tick learns later, that the channel stopped or that a team could not be read, never
+  // What a turn learns later, that the channel stopped or that a team could not be read, never
   // hides a recipient that failed earlier in it.
   @Test
   void aFailureIsNotHiddenByALaterNotAttemptedOrLookupFailure() {
-    TickHealth health = new TickHealth();
+    TurnHealth health = new TurnHealth();
     health.failed(owners, "bob", "bob", "Connection refused", null);
     health.notAttempted(owners, "email", Cause.CHANNEL_UNAVAILABLE, MAIL_SERVER_OFF);
     health.lookupFailed(owners, "team A: no answer");
@@ -222,10 +222,10 @@ class HealthAttributionTest {
         outcome.status().getLastFailedReason());
   }
 
-  // A channel that failed as a whole reached nobody, whatever else the tick delivered.
+  // A channel that failed as a whole reached nobody, whatever else the turn delivered.
   @Test
   void aChannelFailureReadsFailedAndStartsAStreak() {
-    TickHealth health = new TickHealth();
+    TurnHealth health = new TurnHealth();
     health.delivered(owners, "alice");
     health.channelFailed(owners, "template helper blew up");
 
@@ -238,7 +238,7 @@ class HealthAttributionTest {
 
   @Test
   void aChannelFailureIsNotHiddenByALaterDeliveryOrLookupFailure() {
-    TickHealth health = new TickHealth();
+    TurnHealth health = new TurnHealth();
     health.channelFailed(owners, "template helper blew up");
     health.lookupFailed(owners, "team A: no answer");
     health.delivered(owners, "alice");
@@ -249,21 +249,9 @@ class HealthAttributionTest {
         outcomes(health).get(owners).status().getLastFailedReason());
   }
 
-  // Its reason starts like one, but a target that could not be reached earlier in the tick failed.
-  @Test
-  void unreachableEarlierInThisTickStillCountsAsAFailure() {
-    TickHealth health = new TickHealth();
-    health.failed(owners, "bob", "bob", "Not attempted: unreachable earlier in this tick", null);
-
-    DestinationOutcome outcome = outcomes(health).get(owners);
-
-    assertEquals(DestinationOutcome.Kind.FAILED, outcome.kind());
-    assertEquals(1, HealthStreak.after(null, outcome).getConsecutiveFailedTicks());
-  }
-
   @Test
   void aChannelThatWasNotAttemptedIsNamedOnce() {
-    TickHealth health = new TickHealth();
+    TurnHealth health = new TurnHealth();
     health.notAttempted(owners, "email", Cause.CHANNEL_UNAVAILABLE, MAIL_SERVER_OFF);
     health.notAttempted(UUID.randomUUID(), "email", Cause.CHANNEL_UNAVAILABLE, MAIL_SERVER_OFF);
 
@@ -281,13 +269,13 @@ class HealthAttributionTest {
         .withTimestamp(2L);
   }
 
-  private static Map<UUID, DestinationOutcome> outcomes(TickHealth health) {
+  private static Map<UUID, DestinationOutcome> outcomes(TurnHealth health) {
     Map<UUID, DestinationOutcome> reported = new HashMap<>();
     health.reportTo(reported::put);
     return reported;
   }
 
-  private static Map<UUID, SubscriptionStatus> reported(TickHealth health) {
+  private static Map<UUID, SubscriptionStatus> reported(TurnHealth health) {
     Map<UUID, SubscriptionStatus> reported = new HashMap<>();
     health.reportTo((destinationId, outcome) -> reported.put(destinationId, outcome.status()));
     return reported;

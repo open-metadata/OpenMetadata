@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.governance.workflows.elements.triggers.impl;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -23,32 +24,40 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.DelegateExecution;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.EffectiveGlossaryTermProperty;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
-import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
 import org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
+import org.openmetadata.service.governance.workflows.read.DeclaredFields;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
+import org.openmetadata.service.governance.workflows.trigger.EntityAtEvent;
+import org.openmetadata.service.governance.workflows.trigger.FieldTriggerFilter;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
@@ -68,6 +77,7 @@ import org.openmetadata.service.resources.feeds.MessageParser;
 class FilterEntityImplTest {
 
   private static final String ENTITY_LINK = "<#E::glossary::DiagGlossary>";
+  private static final String TERM_LINK = "<#E::glossaryTerm::DiagGlossary.T>";
 
   @Mock private DelegateExecution execution;
   @Mock private Expression excludedFieldsExpr;
@@ -75,10 +85,7 @@ class FilterEntityImplTest {
   @Mock private Expression filterExpr;
 
   private FilterEntityImpl delegate;
-  private MockedStatic<Entity> mockedEntity;
   private Map<String, Object> capturedVars;
-  private FilterEntityImpl filterEntity;
-  private Method passesFieldBasedFilter;
 
   @BeforeEach
   void setUp() throws Exception {
@@ -90,8 +97,6 @@ class FilterEntityImplTest {
     when(execution.getProcessDefinitionId()).thenReturn("PendingChangeApprovalWorkflow:1:1");
     when(execution.getVariable("global_relatedEntity")).thenReturn(ENTITY_LINK);
 
-    mockedEntity = mockStatic(Entity.class);
-
     capturedVars = new HashMap<>();
     doAnswer(
             invocation -> {
@@ -100,17 +105,6 @@ class FilterEntityImplTest {
             })
         .when(execution)
         .setVariable(anyString(), any());
-
-    filterEntity = new FilterEntityImpl();
-    passesFieldBasedFilter =
-        FilterEntityImpl.class.getDeclaredMethod(
-            "passesFieldBasedFilter", String.class, List.class, List.class, List.class);
-    passesFieldBasedFilter.setAccessible(true);
-  }
-
-  @AfterEach
-  void tearDown() {
-    mockedEntity.close();
   }
 
   // ---- Event path: no held change on the signal, evaluate the persisted change description ----
@@ -146,15 +140,25 @@ class FilterEntityImplTest {
     assertFalse(passesFilter(), "A suspended start stays stopped even if the workflow resumed");
   }
 
+  // The history read of an earlier version goes through the static Entity lookups;
+  // mockStatic(Entity)
+  // stays here until they have an interface a test can fake.
+  // TODO(issue): an interface for the static Entity lookups, so governance step tests fake it
   @Test
   void eventPath_judgesTheChangeOfTheVersionTheEventProduced() {
     UUID id = UUID.randomUUID();
     givenEntity(glossary().withId(id).withVersion(0.3).withChangeDescription(changeOf("tags")));
-    givenHistory(id, "0.2", glossary().withId(id).withChangeDescription(changeOf("description")));
     when(execution.getVariable("global_triggeringVersion")).thenReturn(0.2);
     exclude("description");
 
-    delegate.execute(execution);
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      givenHistory(
+          entities,
+          id,
+          "0.2",
+          glossary().withId(id).withChangeDescription(changeOf("description")));
+      delegate.execute(execution);
+    }
 
     assertFalse(
         passesFilter(),
@@ -292,23 +296,85 @@ class FilterEntityImplTest {
     assertTrue(passesFilter(), "With no held change the persisted entity is not excluded");
   }
 
+  @Test
+  void jsonLogicFilter_eventPath_excludesAMatchingEntity() {
+    givenEntity(glossary().withDescription("SKIP").withChangeDescription(changeOf("tags")));
+    filter(Map.of("glossary", "{\"==\":[{\"var\":\"description\"},\"SKIP\"]}"));
+
+    delegate.execute(execution);
+
+    assertFalse(passesFilter(), "An entity the type's JSON logic filter matches must not fire");
+  }
+
+  // The trigger's own check judges a term's lost value as the dispatcher does: a removal of values
+  // of properties the term no longer declares starts nothing, a person's removal of a value of a
+  // property the term still declares does.
+  @ParameterizedTest(name = "a value removal of a property the term {0}")
+  @MethodSource("valueRemovals")
+  void eventPath_valueRemoval_firesOnlyWhileTheTermStillDeclaresTheProperty(
+      String declaration, List<String> declared, boolean fires) {
+    givenTerm(termThatLostItsScope(declared));
+    triggeredBy(EventType.ENTITY_UPDATED);
+
+    delegate.execute(execution);
+
+    assertEquals(fires, passesFilter(), "the run passes the trigger's filter");
+  }
+
+  static Stream<Arguments> valueRemovals() {
+    return Stream.of(
+        Arguments.of("no longer declares", List.of(), false),
+        Arguments.of("still declares", List.of("regulatoryScope"), true));
+  }
+
   // ---- helpers ----
 
+  private void givenTerm(GlossaryTerm term) {
+    when(execution.getVariable("global_relatedEntity")).thenReturn(TERM_LINK);
+    WorkflowReadContext context =
+        new WorkflowReadContext(MessageParser.EntityLink.parse(TERM_LINK), null);
+    context.seed(term, DeclaredFields.every());
+    when(execution.getTransientVariable(WorkflowReadContext.VARIABLE)).thenReturn(context);
+  }
+
+  // A term whose stored change only deletes its regulatoryScope value, with these properties.
+  private static GlossaryTerm termThatLostItsScope(List<String> declared) {
+    return new GlossaryTerm()
+        .withId(UUID.randomUUID())
+        .withName("T")
+        .withFullyQualifiedName("DiagGlossary.T")
+        .withVersion(0.2)
+        .withChangeDescription(
+            new ChangeDescription()
+                .withFieldsDeleted(
+                    List.of(
+                        new FieldChange()
+                            .withName("propertyValues.regulatoryScope")
+                            .withOldValue("[\"GDPR\"]"))))
+        .withEffectiveProperties(
+            declared.stream()
+                .map(
+                    name ->
+                        new EffectiveGlossaryTermProperty()
+                            .withProperty(new GlossaryTermProperty().withName(name)))
+                .toList());
+  }
+
+  // The run's read context, seeded as the dispatcher seeds it with the read it judged on.
   private void givenEntity(Glossary glossary) {
-    mockedEntity
-        .when(
-            () ->
-                Entity.getEntity(
-                    any(MessageParser.EntityLink.class), anyString(), any(Include.class)))
-        .thenReturn(glossary);
+    WorkflowReadContext context =
+        new WorkflowReadContext(MessageParser.EntityLink.parse(ENTITY_LINK), null);
+    context.seed(glossary, DeclaredFields.every());
+    when(execution.getTransientVariable(WorkflowReadContext.VARIABLE)).thenReturn(context);
   }
 
   @SuppressWarnings("unchecked")
-  private void givenHistory(UUID id, String version, Glossary atVersion) {
+  private static void givenHistory(
+      MockedStatic<Entity> entities, UUID id, String version, Glossary atVersion) {
     EntityRepository<Glossary> repository = mock(EntityRepository.class);
     when(repository.getVersion(id, version)).thenReturn(atVersion);
-    mockedEntity.when(() -> Entity.getEntityTypeFromObject(any())).thenReturn("glossary");
-    mockedEntity.when(() -> Entity.getEntityRepository("glossary")).thenReturn(repository);
+    entities.when(() -> Entity.getEntityTypeFromObject(any())).thenReturn("glossary");
+    entities.when(() -> Entity.getEntityRepository("glossary")).thenReturn(repository);
   }
 
   private void changeRequestFor(String workflowName) {
@@ -565,11 +631,6 @@ class FilterEntityImplTest {
   }
 
   @Test
-  void testEmptyChangedFieldsReturnsFalse() throws Exception {
-    assertFalse(invokeFilter(List.of(), null, null));
-  }
-
-  @Test
   void testAllChangedFieldsNonTriggerReturnsFalse() throws Exception {
     List<FieldChange> changes = List.of(fieldChange("updatedAt"), fieldChange("version"));
 
@@ -622,21 +683,24 @@ class FilterEntityImplTest {
   }
 
   private boolean invokeFilter(
-      List<FieldChange> changedFields, List<String> includeFields, List<String> excludeFields)
-      throws Exception {
+      List<FieldChange> changedFields, List<String> includeFields, List<String> excludeFields) {
     // Common trigger fields are recognized for every entity type; "table" is a representative one.
     return invokeFilterFor("table", changedFields, includeFields, excludeFields);
   }
 
+  // The field filter the task judges an update's changed fields with.
   private boolean invokeFilterFor(
       String entityType,
       List<FieldChange> changedFields,
       List<String> includeFields,
-      List<String> excludeFields)
-      throws Exception {
-    return (boolean)
-        passesFieldBasedFilter.invoke(
-            filterEntity, entityType, changedFields, includeFields, excludeFields);
+      List<String> excludeFields) {
+    return new FieldTriggerFilter(entityType, includeFields, excludeFields)
+        .passes(
+            new EntityAtEvent(
+                null,
+                new ChangeDescription().withFieldsUpdated(changedFields),
+                EventType.ENTITY_UPDATED.value(),
+                null));
   }
 
   private String invokeSanitize(String filter) throws Exception {

@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 
 /**
  * Nobody edited the entity a parent's change starts, so its runs act as the governance bot: a
@@ -36,7 +36,7 @@ class InheritedChangeDispatcherTest {
         InheritedChangeDispatcher.variables(
             "glossaryTerm", UUID.randomUUID(), "Business.Revenue", CHANGE, null);
 
-    assertEquals(WorkflowEventConsumer.GOVERNANCE_BOT, variables.get("global_updatedBy"));
+    assertEquals(WorkflowEventChecks.GOVERNANCE_BOT, variables.get("global_updatedBy"));
     assertFalse(variables.containsKey("global_changedByBot"));
   }
 
@@ -46,7 +46,7 @@ class InheritedChangeDispatcherTest {
         InheritedChangeDispatcher.variables(
             "glossaryTerm", UUID.randomUUID(), "Business.Revenue", CHANGE, "ScraperBot");
 
-    assertEquals(WorkflowEventConsumer.GOVERNANCE_BOT, variables.get("global_updatedBy"));
+    assertEquals(WorkflowEventChecks.GOVERNANCE_BOT, variables.get("global_updatedBy"));
     assertEquals("ScraperBot", variables.get("global_changedByBot"));
   }
 }

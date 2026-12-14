@@ -8,7 +8,6 @@ import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.events.consumer.ConsumerKind;
 
 /**
  * What an alert has handled and what it has still to read, answered the way its consumer works. A
@@ -41,11 +40,12 @@ public sealed interface AlertProgress {
     Predicate<ChangeEvent> since(EventSubscription alert, Long startingTimestamp);
   }
 
-  static AlertProgress of(EventSubscription alert) {
+  /** {@code readsChangeEvents} says how the alert's consumer works, which alerting decides. */
+  static AlertProgress of(EventSubscription alert, boolean readsChangeEvents) {
     // The position first, so the latest offset, read after it, is never behind it.
     EventSubscriptionOffset position = AlertRecord.positionOrLatest(alert.getId());
     long latest = Entity.getCollectionDAO().changeEventDAO().getLatestOffset();
-    return ConsumerKind.of(alert).readsChangeEvents()
+    return readsChangeEvents
         ? readerOf(alert, position, latest)
         : new MakesItsOwnWork(alert.getId(), position, latest);
   }

@@ -22,11 +22,13 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.entity.events.StatusContext;
+import org.openmetadata.schema.entity.events.SubscriptionStatus;
 import org.openmetadata.schema.entity.events.TestDestinationStatus;
 import org.openmetadata.schema.entity.events.authentication.WebhookBearerAuth;
 import org.openmetadata.schema.entity.events.authentication.WebhookOAuth2Config;
@@ -34,6 +36,8 @@ import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Webhook;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.alerting.channel.Destination;
+import org.openmetadata.service.alerting.channel.Refusal;
+import org.openmetadata.service.alerting.channel.SendFailed;
 import org.openmetadata.service.events.consumer.EventPublisherException;
 import org.openmetadata.service.security.SecurityUtil;
 import org.openmetadata.service.util.OAuth2TokenManager;
@@ -46,6 +50,10 @@ import org.openmetadata.service.util.OAuth2TokenManager;
  * {@code ConfigSecrets} has already decrypted for it.
  */
 public final class WebhookRequests {
+  private static final int TOO_MANY_REQUESTS = 429;
+  private static final int SERVICE_UNAVAILABLE = 503;
+  private static final String RETRY_AFTER = "Retry-After";
+
   /**
    * Headers a caller must not set: hop-by-hop headers and Host belong to the transport, and the
    * cloud metadata headers exist only to make a metadata service answer.
@@ -151,7 +159,7 @@ public final class WebhookRequests {
         response.getStatusInfo());
 
     StatusContext statusContext = createStatusContext(response);
-    handleStatus(destination, attemptTime, statusContext);
+    SubscriptionStatus left = handleStatus(destination, attemptTime, statusContext);
 
     // Throw exception for non-2xx responses to ensure proper error handling
     int statusCode = statusContext.getStatusCode();
@@ -160,7 +168,7 @@ public final class WebhookRequests {
           String.format(
               "Webhook delivery failed with HTTP %d: %s",
               statusCode, statusContext.getStatusInfo());
-      throw new EventPublisherException(errorMessage);
+      throw new SendFailed(errorMessage, left, refusalOf(response));
     }
   }
 
@@ -196,21 +204,31 @@ public final class WebhookRequests {
     destination.setStatusForTestDestination(testStatus, statusContext);
   }
 
-  private static void handleStatus(
+  private static SubscriptionStatus handleStatus(
       Destination<ChangeEvent> destination, long attemptTime, StatusContext statusContext) {
     int statusCode = statusContext.getStatusCode();
     String statusInfo = statusContext.getStatusInfo();
-
+    SubscriptionStatus left;
     if (statusCode >= 200 && statusCode < 300) {
       // 2xx response codes are considered successful
-      destination.setSuccessStatus(System.currentTimeMillis());
+      left = destination.setSuccessStatus(System.currentTimeMillis());
     } else if (statusCode >= 300 && statusCode < 400) {
       // 3xx response/redirection is not allowed for callback. Set the webhook state as in error
-      destination.setErrorStatus(attemptTime, statusCode, statusInfo);
+      left = destination.setErrorStatus(attemptTime, statusCode, statusInfo);
     } else {
       // 4xx, 5xx response retry delivering events after timeout
-      destination.setAwaitingRetry(attemptTime, statusCode, statusInfo);
+      left = destination.setAwaitingRetry(attemptTime, statusCode, statusInfo);
     }
+    return left;
+  }
+
+  // A target that is busy says so with 429 or 503, often with how long to wait.
+  private static Optional<Refusal> refusalOf(Response response) {
+    int status = response.getStatus();
+    boolean refused = status == TOO_MANY_REQUESTS || status == SERVICE_UNAVAILABLE;
+    return refused
+        ? Optional.of(Refusal.of(status, response.getHeaderString(RETRY_AFTER)))
+        : Optional.empty();
   }
 
   private static StatusContext createStatusContext(Response response) {

@@ -31,6 +31,7 @@ import io.dropwizard.jetty.HttpConnectorFactory;
 import io.dropwizard.jetty.HttpsConnectorFactory;
 import io.dropwizard.jetty.MutableServletContextHandler;
 import io.dropwizard.lifecycle.Managed;
+import io.micrometer.core.instrument.Metrics;
 import io.socket.engineio.server.EngineIoServerOptions;
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
@@ -101,7 +102,10 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.VersionUtils;
 import org.openmetadata.search.IndexMappingLoader;
+import org.openmetadata.service.alerting.AlertingLifecycle;
 import org.openmetadata.service.alerting.channel.Channels;
+import org.openmetadata.service.alerting.consumer.AlertConsumerSource;
+import org.openmetadata.service.alerting.consumer.AlertParts;
 import org.openmetadata.service.apps.ApplicationContext;
 import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.apps.McpServerProvider;
@@ -109,6 +113,8 @@ import org.openmetadata.service.apps.bundles.searchIndex.distributed.Distributed
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.ServerIdentityResolver;
 import org.openmetadata.service.apps.scheduler.AppScheduler;
 import org.openmetadata.service.audit.AuditLogRepository;
+import org.openmetadata.service.audit.AuditLogSource;
+import org.openmetadata.service.audit.StoredBotUsers;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.cache.CacheInvalidationPubSub;
 import org.openmetadata.service.clients.llm.LlmConfigHolder;
@@ -128,7 +134,9 @@ import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.csv.CsvImportExportJobHandler;
 import org.openmetadata.service.events.EventFilter;
 import org.openmetadata.service.events.consumer.ServerStopping;
-import org.openmetadata.service.events.consumer.schedule.EventSubscriptionScheduler;
+import org.openmetadata.service.events.consumer.bootstrap.ConsumerRuntimeAssembly;
+import org.openmetadata.service.events.consumer.bootstrap.ServerContext;
+import org.openmetadata.service.events.consumer.runtime.ConsumerRuntime;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.CatalogGenericExceptionMapper;
 import org.openmetadata.service.exception.ConstraintViolationExceptionMapper;
@@ -141,6 +149,7 @@ import org.openmetadata.service.governance.approval.ChangeRequestRecoverySchedul
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.inheritance.InheritedChangeFanOut;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowDispatcherSource;
 import org.openmetadata.service.jdbi3.BulkExecutor;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityCacheRepair;
@@ -245,6 +254,7 @@ import org.openmetadata.service.swagger.SwaggerBundleConfiguration;
 import org.openmetadata.service.tasks.DerivedAssigneeRefreshJob;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.CustomParameterNameProvider;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 import org.openmetadata.service.util.PerRequestContextCleanupFilter;
 import org.openmetadata.service.util.StartupTimer;
 import org.openmetadata.service.util.incidentSeverityClassifier.IncidentSeverityClassifierInterface;
@@ -389,7 +399,8 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     EntityRepository.initCaches(cacheConfig);
     SubjectCache.initCaches(cacheConfig.getAuthCacheMaxEntries());
     PolicyPushdownCache.resize(cacheConfig.getRbacCacheMaxEntries());
-    auditLogRepository = new AuditLogRepository(Entity.getCollectionDAO());
+    auditLogRepository =
+        new AuditLogRepository(Entity.getCollectionDAO().auditLogDAO(), new StoredBotUsers());
     Entity.setAuditLogRepository(auditLogRepository);
     ResourceRegistry.addResource(
         Entity.AUDIT_LOG, List.of(MetadataOperation.AUDIT_LOGS), Collections.emptySet());
@@ -530,6 +541,8 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
         .lifecycle()
         .manage(RdfDisabledMark.atStop(catalogConfig.getRdfConfiguration(), jdbi));
     environment.lifecycle().manage(new ManagedShutdown());
+    // After the database pool, so it stops before the pool closes.
+    environment.lifecycle().manage(changeEventConsumers(catalogConfig));
 
     JobHandlerRegistry registry = getJobHandlerRegistry();
     environment
@@ -1720,6 +1733,21 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
     openMetadataApplication.run(args);
   }
 
+  private ConsumerRuntime changeEventConsumers(OpenMetadataApplicationConfig catalogConfig) {
+    ServerContext server = new ServerContext(jdbi, catalogConfig);
+    return ConsumerRuntimeAssembly.build(
+        new ConsumerRuntimeAssembly.Server(
+            server,
+            catalogConfig.getDataSourceFactory().getMaxSize(),
+            Metrics.globalRegistry,
+            PerRequestContextCleaner::clear,
+            ServerStopping::isSet),
+        List.of(
+            new AuditLogSource(),
+            new AlertConsumerSource(server, AlertParts.stored()),
+            new WorkflowDispatcherSource()));
+  }
+
   public static class ManagedShutdown implements Managed {
 
     @Override
@@ -1733,7 +1761,7 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
       LOG.info("Cache with Id Stats {}", EntityRepository.CACHE_WITH_ID.stats());
       LOG.info("Cache with name Stats {}", EntityRepository.CACHE_WITH_NAME.stats());
       EntityCacheRepair.shutdown();
-      EventSubscriptionScheduler.shutDown();
+      AlertingLifecycle.shutDown();
       Channels.closeTransports();
       RdfUpdater.stop();
       AsyncService.getInstance().shutdown();

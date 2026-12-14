@@ -59,7 +59,7 @@ final class ForkedServerConfig {
       Ports ports,
       Map<String, String> credentialVerification)
       throws IOException {
-    return render(baseYaml, suite, ports, credentialVerification, null);
+    return render(baseYaml, suite, ports, credentialVerification, new Overrides(null, null, null));
   }
 
   /**
@@ -73,11 +73,33 @@ final class ForkedServerConfig {
       Map<String, String> credentialVerification,
       String fernetKey)
       throws IOException {
+    return render(
+        baseYaml, suite, ports, credentialVerification, new Overrides(fernetKey, null, null));
+  }
+
+  /** What a node sets apart from the suite; each {@code null} keeps the suite's value. */
+  record Overrides(
+      String fernetKey, ForkedServerNode.Database database, String searchAlias, Integer poolSize) {
+    Overrides(String fernetKey, ForkedServerNode.Database database, String searchAlias) {
+      this(fernetKey, database, searchAlias, null);
+    }
+  }
+
+  static String render(
+      Path baseYaml,
+      OpenMetadataApplicationConfig suite,
+      Ports ports,
+      Map<String, String> credentialVerification,
+      Overrides overrides)
+      throws IOException {
     ObjectNode root = (ObjectNode) YAML.readTree(baseYaml.toFile());
     setPorts(root, ports);
-    setDatabase(root, suite);
-    setSharedKeys(root, suite, fernetKey);
-    setBackingServices(root, suite);
+    setDatabase(root, suite, overrides.database());
+    if (overrides.poolSize() != null) {
+      ((ObjectNode) root.path("database")).put("maxSize", overrides.poolSize());
+    }
+    setSharedKeys(root, suite, overrides.fernetKey());
+    setBackingServices(root, suite, overrides.searchAlias());
     ObjectNode verification = (ObjectNode) JSON.valueToTree(suite.getCredentialVerification());
     credentialVerification.forEach(verification::put);
     root.set("credentialVerification", verification);
@@ -93,13 +115,14 @@ final class ForkedServerConfig {
     return (ObjectNode) ((ArrayNode) root.path("server").path(kind)).get(0);
   }
 
-  private static void setDatabase(ObjectNode root, OpenMetadataApplicationConfig suite) {
+  private static void setDatabase(
+      ObjectNode root, OpenMetadataApplicationConfig suite, ForkedServerNode.Database own) {
     DataSourceFactory source = suite.getDataSourceFactory();
     ObjectNode database = (ObjectNode) root.path("database");
     database.put("driverClass", source.getDriverClass());
-    database.put("url", source.getUrl());
-    database.put("user", source.getUser());
-    database.put("password", source.getPassword());
+    database.put("url", own == null ? source.getUrl() : own.url());
+    database.put("user", own == null ? source.getUser() : own.user());
+    database.put("password", own == null ? source.getPassword() : own.password());
     database.put("maxSize", POOL_MAX);
     database.put("minSize", POOL_MIN);
     database.put("initialSize", POOL_MIN);
@@ -119,8 +142,13 @@ final class ForkedServerConfig {
             fernetKey != null ? fernetKey : suite.getFernetConfiguration().getFernetKey());
   }
 
-  private static void setBackingServices(ObjectNode root, OpenMetadataApplicationConfig suite) {
-    root.set("elasticsearch", JSON.valueToTree(suite.getElasticSearchConfiguration()));
+  private static void setBackingServices(
+      ObjectNode root, OpenMetadataApplicationConfig suite, String searchAlias) {
+    ObjectNode search = JSON.valueToTree(suite.getElasticSearchConfiguration());
+    if (searchAlias != null) {
+      search.put("clusterAlias", searchAlias);
+    }
+    root.set("elasticsearch", search);
     root.set("cache", JSON.valueToTree(suite.getCacheConfig()));
     root.set("migrationConfiguration", JSON.valueToTree(suite.getMigrationConfiguration()));
     RdfConfiguration rdf = suite.getRdfConfiguration();

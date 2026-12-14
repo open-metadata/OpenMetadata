@@ -35,7 +35,7 @@ import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.ApprovalStep;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Votes;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.governance.workflows.WorkflowRerun;
 import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jdbi3.TaskRepository;
@@ -206,7 +206,7 @@ public final class DerivedAssigneeRefresh {
    */
   static boolean followsTheRule(final Task task, final ApprovalStep step) {
     return holdsWhatTheRulePublished(task, step)
-        || WorkflowEventConsumer.GOVERNANCE_BOT.equals(task.getUpdatedBy());
+        || WorkflowEventChecks.GOVERNANCE_BOT.equals(task.getUpdatedBy());
   }
 
   /** Voters leave the assignees as they vote, so they are the only difference a step allows. */
@@ -252,7 +252,7 @@ public final class DerivedAssigneeRefresh {
           null,
           null,
           "Approved automatically: nobody is left to ask after the owners or reviewers changed",
-          WorkflowEventConsumer.GOVERNANCE_BOT);
+          WorkflowEventChecks.GOVERNANCE_BOT);
     } catch (RuntimeException e) {
       undoAutomaticApproval(step, e);
       throw e;

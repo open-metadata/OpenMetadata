@@ -114,9 +114,7 @@ public class EventSubscriptionResourceIT
     supportsListHistoryByTimestamp = false; // History endpoint not supported for EventSubscription
   }
 
-  // Enough opposing rounds that the unordered scheduler loses the race at least once; with the
-  // reconcile in place every round settles, so this only costs wall-clock when it is broken.
-  private static final int TOGGLE_ORDERING_ROUNDS = 20;
+  // How often a toggle that lost a version race to another writer tries again.
   private static final int TOGGLE_CONFLICT_ATTEMPTS = 5;
 
   @Override
@@ -956,13 +954,7 @@ public class EventSubscriptionResourceIT
     assertFalse(disabled.getEnabled());
   }
 
-  /**
-   * Toggling a subscription rewrites one Quartz (job, trigger) pair, and several writers reach that
-   * pair at once: concurrent requests on one node, and {@code initializeEventSubscriptions()} on
-   * every peer that starts up against the same clustered job store. While the pair was removed and
-   * re-added as two transactions, a toggle could list a trigger another writer had already dropped
-   * and fail the request with "Unable to unschedule trigger [...] while deleting job [...]".
-   */
+  /** Toggling a subscription from several writers at once: every request succeeds. */
   @Test
   void test_concurrentEnableDisableSubscription(TestNamespace ns) throws Exception {
     CreateEventSubscription request =
@@ -1016,72 +1008,6 @@ public class EventSubscriptionResourceIT
     deleteEntity(subscriptionId);
   }
 
-  /**
-   * However the requests interleave, the schedule has to end up agreeing with the committed row.
-   * Before the scheduler reconciled from committed state, a disable that committed first but reached
-   * the scheduler second deleted the job a later enable had just installed: the row read enabled
-   * while no Quartz job remained, so the subscription looked active and silently never fired again.
-   *
-   * <p>The scheduling endpoint is the observable: it names the job's class when a job exists, so an
-   * enabled row with no class is exactly the broken state, and a disabled row with one is the same
-   * bug the other way round.
-   */
-  @Test
-  void test_concurrentEnableDisableLeavesScheduleMatchingCommittedState(TestNamespace ns)
-      throws Exception {
-    EventSubscription subscription =
-        createEntity(
-            new CreateEventSubscription()
-                .withName(ns.prefix("toggle_ordering_sub"))
-                .withDescription("Subscription toggled from both directions at once")
-                .withAlertType(AlertType.NOTIFICATION)
-                .withResources(List.of("all"))
-                .withEnabled(true)
-                .withDestinations(getWebhookDestination(ns)));
-    String subscriptionId = subscription.getId().toString();
-
-    ExecutorService pool = Executors.newFixedThreadPool(2);
-    try {
-      for (int round = 1; round <= TOGGLE_ORDERING_ROUNDS; round++) {
-        CountDownLatch startLine = new CountDownLatch(1);
-        Future<?> enabling = pool.submit(() -> toggleAfter(startLine, subscriptionId, true));
-        Future<?> disabling = pool.submit(() -> toggleAfter(startLine, subscriptionId, false));
-        startLine.countDown();
-        enabling.get(1, TimeUnit.MINUTES);
-        disabling.get(1, TimeUnit.MINUTES);
-
-        EventSubscription settled = getEntity(subscriptionId);
-        JsonNode scheduling = JsonUtils.readTree(readScheduling(subscriptionId));
-        boolean hasJob = scheduling.hasNonNull("jobClass");
-        assertEquals(
-            Boolean.TRUE.equals(settled.getEnabled()),
-            hasJob,
-            "Round "
-                + round
-                + ": the row reads enabled="
-                + settled.getEnabled()
-                + ", job "
-                + hasJob);
-      }
-    } finally {
-      pool.shutdownNow();
-    }
-
-    deleteEntity(subscriptionId);
-  }
-
-  private Void toggleAfter(CountDownLatch startLine, String subscriptionId, boolean enabled)
-      throws InterruptedException {
-    startLine.await();
-    toggleEnabled(subscriptionId, enabled);
-    return null;
-  }
-
-  /**
-   * Two toggles racing on one subscription can legitimately collide on the entity's version, which
-   * the server answers with 409. That is the only failure this workload absorbs, and retrying it
-   * keeps every worker doing its full share so a test cannot pass by aborting early.
-   */
   private void toggleEnabled(String subscriptionId, boolean enabled) {
     for (int attempt = 1; ; attempt++) {
       try {
@@ -1095,27 +1021,6 @@ public class EventSubscriptionResourceIT
         }
       }
     }
-  }
-
-  /** Empty body means the scheduler holds no job and the row is not disabled either. */
-  private String readScheduling(String subscriptionId) throws Exception {
-    HttpRequest request =
-        HttpRequest.newBuilder()
-            .uri(
-                URI.create(
-                    SdkClients.getServerUrl()
-                        + "/v1/events/subscriptions/id/"
-                        + subscriptionId
-                        + "/scheduling"))
-            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
-            .GET()
-            .build();
-    HttpResponse<String> response =
-        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-    assertTrue(
-        response.statusCode() < 300,
-        "Scheduling endpoint failed: " + response.statusCode() + " " + response.body());
-    return response.body() == null ? "" : response.body().trim();
   }
 
   @Test

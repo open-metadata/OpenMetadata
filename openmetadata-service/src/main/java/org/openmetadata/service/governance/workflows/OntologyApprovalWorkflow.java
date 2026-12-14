@@ -19,6 +19,7 @@ import org.openmetadata.schema.type.TaskReviewVoteDecision;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
 import org.openmetadata.service.jdbi3.OntologyEntityRepository;
 import org.openmetadata.service.jdbi3.OntologyReleaseRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
@@ -49,7 +50,7 @@ public final class OntologyApprovalWorkflow {
       throw new BadRequestException("Submit the whole ontology release for approval");
     }
     if (!update && isReview(task)) {
-      try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+      try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
         repository(task).prepareReview(task);
       }
     }
@@ -57,7 +58,7 @@ public final class OntologyApprovalWorkflow {
 
   public static void start(final Task task) {
     if (isReview(task)) {
-      try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+      try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
         repository(task).startReview(task);
       }
       trackExecution(task.getId(), null);
@@ -86,7 +87,7 @@ public final class OntologyApprovalWorkflow {
 
   public static void validate(final Task task, final String user) {
     if (isReview(task)) {
-      try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+      try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
         repository(task).validateReview(task, user);
       }
     }
@@ -97,7 +98,7 @@ public final class OntologyApprovalWorkflow {
   }
 
   public static void validateRuntime(final Task task) {
-    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+    try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
       repository(task).validateRuntimeReview(task);
     }
   }
@@ -161,7 +162,7 @@ public final class OntologyApprovalWorkflow {
     final TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     return tasks.executeInTransaction(
         () -> {
-          try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+          try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
             lockTarget(task);
             final Task current =
                 tasks.get(null, task.getId(), tasks.getFields("*"), Include.ALL, false);

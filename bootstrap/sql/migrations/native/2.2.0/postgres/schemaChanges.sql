@@ -90,3 +90,92 @@ ALTER TABLE task_entity
 
 CREATE INDEX IF NOT EXISTS idx_task_test_case_class
   ON task_entity (testcaseclassid) WHERE testcaseclassid IS NOT NULL;
+
+-- Change event consumers (ADR:2026-12-09-a-change-event-consumer-is-owned-by-a-lease-per-turn).
+-- One claim row per consumer: the lease of the turn running it, with its token and its expiry on
+-- the database's clock, when and on which server its last turn ended, and whether an operator
+-- paused it. Positions stay in change_event_consumers.
+CREATE TABLE IF NOT EXISTS consumer_claim (
+  consumerKey VARCHAR(256) NOT NULL,
+  token VARCHAR(36) NULL,
+  leaseUntil BIGINT NULL,
+  lastTurnEndedAt BIGINT NULL,
+  lastTurnBy VARCHAR(256) NULL,
+  paused BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY (consumerKey)
+);
+
+-- Each event's size, set when it is stored, so a read's byte budget needs no JSON. Nullable with no
+-- default, so adding it changes only the catalog; an event stored before it keeps NULL and is
+-- measured the way every read measured events before.
+ALTER TABLE change_event ADD COLUMN IF NOT EXISTS bytes INTEGER;
+
+-- A consumer's read by type walks one entity type in offset order. This index replaces the one on
+-- the entity type alone. Built CONCURRENTLY so the upgrade takes no write lock on change_event.
+-- An interrupted build leaves an INVALID index, which IF NOT EXISTS skips when the upgrade runs
+-- again. The block after each build then drops it and builds it again in one transaction, as
+-- 1.12.9 does: that takes a write lock on change_event for the build, which only a rerun after an
+-- interrupted upgrade pays. The old index goes only once the new one is valid.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS change_event_type_offset ON change_event (entityType, "offset");
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE c.relname = 'change_event_type_offset' AND i.indrelid = 'change_event'::regclass AND NOT i.indisvalid
+  ) THEN
+    DROP INDEX change_event_type_offset;
+    CREATE INDEX change_event_type_offset ON change_event (entityType, "offset");
+  END IF;
+END $$;
+DROP INDEX CONCURRENTLY IF EXISTS change_event_entity_type_index;
+
+-- The scan reads the offset, entity type, time and size of new events from this index alone.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS change_event_scan ON change_event ("offset") INCLUDE (entityType, eventTime, bytes);
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE c.relname = 'change_event_scan' AND i.indrelid = 'change_event'::regclass AND NOT i.indisvalid
+  ) THEN
+    DROP INDEX change_event_scan;
+    CREATE INDEX change_event_scan ON change_event ("offset") INCLUDE (entityType, eventTime, bytes);
+  END IF;
+END $$;
+
+-- Which alerts are switched on, and when each last changed, read without loading their JSON.
+ALTER TABLE event_subscription_entity
+  ADD COLUMN IF NOT EXISTS enabled BOOLEAN
+    GENERATED ALWAYS AS (COALESCE((json ->> 'enabled')::boolean, true)) STORED;
+ALTER TABLE event_subscription_entity
+  ADD COLUMN IF NOT EXISTS updatedAt BIGINT
+    GENERATED ALWAYS AS ((json ->> 'updatedAt')::bigint) STORED;
+CREATE INDEX IF NOT EXISTS idx_event_subscription_enabled
+  ON event_subscription_entity (enabled, id, updatedAt);
+-- End of change event consumers.
+
+-- Governance workflow starts (ADR:2026-12-09-a-workflow-run-starts-once-per-event).
+-- One row per run, inserted before the run starts; the run id is derived from the event and the
+-- workflow, and is the run's Flowable business key.
+CREATE TABLE IF NOT EXISTS workflow_start (
+  runId VARCHAR(36) NOT NULL PRIMARY KEY,
+  workflowKey VARCHAR(256) NOT NULL,
+  entityId VARCHAR(36) NOT NULL,
+  createdAt BIGINT NOT NULL
+);
+
+-- Starts that failed their quick retries, retried with backoff; an entity's later starts wait
+-- behind its oldest here.
+CREATE TABLE IF NOT EXISTS workflow_pending_start (
+  runId VARCHAR(36) NOT NULL PRIMARY KEY,
+  workflowKey VARCHAR(256) NOT NULL,
+  entityId VARCHAR(36) NOT NULL,
+  eventOffset BIGINT NOT NULL,
+  attempts INT NOT NULL,
+  nextAttemptAt BIGINT NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  lastError TEXT,
+  variables JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS workflow_pending_start_due ON workflow_pending_start (status, nextAttemptAt);
+CREATE INDEX IF NOT EXISTS workflow_pending_start_entity ON workflow_pending_start (entityId, eventOffset);
+-- End of governance workflow starts.

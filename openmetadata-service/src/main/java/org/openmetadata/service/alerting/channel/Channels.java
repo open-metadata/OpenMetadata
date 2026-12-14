@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.alerting.channel;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -44,6 +45,11 @@ public final class Channels {
             () ->
                 new IllegalArgumentException(
                     "No channel " + served.channelId() + " is registered on this server"));
+  }
+
+  /** Every channel registered on this server. */
+  public static Collection<Channel> registered() {
+    return REGISTERED.values();
   }
 
   /** Closes what the transports hold, once, when the server shuts down. */

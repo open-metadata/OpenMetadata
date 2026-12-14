@@ -14,6 +14,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
 import jakarta.ws.rs.client.Client;
 import jakarta.ws.rs.client.Invocation;
@@ -22,7 +23,10 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.Response;
 import java.net.URI;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
@@ -33,6 +37,9 @@ import org.openmetadata.schema.entity.events.TestDestinationStatus;
 import org.openmetadata.schema.entity.events.authentication.WebhookBearerAuth;
 import org.openmetadata.schema.type.Webhook;
 import org.openmetadata.service.alerting.channel.Destination;
+import org.openmetadata.service.alerting.channel.FakeDestination;
+import org.openmetadata.service.alerting.channel.Refusal;
+import org.openmetadata.service.alerting.channel.SendFailed;
 import org.openmetadata.service.events.consumer.EventPublisherException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.security.SecurityUtil;
@@ -136,6 +143,50 @@ class WebhookRequestsTest {
     assertEquals(SubscriptionStatus.Status.AWAITING_RETRY, failedStatus.getStatus());
     assertEquals(500, failedStatus.getLastFailedStatusCode());
     assertEquals("Internal Server Error", failedStatus.getLastFailedReason());
+  }
+
+  // A busy target says so with 429 or 503; the failed send carries the refusal back itself.
+  @Test
+  void aTooManyRequestsAnswerCarriesItsRetryAfterBack() {
+    Invocation.Builder builder = answeredWith(429, "Too Many Requests", "5");
+
+    SendFailed failed =
+        assertThrows(
+            SendFailed.class,
+            () -> WebhookRequests.postWebhookMessage(FakeDestination.of(WEBHOOK), builder, "{}"));
+
+    assertEquals(
+        Optional.of(new Refusal(429, Optional.of(Duration.ofSeconds(5)))),
+        failed.refusal(),
+        "the refusal the failed send carried back");
+  }
+
+  @Test
+  void aFailedAnswerCarriesTheStatusItLeftBack() {
+    Invocation.Builder builder = answeredWith(500, "Internal Server Error", null);
+
+    SendFailed failed =
+        assertThrows(
+            SendFailed.class,
+            () -> WebhookRequests.postWebhookMessage(FakeDestination.of(WEBHOOK), builder, "{}"));
+
+    assertEquals(
+        List.of(SubscriptionStatus.Status.AWAITING_RETRY, 500),
+        List.of(failed.left().getStatus(), failed.left().getLastFailedStatusCode()),
+        "the status the failed send carried back");
+  }
+
+  private static Invocation.Builder answeredWith(int status, String reason, String retryAfter) {
+    Response.StatusType statusInfo = mock(Response.StatusType.class);
+    when(statusInfo.getReasonPhrase()).thenReturn(reason);
+    Response response = mock(Response.class);
+    when(response.getStatus()).thenReturn(status);
+    when(response.getStatusInfo()).thenReturn(statusInfo);
+    when(response.getStringHeaders()).thenReturn(new MultivaluedHashMap<>());
+    when(response.getHeaderString("Retry-After")).thenReturn(retryAfter);
+    Invocation.Builder builder = mock(Invocation.Builder.class);
+    when(builder.post(any())).thenReturn(response);
+    return builder;
   }
 
   @Test

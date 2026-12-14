@@ -119,6 +119,18 @@ public final class InheritedFields {
     return INHERITS.getOrDefault(childType, Map.of()).getOrDefault(parentType, Set.of());
   }
 
+  /** The entity types {@code types} inherit some field from, directly or through others. */
+  public static Set<String> ancestorsOf(final Set<String> types) {
+    final Set<String> ancestors = new HashSet<>();
+    final Deque<String> pending = new ArrayDeque<>(types);
+    while (!pending.isEmpty()) {
+      INHERITS.getOrDefault(pending.poll(), Map.of()).keySet().stream()
+          .filter(ancestors::add)
+          .forEach(pending::add);
+    }
+    return Set.copyOf(ancestors);
+  }
+
   /**
    * The entity types under an entity of {@code parentType} that inherit some of {@code fields} from
    * it, directly or through the entities between them, and the fields each one can inherit.

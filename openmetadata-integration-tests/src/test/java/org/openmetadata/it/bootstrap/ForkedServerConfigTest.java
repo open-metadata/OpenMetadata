@@ -133,6 +133,28 @@ class ForkedServerConfigTest {
     assertNull(ForkedServerNode.Settings.DEFAULT.fernetKey());
   }
 
+  @Test
+  void aNodeOnItsOwnDatabaseAndSearchAliasPointsThereAndKeepsTheSuitesKeys(@TempDir Path dir)
+      throws Exception {
+    String yaml =
+        ForkedServerConfig.render(
+            Path.of(BASE),
+            suite,
+            PORTS,
+            Map.of(),
+            new ForkedServerConfig.Overrides(
+                null,
+                new ForkedServerNode.Database("jdbc:mysql://localhost:1/own", "own-user", "own-pw"),
+                "own-alias"));
+    OpenMetadataApplicationConfig forked = load(Files.writeString(dir.resolve("own.yaml"), yaml));
+
+    assertEquals("jdbc:mysql://localhost:1/own", forked.getDataSourceFactory().getUrl());
+    assertEquals("own-user", forked.getDataSourceFactory().getUser());
+    assertEquals("own-pw", forked.getDataSourceFactory().getPassword());
+    assertEquals("own-alias", forked.getElasticSearchConfiguration().getClusterAlias());
+    assertEquals("suite-key-id", forked.getJwtTokenConfiguration().getKeyId());
+  }
+
   private static OpenMetadataApplicationConfig render(Path dir, Map<String, String> overrides)
       throws Exception {
     return render(dir, overrides, null);

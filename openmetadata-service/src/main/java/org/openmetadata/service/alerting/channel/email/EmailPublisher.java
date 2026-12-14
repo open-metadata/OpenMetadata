@@ -33,14 +33,13 @@ import org.openmetadata.service.alerting.channel.IsolatedSends;
 import org.openmetadata.service.alerting.content.EventContent;
 import org.openmetadata.service.alerting.content.HandlebarsNotificationMessageEngine;
 import org.openmetadata.service.alerting.content.render.ChannelRenderer;
-import org.openmetadata.service.events.consumer.AlertingSettings;
 import org.openmetadata.service.events.consumer.EventPublisherException;
-import org.openmetadata.service.events.consumer.TickMemory;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.jdbi3.NotificationTemplateRepository;
 import org.openmetadata.service.util.email.DefaultEmailSender;
 import org.openmetadata.service.util.email.EmailSender;
 import org.openmetadata.service.util.email.EmailUtil;
+import org.openmetadata.service.util.email.NotificationMailTimeouts;
 
 @Slf4j
 public class EmailPublisher implements Destination<ChangeEvent> {
@@ -131,9 +130,7 @@ public class EmailPublisher implements Destination<ChangeEvent> {
   private void deliverEmail(String receiver, EmailMessage message) throws EventPublisherException {
     CompletableFuture<Void> outcome =
         emailSender.send(receiver, message.getSubject(), message.getHtmlContent());
-    if (AlertingSettings.current().sending().awaitEmailOutcome()) {
-      EmailOutcome.await(outcome, TickMemory.timeLeft());
-    }
+    EmailOutcome.await(outcome, NotificationMailTimeouts.OUTCOME);
   }
 
   // Rendered once for an event, whatever the number of mailboxes it is sent to.

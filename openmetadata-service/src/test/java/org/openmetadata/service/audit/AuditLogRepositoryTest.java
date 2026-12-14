@@ -33,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,10 +73,8 @@ class AuditLogRepositoryTest {
 
   @BeforeEach
   void setUp() {
-    CollectionDAO collectionDAO = mock(CollectionDAO.class);
     auditLogDAO = mock(CollectionDAO.AuditLogDAO.class);
-    when(collectionDAO.auditLogDAO()).thenReturn(auditLogDAO);
-    repository = new AuditLogRepository(collectionDAO);
+    repository = new AuditLogRepository(auditLogDAO, userName -> false);
 
     auditLogger = (Logger) LoggerFactory.getLogger(AuditLogRepository.class);
     appender = new ListAppender<>();
@@ -86,6 +85,20 @@ class AuditLogRepositoryTest {
   @AfterEach
   void tearDown() {
     auditLogger.detachAppender(appender);
+  }
+
+  // A name says nothing of a bot that is not called one; the users the server knows decide.
+  @Test
+  void aUserTheServerKnowsAsABotIsAuditedAsABot() {
+    AuditLogRepository knowingAlice =
+        new AuditLogRepository(auditLogDAO, userName -> "alice".equals(userName));
+
+    Optional<String> actorType =
+        knowingAlice
+            .recordOf(changeEvent().withUserName("alice"))
+            .map(AuditLogRecord::getActorType);
+
+    assertEquals(Optional.of(AuditLogRecord.ActorType.BOT.name()), actorType, "alice's actor type");
   }
 
   @Test

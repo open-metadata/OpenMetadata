@@ -41,10 +41,10 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 
 /**
- * An entity change reaches the activity feed through the ActivityFeedAlert consumer, which reads
- * one batch of change events per tick. The parallel lane writes change events faster than that
- * consumer drains them, so this end-to-end check runs in the global-state lane, where the consumer
- * keeps up; ActivityResourceIT covers the activity API with events it inserts directly.
+ * An entity change reaches the activity feed through the ActivityFeedAlert consumer, which the
+ * consumer runtime runs in turns. The parallel lane writes change events faster than one consumer
+ * drains them, so this end-to-end check runs in the global-state lane, where the consumer keeps
+ * up; ActivityResourceIT covers the activity API with events it inserts directly.
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)

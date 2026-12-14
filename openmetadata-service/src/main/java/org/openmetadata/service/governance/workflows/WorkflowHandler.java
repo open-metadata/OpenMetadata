@@ -97,6 +97,7 @@ import org.openmetadata.service.governance.workflows.flowable.MainWorkflow;
 import org.openmetadata.service.governance.workflows.flowable.sql.SqlMapper;
 import org.openmetadata.service.governance.workflows.flowable.sql.UnlockExecutionSql;
 import org.openmetadata.service.governance.workflows.flowable.sql.UnlockJobSql;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.PriorStart;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
@@ -1006,45 +1007,8 @@ public class WorkflowHandler {
    * approval task at all, so they read fresh rather than trusting an in-process cache that a write on
    * another node may not have invalidated.
    */
-  /**
-   * Sends {@code signal} to the one workflow that listens for it. Flowable treats a signal nobody
-   * listens for as delivered, so a missing listener (workflow not yet deployed with this signal) is
-   * reported as a failure the caller can retry.
-   */
-  public void triggerWithRequiredSignal(String signal, Map<String, Object> variables) {
-    if (activeSignalListeners(signal) == 0) {
-      throw new IllegalStateException("No active workflow listens for signal %s".formatted(signal));
-    }
-    triggerWithSignal(signal, variables);
-  }
-
-  // A suspended workflow keeps its start subscription but starts nothing from it, so only
-  // subscriptions that take the signal count, and a request sent meanwhile is retried until resume.
-  private long activeSignalListeners(String signal) {
-    RepositoryService repositoryService = processEngine.getRepositoryService();
-    return processEngine
-        .getRuntimeService()
-        .createEventSubscriptionQuery()
-        .eventType("signal")
-        .eventName(signal)
-        .list()
-        .stream()
-        .filter(
-            subscription -> {
-              ProcessDefinition definition =
-                  repositoryService
-                      .createProcessDefinitionQuery()
-                      .processDefinitionId(subscription.getProcessDefinitionId())
-                      .singleResult();
-              return definition != null
-                  && WorkflowSignalDispatcher.takesSignal(
-                      repositoryService, subscription, definition);
-            })
-        .count();
-  }
-
   public void triggerWithSignal(String signal, Map<String, Object> variables) {
-    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+    try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
       new WorkflowSignalDispatcher(
               processEngine.getRuntimeService(), processEngine.getRepositoryService())
           .dispatch(signal, variables);
@@ -1403,7 +1367,7 @@ public class WorkflowHandler {
       UUID customTaskId, Map<String, Object> variables, boolean inspectProcess) {
     // Completing a user task continues the workflow inline, re-running the attribute gates that
     // decide the entity's next status — same freshness requirement as triggerWithSignal.
-    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+    try (FreshReadScope.Handle ignored = WorkflowReadContext.freshReads()) {
       return resolveTaskWithFreshReads(customTaskId, variables, inspectProcess);
     }
   }

@@ -42,7 +42,7 @@ import org.openmetadata.schema.entity.governance.IntakeFormRequiredField;
 import org.openmetadata.schema.entity.governance.IntakeFormRequiredField.FieldKind;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.IntakeFormRepository;
 
@@ -149,11 +149,11 @@ class IntakeFormValidatorTest {
     IntakeForm form = intakeFormRequiring("dataProductType", FieldKind.NATIVE);
     when(mockRepo.findEnabledForEntityType(Entity.DATA_PRODUCT)).thenReturn(form);
 
-    DataProduct stageWrite = validDataProduct().withUpdatedBy(WorkflowEventConsumer.GOVERNANCE_BOT);
+    DataProduct stageWrite = validDataProduct().withUpdatedBy(WorkflowEventChecks.GOVERNANCE_BOT);
     DataProduct impersonated =
         validDataProduct()
             .withUpdatedBy("alice")
-            .withImpersonatedBy(WorkflowEventConsumer.GOVERNANCE_BOT);
+            .withImpersonatedBy(WorkflowEventChecks.GOVERNANCE_BOT);
     DataProduct userEdit = validDataProduct().withUpdatedBy("alice");
 
     assertDoesNotThrow(() -> IntakeFormValidator.validate(stageWrite, Entity.DATA_PRODUCT));

@@ -13,13 +13,11 @@ import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
-import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
@@ -29,7 +27,6 @@ import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.events.AlertType;
-import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.tasks.Task;
@@ -50,15 +47,20 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 /**
  * A task has no owners of its own: Owners on a task alert reaches the task's creator and the owners
  * of the entity it is about, as on a conversation alert. Each user is reached through the webhook
- * on their profile. The server names a task when it is created, so the alert cannot be narrowed to
- * this test's task in advance: it reads every task event, and the test reads only its own task's.
+ * on their profile. The server's runtime sends the alert.
+ *
+ * <p>Isolated: a task alert offers no filter on the entity a task is about, so the alert reads
+ * every task event on the server and reaches the profile webhooks of whoever owns those tasks,
+ * other tests' users among them.
  */
+// TODO(issue): Task alerts cannot be filtered by the entity the task is about
+@Isolated
 @ExtendWith(TestNamespaceExtension.class)
-@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 class TaskOwnersNotificationIT {
 
   private static final int ONE_DAY_SECONDS = 86400;
   private static final Duration WORKFLOW_TIMEOUT = Duration.ofSeconds(60);
+  private static final Duration SENT_WITHIN = Duration.ofSeconds(90);
 
   @Test
   void ownersOfATaskAreItsCreatorAndTheOwnersOfWhatItIsAbout(TestNamespace ns) throws Exception {
@@ -66,8 +68,7 @@ class TaskOwnersNotificationIT {
       User creator = userReachedAt(ns, "creator", receiver.url("/creator"));
       User steward = userReachedAt(ns, "steward", receiver.url("/steward"));
       Table table = tableOwnedBy(ns, steward);
-      EventSubscription alert = taskOwnersAlert(ns);
-      QuietAlert.awaitScheduledTickIsOver(alert);
+      taskOwnersAlert(ns);
 
       Task task = clientOf(creator).tasks().create(descriptionUpdate(ns, table));
       awaitWorkflowBound(task.getId());
@@ -78,20 +79,27 @@ class TaskOwnersNotificationIT {
               new ResolveTask()
                   .withResolutionType(TaskResolutionType.Approved)
                   .withNewValue("approved description"));
+      awaitUpdateSentTo(receiver, "/creator", task.getId());
+      awaitUpdateSentTo(receiver, "/steward", task.getId());
 
       Set<EventType> filedAndResolved = Set.of(EventType.ENTITY_CREATED, EventType.ENTITY_UPDATED);
-      // Task events are recorded off the request thread, behind any number of other tests' events.
-      DirectTick.runUntil(
-          alert,
-          "to reach the creator and the steward",
-          () ->
-              eventTypesOf(receiver, "/creator", task.getId()).containsAll(filedAndResolved)
-                  && eventTypesOf(receiver, "/steward", task.getId())
-                      .containsAll(filedAndResolved));
-
-      assertEquals(filedAndResolved, eventTypesOf(receiver, "/creator", task.getId()));
-      assertEquals(filedAndResolved, eventTypesOf(receiver, "/steward", task.getId()));
+      assertEquals(
+          filedAndResolved,
+          eventTypesOf(receiver, "/creator", task.getId()),
+          "the task's creator hears it filed and resolved");
+      assertEquals(
+          filedAndResolved,
+          eventTypesOf(receiver, "/steward", task.getId()),
+          "the owner of what the task is about hears it filed and resolved");
     }
+  }
+
+  // The alert sends in log order, so an update of the task sent means its filing was sent before.
+  private static void awaitUpdateSentTo(RecordingReceiver receiver, String path, UUID taskId) {
+    Awaitility.await("an update of task " + taskId + " sent to " + path)
+        .atMost(SENT_WITHIN)
+        .pollInterval(Duration.ofMillis(500))
+        .until(() -> eventTypesOf(receiver, path, taskId).contains(EventType.ENTITY_UPDATED));
   }
 
   private static Set<EventType> eventTypesOf(RecordingReceiver receiver, String path, UUID taskId) {
@@ -133,7 +141,7 @@ class TaskOwnersNotificationIT {
     return SdkClients.adminClient().tables().update(table.getId().toString(), table);
   }
 
-  private static EventSubscription taskOwnersAlert(TestNamespace ns) {
+  private static void taskOwnersAlert(TestNamespace ns) {
     CreateEventSubscription request =
         new CreateEventSubscription()
             .withName(ns.prefix("task_owners"))
@@ -148,8 +156,7 @@ class TaskOwnersNotificationIT {
                         .withType(WEBHOOK)
                         .withCategory(OWNERS)
                         .withConfig(new Webhook())));
-    return AlertFixtures.stored(
-        SdkClients.adminClient().eventSubscriptions().create(request).getId());
+    SdkClients.adminClient().eventSubscriptions().create(request);
   }
 
   private static CreateTask descriptionUpdate(TestNamespace ns, Table table) {

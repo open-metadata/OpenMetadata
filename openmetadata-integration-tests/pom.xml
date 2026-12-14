@@ -35,7 +35,7 @@
     <integrationTests.parallelExcludedGroups>serial,multi-node,rdf,scale,benchmark,load</integrationTests.parallelExcludedGroups>
     <integrationTests.parallelGroups></integrationTests.parallelGroups>
     <integrationTests.isolatedGroups>serial</integrationTests.isolatedGroups>
-    <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT,DomainAuthContextTwoProcessIT</integrationTests.multiNodeTests>
+    <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT,DomainAuthContextTwoProcessIT,TwoServerConsumerIT,TwoServerConsumerPgBouncerIT,AuditLogCrashIT,RollingUpdateFromPreviousReleaseIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <integrationTests.enableRdf>false</integrationTests.enableRdf>
     <!-- Tags excluded from the ui-it profile. Override on the CLI to include them, e.g.
@@ -348,13 +348,12 @@
                 <include>org/openmetadata/it/bench/**</include>
                 <include>org/openmetadata/playwright/**</include>
                 <include>org/openmetadata/it/tests/BaseEntityIT*</include>
-                <!-- The consumers the services file registers, so a server loading the harness
-                     can build every consumer it lists. -->
-                <include>org/openmetadata/it/tests/alerts/TestConsumers*</include>
-                <include>org/openmetadata/it/tests/alerts/LatchedConsumer*</include>
+                <!-- The alert consumer the services file registers, so a server loading the
+                     harness can build every consumer it lists. -->
                 <include>org/openmetadata/it/tests/alerts/ReportingConsumer*</include>
-                <include>org/openmetadata/it/tests/alerts/FailingCommitConsumer*</include>
-                <include>org/openmetadata/it/tests/alerts/ErrorThrowingConsumer*</include>
+                <!-- One turn of an alert on the test's thread, for distributions' alert tests. -->
+                <include>org/openmetadata/service/events/consumer/runtime/DirectTurn*</include>
+                <include>org/openmetadata/service/events/consumer/runtime/store/PausedClaims*</include>
                 <include>private_key.der</include>
                 <include>public_key.der</include>
                 <include>openmetadata-secure-test.yaml</include>

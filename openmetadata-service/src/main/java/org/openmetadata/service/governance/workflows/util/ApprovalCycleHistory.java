@@ -37,7 +37,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.governance.approval.ApprovalGate;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -108,8 +108,8 @@ public final class ApprovalCycleHistory {
       String workflowFqn, String changedByBot, EntityInterface<?> version) {
     String updatedBy = version.getUpdatedBy();
     String impersonatedBy = version.getImpersonatedBy();
-    return !WorkflowEventConsumer.isWorkflowAutomation(updatedBy, impersonatedBy)
-        && (!WorkflowEventConsumer.isHistoricalBotChange(updatedBy, impersonatedBy)
+    return !WorkflowEventChecks.isWorkflowAutomation(updatedBy, impersonatedBy)
+        && (!WorkflowEventChecks.isHistoricalBotChange(updatedBy, impersonatedBy)
             || isTriggeringBot(workflowFqn, changedByBot, updatedBy));
   }
 

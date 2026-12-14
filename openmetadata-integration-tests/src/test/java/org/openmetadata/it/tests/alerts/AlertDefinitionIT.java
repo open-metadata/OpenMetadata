@@ -12,6 +12,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
@@ -36,6 +37,7 @@ import org.openmetadata.schema.type.Webhook;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
 
 /**
  * Saving an alert validates what the save changes. What was stored long ago, under older rules or
@@ -66,7 +68,7 @@ class AlertDefinitionIT {
   @Test
   void migratedMentionAlertIsEditableByPutAndPatch(TestNamespace ns) {
     CreateEventSubscription request = mentionAlert(ns, "migrated_mentions");
-    EventSubscription alert = upgradedAsTheMigrationDoes(create(request));
+    EventSubscription alert = upgradedAsTheMigrationDoes(create(ns, request));
 
     put(request.withResources(List.of("conversation", "task")).withDescription("edited by put"));
     patch(alert, "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"edited by patch\"}]");
@@ -83,7 +85,7 @@ class AlertDefinitionIT {
   @Test
   void uiDescriptionSaveOfAlertWithoutActionsSucceeds(TestNamespace ns) {
     EventSubscription alert =
-        upgradedAsTheMigrationDoes(create(mentionAlert(ns, "saved_from_the_form")));
+        upgradedAsTheMigrationDoes(create(ns, mentionAlert(ns, "saved_from_the_form")));
 
     patch(alert, UI_DESCRIPTION_SAVE);
 
@@ -94,7 +96,7 @@ class AlertDefinitionIT {
   void patchOfCustomAlertKeepsItsRules(TestNamespace ns) {
     CreateEventSubscription request =
         tableAlert(ns, "custom_rules").withAlertType(AlertType.CUSTOM);
-    EventSubscription alert = create(request);
+    EventSubscription alert = create(ns, request);
     EventFilterRule written =
         new EventFilterRule()
             .withName("writtenByHand")
@@ -116,7 +118,7 @@ class AlertDefinitionIT {
   @Test
   void inProcessCreateOrUpdateOfCustomAlertStoresItsRules(TestNamespace ns) {
     EventSubscription alert =
-        create(tableAlert(ns, "custom_saved_in_process").withAlertType(AlertType.CUSTOM));
+        create(ns, tableAlert(ns, "custom_saved_in_process").withAlertType(AlertType.CUSTOM));
     alert.getFilteringRules().setRules(new ArrayList<>(List.of(WRITTEN)));
     AlertFixtures.writeBehindTheServer(alert);
     EventFilterRule replacement =
@@ -136,7 +138,7 @@ class AlertDefinitionIT {
   @Test
   void handWrittenNotificationRulesSurviveFormSaves(TestNamespace ns) {
     CreateEventSubscription request = tableAlert(ns, "hand_written_notification");
-    EventSubscription alert = handWritten(create(request));
+    EventSubscription alert = handWritten(create(ns, request));
 
     for (int save = 0; save < 2; save++) {
       put(request.withDescription("put " + save));
@@ -150,7 +152,7 @@ class AlertDefinitionIT {
   @Test
   void handWrittenTriggersSurviveRenameAndEnable(TestNamespace ns) {
     EventSubscription alert =
-        create(tableAlert(ns, "hand_written_triggers").withAlertType(AlertType.OBSERVABILITY));
+        create(ns, tableAlert(ns, "hand_written_triggers").withAlertType(AlertType.OBSERVABILITY));
     alert.getFilteringRules().setActions(new ArrayList<>(List.of(WRITTEN)));
     AlertFixtures.writeBehindTheServer(alert);
 
@@ -163,7 +165,7 @@ class AlertDefinitionIT {
 
   @Test
   void formSelectionsTurnAHandWrittenAlertIntoACompiledOne(TestNamespace ns) {
-    EventSubscription alert = handWritten(create(tableAlert(ns, "converted_by_the_form")));
+    EventSubscription alert = handWritten(create(ns, tableAlert(ns, "converted_by_the_form")));
     String chooseAnOwner =
         "[{\"op\":\"add\",\"path\":\"/input\",\"value\":{\"actions\":[],\"filters\":"
             + JsonUtils.pojoToJson(List.of(selection("filterByOwnerName", "alice")))
@@ -191,10 +193,12 @@ class AlertDefinitionIT {
             .withResources(List.of("table", "topic"));
     CreateEventSubscription one =
         tableAlert(ns, "custom_one_resource").withAlertType(AlertType.CUSTOM);
-    EventSubscription created = create(one);
+    EventSubscription created = create(ns, one);
 
-    assertTrue(messageOfTheRefusal(() -> create(none)).contains("One resource can be specified"));
-    assertTrue(messageOfTheRefusal(() -> create(two)).contains("One resource can be specified"));
+    assertTrue(
+        messageOfTheRefusal(() -> create(ns, none)).contains("One resource can be specified"));
+    assertTrue(
+        messageOfTheRefusal(() -> create(ns, two)).contains("One resource can be specified"));
     assertRejected(
         () ->
             patch(
@@ -205,7 +209,7 @@ class AlertDefinitionIT {
   @Test
   void definitionChangeIsValidated(TestNamespace ns) {
     CreateEventSubscription request = tableAlert(ns, "validated_change");
-    EventSubscription alert = create(request);
+    EventSubscription alert = create(ns, request);
     String filterNoSourceHas =
         "[{\"op\":\"add\",\"path\":\"/input\",\"value\":{\"filters\":"
             + "[{\"name\":\"filterNoSourceHas\",\"effect\":\"include\",\"arguments\":[]}]}}]";
@@ -218,7 +222,7 @@ class AlertDefinitionIT {
   // version, and only the definition that results may be judged.
   @Test
   void editsMergedInTheSessionWindowValidateTheFinalDefinition(TestNamespace ns) {
-    EventSubscription alert = create(tableAlert(ns, "merged_edits"));
+    EventSubscription alert = create(ns, tableAlert(ns, "merged_edits"));
     alert.setInput(
         new AlertFilteringInput().withFilters(List.of(selection("filterLongGone", "x"))));
     AlertFixtures.writeBehindTheServer(alert);
@@ -243,7 +247,7 @@ class AlertDefinitionIT {
             .withInput(
                 new AlertFilteringInput()
                     .withFilters(List.of(selection("filterByOwnerName", "alice"))));
-    EventSubscription alert = create(request);
+    EventSubscription alert = create(ns, request);
     String storedText = JsonUtils.pojoToJson(alert.getFilteringRules());
 
     put(request.withDescription("only the description"));
@@ -256,7 +260,7 @@ class AlertDefinitionIT {
   @Test
   void twoCompatibleSourcesAreCreated(TestNamespace ns) {
     EventSubscription alert =
-        create(tableAlert(ns, "tables_and_topics").withResources(List.of("table", "topic")));
+        create(ns, tableAlert(ns, "tables_and_topics").withResources(List.of("table", "topic")));
 
     assertEquals(List.of("table", "topic"), alert.getFilteringRules().getResources());
     put(
@@ -274,6 +278,7 @@ class AlertDefinitionIT {
         messageOfTheRefusal(
             () ->
                 create(
+                    ns,
                     tableAlert(ns, "two_kinds").withResources(List.of("table", "conversation"))));
 
     assertTrue(refused.contains("table is an entity source"), refused);
@@ -289,7 +294,7 @@ class AlertDefinitionIT {
                 new AlertFilteringInput()
                     .withFilters(List.of(selection("filterByMentionedName", "alice"))));
 
-    String refused = messageOfTheRefusal(() -> create(request));
+    String refused = messageOfTheRefusal(() -> create(ns, request));
 
     assertTrue(
         refused.contains("'filterByMentionedName' is not supported by: announcement"), refused);
@@ -306,7 +311,7 @@ class AlertDefinitionIT {
                     .withActions(
                         List.of(new ArgumentsInput().withName("GetContainerSchemaChanges"))));
 
-    String refused = messageOfTheRefusal(() -> create(request));
+    String refused = messageOfTheRefusal(() -> create(ns, request));
 
     assertTrue(
         refused.contains("'GetContainerSchemaChanges' is not supported by any source"), refused);
@@ -320,6 +325,7 @@ class AlertDefinitionIT {
             .withActions(List.of(new ArgumentsInput().withName("GetTableSchemaChanges")));
     EventSubscription alert =
         create(
+            ns,
             tableAlert(ns, "uncovered_source")
                 .withAlertType(AlertType.OBSERVABILITY)
                 .withResources(List.of("table", "topic"))
@@ -351,7 +357,7 @@ class AlertDefinitionIT {
   // one that no channel can deliver to.
   @Test
   void patchedInvalidDestinationIs400(TestNamespace ns) {
-    EventSubscription alert = create(tableAlert(ns, "patched_invalid_destination"));
+    EventSubscription alert = create(ns, tableAlert(ns, "patched_invalid_destination"));
 
     String message =
         messageOfTheRefusal(
@@ -395,6 +401,7 @@ class AlertDefinitionIT {
   void recipientTheSourcesNoLongerReachIsKeptOnSave(TestNamespace ns) {
     EventSubscription alert =
         create(
+            ns,
             tableAlert(ns, "unreached_recipient")
                 .withResources(List.of("task"))
                 .withDestinations(
@@ -445,9 +452,9 @@ class AlertDefinitionIT {
   void destinationWithAFieldItsChannelDoesNotDefineIs400(TestNamespace ns) {
     CreateEventSubscription request = tableAlert(ns, "undefined_field");
     request.getDestinations().getFirst().withConfig(withAFieldNoReleaseDefines());
-    EventSubscription plain = create(tableAlert(ns, "undefined_field_on_edit"));
+    EventSubscription plain = create(ns, tableAlert(ns, "undefined_field_on_edit"));
 
-    String message = messageOfTheRefusal(() -> create(request));
+    String message = messageOfTheRefusal(() -> create(ns, request));
 
     assertTrue(message.contains("Invalid webhook configuration"), message);
     assertTrue(message.contains("format"), message);
@@ -468,7 +475,7 @@ class AlertDefinitionIT {
   // encrypt their secrets. A field one carries that no release defines must not stop the save.
   @Test
   void putOfAlertWhoseStoredWebhookCarriesAnUndefinedFieldSucceeds(TestNamespace ns) {
-    EventSubscription alert = create(tableAlert(ns, "stored_undefined_field"));
+    EventSubscription alert = create(ns, tableAlert(ns, "stored_undefined_field"));
     alert.getDestinations().getFirst().withConfig(withAFieldNoReleaseDefines());
     AlertFixtures.writeBehindTheServer(alert);
 
@@ -485,7 +492,7 @@ class AlertDefinitionIT {
     CreateEventSubscription request = tableAlert(ns, "channel_registered");
     request.getDestinations().getFirst().withChannel("Webhook");
 
-    EventSubscription created = create(request);
+    EventSubscription created = create(ns, request);
 
     EventSubscription stored = AlertFixtures.stored(created.getId());
     assertEquals("Webhook", stored.getDestinations().getFirst().getChannel());
@@ -495,9 +502,9 @@ class AlertDefinitionIT {
   void unregisteredChannelIs400(TestNamespace ns) {
     CreateEventSubscription request = tableAlert(ns, "channel_unregistered");
     request.getDestinations().getFirst().withChannel("not.registered.here");
-    EventSubscription plain = create(tableAlert(ns, "channel_unregistered_by_patch"));
+    EventSubscription plain = create(ns, tableAlert(ns, "channel_unregistered_by_patch"));
 
-    String message = messageOfTheRefusal(() -> create(request));
+    String message = messageOfTheRefusal(() -> create(ns, request));
 
     assertTrue(message.contains("No channel not.registered.here is registered"), message);
     assertRejected(
@@ -513,7 +520,7 @@ class AlertDefinitionIT {
   void saveLeavingChannelOutSucceeds(TestNamespace ns) {
     CreateEventSubscription request = tableAlert(ns, "channel_left_out");
     request.getDestinations().getFirst().withChannel("Webhook");
-    EventSubscription created = create(request);
+    EventSubscription created = create(ns, request);
 
     put(tableAlert(ns, "channel_left_out").withDescription("saved without the field"));
 
@@ -524,7 +531,7 @@ class AlertDefinitionIT {
 
   private static EventSubscription withADestinationTodaysRulesReject(
       TestNamespace ns, String name) {
-    EventSubscription alert = create(tableAlert(ns, name));
+    EventSubscription alert = create(ns, tableAlert(ns, name));
     alert
         .getDestinations()
         .getFirst()
@@ -559,9 +566,11 @@ class AlertDefinitionIT {
     return AlertFixtures.writeBehindTheServer(alert);
   }
 
-  private static EventSubscription create(CreateEventSubscription request) {
-    return AlertFixtures.stored(
-        SdkClients.adminClient().eventSubscriptions().create(request).getId());
+  // Deleted when the test ends.
+  private static EventSubscription create(TestNamespace ns, CreateEventSubscription request) {
+    UUID id = SdkClients.adminClient().eventSubscriptions().create(request).getId();
+    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, id);
+    return AlertFixtures.stored(id);
   }
 
   private static void put(CreateEventSubscription request) {
@@ -594,8 +603,9 @@ class AlertDefinitionIT {
         .withName(ns.prefix(name))
         .withAlertType(AlertType.NOTIFICATION)
         .withResources(List.of("table"))
-        .withEnabled(true)
-        .withPollInterval(86400)
+        // Never runs: these tests check what is saved, and a running alert would send every table
+        // change the rest of the suite makes to its unreachable endpoint.
+        .withEnabled(false)
         .withDestinations(List.of(destination));
   }
 

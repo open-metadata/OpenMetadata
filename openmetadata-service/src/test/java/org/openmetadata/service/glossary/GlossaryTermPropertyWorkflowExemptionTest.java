@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.glossary;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.property;
 import static org.openmetadata.service.glossary.GlossaryTermPropertyTestFixtures.term;
-import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
+import static org.openmetadata.service.governance.workflows.WorkflowEventChecks.GOVERNANCE_BOT;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;

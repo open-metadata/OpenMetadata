@@ -8,7 +8,7 @@ import java.util.Optional;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.FilteringRules;
-import org.openmetadata.service.events.consumer.Consumers;
+import org.openmetadata.service.alerting.consumer.AlertConsumerFactories;
 import org.openmetadata.service.mapper.EntityMapper;
 
 public class EventSubscriptionMapper
@@ -39,8 +39,8 @@ public class EventSubscriptionMapper
   // An alert stores its consumer's id. A class name a consumer was once stored under is still
   // accepted, and stored as that consumer's id.
   private static String consumerId(String requested) {
-    String named = Optional.ofNullable(requested).orElse(Consumers.DEFAULT);
-    return Consumers.idOf(named)
+    String named = Optional.ofNullable(requested).orElse(AlertConsumerFactories.DEFAULT);
+    return AlertConsumerFactories.idOf(named)
         .orElseThrow(() -> new BadRequestException("No consumer is registered as " + named));
   }
 }

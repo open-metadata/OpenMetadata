@@ -64,7 +64,7 @@ import org.slf4j.LoggerFactory;
  * <p>Tests the audit log listing API with various filter combinations. These tests are designed to
  * run in parallel.
  *
- * <p>Note: Audit logs are populated asynchronously by the AuditLogConsumer, so tests focus on API
+ * <p>Note: Audit logs are populated asynchronously by the audit log writer, so tests focus on API
  * contract validation rather than specific event timing.
  */
 @Execution(ExecutionMode.CONCURRENT)
@@ -149,7 +149,7 @@ public class AuditLogResourceIT {
   }
 
   /**
-   * Wait for the AuditLogConsumer to become active by creating a test entity and waiting for it to
+   * Wait for the audit log writer to become active by creating a test entity and waiting for it to
    * appear in the audit log. This handles timing issues where the server just started and the
    * consumer hasn't processed any events yet.
    */
@@ -206,7 +206,7 @@ public class AuditLogResourceIT {
       }
 
       if (!found) {
-        LOG.warn("AuditLogConsumer may not be active - no audit logs found after 30 seconds");
+        LOG.warn("the audit log writer may not be active - no audit logs found after 30 seconds");
       }
     } finally {
       // Clean up warmup glossary
@@ -1430,7 +1430,7 @@ public class AuditLogResourceIT {
   // ==================== Audit Log Event Verification Tests ====================
   // These tests verify that audit log entries are created with valid UUIDs for all event types.
   // They catch bugs where JDBI @BindBean doesn't properly convert UUID to String.
-  // NOTE: These tests require AuditLogConsumer to be enabled. They will be skipped in CI
+  // NOTE: These tests require the audit log writer to be running. They will be skipped in CI
   // environments where the consumer is not running.
 
   private static final long AUDIT_LOG_TIMEOUT_MS = 60000;
@@ -1955,7 +1955,7 @@ public class AuditLogResourceIT {
 
       return String.format(
           "Diagnostics: Total audit logs=%d, Recent %s logs=%d. "
-              + "AuditLogConsumer may not be enabled or events are not being processed.",
+              + "the audit log writer may not be running or events are not being processed.",
           total, entityType, entityTypeCount);
     } catch (Exception e) {
       return "Failed to get diagnostic info: " + e.getMessage();

@@ -34,7 +34,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.resources.dqtests.TestCaseResultResource;
 import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.tasks.TaskWorkflowHandler;
@@ -177,7 +177,7 @@ public class TestCaseResultRepository extends EntityTimeSeriesRepository<TestCas
             null,
             null,
             AUTO_RESOLVED_COMMENT,
-            WorkflowEventConsumer.GOVERNANCE_BOT);
+            WorkflowEventChecks.GOVERNANCE_BOT);
   }
 
   private boolean isAutoCloseIncidentEnabled(TestCase testCase) {

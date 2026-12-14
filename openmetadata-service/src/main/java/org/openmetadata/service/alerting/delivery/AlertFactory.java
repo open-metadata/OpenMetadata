@@ -21,7 +21,7 @@ public class AlertFactory {
   }
 
   // A destination saved under older rules may hold a configuration its channel now refuses. That
-  // must cost this destination only, never the alert's tick.
+  // must cost this destination only, never the alert's turn.
   private static Destination<ChangeEvent> publisherOrUnserved(
       Channel channel, EventSubscription subscription, SubscriptionDestination config) {
     try {

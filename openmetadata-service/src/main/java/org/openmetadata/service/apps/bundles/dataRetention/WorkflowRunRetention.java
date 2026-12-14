@@ -18,8 +18,6 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import java.util.List;
 import java.util.stream.Stream;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance.WorkflowStatus;
-import org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs.WorkflowInstanceStateTimeSeriesDAO;
-import org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs.WorkflowInstanceTimeSeriesDAO;
 import org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs.WorkflowInstanceTimeSeriesDAO.ExpiredRun;
 import org.openmetadata.service.jdbi3.WorkflowDocStoreDAOs.WorkflowInstanceTimeSeriesDAO.ExpiredRunPage;
 
@@ -45,26 +43,20 @@ final class WorkflowRunRetention {
           .map(WorkflowStatus::value)
           .toList();
 
-  private final WorkflowInstanceTimeSeriesDAO runDAO;
-  private final WorkflowInstanceStateTimeSeriesDAO stateDAO;
+  private final WorkflowRunStore store;
 
   private ExpiredRunPage page;
   private boolean drained = false;
   private int deletedStates = 0;
 
-  WorkflowRunRetention(
-      final WorkflowInstanceTimeSeriesDAO runDAO,
-      final WorkflowInstanceStateTimeSeriesDAO stateDAO,
-      final long cutoffTs,
-      final int pageSize) {
-    this.runDAO = runDAO;
-    this.stateDAO = stateDAO;
+  WorkflowRunRetention(final WorkflowRunStore store, final long cutoffTs, final int pageSize) {
+    this.store = store;
     this.page = ExpiredRunPage.first(cutoffTs, pageSize);
   }
 
   /** Deletes the next page of expired runs with their states and returns how many runs went. */
   int deleteNextPage() {
-    final List<ExpiredRun> runs = runDAO.listExpiredRuns(page, ENDED_STATUSES);
+    final List<ExpiredRun> runs = store.expiredRuns(page, ENDED_STATUSES);
     drained = runs.size() < page.limit();
     int deletedRuns = 0;
     if (!nullOrEmpty(runs)) {
@@ -77,8 +69,11 @@ final class WorkflowRunRetention {
   private int deleteRunsWithStates(final List<String> runIds) {
     // States go first: a failure between the two deletes leaves a run with no states, which the
     // next pass still finds and deletes. The other order would strand states nothing looks for.
-    deletedStates += stateDAO.deleteByWorkflowInstanceIds(runIds);
-    return runDAO.deleteByIds(runIds);
+    // Start records go last: one left behind only marks a run of an event retention removed.
+    deletedStates += store.deleteStates(runIds);
+    int deletedRuns = store.deleteRuns(runIds);
+    store.deleteStarts(runIds);
+    return deletedRuns;
   }
 
   boolean isDrained() {

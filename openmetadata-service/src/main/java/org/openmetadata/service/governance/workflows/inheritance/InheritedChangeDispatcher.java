@@ -26,7 +26,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.openmetadata.schema.type.EventType;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -74,7 +74,7 @@ public final class InheritedChangeDispatcher {
     variables.put(global(RELATED_ENTITY_ID_VARIABLE), entityId.toString());
     variables.put(global(TRIGGERING_EVENT_TYPE_VARIABLE), EventType.ENTITY_UPDATED.value());
     variables.put(global(INHERITED_CHANGE_VARIABLE), change.toVariable());
-    variables.put(global(UPDATED_BY_VARIABLE), WorkflowEventConsumer.GOVERNANCE_BOT);
+    variables.put(global(UPDATED_BY_VARIABLE), WorkflowEventChecks.GOVERNANCE_BOT);
     if (triggeringBot != null) {
       variables.put(global(CHANGED_BY_BOT_VARIABLE), triggeringBot);
     }

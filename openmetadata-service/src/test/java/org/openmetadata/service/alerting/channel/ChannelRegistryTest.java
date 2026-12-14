@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -38,6 +39,8 @@ import org.openmetadata.service.alerting.channel.builtin.BuiltInChannels;
 import org.openmetadata.service.alerting.content.render.ChannelRenderer;
 
 class ChannelRegistryTest {
+  private static final Set<SubscriptionType> RETIRED =
+      Set.of(SubscriptionType.GOVERNANCE_WORKFLOW_CHANGE_EVENT);
   private static final Path MAIN_SOURCES = Path.of("src/main/java/org/openmetadata/service");
   // A switch over the type never names the enum, only its constants.
   private static final Pattern NAMES_A_DESTINATION_TYPE =
@@ -53,7 +56,6 @@ class ChannelRegistryTest {
           "alerting/channel/gchat/",
           "alerting/channel/webhook/",
           "alerting/channel/feed/",
-          "governance/workflows/GovernanceChannels.java",
           "migration/",
           "exception/CatalogExceptionMessage.java");
 
@@ -61,6 +63,7 @@ class ChannelRegistryTest {
   void everyDestinationTypeHasAChannel() {
     List<String> missing =
         Arrays.stream(SubscriptionType.values())
+            .filter(type -> !RETIRED.contains(type))
             .map(SubscriptionType::value)
             .filter(type -> Channels.of(type).isEmpty())
             .toList();
@@ -68,10 +71,20 @@ class ChannelRegistryTest {
     assertEquals(List.of(), missing);
   }
 
+  // Governance workflows read change events through their own consumer, not an alert: the type
+  // stays in the schema so stored payloads still parse, and no channel serves it.
+  @Test
+  void aRetiredDestinationTypeHasNoChannel() {
+    assertEquals(
+        Optional.empty(),
+        Channels.of(SubscriptionType.GOVERNANCE_WORKFLOW_CHANGE_EVENT.value()),
+        "no channel serves governance workflow change events");
+  }
+
   // One renderer per channel, shared by every caller at once, as the notification engine is.
   @Test
   void everyCallerSharesTheChannelsOneRenderer() throws Exception {
-    for (SubscriptionType type : SubscriptionType.values()) {
+    for (SubscriptionType type : servedTypes()) {
       Channel channel = Channels.of(type.value()).orElseThrow();
       Set<ChannelRenderer> seen = ConcurrentHashMap.newKeySet();
       try (ExecutorService callers = Executors.newFixedThreadPool(8)) {
@@ -121,6 +134,12 @@ class ChannelRegistryTest {
 
       assertEquals(List.of(), offenders, "Ask the channel registry instead of naming a type");
     }
+  }
+
+  private static List<SubscriptionType> servedTypes() {
+    return Arrays.stream(SubscriptionType.values())
+        .filter(type -> !RETIRED.contains(type))
+        .toList();
   }
 
   private static boolean isAllowed(Path source) {

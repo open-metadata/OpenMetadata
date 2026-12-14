@@ -85,6 +85,11 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.ChangeRequestKeys;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
+import org.openmetadata.service.governance.workflows.trigger.RunId;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowStart;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowStarter;
+import org.openmetadata.service.governance.workflows.trigger.WorkflowStarters;
 
 @Execution(ExecutionMode.SAME_THREAD)
 @ResourceLock(
@@ -584,9 +589,18 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
 
     suspendWorkflow(workflow);
 
-    assertThrows(
-        IllegalStateException.class,
-        () -> WorkflowHandler.getInstance().triggerWithRequiredSignal(signal, Map.of()));
+    assertEquals(
+        WorkflowStarter.Outcome.SUSPENDED,
+        WorkflowStarters.current()
+            .start(
+                new WorkflowStart(
+                    RunId.ofChangeRequest(UUID.randomUUID(), 1, workflow.getName()),
+                    workflow.getName(),
+                    TriggerFactory.getTriggerWorkflowId(workflow.getName()),
+                    signal,
+                    glossary.getId(),
+                    Map.of(),
+                    Map.of())));
   }
 
   @Test

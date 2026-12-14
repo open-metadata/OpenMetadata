@@ -1,108 +1,103 @@
 package org.openmetadata.it.tests.alerts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.util.ArrayList;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.alerts.AlertScope;
+import org.openmetadata.it.alerts.AlertTrail;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.it.util.TestTags;
+import org.openmetadata.schema.api.events.EventSubscriptionDiagnosticInfo;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.events.EventSubscription;
-import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.sdk.network.HttpMethod;
-import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.sdk.fluent.Tables;
 
 /**
- * One tick reads change events up to a byte budget, so large events cannot fill the heap. The
- * budget counts every change event a tick reads, whoever wrote it, and the diagnostics count every
- * unread event on the server, so how many of the test's events one tick or one page holds is exact
- * only while nothing else writes to the stream.
+ * A page of an alert's unread events holds what one read may load, so large events cannot fill the
+ * heap, and the count of them says when it stopped short. The alert lets through only the tables
+ * of the test's own schema and is paused, so their events stay unread. That a read itself stops at
+ * its byte budget is proven by the log reader's contract, on the in-memory reader and on the
+ * database.
+ *
+ * <p>It runs in the global-state lane: its 15 MB of events sit in the log every alert's diagnostics
+ * read, so another test's unread count read beside them would stop at the same budget.
  */
 @Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ChangeEventReadBudgetIT {
 
-  private static final int LARGE_EVENTS = 3;
   private static final int FIVE_MEGABYTES = 5 * 1024 * 1024;
+  private static final int EVERY_ROW = 1000;
+  private static final List<Column> COLUMNS =
+      List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT));
 
-  @Test
-  void eachTickReadsLargeEventsOnlyUpToItsBudgetAndDeliversThemAllInOrder(TestNamespace ns)
-      throws Exception {
-    try (RecordingReceiver receiver = new RecordingReceiver()) {
-      EventSubscription alert =
-          AlertFixtures.tableAlert(
-              ns,
-              "read_budget",
-              null,
-              List.of(AlertFixtures.external(WEBHOOK, receiver.url("/webhook"))));
-      QuietAlert.settle(alert);
-      List<String> events = largeEvents();
-      FixtureEvents.insert(events);
-
-      List<Integer> deliveredAfterEachTick = new ArrayList<>();
-      for (int tick = 0; tick < LARGE_EVENTS; tick++) {
-        DirectTick.run(alert);
-        deliveredAfterEachTick.add(receiver.received().size());
-      }
-
-      assertEquals(List.of(1, 2, 3), deliveredAfterEachTick, "one 5 MB event per 8 MB tick");
-      for (int index = 0; index < LARGE_EVENTS; index++) {
-        String id = JsonUtils.readTree(events.get(index)).get("id").asText();
-        assertEquals(true, receiver.received().get(index).body().contains(id), "in order");
-      }
-    }
-  }
-
-  // A page of unread events holds what one read may load; the events it holds tell where the next
-  // page starts.
+  // The page is newest first, so it holds the third table's event and leaves out the other two.
+  // The count reads from the alert's position in one read of the same budget, so it cannot reach
+  // the three and says it is a lower bound.
   @Test
   void diagnosticsListsLargeUnreadEventsOnlyUpToTheReadBudget(TestNamespace ns) throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
+      AlertScope scope = AlertScope.of(ns);
       EventSubscription alert =
-          AlertFixtures.tableAlert(
+          AlertFixtures.tableAlertScopedTo(
               ns,
               "read_budget_diagnostics",
               null,
-              List.of(AlertFixtures.external(WEBHOOK, receiver.url("/webhook"))));
-      QuietAlert.settle(alert);
-      FixtureEvents.insert(largeEvents());
+              List.of(AlertFixtures.external(WEBHOOK, receiver.url("/webhook"))),
+              scope.fqn());
+      QuietAlert.pause(alert);
+      unreadLargeTable(ns, scope, alert, "large_first");
+      unreadLargeTable(ns, scope, alert, "large_second");
+      Table third = unreadLargeTable(ns, scope, alert, "large_third");
 
-      JsonNode answer =
-          JsonUtils.readTree(
-              SdkClients.adminClient()
-                  .getHttpClient()
-                  .executeForString(
-                      HttpMethod.GET,
-                      "/v1/events/subscriptions/id/" + alert.getId() + "/diagnosticInfo",
-                      null,
-                      RequestOptions.builder().queryParam("limit", "50").build()));
+      EventSubscriptionDiagnosticInfo answer = AlertTrail.diagnostics(alert.getId(), EVERY_ROW);
 
-      assertEquals(LARGE_EVENTS, answer.get("totalUnprocessedEventsCount").asInt());
-      assertEquals(1, answer.get("totalUnprocessedEventsList").size(), "one 5 MB event per 8 MB");
-      assertEquals(1, answer.get("relevantUnprocessedEventsList").size(), "the same page, matched");
+      assertEquals(
+          List.of(third.getId()),
+          entitiesOf(answer.getRelevantUnprocessedEventsList()),
+          "one 5 MB event per 8 MB read: " + answer.getRelevantUnprocessedEventsList());
+      assertTrue(
+          answer.getRelevantUnprocessedEventsCountIsLowerBound(),
+          "the count says it stopped short: " + answer.getRelevantUnprocessedEventsCount());
     }
   }
 
-  // The described table event, each a new event whose table has a five megabyte description.
-  private static List<String> largeEvents() {
-    String described = FixtureEvents.tableEvents().get(1);
-    List<String> events = new ArrayList<>();
-    for (int index = 0; index < LARGE_EVENTS; index++) {
-      ObjectNode event = (ObjectNode) JsonUtils.readTree(described);
-      ObjectNode table = (ObjectNode) JsonUtils.readTree(event.get("entity").asText());
-      table.put("description", "x".repeat(FIVE_MEGABYTES));
-      event.put("id", UUID.randomUUID().toString());
-      event.put("entity", table.toString());
-      events.add(event.toString());
-    }
-    return events;
+  // A table whose created event carries a five megabyte description, once the event is written:
+  // change events are written after the response, and the next large event must follow this one.
+  private static Table unreadLargeTable(
+      TestNamespace ns, AlertScope scope, EventSubscription alert, String name) {
+    Table table =
+        Tables.create()
+            .name(ns.prefix(name))
+            .inSchema(scope.fqn())
+            .withDescription("x".repeat(FIVE_MEGABYTES))
+            .withColumns(COLUMNS)
+            .execute();
+    Awaitility.await("the event of " + name + " unread by " + alert.getName())
+        .atMost(Duration.ofSeconds(90))
+        .pollInterval(Duration.ofMillis(500))
+        .until(
+            () ->
+                entitiesOf(
+                    AlertTrail.diagnostics(alert.getId(), EVERY_ROW)
+                        .getRelevantUnprocessedEventsList()),
+            listed -> listed.contains(table.getId()));
+    return table;
+  }
+
+  private static List<UUID> entitiesOf(List<ChangeEvent> events) {
+    return events.stream().map(ChangeEvent::getEntityId).toList();
   }
 }

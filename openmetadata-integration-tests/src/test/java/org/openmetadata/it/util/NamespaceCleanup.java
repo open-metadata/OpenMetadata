@@ -98,6 +98,7 @@ public final class NamespaceCleanup {
           Map.entry(Entity.METRIC, "metrics"),
           Map.entry(Entity.METRIC_GROUP, "metricGroups"),
           Map.entry(Entity.BOT, "bots"),
+          Map.entry(Entity.EVENT_SUBSCRIPTION, "events/subscriptions"),
           Map.entry(Entity.TEST_SUITE, "dataQuality/testSuites"));
 
   // These leaf resources do not expose the asynchronous deletion endpoint.

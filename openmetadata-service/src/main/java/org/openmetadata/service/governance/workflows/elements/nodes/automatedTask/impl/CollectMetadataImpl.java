@@ -21,6 +21,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
+import org.openmetadata.service.governance.workflows.read.DeclaredFields;
+import org.openmetadata.service.governance.workflows.read.WorkflowReadContextFactory;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 
@@ -62,7 +64,11 @@ public class CollectMetadataImpl implements JavaDelegate {
     final var configuration =
         JsonUtils.readOrConvertValue(
             configurationExpr.getValue(execution), MetadataCollectionConfiguration.class);
-    final var entity = variables.getRelatedEntity(link, "*", Include.ALL);
+    // The collection reconciles tasks that carry the entity, so it reads every field.
+    final EntityInterface<?> entity =
+        (EntityInterface<?>)
+            WorkflowReadContextFactory.related(execution, variables, link)
+                .entity(DeclaredFields.every());
     final var repository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     final var actor =
         Entity.getEntityReferenceByName(Entity.USER, "governance-bot", Include.NON_DELETED);

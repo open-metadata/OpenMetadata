@@ -25,7 +25,7 @@ import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
+import org.openmetadata.service.governance.workflows.WorkflowEventChecks;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.EntityDAO.EntityIdFqnPair;
 import org.openmetadata.service.jobs.BackgroundJobException;
@@ -243,7 +243,7 @@ public class InheritedChangeFanOut implements JobHandler {
             BackgroundJobTypes.INHERITED_CHANGE_FAN_OUT,
             new InheritedChangeFanOut(),
             JsonUtils.pojoToJson(args),
-            args.updatedBy() != null ? args.updatedBy() : WorkflowEventConsumer.GOVERNANCE_BOT,
+            args.updatedBy() != null ? args.updatedBy() : WorkflowEventChecks.GOVERNANCE_BOT,
             runAt);
   }
 

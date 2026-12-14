@@ -91,14 +91,11 @@ class ConfigRulesTest {
         () -> validate(destination(SubscriptionType.EMAIL, SubscriptionCategory.FOLLOWERS)));
   }
 
-  // The system alerts send to the activity feed and to governance workflows, which need nothing.
+  // The activity feed alert sends inside the server, which needs nothing.
   @Test
-  void sinkChannelsNeedNoConfiguration() {
-    for (SubscriptionType sink :
-        List.of(
-            SubscriptionType.ACTIVITY_FEED, SubscriptionType.GOVERNANCE_WORKFLOW_CHANGE_EVENT)) {
-      assertDoesNotThrow(() -> validate(destination(sink, SubscriptionCategory.EXTERNAL)));
-    }
+  void theActivityFeedNeedsNoConfiguration() {
+    assertDoesNotThrow(
+        () -> validate(destination(SubscriptionType.ACTIVITY_FEED, SubscriptionCategory.EXTERNAL)));
   }
 
   // A stored configuration was accepted when it was saved, maybe by a release that allowed more,

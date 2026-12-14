@@ -47,6 +47,7 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
 /**
@@ -93,7 +94,12 @@ class CheckEntityAttributesImplTest {
     when(execution.getVariable("global_relatedEntity"))
         .thenReturn("<#E::glossaryTerm::Property.hello world>");
 
+    // mockStatic(Entity) stays until the static Entity lookups have an interface a test can fake.
+    // TODO(issue): an interface for the static Entity lookups, so governance step tests fake it
     mockedEntity = mockStatic(Entity.class);
+    mockedEntity
+        .when(() -> Entity.getEntityRepository(anyString()))
+        .thenAnswer(call -> mock(EntityRepository.class));
 
     capturedVars = new HashMap<>();
     doAnswer(

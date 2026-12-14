@@ -16,9 +16,9 @@ package org.openmetadata.service.events.consumer.ledger;
 import org.openmetadata.schema.entity.events.SubscriptionStatus;
 
 /**
- * What one tick came to for one destination. The status an API reads has no "not attempted", so a
+ * What one turn came to for one destination. The status an API reads has no "not attempted", so a
  * destination that was not attempted reads Failed, with a reason that says so, written here and
- * nowhere else. What the tick came to, not how it reads, decides the failure streak: only a failure
+ * nowhere else. What the turn came to, not how it reads, decides the failure streak: only a failure
  * starts or extends one.
  *
  * @param cause why it was not attempted, or {@link Cause#NONE}

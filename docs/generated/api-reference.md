@@ -13,7 +13,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 - Source is the annotations, **not** `openapi.yml` (a config stub with no endpoints; the
   full spec is assembled at runtime by Dropwizard).
 
-**2039 endpoints** across 76 resource packages · 2029 carry a summary.
+**2042 endpoints** across 76 resource packages · 2032 carry a summary.
 
 ## (root)
 
@@ -964,6 +964,9 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/v1/events` | Get change events |
+| `GET` | `/v1/events/consumers` | List the change event consumers |
+| `PUT` | `/v1/events/consumers/{key}/pause` | Pause a change event consumer |
+| `PUT` | `/v1/events/consumers/{key}/resume` | Resume a paused change event consumer |
 | `GET` | `/v1/notificationTemplates` | List notification templates |
 | `POST` | `/v1/notificationTemplates` | Create a notification template |
 | `PUT` | `/v1/notificationTemplates` | Create or update a notification template |
@@ -1000,7 +1003,7 @@ hand-edit; run `make generate-api-reference` (or `make generate-reference-docs`)
 | `GET` | `/v1/events/subscriptions/id/{id}/listSuccessfullySentChangeEvents` | Get successfully sent change events for an alert |
 | `GET` | `/v1/events/subscriptions/id/{subscriptionId}/diagnosticInfo` | Get event subscription diagnostic info |
 | `GET` | `/v1/events/subscriptions/id/{subscriptionId}/eventsRecord` | Get event subscription events record |
-| `GET` | `/v1/events/subscriptions/id/{subscriptionId}/scheduling` | Get how an event subscription is scheduled |
+| `GET` | `/v1/events/subscriptions/id/{subscriptionId}/scheduling` | Get how an event subscription stands |
 | `GET` | `/v1/events/subscriptions/listAllFailedEvents` | Get all failed events |
 | `GET` | `/v1/events/subscriptions/name/{eventSubscriptionName}` | Get an Event Subscription by name |
 | `GET` | `/v1/events/subscriptions/name/{eventSubscriptionName}/destinations` | Get the destinations for a specific Event Subscription by its name |

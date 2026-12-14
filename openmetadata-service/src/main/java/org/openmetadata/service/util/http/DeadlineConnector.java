@@ -75,9 +75,11 @@ final class DeadlineConnector implements Connector {
       return exchange.get(deadline.toMillis(), TimeUnit.MILLISECONDS);
     } catch (TimeoutException | CancellationException e) {
       exchange.cancel(true);
+      // The cause says the receiver did not answer in time, which slows an alert's target down.
       throw new ProcessingException(
           String.format(
-              "Timed out after %d s sending to %s", deadline.toSeconds(), request.getUri()));
+              "Timed out after %d s sending to %s", deadline.toSeconds(), request.getUri()),
+          e);
     } catch (InterruptedException e) {
       exchange.cancel(true);
       Thread.currentThread().interrupt();
@@ -88,7 +90,7 @@ final class DeadlineConnector implements Connector {
   }
 
   // An Error, such as running out of memory while the body is read, is thrown as it is, so the
-  // alert tick that sent it sees it as an interrupted tick rather than a failed send.
+  // alert turn that sent it sees it as an interrupted turn rather than a failed send.
   private static ProcessingException asProcessingException(Throwable cause) {
     if (cause instanceof Error error) {
       throw error;

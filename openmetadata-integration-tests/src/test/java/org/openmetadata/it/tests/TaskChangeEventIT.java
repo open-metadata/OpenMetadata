@@ -82,7 +82,7 @@ public class TaskChangeEventIT {
 
   /**
    * Approval tasks, workflow binding and the Cancelled event of a superseded run all wait on the
-   * one WorkflowEventConsumer the whole parallel lane shares; it has been seen 77 seconds behind.
+   * one workflow dispatcher the whole parallel lane shares, which falls behind under its load.
    */
   private static final Duration EVENT_TIMEOUT = Duration.ofMinutes(3);
 
