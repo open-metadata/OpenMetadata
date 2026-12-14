@@ -25,7 +25,9 @@ import static org.mockito.Mockito.mockStatic;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpHeaders;
@@ -34,6 +36,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -239,6 +243,156 @@ class FusekiPolicyAstClientTest {
                     "SELECT ?s WHERE { ?s ?p ?o }", "json", AccessScope.forUser(nonAdmin)));
       }
     } finally {
+      server.stop(0);
+    }
+  }
+
+  /**
+   * Fuseki is rolled back to an image that advertises version 1 while OpenMetadata runs: the old
+   * parser refuses the leaf with a 400, OpenMetadata re-probes and retries that read with the
+   * version 1 header instead of failing every large-team read until a restart.
+   */
+  @Test
+  void aRefusedLeafReprobesAndRetriesTheReadWithVersionOne() throws Exception {
+    VersionedFuseki fuseki = VersionedFuseki.start("2");
+    try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      assertEquals(OWNER_IN_TEAM_AST, fuseki.lastHeader());
+
+      fuseki.advertise("1");
+      String result =
+          storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+
+      assertNotNull(result);
+      assertEquals(LISTED_AST, fuseki.lastHeader());
+      assertEquals(1, fuseki.refusals());
+      storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      assertEquals(LISTED_AST, fuseki.lastHeader());
+      assertEquals(1, fuseki.refusals());
+    } finally {
+      fuseki.stop();
+    }
+  }
+
+  /** Fuseki is upgraded under a running OpenMetadata: the next probe after the interval sees it. */
+  @Test
+  void anUpgradedFusekiIsSeenOnceTheCapabilitiesAreRefreshed() throws Exception {
+    VersionedFuseki fuseki = VersionedFuseki.start("1");
+    AtomicLong now = new AtomicLong();
+    try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      storage.useNanoClock(now::get);
+      storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      assertEquals(LISTED_AST, fuseki.lastHeader());
+
+      fuseki.advertise("2");
+      storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      assertEquals(LISTED_AST, fuseki.lastHeader());
+
+      now.addAndGet(JenaFusekiStorage.CAPABILITIES_REFRESH_INTERVAL.toNanos());
+      storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      assertEquals(OWNER_IN_TEAM_AST, fuseki.lastHeader());
+    } finally {
+      fuseki.stop();
+    }
+  }
+
+  private static final String ANY_QUERY = "SELECT ?s WHERE { ?s ?p ?o }";
+  private static final String LISTED_AST =
+      "{\"op\":\"ATTR\",\"family\":\"owner\",\"value\":\"" + new UUID(5L, 1L) + "\"}";
+  private static final String OWNER_IN_TEAM_AST =
+      "{\"op\":\"OWNER_IN_TEAM\",\"teams\":[\""
+          + new UUID(5L, 2L)
+          + "\"],\"members\":\""
+          + "0".repeat(64)
+          + "\"}";
+
+  private static MockedStatic<ListAccess> mockVersionedPlans() {
+    MockedStatic<ListAccess> listAccess = mockStatic(ListAccess.class);
+    listAccess
+        .when(() -> ListAccess.forFuseki(any(), any(), eq(false)))
+        .thenReturn(new PushdownPlan<>(LISTED_AST, true));
+    listAccess
+        .when(() -> ListAccess.forFuseki(any(), any(), eq(true)))
+        .thenReturn(new PushdownPlan<>(OWNER_IN_TEAM_AST, false));
+    return listAccess;
+  }
+
+  private static SubjectContext nonAdmin() {
+    return new SubjectContext(
+        new User().withId(new UUID(5L, 3L)).withName("alice").withIsAdmin(false), null);
+  }
+
+  /** A Fuseki whose advertised version can change, refusing the leaf as a version 1 parser does. */
+  private record VersionedFuseki(
+      HttpServer server,
+      AtomicReference<String> version,
+      AtomicReference<String> header,
+      AtomicInteger refused) {
+    static VersionedFuseki start(String advertised) throws Exception {
+      VersionedFuseki fuseki =
+          new VersionedFuseki(
+              HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0),
+              new AtomicReference<>(advertised),
+              new AtomicReference<>(),
+              new AtomicInteger());
+      fuseki.server.createContext("/om/data", fuseki::options);
+      fuseki.server.createContext("/om/sparql", fuseki::query);
+      fuseki.server.start();
+      return fuseki;
+    }
+
+    private void options(HttpExchange exchange) throws IOException {
+      exchange.getResponseHeaders().add(FusekiWriteCapabilities.DEADLINE, "50000");
+      exchange.getResponseHeaders().add(FusekiWriteCapabilities.LIMIT, "67108864");
+      exchange.getResponseHeaders().add(FusekiWriteCapabilities.QUERY, "50000");
+      exchange.getResponseHeaders().add(FusekiWriteCapabilities.UPDATE, "50000");
+      exchange.getResponseHeaders().add(FusekiWriteCapabilities.POLICY_AST, version.get());
+      exchange.sendResponseHeaders(200, -1);
+      exchange.close();
+    }
+
+    private void query(HttpExchange exchange) throws IOException {
+      String received = exchange.getRequestHeaders().getFirst(FusekiWriteCapabilities.POLICY_AST);
+      header.set(received);
+      byte[] body;
+      if ("1".equals(version.get()) && received != null && received.contains("OWNER_IN_TEAM")) {
+        refused.incrementAndGet();
+        body =
+            "Invalid X-OpenMetadata-Policy-Ast: Unsupported Policy AST operator"
+                .getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(400, body.length);
+      } else {
+        body = EMPTY_SPARQL_JSON.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/sparql-results+json");
+        exchange.sendResponseHeaders(200, body.length);
+      }
+      exchange.getResponseBody().write(body);
+      exchange.close();
+    }
+
+    void advertise(String advertised) {
+      version.set(advertised);
+    }
+
+    String lastHeader() {
+      return header.get();
+    }
+
+    int refusals() {
+      return refused.get();
+    }
+
+    RdfConfiguration config() {
+      return new RdfConfiguration()
+          .withEnabled(true)
+          .withStorageType(RdfConfiguration.StorageType.FUSEKI)
+          .withRemoteEndpoint(
+              URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/om"));
+    }
+
+    void stop() {
       server.stop(0);
     }
   }
