@@ -63,6 +63,12 @@ public class NativeOntologyEveryPackInstallIT extends BaseOntologyApprovalIT {
   private static final Duration INSTALL_TIMEOUT = Duration.ofMinutes(20);
   private static final OntologyPackCatalog CATALOG = OntologyPackCatalog.bundled();
 
+  /**
+   * FIBO plans about 97,000 members, an install of 20 minutes or more on its own, so the lane runs
+   * it only when {@code -Dontology.packs.only} names it.
+   */
+  private static final Set<String> ON_DEMAND_PACKS = Set.of("fibo");
+
   static Stream<String> packIds() {
     final Set<String> only =
         Set.of(System.getProperty("ontology.packs.only", "").split(",")).stream()
@@ -70,7 +76,7 @@ public class NativeOntologyEveryPackInstallIT extends BaseOntologyApprovalIT {
             .collect(Collectors.toSet());
     return CATALOG.list().stream()
         .map(OntologyPackManifest::getId)
-        .filter(id -> only.isEmpty() || only.contains(id));
+        .filter(id -> only.isEmpty() ? !ON_DEMAND_PACKS.contains(id) : only.contains(id));
   }
 
   @Test
