@@ -1500,6 +1500,7 @@
     "live-auto-scroll": "即時自動捲動",
     "live-indexing": "即時索引",
     "load-more": "載入更多",
+    "load-more-count": "載入更多(還有 {{count}} 項)",
     "loaded-x-of-y-entity": "{{loaded}}/{{total}} {{entity}}",
     "loading": "載入中",
     "loading-article": "正在載入文章...",

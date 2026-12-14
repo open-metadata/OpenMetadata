@@ -17,6 +17,8 @@ import { useLineageProvider } from '../../../context/LineageProvider/LineageProv
 import { EntityType } from '../../../enums/entity.enum';
 import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
+import { useLineageStore } from '../../../hooks/useLineageStore';
+import { postLineageAggregateFieldOptions } from '../../../rest/lineageAPI';
 import ExploreQuickFilters from '../../Explore/ExploreQuickFilters';
 import { EImpactLevel } from '../../LineageTable/LineageTable.interface';
 import CustomControlsComponent from './CustomControls.component';
@@ -205,6 +207,7 @@ jest.mock('../../../utils/useRequiredParams', () => ({
 
 jest.mock('../../../rest/lineageAPI', () => ({
   exportLineageByEntityCountAsync: jest.fn(),
+  postLineageAggregateFieldOptions: jest.fn(),
 }));
 
 jest.mock('../../../hooks/useCustomLocation/useCustomLocation', () => {
@@ -549,40 +552,46 @@ describe('CustomControls', () => {
     expect(screen.getByTestId('explore-quick-filters')).toBeInTheDocument();
   });
 
-  it('should pass nodeIds to ExploreQuickFilters from provider when ids not passed through props', () => {
+  it('asks the server for graph filter options over the whole lineage, not the loaded nodes', () => {
     (useLineageProvider as jest.Mock).mockImplementation(() => ({
       onExportClick: mockOnExportClick,
-      onLineageConfigUpdate: mockOnLineageConfigUpdate,
       selectedQuickFilters: [],
       setSelectedQuickFilters: mockSetSelectedQuickFilters,
-      lineageConfig: mockLineageConfig,
-      nodes: [
-        { data: { node: { id: 'node1', name: 'Node 1' } } },
-        { data: { node: { id: 'node2', name: 'Node 2' } } },
-      ],
+      nodes: [{ data: { node: { id: 'node1', name: 'Node 1' } } }],
+      timeFilter: { startTime: 100, endTime: 200 },
+    }));
+    (useLineageStore as unknown as jest.Mock).mockImplementation(() => ({
+      isDQEnabled: false,
+      setLineageConfig: mockOnLineageConfigUpdate,
+      lineageConfig: { upstreamDepth: 2, downstreamDepth: 3 },
+      toggleEditMode: jest.fn(),
+      isEditMode: false,
+      platformView: false,
     }));
 
     render(<CustomControlsComponent {...defaultProps} />, {
       wrapper: Wrapper,
     });
 
-    const filterButton = screen.getByLabelText('label.filter-plural');
-    fireEvent.click(filterButton);
+    fireEvent.click(screen.getByLabelText('label.filter-plural'));
 
-    expect(ExploreQuickFilters).toHaveBeenCalledWith(
-      expect.objectContaining({
-        defaultQueryFilter: {
-          query: {
-            bool: {
-              must: { terms: { 'id.keyword': ['node1', 'node2'] } },
-            },
-          },
-        },
-      }),
-      expect.anything()
+    const calls = (ExploreQuickFilters as jest.Mock).mock.calls;
+    const props = calls[calls.length - 1][0];
+    const aggregation = { fieldName: 'serviceType', fieldValue: 'look' };
+    props.postAggregation(aggregation);
+
+    expect(props.defaultQueryFilter).toBeUndefined();
+    expect(postLineageAggregateFieldOptions).toHaveBeenCalledWith(
+      {
+        fqn: 'test.table',
+        type: EntityType.TABLE,
+        upstreamDepth: 2,
+        downstreamDepth: 3,
+        startTime: 100,
+        endTime: 200,
+      },
+      aggregation
     );
-
-    expect(screen.getByTestId('explore-quick-filters')).toBeInTheDocument();
   });
 
   describe('onPageReset - quick filter pagination reset', () => {

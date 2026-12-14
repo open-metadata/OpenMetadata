@@ -32,7 +32,11 @@ import {
   getSubLevelHierarchyKey,
   updateTreeData,
 } from './ExplorePureUtils';
-import { fetchEntityData, getAggregationOptions } from './ExploreUtils';
+import {
+  fetchEntityData,
+  getAggregationOptions,
+  getAggregationOptionsWith,
+} from './ExploreUtils';
 
 jest.mock('../rest/searchAPI');
 jest.mock('./ToastUtils');
@@ -67,6 +71,33 @@ describe('Explore Utils', () => {
       queryText: 'customer',
       size: 10,
     });
+  });
+
+  it('posts independent aggregations through the bound poster', async () => {
+    const postAggregateSpy = jest
+      .spyOn(miscAPI, 'postAggregateFieldOptions')
+      .mockClear()
+      .mockResolvedValue({ data: {} } as never);
+    const postAggregation = jest.fn().mockResolvedValue({ data: {} });
+
+    await getAggregationOptionsWith(postAggregation)(
+      SearchIndex.ALL,
+      EntityFields.SERVICE,
+      'look',
+      '{}',
+      true,
+      false,
+      10
+    );
+
+    expect(postAggregation).toHaveBeenCalledWith({
+      fieldName: EntityFields.SERVICE,
+      fieldValue: 'look',
+      index: SearchIndex.ALL,
+      query: '{}',
+      size: 10,
+    });
+    expect(postAggregateSpy).not.toHaveBeenCalled();
   });
 
   it('should return undefined if data is empty', () => {

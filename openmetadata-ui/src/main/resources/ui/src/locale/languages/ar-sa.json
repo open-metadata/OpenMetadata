@@ -1500,6 +1500,7 @@
     "live-auto-scroll": "التمرير التلقائي المباشر",
     "live-indexing": "الفهرسة المباشرة",
     "load-more": "تحميل المزيد",
+    "load-more-count": "تحميل المزيد ({{count}} إضافي)",
     "loaded-x-of-y-entity": "{{loaded}}/{{total}} {{entity}}",
     "loading": "جاري التحميل",
     "loading-article": "جارٍ تحميل المقال...",

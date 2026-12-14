@@ -18,11 +18,13 @@ import {
   waitFor,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import React from 'react';
 import { useLineageProvider } from '../../../../context/LineageProvider/LineageProvider';
 import { LineagePlatformView } from '../../../../context/LineageProvider/LineageProvider.interface';
 import { EntityType } from '../../../../enums/entity.enum';
 import { LineageLayer } from '../../../../generated/settings/settings';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
+import { searchLineageNodes } from '../../../../rest/lineageAPI';
 import LineageSearchSelect from './LineageSearchSelect';
 
 const mockedNodes = [
@@ -63,10 +65,17 @@ const mockReactFlowInstance = {
   setCenter: jest.fn(),
 };
 
+const mockRevealNode = jest.fn().mockResolvedValue(true);
+
 const defaultMockProps = {
   nodes: mockedNodes,
   onNodeClick: mockNodeClick,
   reactFlowInstance: mockReactFlowInstance,
+  entityFqn: 'svc.root',
+  entityType: EntityType.TABLE,
+  queryFilter: '',
+  timeFilter: {},
+  revealNode: mockRevealNode,
 };
 
 const defaultStoreValue = {
@@ -78,10 +87,15 @@ const defaultStoreValue = {
   zoomValue: 1,
   isEditMode: false,
   setSelectedColumn: mockColumnClick,
+  lineageConfig: { upstreamDepth: 1, downstreamDepth: 2 },
 };
 
 jest.mock('../../../../context/LineageProvider/LineageProvider', () => ({
   useLineageProvider: jest.fn(),
+}));
+
+jest.mock('../../../../rest/lineageAPI', () => ({
+  searchLineageNodes: jest.fn().mockResolvedValue([]),
 }));
 
 jest.mock('../../../../hooks/useLineageStore', () => ({
@@ -203,5 +217,86 @@ describe('LineageSearchSelect', () => {
     ) as HTMLInputElement;
 
     expect(searchInput?.value).toBe('');
+  });
+
+  it('offers a server match that is not drawn below the drawn matches', async () => {
+    (searchLineageNodes as jest.Mock).mockResolvedValue([
+      { fullyQualifiedName: 'svc.far_away', name: 'test_far_away' },
+    ]);
+    const { container } = render(<LineageSearchSelect />);
+
+    await act(async () => {
+      const selectElm = container.querySelector('.ant-select-selector');
+      selectElm && userEvent.click(selectElm);
+    });
+    const input = container.querySelector(
+      '.ant-select-selection-search-input'
+    ) as HTMLInputElement;
+    await act(async () => {
+      userEvent.type(input, 'test');
+    });
+
+    expect(
+      await screen.findByTestId('option-svc.far_away')
+    ).toBeInTheDocument();
+    expect(searchLineageNodes).toHaveBeenCalledWith(
+      {
+        fqn: 'svc.root',
+        type: EntityType.TABLE,
+        upstreamDepth: 1,
+        downstreamDepth: 2,
+        startTime: undefined,
+        endTime: undefined,
+      },
+      'test',
+      undefined
+    );
+  });
+
+  it('draws a server match with its path, then selects it once it is drawn', async () => {
+    (searchLineageNodes as jest.Mock).mockResolvedValue([
+      { fullyQualifiedName: 'svc.far_away', name: 'far_away' },
+    ]);
+    // The drawn nodes come from context, as in the app, so a reveal that
+    // draws the node re-renders the memoized component.
+    const NodesContext = React.createContext<unknown[]>(mockedNodes);
+    (useLineageProvider as jest.Mock).mockImplementation(() => ({
+      ...defaultMockProps,
+      nodes: React.useContext(NodesContext),
+    }));
+    const { container, rerender } = render(
+      <NodesContext.Provider value={mockedNodes}>
+        <LineageSearchSelect />
+      </NodesContext.Provider>
+    );
+
+    await act(async () => {
+      const selectElm = container.querySelector('.ant-select-selector');
+      selectElm && userEvent.click(selectElm);
+    });
+    const input = container.querySelector(
+      '.ant-select-selection-search-input'
+    ) as HTMLInputElement;
+    await act(async () => {
+      userEvent.type(input, 'far');
+    });
+    fireEvent.click(await screen.findByTestId('option-svc.far_away'));
+
+    expect(mockRevealNode).toHaveBeenCalledWith('svc.far_away');
+    expect(mockNodeClick).not.toHaveBeenCalled();
+
+    const drawn = {
+      data: { node: { fullyQualifiedName: 'svc.far_away' } },
+      position: { x: 400, y: 400 },
+    };
+    await act(async () => {
+      rerender(
+        <NodesContext.Provider value={[...mockedNodes, drawn]}>
+          <LineageSearchSelect />
+        </NodesContext.Provider>
+      );
+    });
+
+    expect(mockNodeClick).toHaveBeenCalledWith(drawn);
   });
 });

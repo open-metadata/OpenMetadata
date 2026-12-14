@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -111,6 +112,80 @@ class LineageDomainFilterTest {
     assertFalse(result.getNodes().containsKey("T3"), "node behind foreign node severed");
     assertEquals(1, result.getUpstreamEdges().size(), "only T0->T1 edge survives");
     assertTrue(result.getUpstreamEdges().containsKey("e0"));
+  }
+
+  @Test
+  @DisplayName("a filtered lineage keeps what the walk keeps, whatever edges it draws")
+  void testPruneFilteredLineageKeepsWhatTheWalkKeeps() {
+    // R -> V, R -> H(D2) -> X; the whole filtered lineage also draws X -> V, which the walk from R
+    // never followed. Only a graph page, which draws walk links alone, is settled on itself.
+    Set<String> walk = Set.of("R", "V");
+    SearchLineageResult graphPage =
+        lineage(
+            List.of(node("R"), node("V", "D1"), node("H", "D2"), node("X", "D1")),
+            List.of(edge("rv", "R", "V"), edge("rh", "R", "H"), edge("hx", "H", "X")));
+    SearchLineageResult whole =
+        lineage(
+            List.of(node("R"), node("V", "D1"), node("H", "D2"), node("X", "D1")),
+            List.of(
+                edge("rv", "R", "V"),
+                edge("rh", "R", "H"),
+                edge("hx", "H", "X"),
+                edge("xv", "X", "V")));
+
+    LineageDomainFilter.pruneFilteredPage(graphPage, restricted, "R", true, () -> walk);
+    LineageDomainFilter.pruneFilteredPage(whole, restricted, "R", false, () -> walk);
+
+    assertEquals(Set.of("R", "V"), graphPage.getNodes().keySet());
+    assertEquals(Set.of("R", "V"), whole.getNodes().keySet());
+  }
+
+  @Test
+  @DisplayName("a graph page whose cross link reaches another page is decided on the walk")
+  void testPruneFilteredPageWithACrossLinkToAnotherPageAsksTheWalk() {
+    // R -> V on the page. V is also fed by Y, visible, and by H, hidden: both on other pages, so
+    // only the walk can tell whether the root reaches them through visible nodes.
+    Set<String> walk = Set.of("R", "V", "Y");
+    SearchLineageResult page =
+        lineage(List.of(node("R"), node("V", "D1")), List.of(edge("rv", "R", "V")));
+    page.setCrossEdges(new HashMap<>(Map.ofEntries(edge("yv", "Y", "V"), edge("hv", "H", "V"))));
+    AtomicBoolean walked = new AtomicBoolean();
+
+    LineageDomainFilter.pruneFilteredPage(
+        page,
+        restricted,
+        "R",
+        true,
+        () -> {
+          walked.set(true);
+          return walk;
+        });
+
+    assertTrue(walked.get(), "a cross link to another page cannot be settled on the page");
+    assertEquals(Set.of("R", "V"), page.getNodes().keySet());
+    assertEquals(Set.of("yv"), page.getCrossEdges().keySet(), "the link to a hidden node goes");
+  }
+
+  @Test
+  @DisplayName("a graph page whose cross links stay on it is settled there")
+  void testPruneFilteredPageWithCrossLinksOnThePageSettlesThere() {
+    SearchLineageResult page =
+        lineage(
+            List.of(node("R"), node("A", "D1"), node("B", "D1")),
+            List.of(edge("ra", "R", "A"), edge("rb", "R", "B")));
+    page.setCrossEdges(new HashMap<>(Map.ofEntries(edge("ab", "A", "B"))));
+
+    LineageDomainFilter.pruneFilteredPage(
+        page,
+        restricted,
+        "R",
+        true,
+        () -> {
+          throw new AssertionError("the page settles its own nodes");
+        });
+
+    assertEquals(Set.of("R", "A", "B"), page.getNodes().keySet());
+    assertEquals(Set.of("ab"), page.getCrossEdges().keySet());
   }
 
   @Test

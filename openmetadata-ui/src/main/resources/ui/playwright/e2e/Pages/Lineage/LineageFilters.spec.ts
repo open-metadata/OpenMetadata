@@ -570,7 +570,7 @@ test.describe('Lineage Filters', () => {
 
         const searchResponse = page.waitForResponse(
           (response) =>
-            response.url().includes(`/api/v1/search/aggregate`) &&
+            response.url().includes(`/api/v1/lineage/aggregate`) &&
             response.request().method() === 'POST'
         );
 
@@ -730,7 +730,7 @@ test.describe('Lineage Filters', () => {
 
         const searchResponse = page.waitForResponse(
           (response) =>
-            response.url().includes(`/api/v1/search/aggregate`) &&
+            response.url().includes(`/api/v1/lineage/aggregate`) &&
             response.request().method() === 'POST'
         );
         await page

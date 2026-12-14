@@ -1500,6 +1500,7 @@
     "live-auto-scroll": "Автопрокрутка в реальном времени",
     "live-indexing": "Индексация в реальном времени",
     "load-more": "Загрузить больше",
+    "load-more-count": "Загрузить ещё (ещё {{count}})",
     "loaded-x-of-y-entity": "{{loaded}}/{{total}} {{entity}}",
     "loading": "Загрузка",
     "loading-article": "Загрузка статьи...",

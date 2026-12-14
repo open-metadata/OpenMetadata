@@ -1500,6 +1500,7 @@
     "live-auto-scroll": "Live automatisch scrollen",
     "live-indexing": "Live indexering",
     "load-more": "Meer laden",
+    "load-more-count": "Meer laden ({{count}} meer)",
     "loaded-x-of-y-entity": "{{loaded}}/{{total}} {{entity}}",
     "loading": "Laden",
     "loading-article": "Artikel laden...",

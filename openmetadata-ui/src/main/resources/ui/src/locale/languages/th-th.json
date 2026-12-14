@@ -1500,6 +1500,7 @@
     "live-auto-scroll": "การเลื่อนอัตโนมัติแบบสด",
     "live-indexing": "การจัดทำดัชนีแบบเรียลไทม์",
     "load-more": "โหลดเพิ่มเติม",
+    "load-more-count": "โหลดเพิ่ม (อีก {{count}} รายการ)",
     "loaded-x-of-y-entity": "{{loaded}}/{{total}} {{entity}}",
     "loading": "กำลังโหลด",
     "loading-article": "กำลังโหลดบทความ...",

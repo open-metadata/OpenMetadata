@@ -21,7 +21,10 @@ import {
 import userEvent from '@testing-library/user-event';
 import { EntityFields } from '../../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../../enums/search.enum';
-import { getAggregationOptions } from '../../utils/ExploreUtils';
+import {
+  getAggregationOptions,
+  getAggregationOptionsWith,
+} from '../../utils/ExploreUtils';
 import { SearchDropdownProps } from '../SearchDropdown/SearchDropdown.interface';
 import { ExploreQuickFilterField } from './ExplorePage.interface';
 import ExploreQuickFilters from './ExploreQuickFilters';
@@ -131,6 +134,7 @@ jest.mock('../SearchDropdown/SearchDropdown', () => ({
 jest.mock('../../utils/ExploreUtils', () => ({
   ...jest.requireActual('../../utils/ExplorePureUtils'),
   getAggregationOptions: jest.fn(),
+  getAggregationOptionsWith: jest.fn(),
 }));
 
 jest.mock('../../utils/ToastUtils', () => ({
@@ -351,6 +355,50 @@ describe('ExploreQuickFilters component', () => {
           undefined
         );
       });
+    });
+  });
+
+  describe('Options fetching - host poster', () => {
+    it('fetches options through postAggregation when the host passes one', async () => {
+      mockUseCustomLocation.mockReturnValue({ search: '' });
+      const postAggregation = jest.fn();
+      const scopedOptions = jest
+        .fn()
+        .mockResolvedValue(mockAdvancedFieldDefaultOptions);
+      (getAggregationOptionsWith as jest.Mock).mockReturnValue(scopedOptions);
+
+      render(
+        <ExploreQuickFilters
+          {...mockProps}
+          independent
+          aggregations={undefined}
+          postAggregation={postAggregation}
+        />
+      );
+
+      await act(async () => {
+        userEvent.click(
+          screen.getByTestId('onGetInitialOptions-database.name')
+        );
+      });
+
+      await waitFor(() => {
+        expect(getAggregationOptionsWith).toHaveBeenCalledWith(postAggregation);
+        expect(scopedOptions).toHaveBeenCalledWith(
+          SearchIndex.TABLE,
+          'database.name',
+          '',
+          expect.any(String),
+          true,
+          false,
+          undefined,
+          false,
+          '',
+          undefined
+        );
+      });
+
+      expect(getAggregationOptions).not.toHaveBeenCalled();
     });
   });
 

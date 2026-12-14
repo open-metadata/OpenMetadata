@@ -20,6 +20,7 @@ import {
   ExploreSearchIndex,
   SearchHitCounts,
 } from '../components/Explore/ExplorePage.interface';
+import { PostAggregation } from '../components/Explore/ExploreQuickFilters.interface';
 import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { useExploreCache } from '../hooks/useExploreCache';
@@ -80,10 +81,11 @@ export const getAggregationOptions = async (
   size = 10,
   isNLPEnabled = false,
   queryText?: string,
-  sourceFields?: string
+  sourceFields?: string,
+  postAggregation: PostAggregation = postAggregateFieldOptions
 ) => {
   return isIndependent
-    ? postAggregateFieldOptions({
+    ? postAggregation({
         index: Array.isArray(index) ? index.join(',') : index,
         fieldName: key,
         fieldValue: value,
@@ -103,6 +105,35 @@ export const getAggregationOptions = async (
         queryText
       );
 };
+
+/** getAggregationOptions, with independent filters posted through postAggregation. */
+export const getAggregationOptionsWith =
+  (postAggregation: PostAggregation): typeof getAggregationOptions =>
+  (
+    index,
+    key,
+    value,
+    filter,
+    isIndependent,
+    deleted,
+    size,
+    isNLPEnabled,
+    queryText,
+    sourceFields
+  ) =>
+    getAggregationOptions(
+      index,
+      key,
+      value,
+      filter,
+      isIndependent,
+      deleted,
+      size,
+      isNLPEnabled,
+      queryText,
+      sourceFields,
+      postAggregation
+    );
 
 /**
  * Generate tab items for explore page

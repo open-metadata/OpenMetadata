@@ -1500,6 +1500,7 @@
     "live-auto-scroll": "Automatisk rullning i realtid",
     "live-indexing": "Live-indexering",
     "load-more": "Läs in mer",
+    "load-more-count": "Läs in fler ({{count}} till)",
     "loaded-x-of-y-entity": "{{loaded}}/{{total}} {{entity}}",
     "loading": "Laddar",
     "loading-article": "Läser in artikel...",

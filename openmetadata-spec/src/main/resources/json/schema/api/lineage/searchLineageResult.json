@@ -53,6 +53,10 @@
       "description": "Downstream Edges for the node.",
       "existingJavaType": "java.util.Map<java.lang.String, org.openmetadata.schema.api.lineage.EsLineageData>"
     },
+    "crossEdges": {
+      "description": "On a filtered graph page: edges between kept nodes that are not links from a parent to a child it pages, such as an edge between two nodes of the same level, or one on a second, longer path from the root to a match. Drawn alongside the page, but not counted when paging a node's children. One end may be a node on another page.",
+      "existingJavaType": "java.util.Map<java.lang.String, org.openmetadata.schema.api.lineage.EsLineageData>"
+    },
     "paginationInfo": {
       "description": "Optional pagination information for table-mode impact analysis.",
       "existingJavaType": "org.openmetadata.schema.api.lineage.LineagePaginationInfo"

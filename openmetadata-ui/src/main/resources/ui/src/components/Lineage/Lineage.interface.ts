@@ -70,6 +70,12 @@ export interface EdgeDetails {
   docId?: string;
   extraInfo?: EdgeDetails;
   tempLineageTables?: TempLineageTable[];
+  /**
+   * Set on an edge a graph search drew rather than a page of children: it is
+   * not counted as a loaded child, so "Load more" keeps asking for the offset
+   * the server pages by. A page that returns the edge replaces it. Not stored.
+   */
+  revealed?: boolean;
   createdAt?: number;
   createdBy?: string;
   updatedAt?: number;
@@ -116,7 +122,23 @@ export type LineageData = {
   nodes: Record<string, NodeData>;
   downstreamEdges: Record<string, EdgeDetails>;
   upstreamEdges: Record<string, EdgeDetails>;
+  /**
+   * A filtered page's other edges between kept nodes, such as one on a longer
+   * route to a match. Drawn once both ends are loaded, never counted when
+   * paging a node's children.
+   */
+  crossEdges?: Record<string, EdgeDetails>;
 };
+
+/** A node the lineage graph's search found on the server, drawn or not. */
+export interface LineageSearchMatch {
+  id?: string;
+  fullyQualifiedName: string;
+  name?: string;
+  displayName?: string;
+  entityType?: string;
+  serviceType?: string;
+}
 
 export interface LineageEntityReference extends EntityReference {
   paging?: {
