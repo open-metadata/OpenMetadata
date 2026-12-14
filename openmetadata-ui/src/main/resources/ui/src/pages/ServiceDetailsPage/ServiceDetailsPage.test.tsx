@@ -1162,8 +1162,37 @@ describe('ServiceDetailsPage', () => {
       await waitFor(() => {
         expect(addServiceFollower).toHaveBeenCalledWith(
           'test-service-id',
-          'test-user-id'
+          'test-user-id',
+          ServiceCategory.DATABASE_SERVICES
         );
+      });
+    });
+
+    it('should follow a non-database service through its own category', async () => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DASHBOARD_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+
+      await renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('service-page')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('follow-button'));
+
+      await waitFor(() => {
+        expect(addServiceFollower).toHaveBeenCalledWith(
+          'test-service-id',
+          'test-user-id',
+          ServiceCategory.DASHBOARD_SERVICES
+        );
+      });
+
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.DATABASE_SERVICES,
+        tab: EntityTabs.INSIGHTS,
       });
     });
 
@@ -1189,7 +1218,8 @@ describe('ServiceDetailsPage', () => {
       await waitFor(() => {
         expect(removeServiceFollower).toHaveBeenCalledWith(
           'test-service-id',
-          'test-user-id'
+          'test-user-id',
+          ServiceCategory.DATABASE_SERVICES
         );
       });
     });

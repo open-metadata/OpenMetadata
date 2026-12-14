@@ -1363,7 +1363,11 @@ describe('ConnectionServiceDetailsPage', () => {
       await renderOnDataAssets();
 
       expect(mockServiceFollowButton).toHaveBeenLastCalledWith(
-        expect.objectContaining({ serviceId: 'svc-1', followers: [] })
+        expect.objectContaining({
+          serviceCategory: 'databaseServices',
+          serviceId: 'svc-1',
+          followers: [],
+        })
       );
 
       act(() =>
@@ -1377,8 +1381,7 @@ describe('ConnectionServiceDetailsPage', () => {
       );
     });
 
-    // As classic: the followers endpoint exists for database services only.
-    it('offers no follow on another kind of service', async () => {
+    it('lets any kind of service be followed, through its own category', async () => {
       mockServiceCategory = 'dashboardServices';
       (getServiceByFQN as jest.Mock).mockResolvedValueOnce({
         ...MOCK_SERVICE,
@@ -1386,9 +1389,13 @@ describe('ConnectionServiceDetailsPage', () => {
       });
       await renderOnDataAssets();
 
-      expect(
-        screen.queryByTestId('entity-follow-button')
-      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('entity-follow-button')).toBeInTheDocument();
+      expect(mockServiceFollowButton).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          serviceCategory: 'dashboardServices',
+          serviceId: 'svc-1',
+        })
+      );
       expect(screen.getByTestId('version-btn')).toBeInTheDocument();
     });
 

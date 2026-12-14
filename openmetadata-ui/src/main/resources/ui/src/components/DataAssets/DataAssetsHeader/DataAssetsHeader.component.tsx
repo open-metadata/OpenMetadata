@@ -142,10 +142,9 @@ const resolveEntityHeader = (
 ) => normalizeEntityHeader(isCustomizedView ? draftHeader : savedHeader);
 
 const computeCanShowFollowStat = (
-  excludeEntityService: boolean,
   deleted: boolean | undefined,
   isCustomizedView: boolean
-): boolean => !excludeEntityService && !deleted && !isCustomizedView;
+): boolean => !deleted && !isCustomizedView;
 
 export const DataAssetsHeader = ({
   allowSoftDelete = true,
@@ -727,11 +726,7 @@ export const DataAssetsHeader = ({
     );
   }, [dataAsset, t]);
 
-  const canShowFollowStat = computeCanShowFollowStat(
-    excludeEntityService,
-    deleted,
-    isCustomizedView
-  );
+  const canShowFollowStat = computeCanShowFollowStat(deleted, isCustomizedView);
 
   const renderVoteStats = () => {
     if (!onUpdateVote) {

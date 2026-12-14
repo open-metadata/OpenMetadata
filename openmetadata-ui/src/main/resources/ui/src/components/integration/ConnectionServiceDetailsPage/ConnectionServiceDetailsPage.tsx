@@ -639,9 +639,6 @@ const ConnectionServiceDetailsPage: React.FC = () => {
     [serviceCategory]
   );
 
-  const isDatabaseService =
-    serviceCategory === ServiceCategory.DATABASE_SERVICES;
-
   const { announcements, refetch: refetchAnnouncements } =
     useActiveAnnouncements(
       serviceEntityType,
@@ -970,10 +967,11 @@ const ConnectionServiceDetailsPage: React.FC = () => {
       <PageLayout.PageHeader
         actions={
           <>
-            {/* As classic: only database services take followers, and a deleted one none. */}
-            {isDatabaseService && !isServiceDeleted && serviceDetails.id ? (
+            {/* As classic: a deleted service takes no followers. */}
+            {serviceCategory && !isServiceDeleted && serviceDetails.id ? (
               <ServiceFollowButton
                 followers={serviceDetails.followers ?? []}
+                serviceCategory={serviceCategory}
                 serviceId={serviceDetails.id}
                 serviceName={getEntityName(serviceDetails)}
                 onFollowersChange={handleFollowersChange}
