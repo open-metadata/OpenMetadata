@@ -64,6 +64,7 @@ from metadata.generated.schema.entity.data.dashboardDataModel import (
     DashboardDataModel,
     DataModelType,
 )
+from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
 from metadata.generated.schema.entity.data.metric import Metric
 from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.connections.dashboard.lookerConnection import (
@@ -193,6 +194,10 @@ def split_tier_tags(tags: list[str]) -> tuple[list[str], list[str]]:
     if len(tiers) > 1:
         logger.warning("Multiple Tier tags %s found on a Looker asset; using %s", tiers, tiers[0])
     return [tag for tag in tags if not tag.startswith(_TIER_PREFIX)], tiers[:1]
+
+
+def _first_tier(labels: list[TagLabel]) -> str | None:
+    return next((label.tagFQN.root for label in labels if label.tagFQN.root.startswith(_TIER_PREFIX)), None)
 
 
 class _EndOfExplores:
@@ -777,46 +782,60 @@ class LookerSource(DashboardServiceSource):
     ) -> list[TagLabel] | None:
         """Labels for LookML tags: `Tier.<name>` maps to the existing Tier tag, the rest to LookerTags."""
         native_tags, tier = split_tier_tags(tags or [])
-        # Metrics are written by a single PUT, which never carries overrideMetadata: it always merges.
-        replaces_stored_tags = self.source_config.overrideMetadata and entity_type is not Metric
-        if tier and self.source_config.includeTags and not replaces_stored_tags:
-            tier = self._tier_unless_another_is_stored(entity_type, entity_fqn, tier)
+        if tier and self.source_config.includeTags:
+            tier = self._tier_the_server_accepts(entity_type, entity_fqn, tier)
         labels = (
             self.get_tag_labels(entity_fqn=entity_fqn, tags=native_tags, classification_name=LOOKER_TAG_CATEGORY) or []
         ) + (self.get_tag_labels(entity_fqn=entity_fqn, tags=tier, classification_name=TIER_CLASSIFICATION) or [])
         return labels or None
 
-    def _tier_unless_another_is_stored(
+    def _tier_the_server_accepts(
         self, entity_type: type[DashboardDataModel] | type[Metric], entity_fqn: str, tier: list[str]
     ) -> list[str]:
-        """A non-override PUT merges tags, and Tier is mutually exclusive: sending a Tier that differs
-        from the stored one makes the server reject the whole entity. Keep the stored Tier instead.
-        ADR:2026-12-14-a-lookml-tier-tag-sets-the-asset-tier-and-a-different-stored-tier-wins"""
+        """Tier is mutually exclusive, and the server rejects the whole entity when the LookML Tier meets a
+        different one it keeps: one of the asset's glossary terms, or the asset's own unless the write
+        replaces it. ADR:2026-12-14-a-lookml-tier-tag-sets-the-asset-tier-and-a-different-stored-tier-wins"""
+        lookml_tier = f"{_TIER_PREFIX}{tier[0]}"
         try:
-            # include="all": restoring a soft-deleted asset merges its stored tags the same way.
-            stored = self.metadata.get_by_name(entity=entity_type, fqn=entity_fqn, fields=["tags"], include="all")
+            own_tier, term_tier = self._stored_tiers(entity_type, entity_fqn)
         except Exception as exc:
             logger.warning("Could not read the stored Tier of %s, skipping its LookML Tier: %s", entity_fqn, exc)
             return []
-        labels = (stored.tags if stored else None) or []
-        # A Derived Tier comes from the service, which the server ignores on PUT, or from a glossary
-        # term on the asset, which it checks as exclusive. Without a term it can only be the former.
-        has_glossary_terms = any(label.source == TagSource.Glossary for label in labels)
-        stored_tags = [
-            label.tagFQN.root for label in labels if has_glossary_terms or label.labelType != LabelType.Derived
-        ]
-        stored_tier = next((tag for tag in stored_tags if tag.startswith(_TIER_PREFIX)), None)
-        if stored_tier and stored_tier != f"{_TIER_PREFIX}{tier[0]}":
+        # Only data models go through the bulk API, which honours overrideMetadata; a Metric's PUT merges.
+        replaces_own_tier = self.source_config.overrideMetadata and entity_type is not Metric
+        if term_tier not in (None, lookml_tier):
             logger.info(
-                "Keeping Tier %s on %s instead of LookML's %s%s: remove it in OpenMetadata to apply LookML's"
-                " (for data models, overrideMetadata also applies it)",
-                stored_tier,
+                "Skipping LookML %s on %s: a glossary term on it carries %s", lookml_tier, entity_fqn, term_tier
+            )
+            return []
+        if own_tier not in (None, lookml_tier) and not replaces_own_tier:
+            logger.info(
+                "Keeping Tier %s on %s instead of LookML's %s; remove it in OpenMetadata to apply LookML's",
+                own_tier,
                 entity_fqn,
-                _TIER_PREFIX,
-                tier[0],
+                lookml_tier,
             )
             return []
         return tier
+
+    def _stored_tiers(
+        self, entity_type: type[DashboardDataModel] | type[Metric], entity_fqn: str
+    ) -> tuple[str | None, str | None]:
+        """The asset's own Tier and the Tier one of its glossary terms carries, as the server checks them:
+        Derived labels (inherited from the service) are ignored, and term tags are read from the terms
+        because the server derives them whatever glossary propagation is set to."""
+        # include="all": restoring a soft-deleted asset merges its stored tags the same way.
+        stored = self.metadata.get_by_name(entity=entity_type, fqn=entity_fqn, fields=["tags"], include="all")
+        own_labels = [
+            label for label in (stored.tags if stored else None) or [] if label.labelType != LabelType.Derived
+        ]
+        own_tier = _first_tier(own_labels)
+        term_tier = None
+        for label in own_labels:
+            if term_tier is None and label.source == TagSource.Glossary:
+                term = self.metadata.get_by_name(entity=GlossaryTerm, fqn=label.tagFQN.root, fields=["tags"])
+                term_tier = _first_tier((term.tags if term else None) or [])
+        return own_tier, term_tier
 
     def yield_bulk_datamodel(self, model: LookmlModelExplore) -> Iterable[Either[CreateDashboardDataModelRequest]]:
         """
