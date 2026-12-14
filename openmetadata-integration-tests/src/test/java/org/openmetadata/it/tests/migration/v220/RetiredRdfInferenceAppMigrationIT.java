@@ -25,6 +25,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.tests.migration.ScratchDatabasePerTest;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
+import org.openmetadata.service.migration.utils.MigrationFile;
 
 @ExtendWith(ScratchDatabasePerTest.class)
 class RetiredRdfInferenceAppMigrationIT {
@@ -46,18 +48,35 @@ class RetiredRdfInferenceAppMigrationIT {
   @ParameterizedTest
   @MethodSource("org.openmetadata.it.tests.migration.ScratchDatabasePerTest#laneDialect")
   void removesRetiredApplicationOnUpgrade(final String dialect) throws IOException {
-    final String migration = nativeSql("2.2.0", dialect, "postDataMigrationSQLScript.sql");
+    final List<String> migration = retiredAppStatements(dialect);
     ScratchDatabasePerTest.jdbi()
         .useHandle(
             handle -> {
               installSchema(handle, dialect);
               seedApps(handle, dialect);
               seedQuartz(handle);
-              handle.createScript(migration).execute();
+              migration.forEach(handle::execute);
               assertOnlyUnrelatedRowsRemain(handle);
-              handle.createScript(migration).execute();
+              migration.forEach(handle::execute);
               assertOnlyUnrelatedRowsRemain(handle);
             });
+  }
+
+  /**
+   * The 2.2.0 script also carries statements for tables this scratch schema does not create, so
+   * only the statements that remove the retired app run here.
+   */
+  private static List<String> retiredAppStatements(final String dialect) {
+    final ConnectionType connectionType =
+        MYSQL.equals(dialect) ? ConnectionType.MYSQL : ConnectionType.POSTGRES;
+    final Path script =
+        MIGRATIONS
+            .resolve("native/2.2.0")
+            .resolve(dialect)
+            .resolve("postDataMigrationSQLScript.sql");
+    return MigrationFile.parseSQLFile(script.toFile(), connectionType).stream()
+        .filter(sql -> sql.contains(RETIRED_APP))
+        .toList();
   }
 
   private static void installSchema(final Handle handle, final String dialect) throws IOException {
