@@ -84,7 +84,16 @@ public final class AlertFixtures {
       String name,
       String consumerClassName,
       List<SubscriptionDestination> destinations) {
-    return create(tableAlertRequest(ns, name, consumerClassName, destinations));
+    return create(ns, tableAlertRequest(ns, name, consumerClassName, destinations));
+  }
+
+  /**
+   * A table alert that never runs, for a test of what is stored: an enabled one would send every
+   * table change the rest of the suite makes to its destinations while it exists.
+   */
+  public static EventSubscription disabledTableAlert(
+      TestNamespace ns, String name, List<SubscriptionDestination> destinations) {
+    return create(ns, tableAlertRequest(ns, name, null, destinations).withEnabled(false));
   }
 
   /** A table alert that lets through only the events of {@code scopeFqn} and what it contains. */
@@ -101,6 +110,7 @@ public final class AlertFixtures {
             .withArguments(
                 List.of(new Argument().withName("fqnList").withInput(List.of(scopeFqn))));
     return create(
+        ns,
         tableAlertRequest(ns, name, consumerClassName, destinations)
             .withInput(new AlertFilteringInput().withFilters(List.of(onlyTheScope))));
   }
@@ -121,8 +131,11 @@ public final class AlertFixtures {
         .withDestinations(destinations);
   }
 
-  private static EventSubscription create(CreateEventSubscription request) {
-    return stored(SdkClients.adminClient().eventSubscriptions().create(request).getId());
+  // Deleted when the test ends, so it stops reading the suite's changes.
+  private static EventSubscription create(TestNamespace ns, CreateEventSubscription request) {
+    UUID id = SdkClients.adminClient().eventSubscriptions().create(request).getId();
+    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, id);
+    return stored(id);
   }
 
   // Never from a cache: a test thread keeps what it read before, as any thread does.

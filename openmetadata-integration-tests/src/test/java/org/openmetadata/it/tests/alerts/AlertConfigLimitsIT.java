@@ -59,8 +59,8 @@ class AlertConfigLimitsIT {
   @Test
   void aPatchCannotGrowAnAlertPastTheLimits(TestNamespace ns) {
     EventSubscription alert =
-        AlertFixtures.tableAlert(
-            ns, "grows_too_far", null, destinations(AlertLimits.MAX_DESTINATIONS));
+        AlertFixtures.disabledTableAlert(
+            ns, "grows_too_far", destinations(AlertLimits.MAX_DESTINATIONS));
     String oneMore =
         "[{\"op\":\"add\",\"path\":\"/destinations/-\",\"value\":"
             + JsonUtils.pojoToJson(destination(AlertLimits.MAX_DESTINATIONS))
@@ -78,7 +78,7 @@ class AlertConfigLimitsIT {
   @Test
   void anAlertStoredPastTheLimitsCanStillBeEdited(TestNamespace ns) {
     EventSubscription alert =
-        AlertFixtures.tableAlert(ns, "stored_past_limits", null, destinations(1));
+        AlertFixtures.disabledTableAlert(ns, "stored_past_limits", destinations(1));
     List<SubscriptionDestination> sixty = destinations(60);
     AlertFixtures.writeBehindTheServer(
         alert.withDestinations(sixty).withBatchSize(AlertLimits.MAX_BATCH_SIZE + 500));
@@ -95,7 +95,7 @@ class AlertConfigLimitsIT {
     List<SubscriptionDestination> sixty = destinations(60);
     int largeBatch = AlertLimits.MAX_BATCH_SIZE + 500;
     CreateEventSubscription request = request(ns, "put_past_limits", destinations(1));
-    EventSubscription alert = SdkClients.adminClient().eventSubscriptions().create(request);
+    EventSubscription alert = created(ns, request);
     AlertFixtures.writeBehindTheServer(
         AlertFixtures.stored(alert.getId()).withDestinations(sixty).withBatchSize(largeBatch));
 
@@ -121,7 +121,7 @@ class AlertConfigLimitsIT {
   @Test
   void aDestinationStoredPastTheReceiverLimitCanStillBeEdited(TestNamespace ns) {
     CreateEventSubscription request = request(ns, "receivers_past_limit", destinations(1));
-    EventSubscription alert = SdkClients.adminClient().eventSubscriptions().create(request);
+    EventSubscription alert = created(ns, request);
     int pastTheLimit = AlertLimits.MAX_RECEIVERS_PER_DESTINATION + 50;
     SubscriptionDestination stored =
         destination(0).withConfig(webhookWithReceivers(pastTheLimit, ENDPOINT + "main"));
@@ -155,11 +155,18 @@ class AlertConfigLimitsIT {
 
   @Test
   void aPatchCannotStopAnAlertFromReadingEvents(TestNamespace ns) {
-    EventSubscription alert = AlertFixtures.tableAlert(ns, "reads_nothing", null, destinations(1));
+    EventSubscription alert =
+        AlertFixtures.disabledTableAlert(ns, "reads_nothing", destinations(1));
 
     assertBadRequest(
         () -> patch(alert, "[{\"op\":\"replace\",\"path\":\"/batchSize\",\"value\":0}]"),
         "batchSize was set to 0");
+  }
+
+  private static EventSubscription created(TestNamespace ns, CreateEventSubscription request) {
+    EventSubscription alert = SdkClients.adminClient().eventSubscriptions().create(request);
+    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, alert.getId());
+    return alert;
   }
 
   private static void patch(EventSubscription alert, String patch) {

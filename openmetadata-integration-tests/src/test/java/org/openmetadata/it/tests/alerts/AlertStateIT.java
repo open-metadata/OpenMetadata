@@ -121,6 +121,7 @@ class AlertStateIT {
             mapper.createToEntity(request(ns, "bulk_two", true), "admin"));
 
     repository().createMany(null, alerts);
+    alerts.forEach(alert -> ns.trackRoot(Entity.EVENT_SUBSCRIPTION, alert.getId()));
 
     assertNotNull(position(alerts.getFirst()), "the first alert's position row");
     assertNotNull(position(alerts.getLast()), "the second alert's position row");
@@ -242,6 +243,7 @@ class AlertStateIT {
     request.getDestinations().getFirst().setEnabled(false);
     EventSubscription alert =
         AlertRows.read(SdkClients.adminClient().eventSubscriptions().create(request).getId());
+    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, alert.getId());
     SubscriptionDestination destination = alert.getDestinations().getFirst();
 
     assertEquals(SubscriptionStatus.Status.DISABLED, statusOf(alert, destination));
@@ -407,6 +409,7 @@ class AlertStateIT {
   private static EventSubscription create(TestNamespace ns, String name, boolean enabled) {
     UUID id =
         SdkClients.adminClient().eventSubscriptions().create(request(ns, name, enabled)).getId();
+    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, id);
     return Entity.getEntity(Entity.EVENT_SUBSCRIPTION, id, "*", Include.NON_DELETED);
   }
 

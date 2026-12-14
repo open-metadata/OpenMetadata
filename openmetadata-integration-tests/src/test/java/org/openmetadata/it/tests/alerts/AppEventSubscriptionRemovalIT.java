@@ -173,7 +173,6 @@ class AppEventSubscriptionRemovalIT {
             List.of(
                 AlertFixtures.external(
                     SubscriptionDestination.SubscriptionType.WEBHOOK, receiver.url("/kept"))));
-    ns.trackRoot(Entity.EVENT_SUBSCRIPTION, alert.getId());
     return alert;
   }
 

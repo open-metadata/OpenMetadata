@@ -122,10 +122,9 @@ class WebhookSecretsMigrationIT {
   @Test
   void legacyAlertDestinationSecretsAreEncrypted(TestNamespace ns) {
     EventSubscription alert =
-        AlertFixtures.tableAlert(
+        AlertFixtures.disabledTableAlert(
             ns,
             "legacy_alert",
-            null,
             List.of(AlertFixtures.external(WEBHOOK, "https://hooks.example.com/legacy")));
     String secret = ns.prefix("legacy-alert-key");
     alert
@@ -165,10 +164,9 @@ class WebhookSecretsMigrationIT {
     String header = ns.prefix("a header value");
     String headerReadingAsCiphertext = Fernet.getInstance().encrypt(ns.prefix("a header"));
     EventSubscription alert =
-        AlertFixtures.tableAlert(
+        AlertFixtures.disabledTableAlert(
             ns,
             "legacy_ciphertext",
-            null,
             List.of(
                 AlertFixtures.external(WEBHOOK, "https://hooks.example.com/signed"),
                 AlertFixtures.external(WEBHOOK, "https://hooks.example.com/oauth"),
@@ -199,10 +197,9 @@ class WebhookSecretsMigrationIT {
                 Map.of("Authorization", headerReadingAsCiphertext)));
     AlertFixtures.writeBehindTheServer(alert);
     EventSubscription another =
-        AlertFixtures.tableAlert(
+        AlertFixtures.disabledTableAlert(
             ns,
             "holds_the_same_value",
-            null,
             List.of(AlertFixtures.external(WEBHOOK, "https://hooks.example.com/another")));
     another.getDestinations().getFirst().withConfig(legacyConfig("another", oauth2(storedTwice)));
     AlertFixtures.writeBehindTheServer(another);
