@@ -36,6 +36,7 @@ from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
 from metadata.generated.schema.entity.data.chart import ChartType
 from metadata.generated.schema.entity.data.dashboard import Dashboard
 from metadata.generated.schema.entity.data.dashboardDataModel import DashboardDataModel
+from metadata.generated.schema.entity.data.metric import Metric
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.dashboardService import (
     DashboardConnection,
@@ -1216,19 +1217,19 @@ class LookerUnitTest(TestCase):
             patch.object(
                 self.looker.metadata,
                 "get_by_name",
-                side_effect=lambda entity, fqn, **_: self._stored_or_tag(entity, fqn, existing_tag_fqns, stored_tier),
+                side_effect=lambda entity, fqn, include=None, **_: self._stored_or_tag(
+                    entity, fqn, include, existing_tag_fqns, stored_tier
+                ),
             ),
         ):
             return [result.right for result in self.looker.yield_bulk_datamodel(explore) if result.right]
 
     @staticmethod
-    def _stored_or_tag(entity, fqn, existing_tag_fqns, stored_tier):
-        if entity is DashboardDataModel:
-            return (
-                SimpleNamespace(tags=[SimpleNamespace(tagFQN=SimpleNamespace(root=stored_tier))])
-                if stored_tier
-                else None
-            )
+    def _stored_or_tag(entity, fqn, include, existing_tag_fqns, stored_tier):
+        """Fake OpenMetadata reads: assets are only found with include="all", as a soft-deleted one would be."""
+        if entity in (DashboardDataModel, Metric):
+            found = stored_tier and include == "all"
+            return SimpleNamespace(tags=[SimpleNamespace(tagFQN=SimpleNamespace(root=stored_tier))]) if found else None
         return MagicMock() if fqn in existing_tag_fqns else None
 
     def test_split_tier_tags(self):
@@ -1288,3 +1289,48 @@ class LookerUnitTest(TestCase):
 
         data_model = next(r for r in results if not isinstance(r, OMetaTagAndClassification))
         assert [label.tagFQN.root for label in data_model.tags] == ["Tier.Tier1"]
+
+    def test_tier_is_neither_looked_up_nor_sent_when_tags_are_off(self):
+        self.looker.source_config.includeTags = False
+        try:
+            with patch.object(self.looker.metadata, "get_by_name") as get_by_name:
+                labels = self.looker._looker_tag_labels(
+                    entity_type=DashboardDataModel, entity_fqn="svc.model.m_e", tags=["Tier.Tier1"]
+                )
+        finally:
+            self.looker.source_config.includeTags = True
+
+        assert labels is None
+        get_by_name.assert_not_called()
+
+    def test_metric_keeps_stored_tier_even_with_override(self):
+        """A Metric is written by a single PUT, which merges tags whatever overrideMetadata says."""
+        self.looker.source_config.overrideMetadata = True
+        try:
+            with patch.object(
+                self.looker.metadata,
+                "get_by_name",
+                side_effect=lambda entity, fqn, include=None, **_: self._stored_or_tag(
+                    entity, fqn, include, {"Tier.Tier1", "LookerTags.reputation"}, "Tier.Tier2"
+                ),
+            ):
+                labels = self.looker._looker_tag_labels(
+                    entity_type=Metric, entity_fqn="looker-abc", tags=["Tier.Tier1", "reputation"]
+                )
+        finally:
+            self.looker.source_config.overrideMetadata = False
+
+        assert [label.tagFQN.root for label in labels] == ["LookerTags.reputation"]
+
+    def test_tier_is_skipped_when_the_stored_one_cannot_be_read(self):
+        def failing_read(entity, fqn, **_):
+            if entity is DashboardDataModel:
+                raise RuntimeError("server unavailable")
+            return MagicMock()
+
+        with patch.object(self.looker.metadata, "get_by_name", side_effect=failing_read):
+            labels = self.looker._looker_tag_labels(
+                entity_type=DashboardDataModel, entity_fqn="svc.model.m_e", tags=["Tier.Tier1", "finance"]
+            )
+
+        assert [label.tagFQN.root for label in labels] == ["LookerTags.finance"]

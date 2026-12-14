@@ -781,7 +781,9 @@ class LookerSource(DashboardServiceSource):
     ) -> list[TagLabel] | None:
         """Labels for LookML tags: `Tier.<name>` maps to the existing Tier tag, the rest to LookerTags."""
         native_tags, tier = split_tier_tags(tags or [])
-        if tier and self.source_config.includeTags and not self.source_config.overrideMetadata:
+        # Metrics are written by a single PUT, which never carries overrideMetadata: it always merges.
+        replaces_stored_tags = self.source_config.overrideMetadata and entity_type is not Metric
+        if tier and self.source_config.includeTags and not replaces_stored_tags:
             tier = self._tier_unless_another_is_stored(entity_type, entity_fqn, tier)
         labels = (
             self.get_tag_labels(entity_fqn=entity_fqn, tags=native_tags, classification_name=LOOKER_TAG_CATEGORY) or []
@@ -792,14 +794,20 @@ class LookerSource(DashboardServiceSource):
         self, entity_type: type[DashboardDataModel] | type[Metric], entity_fqn: str, tier: list[str]
     ) -> list[str]:
         """A non-override PUT merges tags, and Tier is mutually exclusive: sending a Tier that differs
-        from the stored one makes the server reject the whole entity. Keep the stored Tier instead."""
-        # include="all": restoring a soft-deleted asset merges its stored tags the same way.
-        stored = self.metadata.get_by_name(entity=entity_type, fqn=entity_fqn, fields=["tags"], include="all")
+        from the stored one makes the server reject the whole entity. Keep the stored Tier instead.
+        ADR:2026-12-14-a-lookml-tier-tag-sets-the-asset-tier-and-a-different-stored-tier-wins"""
+        try:
+            # include="all": restoring a soft-deleted asset merges its stored tags the same way.
+            stored = self.metadata.get_by_name(entity=entity_type, fqn=entity_fqn, fields=["tags"], include="all")
+        except Exception as exc:
+            logger.warning("Could not read the stored Tier of %s, skipping its LookML Tier: %s", entity_fqn, exc)
+            return []
         stored_tags = [label.tagFQN.root for label in (stored.tags if stored else None) or []]
         stored_tier = next((tag for tag in stored_tags if tag.startswith(_TIER_PREFIX)), None)
         if stored_tier and stored_tier != f"{_TIER_PREFIX}{tier[0]}":
             logger.info(
-                "Keeping Tier %s on %s instead of LookML's %s%s; enable overrideMetadata to apply it",
+                "Keeping Tier %s on %s instead of LookML's %s%s: remove it in OpenMetadata to apply LookML's"
+                " (for data models, overrideMetadata also applies it)",
                 stored_tier,
                 entity_fqn,
                 _TIER_PREFIX,
