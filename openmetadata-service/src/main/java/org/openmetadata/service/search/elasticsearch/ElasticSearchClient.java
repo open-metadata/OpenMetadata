@@ -83,6 +83,7 @@ import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryDsl;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -188,6 +189,16 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public RBACConditionEvaluator getRbacConditionEvaluator() {
     return rbacConditionEvaluator;
+  }
+
+  @Override
+  public NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression)
+      throws IOException {
+    // The typed response drops the per-index failures, which decide whether the answer is usable.
+    RawSearchResponse response =
+        rawSearchRequest("GET", NonNestedOwnerIndexes.fieldCapsEndpoint(indexExpression), null);
+    return NonNestedOwnerIndexes.fromFieldCapsResponse(
+        indexExpression, response.statusCode(), response.body());
   }
 
   private ElasticsearchClient createElasticSearchNewClient(Rest5Client lowLevelClient) {
