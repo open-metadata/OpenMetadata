@@ -1014,12 +1014,7 @@ public class SearchResource {
             .withDeleted(deleted)
             .withQueryText(queryText);
 
-    SubjectContext subjectContext = getSubjectContext(securityContext);
-    return TestCaseSearchMasker.maskAggregation(
-        aggregationRequest,
-        authorizer,
-        securityContext,
-        new TestCaseSearchMasker.AggregationContext(searchRepository, subjectContext));
+    return aggregateAsCallerMaySee(aggregationRequest, securityContext);
   }
 
   @POST
@@ -1042,12 +1037,24 @@ public class SearchResource {
       @Context SecurityContext securityContext,
       @Valid AggregationRequest aggregationRequest)
       throws IOException {
-    SubjectContext subjectContext = getSubjectContext(securityContext);
-    return TestCaseSearchMasker.maskAggregation(
-        aggregationRequest,
+    return aggregateAsCallerMaySee(aggregationRequest, securityContext);
+  }
+
+  /** Bucket top hits return document sources, so what they name follows the caller's access. */
+  private Response aggregateAsCallerMaySee(
+      AggregationRequest aggregationRequest, SecurityContext securityContext) throws IOException {
+    final SubjectContext subjectContext = getSubjectContext(securityContext);
+    final SearchAccessDecision decision = SearchAccessDecision.capture();
+    return SearchHitLineageFilter.filter(
+        TestCaseSearchMasker.maskAggregation(
+            aggregationRequest,
+            authorizer,
+            securityContext,
+            new TestCaseSearchMasker.AggregationContext(searchRepository, subjectContext)),
         authorizer,
         securityContext,
-        new TestCaseSearchMasker.AggregationContext(searchRepository, subjectContext));
+        subjectContext,
+        decision);
   }
 
   @GET

@@ -83,8 +83,10 @@ import org.openmetadata.service.lineage.LineageHydrator;
 import org.openmetadata.service.lineage.LineagePermissionFilter;
 import org.openmetadata.service.lineage.LineageSceneResolver;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -1229,6 +1231,7 @@ public class LineageResource {
     authorizeLineageRoot(securityContext, request.getType(), request.getFqn());
     validateTemporalBounds(request.getStartTime(), request.getEndTime());
     SubjectContext subjectContext = getSubjectContext(securityContext);
+    SearchAccessDecision decision = SearchAccessDecision.capture();
     SearchLineageResult lineage =
         wholeLineagePermissionFilter.filter(
             securityContext,
@@ -1238,11 +1241,18 @@ public class LineageResource {
             request.getFqn());
     AggregationRequest aggregation =
         SearchRepository.scopeAggregationToLineage(request.getAggregation(), lineage);
-    return TestCaseSearchMasker.maskAggregation(
-        aggregation,
+    // Bucket top hits return node documents, whose upstream lineage follows the caller's access.
+    return SearchHitLineageFilter.filter(
+        TestCaseSearchMasker.maskAggregation(
+            aggregation,
+            authorizer,
+            securityContext,
+            new TestCaseSearchMasker.AggregationContext(
+                Entity.getSearchRepository(), subjectContext)),
         authorizer,
         securityContext,
-        new TestCaseSearchMasker.AggregationContext(Entity.getSearchRepository(), subjectContext));
+        subjectContext,
+        decision);
   }
 
   @GET

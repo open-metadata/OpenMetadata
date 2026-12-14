@@ -105,6 +105,50 @@ class SearchHitLineageFilterTest {
         batches.getFirst().stream().map(EntityReference::getId).collect(Collectors.toSet()));
   }
 
+  /** An aggregate response returns documents only as bucket top hits, which follow the rule. */
+  @Test
+  void anAggregationsBucketTopHitsKeepOnlyTheEntriesAndSqlTheCallerCanView() {
+    Map<String, Object> kept = UpstreamLineageEntriesTest.entry(VISIBLE_TABLE, null);
+    kept.put("sqlQueryKey", "1");
+    Map<String, Object> dropped = UpstreamLineageEntriesTest.entry(HIDDEN_TABLE, null);
+    dropped.put("sqlQueryKey", "2");
+    Map<String, Object> topHits =
+        Map.of(
+            "hits",
+            Map.of(
+                "hits",
+                List.of(
+                    Map.of(
+                        "_source",
+                        Map.of(
+                            "upstreamLineage",
+                            List.of(kept, dropped),
+                            "lineageSqlQueries",
+                            Map.of("1", "select visible", "2", "select hidden"))))));
+    String body =
+        JsonUtils.pojoToJson(
+            Map.of(
+                "aggregations",
+                Map.of(
+                    "sterms#fullyQualifiedName",
+                    Map.of(
+                        "buckets",
+                        List.of(
+                            Map.of("key", "target", "doc_count", 1, "top_hits#top", topHits))))));
+
+    Response result =
+        filterWith(Set.of(VISIBLE_TABLE), new ArrayList<>())
+            .filter(Response.ok(body).build(), null);
+
+    JsonNode source =
+        JsonUtils.readTree((String) result.getEntity())
+            .at(
+                "/aggregations/sterms#fullyQualifiedName/buckets/0/top_hits#top/hits/hits/0/_source");
+    assertEquals(1, source.path("upstreamLineage").size());
+    assertEquals(VISIBLE_TABLE.toString(), source.at("/upstreamLineage/0/fromEntity/id").asText());
+    assertEquals("{\"1\":\"select visible\"}", source.path("lineageSqlQueries").toString());
+  }
+
   @Test
   void aResponseObjectIsFilteredLikeItsJson() {
     Object body = JsonUtils.readValue(page(), Map.class);

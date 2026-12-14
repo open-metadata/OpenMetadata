@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
@@ -176,6 +177,82 @@ class SearchHitLineageVisibilityIT extends McpTestBase {
     JsonNode notRequested = searchMetadataHit(fixture.target(), restricted, null);
     assertThat(notRequested.has(UPSTREAM_LINEAGE)).isFalse();
     assertNamesNothingHidden(notRequested, fixture, "search_metadata without upstreamLineage");
+  }
+
+  @Test
+  void aggregationTopHitsNameOnlyTheEdgesTheFilteredCallerMayView(TestNamespace ns)
+      throws Exception {
+    Fixture fixture = createFixture(ns);
+    String restricted = restrictedCaller(ns, "agg");
+    String admin = adminToken();
+    enforceSearchAccess();
+
+    awaitHitAsStored(fixture, admin);
+    for (AggregateRoute route : AggregateRoute.values()) {
+      assertStoredLineage(route.findTopHit(fixture.target(), admin), fixture, route + " admin");
+      JsonNode hit = route.findTopHit(fixture.target(), restricted);
+      assertThat(upstreamIds(hit)).as(route.name()).containsExactly(id(fixture.visibleSource()));
+      assertThat(sqlOf(hit.path("_source"))).as(route + " sql").containsExactly(VISIBLE_SQL);
+      assertNamesNothingHidden(hit, fixture, route.name());
+    }
+  }
+
+  /** The aggregate responses, which return documents as each bucket's top hits. */
+  private enum AggregateRoute {
+    SEARCH {
+      @Override
+      String aggregate(Table target, String token) throws Exception {
+        return post("search/aggregate", aggregation(target), token);
+      }
+    },
+    LINEAGE {
+      @Override
+      String aggregate(Table target, String token) throws Exception {
+        Map<String, Object> body = new HashMap<>();
+        body.put("fqn", target.getFullyQualifiedName());
+        body.put("type", Entity.TABLE);
+        body.put("upstreamDepth", 1);
+        body.put("downstreamDepth", 0);
+        body.put("aggregation", aggregation(target));
+        return post("lineage/aggregate", body, token);
+      }
+    };
+
+    abstract String aggregate(Table target, String token) throws Exception;
+
+    JsonNode findTopHit(Table target, String token) throws Exception {
+      List<JsonNode> hits = new ArrayList<>();
+      collectTopHits(OBJECT_MAPPER.readTree(aggregate(target, token)).path("aggregations"), hits);
+      assertThat(hits).as(name() + " top hits").hasSize(1);
+      return hits.getFirst();
+    }
+
+    private static Map<String, Object> aggregation(Table target) {
+      Map<String, Object> aggregation = new HashMap<>();
+      aggregation.put("index", TABLE_INDEX);
+      aggregation.put("fieldName", "serviceType");
+      aggregation.put("fieldValue", ".*");
+      aggregation.put("query", idFilter(target));
+      aggregation.put("size", 10);
+      aggregation.put("sourceFields", List.of(UPSTREAM_LINEAGE, "lineageSqlQueries"));
+      aggregation.put("topHits", Map.of("size", 1));
+      return aggregation;
+    }
+
+    private static void collectTopHits(JsonNode node, List<JsonNode> hits) {
+      if (node.has("_source")) {
+        hits.add(node);
+      }
+      node.forEach(child -> collectTopHits(child, hits));
+    }
+
+    private static String post(String path, Object body, String token) throws Exception {
+      return send(
+          HttpRequest.newBuilder(apiUri(path))
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString(OBJECT_MAPPER.writeValueAsString(body))),
+          token);
+    }
   }
 
   /** The ordinary search responses that return a hit's stored source. */
