@@ -100,7 +100,7 @@ from metadata.generated.schema.type.entityLineage import ColumnLineage, LineageD
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
-from metadata.generated.schema.type.tagLabel import LabelType, TagLabel
+from metadata.generated.schema.type.tagLabel import LabelType, TagLabel, TagSource
 from metadata.generated.schema.type.usageRequest import UsageRequest
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -802,11 +802,12 @@ class LookerSource(DashboardServiceSource):
         except Exception as exc:
             logger.warning("Could not read the stored Tier of %s, skipping its LookML Tier: %s", entity_fqn, exc)
             return []
-        # A Tier inherited from the service is read back as Derived; the server ignores it on PUT.
+        labels = (stored.tags if stored else None) or []
+        # A Derived Tier comes from the service, which the server ignores on PUT, or from a glossary
+        # term on the asset, which it checks as exclusive. Without a term it can only be the former.
+        has_glossary_terms = any(label.source == TagSource.Glossary for label in labels)
         stored_tags = [
-            label.tagFQN.root
-            for label in (stored.tags if stored else None) or []
-            if label.labelType != LabelType.Derived
+            label.tagFQN.root for label in labels if has_glossary_terms or label.labelType != LabelType.Derived
         ]
         stored_tier = next((tag for tag in stored_tags if tag.startswith(_TIER_PREFIX)), None)
         if stored_tier and stored_tier != f"{_TIER_PREFIX}{tier[0]}":
