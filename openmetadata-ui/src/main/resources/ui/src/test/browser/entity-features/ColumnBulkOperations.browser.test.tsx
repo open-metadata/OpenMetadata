@@ -30,6 +30,7 @@ import '../entity-matrix/entityMatrix';
 import { pushSocket } from '../fixtures/csvImport';
 import { serveGlossary } from '../fixtures/glossary';
 import { serveSearch } from '../fixtures/search';
+import { worker } from '../msw';
 import { currentUrl, renderApp, RenderAppOptions } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
@@ -288,12 +289,24 @@ describe('Column Bulk Operations', suiteTimeout(150_000), () => {
         .element(page.getByTestId('column-row-fresh_col'))
         .toBeVisible();
 
+      // Wait for MSW to deliver the stale reply; the next browser command then
+      // runs after the page has handled it. The loader never comes back for a
+      // superseded request, so it cannot tell us the reply has landed.
+      const delivered = new Promise<void>((resolve) => {
+        const onMocked = ({ request }: { request: Request }) => {
+          if (
+            new URL(request.url).searchParams.get('columnNamePattern') ===
+            'stale'
+          ) {
+            worker.events.removeListener('response:mocked', onMocked);
+            resolve();
+          }
+        };
+        worker.events.on('response:mocked', onMocked);
+      });
       stale.open();
-
-      // The stale answer has landed once nothing more is in flight.
-      await expect
-        .element(page.getByTestId('column-grid-loader'))
-        .not.toBeInTheDocument();
+      await delivered;
+      await userEvent.click(searchInput());
 
       await expect
         .element(page.getByTestId('column-row-fresh_col'))
@@ -548,7 +561,7 @@ describe('Column Bulk Operations', suiteTimeout(150_000), () => {
       await expect.element(row(`${STRUCT}-struct-city`)).toBeVisible();
     });
 
-    test('a nested field can be selected and edited', async () => {
+    test('a nested field can be selected and opens the drawer', async () => {
       await open();
       await expandStruct();
       await select(child);

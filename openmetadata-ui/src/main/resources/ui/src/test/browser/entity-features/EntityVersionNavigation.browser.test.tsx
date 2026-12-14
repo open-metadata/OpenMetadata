@@ -17,7 +17,6 @@
  * columns, and leaving the version view lands on the entity page without a
  * tab. Real pages; only the network is mocked.
  */
-import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DataType, Table } from '../../../generated/entity/data/table';
@@ -33,36 +32,13 @@ import { UNTOUCHED } from '../fixtures/dataAssets';
 import { ADMIN } from '../fixtures/personas';
 import { makeColumn, makeTable } from '../fixtures/table';
 import { ADMIN_USER } from '../fixtures/user';
-import { worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
 import { suiteTimeout } from '../timeouts';
+import { serveVersions } from './entityVersions';
 
 type Versioned = EntityLike & { version?: number };
 
 const pathname = () => currentUrl().split('?')[0];
-
-/** `GET /<endpoint>/{id}/versions` (newest first) and `/versions/{v}`. */
-const serveVersions = (endpoint: string, versions: Versioned[]) => {
-  const requested: string[] = [];
-  worker.use(
-    http.get(`/api/v1/${endpoint}/:id/versions`, () =>
-      HttpResponse.json({
-        entityType: endpoint,
-        versions: [...versions].reverse().map((v) => JSON.stringify(v)),
-      })
-    ),
-    http.get(`/api/v1/${endpoint}/:id/versions/:version`, ({ params }) => {
-      requested.push(String(params.version));
-
-      return HttpResponse.json(
-        versions.find((v) => String(v.version) === String(params.version))
-      );
-    }),
-    http.get('/api/v1/users/name/:name', () => HttpResponse.json(ADMIN_USER))
-  );
-
-  return requested;
-};
 
 const ORIGINAL_DESCRIPTION = 'Order amount as first ingested';
 const UPDATED_DESCRIPTION =

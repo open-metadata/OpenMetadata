@@ -62,10 +62,10 @@ export const expand = async (parent: string, child: string) => {
   await expect.element(row(child)).toBeVisible();
 };
 
-/** Opens the tree down to `depth` (1: level 1 shown, 2: level 2 shown). */
 /** What expanding needs to know: each level's row, and what is open already. */
 type Tree = Pick<NestedPage, 'levels'> & { type: { opens?: 1 | 2 } };
 
+/** Opens the tree down to `depth` (1: level 1 shown, 2: level 2 shown). */
 export const openTo = async (nested: Tree, depth: 1 | 2) => {
   const { level0, level1, level2 } = nested.levels;
   const steps: [string, string][] = [

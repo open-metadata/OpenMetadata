@@ -174,14 +174,16 @@ const text = (version?: number) => `v${(version ?? 0).toFixed(1)}`;
 
 /**
  * Serves `GET /<endpoint>/{id}/versions` (newest first, each version as its
- * JSON) and `/versions/{v}`. The soft-delete version is listed only once
- * `deleted()` holds, as the server records it only then.
+ * JSON) and `/versions/{v}`, and returns the versions the page fetched. With
+ * `deleted`, the last (soft-delete) version is listed only once it holds, as
+ * the server records it only then.
  */
-const serveVersions = (
+export const serveVersions = (
   endpoint: string,
   versions: Versioned[],
-  deleted: () => boolean
+  deleted: () => boolean = () => true
 ) => {
+  const requested: string[] = [];
   const listed = () => (deleted() ? versions : versions.slice(0, -1));
   worker.use(
     http.get(`/api/v1/${endpoint}/:id/versions`, () =>
@@ -191,6 +193,7 @@ const serveVersions = (
       })
     ),
     http.get(`/api/v1/${endpoint}/:id/versions/:version`, ({ params }) => {
+      requested.push(String(params.version));
       const version = listed().find(
         (v) => String(v.version) === String(params.version)
       );
@@ -202,6 +205,8 @@ const serveVersions = (
     // The timeline links each version's author.
     http.get('/api/v1/users/name/:name', () => HttpResponse.json(ADMIN_USER))
   );
+
+  return requested;
 };
 
 const entry = (version?: number) =>

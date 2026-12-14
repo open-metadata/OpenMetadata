@@ -905,9 +905,12 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   }
 
   /**
-   * Each change the version page shows is recorded in the changeDescription of the version it
-   * makes: description, tags and domain in one PATCH, then an owner, then a tier, then a soft
-   * delete.
+   * Each change the version page shows is recorded in the changeDescription the server returns for
+   * it: description, tags and domain in one PATCH, then an owner, then a tier, then a soft delete.
+   * The owner and tier PATCHes come from the same admin within the session window, so
+   * EntityRepository.consolidateChanges folds them into the first PATCH's version: this checks
+   * that each change is recorded, not that each gets its own version. The soft delete is a new
+   * version.
    */
   @Test
   void get_versionHistoryRecordsEachChange(final TestNamespace ns) {
