@@ -18,6 +18,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EffectiveGlossaryTermProperty;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
@@ -250,6 +251,34 @@ class WorkflowDispatcherTest {
         fakes.starts.stream().map(WorkflowStart::runId).distinct().count(),
         "the second pass asks Reviews again under the same run id, which its claim starts once");
     assertEquals(List.of(1L), turn.commits);
+  }
+
+  // A glossary's reviewers reach the terms under it, so the dispatcher also reads the types its
+  // workflows' types inherit from.
+  @Test
+  void theTypesTheWorkflowsTypesInheritFromAreRead() {
+    assertTrue(
+        ((Interest.Types) fakes.dispatcher().interest()).entityTypes().contains(Entity.GLOSSARY));
+  }
+
+  // Every event read goes to the parent-change step, also one that starts nothing, and a batch
+  // read again because the definitions changed hands its events over once.
+  @Test
+  void everyEventReadIsHandedToTheParentChangeStepOnce() throws Exception {
+    WorkflowDispatcher dispatcher = fakes.dispatcher();
+    UUID term = UUID.randomUUID();
+    UUID table = UUID.randomUUID();
+    ListTurn turn =
+        new ListTurn(() -> fakes.epoch.set("e2"))
+            .add(
+                Entity.GLOSSARY_TERM,
+                DispatcherFakes.termEvent(term, EventType.ENTITY_CREATED, "alice"))
+            .add(Entity.TABLE, DispatcherFakes.tableEvent(table, "alice"));
+    dispatcher.drain(turn);
+
+    assertEquals(List.of(0L), turn.rewinds, "the batch was read again");
+    assertEquals(
+        List.of(term, table), fakes.parentChanges.stream().map(ChangeEvent::getEntityId).toList());
   }
 
   // A workflow on a type no workflow started on before is deployed while a turn runs. That turn

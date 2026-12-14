@@ -39,6 +39,7 @@ import org.openmetadata.service.events.consumer.api.TurnResult;
 import org.openmetadata.service.events.consumer.api.TurnTransaction;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.WorkflowSignalDispatcher;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedFields;
 import org.openmetadata.service.governance.workflows.read.DeclaredFields;
 import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -70,9 +71,9 @@ public final class WorkflowDispatcher implements LogConsumer {
 
   /**
    * What the dispatcher works with: the definitions' epoch now, the index at the epoch now, the
-   * reader, the starter, the pending starts, the variables of a recognizer feedback event, how to
-   * tell the starter's subscription cache the epoch, the quick retry of a start, and the registry
-   * its metrics go to.
+   * reader, the starter, the pending starts, the variables of a recognizer feedback event, what a
+   * change starts for the entities under the changed one, how to tell the starter's subscription
+   * cache the epoch, the quick retry of a start, and the registry its metrics go to.
    */
   public record Parts(
       Supplier<String> epoch,
@@ -81,6 +82,7 @@ public final class WorkflowDispatcher implements LogConsumer {
       WorkflowStarter starter,
       PendingStarts pending,
       Function<ChangeEvent, Map<String, Object>> recognizerVariables,
+      Consumer<ChangeEvent> parentChanges,
       Consumer<String> atEpoch,
       Retry quickRetry,
       MeterRegistry meters) {}
@@ -112,7 +114,8 @@ public final class WorkflowDispatcher implements LogConsumer {
   }
 
   /**
-   * The types any workflow starts on, and the definitions and bots that change the index. Read from
+   * The types any workflow starts on, the types they inherit from, and the definitions and bots that
+   * change the index. Read from
    * the index of the last turn: a definition change is an event of this interest, and the turn it
    * wakes reads the new index.
    */
@@ -174,6 +177,8 @@ public final class WorkflowDispatcher implements LogConsumer {
     private String epoch;
     private int reruns;
     private boolean widened;
+    // A batch read again hands its parent changes over once.
+    private long parentChangesThrough = Long.MIN_VALUE;
 
     private Pass(Set<String> readWith, String epoch) {
       this.readWith = readWith;
@@ -186,7 +191,7 @@ public final class WorkflowDispatcher implements LogConsumer {
   private boolean handled(LogTurn turn, List<LogEvent> events, Pass pass) throws LeaseLost {
     boolean covered = covers(pass, pass.epoch);
     if (covered) {
-      List<Pending> pending = dispatch(turn, events, indexAt(pass.epoch));
+      List<Pending> pending = dispatch(turn, events, indexAt(pass.epoch), pass);
       String now = parts.epoch().get();
       covered = covers(pass, now);
       boolean rerun = !now.equals(pass.epoch) && pass.reruns < MOST_RERUNS;
@@ -218,8 +223,11 @@ public final class WorkflowDispatcher implements LogConsumer {
     return index == null ? indexAt(parts.epoch().get()) : index;
   }
 
+  // A parent's change can derive the assignees of tasks under it again and start the workflows of
+  // entities that inherit from it, so the types the workflows' types inherit from are read too.
   private static Set<String> typesOf(TriggerIndex index) {
     Set<String> types = new HashSet<>(index.entityTypes());
+    types.addAll(InheritedFields.ancestorsOf(index.entityTypes()));
     types.addAll(INDEX_TYPES);
     return types;
   }
@@ -250,13 +258,12 @@ public final class WorkflowDispatcher implements LogConsumer {
     }
   }
 
-  private List<Pending> dispatch(LogTurn turn, List<LogEvent> events, TriggerIndex batchIndex)
-      throws LeaseLost {
+  private List<Pending> dispatch(
+      LogTurn turn, List<LogEvent> events, TriggerIndex batchIndex, Pass pass) throws LeaseLost {
+    List<Decision> all = events.stream().map(event -> decide(event, batchIndex)).toList();
+    handParentChangesOver(all, pass);
     List<Decision> decisions =
-        events.stream()
-            .map(event -> decide(event, batchIndex))
-            .filter(decision -> !decision.candidates().isEmpty())
-            .toList();
+        all.stream().filter(decision -> !decision.candidates().isEmpty()).toList();
     Map<EntityAtEventReader.Wanted, EntityAtEvent> read =
         parts.reader().read(wanted(decisions, batchIndex));
     Set<PendingStarts.Held> held = new HashSet<>(parts.pending().held(entityIds(decisions)));
@@ -267,6 +274,16 @@ public final class WorkflowDispatcher implements LogConsumer {
       }
     }
     return pending;
+  }
+
+  // Handed over before the batch commits, as the old consumer did: a turn cut short before its
+  // commit hands them over again.
+  private void handParentChangesOver(List<Decision> decisions, Pass pass) {
+    decisions.stream()
+        .filter(decision -> decision.event().offset() > pass.parentChangesThrough)
+        .forEach(decision -> parts.parentChanges().accept(decision.change()));
+    pass.parentChangesThrough =
+        Math.max(pass.parentChangesThrough, decisions.getLast().event().offset());
   }
 
   private static Decision decide(LogEvent event, TriggerIndex batchIndex) {

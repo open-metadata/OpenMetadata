@@ -2,6 +2,7 @@ package org.openmetadata.service.governance.workflows.elements.triggers.impl;
 
 import static org.openmetadata.service.governance.workflows.Workflow.CHANGED_BY_BOT_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+import static org.openmetadata.service.governance.workflows.Workflow.INHERITED_CHANGE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_EVENT_TYPE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.TRIGGERING_OBJECT_ID_VARIABLE;
@@ -18,6 +19,7 @@ import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.RecognizerFeedback;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -29,6 +31,7 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.elements.TriggerFactory;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChange;
 import org.openmetadata.service.governance.workflows.read.WorkflowReadContext;
 import org.openmetadata.service.governance.workflows.read.WorkflowReadContextFactory;
 import org.openmetadata.service.governance.workflows.trigger.AllOf;
@@ -108,11 +111,12 @@ public class FilterEntityImpl implements JavaDelegate {
     } else {
       passesFilter =
           passesEntityFilters(
-              WorkflowReadContextFactory.related(execution, varHandler, GLOBAL_NAMESPACE),
-              varHandler,
-              excludedFilter,
-              includeFields,
-              filterLogic);
+                  WorkflowReadContextFactory.related(execution, varHandler, GLOBAL_NAMESPACE),
+                  varHandler,
+                  excludedFilter,
+                  includeFields,
+                  filterLogic)
+              && !leavesDecided(execution, varHandler, entityLinkStr);
     }
 
     // Duplicate-instance supersede is intentionally NOT done here. Deciding "the new event
@@ -126,6 +130,17 @@ public class FilterEntityImpl implements JavaDelegate {
     log.debug("Trigger {} - Entity {} passes filter: {}", workflowKey, entityLinkStr, passesFilter);
     countDisagreement(execution, passesFilter);
     execution.setVariable(PASSES_FILTER_VARIABLE, passesFilter);
+  }
+
+  // A run a parent's change started leaves an asset whose review ended to the workflow that decided
+  // it (InheritedChange#leavesDecided); any other run is judged by its change alone.
+  private boolean leavesDecided(
+      DelegateExecution execution, WorkflowVariableHandler varHandler, String entityLinkStr) {
+    return varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE) != null
+        && InheritedChange.leavesDecided(
+            Entity.getEntityByName(
+                Entity.WORKFLOW_DEFINITION, mainWorkflowName(execution), "", Include.NON_DELETED),
+            Entity.getEntity(MessageParser.EntityLink.parse(entityLinkStr), "*", Include.ALL));
   }
 
   // A suspended workflow starts no new run; the runs it already started keep going
@@ -220,12 +235,14 @@ public class FilterEntityImpl implements JavaDelegate {
         (EntityInterface<?>) context.entity(EntityTriggerFilters.fieldsRead(filterLogic));
     Object version =
         varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, TRIGGERING_VERSION_VARIABLE);
+    Object inheritedChange =
+        varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE);
     TriggerFilter filters =
         new AllOf(EntityTriggerFilters.of(entityType, includeFields, excludedFilter, filterLogic));
     return filters.passes(
         new EntityAtEvent(
             entity,
-            TriggeringChange.of(entity, version),
+            TriggeringChange.of(entity, version, inheritedChange),
             eventTypeOf(varHandler),
             botOf(varHandler)));
   }
