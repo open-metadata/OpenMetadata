@@ -59,7 +59,7 @@ today was never the latest run, and a monthly DAG run this morning fell outside 
 - Runs are keyed by the pipeline's id, so a pipeline created under a deleted one's name starts with
   no runs. Creating a pipeline no longer purges rows under its FQN hash (it did in
   ADR:2026-12-11-a-new-pipeline-never-inherits-runs-left-under-its-name).
-- The v220 data migration moves every run of an existing pipeline into the table, setting
+- The 2.1.2 data migration (v212) moves every run of an existing pipeline into the table, setting
   `startTime` from its tasks on the way. The database copies and rewrites each batch with
   `INSERT ... SELECT`, so no run is read into the server and a run's size cannot exhaust the heap
   of the migrate command. It moves the runs under each pipeline's FQN hash, so runs

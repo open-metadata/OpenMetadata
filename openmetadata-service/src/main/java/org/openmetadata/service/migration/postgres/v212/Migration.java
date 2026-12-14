@@ -25,6 +25,7 @@ import org.openmetadata.service.migration.utils.v212.DataProductLineageSelfLoopR
 import org.openmetadata.service.migration.utils.v212.DomainLineageDiscoveryIndexes;
 import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
 import org.openmetadata.service.migration.utils.v212.LogicalTestSuitePipelineMigration;
+import org.openmetadata.service.migration.utils.v212.PipelineStatusTableMigration;
 import org.openmetadata.service.migration.utils.v212.RelationshipTypeRepair;
 
 public class Migration extends MigrationProcessImpl {
@@ -86,5 +87,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         DataProductLineageRebuild.STEP_NAME,
         () -> DataProductLineageRebuild.rebuildAll(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PipelineStatusTableMigration.STEP_NAME,
+        () -> PipelineStatusTableMigration.moveRuns(handle, POSTGRES));
   }
 }

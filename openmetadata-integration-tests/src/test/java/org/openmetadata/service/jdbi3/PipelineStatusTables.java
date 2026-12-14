@@ -13,7 +13,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * The pipeline tables a scratch database needs for SQL tests of pipeline runs: {@code
- * pipeline_status_time_series} as the 2.2.0 migration creates it, and a {@code pipeline_entity}
+ * pipeline_status_time_series} as the 2.1.2 migration creates it, and a {@code pipeline_entity}
  * holding only the columns the run queries join on.
  */
 final class PipelineStatusTables {
@@ -26,7 +26,7 @@ final class PipelineStatusTables {
         MigrationFile.parseSQLFile(migrationFile(connectionType).toFile(), connectionType).stream()
             .filter(statement -> statement.contains(TABLE))
             .toList();
-    assertFalse(statements.isEmpty(), "The 2.2.0 migration must create " + TABLE);
+    assertFalse(statements.isEmpty(), "The 2.1.2 migration must create " + TABLE);
     statements.forEach(handle::execute);
     boolean mysql = connectionType == ConnectionType.MYSQL;
     handle.execute(
@@ -67,7 +67,7 @@ final class PipelineStatusTables {
     if (!Files.isDirectory(root.resolve("bootstrap"))) {
       root = root.getParent();
     }
-    return root.resolve("bootstrap/sql/migrations/native/2.2.0")
+    return root.resolve("bootstrap/sql/migrations/native/2.1.2")
         .resolve(connectionType == ConnectionType.MYSQL ? "mysql" : "postgres")
         .resolve("schemaChanges.sql");
   }

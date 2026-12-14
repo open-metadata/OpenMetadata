@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.service.migration.utils.v220;
+package org.openmetadata.service.migration.utils.v212;
 
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;

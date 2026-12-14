@@ -21,8 +21,6 @@ import org.openmetadata.service.migration.utils.MigrationFile;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
-import org.openmetadata.service.migration.utils.v220.PipelineRunIdCollationAlignment;
-import org.openmetadata.service.migration.utils.v220.PipelineStatusTableMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
 
 public class Migration extends MigrationProcessImpl {
@@ -55,17 +53,5 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         RbacPreferencesMigration.STEP_NAME,
         () -> RbacPreferencesMigration.migrate(handle, MYSQL));
-    // Before the move, while the run table is empty: its pipelineId must compare with
-    // pipeline_entity.id, which keeps the collation the database had when it was first set up.
-    runOnce(
-        migrationDAO,
-        getVersion(),
-        PipelineRunIdCollationAlignment.STEP_NAME,
-        () -> PipelineRunIdCollationAlignment.alignOnMySql(handle));
-    runOnce(
-        migrationDAO,
-        getVersion(),
-        PipelineStatusTableMigration.STEP_NAME,
-        () -> PipelineStatusTableMigration.moveRuns(handle, MYSQL));
   }
 }
