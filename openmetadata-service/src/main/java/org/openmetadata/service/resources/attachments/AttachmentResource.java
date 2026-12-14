@@ -121,7 +121,7 @@ public class AttachmentResource {
     OperationContext operationContext =
         new OperationContext(parsedLink.getEntityType(), MetadataOperation.EDIT_DESCRIPTION);
     authorizer.authorize(securityContext, operationContext, resourceContext);
-    requireObjectStorage();
+    requireObjectStorage(assetService);
 
     Asset asset =
         createAssetFromUpload(fileInputStream, fileDetail, entityLink, assetType, securityContext);
@@ -438,7 +438,7 @@ public class AttachmentResource {
   }
 
   // A NoOp provider discards the bytes, so the saved link would never load.
-  private void requireObjectStorage() {
+  static void requireObjectStorage(AssetService assetService) {
     if (assetService == null
         || AssetServiceFactory.unwrap(assetService) instanceof NoOpAssetService) {
       throw AssetServiceException.byMessage(
