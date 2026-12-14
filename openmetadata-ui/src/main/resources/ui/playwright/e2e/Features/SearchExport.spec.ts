@@ -13,6 +13,7 @@
 
 import { APIRequestContext, Page } from '@playwright/test';
 import { expect, test } from '../../support/fixtures/base';
+import { migratedTo } from '../../constant/migration';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
 import {
@@ -29,6 +30,11 @@ import {
   openExportScopeModal,
 } from '../../utils/explore';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
+
+const EXPORT_BROWSER = migratedTo.browser(
+  'src/test/browser/explore/ExploreExport.browser.test.tsx'
+);
+const exportSplit = (javaIT: string) => migratedTo.split('src/test/browser/explore/ExploreExport.browser.test.tsx', javaIT);
 
 // Dedicated admin user so that completed search-export background jobs
 // accumulate in this user's tray instead of the shared admin session,
@@ -145,7 +151,7 @@ test.describe(
       await redirectToExplorePage(page);
     });
 
-    test('Export button opens scope modal with correct options', async ({
+    test('Export button opens scope modal with correct options', EXPORT_BROWSER, async ({
       page,
     }) => {
       await test.step('Export button is visible', async () => {
@@ -205,7 +211,7 @@ test.describe(
       });
     });
 
-    test('Search mode visible export downloads CSV with tab-specific row count', async ({
+    test('Search mode visible export downloads CSV with tab-specific row count', exportSplit('SearchResourceIT#testExportWithSizeLimitsRows'), async ({
       page,
     }) => {
       test.slow();
@@ -246,7 +252,7 @@ test.describe(
       });
     });
 
-    test('Search mode visible export count matches the first result tab count', async ({
+    test('Search mode visible export count matches the first result tab count', EXPORT_BROWSER, async ({
       page,
     }) => {
       // The active tab renders a count of 0 until entityTypeCounts resolves,
@@ -277,7 +283,9 @@ test.describe(
       }).toPass({ timeout: 45_000 });
     });
 
-    test('Filtered search visible export downloads CSV with the filtered record count', async ({
+    test('Filtered search visible export downloads CSV with the filtered record count', exportSplit(
+      'SearchResourceIT#testExportWithQueryFilterExportsOnlyMatchingRows'
+    ), async ({
       page,
     }) => {
       test.slow();
@@ -367,7 +375,7 @@ test.describe(
       });
     });
 
-    test('Browse mode visible export downloads CSV with current page row count', async ({
+    test('Browse mode visible export downloads CSV with current page row count', exportSplit('SearchResourceIT#testExportWithFromAndSizeForPagination'), async ({
       page,
     }) => {
       test.slow();
@@ -419,7 +427,7 @@ test.describe(
       });
     });
 
-    test('Export is disabled when all matching assets exceed 200k', async ({
+    test('Export is disabled when all matching assets exceed 200k', EXPORT_BROWSER, async ({
       page,
     }) => {
       await page.route('**/api/v1/search/query?*', async (route) => {
@@ -458,7 +466,7 @@ test.describe(
       });
     });
 
-    test('Export queues a background job and downloads from the jobs tray', async ({
+    test('Export queues a background job and downloads from the jobs tray', exportSplit('CsvAsyncJobResourceIT#test_searchExportRunsAsBackgroundJob'), async ({
       page,
     }) => {
       test.slow();
