@@ -167,7 +167,9 @@ def _collect_generated_model_classes() -> dict:
 def test_all_generated_models_are_buildable():
     """Every importable generated model builds its pydantic-core schema."""
     build_failures = []
-    for qualified_name, model_class in _collect_generated_model_classes().items():
+    models = _collect_generated_model_classes()
+    assert "metadata.generated.schema.entity.data.table.Table" in models
+    for qualified_name, model_class in models.items():
         # force=True is the only path that raises a clean, named build error:
         # __pydantic_validator__ returns a MockValSer without raising, and a second
         # model_json_schema() on a failing class raises an opaque internal error.

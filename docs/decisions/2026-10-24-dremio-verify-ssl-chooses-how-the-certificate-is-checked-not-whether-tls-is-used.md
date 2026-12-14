@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-24 (initial) · v2 2026-11-25 (`validate` without a CA is a configuration error; the connection resolves the setting through the shared SSL registry)
 - **Deciders:** Charly Clairmont, ulixius9
-- **Guard:** `TestCertificate` in `ingestion/tests/unit/source/database/dremio/test_client.py`
+- **Guard:** `TestCertificate` in `ingestion/tests/unit/ingestion/source/database/dremio/test_client.py`
 - **Related:** [#34366](https://github.com/open-metadata/OpenMetadata/issues/34366), [PR #36163](https://github.com/open-metadata/OpenMetadata/pull/36163); `security/ssl/verifySSLConfig.json`
 
 ## Context

@@ -13,8 +13,8 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 SOURCE_DIR="$REPO_ROOT/ingestion/src/metadata/ingestion/source/$SERVICE_TYPE/$CONNECTOR_NAME"
 SPEC_DIR="$REPO_ROOT/openmetadata-spec/src/main/resources/json/schema/entity/services/connections/$SERVICE_TYPE"
 TEST_CONN_DIR="$REPO_ROOT/openmetadata-service/src/main/resources/json/data/testConnections/$SERVICE_TYPE"
-UNIT_TEST_DIR="$REPO_ROOT/ingestion/tests/unit/topology/$SERVICE_TYPE"
-INT_TEST_DIR="$REPO_ROOT/ingestion/tests/integration/$CONNECTOR_NAME"
+UNIT_TEST_DIR="$REPO_ROOT/ingestion/tests/unit/ingestion/source/$SERVICE_TYPE/$CONNECTOR_NAME"
+INT_TEST_DIR="$REPO_ROOT/ingestion/tests/integration/ingestion/source/$SERVICE_TYPE/$CONNECTOR_NAME"
 
 echo "=== Connector: $CONNECTOR_NAME ($SERVICE_TYPE) ==="
 echo ""
@@ -47,7 +47,7 @@ fi
 echo ""
 
 echo "--- Unit Tests ---"
-UNIT_TESTS=$(find "$UNIT_TEST_DIR" -name "test_${CONNECTOR_NAME}*" 2>/dev/null || true)
+UNIT_TESTS=$(find "$UNIT_TEST_DIR" -name "test_*.py" 2>/dev/null || true)
 if [ -n "$UNIT_TESTS" ]; then
     echo "$UNIT_TESTS"
 else

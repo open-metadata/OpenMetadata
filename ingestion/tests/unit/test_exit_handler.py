@@ -341,6 +341,8 @@ class TestGetMainPodDescription:
 
         result = get_main_pod_description(mock_client, mock_pod, "test-namespace")
         assert result is not None
+        assert result.startswith("Pod: test-pod\nNamespace: test-namespace")
+        assert "Events: Unable to fetch events" in result
 
 
 class TestGatherFailureDiagnostics:

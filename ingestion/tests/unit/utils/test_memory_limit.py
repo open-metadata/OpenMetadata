@@ -548,6 +548,7 @@ class TestMemoryLimit(unittest.TestCase):
             result = slow_function_wrong_order()
             # If it completes, memory limit still worked
             self.assertIsNotNone(result)
+            self.assertEqual(result, 10)
         except (TimeoutError, MemoryLimitExceeded):
             # Either exception is possible depending on thread timing
             pass

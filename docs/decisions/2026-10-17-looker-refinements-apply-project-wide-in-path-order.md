@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-17 (initial)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_looker_bulk_parser_refinements.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/looker/test_looker_bulk_parser_refinements.py`
 - **Related:** issue #35684
 
 ## Context

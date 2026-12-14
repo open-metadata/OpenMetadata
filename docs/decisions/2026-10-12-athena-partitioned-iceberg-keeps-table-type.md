@@ -3,7 +3,7 @@
 - **Status:** Superseded by ADR:2026-11-11-athena-partitioned-iceberg-and-delta-keep-table-type
 - **Revisions:** v1 2026-10-12 (initial)
 - **Deciders:** harshsoni2024
-- **Guard:** `TestAthenaPartitionedIcebergTableType` in `ingestion/tests/unit/topology/database/test_athena.py`
+- **Guard:** `TestAthenaPartitionedIcebergTableType` in `ingestion/tests/unit/ingestion/source/database/athena/test_athena.py`
 - **Related:** [collate#5940](https://github.com/open-metadata/openmetadata-collate/issues/5940)
 
 ## Context

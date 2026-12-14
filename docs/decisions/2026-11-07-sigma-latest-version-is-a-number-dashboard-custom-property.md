@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-07 (initial)
 - **Deciders:** Sigma connector maintainers (PR #37300)
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_sigma.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/sigma/test_sigma.py`
   (`test_the_workbook_version_is_patched_onto_its_dashboard`,
   `test_a_latest_version_property_of_another_type_is_left_alone`,
   `test_no_workbook_version_is_set_without_custom_properties`,

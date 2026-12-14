@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-09 (initial) · v2 2026-11-19 (only the manifest's own project's nodes qualify)
 - **Deciders:** OpenMetadata ingestion maintainers
-- **Guard:** TestDbtOverrideLineageWithoutUpstream (`ingestion/tests/unit/test_dbt.py`), including test_the_delete_runs_before_query_lineage; TestDeleteLineageBySource (`ingestion/tests/unit/sink/test_metadata_rest_lineage.py`)
+- **Guard:** TestDbtOverrideLineageWithoutUpstream (`ingestion/tests/unit/ingestion/source/database/dbt/test_dbt.py`), including test_the_delete_runs_before_query_lineage; TestDeleteLineageBySource (`ingestion/tests/unit/ingestion/sink/test_metadata_rest_lineage.py`)
 - **Related:** Issue #37092, PR #37429
 
 ## Context

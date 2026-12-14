@@ -4,9 +4,9 @@
 - **Revisions:** v1 2026-12-02 (initial)
 - **Deciders:** ulixius9
 - **Guard:** the `*_marks_listing_incomplete` and `test_failed_glob_listing_skips_container_deletion`
-  tests in `ingestion/tests/unit/topology/storage/test_gcs_storage.py`,
-  `ingestion/tests/unit/topology/storage/test_s3_methods.py` and
-  `ingestion/tests/unit/topology/storage/test_manifest_wildcards.py`
+  tests in `ingestion/tests/unit/ingestion/source/storage/gcs/test_gcs_storage.py`,
+  `ingestion/tests/unit/ingestion/source/storage/s3/test_s3_methods.py` and
+  `ingestion/tests/unit/ingestion/source/storage/test_manifest_wildcards.py`
 - **Related:** #39505, ADR:2026-12-02-gcs-container-filter-selects-buckets-only
 
 ## Context

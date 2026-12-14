@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-12 (initial)
 - **Deciders:** Sigma connector maintainers
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_sigma.py` (`test_a_table_an_element_reads_is_linked_to_its_sigma_data_model`,
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/sigma/test_sigma.py` (`test_a_table_an_element_reads_is_linked_to_its_sigma_data_model`,
   `test_a_table_no_element_reads_is_not_linked`, `test_a_sigma_data_model_another_one_reads_is_linked_to_it`,
   `test_a_sigma_data_model_no_element_reads_is_not_linked`)
 - **Related:** —

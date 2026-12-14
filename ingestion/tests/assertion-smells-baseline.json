@@ -1,0 +1,468 @@
+{
+ "integration/auto_classification/containers/test_container_classification.py": {
+  "weak_only": 1
+ },
+ "integration/auto_classification/databases/test_azuresql_temporal_table.py": {
+  "weak_only": 1
+ },
+ "integration/auto_classification/databases/test_global_sample_data_config.py": {
+  "weak_only": 1
+ },
+ "integration/auto_classification/messaging/test_kafka_sasl.py": {
+  "weak_only": 1
+ },
+ "integration/data_quality/test_data_quality.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/connections/test_mysql_connection.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/connections/test_ssrs_connection.py": {
+  "no_assertion": 2,
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_chart_api.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_dashboard_api.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_database_api.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_domains_api.py": {
+  "weak_only": 4
+ },
+ "integration/ingestion/ometa/test_ometa_es_api.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_life_cycle_api.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/ometa/test_ometa_mlmodel_api.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_pipeline_api.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_rest_api.py": {
+  "weak_only": 3
+ },
+ "integration/ingestion/ometa/test_ometa_role_policy_api.py": {
+  "weak_only": 4
+ },
+ "integration/ingestion/ometa/test_ometa_storage_api.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_subscription_api.py": {
+  "weak_only": 2
+ },
+ "integration/ingestion/ometa/test_ometa_table_api.py": {
+  "no_assertion": 2,
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_tags_mixin.py": {
+  "weak_only": 3
+ },
+ "integration/ingestion/ometa/test_ometa_test_suite.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_topic_api.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/ometa/test_ometa_workflow_api.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/dashboard/ssrs/test_metadata.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/database/cassandra/test_metadata.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/database/cockroach/test_classifier.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/database/datalake/test_ingestion.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/database/informix/test_data_quality.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/database/informix/test_profiler.py": {
+  "weak_only": 7
+ },
+ "integration/ingestion/source/database/informix/test_sampler.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/database/informix/test_stored_procedures.py": {
+  "weak_only": 3
+ },
+ "integration/ingestion/source/database/mssql/test_lineage.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/database/mssql/test_profiler.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/database/mssql/test_usage.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/database/mysql/test_classifier.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/database/mysql/test_metadata.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/database/mysql/test_profiler.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/database/oracle/test_temporary_tables.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/database/postgres/test_lineage.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/database/postgres/test_metadata.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/database/postgres/test_usage.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/database/trino/test_classifier.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/database/trino/test_metadata.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/drive/sftp/test_sftp_ingestion.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/messaging/kafka/test_metadata.py": {
+  "no_assertion": 1
+ },
+ "integration/ingestion/source/pipeline/airbyte/test_lineage.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/pipeline/prefect/test_metadata.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/pipeline/tableaupipeline/test_metadata.py": {
+  "weak_only": 1
+ },
+ "integration/ingestion/source/storage/s3/test_s3_manifest_wildcards.py": {
+  "weak_only": 8
+ },
+ "integration/profiler/test_nosql_profiler.py": {
+  "no_assertion": 1
+ },
+ "integration/profiler/test_sqa_profiler.py": {
+  "weak_only": 1
+ },
+ "integration/profiler/test_table_metric_computer_mssql.py": {
+  "weak_only": 1
+ },
+ "integration/profiler/test_table_metric_computer_mysql.py": {
+  "weak_only": 1
+ },
+ "integration/sdk/test_sdk_integration.py": {
+  "weak_only": 1
+ },
+ "integration/test_suite/test_workflow.py": {
+  "no_assertion": 1
+ },
+ "integration/workflow/test_workflow.py": {
+  "weak_only": 1
+ },
+ "unit/cli/test_install_classification_models.py": {
+  "mock_only": 1
+ },
+ "unit/cli/test_scaffold.py": {
+  "no_assertion": 1,
+  "weak_only": 1
+ },
+ "unit/config/test_settings.py": {
+  "weak_only": 1
+ },
+ "unit/core/connections/test_connection/test_network.py": {
+  "mock_only": 1
+ },
+ "unit/domain/tags/test_canonicalizer.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/bulksink/test_metadata_usage.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/connections/test_iam_token_refresh.py": {
+  "weak_only": 1
+ },
+ "unit/ingestion/sink/test_metadata_rest_lineage.py": {
+  "mock_only": 3
+ },
+ "unit/ingestion/source/dashboard/hex/test_hex_cell_lineage.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/dashboard/looker/test_looker_standalone_views.py": {
+  "weak_only": 1
+ },
+ "unit/ingestion/source/dashboard/microstrategy/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/dashboard/mode/test_mode.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/dashboard/powerbi/test_file_client_tmpdir.py": {
+  "heavy_mock": 1
+ },
+ "unit/ingestion/source/dashboard/powerbi/test_powerbi_client.py": {
+  "heavy_mock": 1
+ },
+ "unit/ingestion/source/database/athena/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/database/bigquery/test_bigquery.py": {
+  "heavy_mock": 1
+ },
+ "unit/ingestion/source/database/bigquery/test_bigquery_test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/database/bigquery/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/database/burstiq/test_burstiq_client.py": {
+  "heavy_mock": 1
+ },
+ "unit/ingestion/source/database/cassandra/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/database/databend/test_connection.py": {
+  "heavy_mock": 1,
+  "mock_only": 4
+ },
+ "unit/ingestion/source/database/databricks/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/database/datalake/test_datalake_azure_blob_client.py": {
+  "mock_only": 4
+ },
+ "unit/ingestion/source/database/dbt/test_dbt.py": {
+  "heavy_mock": 5,
+  "mock_only": 6,
+  "no_assertion": 5
+ },
+ "unit/ingestion/source/database/exasol/test_exasol.py": {
+  "weak_only": 1
+ },
+ "unit/ingestion/source/database/mongodb/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/database/mssql/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/database/postgres/test_pgspider_lineage_unit.py": {
+  "heavy_mock": 6
+ },
+ "unit/ingestion/source/database/redshift/test_redshift_iam.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/database/saphana/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/database/snowflake/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/database/unitycatalog/test_connection.py": {
+  "mock_only": 2
+ },
+ "unit/ingestion/source/database/unitycatalog/test_unity_catalog_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/drive/sftp/test_sftp.py": {
+  "mock_only": 2
+ },
+ "unit/ingestion/source/messaging/kafka/test_connection.py": {
+  "mock_only": 2
+ },
+ "unit/ingestion/source/messaging/pubsub/test_pubsub.py": {
+  "heavy_mock": 7
+ },
+ "unit/ingestion/source/pipeline/airbyte/test_airbyte_client.py": {
+  "mock_only": 3
+ },
+ "unit/ingestion/source/pipeline/airflow/test_airflow_connection.py": {
+  "mock_only": 2
+ },
+ "unit/ingestion/source/pipeline/airflow/test_airflow_mwaa_client.py": {
+  "mock_only": 6
+ },
+ "unit/ingestion/source/pipeline/airflow/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/pipeline/airflow/test_lineage_runner.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/pipeline/data360pipeline/test_data360pipeline.py": {
+  "heavy_mock": 7
+ },
+ "unit/ingestion/source/pipeline/databrickspipeline/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/pipeline/dbtcloud/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/pipeline/kafkaconnect/test_kafkaconnect_s3_sink.py": {
+  "weak_only": 1
+ },
+ "unit/ingestion/source/pipeline/kafkaconnect/test_kafkaconnect_snowflake_sink.py": {
+  "weak_only": 1
+ },
+ "unit/ingestion/source/pipeline/kafkaconnect/test_kafkaconnect_source.py": {
+  "mock_only": 2
+ },
+ "unit/ingestion/source/pipeline/openlineage/test_openlineage.py": {
+  "heavy_mock": 7,
+  "mock_only": 3
+ },
+ "unit/ingestion/source/pipeline/openlineage/test_openlineage_nats.py": {
+  "mock_only": 3
+ },
+ "unit/ingestion/source/pipeline/tableaupipeline/test_tableaupipeline.py": {
+  "mock_only": 1
+ },
+ "unit/ingestion/source/security/test_security_service.py": {
+  "mock_only": 1
+ },
+ "unit/lineage/test_lineage_source.py": {
+  "weak_only": 1
+ },
+ "unit/observability/profiler/sqlalchemy/test_sample.py": {
+  "weak_only": 1
+ },
+ "unit/pii/test_model_provisioning.py": {
+  "heavy_mock": 1
+ },
+ "unit/profiler/custom_types/test_custom_hex_byte_string.py": {
+  "no_assertion": 6
+ },
+ "unit/readers/test_archive.py": {
+  "mock_only": 4
+ },
+ "unit/readers/test_s3_n_plus_one.py": {
+  "mock_only": 2
+ },
+ "unit/sdk/test_api_collection_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_api_endpoint_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_base_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_chart_entity.py": {
+  "mock_only": 2
+ },
+ "unit/sdk/test_classification_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_container_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_dashboard_data_model_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_dashboard_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_data_product_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_database_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_database_schema_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_domain_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_glossary_entity.py": {
+  "mock_only": 2
+ },
+ "unit/sdk/test_improved_entities.py": {
+  "mock_only": 2
+ },
+ "unit/sdk/test_metric_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_pipeline_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_query_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_sdk_entities.py": {
+  "mock_only": 2
+ },
+ "unit/sdk/test_sdk_plural_entities.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_search_index_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_stored_procedure_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_table_entity.py": {
+  "mock_only": 2
+ },
+ "unit/sdk/test_tag_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_team_entity.py": {
+  "mock_only": 1
+ },
+ "unit/sdk/test_user_entity.py": {
+  "mock_only": 1
+ },
+ "unit/source/database/data360/test_connection.py": {
+  "mock_only": 1
+ },
+ "unit/test_check_ruff_suppressions.py": {
+  "weak_only": 1
+ },
+ "unit/test_database_source_image_guard.py": {
+  "weak_only": 1
+ },
+ "unit/test_db_utils.py": {
+  "heavy_mock": 1
+ },
+ "unit/test_source_parsing.py": {
+  "no_assertion": 8
+ },
+ "unit/test_ssl_manager.py": {
+  "heavy_mock": 2
+ },
+ "unit/test_ssl_manager_pymysql.py": {
+  "heavy_mock": 1
+ },
+ "unit/topology/dashboard/test_dashboard_owned_connection.py": {
+  "mock_only": 3
+ },
+ "unit/topology/pipeline/test_tableaupipeline_connection.py": {
+  "mock_only": 1
+ },
+ "unit/topology/search/test_search_owned_connection.py": {
+  "heavy_mock": 1
+ },
+ "unit/utils/secrets/test_secrets_manager_factory.py": {
+  "heavy_mock": 1
+ },
+ "unit/utils/test_s3_utils.py": {
+  "mock_only": 1
+ },
+ "unit/utils/test_streamable_logger.py": {
+  "weak_only": 1
+ },
+ "unit/workflow/test_base_workflow.py": {
+  "mock_only": 1
+ }
+}

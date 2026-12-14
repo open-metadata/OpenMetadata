@@ -6,10 +6,10 @@
 - **Deciders:** ulixius9, pmbrull
 - **Guard:** `test_auto_partition_detection_alone_keeps_year_folder_containers` and
   `test_get_containers_groups_year_folders_with_partition_folder_pattern` in
-  `ingestion/tests/unit/topology/storage/test_gcs_storage.py`;
+  `ingestion/tests/unit/ingestion/source/storage/gcs/test_gcs_storage.py`;
   `TestExtractTableRoot.test_four_digit_year_alone_not_partition` and
   `TestExtractTableRoot.test_partition_folder_pattern_must_match_the_whole_folder_name` in
-  `ingestion/tests/unit/test_path_pattern.py`
+  `ingestion/tests/unit/utils/test_path_pattern.py`
 - **Related:** #39718, #27408 (glob `dataPath`), #39505 (GCS glob expansion)
 
 ## Context

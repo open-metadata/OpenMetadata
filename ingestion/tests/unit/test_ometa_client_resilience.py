@@ -120,6 +120,10 @@ def test_rest_and_tracked_rest_carry_keepalive_retry_adapter():
         adapter = client._session.get_adapter("https://localhost:8585")
         assert isinstance(adapter, KeepAliveRetryAdapter)
         assert isinstance(adapter.max_retries, Retry)
+        retry = adapter.max_retries
+        assert (retry.total, retry.connect, retry.read, retry.status) == (3, 2, 1, 0)
+        assert client._session.get_adapter("http://localhost:8585") is adapter
+        assert (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1) in adapter.poolmanager.connection_pool_kw["socket_options"]
 
 
 def test_read_timeout_is_retried_and_recovers():

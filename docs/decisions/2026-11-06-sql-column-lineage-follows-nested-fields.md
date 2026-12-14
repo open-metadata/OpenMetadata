@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-06 (initial)
 - **Deciders:** ingestion maintainers
-- **Guard:** `ingestion/tests/unit/lineage/test_nested_column_lineage.py`
+- **Guard:** `ingestion/tests/unit/ingestion/lineage/test_nested_column_lineage.py`
 - **Related:** `ingestion/src/metadata/ingestion/lineage/sql_lineage.py`
 
 ## Context

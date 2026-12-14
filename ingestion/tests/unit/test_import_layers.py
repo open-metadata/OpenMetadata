@@ -78,6 +78,7 @@ def test_every_metadata_subpackage_is_analysed(declared_root_packages):
         for entry in package_root.iterdir()
         if entry.is_dir() and not entry.name.startswith("__") and any(entry.rglob("*.py"))
     }
+    assert "ingestion" in subpackages
     unanalysed = {
         name
         for name in subpackages
@@ -97,6 +98,7 @@ def test_every_ingestion_subpackage_has_a_layer(layered_modules):
         for entry in ingestion_root.iterdir()
         if entry.is_dir() and not entry.name.startswith("__") and any(entry.rglob("*.py"))
     }
+    assert "metadata.ingestion.source" in subpackages
     unlayered = subpackages - layered_modules - _INTENTIONALLY_UNLAYERED
     assert not unlayered, (
         f"{sorted(unlayered)} sit outside every layer, so imports to and from them are "

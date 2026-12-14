@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-13 (initial)
 - **Deciders:** Ingestion maintainers
-- **Guard:** `test_internal_catalog_is_the_database_the_service_ingests`, `test_other_catalogs_keep_their_name` and `test_unscoped_references_keep_the_internal_catalog` in `ingestion/tests/unit/source/database/doris/test_doris_view_lineage.py`
+- **Guard:** `test_internal_catalog_is_the_database_the_service_ingests`, `test_other_catalogs_keep_their_name` and `test_unscoped_references_keep_the_internal_catalog` in `ingestion/tests/unit/ingestion/source/database/doris/test_doris_view_lineage.py`
 - **Related:** issue #37544, issue #37537
 
 ## Context

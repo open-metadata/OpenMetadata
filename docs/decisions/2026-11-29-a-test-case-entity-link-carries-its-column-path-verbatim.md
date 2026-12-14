@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-29 (initial)
 - **Deciders:** Data Quality (OpenMetadata)
-- **Guard:** `ingestion/tests/unit/metadata/utils/test_entity_link.py` (`test_get_decoded_column`,
+- **Guard:** `ingestion/tests/unit/utils/test_entity_link.py` (`test_get_decoded_column`,
   `test_reserved_keywords_get_decoded_column`),
   `ingestion/tests/unit/data_quality/validations/test_special_char_column_names.py`
 - **Related:** #38351, ADR:2026-10-27-nested-column-dq-tests-address-nested-paths

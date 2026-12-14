@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from metadata.data_quality.api.models import TestCaseResultResponse
+from metadata.data_quality.api.models import TestCaseResultResponse, TestCaseResults
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.connections.database.mysqlConnection import (
     MysqlConnection,
@@ -36,6 +36,7 @@ from metadata.generated.schema.type.basic import (
     TestCaseEntityName,
 )
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.ingestion.api.models import Either
 from metadata.ingestion.ometa.client import APIError
 from metadata.sdk import OpenMetadata
 from metadata.sdk.data_quality import (
@@ -227,7 +228,7 @@ def test_run_without_tests(mock_builder_class, mock_workflow_class, mock_get_cli
     """Test error when running without tests"""
     runner = TestRunner.for_table("MySQL.default.test_db.test_table")
 
-    assert runner.run() is not None
+    assert runner.run() == []
 
 
 @patch("metadata.sdk.data_quality.runner.TestSuiteWorkflow")
@@ -241,18 +242,22 @@ def test_run_executes_workflow(mock_builder_class, mock_workflow_class, mock_get
     mock_builder.build.return_value = mock_config
     mock_builder_class.return_value = mock_builder
 
+    mock_result = MagicMock(spec=TestCaseResultResponse)
     mock_processor = MagicMock()
+    mock_processor._run.return_value = Either(right=TestCaseResults.model_construct(test_results=[mock_result]))
     mock_workflow = MagicMock()
     mock_workflow.steps = (mock_processor,)
+    mock_workflow.execute.side_effect = lambda: mock_workflow.steps[0].run(MagicMock())
     mock_workflow_class.create.return_value = mock_workflow
 
     runner = TestRunner.for_table("MySQL.default.test_db.test_table")
     runner.add_test(TableColumnCountToBeBetween(min_count=10))
 
-    runner.run()
+    results = runner.run()
 
     mock_workflow_class.create.assert_called_once()
     mock_workflow.execute.assert_called_once()
+    assert results == [mock_result]
 
 
 @patch("metadata.sdk.data_quality.runner.TestSuiteWorkflow")
@@ -280,10 +285,7 @@ def test_run_uses_config_builder(mock_workflow_class, mock_get_client):
 
 @patch("metadata.sdk.data_quality.runner.TestSuiteWorkflow")
 @patch("metadata.sdk.data_quality.runner.WorkflowConfigBuilder")
-@patch("metadata.sdk.data_quality.runner.ResultCapturingProcessor")
-def test_run_captures_results_from_processor(
-    mock_capturer_class, mock_builder_class, mock_workflow_class, mock_get_client
-):
+def test_run_captures_results_from_processor(mock_builder_class, mock_workflow_class, mock_get_client):
     """Test that run() captures results from ResultCapturingProcessor"""
     mock_config = MagicMock(spec=OpenMetadataWorkflowConfig)
     mock_config.model_dump.return_value = {"test": "config"}
@@ -293,13 +295,12 @@ def test_run_captures_results_from_processor(
     mock_builder_class.return_value = mock_builder
 
     mock_result = MagicMock(spec=TestCaseResultResponse)
-    mock_capturer = MagicMock()
-    mock_capturer.get_results.return_value = [mock_result]
-    mock_capturer_class.return_value = mock_capturer
-
     mock_processor = MagicMock()
+    mock_processor._run.return_value = Either(right=TestCaseResults.model_construct(test_results=[mock_result]))
+    mock_sink = MagicMock()
     mock_workflow = MagicMock()
-    mock_workflow.steps = (mock_processor,)
+    mock_workflow.steps = (mock_processor, mock_sink)
+    mock_workflow.execute.side_effect = lambda: mock_workflow.steps[0].run(MagicMock())
     mock_workflow_class.create.return_value = mock_workflow
 
     runner = TestRunner.for_table("MySQL.default.test_db.test_table")
@@ -307,8 +308,9 @@ def test_run_captures_results_from_processor(
 
     results = runner.run()
 
-    mock_capturer_class.assert_called_once_with(mock_processor)
-    mock_capturer.get_results.assert_called_once()
+    capturer = mock_workflow.steps[0]
+    assert capturer._processor is mock_processor
+    assert mock_workflow.steps[1:] == (mock_sink,)
     assert len(results) == 1
     assert results[0] == mock_result
 

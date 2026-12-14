@@ -295,7 +295,7 @@ def unit_tests(session):
     Pass additional pytest arguments after --:
         nox -s unit-tests -- -v           # verbose output
         nox -s unit-tests -- -k test_name # run specific test
-        nox -s unit-tests -- tests/unit/topology/  # run specific directory
+        nox -s unit-tests -- tests/unit/ingestion/source/database/mysql/  # run specific directory
     """
     python = prepare(session, "test-classification")
 

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-11 (initial) · v2 2026-11-23 (an empty table filter counts as unset)
 - **Deciders:** joaopamaral
-- **Guard:** `ingestion/tests/unit/topology/database/test_trino_metadata.py` (`TestTrinoTableCommentsFilter`)
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/trino/test_trino_metadata.py` (`TestTrinoTableCommentsFilter`)
 - **Related:** #37595, #37596
 
 ## Context

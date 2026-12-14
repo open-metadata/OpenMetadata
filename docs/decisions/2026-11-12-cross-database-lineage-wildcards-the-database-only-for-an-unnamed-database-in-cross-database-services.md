@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-12 (initial)
 - **Deciders:** joaopamaral
-- **Guard:** `ingestion/tests/unit/lineage/test_cross_database_lineage_sql.py` (`test_cross_database_fallback_*`)
+- **Guard:** `ingestion/tests/unit/ingestion/lineage/test_cross_database_lineage_sql.py` (`test_cross_database_fallback_*`)
 - **Related:** #37498, #37501
 
 ## Context

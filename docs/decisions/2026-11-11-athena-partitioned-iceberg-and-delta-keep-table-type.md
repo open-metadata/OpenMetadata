@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-11 (initial)
 - **Deciders:** Pere Miquel Brull
-- **Guard:** `TestAthenaPartitionedTableType` in `ingestion/tests/unit/topology/database/test_athena.py`
+- **Guard:** `TestAthenaPartitionedTableType` in `ingestion/tests/unit/ingestion/source/database/athena/test_athena.py`
 - **Related:** ADR:2026-10-12-athena-partitioned-iceberg-keeps-table-type; [OpenMetadata#37576](https://github.com/open-metadata/OpenMetadata/pull/37576)
 
 ## Context

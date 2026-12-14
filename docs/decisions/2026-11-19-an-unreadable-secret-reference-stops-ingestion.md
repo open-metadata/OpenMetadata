@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-19 (initial) · v2 2026-12-07 (the reference is shown only when it is a server-made path)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `TestUnresolvableSecretReference`, `test_only_a_server_made_reference_is_shown`, `TestSecretPrefixUnderDbProvider`, `TestNullSecretResolution`, the secret tests in `tests/unit/source/messaging/kafka/test_connection.py`
+- **Guard:** `TestUnresolvableSecretReference`, `test_only_a_server_made_reference_is_shown`, `TestSecretPrefixUnderDbProvider`, `TestNullSecretResolution`, the secret tests in `tests/unit/ingestion/source/messaging/kafka/test_connection.py`
 - **Related:** ADR:2026-10-30-password-format-on-additionalproperties-makes-a-map-of-secrets
 
 ## Context

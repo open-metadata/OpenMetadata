@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-11-12 (initial)
 - **Deciders:** Sigma connector maintainers
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_sigma.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/dashboard/sigma/test_sigma.py`
   (`test_list_all_assets_lists_the_documents_the_credential_cannot_open`,
   `test_by_default_the_listings_send_no_scope_parameter`)
 - **Related:** `sigmaConnection.json` `listAllAssets`; PowerBI `useAdminApis`

@@ -5,7 +5,7 @@
 - **Deciders:** lboscherie-prog
 - **Guard:** `test_directlake_renamed_table_lineage_searches_source_table` and
   `test_parse_table_info_from_directlake_entity_source` in
-  `ingestion/tests/unit/topology/dashboard/test_powerbi.py`
+  `ingestion/tests/unit/ingestion/source/dashboard/powerbi/test_powerbi.py`
 - **Related:** #39643, #39644
 
 ## Context

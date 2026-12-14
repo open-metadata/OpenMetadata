@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-27 (initial)
 - **Deciders:** Ingestion team
-- **Guard:** `ingestion/tests/unit/source/database/glue/test_connection.py`
+- **Guard:** `ingestion/tests/unit/ingestion/source/database/glue/test_connection.py`
   (`test_glue_source_probes_with_a_pipeline_only_schema_filter`,
   `test_pipeline_filters_match_fully_qualified_names_with_use_fqn_for_filtering`,
   `test_get_tables_stops_once_the_table_scan_budget_is_spent`,
