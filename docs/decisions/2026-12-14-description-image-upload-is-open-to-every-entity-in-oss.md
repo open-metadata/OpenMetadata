@@ -19,9 +19,9 @@ type, and an image block's popover offers the Upload tab whenever `allowImageUpl
 media still follow `allowFileUpload`). Description images upload against the entity's
 `description` field link; Knowledge Pages keep the entity-level link.
 
-`POST /v1/attachments/upload` refuses an upload with a 400 before reading the body when object
-storage is missing or resolves to the NoOp provider, which would discard the bytes and leave a link
-that never loads.
+`POST /v1/attachments/upload` refuses an upload with a 400 when object storage is missing or
+resolves to the NoOp provider. The check runs before the bytes are buffered, handed to the provider
+or recorded, so no asset row is left pointing at bytes NoOp would discard.
 
 ## Consequences
 Users can paste, drop or upload images in any entity description. The UI has no signal for
