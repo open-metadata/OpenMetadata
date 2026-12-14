@@ -722,10 +722,14 @@ describe('Autocomplete – creatable tag field without a dropdown', () => {
 });
 
 describe('Autocomplete – inside a scrolling container', () => {
-  const renderInScroller = () =>
+  const renderInScroller = (shouldCloseOnScroll?: boolean) =>
     render(
       <div data-testid="scroller" style={{ overflowY: 'auto' }}>
-        <Autocomplete items={OPTIONS} placeholder="Select" selectedItems={[]}>
+        <Autocomplete
+          items={OPTIONS}
+          placeholder="Select"
+          selectedItems={[]}
+          shouldCloseOnScroll={shouldCloseOnScroll}>
           {(item) => (
             <Autocomplete.Item id={item.id}>{item.label}</Autocomplete.Item>
           )}
@@ -733,12 +737,29 @@ describe('Autocomplete – inside a scrolling container', () => {
       </div>
     );
 
-  it('keeps the list open when the container scrolls', async () => {
-    renderInScroller();
-
+  const openList = async () => {
     await userEvent.click(screen.getByRole('combobox'));
 
     expect(await screen.findByRole('listbox')).toBeVisible();
+  };
+
+  it('closes the list when the container scrolls, by default', async () => {
+    renderInScroller();
+    await openList();
+
+    fireEvent.scroll(screen.getByTestId('scroller'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('combobox')).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      )
+    );
+  });
+
+  it('keeps the list open on a container scroll when shouldCloseOnScroll is off', async () => {
+    renderInScroller(false);
+    await openList();
 
     fireEvent.scroll(screen.getByTestId('scroller'));
 
@@ -749,11 +770,9 @@ describe('Autocomplete – inside a scrolling container', () => {
     expect(screen.getByRole('option', { name: 'PII' })).toBeVisible();
   });
 
-  it('still closes the list on Escape', async () => {
-    renderInScroller();
-
-    await userEvent.click(screen.getByRole('combobox'));
-    await screen.findByRole('listbox');
+  it('still closes on Escape when shouldCloseOnScroll is off', async () => {
+    renderInScroller(false);
+    await openList();
     await userEvent.keyboard('{Escape}');
 
     await waitFor(() =>

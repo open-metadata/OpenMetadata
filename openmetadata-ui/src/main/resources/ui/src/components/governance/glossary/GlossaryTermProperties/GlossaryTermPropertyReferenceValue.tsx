@@ -114,6 +114,8 @@ const GlossaryTermPropertyReferenceValue = ({
       multiple={isMulti}
       placeholder={t('label.search-for-type', { type: t('label.entity') })}
       selectedItems={selectedItems}
+      // Both pickers sit low in the Add property modal, whose body scrolls them into view.
+      shouldCloseOnScroll={false}
       onFocus={() => void fetchOptions()}
       onItemCleared={(key: Key) =>
         onChange(ids.filter((id) => id !== String(key)).join(', '))

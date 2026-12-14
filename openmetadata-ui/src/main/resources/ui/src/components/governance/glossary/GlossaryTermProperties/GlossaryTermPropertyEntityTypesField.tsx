@@ -54,6 +54,8 @@ const GlossaryTermPropertyEntityTypesField = ({
       label={t('label.entity-reference-types')}
       placeholder={t('label.select-field', { field: t('label.type') })}
       selectedItems={selectedItems}
+      // Both pickers sit low in the Add property modal, whose body scrolls them into view.
+      shouldCloseOnScroll={false}
       onItemCleared={(key: Key) =>
         onChange(value.filter((id) => id !== String(key)))
       }
