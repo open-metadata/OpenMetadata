@@ -151,6 +151,8 @@ public class TestSuiteReindexIT {
    * puts it back, until it stays gone for a whole {@link #ABSENCE_WINDOW}.
    */
   private static void removeUntilItStaysGone(String index, UUID id) throws Exception {
+    // Live indexing must have written the doc first, or a doc not yet written would pass as gone.
+    awaitLiveIndexingSettled(index, id);
     Awaitility.await(id + " stays removed from " + index + " before the reindex")
         .atMost(Duration.ofMinutes(3))
         .pollDelay(Duration.ZERO)
@@ -158,10 +160,24 @@ public class TestSuiteReindexIT {
         .ignoreExceptions()
         .until(
             () -> {
-              awaitLiveIndexingSettled(index, id);
-              removeDoc(index, id);
+              removeOnceSettledIfPresent(index, id);
               return staysAbsent(index, id);
             });
+  }
+
+  /**
+   * Settles and removes the doc only while it is there: a retry after an error that struck once
+   * the doc was gone must not wait for it to come back.
+   */
+  private static void removeOnceSettledIfPresent(String index, UUID id) throws Exception {
+    boolean present;
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      present = docSeqNo(searchClient, index, id) != NO_SEQ_NO;
+    }
+    if (present) {
+      awaitLiveIndexingSettled(index, id);
+      removeDoc(index, id);
+    }
   }
 
   /** Whether the doc is still absent at every poll through the window; false once a write lands. */

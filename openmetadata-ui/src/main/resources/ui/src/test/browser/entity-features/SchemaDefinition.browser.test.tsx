@@ -42,7 +42,7 @@ describe('Schema definition', suiteTimeout(90_000), () => {
 
     await expect.element(editor).toBeVisible();
     await expect
-      .poll(() => page.getByCSS('.cm-line').all().length)
+      .poll(() => editor.getByCSS('.cm-line').all().length)
       .toBeGreaterThan(0);
     await expect.element(editor).toHaveTextContent(QUERY);
   });

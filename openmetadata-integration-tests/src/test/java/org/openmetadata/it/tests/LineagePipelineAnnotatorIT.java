@@ -226,9 +226,9 @@ public class LineagePipelineAnnotatorIT {
             () -> {
               Set<String> intoPipeline = platformServiceEdgesInto(pipe);
               Set<String> intoMessaging = platformServiceEdgesInto(messaging);
-              assertTrue(intoPipeline.contains(db + "->" + pipe), intoPipeline.toString());
-              assertTrue(intoMessaging.contains(pipe + "->" + messaging), intoMessaging.toString());
-              assertFalse(intoMessaging.contains(db + "->" + messaging), intoMessaging.toString());
+              assertTrue(intoPipeline.contains(pair(db, pipe)), intoPipeline.toString());
+              assertTrue(intoMessaging.contains(pair(pipe, messaging)), intoMessaging.toString());
+              assertFalse(intoMessaging.contains(pair(db, messaging)), intoMessaging.toString());
             });
   }
 
@@ -262,9 +262,12 @@ public class LineagePipelineAnnotatorIT {
   }
 
   private static String edgePair(JsonNode edge) {
-    return edge.path("fromEntity").path("id").asText()
-        + "->"
-        + edge.path("toEntity").path("id").asText();
+    return pair(
+        edge.path("fromEntity").path("id").asText(), edge.path("toEntity").path("id").asText());
+  }
+
+  private static String pair(String fromId, String toId) {
+    return fromId + "->" + toId;
   }
 
   private JsonNode searchLineageNodes(String fqn, String type, int upDepth, int downDepth)

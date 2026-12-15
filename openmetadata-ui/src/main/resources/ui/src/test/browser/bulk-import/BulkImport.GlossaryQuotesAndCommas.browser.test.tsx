@@ -113,7 +113,8 @@ const TARGET = glossaryOf('QuotesCommasTarget', 82);
 const openGlossary = async (glossary: typeof SOURCE) => {
   const socket = pushSocket();
   const csv = serveCsvImport(GLOSSARY_HEADER, () => ENTITY_CREATED, socket);
-  const exports = serveCsvExport(socket, () => HAND_ESCAPED_EXPORT);
+  // Only the export job's request is checked here; its file is the tray's.
+  const exports = serveCsvExport(socket, () => '');
   serveGlossaryPage([
     { glossary: SOURCE, terms: [] },
     { glossary: TARGET, terms: [] },

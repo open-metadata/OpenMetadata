@@ -29,8 +29,9 @@ const ROOT_FQN = LINEAGE_ROOT.fullyQualifiedName ?? '';
 const HEARTBEAT_MS = 50;
 // A frozen tab shows up as one long gap between heartbeats. Parsing this
 // response used to block the page for 20-90 s; the fixed parse needs well
-// under a second, so 5 s fails only on a real freeze.
-const MAX_MAIN_THREAD_GAP_MS = 5_000;
+// under a second, so 5 s (scaled for slow runners) fails only on a real
+// freeze.
+const MAX_MAIN_THREAD_GAP_MS = scaled(5_000);
 
 const tableRef = (fqn: string) => ({
   id: `id-${fqn}`,
@@ -89,7 +90,11 @@ const buildBusyTableLineage = (rootFqn: string) => {
   return { nodes, upstreamEdges, downstreamEdges: {} };
 };
 
-/** Records the longest gap between ticks of a timer on the main thread. */
+/**
+ * Records the longest gap between ticks of a timer on the main thread.
+ * `restart` forgets the gaps so far, so the app's own first mount does not
+ * count against the response it is measured on.
+ */
 const startHeartbeat = () => {
   const heartbeat = { ticks: 0, longestGapMs: 0 };
   let last = performance.now();
@@ -100,7 +105,14 @@ const startHeartbeat = () => {
     last = now;
   }, HEARTBEAT_MS);
 
-  return { heartbeat, stop: () => clearInterval(timer) };
+  return {
+    heartbeat,
+    restart: () => {
+      heartbeat.longestGapMs = 0;
+      last = performance.now();
+    },
+    stop: () => clearInterval(timer),
+  };
 };
 
 let stopHeartbeat = () => undefined as void;
@@ -115,17 +127,19 @@ describe('Lineage tab with a very large lineage response', () => {
 
       expect(Object.keys(lineage.upstreamEdges)).toHaveLength(52_550);
 
+      const { heartbeat, restart, stop } = startHeartbeat();
+      stopHeartbeat = stop;
       serveLineage();
       const canvasCalls: URL[] = [];
       worker.use(
         http.get('/api/v1/lineage/getLineage', ({ request }) => {
           canvasCalls.push(new URL(request.url));
+          // Measure from the request on: the response's parse and render.
+          restart();
 
           return HttpResponse.json(lineage);
         })
       );
-      const { heartbeat, stop } = startHeartbeat();
-      stopHeartbeat = stop;
 
       await renderApp(`/table/${encodeURIComponent(ROOT_FQN)}/lineage`);
 
