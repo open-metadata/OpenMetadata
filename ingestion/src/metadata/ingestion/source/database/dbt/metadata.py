@@ -357,11 +357,11 @@ class DbtSource(DbtServiceSource):
                 f"Skipped the dbt certification {declared!r}: no tag has this fully qualified name",
             )
             return None
-        expiry_date = datetime.now() + relativedelta(months=3)
+        applied_date = datetime.now()
         return AssetCertification(
             tagLabel=tag_label,
-            appliedDate=int(datetime.today().timestamp()),
-            expiryDate=int(expiry_date.timestamp()),
+            appliedDate=Timestamp(datetime_to_timestamp(applied_date, milliseconds=True)),
+            expiryDate=Timestamp(datetime_to_timestamp(applied_date + relativedelta(months=3), milliseconds=True)),
         )
 
     def _apply_dbt_certification(

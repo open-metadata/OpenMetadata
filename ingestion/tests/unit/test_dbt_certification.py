@@ -221,3 +221,11 @@ class TestDbtCertificationValue:
         source, _ = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(certification=None))
 
         assert source.metadata.patch.call_args_list == []
+
+    def test_the_placeholder_dates_are_epoch_milliseconds(self):
+        source, _ = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload())
+
+        certification = source.metadata.patch.call_args.kwargs["destination"].certification
+        applied, expiry = certification.appliedDate.root, certification.expiryDate.root
+        assert applied > 10**12
+        assert 85 <= (expiry - applied) / 86_400_000 <= 93
