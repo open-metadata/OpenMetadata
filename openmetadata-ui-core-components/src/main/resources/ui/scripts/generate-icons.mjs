@@ -34,14 +34,7 @@
  *   1. Drop SVG in icons-custom/  →  yarn icons:generate
  */
 
-import {
-  readFileSync,
-  writeFileSync,
-  readdirSync,
-  existsSync,
-  mkdirSync,
-  unlinkSync,
-} from 'fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync, unlinkSync } from 'fs';
 import { join, basename, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
@@ -56,9 +49,7 @@ const require = createRequire(import.meta.url);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 
-const prettierConfig = await prettier.resolveConfig(
-  join(ROOT, '.prettierrc.yaml')
-);
+const prettierConfig = await prettier.resolveConfig(join(ROOT, '.prettierrc.yaml'));
 const eslint = new ESLint({ cwd: ROOT, fix: true });
 
 const ICONS_DIR = join(ROOT, 'icons');
@@ -204,6 +195,11 @@ const removeLinecapLinejoin = {
   params: { attrs: ['stroke-linecap', 'stroke-linejoin'] },
 };
 
+// Depth inside <mask> while SVGO walks an icon; enter/exit always pair, so it
+// is back to 0 after every file. Mask colors encode visibility, not theme
+// color (black cuts a shape out), so they must not become currentColor.
+let maskDepth = 0;
+
 /** SVGO config for regular icons — also replaces hardcoded hex colors with currentColor. */
 const svgoRegularConfig = (iconBaseName) => ({
   multipass: true,
@@ -214,46 +210,41 @@ const svgoRegularConfig = (iconBaseName) => ({
     // fill="none", fill="white", and fill="url(...)" are preserved as-is.
     {
       name: 'replaceHardcodedColors',
-      fn: () => {
-        // Mask colors encode visibility, not theme color: black cuts a shape
-        // out, so theming it to currentColor leaves a half-visible knockout.
-        let maskDepth = 0;
-        return {
-          element: {
-            exit: (node) => {
-              if (node.name === 'mask') {
-                maskDepth--;
-              }
-            },
-            enter: (node) => {
-              if (node.name === 'mask') {
-                maskDepth++;
-              }
-              if (maskDepth > 0) {
-                return;
-              }
-              const HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-              // preset-default's convertColors already rewrote `white` to `#fff`
-              // by the time this runs, so match the hex forms too — otherwise the
-              // white knockout on filled icons gets themed away into currentColor.
-              const WHITE = /^(white|#fff|#ffffff)$/i;
-              for (const attr of ['fill', 'stroke']) {
-                const val = node.attributes[attr];
-                if (
-                  val &&
-                  val !== 'none' &&
-                  !WHITE.test(val) &&
-                  val !== 'currentColor' &&
-                  !val.startsWith('url(') &&
-                  HEX.test(val)
-                ) {
-                  node.attributes[attr] = 'currentColor';
-                }
-              }
-            },
+      fn: () => ({
+        element: {
+          exit: (node) => {
+            if (node.name === 'mask') {
+              maskDepth--;
+            }
           },
-        };
-      },
+          enter: (node) => {
+            if (node.name === 'mask') {
+              maskDepth++;
+            }
+            if (maskDepth > 0) {
+              return;
+            }
+            const HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+            // preset-default's convertColors already rewrote `white` to `#fff`
+            // by the time this runs, so match the hex forms too — otherwise the
+            // white knockout on filled icons gets themed away into currentColor.
+            const WHITE = /^(white|#fff|#ffffff)$/i;
+            for (const attr of ['fill', 'stroke']) {
+              const val = node.attributes[attr];
+              if (
+                val &&
+                val !== 'none' &&
+                !WHITE.test(val) &&
+                val !== 'currentColor' &&
+                !val.startsWith('url(') &&
+                HEX.test(val)
+              ) {
+                node.attributes[attr] = 'currentColor';
+              }
+            }
+          },
+        },
+      }),
     },
   ],
 });
@@ -337,9 +328,7 @@ async function processFolder(dir, isCustom, generatedNames) {
 
 async function main() {
   if (!existsSync(ICONS_DIR) && !existsSync(CUSTOM_DIR)) {
-    console.log(
-      'No icons/ or icons-custom/ directory found — nothing to generate.'
-    );
+    console.log('No icons/ or icons-custom/ directory found — nothing to generate.');
     return;
   }
 
@@ -356,9 +345,7 @@ async function main() {
     ? readdirSync(CUSTOM_DIR).filter((f) => f.endsWith('.svg')).length
     : 0;
 
-  console.log(
-    `Processing ${regularCount} regular + ${customCount} custom icon(s)...`
-  );
+  console.log(`Processing ${regularCount} regular + ${customCount} custom icon(s)...`);
 
   await processFolder(ICONS_DIR, false, generatedNames);
   await processFolder(CUSTOM_DIR, true, generatedNames);
