@@ -115,9 +115,11 @@ describe('GlobalSearchFilterBar', () => {
     );
   });
 
-  it('offers the Custom Properties filter beside the tab filters', () => {
+  it('offers the Custom Properties filter beside the tab filters', async () => {
     renderBar('table');
 
-    expect(screen.getByTestId('search-dropdown-extension')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('search-dropdown-extension')
+    ).toBeInTheDocument();
   });
 });
