@@ -121,6 +121,7 @@ public class TeamRepository extends EntityRepository<Team> {
       "profile,users,defaultRoles,defaultPersona,parents,children,policies,teamType,email,domains";
   private static final String DEFAULT_ROLES = "defaultRoles";
   private static final String DEFAULT_PERSONA = "defaultPersona";
+  private static final String FIELD_EXTERNAL_ID = "externalId";
   private Team organization = null;
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
 
@@ -1184,6 +1185,37 @@ public class TeamRepository extends EntityRepository<Team> {
     }
   }
 
+  /**
+   * Adds users to a team without removing any. {@link #updateTeamUsers} replaces the whole
+   * membership with the list it is given, so a caller whose list was read before another member
+   * joined drops that member; this method only inserts, and inserting an existing member is a no-op.
+   */
+  @Transaction
+  public void addTeamUsers(UUID teamId, List<EntityReference> users) {
+    if (nullOrEmpty(users)) {
+      return;
+    }
+    Team team = Entity.getEntity(Entity.TEAM, teamId, USERS_FIELD, Include.NON_DELETED);
+    Set<UUID> currentUserIds =
+        listOrEmpty(team.getUsers()).stream()
+            .map(EntityReference::getId)
+            .collect(Collectors.toSet());
+    Map<UUID, EntityReference> addedUsers = new LinkedHashMap<>();
+    users.stream()
+        .filter(user -> !currentUserIds.contains(user.getId()))
+        .forEach(user -> addedUsers.putIfAbsent(user.getId(), user));
+    if (addedUsers.isEmpty()) {
+      return;
+    }
+    List<EntityReference> added = new ArrayList<>(addedUsers.values());
+    validateDirectUserAddition(team, added);
+    validateUsers(added);
+    List<UUID> addedIds = new ArrayList<>(addedUsers.keySet());
+    bulkAddToRelationship(teamId, addedIds, Entity.TEAM, Entity.USER, Relationship.HAS);
+    added.forEach(user -> SubjectCache.invalidateUser(user.getName()));
+    reindexMembership(team, addedIds);
+  }
+
   @Transaction
   public RestUtil.PutResponse<Team> updateTeamUsers(
       String updatedBy, UUID teamId, List<EntityReference> updatedUsers) {
@@ -1263,6 +1295,8 @@ public class TeamRepository extends EntityRepository<Team> {
     EntityReference user = Entity.getEntityReferenceById(Entity.USER, userId, NON_DELETED);
 
     deleteRelationship(teamId, Entity.TEAM, userId, Entity.USER, Relationship.HAS);
+    // The removed user's cached roles still include this team's default roles.
+    SubjectCache.invalidateUser(user.getName());
     reindexMembership(team, List.of(userId));
 
     ChangeDescription change = new ChangeDescription().withPreviousVersion(team.getVersion());
@@ -1515,6 +1549,7 @@ public class TeamRepository extends EntityRepository<Team> {
       }
       compareAndUpdate(
           "email", () -> recordChange("email", original.getEmail(), updated.getEmail()));
+      updateExternalId();
       AtomicBoolean hierarchyOrPolicyChanged = new AtomicBoolean(false);
       compareAndUpdate(
           "users",
@@ -1555,6 +1590,20 @@ public class TeamRepository extends EntityRepository<Team> {
       if (hierarchyOrPolicyChanged.get()) {
         SubjectCache.invalidateAll();
       }
+    }
+
+    /**
+     * The external id links a team to an identity provider group, so changing it is recorded like
+     * any other field. UI and CSV saves PUT a CreateTeam without it, so a PUT that omits it keeps
+     * the stored link instead of unlinking the team; clear it with a PATCH.
+     */
+    private void updateExternalId() {
+      if (operation.isPut() && updated.getExternalId() == null) {
+        updated.setExternalId(original.getExternalId());
+      }
+      compareAndUpdate(
+          FIELD_EXTERNAL_ID,
+          () -> recordChange(FIELD_EXTERNAL_ID, original.getExternalId(), updated.getExternalId()));
     }
 
     private void updateUsers(Team origTeam, Team updatedTeam) {

@@ -489,6 +489,32 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     assertThrows(Exception.class, () -> SdkClients.adminClient().users().getByName(name));
   }
 
+  /** SCIM links a user to the identity provider through externalId and scimUserName. */
+  @Test
+  void test_scimIdentityIsStoredAndKeptByPut(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    User user = createEntity(createRequest(ns.prefix("scimIdentityUser"), ns));
+    String userPath = "/v1/users/" + user.getId();
+
+    ArrayNode link = PATCH_MAPPER.createArrayNode();
+    link.addObject().put("op", "add").put("path", "/externalId").put("value", "idp-user-1");
+    link.addObject().put("op", "add").put("path", "/scimUserName").put("value", "idp@example.com");
+    client.getHttpClient().executeForString(HttpMethod.PATCH, userPath, link);
+    User linked = client.users().get(user.getId().toString());
+    assertEquals("idp-user-1", linked.getExternalId());
+    assertEquals("idp@example.com", linked.getScimUserName());
+
+    CreateUser put =
+        createRequest(user.getName(), ns)
+            .withEmail(user.getEmail())
+            .withDescription("edited by PUT");
+    client.getHttpClient().execute(HttpMethod.PUT, "/v1/users", put, User.class);
+    User afterPut = client.users().get(user.getId().toString());
+    assertEquals("edited by PUT", afterPut.getDescription());
+    assertEquals("idp-user-1", afterPut.getExternalId());
+    assertEquals("idp@example.com", afterPut.getScimUserName());
+  }
+
   @Test
   void test_createUserWithRoles(TestNamespace ns) {
 
