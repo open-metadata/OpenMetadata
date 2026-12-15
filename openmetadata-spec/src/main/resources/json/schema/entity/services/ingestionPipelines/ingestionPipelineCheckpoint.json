@@ -7,46 +7,7 @@
   "javaType": "org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint",
   "definitions": {
     "stepCounts": {
-      "type": "object",
-      "javaType": "org.openmetadata.schema.entity.services.ingestionPipelines.CheckpointStepCounts",
-      "properties": {
-        "records": {
-          "type": "integer",
-          "existingJavaType": "java.lang.Long",
-          "minimum": 0,
-          "maximum": 9223372036854775807,
-          "default": 0
-        },
-        "updated_records": {
-          "type": "integer",
-          "existingJavaType": "java.lang.Long",
-          "minimum": 0,
-          "maximum": 9223372036854775807,
-          "default": 0
-        },
-        "errors": {
-          "type": "integer",
-          "existingJavaType": "java.lang.Long",
-          "minimum": 0,
-          "maximum": 9223372036854775807,
-          "default": 0
-        },
-        "warnings": {
-          "type": "integer",
-          "existingJavaType": "java.lang.Long",
-          "minimum": 0,
-          "maximum": 9223372036854775807,
-          "default": 0
-        },
-        "filtered": {
-          "type": "integer",
-          "existingJavaType": "java.lang.Long",
-          "minimum": 0,
-          "maximum": 9223372036854775807,
-          "default": 0
-        }
-      },
-      "additionalProperties": false
+      "$ref": "checkpointStepCounts.json"
     },
     "steps": {
       "type": "object",
