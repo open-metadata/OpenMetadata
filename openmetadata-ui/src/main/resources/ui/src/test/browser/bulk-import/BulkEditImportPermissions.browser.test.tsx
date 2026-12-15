@@ -172,6 +172,17 @@ describe.each<{ label: string; who: Persona; allowed: boolean }>([
       async ({ target, kind, url }) => {
         servePersona(who);
         const wrap = serveTarget(target);
+        // The router also sends a page to /404 when its permission lookup
+        // fails, so record the lookups servePersona answers to show the 404
+        // comes from the persona's permissions.
+        const lookups: string[] = [];
+        worker.use(
+          http.get('/api/v1/permissions/:resource/name/:fqn', ({ params }) => {
+            lookups.push(`${params.resource}/${params.fqn}`);
+
+            return undefined;
+          })
+        );
         await renderApp(url, who.user, { wrap });
 
         if (allowed) {
@@ -190,6 +201,8 @@ describe.each<{ label: string; who: Persona; allowed: boolean }>([
             .poll(currentUrl, { timeout: scaled(60_000) })
             .toBe('/404');
         }
+
+        expect(lookups).toContain(`${target.type}/${target.fqn}`);
       }
     );
   }

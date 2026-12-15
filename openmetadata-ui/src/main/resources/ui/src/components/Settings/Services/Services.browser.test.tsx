@@ -160,7 +160,10 @@ const serveServices = (indexed: Record<string, IndexedService[]>) => {
     http.get('/api/v1/services/:category', ({ params }) =>
       HttpResponse.json(
         String(params.category) === 'databaseServices'
-          ? { data: indexed.databaseService, paging: { total: 3 } }
+          ? {
+              data: indexed.databaseService ?? [],
+              paging: { total: indexed.databaseService?.length ?? 0 },
+            }
           : EMPTY_LIST
       )
     ),
@@ -225,22 +228,20 @@ const toggleType = async (label: string) => {
   await userEvent.click(dropdown.getByText(label, { exact: true }));
 };
 
-/** The type clause and the name clause of a search's query_filter. */
-const typesOf = (search: Search) =>
+/** The `should` parts of every bool clause in a search's `must`. */
+const shouldPartsOf = (search: Search) =>
   ((search.filter.bool as { must?: Clause[] } | undefined)?.must ?? []).flatMap(
-    (clause) =>
-      ((clause.bool as { should: Clause[] }).should ?? [])
-        .filter((part) => 'term' in part)
-        .map((part) => (part.term as { serviceType: string }).serviceType)
+    (clause) => (clause.bool as { should?: Clause[] } | undefined)?.should ?? []
   );
 
+/** The type clause and the name clause of a search's query_filter. */
+const typesOf = (search: Search) =>
+  shouldPartsOf(search)
+    .filter((part) => 'term' in part)
+    .map((part) => (part.term as { serviceType: string }).serviceType);
+
 const wildcardsOf = (search: Search) =>
-  ((search.filter.bool as { must?: Clause[] } | undefined)?.must ?? []).flatMap(
-    (clause) =>
-      ((clause.bool as { should: Clause[] }).should ?? []).filter(
-        (part) => 'wildcard' in part
-      )
-  );
+  shouldPartsOf(search).filter((part) => 'wildcard' in part);
 
 const lastSearch = (searches: Search[]) => searches[searches.length - 1];
 

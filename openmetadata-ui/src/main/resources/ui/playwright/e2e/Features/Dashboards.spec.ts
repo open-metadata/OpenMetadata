@@ -61,39 +61,37 @@ test.describe('Dashboards', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await redirectToHomePage(page);
   });
 
-  test(
-    `should change the page size`,
-    migratedTo.browser(
-      'src/pages/ServiceDetailsPage/ServiceDashboards.browser.test.tsx'
-    ),
-    async ({ dataConsumerPage: page }) => {
-      await dashboardEntity.visitEntityPage(page);
+  // Kept: ServiceDashboards.browser.test.tsx covers the page's paging against
+  // a mocked list, but no Java IT checks the paging.total /dashboards reports
+  // for a service (DashboardResourceIT#test_paginatedDashboardList asserts
+  // only the page size).
+  test(`should change the page size`, async ({ dataConsumerPage: page }) => {
+    await dashboardEntity.visitEntityPage(page);
 
-      await page.getByRole('tab', { name: 'Dashboards' }).click();
+    await page.getByRole('tab', { name: 'Dashboards' }).click();
 
-      await expect(page.getByTestId('pagination')).toBeVisible();
-      await expect(page.getByTestId('previous')).toBeDisabled();
-      await expect(page.getByTestId('page-indicator')).toContainText(
-        'Page 1 of 2 '
-      );
+    await expect(page.getByTestId('pagination')).toBeVisible();
+    await expect(page.getByTestId('previous')).toBeDisabled();
+    await expect(page.getByTestId('page-indicator')).toContainText(
+      'Page 1 of 2 '
+    );
 
-      // Check the page sizing change
-      const childrenResponse = page.waitForResponse(
-        (res) =>
-          res.url().includes('/api/v1/dashboards') &&
-          res.url().includes('limit=25')
-      );
-      await page.getByTestId('page-size-selection-dropdown').click();
-      await page.getByText('25 / Page').click();
-      await childrenResponse;
+    // Check the page sizing change
+    const childrenResponse = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/v1/dashboards') &&
+        res.url().includes('limit=25')
+    );
+    await page.getByTestId('page-size-selection-dropdown').click();
+    await page.getByText('25 / Page').click();
+    await childrenResponse;
 
-      await expect(page.getByTestId('next')).toBeDisabled();
-      await expect(page.getByTestId('previous')).toBeDisabled();
-      await expect(page.getByTestId('page-indicator')).toContainText(
-        'Page 1 of 1'
-      );
-    }
-  );
+    await expect(page.getByTestId('next')).toBeDisabled();
+    await expect(page.getByTestId('previous')).toBeDisabled();
+    await expect(page.getByTestId('page-indicator')).toContainText(
+      'Page 1 of 1'
+    );
+  });
 });
 
 test.describe(

@@ -12,7 +12,6 @@
  */
 import test, { expect, Page } from '@playwright/test';
 import { startCase } from 'lodash';
-import { migratedTo } from '../../constant/migration';
 import { getServiceSearchIndexMappings } from '../../constant/service';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { ApiServiceClass } from '../../support/entity/service/ApiServiceClass';
@@ -30,10 +29,6 @@ import { settingClick } from '../../utils/sidebar';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
-
-const MOVED_TO = migratedTo.browser(
-  'src/components/Settings/Services/Services.browser.test.tsx'
-);
 
 // TableV2 renders the first column as a rowheader (not a cell) and other
 // columns as gridcells, so match any of the three by accessible name.
@@ -122,7 +117,11 @@ test.describe('Service Listing', () => {
     await settingClick(page, GlobalSettingOptions.DATABASES);
   });
 
-  test('should render the service listing page', MOVED_TO, async ({ page }) => {
+  // Kept: the browser test (Services.browser.test.tsx) checks the page sends
+  // the serviceType terms, but no Java IT checks a service index returns the
+  // services of a picked type (SearchResourceIT#testSearchFilterByServiceType
+  // searches the data-asset index and asserts only that hits exist).
+  test('should render the service listing page', async ({ page }) => {
     const serviceTypes = [
       databaseService1.entity.serviceType,
       databaseService2.entity.serviceType,
@@ -190,54 +189,52 @@ test.describe('Service Listing', () => {
     ).not.toBeVisible();
   });
 
-  test(
-    'should send wildcard query_filter on name and displayName when searching',
-    MOVED_TO,
-    async ({ page }) => {
-      const searchTerm = databaseService2.entity.name;
+  // Kept: the browser test checks the page sends the name.keyword wildcard,
+  // but no Java IT checks a service index finds a service by it.
+  test('should send wildcard query_filter on name and displayName when searching', async ({
+    page,
+  }) => {
+    const searchTerm = databaseService2.entity.name;
 
-      const capturedRequest = page.waitForRequest(
-        (request) =>
-          request.url().includes('/api/v1/search/query') &&
-          request.url().includes('query_filter')
-      );
-      await page
-        .getByTestId('services-container')
-        .filter({ visible: true })
-        .getByTestId('searchbar')
-        .fill(searchTerm);
-      const searchRequest = await capturedRequest;
+    const capturedRequest = page.waitForRequest(
+      (request) =>
+        request.url().includes('/api/v1/search/query') &&
+        request.url().includes('query_filter')
+    );
+    await page
+      .getByTestId('services-container')
+      .filter({ visible: true })
+      .getByTestId('searchbar')
+      .fill(searchTerm);
+    const searchRequest = await capturedRequest;
 
-      const url = new URL(searchRequest.url());
-      const queryFilterParam = url.searchParams.get('query_filter');
+    const url = new URL(searchRequest.url());
+    const queryFilterParam = url.searchParams.get('query_filter');
 
-      expect(queryFilterParam).not.toBeNull();
+    expect(queryFilterParam).not.toBeNull();
 
-      const queryFilter = JSON.parse(queryFilterParam!);
+    const queryFilter = JSON.parse(queryFilterParam!);
 
-      expect(queryFilter).toMatchObject({
-        query: {
-          bool: {
-            must: expect.arrayContaining([
-              expect.objectContaining({
-                bool: expect.objectContaining({
-                  should: expect.arrayContaining([
-                    { wildcard: { 'name.keyword': `*${searchTerm}*` } },
-                    { wildcard: { 'displayName.keyword': `*${searchTerm}*` } },
-                  ]),
-                  minimum_should_match: 1,
-                }),
+    expect(queryFilter).toMatchObject({
+      query: {
+        bool: {
+          must: expect.arrayContaining([
+            expect.objectContaining({
+              bool: expect.objectContaining({
+                should: expect.arrayContaining([
+                  { wildcard: { 'name.keyword': `*${searchTerm}*` } },
+                  { wildcard: { 'displayName.keyword': `*${searchTerm}*` } },
+                ]),
+                minimum_should_match: 1,
               }),
-            ]),
-          },
+            }),
+          ]),
         },
-      });
+      },
+    });
 
-      await expect(
-        serviceCell(page, databaseService2.entity.name)
-      ).toBeVisible();
-    }
-  );
+    await expect(serviceCell(page, databaseService2.entity.name)).toBeVisible();
+  });
 
   // Kept: that the service index matches a display name is the server's, and
   // no Java IT searches a service index by it.
@@ -261,44 +258,44 @@ test.describe('Service Listing', () => {
     ).not.toHaveCount(0);
   });
 
-  test(
-    'service listing pages should use the correct search index for search',
-    MOVED_TO,
-    async ({ page }) => {
-      const searchIndexMappings = getServiceSearchIndexMappings({
-        [GlobalSettingOptions.DATABASES]: databaseService2.entity.name,
-        [GlobalSettingOptions.MESSAGING]: messagingService.entity.name,
-        [GlobalSettingOptions.DASHBOARDS]: dashboardService.entity.name,
-        [GlobalSettingOptions.PIPELINES]: pipelineService.entity.name,
-        [GlobalSettingOptions.MLMODELS]: mlmodelService.entity.name,
-        [GlobalSettingOptions.STORAGES]: storageService.entity.name,
-        [GlobalSettingOptions.SEARCH]: searchService.entity.name,
-        [GlobalSettingOptions.APIS]: apiService.entity.name,
-        [GlobalSettingOptions.DRIVES]: driveService.entity.name,
-        [GlobalSettingOptions.METADATA]: metadataService.entity.name,
+  // Kept: the browser test checks each list searches its own index, but no
+  // Java IT checks each *Service index finds a service by its name.
+  test('service listing pages should use the correct search index for search', async ({
+    page,
+  }) => {
+    const searchIndexMappings = getServiceSearchIndexMappings({
+      [GlobalSettingOptions.DATABASES]: databaseService2.entity.name,
+      [GlobalSettingOptions.MESSAGING]: messagingService.entity.name,
+      [GlobalSettingOptions.DASHBOARDS]: dashboardService.entity.name,
+      [GlobalSettingOptions.PIPELINES]: pipelineService.entity.name,
+      [GlobalSettingOptions.MLMODELS]: mlmodelService.entity.name,
+      [GlobalSettingOptions.STORAGES]: storageService.entity.name,
+      [GlobalSettingOptions.SEARCH]: searchService.entity.name,
+      [GlobalSettingOptions.APIS]: apiService.entity.name,
+      [GlobalSettingOptions.DRIVES]: driveService.entity.name,
+      [GlobalSettingOptions.METADATA]: metadataService.entity.name,
+    });
+
+    for (const {
+      settingOption,
+      expectedIndex,
+      entityName,
+    } of searchIndexMappings) {
+      await test.step(`${settingOption} uses ${expectedIndex}`, async () => {
+        await settingClick(page, settingOption);
+
+        const searchResponse = page.waitForResponse(
+          `/api/v1/search/query?q=*index=${expectedIndex}*`
+        );
+        await page
+          .getByTestId('services-container')
+          .filter({ visible: true })
+          .getByTestId('searchbar')
+          .fill(entityName);
+        await searchResponse;
+
+        await expect(serviceCell(page, entityName)).toBeVisible();
       });
-
-      for (const {
-        settingOption,
-        expectedIndex,
-        entityName,
-      } of searchIndexMappings) {
-        await test.step(`${settingOption} uses ${expectedIndex}`, async () => {
-          await settingClick(page, settingOption);
-
-          const searchResponse = page.waitForResponse(
-            `/api/v1/search/query?q=*index=${expectedIndex}*`
-          );
-          await page
-            .getByTestId('services-container')
-            .filter({ visible: true })
-            .getByTestId('searchbar')
-            .fill(entityName);
-          await searchResponse;
-
-          await expect(serviceCell(page, entityName)).toBeVisible();
-        });
-      }
     }
-  );
+  });
 });
