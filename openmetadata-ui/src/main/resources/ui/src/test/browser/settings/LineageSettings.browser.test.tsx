@@ -321,9 +321,11 @@ describe(
           });
         })
       );
-      (
-        downstream.getByTestId('plus-icon').element() as HTMLButtonElement
-      ).click();
+      const plus = downstream.getByTestId('plus-icon');
+
+      await expect.element(plus).toBeVisible();
+
+      await userEvent.click(plus);
 
       await expect.element(node(DOWN_2)).toBeVisible();
 
@@ -335,11 +337,12 @@ describe(
       expect(expanded[0].searchParams.get('downstreamDepth')).toBe('1');
 
       // Collapsing the root's downstream side hides everything after it.
-      (
-        node(ROOT)
-          .getByTestId('downstream-collapse-handle')
-          .element() as HTMLElement
-      ).click();
+      const collapse = node(ROOT).getByTestId('downstream-collapse-handle');
+      await userEvent.hover(node(ROOT));
+
+      await expect.element(collapse).toBeVisible();
+
+      await userEvent.click(collapse);
 
       await expect.element(node(DOWN_1)).not.toBeInTheDocument();
       await expect.element(node(DOWN_2)).not.toBeInTheDocument();
