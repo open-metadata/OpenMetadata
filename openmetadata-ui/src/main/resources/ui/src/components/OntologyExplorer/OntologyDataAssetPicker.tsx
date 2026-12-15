@@ -44,7 +44,6 @@ import { SearchIndex } from '../../enums/search.enum';
 import { GlossaryTerm } from '../../generated/entity/data/glossaryTerm';
 import { EntityReference } from '../../generated/entity/type';
 import { useOntologyDirtyForm } from '../../hooks/governance/ontology/useOntologyDraftGuard';
-import { useIsAiMode } from '../../hooks/useAppMode';
 import { NativeBindingBatchOutcome } from '../../interface/governance/ontology/ontologyConceptBindings.types';
 import { addAssetsToGlossaryTerm } from '../../rest/glossaryAPI';
 import { searchQuery } from '../../rest/searchAPI';
@@ -232,16 +231,14 @@ const buildNativeQueryFilter = (
   };
 };
 
-const getOptionClassName = (isDialog: boolean, isAiMode: boolean) => {
-  if (isDialog) {
-    return 'tw:flex tw:items-start tw:gap-3 tw:px-3.5 tw:py-3';
-  }
+// Inline, the list runs to the card's edges and its rows inset their content by the card's own padding.
+const INLINE_INSET = 'tw:px-4';
 
-  // A size container, so the label inside can be measured against the row.
-  return isAiMode
-    ? 'tw:@container tw:px-3.5 tw:py-2.5'
-    : 'tw:@container tw:px-3 tw:py-2.5';
-};
+// A size container, so the label inside can be measured against the row.
+const getOptionClassName = (isDialog: boolean) =>
+  isDialog
+    ? 'tw:flex tw:items-start tw:gap-3 tw:px-3.5 tw:py-3'
+    : `tw:@container tw:py-2.5 ${INLINE_INSET}`;
 
 // The core checkbox label sizes to its text, so a long path would never ellipsize; inline,
 // size it to the row (less the 16px box and its 8px gap) instead.
@@ -266,7 +263,6 @@ const OntologyDataAssetPicker = ({
   onPartialSave,
 }: OntologyDataAssetPickerProps) => {
   const { t } = useTranslation();
-  const isAiMode = useIsAiMode();
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<AssetScope>('all');
   const [results, setResults] = useState<EntityReference[]>([]);
@@ -729,7 +725,7 @@ const OntologyDataAssetPicker = ({
     );
   };
 
-  const optionClassName = getOptionClassName(isDialog, isAiMode);
+  const optionClassName = getOptionClassName(isDialog);
   const labelClassName = getLabelClassName(isDialog);
 
   const renderOption = (asset: EntityReference, reason?: SuggestionReason) => {
@@ -789,7 +785,11 @@ const OntologyDataAssetPicker = ({
     }
     if (hasFailed || results.length < total) {
       return (
-        <Box className="tw:border-t tw:border-secondary tw:px-3.5 tw:py-2.5">
+        <Box
+          className={classNames(
+            'tw:border-t tw:border-secondary tw:py-2.5',
+            isDialog ? 'tw:px-3.5' : INLINE_INSET
+          )}>
           <Button
             color="link-color"
             data-testid="ontology-data-asset-load-more"
@@ -839,6 +839,11 @@ const OntologyDataAssetPicker = ({
       </Alert>
     ) : null;
 
+  const headingClassName = classNames(
+    'tw:bg-secondary tw:py-1.5',
+    isDialog ? 'tw:px-3' : INLINE_INSET
+  );
+
   const renderList = () =>
     isFirstPagePending ? (
       <div className="tw:flex tw:justify-center tw:px-3 tw:py-6">
@@ -853,7 +858,7 @@ const OntologyDataAssetPicker = ({
         )}>
         {openSuggestions.length > 0 ? (
           <li
-            className="tw:bg-secondary tw:px-3 tw:py-1.5"
+            className={headingClassName}
             data-testid="ontology-data-asset-suggested-heading">
             <Typography
               as="span"
@@ -868,7 +873,7 @@ const OntologyDataAssetPicker = ({
           renderOption(asset, reason)
         )}
         {openSuggestions.length > 0 && listed.length > 0 ? (
-          <li className="tw:bg-secondary tw:px-3 tw:py-1.5">
+          <li className={headingClassName}>
             <Typography
               as="span"
               color="secondary"
@@ -1096,7 +1101,7 @@ const OntologyDataAssetPicker = ({
         {renderFilters()}
         <Box className="tw:ml-auto">{renderSelectAll()}</Box>
       </Box>
-      <Box className="tw:min-w-0 tw:overflow-hidden" direction="col">
+      <Box className="tw:-mx-4 tw:min-w-0 tw:overflow-hidden" direction="col">
         {renderList()}
         {renderListFooter()}
       </Box>
