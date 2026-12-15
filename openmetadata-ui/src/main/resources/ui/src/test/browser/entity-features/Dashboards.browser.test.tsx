@@ -169,6 +169,7 @@ const NESTED_MODEL = (): DashboardDataModel => ({
           dataType: DataModelColumnType.Int,
           fullyQualifiedName: `${NESTED_FQN}.amount`,
           tags: [],
+          children: [],
         },
       ],
     },
@@ -177,6 +178,9 @@ const NESTED_MODEL = (): DashboardDataModel => ({
       dataType: DataModelColumnType.Int,
       fullyQualifiedName: FLAT_FQN,
       tags: [],
+      // The server sends every column a children list, empty on a leaf: the
+      // page must not read an empty one as something to expand (#22790).
+      children: [],
     },
   ],
 });

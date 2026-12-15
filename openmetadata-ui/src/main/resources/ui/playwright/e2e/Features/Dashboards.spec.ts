@@ -323,6 +323,9 @@ test.describe(
       await afterAction();
     });
 
+    // Kept: the page lists data models by the dotted service name unquoted
+    // (service=pw.dashboard.service), and no Java IT checks the server finds
+    // them by it. The page's half is in Dashboards.browser.test.tsx.
     test('should display data model when service name contains dots', async ({
       page,
     }) => {
