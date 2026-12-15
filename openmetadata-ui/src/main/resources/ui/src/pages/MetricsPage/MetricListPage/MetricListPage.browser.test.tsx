@@ -47,8 +47,10 @@ const serveHierarchy = () => {
         paging: { offset, limit, total: items.length },
       });
     }),
-    // Each visible row fetches its own health summary (one call per row).
-    http.get('/api/v1/metrics/:id/observability', () => HttpResponse.json({}))
+    // The page loads health for every row in one batched call.
+    http.get('/api/v1/metrics/observability/summary', () =>
+      HttpResponse.json([])
+    )
   );
 
   return calls;

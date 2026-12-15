@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -313,6 +314,122 @@ class ODCSGenericPreservationTest {
   }
 
   @Test
+  void restoreKeepsPreservedMemberExtrasForLegacyOwnerWithoutRole() throws Exception {
+    // Payloads captured before role retention shipped never recorded "role" on applied
+    // owners. restore must still merge their per-member extras onto the regenerated
+    // owner member instead of dropping them, and must not duplicate the member.
+    JsonNode legacyDoc =
+        JSON.readTree(
+            """
+            {"team":{"members":[
+              {"username":"alice",
+               "description":"contract owner bio",
+               "id":"owner-1",
+               "customProperties":[{"property":"team","value":"data-platform"}]}
+            ]}}
+            """);
+    ObjectNode payload = JSON.createObjectNode();
+    payload.put("document", legacyDoc.toString());
+    payload.set("unapplied", JSON.createArrayNode());
+
+    JsonNode current =
+        JSON.readTree(
+            """
+            {"team":{"members":[{"username":"alice","name":"Alice","role":"owner"}]}}
+            """);
+
+    JsonNode restored = ODCSPreservedFields.restore(payload, current);
+
+    assertEquals(1, restored.at("/team/members").size());
+    assertEquals("alice", restored.at("/team/members/0/username").asText());
+    assertEquals("owner", restored.at("/team/members/0/role").asText());
+    assertEquals("Alice", restored.at("/team/members/0/name").asText());
+    assertEquals("contract owner bio", restored.at("/team/members/0/description").asText());
+    assertEquals("owner-1", restored.at("/team/members/0/id").asText());
+    assertEquals("data-platform", restored.at("/team/members/0/customProperties/0/value").asText());
+  }
+
+  @Test
+  void restoreKeepsRoleDistinctUnappliedMemberBesideAppliedOwner() throws Exception {
+    // A user holding an unapplied role in the source (e.g. steward) who now holds an
+    // applied role (owner) is exported with both members side by side; the unapplied one
+    // keeps its preserved extras. Distinct roles are distinct members, so the unapplied
+    // steward is not collapsed into the owner.
+    JsonNode legacyDoc =
+        JSON.readTree(
+            """
+            {"team":{"members":[
+              {"username":"bob","role":"steward","description":"steward bio"}
+            ]}}
+            """);
+    ObjectNode payload = JSON.createObjectNode();
+    payload.put("document", legacyDoc.toString());
+    ArrayNode unapplied = JSON.createArrayNode();
+    unapplied.add("/team/members/0");
+    payload.set("unapplied", unapplied);
+
+    JsonNode current =
+        JSON.readTree(
+            """
+            {"team":{"members":[{"username":"bob","name":"Bob","role":"owner"}]}}
+            """);
+
+    JsonNode restored = ODCSPreservedFields.restore(payload, current);
+
+    assertEquals(2, restored.at("/team/members").size());
+    assertEquals("owner", restored.at("/team/members/0/role").asText());
+    assertEquals("Bob", restored.at("/team/members/0/name").asText());
+    assertEquals("steward", restored.at("/team/members/1/role").asText());
+    assertEquals("steward bio", restored.at("/team/members/1/description").asText());
+  }
+
+  @Test
+  void legacyPreservedOwnerWithoutRoleRoundTripsPerMemberExtras() throws Exception {
+    // Contracts imported before role retention shipped carry no "role" on the preserved
+    // owner member; exporting them must still surface the per-member extras captured at
+    // import time rather than silently dropping them.
+    EntityReference aliceRef =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.USER)
+            .withName("alice")
+            .withDisplayName("Alice");
+    User alice = Mockito.mock(User.class);
+    Mockito.when(alice.getEntityReference()).thenReturn(aliceRef);
+
+    JsonNode source =
+        source(
+            """
+      "team":{"members":[
+        {"username":"alice","role":"owner","name":"Alice",
+         "description":"contract owner bio","id":"owner-1",
+         "customProperties":[{"property":"team","value":"data-platform"}]}
+      ]}
+      """);
+    try (MockedStatic<Entity> mockedEntity = Mockito.mockStatic(Entity.class)) {
+      mockedEntity
+          .when(() -> Entity.getEntityByName(Entity.USER, "alice", "", Include.NON_DELETED))
+          .thenReturn(alice);
+
+      DataContract contract = imported(source);
+      assertEquals(List.of(aliceRef), contract.getOwners());
+
+      // Simulate a payload captured before "role" was retained on applied owners.
+      stripRetainedTeamMemberRoles(contract);
+
+      JsonNode exported = export(contract);
+      assertEquals("owner", exported.at("/team/members/0/role").asText());
+      assertEquals("alice", exported.at("/team/members/0/username").asText());
+      assertEquals("Alice", exported.at("/team/members/0/name").asText());
+      assertEquals("contract owner bio", exported.at("/team/members/0/description").asText());
+      assertEquals("owner-1", exported.at("/team/members/0/id").asText());
+      assertEquals(
+          "data-platform", exported.at("/team/members/0/customProperties/0/value").asText());
+      assertEquals(1, exported.at("/team/members").size());
+    }
+  }
+
+  @Test
   void legacyFlatColumnMetadataStaysOnTheColumn() throws Exception {
     JsonNode source =
         source(
@@ -386,5 +503,20 @@ class ODCSGenericPreservationTest {
 
   private static JsonNode export(DataContract contract) {
     return ODCSConverter.toODCSDocument(contract, List.of());
+  }
+
+  /**
+   * Removes the retained "role" from every preserved team member, emulating a payload captured
+   * before role retention shipped (commit a418b151c5), so legacy round-trip behavior can be tested
+   * against the current capture/export code.
+   */
+  private static void stripRetainedTeamMemberRoles(DataContract contract) throws Exception {
+    ObjectNode payload = (ObjectNode) contract.getOdcsPreservedFields().deepCopy();
+    ObjectNode document = (ObjectNode) JSON.readTree(payload.path("document").asText());
+    for (JsonNode member : document.path("team").path("members")) {
+      ((ObjectNode) member).remove("role");
+    }
+    payload.put("document", document.toString());
+    contract.setOdcsPreservedFields(payload);
   }
 }

@@ -35,6 +35,7 @@ import {
   serveTestSuites,
   TEST_CASE_VIEWER,
 } from '../../fixtures/dataQuality';
+import { DATA_PRODUCTS } from '../../fixtures/domains';
 import { many, named } from '../../fixtures/entities';
 import { serveSearch } from '../../fixtures/paging';
 import { ADMIN, Persona, servePersona } from '../../fixtures/personas';
@@ -404,6 +405,57 @@ describe('Data Quality test cases list filters (Classic)', () => {
   );
 
   test(
+    'the Data Product filter sends dataProductFqn, and removing it from the Advanced menu drops it',
+    async () => {
+      const [dataProduct] = DATA_PRODUCTS;
+      const dataProductSearches = serveSearch('dataProduct', DATA_PRODUCTS);
+      const { calls } = await mountList('/data-quality/test-cases');
+
+      await expect.element(row(1), { timeout: scaled(60_000) }).toBeVisible();
+
+      await toggleFilter('dataProductFqn');
+
+      await expect
+        .element(page.getByTestId('data-product-select-filter'))
+        .toBeVisible();
+      await expect.poll(() => dataProductSearches.length).toBeGreaterThan(0);
+
+      await pickOption(
+        'data-product-select-filter',
+        dataProduct.displayName ?? ''
+      );
+
+      await expect
+        .poll(() => lastParams(calls)?.get('dataProductFqn'))
+        .toBe(dataProduct.fullyQualifiedName);
+
+      // As with the table filter, the pick reruns the option search after a
+      // 1 s debounce. Let it land here, not in the next test.
+      await expect
+        .poll(
+          () =>
+            dataProductSearches.some((url) =>
+              url.searchParams
+                .get('q')
+                ?.includes(dataProduct.fullyQualifiedName ?? '')
+            ),
+          { timeout: 5_000 }
+        )
+        .toBe(true);
+
+      await toggleFilter('dataProductFqn');
+
+      await expect
+        .element(page.getByTestId('data-product-select-filter'))
+        .not.toBeInTheDocument();
+      await expect
+        .poll(() => lastParams(calls)?.has('dataProductFqn'))
+        .toBe(false);
+    },
+    scaled(90_000)
+  );
+
+  test(
     'search sends the typed text as q verbatim, Lucene-reserved characters included',
     async () => {
       const { calls } = await mountList('/data-quality/test-cases');
@@ -487,6 +539,72 @@ describe('Data Quality test cases list pagination (Classic)', () => {
 
       await expect.poll(() => lastParams(calls)?.get('limit')).toBe('25');
       await expect.element(row(TOTAL)).toBeVisible();
+    },
+    scaled(90_000)
+  );
+});
+
+describe('Data Quality test cases list sorting (Classic)', () => {
+  const sortByName = () =>
+    userEvent.click(page.getByRole('columnheader', { name: /^Name/ }));
+
+  test(
+    'sorting by Name sends the sort, and Next keeps it',
+    async () => {
+      const { calls } = await mountList('/data-quality/test-cases');
+
+      await expect.element(row(1), { timeout: scaled(60_000) }).toBeVisible();
+
+      // Ascending, then descending.
+      await sortByName();
+
+      await expect.poll(() => lastParams(calls)?.get('sortType')).toBe('asc');
+
+      await sortByName();
+
+      await expect.poll(() => lastParams(calls)?.get('sortType')).toBe('desc');
+      expect(lastParams(calls)?.get('sortField')).toBe('name.keyword');
+      await expect.element(row(TOTAL)).toBeVisible();
+
+      await userEvent.click(page.getByTestId('next'));
+
+      await expect.element(row(TOTAL - PAGE_SIZE)).toBeVisible();
+      await expect.element(row(TOTAL)).not.toBeInTheDocument();
+      expect(lastParams(calls)?.get('offset')).toBe(String(PAGE_SIZE));
+      expect(lastParams(calls)?.get('sortField')).toBe('name.keyword');
+      expect(lastParams(calls)?.get('sortType')).toBe('desc');
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'with a sort on, a search or a status that matches nothing shows the empty state',
+    async () => {
+      const { calls } = await mountList('/data-quality/test-cases');
+      const empty = page.getByTestId('empty-placeholder');
+
+      await expect.element(row(1), { timeout: scaled(60_000) }).toBeVisible();
+
+      await sortByName();
+      await userEvent.fill(page.getByTestId('searchbar'), 'temp-test-case');
+
+      await expect.element(empty).toBeVisible();
+      expect(lastParams(calls)?.get('q')).toBe('temp-test-case');
+      expect(lastParams(calls)?.get('sortField')).toBe('name.keyword');
+      expect(lastParams(calls)?.get('sortType')).toBe('asc');
+
+      await userEvent.clear(page.getByTestId('searchbar'));
+
+      await expect.element(row(1)).toBeVisible();
+
+      // No test case is Queued.
+      await pickOption('status-select-filter', TestCaseStatus.Queued);
+      await userEvent.keyboard('{Escape}');
+
+      await expect.element(empty).toBeVisible();
+      expect(lastParams(calls)?.get('testCaseStatus')).toBe('Queued');
+      expect(lastParams(calls)?.get('sortField')).toBe('name.keyword');
+      expect(lastParams(calls)?.get('sortType')).toBe('asc');
     },
     scaled(90_000)
   );

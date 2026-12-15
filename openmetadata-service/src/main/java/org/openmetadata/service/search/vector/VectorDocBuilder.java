@@ -281,16 +281,13 @@ public class VectorDocBuilder {
     EntityReference reference = entity.getEntityReference();
     String entityType = reference == null ? null : reference.getType();
     final String body = ontologyBody == null ? buildBodyText(entity, entityType) : ontologyBody;
-    final String semanticBody =
-        OntologyTermSearch.isTerm(entityType) || entity instanceof ContextFile
-            ? body
-            : buildSemanticBodyText(entity, entityType);
+    final String semanticBody = semanticBodyFor(entity, entityType, body);
     ChunkContext ctx =
         new ChunkContext(
             entity,
             entityType,
             entity.getId().toString(),
-            computeFingerprintForEntity(entity, body),
+            computeFingerprintForEntity(entity, body, semanticBody),
             buildMetaLightText(entity, entityType),
             buildSemanticMetaLightText(entity, entityType),
             TextChunkManager.chunk(body),
@@ -659,9 +656,8 @@ public class VectorDocBuilder {
     String metaLight = buildMetaLightText(entity, entityType);
     String body = ontologyBody == null ? buildBodyText(entity, entityType) : ontologyBody;
     String semanticMetaLight = buildSemanticMetaLightText(entity, entityType);
-    String semanticBody =
-        OntologyTermSearch.isTerm(entityType) ? body : buildSemanticBodyText(entity, entityType);
-    String fingerprint = computeFingerprintForEntity(entity, body);
+    String semanticBody = semanticBodyFor(entity, entityType, body);
+    String fingerprint = computeFingerprintForEntity(entity, body, semanticBody);
 
     List<String> chunks = TextChunkManager.chunk(body);
     int chunkCount = chunks.size();
@@ -720,12 +716,24 @@ public class VectorDocBuilder {
   }
 
   public static String computeFingerprintForEntity(EntityInterface<?> entity, String body) {
+    final String entityType = entity.getEntityReference().getType();
+    final String semanticBody = semanticBodyFor(entity, entityType, body);
+    return computeFingerprintForEntity(entity, body, semanticBody);
+  }
+
+  private static String computeFingerprintForEntity(
+      EntityInterface<?> entity, String body, String semanticBody) {
     String metaLight = buildMetaLightText(entity, entity.getEntityReference().getType());
     // Live writers, staged rebuilds and ontology release checks share the process's embedding
     // configuration.
     String prefix = VertexAIEmbeddingClient.fingerprintPrefix(LlmConfigHolder.get());
+    final boolean chunksChanged =
+        TextChunkManager.hasChangedChunks(body)
+            || (!Objects.equals(body, semanticBody)
+                && TextChunkManager.hasChangedChunks(semanticBody));
+    final String chunkingVersion = chunksChanged ? "chunkUnitsV1|" : "";
     return TextChunkManager.computeFingerprint(
-        prefix + metaLight + "|" + body + shareConfigPart(entity));
+        chunkingVersion + prefix + metaLight + "|" + body + shareConfigPart(entity));
   }
 
   /**
@@ -1158,6 +1166,14 @@ public class VectorDocBuilder {
       return metaLight;
     }
     return metaLight + ". " + body;
+  }
+
+  private static String semanticBodyFor(
+      final EntityInterface<?> entity, final String entityType, final String body) {
+    // Reuse the ontology release body and avoid fetching the file's canonical snapshot again.
+    return OntologyTermSearch.isTerm(entityType) || entity instanceof ContextFile
+        ? body
+        : buildSemanticBodyText(entity, entityType);
   }
 
   static String buildSemanticBodyText(EntityInterface<?> entity, String entityType) {

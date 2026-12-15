@@ -15,6 +15,8 @@ package org.openmetadata.service.audit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -60,6 +62,8 @@ class AuditLogRepositoryTest {
 
   private static final String AUDIT_MARKER_NAME = "AUDIT";
   private static final String BOT_USER = "ingestion-bot";
+  private static final String SUMMARY_AS_LISTED = "Added steward: as listed";
+  private static final String RAW_JSON_AS_LISTED = "{\"listed\":true}";
 
   private CollectionDAO.AuditLogDAO auditLogDAO;
   private AuditLogRepository repository;
@@ -428,6 +432,62 @@ class AuditLogRepositoryTest {
             .getData()
             .getFirst();
     assertFalse(JsonUtils.pojoToJson(entry).contains("runtime-"));
+  }
+
+  @Test
+  void anEntryShownThroughAViewCarriesWhatTheViewShowsInItsEventSummaryAndRawJson() {
+    ChangeEvent shown = stewardsAdded("[\"shown-team\"]");
+    AuditLogEntry entry = entryRecording(stewardsAdded("[\"hidden-team\",\"shown-team\"]"));
+
+    repository.showThrough(entry, stored -> shown);
+
+    assertSame(shown, entry.getChangeEvent());
+    assertEquals("Added steward: shown-team", entry.getSummary());
+    assertFalse(entry.getRawEventJson().contains("hidden-team"), entry.getRawEventJson());
+    assertTrue(entry.getRawEventJson().contains("shown-team"), entry.getRawEventJson());
+  }
+
+  @Test
+  void anEntryWhoseViewShowsTheStoredEventKeepsItsSummaryAndRawJson() {
+    ChangeEvent stored = stewardsAdded("[\"hidden-team\",\"shown-team\"]");
+    AuditLogEntry entry = entryRecording(stored);
+
+    repository.showThrough(entry, event -> event);
+
+    assertSame(stored, entry.getChangeEvent());
+    assertEquals(SUMMARY_AS_LISTED, entry.getSummary());
+    assertEquals(RAW_JSON_AS_LISTED, entry.getRawEventJson());
+  }
+
+  @Test
+  void anEntryWithNoChangeEventIsShownAsItWasListed() {
+    AuditLogEntry entry = AuditLogEntry.builder().summary("User logged in").build();
+
+    repository.showThrough(entry, absent -> new ChangeEvent());
+
+    assertNull(entry.getChangeEvent());
+    assertEquals("User logged in", entry.getSummary());
+  }
+
+  private static AuditLogEntry entryRecording(ChangeEvent stored) {
+    return AuditLogEntry.builder()
+        .changeEvent(stored)
+        .summary(SUMMARY_AS_LISTED)
+        .rawEventJson(RAW_JSON_AS_LISTED)
+        .build();
+  }
+
+  private static ChangeEvent stewardsAdded(String stewards) {
+    return new ChangeEvent()
+        .withEventType(EventType.ENTITY_UPDATED)
+        .withEntityType(Entity.GLOSSARY_TERM)
+        .withChangeDescription(
+            new ChangeDescription()
+                .withFieldsAdded(
+                    List.of(
+                        new FieldChange()
+                            .withName("propertyValues.steward")
+                            .withNewValue(stewards))));
   }
 
   private Object appSnapshot() {

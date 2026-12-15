@@ -103,8 +103,8 @@ public class ActivityResource {
           + " days ago.";
   private static final String END_TS_DESCRIPTION =
       "Exclusive upper bound in epoch millis: only events strictly older are returned. To load "
-          + "the next older page, pass the oldest returned event's timestamp + 1 and skip the ids "
-          + "already shown.";
+          + "the next older page, pass the previous page's `paging.after` and skip the ids already "
+          + "shown; the last page has no `paging.after`.";
 
   private final ActivityStreamRepository activityStreamRepository;
   private final ConversationRepository conversationRepository;
@@ -137,7 +137,9 @@ public class ActivityResource {
             .filter(event -> event.getEntity() != null)
             .filter(event -> viewable.contains(event.getEntity().getId()))
             .toList();
-    return new ResultList<>(visible, null, null, visible.size());
+    ResultList<ActivityEvent> page = new ResultList<>(visible, null, null, visible.size());
+    page.getPaging().setAfter(feed.getPaging().getAfter());
+    return page;
   }
 
   /**

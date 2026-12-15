@@ -25,6 +25,7 @@ import {
 } from '../../../utils/common';
 import { fillDeleteConfirmationIfPresent } from '../../../utils/entity';
 import {
+  getGlossaryApprovalWorkflowSnapshot,
   performExpandAll,
   selectActiveGlossary,
 } from '../../../utils/glossary';
@@ -268,7 +269,7 @@ test(
         name: termName,
         description: 'Test term for status badge',
       });
-      const created = await okJson<{ id: string }>(
+      const created = await okJson<{ id: string; fullyQualifiedName: string }>(
         createdResponse,
         'createdGlossaryTerm'
       );
@@ -286,6 +287,25 @@ test(
           { timeout: 30000 }
         )
         .toBe('In Review');
+      // The popover fetches the newest run's stage rows once, on open, and
+      // shows "No Workflow History Found" for a run that has none yet. The
+      // term's status says nothing about those rows, so wait for them.
+      await expect
+        .poll(
+          async () => {
+            const { instances } = await getGlossaryApprovalWorkflowSnapshot(
+              apiContext,
+              created.fullyQualifiedName
+            );
+
+            return (
+              instances.length > 0 &&
+              instances.every((instance) => instance.stages.length > 0)
+            );
+          },
+          { timeout: 30000 }
+        )
+        .toBe(true);
       await page.reload({ waitUntil: 'domcontentloaded' });
 
       const termRow = page.locator(`[data-row-key*="${termName}"]`);
@@ -652,8 +672,11 @@ test(
           .toBe(404);
       }
 
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
+      // The UI returned to the glossary on the 202, while the job was still
+      // running; it must drop the rows by itself once the job completes.
+      await expect(page.getByTestId('entity-header-display-name')).toHaveText(
+        glossary.responseData.displayName
+      );
 
       await expect(
         page.locator(`[data-row-key*="${parentTerm.responseData.name}"]`)

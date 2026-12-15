@@ -306,6 +306,38 @@ describe('ConnectionObjectFieldTemplate', () => {
     ).toBeInTheDocument();
   });
 
+  it('divides full rows from fields above them, not from the section header', () => {
+    const { unmount } = render(
+      <ConnectionObjectFieldTemplate {...getProps('root')} />
+    );
+    const advanced = screen.getByTestId('connection-section-advanced');
+    fireEvent.click(within(advanced).getByRole('button'));
+
+    expect(advanced.querySelector('.connection-advanced-full-row')).toHaveClass(
+      'tw:border-t'
+    );
+
+    unmount();
+    const props = getProps('root');
+    render(
+      <ConnectionObjectFieldTemplate
+        {...props}
+        properties={props.properties.filter(
+          (property) =>
+            !['scheme', 'useAccessHistory', 'accessHistoryChunkSize'].includes(
+              property.name
+            )
+        )}
+      />
+    );
+    const onlyFullRows = screen.getByTestId('connection-section-advanced');
+    fireEvent.click(within(onlyFullRows).getByRole('button'));
+
+    expect(
+      onlyFullRows.querySelector('.connection-advanced-full-row')
+    ).not.toHaveClass('tw:border-t');
+  });
+
   it('delegates nested (non-root) objects to the core template', () => {
     render(<ConnectionObjectFieldTemplate {...getProps('root/authType')} />);
 

@@ -11,10 +11,15 @@
  *  limitations under the License.
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useActivityFeedProvider } from '../components/ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
-import { useFeedConversations } from '../components/ActivityFeed/ActivityFeedProvider/useFeedLists';
+import { useFeedActions } from '../components/ActivityFeed/ActivityFeedProvider/useFeedActions';
+import {
+  useFeedActivity,
+  useFeedConversations,
+} from '../components/ActivityFeed/ActivityFeedProvider/useFeedLists';
+import { useFeedReplies } from '../components/ActivityFeed/ActivityFeedProvider/useFeedReplies';
 import { EntityType } from '../enums/entity.enum';
 import { ReactionOperation } from '../enums/reactions.enum';
 import { ActivityEvent } from '../generated/entity/activity/activityEvent';
@@ -29,10 +34,10 @@ const ACTIVITY_ID = 'activity-123';
 
 const FEED_LIST_PARAMS = { entityLink: '<#E::table::admin>' };
 
-/** Posts and deletes through the provider, and shows a cached conversation list. */
+/** Posts and deletes through the feed actions, and shows a cached conversation list. */
 export const DummyChildrenComponent = () => {
   const { t } = useTranslation();
-  const { postFeed, deleteFeed } = useActivityFeedProvider();
+  const { postFeed, deleteFeed } = useFeedActions();
   const { items } = useFeedConversations(FEED_LIST_PARAMS, {
     entityLabel: t('label.conversation-plural'),
   });
@@ -62,7 +67,7 @@ export const DummyChildrenComponent = () => {
 
 export const DummyChildrenDeletePostComponent = () => {
   const { t } = useTranslation();
-  const { deleteFeed } = useActivityFeedProvider();
+  const { deleteFeed } = useFeedActions();
 
   const handleDeleteFeed = () => {
     deleteFeed('123', '456', false);
@@ -75,32 +80,33 @@ export const DummyChildrenDeletePostComponent = () => {
   );
 };
 
+const MOCK_ACTIVITY_SCOPE = {
+  entityType: EntityType.TABLE,
+  fqn: 'service.db.schema.table',
+  startTs: 0,
+};
+
 export const DummyEntityActivityFeedComponent = () => {
   const { t } = useTranslation();
-  const { fetchEntityActivity, activityEvents, isActivityLoading } =
-    useActivityFeedProvider();
+  const { items, isLoading } = useFeedActivity(MOCK_ACTIVITY_SCOPE);
 
-  useEffect(() => {
-    fetchEntityActivity(EntityType.TABLE, 'service.db.schema.table', {
-      days: 7,
-      limit: 20,
-    });
-  }, [fetchEntityActivity]);
-
-  if (isActivityLoading) {
+  if (isLoading) {
     return <p data-testid="entity-activity-loading">{t(LOADING_LABEL)}</p>;
   }
 
   return (
     <div data-testid="entity-activity-feed">
-      <span data-testid="entity-activity-count">{activityEvents.length}</span>
+      <span data-testid="entity-activity-count">{items.length}</span>
+      <span data-testid="entity-activity-reactions">
+        {items[0]?.reactions?.length ?? 0}
+      </span>
     </div>
   );
 };
 
 export const DummyActivityReactionComponent = () => {
   const { t } = useTranslation();
-  const { updateActivityReaction } = useActivityFeedProvider();
+  const { updateActivityReaction } = useFeedActions();
 
   const handleAddReaction = () => {
     updateActivityReaction(
@@ -132,25 +138,15 @@ export const DummyActivityReactionComponent = () => {
 
 export const DummyActivityReactionSyncComponent = () => {
   const { t } = useTranslation();
-  const {
-    activityEvents,
-    selectedActivity,
-    setActiveActivity,
-    updateActivityReaction,
-    fetchEntityActivity,
-  } = useActivityFeedProvider();
-
-  useEffect(() => {
-    fetchEntityActivity(EntityType.TABLE, 'service.db.schema.table', {
-      days: 7,
-      limit: 20,
-    });
-  }, [fetchEntityActivity]);
+  const { selectedActivity, setActiveActivity } = useActivityFeedProvider();
+  const { updateActivityReaction } = useFeedActions();
+  const { items: activityEvents } = useFeedActivity(MOCK_ACTIVITY_SCOPE);
 
   return (
     <div>
       <button
         data-testid="select-activity"
+        disabled={activityEvents.length === 0}
         onClick={() => setActiveActivity(activityEvents[0])}>
         {t('label.set-active')}
       </button>
@@ -178,19 +174,16 @@ export const DummyActivityCommentComponent = ({
   activity: ActivityEvent;
 }) => {
   const { t } = useTranslation();
-  const { postActivityComment, activityReplies } = useActivityFeedProvider();
+  const { postActivityComment } = useFeedActions();
 
   const handlePostComment = () => {
     postActivityComment('Test comment', activity);
   };
 
   return (
-    <div>
-      <button data-testid="post-comment" onClick={handlePostComment}>
-        {t('label.post-comment')}
-      </button>
-      <span data-testid="reply-count">{activityReplies.length}</span>
-    </div>
+    <button data-testid="post-comment" onClick={handlePostComment}>
+      {t('label.post-comment')}
+    </button>
   );
 };
 
@@ -200,7 +193,9 @@ export const DummyActivityReplyEditComponent = ({
   activity: ActivityEvent;
 }) => {
   const { t } = useTranslation();
-  const { activityReplies, updateFeed } = useActivityFeedProvider();
+  const { selectedActivity } = useActivityFeedProvider();
+  const { updateFeed, deleteFeed } = useFeedActions();
+  const { replies } = useFeedReplies({ activity: selectedActivity });
 
   const handleEdit = () => {
     updateFeed(activity.id, 'reply-1', false, [
@@ -213,8 +208,13 @@ export const DummyActivityReplyEditComponent = ({
       <button data-testid="edit-activity-reply" onClick={handleEdit}>
         {t('label.edit')}
       </button>
+      <button
+        data-testid="delete-activity-reply"
+        onClick={() => deleteFeed(activity.id, 'reply-1', false)}>
+        {t('label.delete')}
+      </button>
       <span data-testid="activity-reply-messages">
-        {activityReplies.map((reply) => reply.message).join(',')}
+        {replies.map((reply) => reply.message).join(',')}
       </span>
     </div>
   );
@@ -226,8 +226,8 @@ export const DummySetActiveActivityComponent = ({
   activity?: ActivityEvent;
 }) => {
   const { t } = useTranslation();
-  const { setActiveActivity, selectedActivity, activityReplies } =
-    useActivityFeedProvider();
+  const { setActiveActivity, selectedActivity } = useActivityFeedProvider();
+  const { replies } = useFeedReplies({ activity: selectedActivity });
 
   const handleSetActive = () => {
     setActiveActivity(activity);
@@ -241,7 +241,7 @@ export const DummySetActiveActivityComponent = ({
       <span data-testid="selected-activity-id">
         {selectedActivity?.id ?? 'none'}
       </span>
-      <span data-testid="activity-reply-count">{activityReplies.length}</span>
+      <span data-testid="activity-reply-count">{replies.length}</span>
     </div>
   );
 };
@@ -259,10 +259,13 @@ export const DummyActivityDrawerComponent = ({
     showDrawer,
     hideDrawer,
     isDrawerOpen,
-    isPostsLoading,
     selectedActivity,
-    activityReplies,
+    selectedThread,
   } = useActivityFeedProvider();
+  const { replies, isLoading, isComplete } = useFeedReplies({
+    activity: selectedActivity,
+    conversation: selectedThread,
+  });
 
   return (
     <div>
@@ -280,11 +283,12 @@ export const DummyActivityDrawerComponent = ({
         {t('label.close')}
       </button>
       <span data-testid="drawer-open">{String(isDrawerOpen)}</span>
-      <span data-testid="posts-loading">{String(isPostsLoading)}</span>
+      <span data-testid="posts-loading">{String(isLoading)}</span>
+      <span data-testid="replies-complete">{String(isComplete)}</span>
       <span data-testid="selected-activity-id">
         {selectedActivity?.id ?? 'none'}
       </span>
-      <span data-testid="activity-reply-count">{activityReplies.length}</span>
+      <span data-testid="activity-reply-count">{replies.length}</span>
     </div>
   );
 };
@@ -297,7 +301,7 @@ const replyPost = {
 
 export const DummyConversationReactionComponent = () => {
   const { t } = useTranslation();
-  const { updateReactions } = useActivityFeedProvider();
+  const { updateReactions } = useFeedActions();
   const [status, setStatus] = useState<'idle' | 'done' | 'error'>('idle');
 
   const run = async (isThread: boolean, operation: ReactionOperation) => {

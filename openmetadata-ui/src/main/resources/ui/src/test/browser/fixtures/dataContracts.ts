@@ -230,6 +230,10 @@ export const serveDataContracts = (
     http.post('/api/v1/dataContracts/validate/yaml', () =>
       HttpResponse.json({ valid: true })
     ),
+    // A native import is validated as the request Import will send.
+    http.post('/api/v1/dataContracts/validate', () =>
+      HttpResponse.json({ valid: true })
+    ),
     // A new contract from an ODCS document.
     http.post('/api/v1/dataContracts/odcs/yaml', async ({ request }) => {
       const body = await recordImport(request);

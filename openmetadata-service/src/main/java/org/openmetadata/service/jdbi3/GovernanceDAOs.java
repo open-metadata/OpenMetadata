@@ -106,12 +106,6 @@ public interface GovernanceDAOs {
         connectionType = POSTGRES)
     List<String> listStyles();
 
-    /** Ids of the domain with {@code fqnHash} and of every domain nested under it. */
-    @SqlQuery(
-        "SELECT id FROM domain_entity WHERE fqnHash = :fqnHash OR fqnHash LIKE :fqnHashPrefix")
-    List<String> listSubtreeIds(
-        @Bind("fqnHash") String fqnHash, @Bind("fqnHashPrefix") String fqnHashPrefix);
-
     /**
      * Ids of several domain subtrees in one query; {@code condition} ORs {@code fqnHash = :hN} and
      * {@code fqnHash LIKE :pN} over the bound hashes.
@@ -610,6 +604,9 @@ public interface GovernanceDAOs {
             + " ORDER BY decidedAt")
     @RegisterRowMapper(ChangeRequestMappers.ApprovalDecisionMapper.class)
     List<ApprovalDecision> listByRequest(@BindUUID("changeRequestId") UUID changeRequestId);
+
+    @SqlUpdate("DELETE FROM approval_decision WHERE id = :id")
+    void delete(@BindUUID("id") UUID id);
   }
 
   interface ChangeLifecycleEventDAO {

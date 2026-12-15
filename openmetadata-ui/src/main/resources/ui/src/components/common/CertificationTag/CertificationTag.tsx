@@ -20,7 +20,6 @@ import { AssetCertification } from '../../../generated/entity/data/table';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getClassificationTagPath } from '../../../utils/RouterUtils';
 import { getTagTooltip } from '../../../utils/TagsUtils';
-import './certification-tag.less';
 
 const CertificationTag = ({
   certification,
@@ -68,7 +67,8 @@ const CertificationTag = ({
         triggerClassName="tw:inline-flex tw:w-fit">
         <Link
           className={classNames('d-flex items-center tw:leading-0', {
-            'certification-tag-with-name  gap-1': showName,
+            'certification-tag-with-name gap-1 tw:w-fit tw:rounded-2xl':
+              showName,
           })}
           data-testid={`certification-${certification.tagLabel.tagFQN}`}
           style={tagStyle}
@@ -79,9 +79,12 @@ const CertificationTag = ({
               // The outer tooltip already shows the full name; a nested one
               // would steal its hover.
               ellipsis
-              className={classNames('text-sm font-medium certification-text', {
-                [`${actualName.toLowerCase()}`]: Boolean(actualName),
-              })}>
+              className={classNames(
+                'text-sm font-medium certification-text tw:max-w-30',
+                {
+                  [`${actualName.toLowerCase()}`]: Boolean(actualName),
+                }
+              )}>
               {name}
             </Typography>
           )}
