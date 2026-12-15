@@ -150,6 +150,25 @@ def _truncate(text: str) -> str:
     return f"{text[:MAX_LOGGED_EXPRESSION_CHARS]}... ({len(text)} chars)"
 
 
+def _column_key(name: str) -> str:
+    return re.sub(r"[\W_]+", "", name).lower()
+
+
+def _renamed_column_fqn(table_entity: Table, column: str) -> str | None:
+    """
+    The warehouse column a model column was renamed from ('Card Number' from card_number): the
+    scan gives no sourceColumn, so names are compared ignoring case, spaces and punctuation, and
+    only a single match links
+    """
+    key = _column_key(column)
+    matches = [
+        model_str(tbl_column.fullyQualifiedName)
+        for tbl_column in table_entity.columns or []
+        if key and tbl_column.fullyQualifiedName and _column_key(tbl_column.name.root) == key
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 class PowerbiSource(DashboardServiceSource):
     """PowerBi Source Class"""
 
@@ -1654,17 +1673,18 @@ class PowerbiSource(DashboardServiceSource):
                     return table_info_list
 
             # DirectLake entity partitions expose the source table as a bare name, without its
-            # lakehouse, so the same schema.table can exist in several lakehouses
+            # lakehouse, so the same schema.table can exist in several lakehouses. A lakehouse
+            # without schemas gives no schemaName
             # (ADR:2026-12-03-powerbi-directlake-lineage-links-only-a-unique-source-table)
             schema_name = table.source[0].schemaName
-            entity_name = source_expression.strip() if isinstance(source_expression, str) else ""
-            if schema_name and re.fullmatch(r"[\w-]+", entity_name):
+            entity_name = source_expression.strip()
+            if re.fullmatch(r"[\w-]+", entity_name):
                 logger.debug(
-                    "PowerBI table '%s' of data model %s is a DirectLake entity: %s.%s",
+                    "PowerBI table '%s' of data model %s is a DirectLake entity: %s (schemaName=%s)",
                     table.name,
                     datamodel_label,
-                    schema_name,
                     entity_name,
+                    schema_name,
                 )
                 return [{"schema": schema_name, "table": entity_name, "unique_match": True}]
 
@@ -1807,6 +1827,29 @@ class PowerbiSource(DashboardServiceSource):
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    def _get_column_lineage(
+        self,
+        om_table: Table,
+        data_model_entity: DashboardDataModel,
+        columns_list: List[str],  # noqa: UP006
+    ) -> List[ColumnLineage]:  # noqa: UP006
+        """
+        Column lineage from a warehouse table into the data model, also for a model column renamed
+        from its warehouse column (ADR:2026-12-03-powerbi-directlake-lineage-links-only-a-unique-source-table)
+        """
+        column_lineage = []
+        for column in columns_list or []:
+            from_column = get_column_fqn(table_entity=om_table, column=column) or _renamed_column_fqn(om_table, column)
+            to_column = self._get_data_model_column_fqn(data_model_entity=data_model_entity, column=column)
+            if from_column and to_column:
+                column_lineage.append(
+                    ColumnLineage(
+                        fromColumns=[FullyQualifiedEntityName(from_column)],
+                        toColumn=FullyQualifiedEntityName(to_column),
+                    )
+                )
+        return column_lineage
 
     def create_table_datamodel_lineage_from_files(
         self,
