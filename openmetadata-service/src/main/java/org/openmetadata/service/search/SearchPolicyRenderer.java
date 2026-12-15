@@ -121,13 +121,14 @@ public final class SearchPolicyRenderer {
   /**
    * Refuses a read filtered by a caller's policy when the engine answered from part of the data:
    * when shards failed, or the search timed out, it still returns what it collected, and a count
-   * from that is short.
+   * from that is short. The refusal is a 503: the cluster could not finish, so a later attempt can
+   * succeed. A policy the search cannot render exactly is a 403, which no retry changes.
    */
   public static void refuseIncompleteRestrictedRead(
       int failedShards, boolean timedOut, String index) {
     if (failedShards > 0 || timedOut) {
       throw SearchException.withStatus(
-          Response.Status.FORBIDDEN,
+          Response.Status.SERVICE_UNAVAILABLE,
           "Cannot compute exact results on index '"
               + index
               + "' under the caller's access policy because "

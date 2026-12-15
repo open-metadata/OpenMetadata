@@ -107,7 +107,6 @@ class ServiceUtilClassBase {
     DriveServiceType.SharePoint,
     DatabaseServiceType.ServiceNow,
     MetadataServiceType.Collibra,
-    MetadataServiceType.Purview,
     PipelineServiceType.Mulesoft,
     DatabaseServiceType.MicrosoftFabric,
     PipelineServiceType.MicrosoftFabricPipeline,

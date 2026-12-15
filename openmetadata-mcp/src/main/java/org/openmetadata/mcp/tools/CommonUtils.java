@@ -15,6 +15,7 @@ import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.entity.context.ContextMemory;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
@@ -25,6 +26,7 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
 import org.openmetadata.service.jdbi3.TeamRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
@@ -104,51 +106,39 @@ public class CommonUtils {
   }
 
   /**
-   * Returns {@code entity} as the caller may read it: a context memory's references to Queries the
-   * caller cannot view keep only their id and type, as in every REST memory response ({@link
-   * ContextMemoryEvidenceAccess}); the operations of an ontology change set keep only the evidence
-   * about tables the caller may view, as in every REST change set response ({@link
-   * OntologyChangeEvidenceView}); a Skill supplies discovery metadata and authorized asset
-   * references; a metric's or metric group's relations keep only the entities
-   * the caller may view ({@link MetricRelationVisibility}); every other entity type is returned as
-   * is. Applied where a tool answers with the entity, not on reads it only checks.
+   * Projects embedded evidence and related assets to the caller's view before a tool returns an
+   * entity. Generic skill responses expose discovery metadata. Explicit package reads resolve the
+   * published revision separately.
    */
   public static EntityInterface<?> withVisibleEvidence(
       EntityInterface<?> entity, Authorizer authorizer, SecurityContext securityContext) {
-    EntityInterface<?> visible = entity;
-    if (entity instanceof AISkill skill) {
-      visible =
-          AISkillVisibility.metadataCopy(
-              skill, new ViewPermissionFilter(authorizer), securityContext);
-    } else if (entity instanceof LLMModel model) {
-      visible =
-          visibleConsumers(
-              model, LLMModel.class, LLMModelResource.CONSUMERS, authorizer, securityContext);
-    } else if (entity instanceof PromptTemplate prompt) {
-      visible =
-          visibleConsumers(
-              prompt,
-              PromptTemplate.class,
-              PromptTemplateResource.CONSUMERS,
-              authorizer,
-              securityContext);
-    } else if (entity instanceof McpServer server) {
-      visible =
-          visibleConsumers(
-              server, McpServer.class, McpServerResource.CONSUMERS, authorizer, securityContext);
-    } else if (entity instanceof ContextMemory memory) {
-      ContextMemory copy =
-          ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
-      ContextMemoryDocumentAccess.redactDocuments(List.of(copy), securityContext);
-      visible = copy;
-    } else if (entity instanceof OntologyChangeSet changeSet) {
-      visible =
-          OntologyChangeEvidenceView.of(authorizer, new Access(null, securityContext))
-              .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
-    } else {
-      visible = MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
-    }
-    return visible;
+    return switch (entity) {
+      case AISkill skill -> AISkillVisibility.metadataCopy(
+          skill, new ViewPermissionFilter(authorizer), securityContext);
+      case LLMModel model -> visibleConsumers(
+          model, LLMModel.class, LLMModelResource.CONSUMERS, authorizer, securityContext);
+      case PromptTemplate prompt -> visibleConsumers(
+          prompt,
+          PromptTemplate.class,
+          PromptTemplateResource.CONSUMERS,
+          authorizer,
+          securityContext);
+      case McpServer server -> visibleConsumers(
+          server, McpServer.class, McpServerResource.CONSUMERS, authorizer, securityContext);
+      case ContextMemory memory -> {
+        final ContextMemory copy =
+            ContextMemoryEvidenceAccess.redactedCopy(memory, authorizer, securityContext);
+        ContextMemoryDocumentAccess.redactDocuments(List.of(copy), securityContext);
+        yield copy;
+      }
+      case OntologyChangeSet changeSet -> OntologyChangeEvidenceView.of(
+              authorizer, new Access(null, securityContext))
+          .apply(JsonUtils.deepCopy(changeSet, OntologyChangeSet.class));
+      case GlossaryTerm term -> GlossaryTermPropertyVisibility.viewableCopy(
+          authorizer, securityContext, term);
+      case null -> null;
+      default -> MetricRelationVisibility.visibleTo(entity, authorizer, securityContext);
+    };
   }
 
   private static <T> T visibleConsumers(

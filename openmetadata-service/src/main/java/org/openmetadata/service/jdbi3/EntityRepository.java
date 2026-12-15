@@ -1594,6 +1594,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   protected void validatePatch(T original, T updated, JsonPatch patch) {}
 
   /**
+   * Checks a PUT that restores a soft-deleted entity before the restore commits. The restore runs
+   * in its own transaction, so a rule the update breaks would otherwise leave the entity restored.
+   */
+  protected void validateBeforeRestore(T original, T updated) {}
+
+  /**
    * This function updates the Elasticsearch indexes wherever the specific entity is present.
    * It is typically invoked when there are changes in the entity that might affect its indexing in Elasticsearch.
    * The function ensures that the indexes are kept up-to-date with the latest state of the entity across all relevant Elasticsearch indexes.
@@ -5340,6 +5346,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private boolean restoreBeforeUpdate(T original, T updated, boolean requireCurrentVersion) {
     boolean restoredWithVersionCheck = false;
     if (Boolean.TRUE.equals(original.getDeleted())) {
+      validateBeforeRestore(original, updated);
       try (var ignored = phase("putRestoreEntity")) {
         PutResponse<T> restored = restoreEntity(updated.getUpdatedBy(), original.getId());
         if (requireCurrentVersion) {
@@ -5653,29 +5660,23 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       Supplier<T> lock,
       PatchRequest request,
       Function<T, JsonPatch> patchForTarget) {
-    final Set<String> fields = JsonUtils.extractPatchedFields(request.patch());
     return withPatchTarget(
         load,
         lock,
-        fields,
-        current -> {
-          final JsonPatch patch = patchForTarget.apply(current);
-          final Set<String> written =
-              patch == request.patch() ? fields : JsonUtils.extractPatchedFields(patch);
-          return applyPatch(current, written, request.withPatch(patch));
-        });
+        request.patch(),
+        current -> applyPatch(current, request.withPatch(patchForTarget.apply(current))));
   }
 
   private PatchResponse<T> withPatchTarget(
-      Supplier<T> load, Supplier<T> lock, Set<String> fields, Function<T, PatchResponse<T>> write) {
+      Supplier<T> load, Supplier<T> lock, JsonPatch patch, Function<T, PatchResponse<T>> write) {
     return AIAssetApprovalWorkflow.ASSET_TYPES.contains(entityType)
-        ? executeInTransaction(() -> patchLockedRegistryAsset(lock, fields, write))
+        ? executeInTransaction(() -> patchLockedRegistryAsset(lock, patch, write))
         : write.apply(load.get());
   }
 
   private PatchResponse<T> patchLockedRegistryAsset(
-      Supplier<T> lock, Set<String> fields, Function<T, PatchResponse<T>> write) {
-    if (fields.contains(FIELD_DOMAINS)) {
+      Supplier<T> lock, JsonPatch patch, Function<T, PatchResponse<T>> write) {
+    if (JsonUtils.extractPatchedFields(patch).contains(FIELD_DOMAINS)) {
       LineageDomainCoordinator.lockDomainMoves();
     }
     // A consolidated edit can keep its version. Apply both the workflow and user patches
@@ -5701,17 +5702,18 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return response;
   }
 
-  private PatchResponse<T> applyPatch(T original, Set<String> fields, PatchRequest request) {
+  private PatchResponse<T> applyPatch(T original, PatchRequest request) {
     if (request.conditional()) {
       EntityETag.validateETag(request.ifMatch(), original, true);
     }
     final ChangeActor actor = request.actor();
-    // An approved change was checked when it was requested, as admitOrVerify does below.
-    if (request.approval() == null) {
-      authorizePatchBeforeApply(original, request.patch(), actor);
-    }
-    final T updated =
-        preparePatched(original, request.patch(), actor.userName(), actor.impersonatedBy());
+    // An approved revision already carries the change admitted against the requester's view.
+    final JsonPatch patch =
+        request.approval() == null
+            ? authorizedPatch(original, request.patch(), actor)
+            : request.patch();
+    final Set<String> fields = JsonUtils.extractPatchedFields(patch);
+    final T updated = preparePatched(original, patch, actor.userName(), actor.impersonatedBy());
     final Optional<StagedChange> staged =
         admitOrVerify(original, updated, actor, request.approval(), fields);
     final PatchResponse<T> response =
@@ -5749,15 +5751,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return withPatchTarget(
         () -> original,
         () -> lockedPatchTarget(original.getId()),
-        JsonUtils.extractPatchedFields(prepared),
+        prepared,
         current -> {
           final JsonPatch patch = authorizedPatch.apply(current);
           return patch.toJsonArray().isEmpty()
               ? new PatchResponse<>(Status.OK, current, ENTITY_NO_CHANGE)
-              : applyPatch(
-                  current,
-                  JsonUtils.extractPatchedFields(patch),
-                  new PatchRequest(null, actor, patch, null, null, false, null));
+              : applyPatch(current, new PatchRequest(null, actor, patch, null, null, false, null));
         });
   }
 
@@ -5783,8 +5782,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * the patch fields. It runs every check {@link #patch(EntityInterface, JsonPatch, ChangeActor)}
    * runs, and saves nothing.
    */
-  final Optional<StagedChange> previewPatch(T original, JsonPatch patch, ChangeActor actor) {
-    authorizePatchBeforeApply(original, patch, actor);
+  final Optional<StagedChange> previewPatch(T original, JsonPatch sent, ChangeActor actor) {
+    final JsonPatch patch = authorizedPatch(original, sent, actor);
     T updated = preparePatched(original, patch, actor.userName(), actor.impersonatedBy());
     authorizeDomainWrite(original, updated, actor, Edit.Kind.PATCH);
     final Edit edit = Edit.patch(JsonUtils.extractPatchedFields(patch));
@@ -9933,7 +9932,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * what a PUT touches. Without the rest of what their documents carry (followers, votes, the owners
    * and domains a descendant inherits), the rewrite would blank those fields.
    */
-  private void hydrateForSearchIndex(List<T> entities) {
+  protected final void hydrateForSearchIndex(List<T> entities) {
     if (!supportsSearch || searchRepository == null) {
       return;
     }
@@ -11110,12 +11109,45 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   protected void authorizePatch(final T original, final JsonPatch patch, final ChangeActor actor) {}
 
-  private void authorizePatchBeforeApply(
+  /**
+   * The patch that makes, on {@code original} as stored, the change {@code patch} makes on the
+   * entity as its author was shown it. A repository whose reads hide part of a field from a caller
+   * overrides this, so an index, a {@code test} and a {@code copy} mean what the author saw and the
+   * write keeps what the author was not shown. PATCH, bulk edits and the patch preview apply the
+   * patch returned here and hand it to {@link #authorizePatch}; the default is the patch as sent.
+   * See ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view.
+   */
+  protected JsonPatch patchAsShownTo(
       final T original, final JsonPatch patch, final ChangeActor actor) {
+    return patch;
+  }
+
+  private JsonPatch authorizedPatch(
+      final T original, final JsonPatch sent, final ChangeActor actor) {
+    JsonPatch patch = sent;
     // preparePatched refuses a document-root patch with a 400, which must come before any check.
-    if (!replacesWholeDocument(patch)) {
+    if (!replacesWholeDocument(sent)) {
+      patch = patchAsShownTo(original, sent, actor);
       authorizePatch(original, patch, actor);
     }
+    return patch;
+  }
+
+  /**
+   * Whether the author of a write answers for it to the checks a repository adds. The author of a
+   * system write does not. REST and MCP record every write by the account named {@code admin} as
+   * one, so that account still answers when it exists and is not an admin.
+   */
+  protected static boolean answersForWrite(final ChangeActor actor) {
+    return !actor.system() || isAccountWithoutAdminRights(actor.userName());
+  }
+
+  private static boolean isAccountWithoutAdminRights(final String userName) {
+    final User account =
+        SecurityUtil.sameIdentifier(userName, ADMIN_USER_NAME)
+            ? findEntityByNameOrNull(USER, userName, ALL)
+            : null;
+    return account != null && !Boolean.TRUE.equals(account.getIsAdmin());
   }
 
   /** Authorizes the author of a write; without a registered authorizer the write is refused. */
@@ -12110,12 +12142,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       boolean[] firstAttempt = {true};
       boolean movesDomains = movesOwnDomains(importMode);
       boolean optimistic = useOptimisticStore || useOptimisticLocking;
+      final Runnable firstLocks = locksBeforeFlush();
       flushInOneTransaction(
           List.of(original),
           () -> {
             if (movesDomains) {
               LineageDomainCoordinator.lockDomainMoves();
             }
+            firstLocks.run();
             restoreUpdaterState(snapshot, !firstAttempt[0]);
             firstAttempt[0] = false;
             if (importMode && optimistic) {
@@ -12131,6 +12165,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           PostCommitActionQueue.runOrDefer(this::invalidateCachesAfterStore);
         }
       }
+    }
+
+    /**
+     * The row locks this write takes as the first statements of its transaction; none by default.
+     * It is decided here, before the transaction opens and before the flush rebases {@code
+     * original} and {@code updated}, for the reason {@link #movesOwnDomains} is: on MySQL a read
+     * made before the lock fixes a snapshot that hides what committed while the write waited.
+     */
+    protected Runnable locksBeforeFlush() {
+      return () -> {};
     }
 
     /**

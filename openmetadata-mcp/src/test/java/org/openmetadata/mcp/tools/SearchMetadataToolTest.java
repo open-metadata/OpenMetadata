@@ -137,7 +137,7 @@ class SearchMetadataToolTest {
         .thenReturn("test_case_search_index");
     when(searchRepository.getIndexOrAliasName(Entity.TEST_CASE_RESULT))
         .thenReturn("test_case_result_search_index");
-    when(searchRepository.search(any(), any(SubjectContext.class)))
+    when(searchRepository.search(any(), any(SubjectContext.class), any()))
         .thenReturn(Response.ok(objectResponse ? body : JsonUtils.pojoToJson(body)).build());
     doReturn(false).when(authorizer).authorizePII(securityContext, null);
     doReturn(authorized).when(authorizer).authorizePII(securityContext, List.of());
@@ -173,7 +173,8 @@ class SearchMetadataToolTest {
 
       Response mockResponse = mock(Response.class);
       when(mockResponse.getEntity()).thenReturn("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}");
-      when(searchRepository.search(any(), any(SubjectContext.class))).thenReturn(mockResponse);
+      when(searchRepository.search(any(), any(SubjectContext.class), any()))
+          .thenReturn(mockResponse);
 
       Map<String, Object> result = searchMetadataTool.execute(authorizer, securityContext, params);
 
@@ -197,7 +198,8 @@ class SearchMetadataToolTest {
 
       Response mockResponse = mock(Response.class);
       when(mockResponse.getEntity()).thenReturn("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}");
-      when(searchRepository.search(any(), any(SubjectContext.class))).thenReturn(mockResponse);
+      when(searchRepository.search(any(), any(SubjectContext.class), any()))
+          .thenReturn(mockResponse);
 
       Map<String, Object> result = searchMetadataTool.execute(authorizer, securityContext, params);
 
@@ -223,7 +225,8 @@ class SearchMetadataToolTest {
 
       Response mockResponse = mock(Response.class);
       when(mockResponse.getEntity()).thenReturn("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}");
-      when(searchRepository.search(any(), any(SubjectContext.class))).thenReturn(mockResponse);
+      when(searchRepository.search(any(), any(SubjectContext.class), any()))
+          .thenReturn(mockResponse);
 
       Map<String, Object> result = searchMetadataTool.execute(authorizer, securityContext, params);
 
@@ -300,7 +303,7 @@ class SearchMetadataToolTest {
 
       assertNotNull(result);
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertEquals(
           "table",
           JsonUtils.readTree(captor.getValue().getQueryFilter())
@@ -323,7 +326,7 @@ class SearchMetadataToolTest {
           Map.of("queryFilter", Map.of("term", Map.of("tier.tagFQN", "Tier.Tier1"))));
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertEquals("dataAsset", captor.getValue().getIndex());
       assertEquals(
           JsonUtils.readTree("{\"query\":{\"term\":{\"tier.tagFQN\":\"Tier.Tier1\"}}}"),
@@ -342,7 +345,7 @@ class SearchMetadataToolTest {
       searchMetadataTool.execute(authorizer, securityContext, Map.of("query", "*"));
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertEquals(true, captor.getValue().getTrackTotalHits());
     }
   }
@@ -370,7 +373,7 @@ class SearchMetadataToolTest {
                   Map.of("term", Map.of("tier.tagFQN", "Tier.Tier1"))));
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       JsonNode filters =
           JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query/bool/filter");
       assertEquals("Tier.Tier1", filters.get(0).at("/term/tier.tagFQN").asText());
@@ -398,7 +401,7 @@ class SearchMetadataToolTest {
               authorizer, securityContext, Map.of("query", "orders", "ignorePersonaScope", true));
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertNull(captor.getValue().getQueryFilter());
       assertFalse(result.containsKey("personaScopeApplied"));
     }
@@ -422,7 +425,7 @@ class SearchMetadataToolTest {
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertEquals("customer orders", captor.getValue().getQuery());
       assertEquals(true, captor.getValue().getDeleted());
       verify(searchRepository, never()).searchWithDirectQuery(any(), any(SubjectContext.class));
@@ -443,7 +446,7 @@ class SearchMetadataToolTest {
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertEquals(
           "*", captor.getValue().getQuery(), "a filter-only call must still match anything");
     }
@@ -465,7 +468,7 @@ class SearchMetadataToolTest {
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertEquals("chart_search_index", captor.getValue().getIndex());
       assertEquals("test", captor.getValue().getQuery());
     }
@@ -505,7 +508,7 @@ class SearchMetadataToolTest {
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertNull(captor.getValue().getQueryFilter());
       assertEquals("mart_cash_collections", captor.getValue().getQuery());
     }
@@ -533,7 +536,7 @@ class SearchMetadataToolTest {
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       JsonNode bool = JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query/bool");
       assertEquals("tableColumn", bool.at("/must_not/0/term/entityType").asText());
       assertTrue(
@@ -564,7 +567,7 @@ class SearchMetadataToolTest {
       assertTrue(
           thrown.getMessage().contains("queryFilter"),
           "the message must name the parameter the model has to fix, got: " + thrown.getMessage());
-      verify(searchRepository, never()).search(any(), any(SubjectContext.class));
+      verify(searchRepository, never()).search(any(), any(SubjectContext.class), any());
     }
   }
 
@@ -589,7 +592,7 @@ class SearchMetadataToolTest {
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertEquals(
           JsonUtils.readTree(malformedFilter).get("query"),
           JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/query"));
@@ -611,7 +614,7 @@ class SearchMetadataToolTest {
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertEquals(5, JsonUtils.readTree(captor.getValue().getQueryFilter()).at("/size").asInt());
     }
   }
@@ -632,7 +635,7 @@ class SearchMetadataToolTest {
       searchMetadataTool.execute(authorizer, securityContext, params);
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertNull(captor.getValue().getQueryFilter());
     }
   }
@@ -640,7 +643,7 @@ class SearchMetadataToolTest {
   private void stubEmptySearch() throws Exception {
     Response mockResponse = mock(Response.class);
     when(mockResponse.getEntity()).thenReturn("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}");
-    when(searchRepository.search(any(), any(SubjectContext.class))).thenReturn(mockResponse);
+    when(searchRepository.search(any(), any(SubjectContext.class), any())).thenReturn(mockResponse);
   }
 
   @Test
@@ -851,7 +854,7 @@ class SearchMetadataToolTest {
           authorizer, securityContext, Map.of("query", "*", "from", 9995, "size", 10));
 
       ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
-      verify(searchRepository).search(captor.capture(), any(SubjectContext.class));
+      verify(searchRepository).search(captor.capture(), any(SubjectContext.class), any());
       assertEquals(9995, captor.getValue().getFrom());
       assertEquals(5, captor.getValue().getSize());
     }
@@ -868,7 +871,7 @@ class SearchMetadataToolTest {
                     authorizer, securityContext, Map.of("query", "*", "from", 10000)));
 
     assertTrue(thrown.getMessage().contains("'from'"), thrown.getMessage());
-    verify(searchRepository, never()).search(any(), any(SubjectContext.class));
+    verify(searchRepository, never()).search(any(), any(SubjectContext.class), any());
   }
 
   /** A size-0 count returns no hits, only the total, and must not report 0 matches. */

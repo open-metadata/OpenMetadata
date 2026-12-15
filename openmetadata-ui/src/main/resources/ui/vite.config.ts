@@ -25,6 +25,7 @@ import {
   htmlBasePathTransform,
   injectCriticalPreloads,
   noEnumOnlyChunks,
+  serviceIconsAsFiles,
 } from './vite/plugins';
 
 // Test Login reuses the registered /callback redirect URI. In a packaged deployment the backend
@@ -87,6 +88,7 @@ export default defineConfig(async ({ mode }) => {
       isProductionBundle && !isPlaywrightBundle && noEnumOnlyChunks(),
       isProductionBundle && !isPlaywrightBundle && bundleGraphReport(),
       htmlBasePathTransform(),
+      serviceIconsAsFiles(),
       tailwindcss(),
       react(),
       svgr(),

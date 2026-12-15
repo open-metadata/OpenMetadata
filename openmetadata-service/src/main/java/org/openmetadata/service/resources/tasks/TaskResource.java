@@ -2478,6 +2478,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
 
     if (create.getAbout() != null) {
       EntityLink link = EntityLink.parse(create.getAbout());
+      EntityUtil.rejectColumnInTableFqn(link, Include.NON_DELETED);
       task.setAbout(
           Entity.getEntityReferenceByName(
               link.getEntityType(), link.getEntityFQN(), Include.NON_DELETED));
