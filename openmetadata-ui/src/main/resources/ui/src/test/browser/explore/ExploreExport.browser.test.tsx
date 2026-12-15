@@ -29,6 +29,7 @@ import {
   serveExplore,
 } from '../advanced-search/queryBuilder';
 import { uid } from '../fixtures/entities';
+import { matchesQueryFilter } from '../fixtures/search';
 import { makeTable } from '../fixtures/table';
 import { recordDownloads } from '../knowledge-graph/knowledgeGraph';
 import { worker } from '../msw';
@@ -78,15 +79,26 @@ const SERVICE_FILTER = {
 const JOB_ID = 'pw-search-export-job';
 
 /**
+ * The entity-type buckets for one request: each type's documents that match
+ * its `query_filter`, so a count the page asks for without the filter comes
+ * back unfiltered.
+ */
+const entityTypeBuckets = (params: URLSearchParams) =>
+  Object.entries({ table: TABLES, topic: TOPICS }).map(([key, docs]) => ({
+    key,
+    doc_count: docs.filter((doc) =>
+      matchesQueryFilter(doc, params.get('query_filter'))
+    ).length,
+  }));
+
+/**
  * Serves Explore over the tables and topics, the entity-type buckets the
  * modal reads its tab count from, and the export endpoint, recording each
  * export it is asked for.
  */
 const serveExport = ({
-  tableCount = TABLES.length,
   dataAsset = [...TABLES, ...TOPICS],
 }: {
-  tableCount?: number;
   /** What browsing lists: it reads the unified index whatever the tab. */
   dataAsset?: Array<(typeof TABLES)[number] | (typeof TOPICS)[number]>;
 } = {}) => {
@@ -96,17 +108,24 @@ const serveExport = ({
       topic: TOPICS,
       dataAsset,
     },
-    counts: { table: tableCount, topic: TOPICS.length },
-    aggregations: () => ({
-      entityType: [
-        { key: 'table', doc_count: tableCount },
-        { key: 'topic', doc_count: TOPICS.length },
-      ],
-    }),
+    aggregations: (params) => ({ entityType: entityTypeBuckets(params) }),
     applyQueryFilter: true,
   });
   const exports: URLSearchParams[] = [];
   worker.use(
+    http.get('/api/v1/search/entityTypeCounts', ({ request }) => {
+      const buckets = entityTypeBuckets(new URL(request.url).searchParams);
+
+      return HttpResponse.json({
+        hits: {
+          total: {
+            value: buckets.reduce((sum, { doc_count }) => sum + doc_count, 0),
+          },
+          hits: [],
+        },
+        aggregations: { 'sterms#entityType': { buckets } },
+      });
+    }),
     http.get('/api/v1/search/export/async', ({ request }) => {
       exports.push(new URL(request.url).searchParams);
 
@@ -240,7 +259,12 @@ describe('Explore export', suiteTimeout(180_000), () => {
       const filtered = TABLES.filter(
         (table) => table.service.name === SERVICE
       ).length;
-      const { exports, searches } = serveExport({ tableCount: filtered });
+
+      // Fewer than all the tables, so a count asked for without the filter
+      // shows a different number.
+      expect(filtered).toBeLessThan(TABLES.length);
+
+      const { exports, searches } = serveExport();
       // Opened with the filter in the URL: that picking a service in the
       // dropdown writes this quickFilter and sends its query_filter is
       // ExploreQuickFilters.browser.test.tsx's.

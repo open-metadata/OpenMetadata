@@ -180,9 +180,10 @@ describe('Bulk edit table grid', suiteTimeout(240_000), () => {
       await expect
         .element(cellOf(SECOND, 'column.tags'))
         .toHaveTextContent(TAG_FQN);
-      await expect
-        .element(cellOf(SECOND, 'column.glossaryTerms'))
-        .not.toHaveTextContent(TAG_FQN);
+      // The glossary terms column may be out of view: select it to read it.
+      expect(await selectedText(SECOND, 'column.glossaryTerms')).not.toContain(
+        TAG_FQN
+      );
     },
     scaled(120_000)
   );
@@ -208,12 +209,12 @@ describe('Bulk edit table grid', suiteTimeout(240_000), () => {
         EXPORT.map(([name]) => name)
       );
 
-      await expect
-        .element(cellOf(SECOND, 'column.displayName'))
-        .toHaveTextContent('PW searched display name');
-      await expect
-        .element(cellOf(FIRST, 'column.displayName'))
-        .toHaveTextContent('');
+      // Clearing the search scrolls the grid back to its first column, so each
+      // display name is selected into view before it is read.
+      expect(await selectedText(SECOND, 'column.displayName')).toBe(
+        'PW searched display name'
+      );
+      expect(await selectedText(FIRST, 'column.displayName')).toBe('');
     },
     scaled(120_000)
   );

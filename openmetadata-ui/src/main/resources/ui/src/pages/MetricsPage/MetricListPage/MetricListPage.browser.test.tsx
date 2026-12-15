@@ -32,6 +32,7 @@ import {
 } from '../../../generated/api/data/metricHierarchyItem';
 import {
   entityConfig,
+  pickSelectOption,
   servePickers,
 } from '../../../test/browser/entity-matrix/entityMatrix';
 import { many, named } from '../../../test/browser/fixtures/entities';
@@ -105,20 +106,6 @@ describe('Metrics pagination', () => {
   );
 });
 
-/**
- * Picks `option` in a create-form select the way a keyboard user does: a
- * focused select chooses the option whose name is typed. Its popover is not
- * used because the drawer re-lays out while it opens, which detaches the
- * option under a pointer click.
- */
-const pickFormOption = async (field: string, option: string) => {
-  const trigger = page.getByTestId(field).getByRole('button');
-  (trigger.element() as HTMLElement).focus();
-  await userEvent.keyboard(option);
-
-  await expect.element(trigger).toHaveTextContent(option);
-};
-
 const metricConfig = entityConfig('Metric');
 
 describe('Metric creation', () => {
@@ -189,10 +176,10 @@ describe('Metric creation', () => {
         page.getByRole('textbox', { name: 'Description', exact: true }),
         'Total sales over the last quarter'
       );
-      await pickFormOption('granularity-select', 'Quarter');
-      await pickFormOption('metric-type-select', 'Sum');
-      await pickFormOption('unit-of-measurement-select', 'Dollars');
-      await pickFormOption('language-select', 'SQL');
+      await pickSelectOption('granularity-select', 'Quarter');
+      await pickSelectOption('metric-type-select', 'Sum');
+      await pickSelectOption('unit-of-measurement-select', 'Dollars');
+      await pickSelectOption('language-select', 'SQL');
       await userEvent.fill(
         page.getByTestId('metric-code').getByRole('textbox'),
         'SUM(sales)'

@@ -466,6 +466,20 @@ export const header = () => page.getByTestId('data-assets-header');
 export const usersPanel = () => page.getByTestId('owner-select-users-panel');
 
 /**
+ * Picks `option` in the select inside `field` (a test id) the way a keyboard
+ * user does: a focused select chooses the option whose name is typed. Its
+ * popover is not used because a drawer or dialog re-lays out while it opens,
+ * which detaches the option under a pointer click.
+ */
+export const pickSelectOption = async (field: string, option: string) => {
+  const trigger = page.getByTestId(field).getByRole('button');
+  (trigger.element() as HTMLElement).focus();
+  await userEvent.keyboard(option);
+
+  await expect.element(trigger).toHaveTextContent(option);
+};
+
+/**
  * Clicks `trigger` and waits for its `ready` element (a picker, a selected
  * tab); clicks again only if it still has not shown after a grace period. A
  * panel or header that re-renders under the click drops it, so nothing opens (the

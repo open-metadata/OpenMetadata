@@ -75,6 +75,8 @@ import org.openmetadata.service.jobs.JobDAO;
 @ExtendWith(TestNamespaceExtension.class)
 public class CsvAsyncJobResourceIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String METRIC_INDEX = "metric_search_index";
+  private static final String DATA_ASSET_ALIAS = "dataAsset";
   private static final CsvJobClient CLIENT = CsvJobClient.onDefaultServer();
   private static final Duration JOB_TIMEOUT = Duration.ofMinutes(2);
   private static final long TOKEN_TTL_SECONDS = 3600;
@@ -388,36 +390,63 @@ public class CsvAsyncJobResourceIT {
 
   /**
    * Explore's export sends the visible scope as {@code size}/{@code from} and its filters as
-   * {@code query_filter}; the job's CSV holds exactly those rows.
+   * {@code query_filter}; the job's CSV holds exactly those rows. Searching exports from the entity
+   * index; browsing exports from the unified {@code dataAsset} alias, so the paging is checked on
+   * both.
    */
   @Test
   void test_searchExportJobAppliesQueryFilterSizeAndFrom(TestNamespace ns) throws Exception {
     List<String> names =
-        List.of("csvjob_search_a", "csvjob_search_b", "csvjob_search_c").stream()
-            .map(suffix -> createMetric(ns, suffix.substring("csvjob_".length())).getName())
+        List.of("search_a", "search_b", "search_c").stream()
+            .map(suffix -> createMetric(ns, suffix).getName())
             .toList();
+    awaitSearchHits(METRIC_INDEX, nameFilter(names), names.size());
 
-    // Every metric is indexed before a narrower export is compared against them.
-    Awaitility.await("All three metrics reach the export")
+    assertEquals(names, exportedNames(METRIC_INDEX, names, names, ""));
+    assertEquals(
+        List.of(names.getFirst()),
+        exportedNames(METRIC_INDEX, names, List.of(names.getFirst()), ""));
+    assertEquals(
+        List.of(names.get(1)), exportedNames(METRIC_INDEX, names, names, "&from=1&size=1"));
+    assertEquals(
+        List.of(names.get(1)), exportedNames(DATA_ASSET_ALIAS, names, names, "&from=1&size=1"));
+  }
+
+  /** Waits until a search of {@code index} with {@code queryFilter} counts {@code expected} hits. */
+  private void awaitSearchHits(String index, String queryFilter, int expected) {
+    String path =
+        "/v1/search/query?index="
+            + index
+            + "&q=*&size=0&query_filter="
+            + URLEncoder.encode(queryFilter, StandardCharsets.UTF_8);
+    Awaitility.await(expected + " hits in " + index)
         .atMost(JOB_TIMEOUT)
         .pollInterval(Duration.ofSeconds(1))
-        .untilAsserted(() -> assertEquals(names, exportedNames(names, names, "")));
-
-    assertEquals(List.of(names.getFirst()), exportedNames(names, List.of(names.getFirst()), ""));
-    assertEquals(List.of(names.get(1)), exportedNames(names, names, "&from=1&size=1"));
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    expected,
+                    MAPPER
+                        .readTree(request("GET", path, null, adminToken()).body())
+                        .path("hits")
+                        .path("total")
+                        .path("value")
+                        .asInt()));
   }
 
   /**
-   * The names from {@code all} that a search export filtered to {@code filtered} writes, in the
-   * order the CSV lists them.
+   * The names from {@code all} that a search export of {@code index} filtered to {@code filtered}
+   * writes, in the order the CSV lists them.
    */
-  private List<String> exportedNames(List<String> all, List<String> filtered, String paging)
-      throws Exception {
+  private List<String> exportedNames(
+      String index, List<String> all, List<String> filtered, String paging) throws Exception {
     String jobId =
         startJob(
             "GET",
-            "/v1/search/export/async?index=metric_search_index&q=*"
-                + "&sort_field=name.keyword&sort_order=asc&query_filter="
+            "/v1/search/export/async?index="
+                + index
+                + "&q=*&sort_field=name.keyword&sort_order=asc&query_filter="
                 + URLEncoder.encode(nameFilter(filtered), StandardCharsets.UTF_8)
                 + paging,
             null,

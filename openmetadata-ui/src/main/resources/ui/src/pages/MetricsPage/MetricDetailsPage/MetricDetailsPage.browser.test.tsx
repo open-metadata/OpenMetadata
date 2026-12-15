@@ -24,6 +24,7 @@ import {
   EntityLike,
   mountEntityPage,
   PageConfig,
+  pickSelectOption,
   saveDescription,
 } from '../../../test/browser/entity-matrix/entityMatrix';
 import { named } from '../../../test/browser/fixtures/entities';
@@ -106,13 +107,7 @@ const editDefinition = async (
   await expect.element(definitionDialog()).toBeVisible();
 
   for (const [field, option] of picks) {
-    const trigger = page.getByTestId(field).getByRole('button');
-    await userEvent.click(trigger);
-    await userEvent.click(
-      page.getByRole('option', { name: option, exact: true })
-    );
-
-    await expect.element(trigger).toHaveTextContent(option);
+    await pickSelectOption(field, option);
   }
   if (code !== undefined) {
     await userEvent.fill(
