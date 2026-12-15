@@ -20,6 +20,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.EntityInterface;
@@ -1783,5 +1784,68 @@ class EntityUtilTest {
 
     assertEquals(List.of("a_col", "b_col"), fk.getColumns());
     assertEquals(List.of("parent.x", "parent.y", "parent.z"), fk.getReferredColumns());
+  }
+
+  private static final String DOTTED_TABLE_FQN = "\"dot.svc\".db.schema.\"orders.v2\"";
+
+  private static MockedStatic<Entity> withExistingDottedTable() {
+    MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
+    entity
+        .when(() -> Entity.findByNameOrNull(Entity.TABLE, DOTTED_TABLE_FQN, Include.ALL))
+        .thenReturn(new Table().withFullyQualifiedName(DOTTED_TABLE_FQN));
+    return entity;
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "order_id",
+        "address.city",
+        "\"order.no\"",
+        // Not a column of the table: rejected the same way, so the answer never tells whether a
+        // column exists on a table the caller may not be allowed to view.
+        "no_such_column"
+      })
+  void dotNotationLinkUnderAnExistingTableIsRejectedWithTheColumnLink(String columnPart) {
+    MessageParser.EntityLink link =
+        new MessageParser.EntityLink(Entity.TABLE, DOTTED_TABLE_FQN + "." + columnPart);
+
+    try (MockedStatic<Entity> entity = withExistingDottedTable()) {
+      IllegalArgumentException error =
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> EntityUtil.rejectColumnInTableFqn(link, Include.ALL));
+
+      String expectedLink = "<#E::table::%s::columns::%s>".formatted(DOTTED_TABLE_FQN, columnPart);
+      assertTrue(error.getMessage().contains(expectedLink), error.getMessage());
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "table | \"dot.svc\".db.schema.\"orders.v2\"",
+        "table | dot.svc.db.schema.orders.v2",
+        "table | \"dot.svc\".db.schema.missing_table.order_id",
+        "glossaryTerm | glossary.parent.child.grandchild.leaf"
+      })
+  void linksThatAreNotUnderAnExistingTableFallThroughToTheLookup(String entityType, String fqn) {
+    MessageParser.EntityLink link = new MessageParser.EntityLink(entityType, fqn);
+
+    try (MockedStatic<Entity> entity = withExistingDottedTable()) {
+      assertDoesNotThrow(() -> EntityUtil.rejectColumnInTableFqn(link, Include.ALL));
+    }
+  }
+
+  @Test
+  void aTableTheCallerWouldNotFindIsLeftToItsLookup() {
+    MessageParser.EntityLink link =
+        new MessageParser.EntityLink(Entity.TABLE, DOTTED_TABLE_FQN + ".order_id");
+
+    // Soft-deleted: found with ALL, not with the NON_DELETED a task create resolves with.
+    try (MockedStatic<Entity> entity = withExistingDottedTable()) {
+      assertDoesNotThrow(() -> EntityUtil.rejectColumnInTableFqn(link, Include.NON_DELETED));
+    }
   }
 }
