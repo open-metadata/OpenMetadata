@@ -42,6 +42,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -296,7 +298,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   @Override
   public void ensureStorageReady() {
-    writeCapabilities = probed(verifyDataset(endpoint));
+    writeCapabilities.set(probed(verifyDataset(endpoint)));
     if (!testConnection()) {
       throw new IllegalStateException("RDF dataset is not accessible at " + maskUserInfo(endpoint));
     }
@@ -309,7 +311,14 @@ public class JenaFusekiStorage implements RdfStorageInterface {
    */
   static final Duration CAPABILITIES_REFRESH_INTERVAL = Duration.ofMinutes(5);
 
-  private volatile ProbedCapabilities writeCapabilities;
+  /**
+   * A probe stores its result by compare-and-set against the value it started from, so a read that
+   * loaded older capabilities cannot store them over a newer probe. Re-probes hold {@code
+   * reprobeLock}, so one runs at a time.
+   */
+  private final AtomicReference<ProbedCapabilities> writeCapabilities = new AtomicReference<>();
+
+  private final ReentrantLock reprobeLock = new ReentrantLock();
   private volatile LongSupplier nanoClock = System::nanoTime;
 
   private record ProbedCapabilities(FusekiWriteCapabilities capabilities, long probedAtNanos) {}
@@ -323,18 +332,44 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   }
 
   private FusekiWriteCapabilities writeCapabilities() {
-    final ProbedCapabilities current = writeCapabilities;
+    final ProbedCapabilities current = writeCapabilities.get();
     final ProbedCapabilities result;
     if (current == null) {
-      result = probed(verifyDataset(endpoint));
-    } else if (nanoClock.getAsLong() - current.probedAtNanos()
-        >= CAPABILITIES_REFRESH_INTERVAL.toNanos()) {
-      result = reprobe(current);
+      result = storeIfUnchanged(null, probed(verifyDataset(endpoint)));
+    } else if (isExpired(current) && reprobeLock.tryLock()) {
+      result = refreshHoldingTheLock(current);
     } else {
       result = current;
     }
-    writeCapabilities = result;
     return result.capabilities();
+  }
+
+  private boolean isExpired(final ProbedCapabilities current) {
+    return nanoClock.getAsLong() - current.probedAtNanos()
+        >= CAPABILITIES_REFRESH_INTERVAL.toNanos();
+  }
+
+  /** Another read may have refreshed them between this read's load and taking the lock. */
+  private ProbedCapabilities refreshHoldingTheLock(final ProbedCapabilities loaded) {
+    final ProbedCapabilities result;
+    try {
+      final ProbedCapabilities latest = writeCapabilities.get();
+      result =
+          latest == null || latest == loaded ? storeIfUnchanged(loaded, reprobe(loaded)) : latest;
+    } finally {
+      reprobeLock.unlock();
+    }
+    return result;
+  }
+
+  /**
+   * Stores {@code refreshed} only if nothing replaced {@code expected} meanwhile (a dataset repoint
+   * clears it); this read uses {@code refreshed} either way.
+   */
+  private ProbedCapabilities storeIfUnchanged(
+      final ProbedCapabilities expected, final ProbedCapabilities refreshed) {
+    writeCapabilities.compareAndSet(expected, refreshed);
+    return refreshed;
   }
 
   /** A failed refresh keeps the last capabilities until the next interval. */
@@ -689,7 +724,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     RDFConnection newConnection = buildConnection(newEndpoint);
     this.endpoint = newEndpoint;
     this.connection = newConnection;
-    this.writeCapabilities = null;
+    this.writeCapabilities.set(null);
     LOG.info("RDF storage now serving dataset '{}'", datasetName);
   }
 
@@ -1640,12 +1675,31 @@ public class JenaFusekiStorage implements RdfStorageInterface {
         && httpStatusOf(failure) == HttpSC.BAD_REQUEST_400;
   }
 
+  /**
+   * Waits for a probe already in flight rather than starting a second one; if an earlier refused
+   * read already stored the downgrade, this read uses it without probing again.
+   */
   private boolean reprobeDropsOwnerInTeam() {
-    final ProbedCapabilities current = writeCapabilities;
-    final ProbedCapabilities refreshed =
-        current == null ? probed(probeDataset(endpoint)) : reprobe(current);
-    writeCapabilities = refreshed;
+    final ProbedCapabilities refreshed;
+    reprobeLock.lock();
+    try {
+      refreshed = reprobeAfterARefusal(writeCapabilities.get());
+    } finally {
+      reprobeLock.unlock();
+    }
     return !refreshed.capabilities().supportsOwnerInTeam();
+  }
+
+  private ProbedCapabilities reprobeAfterARefusal(final ProbedCapabilities current) {
+    final ProbedCapabilities refreshed;
+    if (current == null) {
+      refreshed = storeIfUnchanged(null, probed(probeDataset(endpoint)));
+    } else if (current.capabilities().supportsOwnerInTeam()) {
+      refreshed = storeIfUnchanged(current, reprobe(current));
+    } else {
+      refreshed = current;
+    }
+    return refreshed;
   }
 
   private static int httpStatusOf(Throwable failure) {

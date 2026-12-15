@@ -36,9 +36,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -298,6 +305,119 @@ class FusekiPolicyAstClientTest {
     }
   }
 
+  /**
+   * A read that loaded the version 2 capabilities before another read's leaf was refused must not
+   * store them again over the re-probed version 1: that would send the leaf, and pay a refusal, a
+   * probe and a resend, once more.
+   */
+  @Test
+  void aReadStartedBeforeARefusedLeafDoesNotRestoreVersionTwo() throws Exception {
+    VersionedFuseki fuseki = VersionedFuseki.start("2");
+    ExecutorService earlierReader = Executors.newSingleThreadExecutor();
+    try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      PausedClock clock = new PausedClock();
+      storage.useNanoClock(clock);
+
+      Future<String> earlierRead = earlierReader.submit(() -> clock.readOnPausedThread(storage));
+      clock.awaitPaused();
+      fuseki.advertise("1");
+      storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      assertEquals(1, fuseki.refusals());
+
+      clock.resume();
+      assertNotNull(earlierRead.get(30, TimeUnit.SECONDS));
+      storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+
+      assertEquals(LISTED_AST, fuseki.lastHeader());
+      assertEquals(1, fuseki.refusals());
+    } finally {
+      earlierReader.shutdownNow();
+      fuseki.stop();
+    }
+  }
+
+  /** When the capabilities expire, one read probes; reads meanwhile keep the last capabilities. */
+  @Test
+  void onlyOneReadProbesWhenTheCapabilitiesExpire() throws Exception {
+    VersionedFuseki fuseki = VersionedFuseki.start("1");
+    ExecutorService probingReader = Executors.newSingleThreadExecutor();
+    AtomicLong now = new AtomicLong();
+    try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      storage.useNanoClock(now::get);
+      storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      assertEquals(1, fuseki.probes());
+
+      now.addAndGet(JenaFusekiStorage.CAPABILITIES_REFRESH_INTERVAL.toNanos());
+      CountDownLatch releaseProbe = fuseki.holdNextProbe();
+      Future<String> probingRead = probingReader.submit(() -> readOnThisThread(storage));
+      fuseki.awaitHeldProbe();
+      storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+      releaseProbe.countDown();
+      assertNotNull(probingRead.get(30, TimeUnit.SECONDS));
+
+      assertEquals(2, fuseki.probes());
+    } finally {
+      fuseki.releaseHeldProbe();
+      probingReader.shutdownNow();
+      fuseki.stop();
+    }
+  }
+
+  /** Static mocks are per thread, so a read on another thread installs its own. */
+  private static String readOnThisThread(JenaFusekiStorage storage) {
+    try (MockedStatic<PolicyEnforcement> enforcement =
+            PolicyEnforcementStubs.enforcing(PolicyEnforcement.Surface.KNOWLEDGE_GRAPH);
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      return storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+    }
+  }
+
+  /**
+   * A clock that stops the first read on the thread it is armed for, inside the capability check,
+   * between loading the cached capabilities and deciding whether they are fresh.
+   */
+  private static final class PausedClock implements LongSupplier {
+    private final CountDownLatch paused = new CountDownLatch(1);
+    private final CountDownLatch resumed = new CountDownLatch(1);
+    private final AtomicReference<Thread> pausedThread = new AtomicReference<>();
+    private final AtomicBoolean armed = new AtomicBoolean();
+
+    String readOnPausedThread(JenaFusekiStorage storage) {
+      pausedThread.set(Thread.currentThread());
+      armed.set(true);
+      return readOnThisThread(storage);
+    }
+
+    @Override
+    public long getAsLong() {
+      if (Thread.currentThread() == pausedThread.get() && armed.compareAndSet(true, false)) {
+        paused.countDown();
+        awaitQuietly(resumed);
+      }
+      return 0L;
+    }
+
+    void awaitPaused() throws InterruptedException {
+      assertTrue(paused.await(30, TimeUnit.SECONDS), "the earlier read never reached the check");
+    }
+
+    void resume() {
+      resumed.countDown();
+    }
+  }
+
+  private static void awaitQuietly(CountDownLatch latch) {
+    try {
+      assertTrue(latch.await(30, TimeUnit.SECONDS), "never released");
+    } catch (InterruptedException exception) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(exception);
+    }
+  }
+
   private static final String ANY_QUERY = "SELECT ?s WHERE { ?s ?p ?o }";
   private static final String LISTED_AST =
       "{\"op\":\"ATTR\",\"family\":\"owner\",\"value\":\"" + new UUID(5L, 1L) + "\"}";
@@ -327,23 +447,59 @@ class FusekiPolicyAstClientTest {
   /** A Fuseki whose advertised version can change, refusing the leaf as a version 1 parser does. */
   private record VersionedFuseki(
       HttpServer server,
+      ExecutorService handlers,
       AtomicReference<String> version,
       AtomicReference<String> header,
-      AtomicInteger refused) {
+      AtomicInteger refused,
+      AtomicInteger probed,
+      AtomicReference<ProbeHold> hold) {
     static VersionedFuseki start(String advertised) throws Exception {
       VersionedFuseki fuseki =
           new VersionedFuseki(
               HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0),
+              Executors.newCachedThreadPool(),
               new AtomicReference<>(advertised),
               new AtomicReference<>(),
-              new AtomicInteger());
+              new AtomicInteger(),
+              new AtomicInteger(),
+              new AtomicReference<>());
       fuseki.server.createContext("/om/data", fuseki::options);
       fuseki.server.createContext("/om/sparql", fuseki::query);
+      fuseki.server.setExecutor(fuseki.handlers);
       fuseki.server.start();
       return fuseki;
     }
 
+    /** The next OPTIONS probe waits until the returned latch is released; later ones do not. */
+    CountDownLatch holdNextProbe() {
+      ProbeHold probeHold =
+          new ProbeHold(new AtomicBoolean(true), new CountDownLatch(1), new CountDownLatch(1));
+      hold.set(probeHold);
+      return probeHold.release();
+    }
+
+    void awaitHeldProbe() throws InterruptedException {
+      assertTrue(hold.get().reached().await(30, TimeUnit.SECONDS), "no probe was held");
+    }
+
+    void releaseHeldProbe() {
+      ProbeHold probeHold = hold.get();
+      if (probeHold != null) {
+        probeHold.release().countDown();
+      }
+    }
+
+    int probes() {
+      return probed.get();
+    }
+
     private void options(HttpExchange exchange) throws IOException {
+      probed.incrementAndGet();
+      ProbeHold probeHold = hold.get();
+      if (probeHold != null && probeHold.armed().compareAndSet(true, false)) {
+        probeHold.reached().countDown();
+        awaitQuietly(probeHold.release());
+      }
       exchange.getResponseHeaders().add(FusekiWriteCapabilities.DEADLINE, "50000");
       exchange.getResponseHeaders().add(FusekiWriteCapabilities.LIMIT, "67108864");
       exchange.getResponseHeaders().add(FusekiWriteCapabilities.QUERY, "50000");
@@ -394,8 +550,11 @@ class FusekiPolicyAstClientTest {
 
     void stop() {
       server.stop(0);
+      handlers.shutdownNow();
     }
   }
+
+  private record ProbeHold(AtomicBoolean armed, CountDownLatch reached, CountDownLatch release) {}
 
   @Test
   void unicodePolicyValuesAreJsonEscapedToAsciiAndRoundTripOverHttp() throws Exception {
