@@ -60,13 +60,26 @@ export const valuesAt = (doc: unknown, field: string): string[] =>
 
 type BoolClause = { must?: unknown; should?: unknown; must_not?: unknown };
 
-/** A `wildcard` pattern (`*` any run, `?` one character) as a regular expression. */
+const escapeRegExp = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * A `wildcard` pattern as a regular expression: `*` any run, `?` one
+ * character, and a backslash makes the next character literal, as
+ * Elasticsearch reads it.
+ */
 const wildcardPattern = (pattern: string) =>
   new RegExp(
-    `^${pattern
-      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-      .replace(/\*/g, '.*')
-      .replace(/\?/g, '.')}$`,
+    `^${pattern.replace(/\\(.)|[*?]|[^\\*?]+/g, (token, escaped?: string) => {
+      if (escaped !== undefined) {
+        return escapeRegExp(escaped);
+      }
+      if (token === '*') {
+        return '.*';
+      }
+
+      return token === '?' ? '.' : escapeRegExp(token);
+    })}$`,
     'i'
   );
 
