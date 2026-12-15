@@ -7,6 +7,7 @@ import static org.openmetadata.schema.type.EventType.ENTITY_DELETED;
 import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 import static org.openmetadata.service.apps.bundles.insights.DataInsightsApp.getDataStreamName;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -119,6 +120,7 @@ import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.exception.SettingsManagedByEnvironmentException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.jdbi3.SystemTokenDAOs.StoredSettingJson;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO.SecuritySettingsUpdate;
 import org.openmetadata.service.llm.LLMClientHolder;
@@ -262,18 +264,31 @@ public class SystemRepository implements DeploymentSettingPreparer {
     return dao.getAggregatedServicesCount(filter.getCondition());
   }
 
+  /** Lists every stored setting that can be read; one unreadable row does not hide the others. */
   public ResultList<Settings> listAllConfigs() {
-    List<Settings> settingsList = null;
+    List<Settings> settingsList = new ArrayList<>();
+    for (StoredSettingJson row : dao.getAllConfigJson()) {
+      Settings settings = readableSettings(row.configType(), row.json());
+      if (settings != null) {
+        settingsList.add(settings);
+      }
+    }
+    return new ResultList<>(settingsList, null, null, settingsList.size());
+  }
+
+  /** The stored setting, or null when it is not stored or no longer matches its schema. */
+  private static Settings readableSettings(final String configType, final String json) {
+    Settings settings = null;
     try {
-      settingsList = dao.getAllConfig();
-    } catch (Exception ex) {
-      LOG.error("Error while trying fetch all Settings {}", ex.getMessage());
+      settings =
+          json == null
+              ? null
+              : CollectionDAO.SettingsRowMapper.getSettings(
+                  SettingsType.fromValue(configType), json);
+    } catch (JsonParsingException | IllegalArgumentException ex) {
+      LOG.error("Skipping stored setting {} that does not match its schema", configType, ex);
     }
-    int count = 0;
-    if (settingsList != null) {
-      count = settingsList.size();
-    }
-    return new ResultList<>(settingsList, null, null, count);
+    return settings;
   }
 
   public Settings getConfigWithKey(String key) {
@@ -570,11 +585,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
   @Transaction
   public Response createOrUpdate(final Settings setting) {
     OpenMetadataBaseUrlValidator.validate(setting);
-    final Settings oldValue = dao.getConfigWithKey(setting.getConfigType().toString());
-    preserveEmailSettings(setting, oldValue);
-    updateSetting(setting, storedValueOf(oldValue));
+    final SettingsType type = setting.getConfigType();
+    final String storedJson = dao.getConfigJsonWithKey(type.value());
+    preserveEmailSettings(setting, readableSettings(type.value(), storedJson));
+    updateSetting(setting, valueOf(type, storedJson));
     prepareFetchedSettings(setting);
-    if (oldValue == null) {
+    if (storedJson == null) {
       return (new RestUtil.PutResponse<>(Response.Status.CREATED, setting, ENTITY_CREATED))
           .toResponse();
     } else {
@@ -892,18 +908,33 @@ public class SystemRepository implements DeploymentSettingPreparer {
       JsonUtils.validateJsonSchema(authorizerConfig, AuthorizerConfiguration.class);
       setting.setConfigValue(authorizerConfig);
     }
-    return storageJsonOf(setting);
+    return readableStorageJsonOf(setting);
+  }
+
+  /**
+   * Refuses a value the settings reads cannot map back to its type, such as an unknown enum value:
+   * once stored, it would hide the setting from every read and fail every later write.
+   */
+  private static String readableStorageJsonOf(final Settings setting) {
+    final String json = storageJsonOf(setting);
+    try {
+      CollectionDAO.SettingsRowMapper.getSettings(setting.getConfigType(), json);
+    } catch (JsonParsingException ex) {
+      throw new BadRequestException(
+          String.format(
+              "Invalid %s: %s",
+              setting.getConfigType().value(),
+              ex.getCause() instanceof JsonProcessingException cause
+                  ? cause.getOriginalMessage()
+                  : ex.getMessage()),
+          ex);
+    }
+    return json;
   }
 
   /** The stored value of a setting, with its secrets decrypted; null when it is not stored. */
   private JsonNode storedValueOf(final SettingsType type) {
     return valueOf(type, dao.getConfigJsonWithKey(type.value()));
-  }
-
-  private static JsonNode storedValueOf(final Settings stored) {
-    return stored == null || stored.getConfigValue() == null
-        ? null
-        : decryptedValue(stored.getConfigType(), JsonUtils.valueToTree(stored.getConfigValue()));
   }
 
   private static JsonNode valueOf(final SettingsType type, final String storedJson) {
