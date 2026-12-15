@@ -2155,17 +2155,25 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   /**
-   * Close any open approval-category task for the given entity.
-   * Searches by category=Approval which covers GlossaryApproval, RequestApproval, and any
-   * future approval types. Silently does nothing if no open task exists.
+   * Close the open approval of the entity's status, once that status is decided. Searches by
+   * category=Approval, which covers GlossaryApproval, RequestApproval, and any future approval
+   * types. The review of an edit an Enforce workflow held back is a separate decision about one
+   * pending change, so it is never closed here. Silently does nothing if no such task is open.
    *
    * @param entityFqn Fully qualified name of the target entity
    * @param user The user closing the task
    * @param comment Optional comment explaining why the task was closed
    */
   public void closeApprovalTaskForEntity(String entityFqn, String user, String comment) {
-    closeUnlessResolving(
-        findOpenTaskByEntityAndCategory(entityFqn, TaskCategory.Approval), user, comment);
+    closeUnlessResolving(findOpenStatusApproval(entityFqn), user, comment);
+  }
+
+  private Task findOpenStatusApproval(String entityFqn) {
+    return listNonTerminalTasksByEntityAndCategory(entityFqn, TaskCategory.Approval).stream()
+        .filter(task -> task.getStatus() == TaskEntityStatus.Open)
+        .filter(task -> !ChangeRequestTasks.reviewsChangeRequest(task))
+        .findFirst()
+        .orElse(null);
   }
 
   /**

@@ -31,6 +31,8 @@ class IndexMappingNestedFieldConsistencyTest {
   private static final String OWNERS_FIELD = "owners";
   private static final String OWNER_DISPLAY_NAME_FIELD = "ownerDisplayName";
   private static final String KEYWORD_TYPE = "keyword";
+  private static final String FOLLOWERS_FIELD = "followers";
+  private static final String SERVICE_KEY_MARKER = "Service[";
   private static Map<String, JsonNode> allMappings;
 
   @BeforeAll
@@ -352,6 +354,28 @@ class IndexMappingNestedFieldConsistencyTest {
             + "default search settings aggregate on it across the 'all' alias. A mapping that "
             + "omits it lets the engine map it as text, which fails the aggregation shard and "
             + "turns an empty search into a 500. Violations: "
+            + violations);
+  }
+
+  @Test
+  void serviceIndexesMapFollowersAsKeyword() {
+    List<String> violations = new ArrayList<>();
+    for (Map.Entry<String, JsonNode> entry : allMappings.entrySet()) {
+      String followersType =
+          IndexMappingProperties.topLevel(entry.getValue())
+              .path(FOLLOWERS_FIELD)
+              .path("type")
+              .asText();
+      if (entry.getKey().contains(SERVICE_KEY_MARKER) && !KEYWORD_TYPE.equals(followersType)) {
+        violations.add(entry.getKey());
+      }
+    }
+    assertTrue(
+        violations.isEmpty(),
+        "Every service takes followers, and the Following views find them with a term query on "
+            + "followers (user ids). A service index that omits followers lets the engine map it "
+            + "dynamically as text, which that term never matches; an object mapping rejects the "
+            + "document. Violations: "
             + violations);
   }
 

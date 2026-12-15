@@ -35,6 +35,7 @@ describePaginatedList({
   itemLabel: (item) => item.displayName,
   search: { index: 'storedProcedure', urlParam: 'schema', term: 'pw' },
   deletedToggleTestId: 'show-deleted-stored-procedure',
+  sortColumn: 'Name',
   setup: () => {
     serveEntities([
       ['/api/v1/databaseSchemas', SCHEMA],
