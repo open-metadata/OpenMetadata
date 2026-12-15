@@ -406,6 +406,8 @@ public class CsvAsyncJobResourceIT {
     assertEquals(
         List.of(names.getFirst()),
         exportedNames(METRIC_INDEX, names, List.of(names.getFirst()), ""));
+    // A search's visible export sends size alone: the first rows, no offset.
+    assertEquals(names.subList(0, 2), exportedNames(METRIC_INDEX, names, names, "&size=2"));
     assertEquals(
         List.of(names.get(1)), exportedNames(METRIC_INDEX, names, names, "&from=1&size=1"));
     assertEquals(

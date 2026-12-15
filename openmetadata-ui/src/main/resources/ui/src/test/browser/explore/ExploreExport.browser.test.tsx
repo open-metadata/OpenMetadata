@@ -19,15 +19,19 @@
  */
 import { isEqual } from 'lodash';
 import { http, HttpResponse } from 'msw';
+import { Socket } from 'socket.io-client';
 import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { CsvJobsTrayContainer } from '../../../components/common/EntityImport/CsvJobsTray/CsvJobsTrayContainer.component';
+import { SOCKET_EVENTS } from '../../../constants/constants';
+import { WebSocketContext } from '../../../context/WebSocketProvider/WebSocketProvider';
 import { CsvAsyncJob } from '../../../rest/csvAPI';
 import {
   openExplore,
   queryFilterOf,
   serveExplore,
 } from '../advanced-search/queryBuilder';
+import { pushSocket } from '../fixtures/csvImport';
 import { uid } from '../fixtures/entities';
 import { matchesQueryFilter } from '../fixtures/search';
 import { makeTable } from '../fixtures/table';
@@ -237,7 +241,7 @@ describe('Explore export', suiteTimeout(180_000), () => {
 
       await expect
         .element(tabBadge('tables-tab'), { timeout: scaled(30_000) })
-        .toHaveTextContent(`${TABLES.length}`);
+        .toHaveTextContent(new RegExp(`^${TABLES.length}$`));
 
       await openExportModal();
       await pickVisible(TABLES.length);
@@ -278,7 +282,7 @@ describe('Explore export', suiteTimeout(180_000), () => {
 
       await expect
         .element(tabBadge('tables-tab'), { timeout: scaled(30_000) })
-        .toHaveTextContent(`${filtered}`);
+        .toHaveTextContent(new RegExp(`^${filtered}$`));
 
       await openExportModal();
       await pickVisible(filtered);
@@ -384,13 +388,14 @@ describe('Explore export', suiteTimeout(180_000), () => {
     async () => {
       const { exports } = serveExport();
       const results: string[] = [];
+      const socket = pushSocket();
       const job: CsvAsyncJob = {
         jobId: JOB_ID,
         operation: 'EXPORT',
         entityType: 'search',
         createdBy: 'admin',
-        status: 'COMPLETED',
-        progress: 5,
+        status: 'RUNNING',
+        progress: 2,
         total: 5,
       };
       worker.use(
@@ -412,10 +417,11 @@ describe('Explore export', suiteTimeout(180_000), () => {
         undefined,
         withToasts({
           wrap: (app) => (
-            <>
+            <WebSocketContext.Provider
+              value={{ socket: socket as unknown as Socket }}>
               {app}
               <CsvJobsTrayContainer />
-            </>
+            </WebSocketContext.Provider>
           ),
         })
       );
@@ -423,16 +429,39 @@ describe('Explore export', suiteTimeout(180_000), () => {
       await openExportModal();
       await startExport(exports);
 
-      // The job is already complete, so the tray opens by itself.
+      // While the job runs the tray stays closed behind its launcher (the
+      // launcher renders only while the tray is closed).
+      const launcher = page.getByCSS('.csv-jobs-tray-launcher');
+
+      await expect
+        .element(launcher, { timeout: scaled(30_000) })
+        .toHaveTextContent('1 jobs running');
+
+      await userEvent.click(launcher);
+      const row = page.getByTestId(`csv-job-${JOB_ID}`);
+
+      await expect
+        .element(row.getByRole('button', { name: 'Cancel' }))
+        .toBeVisible();
+
+      await userEvent.click(page.getByTestId('csv-jobs-tray-close'));
+
+      await expect.element(launcher).toBeVisible();
+
+      // The server reports the job finished on the export channel.
+      job.status = 'COMPLETED';
+      job.progress = job.total;
+      socket.emit(
+        SOCKET_EVENTS.CSV_EXPORT_CHANNEL,
+        JSON.stringify({ jobId: JOB_ID, status: 'COMPLETED' })
+      );
+
+      // A finished job opens the tray by itself, even after it was closed.
       await expect
         .element(page.getByCSS('.csv-jobs-tray-popover'), {
           timeout: scaled(30_000),
         })
         .toBeVisible();
-
-      const row = page.getByTestId(`csv-job-${JOB_ID}`);
-
-      await expect.element(row).toBeVisible();
       await expect.element(row).toHaveTextContent('Exported search');
       await expect
         .element(row)
