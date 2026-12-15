@@ -98,7 +98,10 @@ const serveMetrics = () => {
         paging: { offset: 0, limit: PAGE_SIZE_BASE, total: data.length },
       });
     }),
-    http.get('/api/v1/metrics/:id/observability', () => HttpResponse.json({})),
+    // The page loads health for every row in one batched call.
+    http.get('/api/v1/metrics/observability/summary', () =>
+      HttpResponse.json([])
+    ),
     http.get('/api/v1/search/query', ({ request }) => {
       const url = new URL(request.url);
       if (!/metric/i.test(url.searchParams.get('index') ?? '')) {
