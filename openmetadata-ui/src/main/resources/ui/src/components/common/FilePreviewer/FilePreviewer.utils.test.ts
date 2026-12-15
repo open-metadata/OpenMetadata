@@ -12,7 +12,10 @@
  */
 
 import { FileType } from '../../../generated/entity/data/contextFile';
-import { MAX_PREVIEW_TEXT_CHARS } from './FilePreviewer.constants';
+import {
+  MAX_PREVIEW_CSV_ROWS,
+  MAX_PREVIEW_TEXT_CHARS,
+} from './FilePreviewer.constants';
 import { PreviewRendererId, ResolveRendererArgs } from './FilePreviewer.types';
 import { parseCsvPreview, resolveRenderer } from './FilePreviewer.utils';
 
@@ -91,6 +94,17 @@ describe('parseCsvPreview', () => {
 
     expect(isTruncated).toBe(true);
     expect(rows.map((row) => row.cells[0])).toEqual(['1']);
+  });
+
+  it('flags truncation when blank lines separate more rows than the cap', () => {
+    const body = Array.from(
+      { length: MAX_PREVIEW_CSV_ROWS + 1 },
+      (_, index) => `${index},x`
+    ).join('\n\n');
+    const { rows, isTruncated } = parseCsvPreview(`id,v\n${body}\n`);
+
+    expect(isTruncated).toBe(true);
+    expect(rows).toHaveLength(MAX_PREVIEW_CSV_ROWS);
   });
 
   it('does not flag a small file as truncated', () => {

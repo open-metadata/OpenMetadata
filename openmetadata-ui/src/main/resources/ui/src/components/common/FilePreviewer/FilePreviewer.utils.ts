@@ -87,13 +87,14 @@ export const resolveRenderer = ({
 };
 
 // Caps both characters (one huge cell must not blow up the DOM) and rows. The
-// row a character cut lands in may be partial, so it is dropped. Rows are
-// parsed one past the cap so truncation is detectable without reading the rest.
+// row a character cut lands in may be partial, so it is dropped. papaparse's
+// `preview` option is not used: it counts skipped blank lines, which would hide
+// truncation; the character cap already bounds the parse.
 export const parseCsvPreview = (text: string): CsvPreview => {
   const isCut = text.length > MAX_PREVIEW_TEXT_CHARS;
   const { data } = parse<string[]>(
     isCut ? text.slice(0, MAX_PREVIEW_TEXT_CHARS) : text,
-    { preview: MAX_PREVIEW_CSV_ROWS + 2, skipEmptyLines: true }
+    { skipEmptyLines: true }
   );
   const [headers = [], ...parsedRows] = data;
   const rows = isCut ? parsedRows.slice(0, -1) : parsedRows;
