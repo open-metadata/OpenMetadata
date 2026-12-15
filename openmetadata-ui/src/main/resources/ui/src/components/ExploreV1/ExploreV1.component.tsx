@@ -54,10 +54,14 @@ import {
 } from '../../constants/constants';
 import {
   entitySortingFields,
+  EXPLORE_MAX_VISIBLE_FILTERS,
   SUPPORTED_EMPTY_FILTER_FIELDS,
   TAG_FQN_KEY,
 } from '../../constants/explore.constants';
-import { EntityFields } from '../../enums/AdvancedSearch.enum';
+import {
+  EntityFields,
+  EntityReferenceFields,
+} from '../../enums/AdvancedSearch.enum';
 import { EntityType } from '../../enums/entity.enum';
 import { SearchIndex } from '../../enums/search.enum';
 import { useIsAiMode } from '../../hooks/useAppMode';
@@ -90,7 +94,10 @@ import {
 import Loader from '../common/Loader/Loader';
 import ResizableLeftPanels from '../common/ResizablePanels/ResizableLeftPanels';
 import CustomPropertyQuickFilter from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter';
-import { getCustomPropertyFilterText } from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter.utils';
+import {
+  getCustomPropertyFilterText,
+  hasCustomPropertyFields,
+} from '../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter.utils';
 import {
   ExploreProps,
   ExploreQuickFilterField,
@@ -729,6 +736,22 @@ const ExploreV1: React.FC<ExploreProps> = ({
     : '';
   const [isCustomPropertyFilterOpen, setIsCustomPropertyFilterOpen] =
     useState(false);
+  // Custom Properties waits in "More filters" until it is opened or applied.
+  const showCustomPropertyFilter =
+    Boolean(customPropertyFilter) || isCustomPropertyFilterOpen;
+  const moreFilterItems = useMemo(
+    () =>
+      !showCustomPropertyFilter && hasCustomPropertyFields(config)
+        ? [
+            {
+              key: EntityReferenceFields.EXTENSION,
+              label: t('label.custom-property-plural'),
+              onSelect: () => setIsCustomPropertyFilterOpen(true),
+            },
+          ]
+        : [],
+    [showCustomPropertyFilter, config, t]
+  );
   const customPropertyFilterText = useMemo(
     () => getCustomPropertyFilterText(customPropertyFilter, config),
     [customPropertyFilter, config]
@@ -1309,12 +1332,14 @@ const ExploreV1: React.FC<ExploreProps> = ({
               immediateApply
               showSelectedCounts
               additionalActions={
-                <CustomPropertyQuickFilter
-                  isOpen={isCustomPropertyFilterOpen}
-                  value={customPropertyFilter}
-                  onApply={onChangeCustomPropertyFilter}
-                  onOpenChange={setIsCustomPropertyFilterOpen}
-                />
+                showCustomPropertyFilter && (
+                  <CustomPropertyQuickFilter
+                    isOpen={isCustomPropertyFilterOpen}
+                    value={customPropertyFilter}
+                    onApply={onChangeCustomPropertyFilter}
+                    onOpenChange={setIsCustomPropertyFilterOpen}
+                  />
+                )
               }
               aggregations={aggregations}
               defaultQueryFilter={
@@ -1323,6 +1348,8 @@ const ExploreV1: React.FC<ExploreProps> = ({
               fields={quickFilterFields}
               fieldsWithNullValues={SUPPORTED_EMPTY_FILTER_FIELDS}
               index={activeTabKey}
+              maxVisibleFields={EXPLORE_MAX_VISIBLE_FILTERS}
+              moreFilterItems={moreFilterItems}
               showDeleted={showDeleted}
               onAdvanceSearch={() => toggleModal(true)}
               onChangeShowDeleted={onChangeShowDeleted}

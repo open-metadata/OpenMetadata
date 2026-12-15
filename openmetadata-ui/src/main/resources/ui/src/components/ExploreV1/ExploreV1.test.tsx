@@ -226,6 +226,7 @@ jest.mock('@openmetadata/ui-core-components', () => {
     Skeleton: actual.Skeleton,
     Tabs,
     Toggle,
+    TriggerButton: actual.TriggerButton,
     Typography,
   };
 });
@@ -509,12 +510,46 @@ describe('ExploreV1', () => {
     expect(screen.getByText('ExploreTree')).toBeInTheDocument();
   });
 
-  it('renders the Custom Properties quick filter with the quick filters', () => {
+  it('keeps the Custom Properties filter off the bar until it is applied', () => {
+    render(<ExploreV1 {...props} />, { wrapper: Wrapper });
+
+    expect(
+      screen.queryByTestId('custom-property-quick-filter-trigger')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the Custom Properties filter on the bar once it is applied', () => {
+    (useCustomLocation as jest.Mock).mockImplementation(() => ({
+      search: `?customPropertyFilter=${encodeURIComponent(
+        JSON.stringify({ query: { term: { entityType: 'table' } } })
+      )}`,
+    }));
+
     render(<ExploreV1 {...props} />, { wrapper: Wrapper });
 
     expect(
       screen.getByTestId('custom-property-quick-filter-trigger')
     ).toBeInTheDocument();
+  });
+
+  it('lists Custom Properties under More filters when properties exist', () => {
+    (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+      config: { fields: { extension: { subfields: { owner_note: {} } } } },
+      toggleModal: jest.fn(),
+      sqlQuery: '',
+      queryFilter: undefined,
+      onResetQueryFilter: jest.fn(),
+      onResetAllFilters: jest.fn(),
+    }));
+
+    render(<ExploreV1 {...props} />, { wrapper: Wrapper });
+
+    expect(screen.getByTestId('more-filters-item-extension')).toHaveTextContent(
+      'label.custom-property-plural'
+    );
+    expect(
+      screen.queryByTestId('custom-property-quick-filter-trigger')
+    ).not.toBeInTheDocument();
   });
 
   it('lists entity types as selectable tabs while searching', () => {
@@ -876,6 +911,7 @@ describe('ExploreV1', () => {
     it('shows them as a read-only chip with Clear All', () => {
       const onResetAllFilters = jest.fn();
       (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
+        config: { fields: {} },
         toggleModal: jest.fn(),
         sqlQuery: '',
         queryFilter: undefined,

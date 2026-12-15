@@ -16,10 +16,21 @@ import {
   type JsonTree,
 } from '@react-awesome-query-builder/ui';
 import { isEmpty } from 'lodash';
+import { EntityReferenceFields } from '../../../../enums/AdvancedSearch.enum';
 import { parseExploreQueryFilterParam } from '../../../../utils/ExplorePureUtils';
 import { getJsonTreeFromQueryFilter } from '../../../../utils/QueryBuilderPureUtils';
 import type { QueryBuilderNode } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.types';
 import { countRules } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.utils';
+
+/** Whether the advanced-search config has any custom property to filter on. */
+export const hasCustomPropertyFields = (config: Config): boolean =>
+  !isEmpty(
+    (
+      config.fields[EntityReferenceFields.EXTENSION] as
+        | { subfields?: unknown }
+        | undefined
+    )?.subfields
+  );
 
 /** The conditions a serialised filter applies, read back the way the builder reloads it. */
 export const countFilterConditions = (
