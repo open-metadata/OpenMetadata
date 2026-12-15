@@ -21,13 +21,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -70,6 +75,8 @@ import org.openmetadata.service.jobs.JobDAO;
 @ExtendWith(TestNamespaceExtension.class)
 public class CsvAsyncJobResourceIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String METRIC_INDEX = "metric_search_index";
+  private static final String DATA_ASSET_ALIAS = "dataAsset";
   private static final CsvJobClient CLIENT = CsvJobClient.onDefaultServer();
   private static final Duration JOB_TIMEOUT = Duration.ofMinutes(2);
   private static final long TOKEN_TTL_SECONDS = 3600;
@@ -379,6 +386,94 @@ public class CsvAsyncJobResourceIT {
     assertTrue(
         result.body().startsWith("Entity Type,"),
         "Search export CSV must start with the header row: " + firstLine(result.body()));
+  }
+
+  /**
+   * Explore's export sends the visible scope as {@code size}/{@code from} and its filters as
+   * {@code query_filter}; the job's CSV holds exactly those rows. Searching exports from the entity
+   * index; browsing exports from the unified {@code dataAsset} alias, so the paging is checked on
+   * both.
+   */
+  @Test
+  void test_searchExportJobAppliesQueryFilterSizeAndFrom(TestNamespace ns) throws Exception {
+    List<String> names =
+        List.of("search_a", "search_b", "search_c").stream()
+            .map(suffix -> createMetric(ns, suffix).getName())
+            .toList();
+    awaitSearchHits(METRIC_INDEX, nameFilter(names), names.size());
+
+    assertEquals(names, exportedNames(METRIC_INDEX, names, names, ""));
+    assertEquals(
+        List.of(names.getFirst()),
+        exportedNames(METRIC_INDEX, names, List.of(names.getFirst()), ""));
+    // A search's visible export sends size alone: the first rows, no offset.
+    assertEquals(names.subList(0, 2), exportedNames(METRIC_INDEX, names, names, "&size=2"));
+    assertEquals(
+        List.of(names.get(1)), exportedNames(METRIC_INDEX, names, names, "&from=1&size=1"));
+    // The alias's paging rests on every index under it sorting by name.keyword.
+    awaitSearchHits(DATA_ASSET_ALIAS, nameFilter(names), names.size());
+    assertEquals(
+        List.of(names.get(1)), exportedNames(DATA_ASSET_ALIAS, names, names, "&from=1&size=1"));
+  }
+
+  /** Export jobs read the index without waiting, so a doc must be searchable before one starts. */
+  private void awaitSearchHits(String index, String queryFilter, int expected) {
+    String path =
+        "/v1/search/query?index="
+            + index
+            + "&q=*&size=0&query_filter="
+            + URLEncoder.encode(queryFilter, StandardCharsets.UTF_8);
+    Awaitility.await(expected + " hits in " + index)
+        .atMost(JOB_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    expected,
+                    MAPPER
+                        .readTree(request("GET", path, null, adminToken()).body())
+                        .path("hits")
+                        .path("total")
+                        .path("value")
+                        .asInt()));
+  }
+
+  /**
+   * The names from {@code all} that a search export of {@code index} filtered to {@code filtered}
+   * writes, in the order the CSV lists them.
+   */
+  private List<String> exportedNames(
+      String index, List<String> all, List<String> filtered, String paging) throws Exception {
+    String jobId =
+        startJob(
+            "GET",
+            "/v1/search/export/async?index="
+                + index
+                + "&q=*&sort_field=name.keyword&sort_order=asc&query_filter="
+                + URLEncoder.encode(nameFilter(filtered), StandardCharsets.UTF_8)
+                + paging,
+            null,
+            adminToken());
+    awaitJobStatus(jobId, "COMPLETED");
+    String csv = request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken()).body();
+    List<String> exported =
+        all.stream().filter(csv::contains).sorted(Comparator.comparingInt(csv::indexOf)).toList();
+    // Every data row is one of this test's metrics: an export that ignored the filter would add
+    // other assets' rows even when its first rows happen to be ours.
+    long dataRows = csv.lines().filter(line -> !line.isBlank()).count() - 1;
+    assertEquals(exported.size(), dataRows, csv);
+    return exported;
+  }
+
+  private String nameFilter(List<String> names) {
+    String terms =
+        names.stream()
+            .map(
+                name ->
+                    "{\"term\":{\"name.keyword\":\"%s\"}}".formatted(name.toLowerCase(Locale.ROOT)))
+            .collect(Collectors.joining(","));
+    return "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":[" + terms + "]}}]}}}";
   }
 
   @Test
