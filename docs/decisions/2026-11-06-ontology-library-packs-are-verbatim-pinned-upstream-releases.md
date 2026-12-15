@@ -60,7 +60,7 @@ An installation made before this amendment keeps its names. Reconcile matches a 
 
 **Access.** `OntologyResourceAccess.requireLibraryInstall`, the rule that authorizes a library install (edit on the ontology and create on each kind of definition), is public, so a caller outside the resource applies the same rule.
 
-`NativeOntologyPackSubclassIT` installs `gs1` and checks that a class of the same ontology can be put under `gs1-Product` with a `SUBCLASS_OF` axiom and that a class declared only in another ontology is refused as a parent.
+`NativeOntologyPackSubclassIT` installs a pack and checks that a class of the same ontology can be put under a class the pack installed with a `SUBCLASS_OF` axiom and that a class declared only in another ontology is refused as a parent.
 
 ## Amendment v7: every pack's planned counts are pinned; no pack is installed to prove it stores
 
@@ -90,11 +90,13 @@ is now checked without a database, for every pack including FIBO, in `BundledOnt
 
 `NativeOntologyPackInstallJobIT` still proves the install job on `sosa-ssn` through the worker
 (install, install again, a lost job resumed in 50-member slices, definitions that name each other
-across slices), and `NativeOntologyPackSubclassIT` installs `gs1` in seven slices.
+across slices), and `NativeOntologyPackSubclassIT` installs `sosa-ssn` to check that a person's class
+can be a kind of a class the pack installed. Both take the `NATIVE_ONTOLOGY_IMPORTS` lock instead of
+running alone.
 
-Two methods of `NativeOntologyPackInstallJobIT` were removed: a second real GS1 install
-(`NativeOntologyPackSubclassIT` already installs `gs1`; its one GS1-specific check, the single
-sub-property link the plan keeps, moved to the unit test) and a 2,600-member synthetic install,
+No test installs GS1 any more. Two methods of `NativeOntologyPackInstallJobIT` were removed: the
+real GS1 install (its one GS1-specific check, the single sub-property link the plan keeps, moved to
+the unit test) and a 2,600-member synthetic install,
 which `NativeOntologyCapacityPerfIT` already covers with a 2,000-member synthetic install through
 the job in every run.
 
