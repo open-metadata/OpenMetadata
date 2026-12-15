@@ -271,7 +271,7 @@ test.describe(
       'a memory owner reviews the conflict but may not retire a claim they do not own',
       migratedTo.split(
         'src/components/discovery/context-center/MemoryConflictCompare/MemoryConflictCompare.browser.test.tsx',
-        'ContextMemoryConflictReviewIT#approvingNeedsTheRightToSupersedeTheDisputedMemory'
+        'ContextMemoryConflictReviewIT#anAssigneeListsTheirConflictReviewsByType, ContextMemoryConflictReviewIT#approvingNeedsTheRightToSupersedeTheDisputedMemory, ContextMemoryConflictReviewIT#theOwnerOfTheReviewedMemoryMayRejectIt'
       ),
       async ({ browser, dataConsumerPage, dataStewardPage, viewOnlyPage }) => {
         const { apiContext, afterAction } = await createNewPage(browser);

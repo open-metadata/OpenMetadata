@@ -381,7 +381,7 @@ test.describe(
         `an admin ${verb} an unprocessed memory from its panel`,
         migratedTo.split(
           'src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.lifecycle.browser.test.tsx',
-          'ContextMemoryLifecycleIT#anUnprocessedMemoryCanBeRetired'
+          'ContextMemoryLifecycleIT#anUnprocessedMemoryIsDecidedByTheVersionGuardedStatusPatch'
         ),
         async ({ browser, page }) => {
           const { apiContext, afterAction } = await createNewPage(browser);

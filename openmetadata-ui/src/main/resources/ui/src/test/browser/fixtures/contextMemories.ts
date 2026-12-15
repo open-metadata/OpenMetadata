@@ -88,22 +88,51 @@ const compareBy =
 
 const matchesQuery = (memory: ContextMemory, q: string | null) =>
   !q ||
-  [memory.title, memory.question, memory.answer, memory.name].some((field) =>
+  [memory.title, memory.question, memory.answer, memory.summary].some((field) =>
     field?.toLowerCase().includes(q.toLowerCase())
   );
 
+// ContextMemorySearchVisibility#OWNER_PENDING_STATUSES
+const PENDING_STATUSES: Set<string> = new Set([
+  ContextMemoryStatus.Unprocessed,
+  ContextMemoryStatus.Draft,
+]);
+
+const isListedFor = (
+  memory: ContextMemory,
+  statuses: string[],
+  { user }: Persona
+) => {
+  const status = memory.entityStatus ?? ContextMemoryStatus.Approved;
+
+  return (
+    statuses.includes(status) &&
+    (!PENDING_STATUSES.has(status) ||
+      Boolean(user.isAdmin) ||
+      Boolean(memory.owners?.some((owner) => owner.id === user.id)))
+  );
+};
+
 /**
- * What ContextMemoryResource#list answers: `q` over title, question and
- * answer, `author` by owner id or name, `assets` by the primary entity,
- * `statuses` as a comma list (empty means every status), `pinned`, the sort,
- * then offset paging. `limit=0` requests only read the total for the count
- * cards and are not recorded as page requests.
+ * What ContextMemoryResource#list answers: `q` over title, question, answer
+ * and summary, `author` by owner id or name, `assets` by the primary entity,
+ * `statuses` as a comma list (absent means Approved only; Unprocessed and
+ * Draft memories only for their owners and admins), `pinned`, the sort, then
+ * offset paging. `limit=0` requests only read the total for the count cards
+ * and are not recorded as page requests.
  */
-const listMemories = (memories: ContextMemory[], url: URL) => {
+const listMemories = (
+  memories: ContextMemory[],
+  url: URL,
+  persona: Persona
+) => {
   const params = url.searchParams;
   const author = params.get('author');
   const asset = params.get('assets');
-  const statuses = (params.get('statuses') ?? '').split(',').filter(Boolean);
+  const requested = (params.get('statuses') ?? '').split(',').filter(Boolean);
+  const statuses = requested.length
+    ? requested
+    : [ContextMemoryStatus.Approved];
   const sortBy = params.get('sortBy') ?? 'updatedAt';
   const direction = params.get('sortOrder') === 'asc' ? 1 : -1;
   const keys = SORT_KEYS[sortBy] ?? SORT_KEYS.updatedAt;
@@ -118,11 +147,7 @@ const listMemories = (memories: ContextMemory[], url: URL) => {
         )
     )
     .filter((memory) => !asset || memory.primaryEntity?.id === asset)
-    .filter(
-      (memory) =>
-        !statuses.length ||
-        statuses.includes(memory.entityStatus ?? ContextMemoryStatus.Approved)
-    )
+    .filter((memory) => isListedFor(memory, statuses, persona))
     .filter(
       (memory) => params.get('pinned') !== 'true' || Boolean(memory.pinned)
     )
@@ -160,7 +185,7 @@ export const serveMemories = (
         lists.push(url);
       }
 
-      return HttpResponse.json(listMemories(memories, url));
+      return HttpResponse.json(listMemories(memories, url, persona));
     })
   );
   servePersona(persona, ({ resource, fqn, id }) => {
@@ -191,19 +216,23 @@ export const serveMemories = (
         body.name,
         userRef(persona),
         memoryId(900 + creates.length),
-        { ...body, owners: [userRef(persona)] } as Partial<ContextMemory>
+        {
+          ...body,
+          owners: body.owners?.length ? body.owners : [userRef(persona)],
+        } as Partial<ContextMemory>
       );
       memories.unshift(created);
 
       return HttpResponse.json(created, { status: 201 });
     }),
     http.delete(`${MEMORIES_API}/:id`, ({ params, request }) => {
+      const index = memories.findIndex((memory) => memory.id === params.id);
+      if (index < 0) {
+        return HttpResponse.json({ code: 404 }, { status: 404 });
+      }
       deletes.push(`${params.id}${new URL(request.url).search}`);
       // The list handler reads this array on every request: the next list omits it.
-      memories.splice(
-        memories.findIndex((memory) => memory.id === params.id),
-        1
-      );
+      memories.splice(index, 1);
 
       return HttpResponse.json({});
     })

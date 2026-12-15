@@ -115,8 +115,13 @@ const mirrorPatchesInList = (memories: ContextMemory[]) =>
   worker.use(
     http.patch(`${MEMORIES_API}/:id`, async ({ params, request }) => {
       const index = memories.findIndex((m) => m.id === params.id);
-      const ops = (await request.clone().json()) as Operation[];
-      memories[index] = applyPatch(deepClone(memories[index]), ops).newDocument;
+      if (index >= 0) {
+        const ops = (await request.clone().json()) as Operation[];
+        memories[index] = applyPatch(
+          deepClone(memories[index]),
+          ops
+        ).newDocument;
+      }
     })
   );
 

@@ -1053,7 +1053,7 @@ test.describe(
         'selecting "Most Used" actually reorders rows by the answers a memory was applied to',
         migratedTo.split(
           'src/pages/ContextCenterPage/ContextCenterMemoriesPage/ContextCenterMemoriesPage.list.browser.test.tsx',
-          'ContextMemoryIT#mostUsedRanksUncountedMemoriesByTheirRecordedUsage'
+          'ContextMemoryIT#mostUsedRanksCountedMemoriesAboveUncountedOnesWithMoreUsage, ContextMemoryIT#mostUsedRanksUncountedMemoriesByTheirRecordedUsage'
         ),
         async ({ browser, page }) => {
           test.slow();

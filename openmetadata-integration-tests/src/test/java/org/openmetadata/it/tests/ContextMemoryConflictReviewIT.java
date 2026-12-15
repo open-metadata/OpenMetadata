@@ -680,13 +680,20 @@ public class ContextMemoryConflictReviewIT {
     Conflict conflict = conflict(ns, "assigned");
     String taskId = openTask(conflict.reviewed()).getId().toString();
 
-    Map<String, String> reviews = openTasksAssignedToUser2(TaskEntityType.MemoryConflictReview);
+    Map<String, String> reviews =
+        openTasksAssignedTo(SdkClients.user2Client(), TaskEntityType.MemoryConflictReview);
 
     assertEquals(TaskEntityType.MemoryConflictReview.value(), reviews.get(taskId));
     assertTrue(
         reviews.values().stream().allMatch(TaskEntityType.MemoryConflictReview.value()::equals),
         "the type filter returns conflict reviews only");
-    assertFalse(openTasksAssignedToUser2(TaskEntityType.CustomTask).containsKey(taskId));
+    assertFalse(
+        openTasksAssignedTo(SdkClients.user2Client(), TaskEntityType.CustomTask)
+            .containsKey(taskId));
+    assertFalse(
+        openTasksAssignedTo(SdkClients.user1Client(), TaskEntityType.MemoryConflictReview)
+            .containsKey(taskId),
+        "a user owning neither memory is not asked to review");
   }
 
   @Test
@@ -829,7 +836,8 @@ public class ContextMemoryConflictReviewIT {
   }
 
   /** The type of each open task of {@code type} assigned to USER2, by task id. */
-  private static Map<String, String> openTasksAssignedToUser2(TaskEntityType type) {
+  private static Map<String, String> openTasksAssignedTo(
+      OpenMetadataClient client, TaskEntityType type) {
     RequestOptions options =
         RequestOptions.builder()
             .queryParam("type", type.value())
@@ -837,7 +845,7 @@ public class ContextMemoryConflictReviewIT {
             .queryParam("limit", "1000")
             .build();
     String response =
-        SdkClients.user2Client()
+        client
             .getHttpClient()
             .executeForString(HttpMethod.GET, "/v1/tasks/assigned", null, options);
     return StreamSupport.stream(JsonUtils.readTree(response).path("data").spliterator(), false)
