@@ -13,6 +13,7 @@ Databricks Query parser module
 """
 
 from abc import ABC
+from collections.abc import Iterator
 
 from metadata.generated.schema.entity.services.connections.database.databricksConnection import (
     DatabricksConnection,
@@ -20,6 +21,7 @@ from metadata.generated.schema.entity.services.connections.database.databricksCo
 from metadata.generated.schema.metadataIngestion.workflow import (
     Source as WorkflowSource,
 )
+from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.query_parser_source import QueryParserSource
@@ -57,3 +59,15 @@ class DatabricksQueryParserSource(QueryParserSource, ABC):
             result_limit=self.source_config.resultLimit,  # pyright: ignore[reportAttributeAccessIssue]
             query_history=self.service_connection.queryHistoryTable,
         )
+
+    def get_table_query(self) -> Iterator[TableQuery]:
+        """
+        Query text must not leave the customer's Databricks workspace, so neither
+        system.query.history nor a query log file is read: usage and query lineage
+        produce nothing. View lineage is unaffected.
+        """
+        logger.warning(
+            "Query history is not read for %s: usage and query lineage are not available",
+            self.service_connection.type.value,
+        )
+        return iter(())

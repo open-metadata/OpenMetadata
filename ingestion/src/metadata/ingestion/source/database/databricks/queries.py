@@ -34,10 +34,6 @@ DATABRICKS_SQL_STATEMENT = textwrap.dedent(
     """
 )
 
-DATABRICKS_SQL_STATEMENT_TEST = """
- SELECT statement_text from  {query_history} LIMIT 1
-"""
-
 DATABRICKS_VIEW_DEFINITIONS = textwrap.dedent(
     """
     select

@@ -52,17 +52,6 @@ UNITY_CATALOG_SQL_STATEMENT = textwrap.dedent(
 
 UNITY_CATALOG_GET_TABLE_DDL = "SHOW CREATE TABLE `{database}`.`{schema}`.`{table}`"
 
-UNITY_CATALOG_QUERY_HISTORY_PROBE = textwrap.dedent(
-    """
-    SELECT lineage.statement_id, history.statement_text
-    FROM system.access.table_lineage lineage
-    JOIN system.query.history history
-        ON lineage.statement_id = history.statement_id
-        AND lineage.workspace_id = history.workspace_id
-    WHERE 1=0
-    """
-)
-
 UNITY_CATALOG_NATIVE_LINEAGE = textwrap.dedent(
     """
     WITH table_edges AS (
