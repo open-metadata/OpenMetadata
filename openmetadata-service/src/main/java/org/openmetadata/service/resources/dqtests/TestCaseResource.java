@@ -126,7 +126,8 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
   private static final List<MetadataOperation> VIEW_TESTS_ONLY =
       List.of(MetadataOperation.VIEW_TESTS);
   // The followed tables go into one terms query, which Elasticsearch refuses past
-  // index.max_terms_count (65,536 by default): the read stops well short of it.
+  // index.max_terms_count (65,536 by default): the read stops well short of it
+  // (ADR:2026-12-16-data-quality-followed-filter-reads-at-most-10000-tables).
   static final int MAX_FOLLOWED_TABLES = 10_000;
   private final TestCaseMapper mapper = new TestCaseMapper();
   private final TestCaseResultMapper testCaseResultMapper = new TestCaseResultMapper();
