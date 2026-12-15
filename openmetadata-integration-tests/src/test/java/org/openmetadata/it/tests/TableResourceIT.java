@@ -3598,6 +3598,66 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     SdkClients.adminClient().tables().deleteCustomMetric(table.getId(), "custom_metric1");
   }
 
+  @Test
+  void putDelete_tableCustomMetricIsStoredUpdatedAndRemoved_200(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Table table = createEntity(createRequest(ns.prefix("table_metric_table"), ns));
+    final CustomMetric metric =
+        new CustomMetric().withName("row_total").withExpression("SELECT COUNT(*) FROM t");
+
+    client.tables().updateCustomMetric(table.getId(), metric);
+    assertEquals(List.of(metric.getExpression()), tableMetricExpressions(client, table));
+
+    client.tables().updateCustomMetric(table.getId(), metric.withExpression("SELECT 1 FROM t"));
+    assertEquals(List.of("SELECT 1 FROM t"), tableMetricExpressions(client, table));
+
+    client.tables().deleteCustomMetric(table.getId(), metric.getName());
+    assertEquals(List.of(), tableMetricExpressions(client, table));
+  }
+
+  @Test
+  void putDelete_columnCustomMetricIsStoredUpdatedAndRemoved_200(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Table table = createEntity(createRequest(ns.prefix("column_metric_table"), ns));
+    final String columnName = table.getColumns().getFirst().getName();
+    final CustomMetric metric =
+        new CustomMetric()
+            .withName("value_total")
+            .withColumnName(columnName)
+            .withExpression("SELECT SUM(value) FROM t");
+
+    client.tables().updateCustomMetric(table.getId(), metric);
+    assertEquals(List.of(metric.getExpression()), columnMetricExpressions(client, table));
+
+    client
+        .tables()
+        .updateCustomMetric(table.getId(), metric.withExpression("SELECT AVG(value) FROM t"));
+    assertEquals(List.of("SELECT AVG(value) FROM t"), columnMetricExpressions(client, table));
+
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.DELETE,
+            "/v1/tables/" + table.getId() + "/customMetric/" + columnName + "/" + metric.getName(),
+            null,
+            Void.class);
+    assertEquals(List.of(), columnMetricExpressions(client, table));
+  }
+
+  private List<String> tableMetricExpressions(OpenMetadataClient client, Table table) {
+    final Table stored = client.tables().get(table.getId().toString(), "customMetrics");
+    return metricExpressions(stored.getCustomMetrics());
+  }
+
+  private List<String> columnMetricExpressions(OpenMetadataClient client, Table table) {
+    final Table stored = client.tables().get(table.getId().toString(), "columns,customMetrics");
+    return metricExpressions(stored.getColumns().getFirst().getCustomMetrics());
+  }
+
+  private static List<String> metricExpressions(List<CustomMetric> metrics) {
+    return metrics == null ? List.of() : metrics.stream().map(CustomMetric::getExpression).toList();
+  }
+
   // ===================================================================
   // INHERITANCE AND RETENTION TESTS
   // ===================================================================

@@ -890,6 +890,58 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     assertEquals(PipelineSummary.LastRunStatus.FAILED, summary.getLastRunStatus());
   }
 
+  /** The landing page's pipeline status card reads one summary page per last-run status. */
+  @Test
+  void get_pipelineSummariesFilterByLastRunStatus_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final String namePrefix = ns.prefix("pipeline_summary_status");
+    final Pipeline failed =
+        createPipelineWithRun(client, service, namePrefix + "_failed", StatusType.Failed);
+    final Pipeline succeeded =
+        createPipelineWithRun(client, service, namePrefix + "_succeeded", StatusType.Successful);
+
+    final ResultList<PipelineSummary> failures =
+        listPipelineSummariesByStatus(client, service.getName(), namePrefix, StatusType.Failed);
+    final ResultList<PipelineSummary> successes =
+        listPipelineSummariesByStatus(client, service.getName(), namePrefix, StatusType.Successful);
+
+    assertEquals(1, failures.getPaging().getTotal());
+    assertEquals(failed.getId(), failures.getData().getFirst().getPipelineId());
+    assertEquals(
+        PipelineSummary.LastRunStatus.FAILED, failures.getData().getFirst().getLastRunStatus());
+    assertEquals(1, successes.getPaging().getTotal());
+    assertEquals(succeeded.getId(), successes.getData().getFirst().getPipelineId());
+  }
+
+  private Pipeline createPipelineWithRun(
+      OpenMetadataClient client, PipelineService service, String name, StatusType runStatus) {
+    final Pipeline pipeline =
+        createEntity(
+            new CreatePipeline().withName(name).withService(service.getFullyQualifiedName()));
+    client
+        .pipelines()
+        .addPipelineStatus(
+            pipeline.getFullyQualifiedName(),
+            new PipelineStatus()
+                .withTimestamp(System.currentTimeMillis())
+                .withExecutionStatus(runStatus));
+    return pipeline;
+  }
+
+  private ResultList<PipelineSummary> listPipelineSummariesByStatus(
+      OpenMetadataClient client, String service, String search, StatusType status) {
+    final String path =
+        "/v1/pipelines/summary?service="
+            + encodeQueryValue(service)
+            + "&search="
+            + encodeQueryValue(search)
+            + "&status="
+            + status.value();
+    final String response = client.getHttpClient().executeForString(HttpMethod.GET, path, null);
+    return JsonUtils.readValue(response, new TypeReference<ResultList<PipelineSummary>>() {});
+  }
+
   /**
    * Airflow keys a run by its logical date. A backfill of a 30-day-old slot that ran last is the
    * latest run; a run keyed now that started two hours ago is not

@@ -27,6 +27,7 @@
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { ODCS_EXPORT_VERSIONS } from '../../../constants/DataContract.constants';
 import {
   DataContract,
   MaxLatencyUnit,
@@ -941,6 +942,98 @@ describe('ODCS import and export', suiteTimeout(120_000), () => {
       expect(yaml).not.toContain('createdBy');
       // The ODCS export goes to the server; this one is built in the page.
       expect(server.exports).toEqual([]);
+    });
+
+    // The page side of playwright/e2e/Pages/ODCSExportVersions.spec.ts; that
+    // the server writes each version is DataContractResourceIT's
+    // testNativeCustomPropertiesExportAsValidOdcsAcrossAllRoutes.
+    describe('the ODCS export version', () => {
+      const exportModal = () => page.getByTestId('odcs-export-modal');
+      const versionPicker = () =>
+        exportModal().getByRole('button', { name: /Version/ });
+
+      const openExport = async () => {
+        await openActions();
+        await userEvent.click(page.getByTestId('export-odcs-contract-button'));
+
+        await expect.element(versionPicker()).toHaveTextContent('v3.1.0');
+      };
+
+      const pickVersion = async (version: string) => {
+        await userEvent.click(versionPicker());
+        await userEvent.click(
+          page.getByRole('option', { name: version, exact: true })
+        );
+
+        await expect.element(versionPicker()).toHaveTextContent(version);
+      };
+
+      beforeEach(() => {
+        // Answers with the version asked for, so the download shows the page
+        // saved what the server sent.
+        worker.use(
+          http.get('/api/v1/dataContracts/:id/odcs/yaml', ({ request }) => {
+            const url = new URL(request.url);
+            server.exports.push({
+              path: url.pathname,
+              params: url.searchParams,
+            });
+
+            return HttpResponse.text(
+              `apiVersion: ${url.searchParams.get('odcsVersion')}\n`
+            );
+          })
+        );
+      });
+
+      test('v3.1.0 is exported by default', async () => {
+        await openExport();
+        await userEvent.click(exportModal().getByTestId('confirm-odcs-export'));
+
+        await expect.poll(() => downloads.files).toHaveLength(1);
+
+        expect(server.exports.map((e) => e.params.get('odcsVersion'))).toEqual([
+          'v3.1.0',
+        ]);
+        expect(downloads.files[0]).toMatch(/\.odcs\.yaml$/);
+        expect(await exported[0].text()).toBe('apiVersion: v3.1.0\n');
+      });
+
+      test.each(ODCS_EXPORT_VERSIONS)(
+        '%s can be picked, and Cancel closes without exporting',
+        async (version) => {
+          await openExport();
+          await pickVersion(version);
+          await userEvent.click(
+            exportModal().getByRole('button', { name: 'Cancel', exact: true })
+          );
+
+          await expect.element(exportModal()).not.toBeInTheDocument();
+
+          await networkIdle();
+
+          expect(server.exports).toEqual([]);
+        }
+      );
+
+      test.each(ODCS_EXPORT_VERSIONS)(
+        '%s is asked for and downloaded when picked',
+        async (version) => {
+          await openExport();
+          await pickVersion(version);
+          await userEvent.click(
+            exportModal().getByTestId('confirm-odcs-export')
+          );
+
+          await expect.poll(() => downloads.files).toHaveLength(1);
+
+          expect(
+            server.exports.map((e) => e.params.get('odcsVersion'))
+          ).toEqual([version]);
+          expect(downloads.files[0]).toMatch(/\.odcs\.yaml$/);
+          expect(await exported[0].text()).toBe(`apiVersion: ${version}\n`);
+        }
+      );
     });
   });
 });
