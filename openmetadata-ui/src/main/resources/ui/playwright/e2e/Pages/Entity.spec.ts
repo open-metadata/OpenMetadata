@@ -58,13 +58,45 @@ const BROWSER_TESTS = 'src/test/browser/entity-matrix';
 const ADMIN_TESTS = `${BROWSER_TESTS}/EntityAdmin.*.browser.test.tsx`;
 const PANEL_TESTS = `${BROWSER_TESTS}/EntityColumnPanel.*.browser.test.tsx`;
 const PANEL_FLOWS = migratedTo.browser(PANEL_TESTS);
+const ROW_PICKERS = migratedTo.browser(
+  `${BROWSER_TESTS}/EntityRowPickers.browser.test.tsx`
+);
+const COLUMN_PANEL_TABLE = migratedTo.browser(
+  `${BROWSER_TESTS}/EntityColumnPanel.Table.browser.test.tsx`
+);
+
+/**
+ * The header edits' page half is in the persona contracts (tier, tags and
+ * glossary terms in `EntityDataSteward.*`, certification in `EntityAdmin.*`;
+ * Explore's quick filters in `explore/ExploreQuickFilters.browser.test.tsx`).
+ * What the edit does to the Explore filter for it is EntityPageSearchIT's.
+ */
+const SEARCH_IT = 'EntityPageSearchIT';
+const EDITS_IT = `${SEARCH_IT}#tierTagGlossaryTermAndCertificationEditsMoveTheAssetBetweenQuickFilters`;
+const stewardEdits = (key: string) =>
+  migratedTo.split(
+    `${BROWSER_TESTS}/EntityDataSteward.${key.replaceAll(
+      ' ',
+      ''
+    )}.browser.test.tsx`,
+    EDITS_IT
+  );
+const adminEdits = (key: string) =>
+  migratedTo.split(
+    `${BROWSER_TESTS}/EntityAdmin.${key.replaceAll(' ', '')}.browser.test.tsx`,
+    EDITS_IT
+  );
+/** Follow on the page, the asset in the home page's following widget, un-follow. */
+const FOLLOW_FLOW = migratedTo.split(
+  `${BROWSER_TESTS}/EntityFollowWidget.browser.test.tsx`,
+  `${SEARCH_IT}#followedAssetIsInItsFollowersSearchUntilUnfollowed`
+);
 
 /**
  * Where each delete's server half is asserted: the UI deletes through the async
  * endpoint, so BaseEntityIT#delete_async_soft_delete (async soft delete, then
  * restore; the hard delete is delete_async_with_recursive_hardDelete), as
- * inherited by each type's IT. Table stays the real-server delete flow;
- * Directory, File and Spreadsheet have no async delete IT.
+ * inherited by each type's IT. Table stays the real-server delete flow.
  */
 const DELETE_ITS: Record<string, string> = {
   'Api Endpoint': 'APIEndpointResourceIT#delete_async_soft_delete',
@@ -80,6 +112,9 @@ const DELETE_ITS: Record<string, string> = {
   Metric: 'MetricResourceIT#delete_async_soft_delete',
   Chart: 'ChartResourceIT#delete_async_soft_delete',
   Worksheet: 'WorksheetResourceIT#delete_async_soft_delete',
+  Directory: 'DirectoryResourceIT#delete_async_soft_delete',
+  File: 'FileResourceIT#delete_async_soft_delete',
+  Spreadsheet: 'SpreadsheetResourceIT#delete_async_soft_delete',
 };
 
 const entities = {
@@ -185,7 +220,7 @@ pickEntityMatrix(
      * Tests tier management on entities
      * @description Tests assigning a tier to an entity, updating it to a different tier, and removing the tier
      */
-    test('Tier Add, Update and Remove', async ({ page }) => {
+    test('Tier Add, Update and Remove', stewardEdits(key), async ({ page }) => {
       await entity.tier(
         page,
         'Tier1',
@@ -199,7 +234,7 @@ pickEntityMatrix(
      * Tests certification management on entities
      * @description Tests adding a certification badge to an entity, updating it to a different certification, and removing it
      */
-    test('Certification Add Remove', async ({ page }) => {
+    test('Certification Add Remove', adminEdits(key), async ({ page }) => {
       await entity.certification(
         page,
         EntityDataClass.certificationTag1,
@@ -212,7 +247,7 @@ pickEntityMatrix(
      * Tests tag management on entities
      * @description Tests adding tags to an entity, updating the tag selection, and removing tags
      */
-    test('Tag Add, Update and Remove', async ({ page }) => {
+    test('Tag Add, Update and Remove', stewardEdits(key), async ({ page }) => {
       test.slow(true);
 
       await entity.tag(
@@ -228,16 +263,20 @@ pickEntityMatrix(
      * Tests glossary term management on entities
      * @description Tests assigning glossary terms to an entity, updating term selection, and removing glossary terms
      */
-    test('Glossary Term Add, Update and Remove', async ({ page }) => {
-      test.slow(true);
+    test(
+      'Glossary Term Add, Update and Remove',
+      stewardEdits(key),
+      async ({ page }) => {
+        test.slow(true);
 
-      await entity.glossaryTerm(
-        page,
-        EntityDataClass.glossaryTerm1.responseData,
-        EntityDataClass.glossaryTerm2.responseData,
-        entity
-      );
-    });
+        await entity.glossaryTerm(
+          page,
+          EntityDataClass.glossaryTerm1.responseData,
+          EntityDataClass.glossaryTerm2.responseData,
+          entity
+        );
+      }
+    );
 
     if (
       ![
@@ -255,7 +294,7 @@ pickEntityMatrix(
        */
       test(
         'Tag and Glossary Selector should close vice versa',
-        isUndefined(entity.childrenTabId) ? {} : PANEL_FLOWS,
+        isUndefined(entity.childrenTabId) ? ROW_PICKERS : PANEL_FLOWS,
         async ({ page }) => {
           test.slow(true);
 
@@ -319,274 +358,278 @@ pickEntityMatrix(
     // Run only if entity has children
     if (!isUndefined(entity.childrenTabId)) {
       if (entity.type === 'Table') {
-        test('Column detail panel - Data Quality tab shows test cases', async ({
-          page,
-        }) => {
-          test.slow();
+        test(
+          'Column detail panel - Data Quality tab shows test cases',
+          COLUMN_PANEL_TABLE,
+          async ({ page }) => {
+            test.slow();
 
-          const { apiContext, afterAction } = await getApiContext(page);
-          const tableEntity = entity as TableClass;
-          const tableFQN = entity.entityResponseData?.['fullyQualifiedName'];
-          const columnName = tableEntity.columnsName[0];
-          let testCase1Name = '';
-          let testCase2Name = '';
+            const { apiContext, afterAction } = await getApiContext(page);
+            const tableEntity = entity as TableClass;
+            const tableFQN = entity.entityResponseData?.['fullyQualifiedName'];
+            const columnName = tableEntity.columnsName[0];
+            let testCase1Name = '';
+            let testCase2Name = '';
 
-          try {
-            await tableEntity.createTestSuiteAndPipelines(apiContext);
+            try {
+              await tableEntity.createTestSuiteAndPipelines(apiContext);
 
-            const testCase1 = await tableEntity.createTestCase(apiContext, {
-              name: `pw_col_dq_success_${uuid()}`,
-              entityLink: `<#E::table::${tableFQN}::columns::${columnName}>`,
-              testDefinition: 'columnValuesToBeBetween',
-              parameterValues: [
-                { name: 'minValue', value: 1 },
-                { name: 'maxValue', value: 10 },
-              ],
-            });
-
-            const testCase2 = await tableEntity.createTestCase(apiContext, {
-              name: `pw_col_dq_failed_${uuid()}`,
-              entityLink: `<#E::table::${tableFQN}::columns::${columnName}>`,
-              testDefinition: 'columnValuesToBeBetween',
-              parameterValues: [
-                { name: 'minValue', value: 100 },
-                { name: 'maxValue', value: 200 },
-              ],
-            });
-
-            testCase1Name = testCase1.name;
-            testCase2Name = testCase2.name;
-
-            await tableEntity.addTestCaseResult(
-              apiContext,
-              testCase1.fullyQualifiedName,
-              { testCaseStatus: 'Success', timestamp: getCurrentMillis() }
-            );
-
-            await tableEntity.addTestCaseResult(
-              apiContext,
-              testCase2.fullyQualifiedName,
-              {
-                testCaseStatus: 'Failed',
-                result: 'Column value length exceeded maximum',
-                timestamp: getCurrentMillis(),
-              }
-            );
-
-            await test.step('Open column detail panel and navigate to DQ tab', async () => {
-              await redirectToHomePage(page);
-              await entity.visitEntityPage(page);
-
-              await page.getByTestId(entity.childrenTabId ?? '').click();
-              await waitForAllLoadersToDisappear(page);
-
-              await openColumnDetailPanel({
-                page,
-                rowSelector,
-                columnId: entity.childrenSelectorId ?? '',
-                columnNameTestId: 'column-name',
-                entityType: entity.type as EntityType,
+              const testCase1 = await tableEntity.createTestCase(apiContext, {
+                name: `pw_col_dq_success_${uuid()}`,
+                entityLink: `<#E::table::${tableFQN}::columns::${columnName}>`,
+                testDefinition: 'columnValuesToBeBetween',
+                parameterValues: [
+                  { name: 'minValue', value: 1 },
+                  { name: 'maxValue', value: 10 },
+                ],
               });
 
-              const dqTabResponsePromise = page.waitForResponse((response) =>
-                response.url().includes('/api/v1/dataQuality/testCases')
-              );
-              await page.getByTestId('data-quality-tab').click();
-              const dqTabResponse = await dqTabResponsePromise;
-              expect(dqTabResponse.status()).toBe(200);
-              await waitForAllLoadersToDisappear(page);
-            });
-
-            await test.step('Verify stat cards and filter by failed', async () => {
-              const panelContainer = page.locator('.column-detail-panel');
-              const dqContent = panelContainer.locator(
-                '.data-quality-tab-container'
-              );
-
-              await expect(dqContent).toBeVisible();
-
-              const successStat = panelContainer.locator(
-                '[data-testid="data-quality-stat-card-success"]'
-              );
-              const failedStat = panelContainer.locator(
-                '[data-testid="data-quality-stat-card-failed"]'
-              );
-
-              await expect(successStat).toBeVisible();
-              await expect(failedStat).toBeVisible();
-
-              await expect(successStat).toHaveText('1Passed');
-              await expect(failedStat).toHaveText('1Failed');
-
-              await clickDataQualityStatCard(page, 'failed');
-
-              const testCaseCardsSection = dqContent.locator(
-                '.test-case-cards-section'
-              );
-
-              await expect(testCaseCardsSection).toBeVisible();
-
-              const failedCards =
-                testCaseCardsSection.locator('.test-case-card');
-
-              await expect(failedCards).toHaveCount(1);
-              await expect(
-                failedCards.locator('.test-case-name')
-              ).toContainText(testCase2Name);
-            });
-
-            await test.step('Filter by success and verify test case card', async () => {
-              const panelContainer = page.locator('.column-detail-panel');
-              const dqContent = panelContainer.locator(
-                '.data-quality-tab-container'
-              );
-              await clickDataQualityStatCard(page, 'success');
-
-              const testCaseCardsSection = dqContent.locator(
-                '.test-case-cards-section'
-              );
-              const successCards =
-                testCaseCardsSection.locator('.test-case-card');
-
-              await expect(successCards).toHaveCount(1);
-              await expect(
-                successCards.first().locator('.test-case-name')
-              ).toContainText(testCase1Name);
-
-              await closeColumnDetailPanel(page);
-            });
-          } finally {
-            await afterAction();
-          }
-        });
-
-        test('Column detail panel - Data Quality Incidents tab', async ({
-          page,
-        }) => {
-          test.slow();
-
-          const { apiContext, afterAction } = await getApiContext(page);
-          const tableEntity = entity as TableClass;
-          const tableFQN = entity.entityResponseData?.['fullyQualifiedName'];
-          const columnName = tableEntity.columnsName[0];
-
-          try {
-            await tableEntity.createTestSuiteAndPipelines(apiContext);
-
-            const testCase = await tableEntity.createTestCase(apiContext, {
-              name: `pw_col_incident_${uuid()}`,
-              entityLink: `<#E::table::${tableFQN}::columns::${columnName}>`,
-              testDefinition: 'columnValuesToBeBetween',
-              parameterValues: [
-                { name: 'minValue', value: 100 },
-                { name: 'maxValue', value: 200 },
-              ],
-            });
-
-            await tableEntity.addTestCaseResult(
-              apiContext,
-              testCase.fullyQualifiedName,
-              {
-                testCaseStatus: 'Failed',
-                result: 'Column value length exceeded maximum',
-                timestamp: getCurrentMillis(),
-              }
-            );
-
-            await test.step('Open column detail panel and navigate to Incidents tab', async () => {
-              await redirectToHomePage(page);
-              await entity.visitEntityPage(page);
-
-              await page.getByTestId(entity.childrenTabId ?? '').click();
-              await waitForAllLoadersToDisappear(page);
-
-              await openColumnDetailPanel({
-                page,
-                rowSelector,
-                columnId: entity.childrenSelectorId ?? '',
-                columnNameTestId: 'column-name',
-                entityType: entity.type as EntityType,
+              const testCase2 = await tableEntity.createTestCase(apiContext, {
+                name: `pw_col_dq_failed_${uuid()}`,
+                entityLink: `<#E::table::${tableFQN}::columns::${columnName}>`,
+                testDefinition: 'columnValuesToBeBetween',
+                parameterValues: [
+                  { name: 'minValue', value: 100 },
+                  { name: 'maxValue', value: 200 },
+                ],
               });
 
-              const dqTabResponsePromise = page.waitForResponse((response) =>
-                response.url().includes('/api/v1/dataQuality/testCases')
-              );
-              await page.getByTestId('data-quality-tab').click();
-              const dqTabResponse = await dqTabResponsePromise;
-              expect(dqTabResponse.status()).toBe(200);
+              testCase1Name = testCase1.name;
+              testCase2Name = testCase2.name;
 
-              await waitForAllLoadersToDisappear(page);
-
-              const dqContent = page
-                .locator('.column-detail-panel')
-                .locator('.data-quality-tab-container');
-
-              await expect(dqContent).toBeVisible();
-
-              await dqContent
-                .locator('.data-quality-tabs')
-                .getByRole('tab', { name: /incidents/i })
-                .click();
-              await waitForAllLoadersToDisappear(page);
-            });
-
-            await test.step('Verify incidents stats container and cards', async () => {
-              const panelContainer = page.locator('.column-detail-panel');
-              const dqContent = panelContainer.locator(
-                '.data-quality-tab-container'
-              );
-              const incidentsTabContent = dqContent.locator(
-                '.incidents-tab-content'
+              await tableEntity.addTestCaseResult(
+                apiContext,
+                testCase1.fullyQualifiedName,
+                { testCaseStatus: 'Success', timestamp: getCurrentMillis() }
               );
 
-              await expect(incidentsTabContent).toBeVisible();
-
-              const incidentStatsContainer = incidentsTabContent.locator(
-                '.incidents-stats-container'
+              await tableEntity.addTestCaseResult(
+                apiContext,
+                testCase2.fullyQualifiedName,
+                {
+                  testCaseStatus: 'Failed',
+                  result: 'Column value length exceeded maximum',
+                  timestamp: getCurrentMillis(),
+                }
               );
 
-              await expect(incidentStatsContainer).toBeVisible();
+              await test.step('Open column detail panel and navigate to DQ tab', async () => {
+                await redirectToHomePage(page);
+                await entity.visitEntityPage(page);
 
-              await expect(
-                incidentStatsContainer.locator('.incident-stat-card.new-card')
-              ).toBeVisible();
-              await expect(
-                incidentStatsContainer.locator('.incident-stat-card.ack-card')
-              ).toBeVisible();
-              await expect(
-                incidentStatsContainer.locator(
-                  '.incident-stat-card.assigned-card'
-                )
-              ).toBeVisible();
-              await expect(
-                incidentStatsContainer.locator('.resolved-section')
-              ).toBeVisible();
+                await page.getByTestId(entity.childrenTabId ?? '').click();
+                await waitForAllLoadersToDisappear(page);
 
-              const incidentCardsSection = incidentsTabContent.locator(
-                '.incident-cards-section'
-              );
+                await openColumnDetailPanel({
+                  page,
+                  rowSelector,
+                  columnId: entity.childrenSelectorId ?? '',
+                  columnNameTestId: 'column-name',
+                  entityType: entity.type as EntityType,
+                });
 
-              await expect(incidentCardsSection).toBeVisible();
+                const dqTabResponsePromise = page.waitForResponse((response) =>
+                  response.url().includes('/api/v1/dataQuality/testCases')
+                );
+                await page.getByTestId('data-quality-tab').click();
+                const dqTabResponse = await dqTabResponsePromise;
+                expect(dqTabResponse.status()).toBe(200);
+                await waitForAllLoadersToDisappear(page);
+              });
 
-              const incidentCards =
-                incidentCardsSection.locator('.test-case-card');
-              const cardCount = await incidentCards.count();
+              await test.step('Verify stat cards and filter by failed', async () => {
+                const panelContainer = page.locator('.column-detail-panel');
+                const dqContent = panelContainer.locator(
+                  '.data-quality-tab-container'
+                );
 
-              if (cardCount > 0) {
-                const assigneeSection = incidentCards
-                  .first()
-                  .locator('.test-case-detail-item')
-                  .filter({ hasText: /assignee/i });
+                await expect(dqContent).toBeVisible();
 
-                await expect(assigneeSection).toBeVisible();
-              }
+                const successStat = panelContainer.locator(
+                  '[data-testid="data-quality-stat-card-success"]'
+                );
+                const failedStat = panelContainer.locator(
+                  '[data-testid="data-quality-stat-card-failed"]'
+                );
 
-              await closeColumnDetailPanel(page);
-            });
-          } finally {
-            await afterAction();
+                await expect(successStat).toBeVisible();
+                await expect(failedStat).toBeVisible();
+
+                await expect(successStat).toHaveText('1Passed');
+                await expect(failedStat).toHaveText('1Failed');
+
+                await clickDataQualityStatCard(page, 'failed');
+
+                const testCaseCardsSection = dqContent.locator(
+                  '.test-case-cards-section'
+                );
+
+                await expect(testCaseCardsSection).toBeVisible();
+
+                const failedCards =
+                  testCaseCardsSection.locator('.test-case-card');
+
+                await expect(failedCards).toHaveCount(1);
+                await expect(
+                  failedCards.locator('.test-case-name')
+                ).toContainText(testCase2Name);
+              });
+
+              await test.step('Filter by success and verify test case card', async () => {
+                const panelContainer = page.locator('.column-detail-panel');
+                const dqContent = panelContainer.locator(
+                  '.data-quality-tab-container'
+                );
+                await clickDataQualityStatCard(page, 'success');
+
+                const testCaseCardsSection = dqContent.locator(
+                  '.test-case-cards-section'
+                );
+                const successCards =
+                  testCaseCardsSection.locator('.test-case-card');
+
+                await expect(successCards).toHaveCount(1);
+                await expect(
+                  successCards.first().locator('.test-case-name')
+                ).toContainText(testCase1Name);
+
+                await closeColumnDetailPanel(page);
+              });
+            } finally {
+              await afterAction();
+            }
           }
-        });
+        );
+
+        test(
+          'Column detail panel - Data Quality Incidents tab',
+          COLUMN_PANEL_TABLE,
+          async ({ page }) => {
+            test.slow();
+
+            const { apiContext, afterAction } = await getApiContext(page);
+            const tableEntity = entity as TableClass;
+            const tableFQN = entity.entityResponseData?.['fullyQualifiedName'];
+            const columnName = tableEntity.columnsName[0];
+
+            try {
+              await tableEntity.createTestSuiteAndPipelines(apiContext);
+
+              const testCase = await tableEntity.createTestCase(apiContext, {
+                name: `pw_col_incident_${uuid()}`,
+                entityLink: `<#E::table::${tableFQN}::columns::${columnName}>`,
+                testDefinition: 'columnValuesToBeBetween',
+                parameterValues: [
+                  { name: 'minValue', value: 100 },
+                  { name: 'maxValue', value: 200 },
+                ],
+              });
+
+              await tableEntity.addTestCaseResult(
+                apiContext,
+                testCase.fullyQualifiedName,
+                {
+                  testCaseStatus: 'Failed',
+                  result: 'Column value length exceeded maximum',
+                  timestamp: getCurrentMillis(),
+                }
+              );
+
+              await test.step('Open column detail panel and navigate to Incidents tab', async () => {
+                await redirectToHomePage(page);
+                await entity.visitEntityPage(page);
+
+                await page.getByTestId(entity.childrenTabId ?? '').click();
+                await waitForAllLoadersToDisappear(page);
+
+                await openColumnDetailPanel({
+                  page,
+                  rowSelector,
+                  columnId: entity.childrenSelectorId ?? '',
+                  columnNameTestId: 'column-name',
+                  entityType: entity.type as EntityType,
+                });
+
+                const dqTabResponsePromise = page.waitForResponse((response) =>
+                  response.url().includes('/api/v1/dataQuality/testCases')
+                );
+                await page.getByTestId('data-quality-tab').click();
+                const dqTabResponse = await dqTabResponsePromise;
+                expect(dqTabResponse.status()).toBe(200);
+
+                await waitForAllLoadersToDisappear(page);
+
+                const dqContent = page
+                  .locator('.column-detail-panel')
+                  .locator('.data-quality-tab-container');
+
+                await expect(dqContent).toBeVisible();
+
+                await dqContent
+                  .locator('.data-quality-tabs')
+                  .getByRole('tab', { name: /incidents/i })
+                  .click();
+                await waitForAllLoadersToDisappear(page);
+              });
+
+              await test.step('Verify incidents stats container and cards', async () => {
+                const panelContainer = page.locator('.column-detail-panel');
+                const dqContent = panelContainer.locator(
+                  '.data-quality-tab-container'
+                );
+                const incidentsTabContent = dqContent.locator(
+                  '.incidents-tab-content'
+                );
+
+                await expect(incidentsTabContent).toBeVisible();
+
+                const incidentStatsContainer = incidentsTabContent.locator(
+                  '.incidents-stats-container'
+                );
+
+                await expect(incidentStatsContainer).toBeVisible();
+
+                await expect(
+                  incidentStatsContainer.locator('.incident-stat-card.new-card')
+                ).toBeVisible();
+                await expect(
+                  incidentStatsContainer.locator('.incident-stat-card.ack-card')
+                ).toBeVisible();
+                await expect(
+                  incidentStatsContainer.locator(
+                    '.incident-stat-card.assigned-card'
+                  )
+                ).toBeVisible();
+                await expect(
+                  incidentStatsContainer.locator('.resolved-section')
+                ).toBeVisible();
+
+                const incidentCardsSection = incidentsTabContent.locator(
+                  '.incident-cards-section'
+                );
+
+                await expect(incidentCardsSection).toBeVisible();
+
+                const incidentCards =
+                  incidentCardsSection.locator('.test-case-card');
+                const cardCount = await incidentCards.count();
+
+                if (cardCount > 0) {
+                  const assigneeSection = incidentCards
+                    .first()
+                    .locator('.test-case-detail-item')
+                    .filter({ hasText: /assignee/i });
+
+                  await expect(assigneeSection).toBeVisible();
+                }
+
+                await closeColumnDetailPanel(page);
+              });
+            } finally {
+              await afterAction();
+            }
+          }
+        );
       }
     }
 
@@ -594,7 +637,7 @@ pickEntityMatrix(
      * Tests entity following functionality
      * @description Tests following an entity and unfollowing it, verifying follow state changes
      */
-    test(`Follow & Un-follow entity`, async ({ page }) => {
+    test(`Follow & Un-follow entity`, FOLLOW_FLOW, async ({ page }) => {
       test.slow(true);
 
       const entityName =

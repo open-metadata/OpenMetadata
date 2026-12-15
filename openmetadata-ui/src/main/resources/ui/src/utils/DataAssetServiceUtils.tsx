@@ -10,8 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import defaultServiceLogo from '@openmetadata/ui-core-components/svg/icons-custom/default-service-icon.svg';
 import { startCase } from 'lodash';
+import defaultServiceLogo from '../assets/img/service-icon-default.webp';
 import { ExplorePageTabs } from '../enums/Explore.enum';
 import { APIServiceType } from '../generated/entity/services/apiService';
 import { DashboardServiceType } from '../generated/entity/services/dashboardService';

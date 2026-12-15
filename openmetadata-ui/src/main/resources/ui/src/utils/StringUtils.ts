@@ -117,7 +117,7 @@ export const getQueryWithSlash = (query: string): string => {
   return result;
 };
 
-const SAFE_URL_PROTOCOLS = ['http:', 'https:'];
+const SAFE_URL_PROTOCOLS = new Set(['http:', 'https:']);
 
 /**
  * Returns the URL only when it is an absolute http(s) URL, otherwise undefined.
@@ -130,7 +130,7 @@ export const getSafeHttpUrl = (url?: string): string | undefined => {
   }
 
   try {
-    return SAFE_URL_PROTOCOLS.includes(new URL(url).protocol) ? url : undefined;
+    return SAFE_URL_PROTOCOLS.has(new URL(url).protocol) ? url : undefined;
   } catch {
     return undefined;
   }

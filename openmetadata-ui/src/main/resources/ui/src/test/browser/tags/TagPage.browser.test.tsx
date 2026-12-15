@@ -17,6 +17,7 @@
  * the server applies the edits, and refuses them to a role without the
  * operation, is TagResourceIT's job.
  */
+import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
@@ -25,6 +26,7 @@ import {
   USERS,
 } from '../entity-matrix/entityMatrix';
 import { ADMIN, DATA_CONSUMER, DATA_STEWARD } from '../fixtures/personas';
+import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
 import { suiteTimeout } from '../timeouts';
@@ -190,6 +192,16 @@ describe('Tag page', suiteTimeout(150_000), () => {
 
   test('deleting the tag hard-deletes it and opens its classification', async () => {
     const server = serveTagPage(TAG, CLASSIFICATION, ADMIN);
+    // The delete opens the classification's page, which lists the
+    // classifications and the classification's remaining tags.
+    worker.use(
+      http.get('/api/v1/classifications', () =>
+        HttpResponse.json({ data: [CLASSIFICATION], paging: { total: 1 } })
+      ),
+      http.get('/api/v1/tags', () =>
+        HttpResponse.json({ data: [], paging: { total: 0 } })
+      )
+    );
     await openTagPage(TAG, ADMIN);
 
     await openManageItem('Delete');

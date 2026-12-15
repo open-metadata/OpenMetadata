@@ -394,7 +394,7 @@ public class PIIMasker {
     return new TestCaseMasker(authorizer, securityContext).shouldMask(testCase);
   }
 
-  private static TestCase maskTestCase(TestCase testCase) {
+  public static TestCase maskTestCase(TestCase testCase) {
     maskTestCaseFields(testCase);
     testCase.setName(flagMaskedName(testCase.getName()));
     return testCase;

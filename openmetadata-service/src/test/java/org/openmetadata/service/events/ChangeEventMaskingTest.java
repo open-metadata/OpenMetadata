@@ -59,6 +59,23 @@ class ChangeEventMaskingTest {
   }
 
   @Test
+  void aCopyKeepsTheDomainsTheRecursiveFlagAndTheIncrementalChangeDescription() {
+    final UUID domain = UUID.randomUUID();
+    final ChangeDescription incremental = new ChangeDescription().withPreviousVersion(0.1);
+    final ChangeEvent original =
+        userEvent(bot())
+            .withDomains(List.of(domain))
+            .withRecursive(true)
+            .withIncrementalChangeDescription(incremental);
+
+    final ChangeEvent copy = ChangeEventHandler.copyChangeEvent(original);
+
+    assertEquals(List.of(domain), copy.getDomains());
+    assertEquals(true, copy.getRecursive());
+    assertEquals(incremental, copy.getIncrementalChangeDescription());
+  }
+
+  @Test
   void aBotsTokenLeavesAnEntityHeldAsAnObject() {
     final String stored = ChangeEventMasking.masked(JsonUtils.pojoToJson(userEvent(bot())));
 

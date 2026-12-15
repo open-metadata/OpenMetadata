@@ -391,7 +391,7 @@ const TaskFeedCardFromTask = ({
   const renderTaskFooter = () => (
     <Box
       align="center"
-      className="task-feed-card-footer w-full tw:gap-y-3"
+      className="task-feed-card-footer w-full tw:mt-0.5 tw:gap-y-3"
       justify="between"
       wrap="wrap">
       <Box align="center" gap={4}>

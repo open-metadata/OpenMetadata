@@ -12,7 +12,6 @@
  */
 import { Locator, mergeTests, Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
-import { migratedTo } from '../../constant/migration';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { test as isolatedUserTest } from '../../support/fixtures/isolatedUser';
 import {
@@ -489,44 +488,4 @@ test.describe('Persona Overview card', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await savePageLayout(adminPage);
     });
   });
-
-  test(
-    'keeps the Overview card widgets inside the card, above the add-widget slot',
-    migratedTo.browser(
-      'src/test/browser/customize-page/PersonaOverviewCard.browser.test.tsx'
-    ),
-    async ({ adminPage }) => {
-      await openCustomizePage(adminPage, 'GlossaryTerm');
-
-      const card = adminPage.locator(OVERVIEW_CARD);
-      const relatedTerms = card.locator(byId('KnowledgePanel.RelatedTerms'));
-      const addWidgetSlot = adminPage.getByTestId(
-        'ExtraWidget.EmptyWidgetPlaceholder'
-      );
-
-      await expect(relatedTerms).toBeVisible();
-      await expect(addWidgetSlot).toBeVisible();
-
-      // Related Terms is the card's last widget; before the card was sized to
-      // its widgets it spilled past the card and under the add-widget slot.
-      await expect
-        .poll(async () => {
-          const [cardBox, relatedTermsBox, slotBox] = await Promise.all([
-            card.boundingBox(),
-            relatedTerms.boundingBox(),
-            addWidgetSlot.boundingBox(),
-          ]);
-          if (!cardBox || !relatedTermsBox || !slotBox) {
-            return false;
-          }
-          const relatedTermsBottom = relatedTermsBox.y + relatedTermsBox.height;
-
-          return (
-            relatedTermsBottom <= cardBox.y + cardBox.height &&
-            relatedTermsBottom <= slotBox.y
-          );
-        })
-        .toBe(true);
-    }
-  );
 });

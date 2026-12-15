@@ -71,6 +71,8 @@ public class GetLineageTool implements McpTool {
       String toName,
       String fromType,
       String toType,
+      Boolean fromDeleted,
+      Boolean toDeleted,
       String relationshipType,
       String pipelineFQN,
       String pipelineDescription,
@@ -359,6 +361,8 @@ public class GetLineageTool implements McpTool {
         refName(to),
         refType(from),
         refType(to),
+        deletedFlag(from),
+        deletedFlag(to),
         relationshipType(pipeline, namedPipeline != null),
         namedPipeline != null ? namedPipeline.getFullyQualifiedName() : null,
         namedPipeline != null ? namedPipeline.getDescription() : null,
@@ -428,6 +432,10 @@ public class GetLineageTool implements McpTool {
 
   private static String refType(EntityReference ref) {
     return ref != null ? ref.getType() : null;
+  }
+
+  private static Boolean deletedFlag(EntityReference ref) {
+    return ref != null && Boolean.TRUE.equals(ref.getDeleted()) ? Boolean.TRUE : null;
   }
 
   private static String refName(EntityReference ref) {

@@ -211,13 +211,13 @@ const SqlExpressionField: React.FC<SqlExpressionFieldProps> = ({
   );
 };
 
-const NUMERIC_DATA_TYPES = [
+const NUMERIC_DATA_TYPES = new Set([
   TestDataType.Number,
   TestDataType.Int,
   TestDataType.Decimal,
   TestDataType.Double,
   TestDataType.Float,
-];
+]);
 
 const RULE_VALIDATORS: Record<
   Rule,
@@ -442,7 +442,7 @@ const ParameterFields: React.FC<ParameterFieldsProps> = ({
       return getStringFieldProp(data, baseField, label);
     }
 
-    if (data.dataType && NUMERIC_DATA_TYPES.includes(data.dataType)) {
+    if (data.dataType && NUMERIC_DATA_TYPES.has(data.dataType)) {
       return {
         ...baseField,
         type: FieldTypes.NUMBER,
