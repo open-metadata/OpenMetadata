@@ -442,6 +442,14 @@ describe(
       await expect
         .element(node(DOWN_1).getByTestId('architecture-layer-tag'))
         .toHaveTextContent('gold');
+      // silver's pattern matches no node, so no node carries it.
+      expect(
+        page
+          .getByTestId('architecture-layer-tag')
+          .elements()
+          .map((tag) => tag.textContent?.trim())
+          .sort()
+      ).toEqual(['bronze', 'gold']);
     });
 
     test('the time filter sends its window, and switching views reuses the loaded graph', async () => {

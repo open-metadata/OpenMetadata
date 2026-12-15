@@ -200,6 +200,15 @@ const openList = async (option: GlobalSettingOptions) => {
 
 const serviceRow = (name: string) => page.getByTestId(`service-name-${name}`);
 
+const ROW_PREFIX = 'service-name-';
+
+/** The services the list shows, by name. */
+const shownRows = () =>
+  Array.from(
+    document.querySelectorAll(`[data-testid^="${ROW_PREFIX}"]`),
+    (row) => row.getAttribute('data-testid')?.slice(ROW_PREFIX.length)
+  );
+
 const searchFor = (term: string) =>
   userEvent.fill(
     page.getByTestId('services-container').getByTestId('searchbar'),
@@ -304,8 +313,9 @@ describe('Settings service lists', suiteTimeout(180_000), () => {
         ],
       },
     });
-    await expect.element(serviceRow(MYSQL.name)).toBeVisible();
-    await expect.element(serviceRow(CLICKHOUSE.name)).not.toBeInTheDocument();
+    // The unfiltered list also shows MySQL, so wait for it to give way to the
+    // search's one row rather than checking MySQL is there.
+    await expect.poll(shownRows).toEqual([MYSQL.name]);
   });
 
   test.each(LISTS)(

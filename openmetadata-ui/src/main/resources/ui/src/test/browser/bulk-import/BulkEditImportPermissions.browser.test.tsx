@@ -159,43 +159,41 @@ const ROUTES = ENTITIES.flatMap((target) =>
   }))
 );
 
-describe(
-  'Bulk edit and import pages by permission',
-  suiteTimeout(300_000),
-  () => {
-    test.each<{ label: string; who: Persona; allowed: boolean }>([
-      { label: 'an editor with EditAll', who: BULK_EDITOR, allowed: true },
-      { label: 'Data Consumer', who: DATA_CONSUMER, allowed: false },
-      { label: 'Data Steward', who: DATA_STEWARD, allowed: false },
-      { label: 'a view-only user', who: VIEW_ONLY, allowed: false },
-    ])(
-      '$label: every bulk edit and import page open $allowed',
-      async ({ who, allowed }) => {
-        for (const { target, kind, url } of ROUTES) {
-          queryClient.clear();
-          servePersona(who);
-          const wrap = serveTarget(target);
-          const screen = await renderApp(url, who.user, { wrap });
+describe.each<{ label: string; who: Persona; allowed: boolean }>([
+  { label: 'an editor with EditAll', who: BULK_EDITOR, allowed: true },
+  { label: 'Data Consumer', who: DATA_CONSUMER, allowed: false },
+  { label: 'Data Steward', who: DATA_STEWARD, allowed: false },
+  { label: 'a view-only user', who: VIEW_ONLY, allowed: false },
+])(
+  'Bulk pages for $label (open: $allowed)',
+  suiteTimeout(120_000),
+  ({ who, allowed }) => {
+    test.each(ROUTES)(
+      'bulk $kind of $target.type',
+      async ({ target, kind, url }) => {
+        queryClient.clear();
+        servePersona(who);
+        const wrap = serveTarget(target);
+        const screen = await renderApp(url, who.user, { wrap });
 
-          if (allowed) {
-            await expect
-              .element(
-                kind === 'import'
-                  ? page.getByTestId('upload-file-widget')
-                  : page.getByCSS('.rdg-header-row'),
-                { timeout: scaled(60_000) }
-              )
-              .toBeVisible();
+        if (allowed) {
+          await expect
+            .element(
+              kind === 'import'
+                ? page.getByTestId('upload-file-widget')
+                : page.getByCSS('.rdg-header-row'),
+              { timeout: scaled(60_000) }
+            )
+            .toBeVisible();
 
-            expect(currentUrl(), url).toBe(url);
-          } else {
-            await expect
-              .poll(currentUrl, { timeout: scaled(60_000), message: url })
-              .toBe('/404');
-          }
-
-          await screen.unmount();
+          expect(currentUrl()).toBe(url);
+        } else {
+          await expect
+            .poll(currentUrl, { timeout: scaled(60_000) })
+            .toBe('/404');
         }
+
+        await screen.unmount();
       }
     );
   }
