@@ -96,12 +96,13 @@ have left.
    - **Which fields, which children.** Repositories apply inheritance in code, so
      `InheritedFields` declares it once (child type → parent type → fields), guarded by an
      integration test against real reads. A change reaches the types that inherit a changed field
-     directly or through the entities between them. A move reaches the fields whose value differs
-     between the parent the entity left and the one it joined, both read with inheritance applied
-     (`ParentChange`), when the move's event is handled; a move between parents that pass down the
-     same values starts no workflow below, since nothing the children inherit changed. Every move
+     directly or through the entities between them. A move reaches the fields the moved entity
+     holds differently under the parent it joined than under the one it left, both computed by its
+     repository's inheritance when the move's event is handled (`ParentChange`). A value of its
+     own that hides the parent's, such as its own owners, never counts, and a move that changes
+     none of them starts no workflow below, since nothing the children inherit changed. Every move
      still refreshes the open tasks under the entity (item 1), which writes only what differs, so a
-     parent edited between the move and its handling is still followed. When the two parents
+     parent edited between the move and its handling is still followed. When the moved entity
      cannot be read, the move reaches every field the children inherit. Only inheritance
      along the FQN is reached; inheritance through links or relationships (a test case from its
      table, a data product from its domain) is not.

@@ -16,6 +16,7 @@ package org.openmetadata.service.governance.workflows.inheritance;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.HashSet;
@@ -109,8 +110,8 @@ public record ParentChange(
 
   /**
    * The fields the change names and, for a move, the inherited fields it changes: those whose value
-   * differs between the parent the entity left and the one it joined. A move between parents that
-   * pass down the same values restarts no workflow under the entity. It still refreshes the open
+   * the entity holds differently under the parent it joined than under the one it left. A move that
+   * changes none of them restarts no workflow under the entity. It still refreshes the open
    * tasks there, which writes only what differs, so a parent edited before this event is handled
    * is still followed.
    */
@@ -135,22 +136,26 @@ public record ParentChange(
             .toList();
   }
 
-  // Both parents are read as the repository resolves inheritance, the old one by putting the
-  // entity back where the move found it. A failed read keeps every field the children inherit,
-  // so a move that cannot be judged still reaches them.
+  // The moved entity is compared with itself: as read now, inheriting from the parent it joined,
+  // and as it was under the parent it left, its own values with that parent's inheritance applied
+  // by its repository. A value of its own that hides the parent's, such as its own owners, so
+  // never counts. A failed read keeps every field the children inherit, so a move that cannot be
+  // judged still reaches them.
   private static Set<String> changedByMove(final ChangeEvent event, final List<FieldChange> moves) {
     final Set<String> inherited = InheritedFields.inheritableFrom(event.getEntityType());
     Set<String> changed = inherited;
     try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
-      final EntityInterface<?> moved =
-          Entity.getEntity(event.getEntityType(), event.getEntityId(), "", Include.ALL);
-      final ObjectNode before = (ObjectNode) JsonUtils.valueToTree(moved);
-      moves.forEach(move -> before.set(move.getName(), valueOf(move.getOldValue())));
-      final EntityRepository<?> repository = Entity.getEntityRepository(event.getEntityType());
       final String fields = String.join(",", inherited);
+      final EntityInterface<?> moved =
+          Entity.getEntity(event.getEntityType(), event.getEntityId(), fields, Include.ALL);
+      final JsonNode joined = JsonUtils.valueToTree(moved);
+      final ObjectNode before = ownValues(joined, inherited);
+      moves.forEach(move -> before.set(move.getName(), valueOf(move.getOldValue())));
       final JsonNode left =
-          parentOf(repository, JsonUtils.treeToValue(before, moved.getClass()), fields);
-      final JsonNode joined = parentOf(repository, moved, fields);
+          inheritedUnder(
+              Entity.getEntityRepository(event.getEntityType()),
+              JsonUtils.treeToValue(before, moved.getClass()),
+              fields);
       changed =
           inherited.stream()
               .filter(
@@ -158,8 +163,8 @@ public record ParentChange(
               .collect(Collectors.toUnmodifiableSet());
     } catch (RuntimeException e) {
       LOG.warn(
-          "Could not compare the parents {} {} moved between; its children see every inherited"
-              + " field change: {}",
+          "Could not compare what {} {} inherited before and after its move; its children see"
+              + " every inherited field change: {}",
           event.getEntityType(),
           event.getEntityFullyQualifiedName(),
           e.getMessage());
@@ -167,12 +172,33 @@ public record ParentChange(
     return changed;
   }
 
+  // shortcut: only references carry the inherited mark, so a plain inherited value (such as a
+  // retention period) is kept as it is now; revisit if a movable type comes to inherit one.
+  private static ObjectNode ownValues(final JsonNode entity, final Set<String> fields) {
+    final ObjectNode own = entity.deepCopy();
+    fields.stream()
+        .filter(field -> own.path(field).isArray())
+        .forEach(
+            field -> {
+              final ArrayNode kept = own.arrayNode();
+              own.get(field).forEach(ref -> addUnlessInherited(kept, ref));
+              own.set(field, kept);
+            });
+    return own;
+  }
+
+  private static void addUnlessInherited(final ArrayNode kept, final JsonNode reference) {
+    if (!reference.path("inherited").asBoolean(false)) {
+      kept.add(reference);
+    }
+  }
+
   @SuppressWarnings("unchecked")
-  private static <T extends EntityInterface<?>> JsonNode parentOf(
+  private static <T extends EntityInterface<?>> JsonNode inheritedUnder(
       final EntityRepository<?> repository, final EntityInterface<?> entity, final String fields) {
-    final EntityInterface<?> parent =
-        ((EntityRepository<T>) repository).getParentEntity((T) entity, fields);
-    return parent == null ? NullNode.getInstance() : JsonUtils.valueToTree(parent);
+    final EntityRepository<T> typed = (EntityRepository<T>) repository;
+    typed.setInheritedFieldsInternal((T) entity, typed.getFields(fields));
+    return JsonUtils.valueToTree(entity);
   }
 
   // A recorded value is the JSON of the reference, or absent when the entity had none.
