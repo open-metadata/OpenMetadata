@@ -38,7 +38,6 @@ import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -57,6 +56,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
+import org.openmetadata.csv.CsvEntityDiff;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
 import org.openmetadata.csv.EntityCsv;
@@ -301,29 +301,6 @@ public class UserRepository extends EntityRepository<User> {
     validateDefaultPersona(user);
   }
 
-  /**
-   * Names of users whose navbar selection ({@code defaultDomain}) is one of {@code domainIds}. The
-   * selection is a {@code DEFAULTS_TO} relationship, so deleting the domain removes it; callers use
-   * this only to evict those users' cached context.
-   */
-  public List<String> listUsersDefaultingTo(Collection<UUID> domainIds) {
-    List<String> userIds =
-        daoCollection
-            .relationshipDAO()
-            .findToBatch(
-                domainIds.stream().map(UUID::toString).toList(),
-                Relationship.DEFAULTS_TO.ordinal(),
-                Entity.DOMAIN,
-                USER)
-            .stream()
-            .map(CollectionDAO.EntityRelationshipObject::getToId)
-            .distinct()
-            .toList();
-    return batchResolveRefs(USER, userIds.stream().map(UUID::fromString).toList()).values().stream()
-        .map(EntityReference::getName)
-        .toList();
-  }
-
   /** A navbar selection must resolve to a real domain; anything else is rejected up front. */
   private void validateDefaultDomain(User user) {
     if (user.getDefaultDomain() != null) {
@@ -509,16 +486,21 @@ public class UserRepository extends EntityRepository<User> {
    */
   @Override
   protected void clearEntitySpecificRelationshipsForMany(List<User> entities) {
-    if (entities.isEmpty()) return;
-    List<UUID> ids = entities.stream().map(User::getId).toList();
-    deleteFromMany(ids, Entity.USER, Relationship.HAS, Entity.ROLE);
-    deleteToMany(ids, Entity.USER, Relationship.HAS, Entity.TEAM);
+    if (!entities.isEmpty()) {
+      List<UUID> ids = entities.stream().map(User::getId).toList();
+      deleteFromMany(ids, Entity.USER, Relationship.HAS, Entity.ROLE);
+      deleteToMany(ids, Entity.USER, Relationship.HAS, Entity.TEAM);
+      invalidateTeamMembershipNowAndAfterCommit();
+    }
   }
 
   @Override
   public void storeRelationships(User user) {
     assignRoles(user, user.getRoles());
     assignTeams(user, user.getTeams());
+    if (!nullOrEmpty(user.getTeams())) {
+      invalidateTeamMembershipNowAndAfterCommit();
+    }
     assignDefaultPersona(user, user.getDefaultPersona());
     assignDefaultDomain(user, user.getDefaultDomain());
     assignPersonas(user, user.getPersonas());
@@ -899,18 +881,13 @@ public class UserRepository extends EntityRepository<User> {
         daoCollection
             .relationshipDAO()
             .findToBatch(teamIds, Relationship.HAS.ordinal(), TEAM, Entity.PERSONA);
-    Set<UUID> seen = new HashSet<>();
-    List<EntityReference> inherited = new ArrayList<>();
-    for (CollectionDAO.EntityRelationshipObject record : personaRecords) {
-      UUID personaId = UUID.fromString(record.getToId());
-      if (seen.add(personaId)) {
-        EntityReference ref = Entity.getEntityReferenceById(Entity.PERSONA, personaId, Include.ALL);
-        if (!Boolean.TRUE.equals(ref.getDeleted())) {
-          inherited.add(ref);
-        }
-      }
-    }
-    return inherited;
+    List<UUID> personaIds =
+        personaRecords.stream().map(r -> UUID.fromString(r.getToId())).distinct().toList();
+    Map<UUID, EntityReference> refs = batchResolveRefs(Entity.PERSONA, personaIds);
+    return personaIds.stream()
+        .map(refs::get)
+        .filter(ref -> !Boolean.TRUE.equals(ref.getDeleted()))
+        .toList();
   }
 
   private void assignRoles(User user, List<EntityReference> roles) {
@@ -1623,8 +1600,26 @@ public class UserRepository extends EntityRepository<User> {
       rejectEmailOutsideSignInDomains(printer, csvRecord, user, stored);
       if (processRecord) {
         keepStoredFieldsTheRowDoesNotWrite(user, stored);
-        createUserEntity(printer, csvRecord, user);
+        boolean unchanged =
+            stored != null && CsvEntityDiff.isUnchanged(stored, rowOver(stored, user));
+        createUserEntity(printer, csvRecord, user, unchanged);
       }
+    }
+
+    /**
+     * The stored user with this row's cells written over it. A row builds a new User from its cells
+     * only, so it is compared as the user the row would leave behind.
+     */
+    private static User rowOver(final User stored, final User row) {
+      return JsonUtils.deepCopy(stored, User.class)
+          .withName(row.getName())
+          .withDisplayName(row.getDisplayName())
+          .withDescription(row.getDescription())
+          .withEmail(row.getEmail())
+          .withTimezone(row.getTimezone())
+          .withIsAdmin(row.getIsAdmin())
+          .withTeams(row.getTeams())
+          .withRoles(row.getRoles());
     }
 
     // Loaded once per row with every field the checks and the carry-over below read.
@@ -1892,6 +1887,7 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postDelete(User entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
+    invalidateTeamMembershipNowAndAfterCommit();
     JwtFilter.invalidateResolvedEmailIdentity(entity.getEmail());
     revokeLiveSessions(entity);
     if (hardDelete) {
@@ -1919,6 +1915,7 @@ public class UserRepository extends EntityRepository<User> {
   @Override
   protected void postRestore(User entity) {
     super.postRestore(entity);
+    invalidateTeamMembershipNowAndAfterCommit();
     Credentials.changed(entity.getName());
   }
 
@@ -2046,6 +2043,11 @@ public class UserRepository extends EntityRepository<User> {
   static void evictNowAndAfterCommit(Runnable evict) {
     evict.run();
     PostCommitActionQueue.runOrDefer(evict);
+  }
+
+  private static void invalidateTeamMembershipNowAndAfterCommit() {
+    evictNowAndAfterCommit(SubjectCache::invalidateTeamMembership);
+    PostCommitActionQueue.runOrDefer(SubjectCache::publishTeamMembershipInvalidation);
   }
 
   /**
@@ -2299,6 +2301,9 @@ public class UserRepository extends EntityRepository<User> {
       // only its id and user count would blank the owners and domains in its document. There is
       // no retry locator, because the rebuild files a retry for each document it fails to write.
       List<EntityReference> changedTeams = Stream.concat(added.stream(), deleted.stream()).toList();
+      if (!changedTeams.isEmpty()) {
+        invalidateTeamMembershipNowAndAfterCommit();
+      }
       searchRepository.deferIfFlushScopeActive(
           () -> searchRepository.updateEntitiesByReference(changedTeams),
           "reindexChangedTeams",

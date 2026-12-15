@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { SidebarItem } from '../../constant/sidebar';
 import { expect, test } from '../../support/fixtures/base';
@@ -137,74 +138,49 @@ test.describe(
       await goToLearningResourcesAdmin(page);
     });
 
-    test('should validate required fields when creating a resource', async ({
-      page,
-    }) => {
-      await test.step('Open create resource drawer', async () => {
-        await page.getByTestId('create-resource').click();
-        await expect(
-          page.getByTestId('learning-resource-form-drawer')
-        ).toBeVisible();
-      });
+    test(
+      'should validate required fields when creating a resource',
+      migratedTo.browser(
+        'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Open create resource drawer', async () => {
+          await page.getByTestId('create-resource').click();
+          await expect(
+            page.getByTestId('learning-resource-form-drawer')
+          ).toBeVisible();
+        });
 
-      await test.step('Attempt to save without required fields', async () => {
-        const saveButton = page.getByTestId('save-resource');
-        await expect(saveButton).toBeVisible();
-        await expect(saveButton).toBeEnabled();
-        await saveButton.click();
+        await test.step('Attempt to save without required fields', async () => {
+          const saveButton = page.getByTestId('save-resource');
+          await expect(saveButton).toBeVisible();
+          await expect(saveButton).toBeEnabled();
+          await saveButton.click();
 
-        const errorMessage = page.getByText(
-          /name.*required|field.*required.*name/i
-        );
-        await expect(errorMessage).toBeVisible();
-      });
+          const errorMessage = page.getByText(
+            /name.*required|field.*required.*name/i
+          );
+          await expect(errorMessage).toBeVisible();
+        });
 
-      await test.step('Close drawer', async () => {
-        await page.getByTestId('cancel-resource').click();
-        await expect(
-          page.getByTestId('learning-resource-form-drawer')
-        ).not.toBeVisible();
-      });
-    });
+        await test.step('Close drawer', async () => {
+          await page.getByTestId('cancel-resource').click();
+          await expect(
+            page.getByTestId('learning-resource-form-drawer')
+          ).not.toBeVisible();
+        });
+      }
+    );
 
-    test('should create a new learning resource', async ({ page }) => {
-      const uniqueId = uuid();
-      const resourceName = `PW_Create_E2E_${uniqueId}`;
-      await page.getByTestId('create-resource').click();
-      await expect(
-        page.getByTestId('learning-resource-form-drawer')
-      ).toBeVisible();
-
-      await fillResourceForm(page, {
-        resourceName,
-        description: 'E2E test learning resource',
-        type: 'Video',
-        category: 'Discovery',
-        context: 'Glossary',
-        url: 'https://www.youtube.com/watch?v=DqIT4vWALGk',
-        status: 'Active',
-      });
-
-      const createResponse = page.waitForResponse(
-        (r) =>
-          r.url().includes('/api/v1/learning/resources') &&
-          r.request().method() === 'POST'
-      );
-      await page.getByTestId('save-resource').click();
-      await createResponse;
-
-      await expect(
-        page.getByTestId('learning-resource-form-drawer')
-      ).not.toBeVisible();
-      await waitForAllLoadersToDisappear(page);
-    });
-
-    test('should create a Link learning resource', async ({ page }) => {
-      const resourceName = `PW_Create_Link_${uuid()}`;
-      const guideUrl = 'https://docs.example.com/data-seeker-guide';
-      const { apiContext, afterAction } = await getApiContext(page);
-
-      await test.step('Fill the form with the Link type', async () => {
+    test(
+      'should create a new learning resource',
+      migratedTo.split(
+        'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx',
+        'LearningResourceIT#post_learningResourceAllTypes_200_OK'
+      ),
+      async ({ page }) => {
+        const uniqueId = uuid();
+        const resourceName = `PW_Create_E2E_${uniqueId}`;
         await page.getByTestId('create-resource').click();
         await expect(
           page.getByTestId('learning-resource-form-drawer')
@@ -212,89 +188,142 @@ test.describe(
 
         await fillResourceForm(page, {
           resourceName,
-          description: 'Internal guidance linked from the learning drawer',
-          type: 'Link',
+          description: 'E2E test learning resource',
+          type: 'Video',
           category: 'Discovery',
-          context: 'Domain',
-          url: guideUrl,
+          context: 'Glossary',
+          url: 'https://www.youtube.com/watch?v=DqIT4vWALGk',
           status: 'Active',
         });
-      });
 
-      await test.step('Save and verify a Link resource is created', async () => {
         const createResponse = page.waitForResponse(
           (r) =>
             r.url().includes('/api/v1/learning/resources') &&
             r.request().method() === 'POST'
         );
         await page.getByTestId('save-resource').click();
-        const response = await createResponse;
+        await createResponse;
 
-        expect(response.status()).toBe(201);
-        const created = await response.json();
-        expect(created.resourceType).toBe('Link');
-        expect(created.source.url).toBe(guideUrl);
         await expect(
           page.getByTestId('learning-resource-form-drawer')
         ).not.toBeVisible();
-
-        await apiContext.delete(
-          `/api/v1/learning/resources/${created.id}?hardDelete=true`
-        );
-      });
-
-      await afterAction();
-    });
-
-    test('should preview a learning resource by clicking on row', async ({
-      page,
-    }) => {
-      await test.step('Click row and verify player modal opens', async () => {
-        await page.getByText('Collate Clues: Automations').click();
-        const dialog = page.getByTestId('resource-player-dialog');
-        await expect(dialog).toBeVisible();
-        await expect(
-          dialog.getByText('Collate Clues: Automations')
-        ).toBeVisible();
-      });
-
-      await test.step('Close preview modal', async () => {
-        await page.getByTestId('close-resource-player').click();
-        await expect(
-          page.getByTestId('resource-player-dialog')
-        ).not.toBeVisible();
-      });
-    });
-
-    test('should toggle between table and card views', async ({ page }) => {
-      await test.step('Verify table view is default', async () => {
-        await expect(
-          page.getByTestId('learning-resources-table-body')
-        ).toBeVisible();
-      });
-
-      await test.step('Switch to card view', async () => {
-        const cardToggle = page.getByTestId('card-view-toggle');
-        await expect(cardToggle).toBeVisible();
-        await cardToggle.click();
         await waitForAllLoadersToDisappear(page);
+      }
+    );
 
-        await expect(
-          page.getByTestId('learning-resources-table-body')
-        ).not.toBeVisible();
-      });
+    test(
+      'should create a Link learning resource',
+      migratedTo.split(
+        'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx',
+        'LearningResourceIT#post_learningResourceAllTypes_200_OK'
+      ),
+      async ({ page }) => {
+        const resourceName = `PW_Create_Link_${uuid()}`;
+        const guideUrl = 'https://docs.example.com/data-seeker-guide';
+        const { apiContext, afterAction } = await getApiContext(page);
 
-      await test.step('Switch back to table view', async () => {
-        const tableToggle = page.getByTestId('table-view-toggle');
-        await expect(tableToggle).toBeVisible();
-        await tableToggle.click();
-        await waitForAllLoadersToDisappear(page);
+        await test.step('Fill the form with the Link type', async () => {
+          await page.getByTestId('create-resource').click();
+          await expect(
+            page.getByTestId('learning-resource-form-drawer')
+          ).toBeVisible();
 
-        await expect(
-          page.getByTestId('learning-resources-table-body')
-        ).toBeVisible();
-      });
-    });
+          await fillResourceForm(page, {
+            resourceName,
+            description: 'Internal guidance linked from the learning drawer',
+            type: 'Link',
+            category: 'Discovery',
+            context: 'Domain',
+            url: guideUrl,
+            status: 'Active',
+          });
+        });
+
+        await test.step('Save and verify a Link resource is created', async () => {
+          const createResponse = page.waitForResponse(
+            (r) =>
+              r.url().includes('/api/v1/learning/resources') &&
+              r.request().method() === 'POST'
+          );
+          await page.getByTestId('save-resource').click();
+          const response = await createResponse;
+
+          expect(response.status()).toBe(201);
+          const created = await response.json();
+          expect(created.resourceType).toBe('Link');
+          expect(created.source.url).toBe(guideUrl);
+          await expect(
+            page.getByTestId('learning-resource-form-drawer')
+          ).not.toBeVisible();
+
+          await apiContext.delete(
+            `/api/v1/learning/resources/${created.id}?hardDelete=true`
+          );
+        });
+
+        await afterAction();
+      }
+    );
+
+    test(
+      'should preview a learning resource by clicking on row',
+      migratedTo.browser(
+        'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Click row and verify player modal opens', async () => {
+          await page.getByText('Collate Clues: Automations').click();
+          const dialog = page.getByTestId('resource-player-dialog');
+          await expect(dialog).toBeVisible();
+          await expect(
+            dialog.getByText('Collate Clues: Automations')
+          ).toBeVisible();
+        });
+
+        await test.step('Close preview modal', async () => {
+          await page.getByTestId('close-resource-player').click();
+          await expect(
+            page.getByTestId('resource-player-dialog')
+          ).not.toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'should toggle between table and card views',
+      migratedTo.browser(
+        'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await test.step('Verify table view is default', async () => {
+          await expect(
+            page.getByTestId('learning-resources-table-body')
+          ).toBeVisible();
+        });
+
+        await test.step('Switch to card view', async () => {
+          const cardToggle = page.getByTestId('card-view-toggle');
+          await expect(cardToggle).toBeVisible();
+          await cardToggle.click();
+          await waitForAllLoadersToDisappear(page);
+
+          await expect(
+            page.getByTestId('learning-resources-table-body')
+          ).not.toBeVisible();
+        });
+
+        await test.step('Switch back to table view', async () => {
+          const tableToggle = page.getByTestId('table-view-toggle');
+          await expect(tableToggle).toBeVisible();
+          await tableToggle.click();
+          await waitForAllLoadersToDisappear(page);
+
+          await expect(
+            page.getByTestId('learning-resources-table-body')
+          ).toBeVisible();
+        });
+      }
+    );
   }
 );
 
@@ -319,196 +348,213 @@ test.describe(
       await afterAction();
     });
 
-    test('should show correct learning resource in drawer on lineage page', async ({
-      page,
-    }) => {
-      test.slow();
-      await redirectToHomePage(page);
+    test(
+      'should show correct learning resource in drawer on lineage page',
+      migratedTo.split(
+        'src/test/browser/learning-resources/LearningDrawer.browser.test.tsx',
+        'LearningResourceIT#test_listFilterByPageId_single'
+      ),
+      async ({ page }) => {
+        test.slow();
+        await redirectToHomePage(page);
 
-      const { apiContext, afterAction } = await getApiContext(page);
-      const displayName = 'PW Lineage Resource';
-      const resource = new LearningResourceClass({
-        name: `PW_Lineage_Resource_${uuid()}`,
-        displayName,
-        contexts: [{ pageId: 'lineage' }],
-        status: 'Active',
-      });
+        const { apiContext, afterAction } = await getApiContext(page);
+        const displayName = 'PW Lineage Resource';
+        const resource = new LearningResourceClass({
+          name: `PW_Lineage_Resource_${uuid()}`,
+          displayName,
+          contexts: [{ pageId: 'lineage' }],
+          status: 'Active',
+        });
 
-      await resource.create(apiContext);
+        await resource.create(apiContext);
 
-      await test.step('Navigate to lineage page', async () => {
-        const lineageRes = page.waitForResponse('**/api/v1/lineage/scene?*');
-        await sidebarClick(page, SidebarItem.LINEAGE);
-        await lineageRes;
-        await waitForAllLoadersToDisappear(page);
-        await dismissLineageMapOnboarding(page);
-      });
+        await test.step('Navigate to lineage page', async () => {
+          const lineageRes = page.waitForResponse('**/api/v1/lineage/scene?*');
+          await sidebarClick(page, SidebarItem.LINEAGE);
+          await lineageRes;
+          await waitForAllLoadersToDisappear(page);
+          await dismissLineageMapOnboarding(page);
+        });
 
-      await test.step('Open learning drawer and verify resource', async () => {
-        const learningIcon = page.getByTestId('learning-icon');
-        await expect(learningIcon).toBeVisible();
-        await learningIcon.scrollIntoViewIfNeeded();
-        await learningIcon.click();
+        await test.step('Open learning drawer and verify resource', async () => {
+          const learningIcon = page.getByTestId('learning-icon');
+          await expect(learningIcon).toBeVisible();
+          await learningIcon.scrollIntoViewIfNeeded();
+          await learningIcon.click();
 
-        const drawer = page.getByTestId('learning-drawer');
-        await expect(drawer).toBeVisible();
-        await scrollDrawerToShowResource(page, displayName);
-        await expect(drawer.getByText(displayName)).toBeVisible();
-      });
+          const drawer = page.getByTestId('learning-drawer');
+          await expect(drawer).toBeVisible();
+          await scrollDrawerToShowResource(page, displayName);
+          await expect(drawer.getByText(displayName)).toBeVisible();
+        });
 
-      await test.step('Close drawer', async () => {
-        await page.keyboard.press('Escape');
-      });
+        await test.step('Close drawer', async () => {
+          await page.keyboard.press('Escape');
+        });
 
-      await resource.delete(apiContext);
-      await afterAction();
-    });
+        await resource.delete(apiContext);
+        await afterAction();
+      }
+    );
 
-    test('should open resource player when clicking on resource card in drawer', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
+    test(
+      'should open resource player when clicking on resource card in drawer',
+      migratedTo.browser(
+        'src/test/browser/learning-resources/LearningDrawer.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
 
-      const { apiContext } = await getApiContext(page);
-      const uniqueId = uuid();
-      const resource = new LearningResourceClass({
-        name: `PW_Player_Resource_${uniqueId}`,
-        displayName: `PW Player Resource ${uniqueId}`,
-        contexts: [{ pageId: 'glossary' }],
-        status: 'Active',
-        source: {
-          url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-          provider: 'YouTube',
-        },
-      });
+        const { apiContext } = await getApiContext(page);
+        const uniqueId = uuid();
+        const resource = new LearningResourceClass({
+          name: `PW_Player_Resource_${uniqueId}`,
+          displayName: `PW Player Resource ${uniqueId}`,
+          contexts: [{ pageId: 'glossary' }],
+          status: 'Active',
+          source: {
+            url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            provider: 'YouTube',
+          },
+        });
 
-      await resource.create(apiContext);
+        await resource.create(apiContext);
 
-      await test.step('Navigate to glossary page', async () => {
-        await sidebarClick(page, SidebarItem.GLOSSARY);
-        await waitForAllLoadersToDisappear(page);
-      });
+        await test.step('Navigate to glossary page', async () => {
+          await sidebarClick(page, SidebarItem.GLOSSARY);
+          await waitForAllLoadersToDisappear(page);
+        });
 
-      await test.step('Open learning drawer', async () => {
-        const learningIcon = page.getByTestId('learning-icon');
-        await expect(learningIcon).toBeVisible();
-        await learningIcon.click();
+        await test.step('Open learning drawer', async () => {
+          const learningIcon = page.getByTestId('learning-icon');
+          await expect(learningIcon).toBeVisible();
+          await learningIcon.click();
 
-        const drawer = page.getByTestId('learning-drawer');
-        await expect(drawer).toBeVisible();
-        await scrollDrawerToShowResource(
-          page,
-          `PW Player Resource ${uniqueId}`
+          const drawer = page.getByTestId('learning-drawer');
+          await expect(drawer).toBeVisible();
+          await scrollDrawerToShowResource(
+            page,
+            `PW Player Resource ${uniqueId}`
+          );
+        });
+
+        await test.step('Click resource card and verify player opens', async () => {
+          const resourceCard = page.getByTestId(
+            `learning-resource-card-PW_Player_Resource_${uniqueId}`
+          );
+          await expect(resourceCard).toBeVisible();
+          await resourceCard.click();
+
+          const playerDialog = page.getByTestId('resource-player-dialog');
+          await expect(playerDialog).toBeVisible();
+          await expect(
+            playerDialog.getByText(`PW Player Resource ${uniqueId}`)
+          ).toBeVisible();
+        });
+      }
+    );
+
+    test(
+      'should open a Link resource in a new tab from the learning drawer',
+      migratedTo.browser(
+        'src/test/browser/learning-resources/LearningDrawer.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
+
+        const { apiContext, afterAction } = await getApiContext(page);
+        const uniqueId = uuid();
+        const displayName = `PW Link Resource ${uniqueId}`;
+        const guideUrl = `https://docs.example.com/pw-link-${uniqueId}`;
+        const resource = new LearningResourceClass({
+          name: `PW_Link_Resource_${uniqueId}`,
+          displayName,
+          resourceType: 'Link',
+          contexts: [{ pageId: 'glossary' }],
+          status: 'Active',
+          source: { url: guideUrl },
+        });
+        await resource.create(apiContext);
+        // Serve the linked page locally so the test does not depend on an external host.
+        await page.context().route(guideUrl, (route) =>
+          route.fulfill({
+            status: 200,
+            contentType: 'text/html',
+            body: '<h1>Data Seeker Guide</h1>',
+          })
         );
-      });
 
-      await test.step('Click resource card and verify player opens', async () => {
-        const resourceCard = page.getByTestId(
-          `learning-resource-card-PW_Player_Resource_${uniqueId}`
-        );
-        await expect(resourceCard).toBeVisible();
-        await resourceCard.click();
+        await test.step('Open learning drawer on glossary page', async () => {
+          await openGlossaryLearningDrawer(page, displayName);
+        });
 
-        const playerDialog = page.getByTestId('resource-player-dialog');
-        await expect(playerDialog).toBeVisible();
-        await expect(
-          playerDialog.getByText(`PW Player Resource ${uniqueId}`)
-        ).toBeVisible();
-      });
-    });
+        await test.step('Click Link card and verify it opens in a new tab', async () => {
+          const newTabPromise = page.context().waitForEvent('page');
+          await page
+            .getByTestId(`learning-resource-card-PW_Link_Resource_${uniqueId}`)
+            .click();
+          const newTab = await newTabPromise;
 
-    test('should open a Link resource in a new tab from the learning drawer', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
+          await expect(newTab).toHaveURL(guideUrl);
+          await expect(
+            page.getByTestId('resource-player-dialog')
+          ).not.toBeVisible();
+          await expect(page.getByTestId('learning-drawer')).toBeVisible();
+          await newTab.close();
+        });
 
-      const { apiContext, afterAction } = await getApiContext(page);
-      const uniqueId = uuid();
-      const displayName = `PW Link Resource ${uniqueId}`;
-      const guideUrl = `https://docs.example.com/pw-link-${uniqueId}`;
-      const resource = new LearningResourceClass({
-        name: `PW_Link_Resource_${uniqueId}`,
-        displayName,
-        resourceType: 'Link',
-        contexts: [{ pageId: 'glossary' }],
-        status: 'Active',
-        source: { url: guideUrl },
-      });
-      await resource.create(apiContext);
-      // Serve the linked page locally so the test does not depend on an external host.
-      await page.context().route(guideUrl, (route) =>
-        route.fulfill({
-          status: 200,
-          contentType: 'text/html',
-          body: '<h1>Data Seeker Guide</h1>',
-        })
-      );
+        await resource.delete(apiContext);
+        await afterAction();
+      }
+    );
 
-      await test.step('Open learning drawer on glossary page', async () => {
-        await openGlossaryLearningDrawer(page, displayName);
-      });
+    test(
+      'should show a PDF resource in the resource player',
+      migratedTo.browser(
+        'src/test/browser/learning-resources/LearningDrawer.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await redirectToHomePage(page);
 
-      await test.step('Click Link card and verify it opens in a new tab', async () => {
-        const newTabPromise = page.context().waitForEvent('page');
-        await page
-          .getByTestId(`learning-resource-card-PW_Link_Resource_${uniqueId}`)
-          .click();
-        const newTab = await newTabPromise;
+        const { apiContext, afterAction } = await getApiContext(page);
+        const uniqueId = uuid();
+        const displayName = `PW PDF Resource ${uniqueId}`;
+        const pdfUrl = `https://docs.example.com/pw-guide-${uniqueId}.pdf`;
+        const resource = new LearningResourceClass({
+          name: `PW_PDF_Resource_${uniqueId}`,
+          displayName,
+          resourceType: 'PDF',
+          contexts: [{ pageId: 'glossary' }],
+          status: 'Active',
+          source: { url: pdfUrl },
+        });
+        await resource.create(apiContext);
 
-        await expect(newTab).toHaveURL(guideUrl);
-        await expect(
-          page.getByTestId('resource-player-dialog')
-        ).not.toBeVisible();
-        await expect(page.getByTestId('learning-drawer')).toBeVisible();
-        await newTab.close();
-      });
+        await test.step('Open learning drawer on glossary page', async () => {
+          await openGlossaryLearningDrawer(page, displayName);
+        });
 
-      await resource.delete(apiContext);
-      await afterAction();
-    });
+        await test.step('Click PDF card and verify the player embeds it', async () => {
+          await page
+            .getByTestId(`learning-resource-card-PW_PDF_Resource_${uniqueId}`)
+            .click();
 
-    test('should show a PDF resource in the resource player', async ({
-      page,
-    }) => {
-      await redirectToHomePage(page);
+          const playerDialog = page.getByTestId('resource-player-dialog');
+          await expect(playerDialog).toBeVisible();
+          await expect(playerDialog.getByTitle(displayName)).toHaveAttribute(
+            'src',
+            pdfUrl
+          );
+          await expect(
+            playerDialog.getByRole('link', { name: 'Open in New Tab' })
+          ).toHaveAttribute('href', pdfUrl);
+        });
 
-      const { apiContext, afterAction } = await getApiContext(page);
-      const uniqueId = uuid();
-      const displayName = `PW PDF Resource ${uniqueId}`;
-      const pdfUrl = `https://docs.example.com/pw-guide-${uniqueId}.pdf`;
-      const resource = new LearningResourceClass({
-        name: `PW_PDF_Resource_${uniqueId}`,
-        displayName,
-        resourceType: 'PDF',
-        contexts: [{ pageId: 'glossary' }],
-        status: 'Active',
-        source: { url: pdfUrl },
-      });
-      await resource.create(apiContext);
-
-      await test.step('Open learning drawer on glossary page', async () => {
-        await openGlossaryLearningDrawer(page, displayName);
-      });
-
-      await test.step('Click PDF card and verify the player embeds it', async () => {
-        await page
-          .getByTestId(`learning-resource-card-PW_PDF_Resource_${uniqueId}`)
-          .click();
-
-        const playerDialog = page.getByTestId('resource-player-dialog');
-        await expect(playerDialog).toBeVisible();
-        await expect(playerDialog.getByTitle(displayName)).toHaveAttribute(
-          'src',
-          pdfUrl
-        );
-        await expect(
-          playerDialog.getByRole('link', { name: 'Open in New Tab' })
-        ).toHaveAttribute('href', pdfUrl);
-      });
-
-      await resource.delete(apiContext);
-      await afterAction();
-    });
+        await resource.delete(apiContext);
+        await afterAction();
+      }
+    );
   }
 );
 
@@ -571,146 +617,179 @@ test.describe('Learning Resources - Search and Filters', () => {
     await goToLearningResourcesAdmin(page);
   });
 
-  test('should send correct search param to API when searching', async ({
-    page,
-  }) => {
-    const searchTerm = videoResource.data.name;
+  test(
+    'should send correct search param to API when searching',
+    migratedTo.split(
+      'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx',
+      'LearningResourceIT#test_listFilterBySearch_matchesName'
+    ),
+    async ({ page }) => {
+      const searchTerm = videoResource.data.name;
 
-    await test.step('Type search term and verify API receives search param', async () => {
-      const searchResponse = page.waitForResponse(
-        (r) =>
-          r.url().includes('/api/v1/learning/resources') &&
-          r.url().includes('search=') &&
-          r.request().method() === 'GET'
-      );
+      await test.step('Type search term and verify API receives search param', async () => {
+        const searchResponse = page.waitForResponse(
+          (r) =>
+            r.url().includes('/api/v1/learning/resources') &&
+            r.url().includes('search=') &&
+            r.request().method() === 'GET'
+        );
 
-      await page
-        .getByRole('textbox', { name: 'Search Resource' })
-        .fill(searchTerm);
-      const response = await searchResponse;
-      await waitForAllLoadersToDisappear(page);
+        await page
+          .getByRole('textbox', { name: 'Search Resource' })
+          .fill(searchTerm);
+        const response = await searchResponse;
+        await waitForAllLoadersToDisappear(page);
 
-      expect(response.url()).toContain(
-        `search=${encodeURIComponent(searchTerm)}`
-      );
-    });
+        expect(response.url()).toContain(
+          `search=${encodeURIComponent(searchTerm)}`
+        );
+      });
 
-    await test.step('Verify search result is shown in table', async () => {
-      await expect(
-        page.getByText(
-          videoResource.data.displayName ?? videoResource.data.name
-        )
-      ).toBeVisible();
-    });
-  });
+      await test.step('Verify search result is shown in table', async () => {
+        await expect(
+          page.getByText(
+            videoResource.data.displayName ?? videoResource.data.name
+          )
+        ).toBeVisible();
+      });
+    }
+  );
 
-  test('should send correct resourceType param when filtering by type', async ({
-    page,
-  }) => {
-    await test.step('Apply Video type filter and verify API param', async () => {
-      const response = await applyLearningResourceFilter(page, 'Type', 'Video');
-      expect(response.url()).toContain('resourceType=Video');
-    });
+  test(
+    'should send correct resourceType param when filtering by type',
+    migratedTo.split(
+      'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx',
+      'LearningResourceIT#test_listFilterByResourceType_single'
+    ),
+    async ({ page }) => {
+      await test.step('Apply Video type filter and verify API param', async () => {
+        const response = await applyLearningResourceFilter(
+          page,
+          'Type',
+          'Video'
+        );
+        expect(response.url()).toContain('resourceType=Video');
+      });
 
-    await test.step('Verify filter chip is shown', async () => {
-      await expect(
-        page
-          .locator('[data-testid^="filter-chip-"]')
-          .filter({ hasText: 'Video' })
-      ).toBeVisible();
-    });
-  });
+      await test.step('Verify filter chip is shown', async () => {
+        await expect(
+          page
+            .locator('[data-testid^="filter-chip-"]')
+            .filter({ hasText: 'Video' })
+        ).toBeVisible();
+      });
+    }
+  );
 
-  test('should send correct category param when filtering by category', async ({
-    page,
-  }) => {
-    await test.step('Apply Discovery category filter and verify API param', async () => {
-      const response = await applyLearningResourceFilter(
-        page,
-        'Categories',
-        'Discovery'
-      );
-      expect(response.url()).toContain('category=Discovery');
-    });
+  test(
+    'should send correct category param when filtering by category',
+    migratedTo.split(
+      'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx',
+      'LearningResourceIT#test_listFilterByCategory_single'
+    ),
+    async ({ page }) => {
+      await test.step('Apply Discovery category filter and verify API param', async () => {
+        const response = await applyLearningResourceFilter(
+          page,
+          'Categories',
+          'Discovery'
+        );
+        expect(response.url()).toContain('category=Discovery');
+      });
 
-    await test.step('Verify filter chip is shown', async () => {
-      await expect(
-        page.getByTestId('filter-chip-category').getByTitle('Discovery')
-      ).toBeVisible();
-    });
-  });
+      await test.step('Verify filter chip is shown', async () => {
+        await expect(
+          page.getByTestId('filter-chip-category').getByTitle('Discovery')
+        ).toBeVisible();
+      });
+    }
+  );
 
-  test('should send correct pageId param when filtering by context', async ({
-    page,
-  }) => {
-    await test.step('Apply Glossary context filter and verify API param', async () => {
-      const response = await applyLearningResourceFilter(
-        page,
-        'Context',
-        'glossary'
-      );
-      expect(response.url()).toContain('pageId=glossary');
-    });
+  test(
+    'should send correct pageId param when filtering by context',
+    migratedTo.split(
+      'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx',
+      'LearningResourceIT#test_listFilterByPageId_single'
+    ),
+    async ({ page }) => {
+      await test.step('Apply Glossary context filter and verify API param', async () => {
+        const response = await applyLearningResourceFilter(
+          page,
+          'Context',
+          'glossary'
+        );
+        expect(response.url()).toContain('pageId=glossary');
+      });
 
-    await test.step('Verify filter chip is shown', async () => {
-      await expect(
-        page.getByTestId('filter-chip-context').getByTitle('Glossary')
-      ).toBeVisible();
-    });
-  });
+      await test.step('Verify filter chip is shown', async () => {
+        await expect(
+          page.getByTestId('filter-chip-context').getByTitle('Glossary')
+        ).toBeVisible();
+      });
+    }
+  );
 
-  test('should send correct status param when filtering by status', async ({
-    page,
-  }) => {
-    await test.step('Apply Active status filter and verify API param', async () => {
-      const response = await applyLearningResourceFilter(
-        page,
-        'Status',
-        'Active'
-      );
-      expect(response.url()).toContain('status=Active');
-    });
+  test(
+    'should send correct status param when filtering by status',
+    migratedTo.split(
+      'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx',
+      'LearningResourceIT#test_listFilterByStatus_single'
+    ),
+    async ({ page }) => {
+      await test.step('Apply Active status filter and verify API param', async () => {
+        const response = await applyLearningResourceFilter(
+          page,
+          'Status',
+          'Active'
+        );
+        expect(response.url()).toContain('status=Active');
+      });
 
-    await test.step('Verify filter chip is shown', async () => {
-      await expect(
-        page.getByTestId('filter-chip-status').getByTitle('Active')
-      ).toBeVisible();
-    });
-  });
+      await test.step('Verify filter chip is shown', async () => {
+        await expect(
+          page.getByTestId('filter-chip-status').getByTitle('Active')
+        ).toBeVisible();
+      });
+    }
+  );
 
-  test('should clear all filters and reload without filter params', async ({
-    page,
-  }) => {
-    await test.step('Apply a filter first', async () => {
-      await applyLearningResourceFilter(page, 'Type', 'Video');
-      await expect(
-        page.getByTestId('filter-chip-type').getByTitle('Video')
-      ).toBeVisible();
-    });
+  test(
+    'should clear all filters and reload without filter params',
+    migratedTo.browser(
+      'src/test/browser/learning-resources/LearningResourcesPage.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await test.step('Apply a filter first', async () => {
+        await applyLearningResourceFilter(page, 'Type', 'Video');
+        await expect(
+          page.getByTestId('filter-chip-type').getByTitle('Video')
+        ).toBeVisible();
+      });
 
-    await test.step('Clear all filters and verify clean API call', async () => {
-      const clearResponse = page.waitForResponse(
-        (r) =>
-          r.url().includes('/api/v1/learning/resources') &&
-          r.request().method() === 'GET'
-      );
-      await page.getByRole('button', { name: /clear all/i }).click();
-      const response = await clearResponse;
-      await waitForAllLoadersToDisappear(page);
+      await test.step('Clear all filters and verify clean API call', async () => {
+        const clearResponse = page.waitForResponse(
+          (r) =>
+            r.url().includes('/api/v1/learning/resources') &&
+            r.request().method() === 'GET'
+        );
+        await page.getByRole('button', { name: /clear all/i }).click();
+        const response = await clearResponse;
+        await waitForAllLoadersToDisappear(page);
 
-      expect(response.url()).not.toContain('resourceType=');
-      expect(response.url()).not.toContain('category=');
-      expect(response.url()).not.toContain('pageId=');
-      expect(response.url()).not.toContain('status=');
-      expect(response.url()).not.toContain('search=');
-    });
+        expect(response.url()).not.toContain('resourceType=');
+        expect(response.url()).not.toContain('category=');
+        expect(response.url()).not.toContain('pageId=');
+        expect(response.url()).not.toContain('status=');
+        expect(response.url()).not.toContain('search=');
+      });
 
-    await test.step('Verify filter chips are gone', async () => {
-      await expect(
-        page.locator('.filter-selection-container')
-      ).not.toBeVisible();
-    });
-  });
+      await test.step('Verify filter chips are gone', async () => {
+        await expect(
+          page.getByTestId('filter-selection-container')
+        ).not.toBeVisible();
+      });
+    }
+  );
 });
 
 test.describe(

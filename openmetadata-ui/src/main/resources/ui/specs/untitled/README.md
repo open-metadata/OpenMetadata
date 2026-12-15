@@ -6,7 +6,7 @@ Tailwind (`tw:` prefix) from the design tokens in `globals.css`. Use these for
 new UI work.
 
 > These are distinct from [`../components/`](../components/), which documents the
-> legacy Ant Design / Less app components (with `--om-*` tokens). For new work,
+> legacy Less styling of app components (with `--om-*` tokens). For new work,
 > prefer an UntitledUI component from here.
 
 **Before building:** read [../foundations/tailwind.md](../foundations/tailwind.md)

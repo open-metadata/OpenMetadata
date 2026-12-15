@@ -25,6 +25,7 @@ public class ElasticQueryBuilder implements OMQueryBuilder {
       BoolQuery boolQuery = query.bool();
       return boolQuery.must().isEmpty()
           && boolQuery.should().isEmpty()
+          && boolQuery.filter().isEmpty()
           && boolQuery.mustNot().size() == 1
           && boolQuery.mustNot().get(0).isMatchAll();
     }
@@ -49,6 +50,24 @@ public class ElasticQueryBuilder implements OMQueryBuilder {
     if (!queryList.isEmpty()) {
       BoolQuery.Builder boolBuilder = getOrCreateBoolQueryBuilder();
       boolBuilder.must(queryList);
+      this.query = Query.of(q -> q.bool(boolBuilder.build()));
+    }
+    return this;
+  }
+
+  @Override
+  public OMQueryBuilder filter(List<OMQueryBuilder> queries) {
+    List<Query> queryList = new ArrayList<>();
+    for (OMQueryBuilder q : queries) {
+      ElasticQueryBuilder builder = (ElasticQueryBuilder) q;
+      if (builder.query != null) {
+        queryList.add(builder.query);
+      }
+    }
+
+    if (!queryList.isEmpty()) {
+      BoolQuery.Builder boolBuilder = getOrCreateBoolQueryBuilder();
+      boolBuilder.filter(queryList);
       this.query = Query.of(q -> q.bool(boolBuilder.build()));
     }
     return this;
@@ -106,6 +125,7 @@ public class ElasticQueryBuilder implements OMQueryBuilder {
       BoolQuery boolQuery = query.bool();
       return !boolQuery.must().isEmpty()
           || !boolQuery.should().isEmpty()
+          || !boolQuery.filter().isEmpty()
           || !boolQuery.mustNot().isEmpty();
     }
     return query != null;
@@ -146,6 +166,16 @@ public class ElasticQueryBuilder implements OMQueryBuilder {
     return this;
   }
 
+  public ElasticQueryBuilder termQuery(String field, boolean value) {
+    this.query = Query.of(q -> q.term(t -> t.field(field).value(value)));
+    return this;
+  }
+
+  public ElasticQueryBuilder prefixQuery(String field, String value) {
+    this.query = Query.of(q -> q.prefix(p -> p.field(field).value(value)));
+    return this;
+  }
+
   public ElasticQueryBuilder termsQuery(String field, List<String> values) {
     this.query =
         Query.of(
@@ -162,11 +192,6 @@ public class ElasticQueryBuilder implements OMQueryBuilder {
                                                         .FieldValue
                                                     ::of)
                                             .toList()))));
-    return this;
-  }
-
-  public ElasticQueryBuilder prefixQuery(String field, String prefix) {
-    this.query = Query.of(q -> q.prefix(p -> p.field(field).value(prefix)));
     return this;
   }
 

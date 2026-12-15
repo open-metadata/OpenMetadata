@@ -131,11 +131,15 @@ export const formatLatencyAverage = (
 export const getEntityStatsData = (data: {
   [key: string]: StepStats;
 }): EntityStatsData[] => {
-  const filteredRow = ['failedRecords', 'totalRecords', 'successRecords'];
+  const filteredRow = new Set([
+    'failedRecords',
+    'totalRecords',
+    'successRecords',
+  ]);
 
   const result = Object.entries(data).reduce<EntityStatsData[]>(
     (acc, [key, stats]) => {
-      if (filteredRow.includes(key)) {
+      if (filteredRow.has(key)) {
         return acc;
       }
 

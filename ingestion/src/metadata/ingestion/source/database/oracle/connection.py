@@ -205,6 +205,8 @@ class OracleConnection(BaseConnection[OracleConnectionConfig, Engine]):
             return url
 
         # If not TNS, we add the hostPort
+        if not connection.hostPort:
+            raise ValueError("hostPort is required for Oracle connections that do not use a TNS connection string")
         url += connection.hostPort
 
         if isinstance(connection.oracleConnectionType, OracleDatabaseSchema):

@@ -78,6 +78,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.SuggestionPayload;
 import org.openmetadata.schema.type.TaskAvailableTransition;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskComment;
@@ -115,6 +116,7 @@ import org.openmetadata.service.security.policyevaluator.ResourceContextInterfac
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TaskResourceContext;
 import org.openmetadata.service.tasks.IncidentWorkflowStages;
+import org.openmetadata.service.tasks.TableConstraintSuggestion;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -278,6 +280,12 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       @Parameter(description = "Filter by user FQN who was mentioned in task comments")
           @QueryParam("mentionedUser")
           String mentionedUser,
+      @Parameter(
+              description =
+                  "Comma-separated suggestion types, for example Description,Tag; matches Suggestion tasks"
+                      + " whose payload carries one of them")
+          @QueryParam("suggestionType")
+          String suggestionType,
       @Parameter(description = TASK_SEARCH_DESCRIPTION) @QueryParam("q") String q,
       @Parameter(description = "Limit the number results", schema = @Schema(type = "integer"))
           @DefaultValue("10")
@@ -369,6 +377,11 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     }
     if (mentionedUser != null) {
       filter.addQueryParam("mentionedUser", mentionedUser);
+    }
+    if (suggestionType != null) {
+      validateCsvAgainstEnum(
+          "suggestionType", suggestionType, SuggestionPayload.SuggestionType.class);
+      filter.addQueryParam("suggestionType", suggestionType);
     }
     applyTaskSearch(filter, q);
 
@@ -1430,6 +1443,14 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     rejectPayloadOrAboutEditAfterOpen(original, patched);
     rejectServerOpenedTaskEdit(original, patched);
     rejectWorkflowBindingEdits(original, patched);
+    rejectUndeclaredConstraintKeys(original, patched);
+  }
+
+  /** A table constraint suggestion's payload holds only the keys the suggestion payload declares. */
+  private static void rejectUndeclaredConstraintKeys(Task original, Task patched) {
+    if (!Objects.equals(original.getPayload(), patched.getPayload())) {
+      TableConstraintSuggestion.requireDeclaredKeys(patched);
+    }
   }
 
   /** The type and category of a task decide which resolve rules apply to it. */
@@ -2153,13 +2174,14 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
 
   /**
    * Per-token validation for a comma-separated enum query param. Surfaces a 400 if any token
-   * isn't a recognized {@link Enum} value, so callers see a clear error instead of an opaque
+   * isn't a recognized {@link Enum} value in the form the API takes (the enum's {@code toString()},
+   * which is the schema value for generated enums), so callers see a clear error instead of an opaque
    * empty result set or a downstream SQL surprise.
    */
   private <E extends Enum<E>> void validateCsvAgainstEnum(
       String paramName, String csv, Class<E> enumClass) {
     Set<String> allowed =
-        Arrays.stream(enumClass.getEnumConstants()).map(Enum::name).collect(Collectors.toSet());
+        Arrays.stream(enumClass.getEnumConstants()).map(Enum::toString).collect(Collectors.toSet());
     Arrays.stream(csv.split(","))
         .map(String::trim)
         .filter(s -> !s.isEmpty())

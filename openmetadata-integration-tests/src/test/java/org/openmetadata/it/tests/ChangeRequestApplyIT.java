@@ -15,6 +15,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
@@ -248,6 +249,27 @@ class ChangeRequestApplyIT {
                 taskPayloadJson(task.getId()).contains("proposedChanges")
                     && taskPayloadJson(task.getId()).contains("visible to reviewer"));
     assertEquals(PUBLISHED, descriptionOf(glossary.getId()));
+  }
+
+  // A request records the reviewer as the editor sent it, only its id and type; the reviewer must
+  // still see who is being added, not the raw reference.
+  @Test
+  void reviewerSeesTheNameOfAReviewerTheRequestAdds(TestNamespace ns) {
+    Glossary glossary = gatedOn(ns, "\"reviewers\"");
+    var added = SharedEntities.get().USER3;
+    patchAs(
+        SdkClients.user2Client(),
+        glossary.getId(),
+        "[{\"op\":\"add\",\"path\":\"/reviewers/-\",\"value\":{\"id\":\"%s\",\"type\":\"user\"}}]"
+            .formatted(added.getId()));
+    Task task = awaitOpenApprovalTask(glossary.getFullyQualifiedName());
+    Awaitility.await("revision ops in task payload")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .until(() -> taskPayloadJson(task.getId()).contains("proposedChanges"));
+    String payload = taskPayloadJson(task.getId());
+    assertTrue(payload.contains(added.getFullyQualifiedName()), payload);
+    assertFalse(payload.contains(added.getId().toString()), payload);
   }
 
   @Test

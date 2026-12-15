@@ -126,6 +126,11 @@ self-review. They answer "is the change worth it?", which the per-finding list d
 
 ### Authorization, masking and trust
 
+- **Every RDF read states whose access applies.** Pass the effective caller's `AccessScope`
+  through to storage, and carry the caller's impersonation context across worker handoffs. Use a
+  named system scope for approved internal reads. If any scoped read is refused, refuse the entire
+  operation.
+
 - **Every path applies the canonical check.** Any path that creates, links, reveals, counts or
   returns an entity calls the same authorization and masking predicate as the canonical REST
   endpoint, and does not re-derive it. That covers:
@@ -135,6 +140,14 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   - both halves of a paired operation (follower add **and** remove);
   - totals: compute `total` after RBAC filtering, or it reveals how many hits were hidden;
   - background jobs: `ImpersonationContext` is a thread-local and is not copied into jobs.
+- **A returned document is decided by what it names, not only by whether it may be returned.** A
+  search hit, lineage node or other stored document can carry other assets inside it: an
+  `upstreamLineage` entry's upstream asset, an embedded pipeline or stored procedure, the column
+  mappings of an edge, and its SQL, which may be stored apart from the entry (`lineageSqlQueries`). When the caller's reads are filtered, each such reference the caller
+  may not view goes with everything that describes it. Decide them through the shared rule
+  (`UpstreamLineageEntries` via `SearchLineagePermissionFilter`), in one batch per response, not per
+  hit and not in a new copy of the rule
+  (ADR:2026-12-11-search-hits-name-only-the-lineage-the-caller-can-view).
 - **Guards fail closed.** A guard rejects, or treats the caller as unprivileged, when its key input
   is absent:
   - an optional `type` parameter;
@@ -144,6 +157,17 @@ self-review. They answer "is the change worth it?", which the per-finding list d
 
   An empty Elasticsearch `bool` is `match_all`, so "no domains" must emit `match_none`. A Deny rule
   whose attribute is missing must not quietly stop applying.
+- **A check with no entity cannot decide a rule that reads one.** An `authorize` on a type alone
+  sees no owners, domains or tags, so `isOwner()` is false there and `!isOwner()` denies. A search
+  or listing that checks each result on its own entity must not refuse up front on such a check: a
+  conditional allow admits the request and the per-result checks decide
+  (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
+- **Vector reads check current Context Memory visibility.** Check the memory row before assembling
+  parent passages or filling a vector results page.
+- **A listing that drops rows after its query answers only from the rows it returns.** When rows
+  are dropped after the query, the page, `hasMore` and every cursor returned depend only on rows the
+  caller may read, from any starting cursor, and a total that counts other rows is left out
+  (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
 - **The server stamps trust fields.** Provenance and server-owned fields (`sourceType`, `provider`,
   `triggeredBy`, detection timestamps) are set or clamped on the server, never taken from the
   client body. A server-owned task type guards every mutation: PATCH, `/close`, bulk cancel and
@@ -599,8 +623,16 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
 
 ### A green check must have run the change
 
+<!-- The ITs are out of the merge queue for now. To turn them back on, uncomment this paragraph
+and delete the next one.
 PR CI runs Java unit tests, Jest and the browser tests it selects by impact. The ITs and Playwright
 run in the merge queue, so run them with
+`make java_affected_run` and `make playwright_affected_run`. Also check:
+-->
+PR CI runs Java unit tests, Jest and the browser tests it selects by impact. Playwright runs in the
+merge queue; the ITs run nightly and not in the merge queue for now
+(ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit), so
+nothing before merge runs them unless the author does. Run them with
 `make java_affected_run` and `make playwright_affected_run`. Also check:
 
 - that `skip-pr-checks` did not skip the job, nor a fork or Dependabot origin (those PRs skip the jobs that

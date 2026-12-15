@@ -39,6 +39,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.CsvJobClient;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -53,6 +54,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -76,15 +78,47 @@ public class TestCaseExportFilterIT {
 
   @BeforeEach
   void createExportCaller(TestNamespace ns) {
+    exportClient = createCaller(ns, new CreateUser().withIsAdmin(true));
+  }
+
+  private static OpenMetadataClient createCaller(TestNamespace ns, CreateUser user) {
     // Export retention is capped per user; sharing admin lets concurrent tests evict our result.
     String name = "export_caller_" + ns.uniqueShortId();
     String email = name + "@example.com";
     ns.trackRoot(
-        Entity.USER,
-        SdkClients.adminClient()
-            .users()
-            .create(new CreateUser().withName(name).withEmail(email).withIsAdmin(true)));
-    exportClient = SdkClients.createClient(email, email, new String[] {});
+        Entity.USER, SdkClients.adminClient().users().create(user.withName(name).withEmail(email)));
+    return SdkClients.createClient(email, email, new String[] {});
+  }
+
+  @Test
+  void test_exportAllowedForNonAdminViewers(TestNamespace ns) throws Exception {
+    Table table = createTable(ns);
+    TestCase testCase =
+        createTestCase(
+            SdkClients.adminClient(),
+            "exp_viewer_" + ns.uniqueShortId(),
+            table,
+            null,
+            TestCaseStatus.Success);
+    Set<String> names = Set.of(testCase.getName());
+    String tableFqn = table.getFullyQualifiedName();
+    awaitIndexed(tableFqn, 1, 0);
+    // Every user inherits DataConsumer's ViewAll on all resources, so a Data Steward role or a
+    // ViewAll grant on testCase cannot change the outcome; the deny test pins the operation.
+    exportClient = createCaller(ns, new CreateUser());
+
+    assertEquals(names, exportedNames(tableFqn, "", names));
+  }
+
+  @Test
+  void test_exportForbiddenWhenViewAllDeniedOnTestCase(TestNamespace ns) {
+    String tableFqn = createTable(ns).getFullyQualifiedName();
+    exportClient =
+        DenyPolicyPrincipals.clientDenied(ns, Entity.TEST_CASE, MetadataOperation.VIEW_ALL);
+
+    for (String endpoint : List.of("export", "exportAsync")) {
+      assertRejected(exportPath(tableFqn, endpoint, ""), 403);
+    }
   }
 
   @Test
@@ -394,9 +428,13 @@ public class TestCaseExportFilterIT {
   }
 
   private void assertBadRequest(String path) {
+    assertRejected(path, 400);
+  }
+
+  private void assertRejected(String path, int status) {
     OpenMetadataException exception =
         assertThrows(OpenMetadataException.class, () -> exportBody(path));
-    assertEquals(400, exception.getStatusCode(), exception.getMessage());
+    assertEquals(status, exception.getStatusCode(), exception.getMessage());
   }
 
   private String exportBody(String path) {

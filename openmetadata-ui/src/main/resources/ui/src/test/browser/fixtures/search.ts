@@ -35,12 +35,107 @@ const matches = (doc: Doc, q: string) => {
   );
 };
 
+const asList = (value: unknown): unknown[] =>
+  Array.isArray(value)
+    ? value
+    : [value].filter((v) => v !== undefined && v !== null);
+
+/**
+ * The values a document holds at `field` (dot path, arrays flattened), as a
+ * keyword field indexes them; a trailing `.keyword` names the same values.
+ */
+export const valuesAt = (doc: unknown, field: string): string[] =>
+  field
+    .replace(/\.keyword$/, '')
+    .split('.')
+    .reduce<unknown[]>(
+      (values, key) =>
+        values.flatMap((value) =>
+          asList((value as Record<string, unknown>)[key])
+        ),
+      [doc]
+    )
+    .filter((value) => typeof value !== 'object')
+    .map(String);
+
+type BoolClause = { must?: unknown; should?: unknown; must_not?: unknown };
+
+/** `bool` semantics over `matches`, the clause matcher it recurses into. */
+const matchesBool = (
+  bool: BoolClause,
+  matches: (clause: unknown) => boolean
+): boolean => {
+  const should = asList(bool.should);
+
+  return (
+    asList(bool.must).every(matches) &&
+    (should.length === 0 || should.some(matches)) &&
+    !asList(bool.must_not).some(matches)
+  );
+};
+
+/**
+ * Whether `doc` matches a query clause of the shapes Explore sends: `bool`
+ * (must / should / must_not), `term`, `exists` and `ids`. Terms compare
+ * case-insensitively, as the index's lowercase keyword normalizer does. No
+ * clause matches everything; any other shape throws, so a test never passes
+ * on a filter this matcher cannot read.
+ */
+export const matchesClause = (doc: unknown, clause: unknown): boolean => {
+  const { term, exists, ids, bool } = (clause ?? {}) as {
+    term?: Record<string, unknown>;
+    exists?: { field: string };
+    ids?: { values: string[] };
+    bool?: BoolClause;
+  };
+  if (term) {
+    return Object.entries(term).every(([field, value]) =>
+      valuesAt(doc, field).some(
+        (held) => held.toLowerCase() === String(value).toLowerCase()
+      )
+    );
+  }
+  if (exists) {
+    return valuesAt(doc, exists.field).length > 0;
+  }
+  if (ids) {
+    return ids.values.includes(String((doc as { id?: string }).id));
+  }
+  if (bool) {
+    return matchesBool(bool, (c) => matchesClause(doc, c));
+  }
+  if (clause && Object.keys(clause).length > 0) {
+    throw new Error(`Unsupported query clause: ${JSON.stringify(clause)}`);
+  }
+
+  return true;
+};
+
+/** Whether `doc` matches a serialized `{ query }` filter, as `query_filter` carries it. */
+export const matchesQueryFilter = (doc: unknown, filter: string | null) =>
+  matchesClause(doc, JSON.parse(filter || '{}').query);
+
+/** A terms bucket as the search API serializes it. */
+export interface TermsBucket {
+  key: string;
+  doc_count: number;
+  [aggregation: string]: unknown;
+}
+
 /**
  * Answers `GET /api/v1/search/query` like Elasticsearch does for the pickers:
  * filters the index's documents by `q` and wraps them in hits. Indexes not in
- * the corpus return no hits.
+ * the corpus return no hits. `aggregations` answers each request's terms
+ * aggregations (field → buckets), as Explore's tree and counts read them.
+ * With `applyQueryFilter`, hits are also narrowed by each request's
+ * `query_filter` (`matchesQueryFilter`), so a result only follows a filter
+ * the page actually sent.
  */
-export const serveSearch = (corpus: SearchCorpus) => {
+export const serveSearch = (
+  corpus: SearchCorpus,
+  aggregations?: (params: URLSearchParams) => Record<string, TermsBucket[]>,
+  { applyQueryFilter = false }: { applyQueryFilter?: boolean } = {}
+) => {
   const queries: URLSearchParams[] = [];
 
   worker.use(
@@ -52,7 +147,12 @@ export const serveSearch = (corpus: SearchCorpus) => {
       const docs = (params.get('index') ?? '')
         .split(',')
         .flatMap((index) => corpus[index.replace(/_search_index$/, '')] ?? [])
-        .filter((doc) => matches(doc, params.get('q') ?? ''));
+        .filter((doc) => matches(doc, params.get('q') ?? ''))
+        .filter(
+          (doc) =>
+            !applyQueryFilter ||
+            matchesQueryFilter(doc, params.get('query_filter'))
+        );
 
       return HttpResponse.json({
         hits: {
@@ -63,10 +163,75 @@ export const serveSearch = (corpus: SearchCorpus) => {
             _source: doc,
           })),
         },
-        aggregations: {},
+        aggregations: Object.fromEntries(
+          Object.entries(aggregations?.(params) ?? {}).map(
+            ([field, buckets]) => [`sterms#${field}`, { buckets }]
+          )
+        ),
       });
     })
   );
 
   return queries;
+};
+
+/** The `wildcard` clauses of a search's `query_filter`, by field. */
+export const queryFilterWildcards = (url: URL): Record<string, string> => {
+  const found: Record<string, string> = {};
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+    } else if (node && typeof node === 'object') {
+      Object.entries(node).forEach(([key, value]) => {
+        if (key === 'wildcard') {
+          Object.assign(found, value);
+        } else {
+          walk(value);
+        }
+      });
+    }
+  };
+  walk(JSON.parse(url.searchParams.get('query_filter') ?? '{}'));
+
+  return found;
+};
+
+/**
+ * GET /search/query answered the way the index answers a page's name search:
+ * each `*term*` wildcard in `query_filter` matches a document's name or
+ * display name in any case, as the keyword fields' lowercase normalizer
+ * does. Returns every request, so a test can check the query the page sent.
+ */
+export const serveWildcardSearch = (docs: Doc[]) => {
+  const calls: URL[] = [];
+  worker.use(
+    http.get('/api/v1/search/query', ({ request }) => {
+      const url = new URL(request.url);
+      calls.push(url);
+      const terms = Object.values(queryFilterWildcards(url)).map((value) =>
+        value.replaceAll('*', '').toLowerCase()
+      );
+      const hits = docs.filter((doc) =>
+        terms.some((term) =>
+          [doc.name, doc.displayName ?? ''].some((value) =>
+            value.toLowerCase().includes(term)
+          )
+        )
+      );
+
+      return HttpResponse.json({
+        hits: {
+          total: { value: hits.length, relation: 'eq' },
+          hits: hits.map((source, i) => ({
+            _index: url.searchParams.get('index'),
+            _id: String(i),
+            _source: source,
+          })),
+        },
+        aggregations: {},
+      });
+    })
+  );
+
+  return calls;
 };

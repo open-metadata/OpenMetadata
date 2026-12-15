@@ -402,8 +402,9 @@ public class LineagePipelineAnnotatorIT {
 
   private void awaitServiceView(
       MessagingService targetService, Predicate<JsonNode> expectedNodes, String expectation) {
+    // One lineage read can take over 20s on a loaded lane; the other waits here allow 90s.
     Awaitility.await(expectation)
-        .atMost(Duration.ofSeconds(20))
+        .atMost(Duration.ofSeconds(90))
         .pollInterval(Duration.ofSeconds(1))
         .ignoreExceptions()
         .until(

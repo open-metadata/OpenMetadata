@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -209,6 +210,72 @@ public class DashboardDataModelResourceIT
   // ===================================================================
   // DASHBOARD DATA MODEL-SPECIFIC TESTS
   // ===================================================================
+
+  /**
+   * The service's Data models tab searches with {@code *term*} wildcards on {@code name.keyword}
+   * and {@code displayName.keyword}, sending the term as typed. The index's lowercase normalizer is
+   * what makes that match in any case, and the display-name clause is what finds a model whose
+   * name does not contain the term.
+   */
+  @Test
+  void search_dataModelsTabWildcardsMatchDisplayNameAndAnyCase(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DashboardService service = DashboardServiceTestFactory.createLooker(ns);
+    String unique = UUID.randomUUID().toString().substring(0, 8);
+    String mixedCaseName = "PwDMName" + unique;
+    String displayName = "PwDMDisplay" + unique;
+    DashboardDataModel model =
+        createEntity(
+            new CreateDashboardDataModel()
+                .withName(mixedCaseName)
+                .withDisplayName(displayName)
+                .withService(service.getFullyQualifiedName())
+                .withDataModelType(DataModelType.LookMlView)
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
+
+    for (String term :
+        List.of(
+            displayName,
+            mixedCaseName,
+            mixedCaseName.toUpperCase(Locale.ROOT),
+            mixedCaseName.toLowerCase(Locale.ROOT))) {
+      Awaitility.await("data models tab search for " + term)
+          .atMost(90, TimeUnit.SECONDS)
+          .pollInterval(500, TimeUnit.MILLISECONDS)
+          .ignoreExceptions()
+          .until(
+              () -> dataModelsTabSearch(client, service, term).contains(model.getId().toString()));
+    }
+    assertFalse(
+        dataModelsTabSearch(client, service, "PwDMNoSuchModel" + unique)
+            .contains(model.getId().toString()),
+        "a term in neither name nor display name must not match");
+  }
+
+  /** The query the Data models tab sends: the service term plus the two wildcard clauses. */
+  private String dataModelsTabSearch(
+      OpenMetadataClient client, DashboardService service, String term) throws Exception {
+    String queryFilter =
+        String.format(
+            """
+            {"query":{"bool":{"must":[
+              {"term":{"service.fullyQualifiedName.keyword":"%s"}},
+              {"bool":{"should":[
+                {"wildcard":{"displayName.keyword":"*%s*"}},
+                {"wildcard":{"name.keyword":"*%s*"}}
+              ],"minimum_should_match":1}}
+            ]}}}""",
+            service.getFullyQualifiedName(), term, term);
+
+    return client
+        .search()
+        .query("")
+        .index("dashboardDataModel")
+        .queryFilter(queryFilter)
+        .size(25)
+        .execute();
+  }
 
   @Test
   void post_dataModelWithColumns_200_OK(TestNamespace ns) {

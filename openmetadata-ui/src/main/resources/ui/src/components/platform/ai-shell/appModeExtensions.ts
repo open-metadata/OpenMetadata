@@ -14,6 +14,7 @@
 import {
   AppModeRoutesFallbackContribution,
   AppModeSlotContribution,
+  AppModeUserMenuItemContribution,
   EXTENSION_POINTS,
 } from '../../../utils/ExtensionPointTypes';
 import { useApplicationsProvider } from '../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
@@ -121,6 +122,16 @@ export const useAppModeSidebarRecentRail = (): AppModeSlotContribution[] => {
     EXTENSION_POINTS.APP_MODE_SIDEBAR_RECENT_RAIL
   );
 };
+
+/** Row contributions for `app-mode.userMenu.items`, in registration order. */
+export const useAppModeUserMenuItems =
+  (): AppModeUserMenuItemContribution[] => {
+    const { extensionRegistry } = useApplicationsProvider();
+
+    return extensionRegistry.getContributions<AppModeUserMenuItemContribution>(
+      EXTENSION_POINTS.APP_MODE_USER_MENU_ITEMS
+    );
+  };
 
 export const useGlobalSearchSources = (): GlobalSearchSourceContribution[] => {
   const { extensionRegistry } = useApplicationsProvider();

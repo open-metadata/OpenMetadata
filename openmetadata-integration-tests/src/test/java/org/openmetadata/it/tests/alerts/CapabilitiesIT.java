@@ -105,6 +105,20 @@ class CapabilitiesIT {
             .contains(SubscriptionCategory.FOLLOWERS));
   }
 
+  // A conversation reaches its owners and the people it mentions; adding a task adds assignees.
+  @Test
+  void activitySourcesOfferTheRecipientsTheyReach() {
+    assertEquals(
+        List.of(SubscriptionCategory.OWNERS, SubscriptionCategory.MENTIONS),
+        ask(AlertType.NOTIFICATION, List.of("conversation")).getRecipientCategories());
+    assertEquals(
+        List.of(
+            SubscriptionCategory.ASSIGNEES,
+            SubscriptionCategory.OWNERS,
+            SubscriptionCategory.MENTIONS),
+        ask(AlertType.NOTIFICATION, List.of("task", "conversation")).getRecipientCategories());
+  }
+
   @Test
   void invalidSelectionIs400() {
     OpenMetadataException refused =

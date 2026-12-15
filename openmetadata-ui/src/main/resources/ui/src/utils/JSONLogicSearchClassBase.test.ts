@@ -16,10 +16,12 @@ import {
   Utils as QbUtils,
 } from '@react-awesome-query-builder/ui';
 import { SearchOutputType } from '../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
+import { PAGE_SIZE_BASE } from '../constants/constants';
 import { EntityReferenceFields } from '../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { getEntityLifecycleStages } from '../rest/metadataTypeAPI';
 import { getAggregateFieldOptions } from '../rest/miscAPI';
+import { searchQuery } from '../rest/searchAPI';
 import advancedSearchClassBase from './AdvancedSearchClassBase';
 import { JSONLogicSearchClassBase } from './JSONLogicSearchClassBase';
 import { formatQuery } from './queryBuilder/formatters';
@@ -49,6 +51,12 @@ jest.mock('../rest/miscAPI', () => ({
 jest.mock('./AdvancedSearchUtils', () => ({
   getTierOptions: jest.fn().mockResolvedValue([]),
 }));
+
+jest.mock('../rest/searchAPI', () => ({
+  searchQuery: jest.fn(),
+}));
+
+const mockSearchQuery = searchQuery as jest.Mock;
 
 describe('JSONLogicSearchClassBase', () => {
   let jsonLogicSearchClassBase: JSONLogicSearchClassBase;
@@ -769,6 +777,69 @@ beforeEach(() => {
         stageWorkflows: [],
       },
     ],
+  });
+});
+
+describe('searchAutocomplete paging', () => {
+  const responseWith = (names: string[], total: number) => ({
+    hits: {
+      total: { value: total },
+      hits: names.map((name) => ({
+        _source: { fullyQualifiedName: name, name },
+      })),
+    },
+  });
+
+  const createAutocomplete = () => {
+    const autocomplete = new JSONLogicSearchClassBase().searchAutocomplete({
+      searchIndex: SearchIndex.TABLE,
+      fieldName: 'fullyQualifiedName',
+      fieldLabel: 'name',
+    });
+    if (!autocomplete) {
+      throw new Error('searchAutocomplete must provide a fetch function');
+    }
+
+    return autocomplete;
+  };
+
+  beforeEach(() => {
+    mockSearchQuery.mockReset();
+  });
+
+  it('reports more results while the total is past the first page', async () => {
+    mockSearchQuery.mockResolvedValue(
+      responseWith(['orders', 'vessel'], PAGE_SIZE_BASE + 5)
+    );
+
+    const result = await createAutocomplete()('');
+
+    expect(mockSearchQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ pageNumber: 1, pageSize: PAGE_SIZE_BASE })
+    );
+    expect(result).toEqual({
+      values: [
+        { value: 'orders', title: 'orders' },
+        { value: 'vessel', title: 'vessel' },
+      ],
+      hasMore: true,
+    });
+  });
+
+  it('turns the offset into the next page number and stops at the total', async () => {
+    mockSearchQuery.mockResolvedValue(
+      responseWith(['vessel'], PAGE_SIZE_BASE + 1)
+    );
+
+    const result = await createAutocomplete()('ves', PAGE_SIZE_BASE);
+
+    expect(mockSearchQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ query: 'ves', pageNumber: 2 })
+    );
+    expect(result).toEqual({
+      values: [{ value: 'vessel', title: 'vessel' }],
+      hasMore: false,
+    });
   });
 });
 

@@ -120,10 +120,13 @@ jest.mock('../../../utils/KnowledgePageUtils', () => ({
   updateKnowledgeCenterRecentViewed: jest.fn(),
 }));
 
-jest.mock('../../../utils/FeedUtilsPure', () => ({
-  fetchEntityTaskCountsInto: jest.fn(),
-  fetchEntityActivityCountInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 
 jest.mock('../../../utils/TagClassBase', () => ({
@@ -472,6 +475,65 @@ describe('KnowledgePageDetailComponent custom properties', () => {
         }),
       })
     );
+  });
+});
+
+describe('KnowledgePageDetailComponent tag saves', () => {
+  const tier1 = {
+    tagFQN: 'Tier.Tier1',
+    source: 'Classification',
+    labelType: 'Manual',
+    state: 'Confirmed',
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setMockPermissions({
+      ...ENTITY_PERMISSIONS,
+      ViewBasic: true,
+      EditAll: true,
+    });
+    (getKnowledgePageByFqn as jest.Mock).mockImplementation(() =>
+      Promise.resolve({ ...MOCK_KNOWLEDGE_PAGE, tags: [tier1] })
+    );
+  });
+
+  afterEach(() => {
+    (getKnowledgePageByFqn as jest.Mock).mockImplementation(() =>
+      Promise.resolve(MOCK_KNOWLEDGE_PAGE)
+    );
+    (patchKnowledgePage as jest.Mock).mockReset();
+  });
+
+  it('keeps the article tier when its tags are edited', async () => {
+    (patchKnowledgePage as jest.Mock).mockResolvedValue({
+      ...MOCK_KNOWLEDGE_PAGE,
+      tags: [tier1],
+      version: 0.2,
+    });
+    const onPageChange = jest.fn();
+    renderComponent(onPageChange);
+    await screen.findByTestId('block-editor');
+    await waitFor(() =>
+      expect(onPageChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ rightPanel: expect.anything() })
+      )
+    );
+
+    const { rightPanel } = onPageChange.mock.lastCall[0];
+    await act(() =>
+      rightPanel.props.children.props.updatePageTag([
+        { tagFQN: 'PII.Sensitive', source: 'Classification' },
+      ])
+    );
+
+    expect(patchKnowledgePage).toHaveBeenCalledWith('kp-id-1', [
+      {
+        op: 'add',
+        path: '/tags/1',
+        value: expect.objectContaining({ tagFQN: 'PII.Sensitive' }),
+      },
+    ]);
   });
 });
 

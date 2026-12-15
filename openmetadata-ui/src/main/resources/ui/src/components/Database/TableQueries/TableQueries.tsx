@@ -20,7 +20,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Database01,
+  Database,
   Query as QueryIcon,
   SortAscending,
   SortDescending,
@@ -532,7 +532,7 @@ const TableQueries: FC<TableQueriesProp> = ({
                 field: t('label.query-plural'),
               }
             )}
-            icon={<Database01 />}
+            icon={<Database />}
           />
         </div>
       </div>

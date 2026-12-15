@@ -30,7 +30,6 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import java.io.StringReader;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -185,10 +184,8 @@ class LineageRepositoryTest {
     assertTrue(indexed.get(), "A completed delete must not later erase the replacement");
   }
 
-  private static SearchClient lineageSearchClient() throws Exception {
-    final Field clientField = LineageRepository.class.getDeclaredField("searchClient");
-    clientField.setAccessible(true);
-    return (SearchClient) clientField.get(null);
+  private static SearchClient lineageSearchClient() {
+    return searchRepository.getSearchClient();
   }
 
   private static void simulateSearchRemoval(
@@ -1408,6 +1405,105 @@ class LineageRepositoryTest {
     assertFormulaCellsNeutralized(csv);
   }
 
+  @Test
+  void testExportCsvAsync_IncludesEntityDisplayNames() throws Exception {
+    when(searchRepository.searchLineage(any(), any())).thenReturn(pipelineEdgeWithFormulas());
+
+    String csv =
+        new LineageRepository().exportCsvAsync("db.schema.from", 1, 1, null, "table", false);
+
+    assertEntityDisplayNames(csv);
+  }
+
+  @Test
+  void testExportByEntityCountCsvAsync_IncludesEntityDisplayNames() throws Exception {
+    when(searchRepository.searchLineageByEntityCount(any(), any()))
+        .thenReturn(pipelineEdgeWithFormulas());
+
+    String csv =
+        new LineageRepository()
+            .exportByEntityCountCsvAsync(
+                "db.schema.from",
+                LineageDirection.DOWNSTREAM,
+                0,
+                10,
+                1,
+                1,
+                null,
+                false,
+                "table",
+                "*");
+
+    assertEntityDisplayNames(csv);
+  }
+
+  /** Guards ADR:2026-12-09-lineage-csv-export-columns-are-append-only. */
+  @Test
+  void testLineageCsvExports_KeepColumnOrder() throws Exception {
+    when(searchRepository.searchLineage(any(), any())).thenReturn(pipelineEdgeWithFormulas());
+    when(searchRepository.searchLineageByEntityCount(any(), any()))
+        .thenReturn(pipelineEdgeWithFormulas());
+    LineageRepository repository = new LineageRepository();
+
+    List<String> expected =
+        List.of(
+            "fromEntityFQN",
+            "fromServiceName",
+            "fromServiceType",
+            "fromOwners",
+            "fromDomain",
+            "toEntityFQN",
+            "toServiceName",
+            "toServiceType",
+            "toOwners",
+            "toDomain",
+            "fromChildEntityFQN",
+            "toChildEntityFQN",
+            "pipelineName",
+            "pipelineDisplayName",
+            "pipelineType",
+            "pipelineDescription",
+            "pipelineOwners",
+            "pipelineDomain",
+            "pipelineServiceName",
+            "pipelineServiceType",
+            "fromEntityDisplayName",
+            "toEntityDisplayName");
+
+    assertEquals(
+        expected,
+        headerOf(repository.exportCsvAsync("db.schema.from", 1, 1, null, "table", false)));
+    assertEquals(
+        expected,
+        headerOf(
+            repository.exportByEntityCountCsvAsync(
+                "db.schema.from",
+                LineageDirection.DOWNSTREAM,
+                0,
+                10,
+                1,
+                1,
+                null,
+                false,
+                "table",
+                "*")));
+  }
+
+  private static List<String> headerOf(String csv) throws Exception {
+    return CSVFormat.DEFAULT
+        .builder()
+        .setHeader()
+        .build()
+        .parse(new StringReader(csv))
+        .getHeaderNames();
+  }
+
+  private static void assertEntityDisplayNames(String csv) throws Exception {
+    CSVRecord row = parseSingleRecord(csv);
+    assertEquals("Orders", row.get("fromEntityDisplayName"));
+    assertEquals("'+Revenue", row.get("toEntityDisplayName"));
+  }
+
   private static SearchLineageResult pipelineEdgeWithFormulas() {
     UUID fromId = UUID.randomUUID();
     UUID toId = UUID.randomUUID();
@@ -1424,17 +1520,27 @@ class LineageRepositoryTest {
     return new SearchLineageResult()
         .withNodes(
             Map.of(
-                "from", lineageNode(fromId, "db.schema.from"),
-                "to", lineageNode(toId, "db.schema.to")))
+                "from", lineageNode(fromId, "db.schema.from", "Orders"),
+                "to", lineageNode(toId, "db.schema.to", "+Revenue")))
         .withUpstreamEdges(Map.of("edge", edge))
         .withDownstreamEdges(Map.of());
   }
 
-  private static NodeInformation lineageNode(UUID id, String fqn) {
-    return new NodeInformation().withEntity(Map.of("id", id.toString(), "fullyQualifiedName", fqn));
+  private static NodeInformation lineageNode(UUID id, String fqn, String displayName) {
+    return new NodeInformation()
+        .withEntity(
+            Map.of("id", id.toString(), "fullyQualifiedName", fqn, "displayName", displayName));
   }
 
   private static void assertFormulaCellsNeutralized(String csv) throws Exception {
+    CSVRecord row = parseSingleRecord(csv);
+    assertEquals("db.schema.from", row.get("fromEntityFQN"));
+    assertEquals("etl", row.get("pipelineName"));
+    assertEquals("'+SUM(1,1)", row.get("pipelineDisplayName"));
+    assertEquals("'=HYPERLINK(\"http://example.com\")", row.get("pipelineDescription"));
+  }
+
+  private static CSVRecord parseSingleRecord(String csv) throws Exception {
     List<CSVRecord> records =
         CSVFormat.DEFAULT
             .builder()
@@ -1444,11 +1550,7 @@ class LineageRepositoryTest {
             .parse(new StringReader(csv))
             .getRecords();
     assertEquals(1, records.size());
-    CSVRecord row = records.getFirst();
-    assertEquals("db.schema.from", row.get("fromEntityFQN"));
-    assertEquals("etl", row.get("pipelineName"));
-    assertEquals("'+SUM(1,1)", row.get("pipelineDisplayName"));
-    assertEquals("'=HYPERLINK(\"http://example.com\")", row.get("pipelineDescription"));
+    return records.getFirst();
   }
 
   /**

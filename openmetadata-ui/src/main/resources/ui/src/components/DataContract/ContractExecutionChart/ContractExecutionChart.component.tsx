@@ -50,7 +50,6 @@ import { CUSTOM_DATE_RANGE_KEY } from '../../../utils/DatePickerMenuUtils';
 import { translateWithNestedKeys } from '../../../utils/i18next/LocalUtil';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import DatePickerMenu from '../../common/DatePickerMenu/DatePickerMenu.component';
-import './contract-execution-chart.less';
 import { DataContractProcessedResultCharts } from './ContractExecutionChart.interface';
 import ContractExecutionChartTooltip from './ContractExecutionChartTooltip.component';
 
@@ -202,8 +201,8 @@ const ContractExecutionChart = ({ contract }: { contract: DataContract }) => {
   }, [dateRangeObject, latestRun]);
 
   return (
-    <div className="contract-execution-chart-container">
-      <div className="contract-execution-data-picker">
+    <div className="contract-execution-chart-container tw:flex tw:flex-col">
+      <div className="contract-execution-data-picker tw:flex tw:justify-end">
         <DatePickerMenu
           showSelectedCustomRange
           defaultDateRange={pick(defaultRange, ['key', 'title'])}

@@ -28,6 +28,12 @@ import { EntityTagProps } from './tag.types';
  * Default icon: Tag01 (classification). Color defaults to DEFAULT_TAG_COLOR. Tint colors
  * (border/background/text/close-icon) are computed in CSS via color-mix() off
  * the --tag-color custom property — see styles/globals.css.
+ *
+ * **What it is:** chips for OpenMetadata entities: `ClassificationTag`, `GlossaryTag`,
+ * `DomainTag`, `DataProductTag`, `MetricTag`, `AutoClassificationTag`.
+ *
+ * **Use for** showing the tags, glossary terms, domain and data products of an asset. **Don't**
+ * rebuild them from `Badge`.
  */
 export const ClassificationTag: FC<EntityTagProps> = ({
   label,

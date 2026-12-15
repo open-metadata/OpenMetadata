@@ -10,13 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { SkeletonParagraph } from '../components/base/skeleton/skeleton-paragraph';
 
 const meta = {
   title: 'Components/SkeletonParagraph',
   component: SkeletonParagraph,
-  parameters: { layout: 'padded' },
+  parameters: {
+    layout: 'padded',
+  },
   tags: ['autodocs'],
   args: { rows: 3, title: true },
 } satisfies Meta<typeof SkeletonParagraph>;

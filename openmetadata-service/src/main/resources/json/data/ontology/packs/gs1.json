@@ -24,6 +24,11 @@
     }
   ],
   "name": "GS1 Web Vocabulary",
+  "namespaces": [
+    "http://purl.org/dc/elements/1.1/",
+    "http://www.w3.org/2003/06/sw-vocab-status/ns#",
+    "https://ref.gs1.org/voc/"
+  ],
   "publisher": "GS1",
   "sourceUrl": "https://ref.gs1.org/voc/",
   "standard": "GS1 Web Vocabulary",

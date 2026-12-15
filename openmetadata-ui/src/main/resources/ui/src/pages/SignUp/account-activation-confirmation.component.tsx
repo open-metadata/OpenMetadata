@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Alert, Button, Card } from '@openmetadata/ui-core-components';
+import { Alert, Box, Button, Card } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { isEmpty } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -61,33 +61,35 @@ const AccountActivationConfirmation = () => {
       <Card
         className="tw:w-full tw:max-w-[480px] tw:shadow-xl"
         variant="elevated">
-        <Card.Content className="tw:flex tw:flex-col tw:items-center tw:gap-6 tw:p-8">
-          {isAccountVerified ? (
-            <>
-              <Alert
-                title={t('message.user-verified-successfully')}
-                variant="success"
-              />
-              <Button
-                color="link-color"
-                data-testid="back-to-login"
-                size="sm"
-                onPress={handleBackToLogin}>
-                {t('label.back-to-login-lowercase')}
-              </Button>
-            </>
-          ) : (
-            <>
-              <Alert title={t('label.token-expired')} variant="error" />
-              <Button
-                color="link-color"
-                data-testid="regenerate-token"
-                size="sm"
-                onPress={handleBackToLogin}>
-                {t('label.regenerate-registration-token')}
-              </Button>
-            </>
-          )}
+        <Card.Content className="tw:p-8">
+          <Box align="center" direction="col" gap={6}>
+            {isAccountVerified ? (
+              <>
+                <Alert
+                  title={t('message.user-verified-successfully')}
+                  variant="success"
+                />
+                <Button
+                  color="link-color"
+                  data-testid="back-to-login"
+                  size="sm"
+                  onPress={handleBackToLogin}>
+                  {t('label.back-to-login-lowercase')}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Alert title={t('label.token-expired')} variant="error" />
+                <Button
+                  color="link-color"
+                  data-testid="regenerate-token"
+                  size="sm"
+                  onPress={handleBackToLogin}>
+                  {t('label.regenerate-registration-token')}
+                </Button>
+              </>
+            )}
+          </Box>
         </Card.Content>
       </Card>
     </div>

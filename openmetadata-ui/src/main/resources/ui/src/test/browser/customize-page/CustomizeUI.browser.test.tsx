@@ -15,7 +15,10 @@
  * The "Persona customize UI tab" checks of
  * playwright/e2e/Features/CustomizeDetailPage.spec.ts: the persona's Customize
  * UI options, the navigation editor's default state, and a navigation saved
- * for the persona hiding sidebar items for a user on it. Real pages; only the
+ * for the persona hiding sidebar items for a user on it. Also
+ * playwright/e2e/Features/CustomizeNavigationNewItems.spec.ts: items shipped
+ * after a persona's navigation was saved stay hidden, and Cancel in the
+ * navigation editor asks once. Real pages; only the
  * network is mocked, and the persona's document is kept in memory the way
  * DocStoreResource keeps it.
  */
@@ -32,15 +35,14 @@ import '../entity-matrix/entityMatrix';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { renderApp } from '../renderWithApp';
+import { closeToasts, renderWithToasts } from '../session';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
-  closeToasts,
   DocStore,
   NAVIGATION_PERSONA,
   openCustomizeUI,
   PERSONA,
   PERSONA_USER,
-  renderWithToasts,
   saveLayout,
   serveDocStore,
   switchToPersonaUser,
@@ -255,5 +257,88 @@ describe('The persona Customize UI tab', suiteTimeout(150_000), () => {
       .not.toBeInTheDocument();
     await expect.element(sidebarItem('explore')).toBeVisible();
     await expect.element(sidebarItem('metrics')).toBeInTheDocument();
+  });
+
+  // A navigation saved before Metrics and Data Insights existed, titled with
+  // the keys the editor saves: Explore and
+  // Classification hidden, Metrics absent from Govern, Data Insights absent.
+  const SAVED_BEFORE_NEW_ITEMS: NavigationItem[] = [
+    {
+      id: '/explore',
+      title: 'label.explore',
+      isHidden: true,
+      pageId: '/explore',
+    },
+    {
+      id: 'governance',
+      title: 'label.govern',
+      isHidden: false,
+      pageId: 'governance',
+      children: [
+        {
+          id: '/glossary',
+          title: 'label.glossary',
+          isHidden: false,
+          pageId: '/glossary',
+        },
+        {
+          id: '/tags',
+          title: 'label.classification',
+          isHidden: true,
+          pageId: '/tags',
+        },
+      ],
+    },
+  ];
+
+  test('items missing from a saved navigation are off in the editor and hidden in the sidebar', async () => {
+    serveDocStore();
+    const store = serveDocStore(NAVIGATION_PERSONA, {
+      pages: [],
+      navigation: SAVED_BEFORE_NEW_ITEMS,
+    });
+    await openNavigationEditor(NAVIGATION_PERSONA);
+
+    await expect
+      .element(navRow('Metrics').getByRole('switch'))
+      .not.toBeChecked();
+    await expect.element(navRow('Glossary').getByRole('switch')).toBeChecked();
+
+    await switchPersonaFromProfileMenu(store);
+
+    await expect.element(sidebarItem('data-insight')).not.toBeInTheDocument();
+    await expect.element(sidebarItem('explore')).not.toBeInTheDocument();
+    await expect.element(sidebarItem('glossary')).toBeInTheDocument();
+    await expect.element(sidebarItem('tags')).not.toBeInTheDocument();
+    await expect.element(sidebarItem('metrics')).not.toBeInTheDocument();
+  });
+
+  // Regression: Cancel used to open both the header's own modal and
+  // NavigationBlocker's, so Discard had to be clicked twice.
+  test('Cancel in the navigation editor asks once and Discard leaves it', async () => {
+    const store = serveDocStore();
+    await openNavigationEditor();
+    await toggleNavItem('Glossary', false);
+
+    await expect.element(page.getByTestId('save-button')).toBeEnabled();
+
+    await userEvent.click(page.getByTestId('cancel-button'));
+
+    await expect
+      .element(page.getByTestId('unsaved-changes-modal-title'))
+      .toBeVisible();
+    expect(page.getByTestId('unsaved-changes-modal-title').all()).toHaveLength(
+      1
+    );
+
+    await userEvent.click(page.getByTestId('unsaved-changes-modal-discard'));
+
+    await expect
+      .element(page.getByTestId('unsaved-changes-modal-title'))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('customize-landing-page-header'))
+      .not.toBeInTheDocument();
+    expect(store.creates).toHaveLength(0);
   });
 });
