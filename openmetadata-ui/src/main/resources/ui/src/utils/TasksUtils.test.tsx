@@ -198,15 +198,15 @@ describe('Tests for getTaskMessage', () => {
       value: '"address.city"',
       field: 'columns',
     });
-
-    expect(dottedColumnMessage).toEqual(
-      'Request Description for table raw_product_catalog columns/order.no'
-    );
     const dottedChildMessage = getTaskMessage({
       ...taskDescriptionMessage,
       value: '"address."zip.code""',
       field: 'columns',
     });
+
+    expect(dottedColumnMessage).toEqual(
+      'Request Description for table raw_product_catalog columns/order.no'
+    );
 
     expect(nestedColumnMessage).toEqual(
       'Request Description for table raw_product_catalog columns/address.city'
