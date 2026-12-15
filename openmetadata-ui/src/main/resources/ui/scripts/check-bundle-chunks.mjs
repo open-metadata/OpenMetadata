@@ -120,10 +120,10 @@ const BANNED_STATIC_REACH = {
   'the query builder (@react-awesome-query-builder)': {
     match: 'node_modules/@react-awesome-query-builder/',
     allowed: [
+      'src/components/platform/ai-shell/GlobalSearch/GlobalSearchCustomPropertyFilter.tsx',
       'src/pages/Configuration/DataAssetRules/DataAssetRulesPage.tsx',
       'src/pages/ContextCenterPage/ContextCenterAIContextPage/ContextCenterAIContextDetailPage.tsx',
       'src/pages/ContextCenterPage/ContextCenterAIContextPage/ContextCenterAIContextPage.tsx',
-      'src/components/platform/ai-shell/GlobalSearch/GlobalSearchCustomPropertyFilter.tsx',
       'src/pages/CustomizablePage/CustomizablePage.tsx',
       'src/pages/CustomizeDetailsPage/CustomizeDetailsPage.tsx',
       'src/pages/DataInsightPage/DataInsightPage.component.tsx',
