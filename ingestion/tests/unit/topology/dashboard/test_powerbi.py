@@ -2003,7 +2003,44 @@ class PowerBIUnitTest(TestCase):
             "  dw_Accounts;\r\n"
         )
         result = self.powerbi._parse_sql_source(block)
-        assert result == [{"database": "dw", "schema": "dw", "table": "Accounts"}]
+        # The MySQL database "dw" is an OpenMetadata schema, not a
+        # database, so it must not be matched as the database.
+        assert result == [{"database": None, "schema": "dw", "table": "Accounts", "unique_match": True}]
+
+    def test_parse_sql_source_mysql_native_query(self):
+        # Unqualified tables take the connector database as their
+        # schema; an explicit qualifier wins over it.
+        for query, expected_schema in (
+            ("SELECT * FROM accounts", "dw"),
+            ("SELECT * FROM dw.accounts", "dw"),
+            ("SELECT * FROM other.accounts", "other"),
+        ):
+            block = (
+                "Accounts = let\n"
+                '  Source = MySql.Database("mysqlhost", "dw"),\n'
+                f'  Accounts = Value.NativeQuery(Source, "{query}")\n'
+                "in\n"
+                "  Accounts;\r\n"
+            )
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"] is None
+            assert result[0]["schema"] == expected_schema
+            assert result[0]["table"] == "accounts"
+            assert result[0]["unique_match"] is True
+
+    def test_parse_sql_source_mysql_inline_query(self):
+        block = (
+            "Accounts = let\n"
+            '  Source = MySql.Database("mysqlhost", "dw", [Query = "SELECT * FROM accounts"])\n'
+            "in\n"
+            "  Source;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] is None
+        assert result[0]["schema"] == "dw"
+        assert result[0]["table"] == "accounts"
 
     def test_parse_sql_source_dialect_follows_connector(self):
         mock_table = MagicMock()

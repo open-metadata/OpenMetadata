@@ -2191,6 +2191,14 @@ class PowerbiSource(DashboardServiceSource):
             )
             server = db_match.group(1) if db_match else None
             database = db_match.group(2) if db_match else None
+            default_schema = None
+            if dialect == Dialect.MYSQL:
+                # A MySQL database is an OpenMetadata schema under a
+                # synthetic database, so matching on it as the database
+                # would never resolve. Keep it as the default schema
+                # for unqualified tables and match on schema.table.
+                default_schema = database
+                database = None
 
             # Pattern 1: connector with inline Query parameter
             # e.g. Sql.Database("dwsql", "dw_integration", [Query = "SELECT ..."])
@@ -2202,7 +2210,9 @@ class PowerbiSource(DashboardServiceSource):
                 re.DOTALL,
             )
             if inline_query_match:
-                return self._extract_tables_from_sql(inline_query_match.group(1), database, server, dialect=dialect)
+                return self._extract_tables_from_sql(
+                    inline_query_match.group(1), database, server, dialect=dialect, default_schema=default_schema
+                )
 
             # Pattern 2: Value.NativeQuery over the connector source, either
             # through the Source step or with the connector call inline
@@ -2214,7 +2224,9 @@ class PowerbiSource(DashboardServiceSource):
                 re.DOTALL,
             )
             if native_query_match:
-                return self._extract_tables_from_sql(native_query_match.group(1), database, server, dialect=dialect)
+                return self._extract_tables_from_sql(
+                    native_query_match.group(1), database, server, dialect=dialect, default_schema=default_schema
+                )
 
             # Pattern 3: Catalog access - connector call then
             # Source{[Schema="dbo", Item="TableName"]}[Data]
@@ -2229,8 +2241,9 @@ class PowerbiSource(DashboardServiceSource):
                     "table": schema_match.group(2),
                 }
                 if database is None:
-                    # Parameterised database: only link when the
-                    # schema.table match is unique across services
+                    # No database to match on (parameterised, or a
+                    # MySQL database held as the schema): only link
+                    # when the schema.table match is unique
                     table_info["unique_match"] = True
                 return [table_info]
 
@@ -2246,6 +2259,7 @@ class PowerbiSource(DashboardServiceSource):
         database: str | None,
         server: str | None,
         dialect: Dialect = Dialect.TSQL,
+        default_schema: str | None = None,
     ) -> list[dict] | None:
         """
         Extract table references from a SQL query found in an M expression
@@ -2295,12 +2309,16 @@ class PowerbiSource(DashboardServiceSource):
                     if "." in schema_str:
                         parts = schema_str.split(".")
                         if len(parts) == 2:
-                            database_name = parts[0] if parts[0] else database
+                            if dialect != Dialect.MYSQL:
+                                database_name = parts[0] if parts[0] else database
                             schema_name = parts[1]
                         else:
                             schema_name = schema_str
                     else:
                         schema_name = schema_str
+
+                if not schema_name or schema_name == "<default>":
+                    schema_name = default_schema
 
                 if table_name:
                     table_info = {
