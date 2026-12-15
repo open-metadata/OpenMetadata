@@ -30,7 +30,6 @@ import {
   MOCK_EXPLORE_TAB_ITEMS,
 } from '../Explore/Explore.mock';
 import ExploreTree from '../Explore/ExploreTree/ExploreTree';
-import SearchedData from '../SearchedData/SearchedData';
 import ExploreV1 from './ExploreV1.component';
 
 jest.mock(
@@ -948,17 +947,15 @@ describe('ExploreV1', () => {
     expect(exportButton).toBeDisabled();
   });
 
-  it('passes showResultCount=true to SearchedData when quickFilters is active', () => {
+  it('shows the result count in the query row when quickFilters is active', () => {
     render(<ExploreV1 {...props} />, { wrapper: Wrapper });
 
-    const lastCall = (SearchedData as jest.Mock).mock.calls.at(-1)?.[0];
-
-    expect(lastCall).toEqual(
-      expect.objectContaining({ showResultCount: true })
+    expect(screen.getByTestId('search-results-count')).toHaveTextContent(
+      '15 results'
     );
   });
 
-  it('passes showResultCount=false to SearchedData when no filters are active', () => {
+  it('hides the result count when no filters are active', () => {
     (useAdvanceSearch as jest.Mock).mockReturnValueOnce({
       config: { fields: {} },
       toggleModal: jest.fn(),
@@ -972,14 +969,12 @@ describe('ExploreV1', () => {
       wrapper: Wrapper,
     });
 
-    const lastCall = (SearchedData as jest.Mock).mock.calls.at(-1)?.[0];
-
-    expect(lastCall).toEqual(
-      expect.objectContaining({ showResultCount: false })
-    );
+    expect(
+      screen.queryByTestId('search-results-count')
+    ).not.toBeInTheDocument();
   });
 
-  it('passes showResultCount=true to SearchedData when advanced search queryFilter is active', () => {
+  it('shows the result count in the query row when advanced search queryFilter is active', () => {
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
       config: { fields: {} },
       toggleModal: jest.fn(),
@@ -995,14 +990,12 @@ describe('ExploreV1', () => {
       wrapper: Wrapper,
     });
 
-    const lastCall = (SearchedData as jest.Mock).mock.calls.at(-1)?.[0];
-
-    expect(lastCall).toEqual(
-      expect.objectContaining({ showResultCount: true })
+    expect(screen.getByTestId('search-results-count')).toHaveTextContent(
+      '15 results'
     );
   });
 
-  it('passes showResultCount=true to SearchedData when only the custom property filter is active', () => {
+  it('shows the result count in the query row when only the custom property filter is active', () => {
     (useAdvanceSearch as jest.Mock).mockImplementation(() => ({
       config: { fields: {} },
       toggleModal: jest.fn(),
@@ -1021,10 +1014,8 @@ describe('ExploreV1', () => {
       wrapper: Wrapper,
     });
 
-    const lastCall = (SearchedData as jest.Mock).mock.calls.at(-1)?.[0];
-
-    expect(lastCall).toEqual(
-      expect.objectContaining({ showResultCount: true })
+    expect(screen.getByTestId('search-results-count')).toHaveTextContent(
+      '15 results'
     );
   });
 });

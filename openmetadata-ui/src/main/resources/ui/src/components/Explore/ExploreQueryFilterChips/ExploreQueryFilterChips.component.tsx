@@ -26,6 +26,7 @@ import { EntityFields } from '../../../enums/AdvancedSearch.enum';
 import { getEntityNameLabel } from '../../../utils/EntityNameUtils';
 import { getCanonicalEntityType } from '../../../utils/ExploreUtils';
 import { translateWithNestedKeys } from '../../../utils/i18next/LocalUtil';
+import { pluralize } from '../../../utils/StringUtils';
 import {
   ExploreQueryFilterChipsProps,
   QueryFilterChip,
@@ -38,6 +39,26 @@ const ENTITY_TYPE_KEYS: ReadonlySet<string> = new Set([
 
 const BADGE_CLASS = 'tw:gap-1.5';
 
+const QueryEmptyText = ({ text }: { text?: string }) =>
+  text ? (
+    <Typography
+      className="tw:text-quaternary"
+      data-testid="query-bar-empty-text"
+      size="text-xs"
+      weight="medium">
+      {text}
+    </Typography>
+  ) : null;
+
+const ResultCountBadge = ({ count }: { count?: number }) =>
+  count === undefined ? null : (
+    <Badge color="blue" size="sm" type="color">
+      <span data-testid="search-results-count">
+        {pluralize(count, 'result')}
+      </span>
+    </Badge>
+  );
+
 const ExploreQueryFilterChips = ({
   fields,
   browseFields = [],
@@ -46,6 +67,7 @@ const ExploreQueryFilterChips = ({
   hasNonChipFilter = false,
   onClearAll,
   emptyText,
+  resultCount,
 }: ExploreQueryFilterChipsProps) => {
   const { t } = useTranslation();
 
@@ -88,7 +110,7 @@ const ExploreQueryFilterChips = ({
   const hasFilterChips =
     !isEmpty(chips) || !isEmpty(browseFields) || hasNonChipFilter;
 
-  if (!hasFilterChips && !emptyText) {
+  if (!hasFilterChips && !emptyText && resultCount === undefined) {
     return null;
   }
 
@@ -107,15 +129,7 @@ const ExploreQueryFilterChips = ({
         {t('label.query')}
       </Typography>
 
-      {!hasFilterChips && (
-        <Typography
-          className="tw:text-quaternary"
-          data-testid="query-bar-empty-text"
-          size="text-xs"
-          weight="medium">
-          {emptyText}
-        </Typography>
-      )}
+      {!hasFilterChips && <QueryEmptyText text={emptyText} />}
 
       {browseFields.map((field) => {
         // A category root keeps its human title in `label`; deeper levels are
@@ -186,6 +200,8 @@ const ExploreQueryFilterChips = ({
           <span>{t('label.filter-plural')}</span>
         </Badge>
       )}
+
+      <ResultCountBadge count={resultCount} />
 
       {hasFilterChips && onClearAll && (
         <Button

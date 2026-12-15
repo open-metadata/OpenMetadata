@@ -40,7 +40,7 @@ const TableDataCardBody: FunctionComponent<Props> = ({
       <div className="tw:mb-1.5" data-testid="description-text">
         {description?.trim() ? (
           <RichTextEditorPreviewerV1
-            className="max-two-lines"
+            className="tw:line-clamp-1"
             markdown={description}
             showReadMoreBtn={false}
           />

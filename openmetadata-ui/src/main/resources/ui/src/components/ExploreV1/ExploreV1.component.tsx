@@ -378,6 +378,7 @@ interface ExploreFilterStatusRowProps {
   customPropertyFilterText?: string;
   onClearCustomPropertyFilter: () => void;
   onEditCustomPropertyFilter: () => void;
+  resultCount?: number;
   t: (key: string) => string;
 }
 
@@ -398,13 +399,14 @@ const ExploreFilterStatusRow = ({
   customPropertyFilterText,
   onClearCustomPropertyFilter,
   onEditCustomPropertyFilter,
+  resultCount,
   t,
 }: ExploreFilterStatusRowProps) => {
   const isAiMode = useIsAiMode();
 
   return (
     <>
-      {shouldShowQueryFilterChips && (
+      {(shouldShowQueryFilterChips || resultCount !== undefined) && (
         <div className="tw:relative tw:max-w-full tw:min-h-px tw:flex-[0_0_100%]">
           <ExploreQueryFilterChips
             browseFields={browseFields}
@@ -415,6 +417,7 @@ const ExploreFilterStatusRow = ({
             }
             fields={quickFilterFields}
             hasNonChipFilter={hasNonChipFilter}
+            resultCount={resultCount}
             onClearAll={clearFilters}
             onRemoveBrowseLevel={handleRemoveBrowseLevel}
             onRemoveValue={handleRemoveQuickFilterValue}
@@ -463,7 +466,6 @@ interface ExploreResultsPanelProps {
   handleSummaryPanelDisplay: (
     details: SearchedDataProps['data'][number]['_source']
   ) => void;
-  hasActiveFilters: boolean;
   showSummaryPanel: boolean;
   entityDetails?: SearchedDataProps['data'][number]['_source'];
   showRankingDetails?: boolean;
@@ -488,7 +490,6 @@ interface ExploreResultsListPanelProps {
   handleSummaryPanelDisplay: (
     details: SearchedDataProps['data'][number]['_source']
   ) => void;
-  hasActiveFilters: boolean;
   showSummaryPanel: boolean;
   entityDetails?: SearchedDataProps['data'][number]['_source'];
   showRankingDetails?: boolean;
@@ -508,7 +509,6 @@ const ExploreResultsListPanel = ({
   additionalSearchResults,
   parsedSearch,
   handleSummaryPanelDisplay,
-  hasActiveFilters,
   showSummaryPanel,
   entityDetails,
   showRankingDetails,
@@ -529,11 +529,9 @@ const ExploreResultsListPanel = ({
               data={searchResults?.hits.hits ?? []}
               filter={parsedSearch}
               handleSummaryPanelDisplay={handleSummaryPanelDisplay}
-              isFilterSelected={hasActiveFilters}
               isSummaryPanelVisible={showSummaryPanel}
               selectedEntityId={entityDetails?.id || ''}
               showRankingDetails={showRankingDetails}
-              showResultCount={hasActiveFilters}
               totalValue={totalValue}
             />
           ) : (
@@ -565,7 +563,6 @@ const ExploreResultsPanel = ({
   additionalSearchResults,
   parsedSearch,
   handleSummaryPanelDisplay,
-  hasActiveFilters,
   showSummaryPanel,
   entityDetails,
   showRankingDetails,
@@ -589,7 +586,6 @@ const ExploreResultsPanel = ({
         handleExplorePageChange={handleExplorePageChange}
         handleExplorePageSizeChange={handleExplorePageSizeChange}
         handleSummaryPanelDisplay={handleSummaryPanelDisplay}
-        hasActiveFilters={hasActiveFilters}
         isElasticSearchIssue={isElasticSearchIssue}
         loading={loading}
         pageSize={pageSize}
@@ -763,6 +759,13 @@ const ExploreV1: React.FC<ExploreProps> = ({
       customPropertyFilter,
     ]
   );
+
+  // The count follows the filters into the QUERY row; browse mode shows none.
+  const resultCount = useMemo(() => {
+    const isCountable = hasActiveFilters && !loading && !isElasticSearchIssue;
+
+    return isCountable && totalValue > 0 ? totalValue : undefined;
+  }, [hasActiveFilters, loading, isElasticSearchIssue, totalValue]);
   const pageResultCount = useMemo(
     () => searchResults?.hits?.hits?.length ?? 0,
     [searchResults]
@@ -1415,6 +1418,7 @@ const ExploreV1: React.FC<ExploreProps> = ({
             hasNonChipFilter={hasNonChipFilter}
             isElasticSearchIssue={isElasticSearchIssue}
             quickFilterFields={quickFilterFields}
+            resultCount={resultCount}
             searchQueryParam={searchQueryParam}
             shouldShowQueryFilterChips={shouldShowQueryFilterChips}
             sqlQuery={sqlQuery}
@@ -1455,7 +1459,6 @@ const ExploreV1: React.FC<ExploreProps> = ({
                 handleExplorePageChange={handleExplorePageChange}
                 handleExplorePageSizeChange={handleExplorePageSizeChange}
                 handleSummaryPanelDisplay={handleSummaryPanelDisplay}
-                hasActiveFilters={hasActiveFilters}
                 isElasticSearchIssue={isElasticSearchIssue}
                 loading={loading}
                 pageSize={pageSize}

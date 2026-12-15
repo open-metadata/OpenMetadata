@@ -224,4 +224,48 @@ describe('ExploreQueryFilterChips', () => {
 
     expect(onClearAll).toHaveBeenCalledTimes(1);
   });
+
+  it('renders the result count badge after the chips', () => {
+    render(
+      <ExploreQueryFilterChips
+        fields={[dataAssetField]}
+        resultCount={1234}
+        onRemoveValue={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('search-results-count')).toHaveTextContent(
+      '1,234 results'
+    );
+  });
+
+  it('renders the row for the result count even with no chips or empty text', () => {
+    render(
+      <ExploreQueryFilterChips
+        fields={[emptyField]}
+        resultCount={1}
+        onRemoveValue={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('search-results-count')).toHaveTextContent(
+      '1 result'
+    );
+    expect(
+      screen.queryByTestId('query-bar-empty-text')
+    ).not.toBeInTheDocument();
+  });
+
+  it('omits the result count badge when no count is given', () => {
+    render(
+      <ExploreQueryFilterChips
+        fields={[dataAssetField]}
+        onRemoveValue={jest.fn()}
+      />
+    );
+
+    expect(
+      screen.queryByTestId('search-results-count')
+    ).not.toBeInTheDocument();
+  });
 });
