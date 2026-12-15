@@ -60,15 +60,11 @@ const SettingsStep = ({
         {step}
       </span>
       <Box direction="col" gap={1}>
-        {/* not-prose: the prose h3 style (20px, margins) outranks the size classes. */}
-        <Typography
-          as="h3"
-          className="not-prose tw:m-0 tw:text-primary"
-          size="text-sm"
-          weight="semibold">
+        {/* Plain heading: Typography's prose styles size h3 at 20px. */}
+        <h3 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
           {title}
-        </Typography>
-        <Typography color="secondary" size="text-sm">
+        </h3>
+        <Typography className="tw:text-tertiary" size="text-sm">
           {description}
         </Typography>
       </Box>
@@ -104,7 +100,7 @@ export const CustomPropertiesWidgetSettingsForm = ({
 
     if (customProperties.length === 0) {
       return (
-        <Typography color="secondary" size="text-sm">
+        <Typography className="tw:text-tertiary" size="text-sm">
           {t('message.no-custom-properties-defined')}
         </Typography>
       );
