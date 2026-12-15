@@ -28,7 +28,10 @@ from metadata.generated.schema.entity.data.databaseSchema import DatabaseSchema
 from metadata.generated.schema.entity.data.table import (
     Column,
     FileFormat,
+    PartitionColumnDetails,
+    PartitionIntervalTypes,
     Table,
+    TablePartition,
     TableType,
 )
 from metadata.generated.schema.entity.services.connections.database.glueConnection import (
@@ -377,6 +380,7 @@ class GlueSource(ExternalTableLineageMixin, CustomPropertyExtensionMixin, Databa
                 schemaDefinition=SqlQuery(schema_definition) if schema_definition else None,
                 columns=list(columns),
                 tableConstraints=table_constraints,
+                tablePartition=self.get_table_partition(table),
                 databaseSchema=FullyQualifiedEntityName(
                     fqn.build(
                         metadata=self.metadata,
@@ -405,6 +409,22 @@ class GlueSource(ExternalTableLineageMixin, CustomPropertyExtensionMixin, Databa
                     stackTrace=traceback.format_exc(),
                 )
             )
+
+    @staticmethod
+    def get_table_partition(table: GlueTable) -> TablePartition | None:
+        """Glue PartitionKeys are Hive-style value partitions: one directory per distinct value."""
+        if not table.PartitionKeys:
+            return None
+        return TablePartition(
+            columns=[
+                PartitionColumnDetails(
+                    columnName=truncate_column_name(key.Name),
+                    intervalType=PartitionIntervalTypes.COLUMN_VALUE,
+                    interval=None,
+                )
+                for key in table.PartitionKeys
+            ]
+        )
 
     def get_table_extensions(self, table: GlueTable) -> dict[str, str] | None:
         """Glue table Parameters as custom properties.
