@@ -19,6 +19,7 @@ from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.topology import TopologyContextManager
@@ -479,6 +480,44 @@ MOCK_DATAFLOW_CATALOG_ACCESS_BLOCK = (
     '{"AccountKey", "AccountID"})\n'
     "in\n"
     '  #"Removed Other Columns";\r\n'
+)
+
+# PostgreSQL.Database with Schema/Item catalog access (issue #40711)
+MOCK_POSTGRESQL_CATALOG_ACCESS_BLOCK = (
+    "rpt_fct_nfbca_view = let\n"
+    '  Source = PostgreSQL.Database("pghost", "dw"),\n'
+    '  mart_reporting_audience_rpt_fct_nfbca_view = Source{[Schema = "mart_reporting_audience", '
+    'Item = "rpt_fct_nfbca_view"]}[Data]\n'
+    "in\n"
+    "  mart_reporting_audience_rpt_fct_nfbca_view;\r\n"
+)
+
+# PostgreSQL.Database with an options record before catalog access
+MOCK_POSTGRESQL_OPTIONS_CATALOG_ACCESS_BLOCK = (
+    "Accounts = let\n"
+    '  Source = PostgreSQL.Database("pghost", "dw", [CreateNavigationProperties = false]),\n'
+    '  public_Accounts = Source{[Schema = "public", Item = "Accounts"]}[Data]\n'
+    "in\n"
+    "  public_Accounts;\r\n"
+)
+
+# PostgreSQL.Database with inline Query parameter
+MOCK_POSTGRESQL_INLINE_QUERY_BLOCK = (
+    "Accounts = let\n"
+    '  Source = PostgreSQL.Database("pghost", "dw", '
+    '[Query = "SELECT id::text FROM mart_reporting_audience.rpt_fct_nfbca_view '
+    "WHERE name ~ 'a.*'\"])\n"
+    "in\n"
+    "  Source;\r\n"
+)
+
+# Value.NativeQuery over a PostgreSQL.Database source
+MOCK_POSTGRESQL_NATIVE_QUERY_BLOCK = (
+    "Accounts = let\n"
+    '  Source = PostgreSQL.Database("pghost", "dw"),\n'
+    '  Accounts = Value.NativeQuery(Source, "SELECT * FROM public.accounts")\n'
+    "in\n"
+    "  Accounts;\r\n"
 )
 
 # Non-SQL source (PowerPlatform.Dataflows) - should be skipped
@@ -1901,6 +1940,138 @@ class PowerBIUnitTest(TestCase):
             "schema": "dbo",
             "table": "DimAccounts",
         }
+
+    def test_parse_sql_source_postgresql_catalog_access(self):
+        result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_CATALOG_ACCESS_BLOCK)
+        assert result == [
+            {
+                "database": "dw",
+                "schema": "mart_reporting_audience",
+                "table": "rpt_fct_nfbca_view",
+            }
+        ]
+
+    def test_parse_sql_source_postgresql_options_catalog_access(self):
+        result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_OPTIONS_CATALOG_ACCESS_BLOCK)
+        assert result == [{"database": "dw", "schema": "public", "table": "Accounts"}]
+
+    def test_parse_sql_source_postgresql_inline_query(self):
+        result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_INLINE_QUERY_BLOCK)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["schema"] == "mart_reporting_audience"
+        assert result[0]["table"] == "rpt_fct_nfbca_view"
+
+    def test_parse_sql_source_postgresql_native_query(self):
+        result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_NATIVE_QUERY_BLOCK)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["schema"] == "public"
+        assert result[0]["table"] == "accounts"
+
+    def test_parse_sql_source_parameterised_sql_native_query(self):
+        block = (
+            "Orders = let\n"
+            '  Source = Sql.Database(ServerParam, "dw"),\n'
+            '  Orders = Value.NativeQuery(Source, "SELECT * FROM dbo.Orders")\n'
+            "in\n"
+            "  Orders;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["schema"] == "dbo"
+        assert result[0]["table"] == "Orders"
+
+    def test_parse_sql_source_parameterised_postgresql_catalog_access(self):
+        block = (
+            "Accounts = let\n"
+            "  Source = PostgreSQL.Database(ServerParam, DatabaseParam),\n"
+            '  public_Accounts = Source{[Schema = "public", Item = "Accounts"]}[Data]\n'
+            "in\n"
+            "  public_Accounts;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result == [{"database": None, "schema": "public", "table": "Accounts", "unique_match": True}]
+
+    def test_parse_sql_source_mysql_catalog_access(self):
+        block = (
+            "Accounts = let\n"
+            '  Source = MySql.Database("mysqlhost", "dw"),\n'
+            '  dw_Accounts = Source{[Schema = "dw", Item = "Accounts"]}[Data]\n'
+            "in\n"
+            "  dw_Accounts;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result == [{"database": "dw", "schema": "dw", "table": "Accounts"}]
+
+    def test_parse_sql_source_dialect_follows_connector(self):
+        mock_table = MagicMock()
+        mock_table.raw_name = "accounts"
+        mock_table.schema.raw_name = "public"
+        mock_parser = MagicMock()
+        mock_parser.source_tables = [mock_table]
+        mysql_native_block = (
+            "Accounts = let\n"
+            '  Source = MySql.Database("mysqlhost", "dw"),\n'
+            '  Accounts = Value.NativeQuery(Source, "SELECT * FROM dw.accounts")\n'
+            "in\n"
+            "  Accounts;\r\n"
+        )
+        cases = [
+            (MOCK_POSTGRESQL_NATIVE_QUERY_BLOCK, Dialect.POSTGRES),
+            (MOCK_DATAFLOW_NATIVE_QUERY_BLOCK, Dialect.TSQL),
+            (mysql_native_block, Dialect.MYSQL),
+        ]
+        for block, dialect in cases:
+            with patch(
+                "metadata.ingestion.source.dashboard.powerbi.metadata.LineageParser",
+                return_value=mock_parser,
+            ) as mock_lineage_parser:
+                result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert mock_lineage_parser.call_args.kwargs["dialect"] == dialect
+
+    def test_parse_sql_source_postgresql_quoted_step_native_query(self):
+        block = (
+            "Accounts = let\n"
+            '  Source = PostgreSQL.Database("pghost", "dw"),\n'
+            '  Accounts = Value.NativeQuery(#"PostgreSQL Source", "SELECT * FROM public.accounts")\n'
+            "in\n"
+            "  Accounts;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["table"] == "accounts"
+
+    def test_parse_sql_source_postgresql_inline_connector_native_query(self):
+        block = (
+            "Accounts = let\n"
+            "  Accounts = Value.NativeQuery("
+            'PostgreSQL.Database("pghost", "dw", [CommandTimeout = #duration(0, 0, 5, 0)]), '
+            '"SELECT * FROM public.accounts")\n'
+            "in\n"
+            "  Accounts;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] == "dw"
+        assert result[0]["table"] == "accounts"
+
+    def test_parse_table_info_from_postgresql_source_exp(self):
+        table = PowerBiTable(
+            name="rpt_fct_nfbca_view",
+            source=[PowerBITableSource(expression=MOCK_POSTGRESQL_CATALOG_ACCESS_BLOCK)],
+        )
+        result = self.powerbi._parse_table_info_from_source_exp(table, MOCK_DASHBOARD_DATA_MODEL)
+        assert result == [
+            {
+                "database": "dw",
+                "schema": "mart_reporting_audience",
+                "table": "rpt_fct_nfbca_view",
+            }
+        ]
 
     @pytest.mark.order(33)
     def test_parse_sql_source_non_sql(self):
