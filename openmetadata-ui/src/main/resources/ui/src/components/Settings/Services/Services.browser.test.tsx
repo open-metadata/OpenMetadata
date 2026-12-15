@@ -278,6 +278,25 @@ describe('Settings service lists', suiteTimeout(180_000), () => {
     await expect.poll(shownRows).toEqual([MYSQL.name]);
   });
 
+  test('a * in the term is escaped, so it matches only a literal *', async () => {
+    // A name that really holds a `*`, so the match decides the row.
+    const starred = service(4, 'pw-*-service', 'Mysql');
+    const searches = serveServices({
+      databaseService: [CLICKHOUSE, MYSQL, starred],
+    });
+    await openList(GlobalSettingOptions.DATABASES);
+
+    await expect.poll(shownRows).toHaveLength(3);
+
+    await searchFor(starred.name);
+
+    await expect
+      .poll(() => wildcardsOf(lastSearch(searches())))
+      .toContainEqual({ wildcard: { 'name.keyword': '*pw-\\*-service*' } });
+    // Unescaped, `*` would also match the other two services.
+    await expect.poll(shownRows).toEqual([starred.name]);
+  });
+
   test.each(LISTS)(
     'the %s list searches the %s index',
     async (option, index, held) => {

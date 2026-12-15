@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { escapeRegExp } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { worker } from '../msw';
 
@@ -60,26 +61,26 @@ export const valuesAt = (doc: unknown, field: string): string[] =>
 
 type BoolClause = { must?: unknown; should?: unknown; must_not?: unknown };
 
-const escapeRegExp = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /**
  * A `wildcard` pattern as a regular expression: `*` any run, `?` one
- * character, and a backslash makes the next character literal, as
- * Elasticsearch reads it.
+ * character, and a backslash makes the next character literal (a trailing
+ * one is itself literal), as Elasticsearch reads it.
  */
 const wildcardPattern = (pattern: string) =>
   new RegExp(
-    `^${pattern.replace(/\\(.)|[*?]|[^\\*?]+/g, (token, escaped?: string) => {
-      if (escaped !== undefined) {
-        return escapeRegExp(escaped);
-      }
-      if (token === '*') {
-        return '.*';
-      }
+    `^${pattern.replace(
+      /\\([\s\S])|[*?]|[^\\*?]+|\\/g,
+      (token, escaped?: string) => {
+        if (escaped !== undefined) {
+          return escapeRegExp(escaped);
+        }
+        if (token === '*') {
+          return '.*';
+        }
 
-      return token === '?' ? '.' : escapeRegExp(token);
-    })}$`,
+        return token === '?' ? '.' : escapeRegExp(token);
+      }
+    )}$`,
     'i'
   );
 
