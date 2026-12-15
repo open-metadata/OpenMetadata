@@ -60,11 +60,15 @@ const SettingsStep = ({
         {step}
       </span>
       <Box direction="col" gap={1}>
-        {/* Plain heading: Typography's prose styles size h3 at 20px. */}
-        <h3 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary">
+        {/* not-prose: the prose h3 style (20px, margins) outranks the size classes. */}
+        <Typography
+          as="h3"
+          className="not-prose tw:m-0 tw:text-primary"
+          size="text-sm"
+          weight="semibold">
           {title}
-        </h3>
-        <Typography className="tw:text-tertiary" size="text-sm">
+        </Typography>
+        <Typography color="secondary" size="text-sm">
           {description}
         </Typography>
       </Box>
@@ -100,7 +104,7 @@ export const CustomPropertiesWidgetSettingsForm = ({
 
     if (customProperties.length === 0) {
       return (
-        <Typography className="tw:text-tertiary" size="text-sm">
+        <Typography color="secondary" size="text-sm">
           {t('message.no-custom-properties-defined')}
         </Typography>
       );
@@ -131,11 +135,14 @@ export const CustomPropertiesWidgetSettingsForm = ({
       <Box direction="col" gap={4}>
         <Box direction="col" gap={1}>
           <Box align="center" gap={2}>
-            <h3
-              className="tw:m-0 tw:text-sm tw:font-semibold tw:text-primary"
-              id={titleHeadingId}>
+            <Typography
+              as="h3"
+              className="not-prose tw:m-0 tw:text-primary"
+              id={titleHeadingId}
+              size="text-sm"
+              weight="semibold">
               {t('label.widget-title')}
-            </h3>
+            </Typography>
             <Badge color="brand" size="sm" type="pill-color">
               {t('label.new')}
             </Badge>
