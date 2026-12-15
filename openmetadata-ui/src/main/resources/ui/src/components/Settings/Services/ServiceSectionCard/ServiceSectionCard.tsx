@@ -38,7 +38,7 @@ const ServiceSectionCard = ({
   children,
 }: ServiceSectionCardProps) => (
   <div
-    className="tw:rounded-xl tw:border tw:border-secondary tw:bg-primary tw:p-5 tw:shadow-xs"
+    className="tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:p-5 tw:shadow-xs"
     data-testid={testId}>
     <div className="tw:flex tw:items-start tw:justify-between tw:gap-4">
       <div className="tw:flex tw:items-start tw:gap-3">

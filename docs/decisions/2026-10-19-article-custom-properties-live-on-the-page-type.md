@@ -1,9 +1,9 @@
 # Article custom properties are defined on the page type and shown on Articles only
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-19 (initial)
+- **Revisions:** v1 2026-10-19 (initial) · v2 2026-12-11 (Guard: deleted Playwright specs replaced by their browser tests)
 - **Deciders:** karanh37
-- **Guard:** `KnowledgeCenterIT.testArticleCustomPropertyIsStoredOnCreateAndPatch`, `ArticleCustomProperties.spec.ts`
+- **Guard:** `KnowledgeCenterIT.testArticleCustomPropertyIsStoredOnCreateAndPatch`, `ArticleCustomProperties.browser.test.tsx`
 - **Related:** #35754
 
 ## Context
@@ -23,3 +23,7 @@ Articles reuse the generic extension handling (storage, PUT/PATCH, versioning, v
 mapping) with no Knowledge Center specific code. The API still accepts extension values on Quick
 Links. Revisit if Quick Links need their own property set, which would require a separate entity
 type rather than a per-`pageType` filter.
+
+## Amendment: Guard moves to the replacement tests (2026-12-11)
+
+`ArticleCustomProperties.spec.ts` was migrated in Governance wave 2c and deleted under #39985. The Guard now names the test that replaced it. The rule is unchanged.

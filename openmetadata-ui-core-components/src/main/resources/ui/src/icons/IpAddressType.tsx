@@ -39,7 +39,7 @@ export const IpAddressType: FC<Props> = ({
     />
     <use fill="currentColor" xlinkHref="#ip-address-type_a" />
     <mask
-      fill="currentColor"
+      fill="#000"
       height={18}
       id="ip-address-type_b"
       maskUnits="userSpaceOnUse"

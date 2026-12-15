@@ -230,6 +230,30 @@ describe('AppModeRoutes — contribution lifecycle', () => {
 
     expect(routesAfterRerender).toBe(routesAfterSettling);
   });
+
+  it('never renders the route table before the plugin has contributed its routes', async () => {
+    renderAppModeRoutes();
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(CONNECTIONS_ROUTES.AGENT_JOB_DETAILS)
+      ).toBeInTheDocument();
+    });
+
+    // A table without the contributed route would send a deep link to it
+    // through the catch-all to /404, and the URL would stay there.
+    const tables: string[][] = mockKeepAliveRoutesRender.mock.calls.map(
+      ([routes]: [Array<{ path?: string | string[] }>]) =>
+        routes.flatMap((route) => route.path ?? [])
+    );
+
+    expect(tables.length).toBeGreaterThan(0);
+    expect(
+      tables.every((paths) =>
+        paths.includes(CONNECTIONS_ROUTES.AGENT_JOB_DETAILS)
+      )
+    ).toBe(true);
+  });
 });
 
 describe('AppModeRoutes — classic-only settings routes', () => {

@@ -35,9 +35,9 @@ const getContentBottom = (scrollParent: HTMLElement) =>
       scrollParent.children,
       (child) =>
         child.getBoundingClientRect().bottom +
-        (parseFloat(getComputedStyle(child).marginBottom) || 0)
+        (Number.parseFloat(getComputedStyle(child).marginBottom) || 0)
     )
-  ) + (parseFloat(getComputedStyle(scrollParent).paddingBottom) || 0);
+  ) + (Number.parseFloat(getComputedStyle(scrollParent).paddingBottom) || 0);
 
 // How far the page can still scroll down.
 const getRemainingScroll = (scrollParent: HTMLElement) =>

@@ -394,17 +394,40 @@ describe('ActivityFeedTab', () => {
 
   describe('Sub-tab change clears the previous selection', () => {
     it.each([
-      [ActivityFeedTabs.ALL, 'activity-feed-left-panel-tasks'],
-      [ActivityFeedTabs.TASKS, 'mentions-toggle'],
-      [ActivityFeedTabs.MENTIONS, 'my-tasks-toggle'],
-    ])('leaving %s via %s', async (subTab, testId) => {
-      renderComponent(subTab);
+      [ActivityFeedTabs.ALL, ActivityFeedTabs.TASKS],
+      [ActivityFeedTabs.TASKS, ActivityFeedTabs.MENTIONS],
+      [ActivityFeedTabs.MENTIONS, ActivityFeedTabs.TASKS],
+    ])('leaving %s for %s', async (subTab, nextTab) => {
+      const { rerender } = renderComponent(subTab);
 
-      fireEvent.click(await screen.findByTestId(testId));
+      await screen.findByTestId('global-setting-left-panel');
+
+      expect(mockSetActiveThread).not.toHaveBeenCalled();
+
+      // The router lands the new sub-tab in a later render than the click.
+      mockUseRequiredParams.mockReturnValue({
+        tab: 'activity_feed',
+        subTab: nextTab,
+      });
+      rerender(
+        <MemoryRouter>
+          <ActivityFeedTab {...defaultProps} />
+        </MemoryRouter>
+      );
 
       expect(mockSetActiveThread).toHaveBeenCalledWith();
       expect(mockSetActiveTask).toHaveBeenCalledWith();
       expect(mockSetActiveActivity).toHaveBeenCalledWith(undefined);
+    });
+
+    it('keeps the selection until the clicked sub-tab has rendered', async () => {
+      renderComponent(ActivityFeedTabs.ALL);
+
+      fireEvent.click(
+        await screen.findByTestId('activity-feed-left-panel-tasks')
+      );
+
+      expect(mockSetActiveThread).not.toHaveBeenCalled();
     });
 
     it('keeps the list when the current sub-tab is clicked again', async () => {

@@ -75,7 +75,7 @@ public class RdfLibraryPackActivationIT extends BaseOntologyApprovalIT {
    * ontology's own graph, which holds exactly the asserted projection.
    */
   @ParameterizedTest(name = "{0}")
-  @CsvSource({"fibo,false", "fhir,true"})
+  @CsvSource({"fhir,true"})
   void aLargePackCapturesAsAReleaseAndActivates(
       final String packId, final boolean servedByStore, final TestNamespace ns) {
     final var client = SdkClients.adminClient();

@@ -69,8 +69,10 @@ jest.mock(
   '../../../Explore/ExploreQuickFilters',
   () =>
     ({
+      additionalActions,
       onFieldValueSelect,
     }: {
+      additionalActions?: React.ReactNode;
       onFieldValueSelect: (field: {
         key: string;
         label: string;
@@ -78,18 +80,47 @@ jest.mock(
       }) => void;
     }) =>
       (
+        <>
+          <button
+            aria-label="filter"
+            data-testid="explore-quick-filters"
+            onClick={() =>
+              onFieldValueSelect({
+                key: 'owners.displayName.keyword',
+                label: 'Owners',
+                value: [{ key: 'nobody', label: 'nobody' }],
+              })
+            }
+          />
+          {additionalActions}
+        </>
+      )
+);
+
+// Its popover is covered in its own tests; here it only hands the panel an applied filter.
+const CUSTOM_PROPERTY_FILTER = JSON.stringify({
+  query: { term: { 'customPropertiesTyped.name': 'region' } },
+});
+
+jest.mock(
+  '../../../discovery/explore/CustomPropertyQuickFilter/CustomPropertyQuickFilter',
+  () =>
+    ({ onApply }: { onApply: (value: string) => void }) =>
+      (
         <button
-          aria-label="filter"
-          data-testid="explore-quick-filters"
-          onClick={() =>
-            onFieldValueSelect({
-              key: 'owners.displayName.keyword',
-              label: 'Owners',
-              value: [{ key: 'nobody', label: 'nobody' }],
-            })
-          }
+          aria-label="custom properties"
+          data-testid="custom-property-filter"
+          onClick={() => onApply(CUSTOM_PROPERTY_FILTER)}
         />
       )
+);
+
+jest.mock(
+  '../../../Explore/AdvanceSearchProvider/AdvanceSearchProvider.component',
+  () => ({
+    AdvanceSearchProvider: ({ children }: { children: React.ReactNode }) =>
+      children,
+  })
 );
 
 // The real class pulls DomainUtils, whose import cycle leaves Task enums
@@ -552,6 +583,25 @@ describe('GlobalSearchModal', () => {
     expect(screen.getByTestId('global-search-tab-all')).toHaveAttribute(
       'aria-selected',
       'true'
+    );
+  });
+
+  it('carries the Custom Properties filter to Explore', async () => {
+    useGlobalSearchStore.setState({ isOpen: true, entry: 'all' });
+    renderModal();
+    await type('customer');
+    press('Tab');
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+    });
+    fireEvent.click(screen.getByTestId('custom-property-filter'));
+    await act(async () => {
+      jest.advanceTimersByTime(400);
+    });
+    fireEvent.click(screen.getByTestId('global-search-footer-action'));
+
+    expect(decodeURIComponent(mockNavigate.mock.calls[0][0])).toContain(
+      `customPropertyFilter=${CUSTOM_PROPERTY_FILTER}`
     );
   });
 });

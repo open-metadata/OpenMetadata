@@ -99,7 +99,7 @@ class ExasolUsageTest(TestCase):
 
 
 def test_exasol_connection_supports_profiler():
-    """The profiler workflow rejects a connection without supportsProfiler, and Exasol ships a profiler."""
+    """The UI and AutoPilot offer Profiler and Auto Classification only for a connection with supportsProfiler."""
     connection = ExasolConnection(username="username", password="password", hostPort="localhost:8563")
 
     assert connection.supportsProfiler
