@@ -241,6 +241,9 @@ describe('Explore export', suiteTimeout(180_000), () => {
         (table) => table.service.name === SERVICE
       ).length;
       const { exports, searches } = serveExport({ tableCount: filtered });
+      // Opened with the filter in the URL: that picking a service in the
+      // dropdown writes this quickFilter and sends its query_filter is
+      // ExploreQuickFilters.browser.test.tsx's.
       await openExplore(
         `/explore/tables?search=pw_orders&quickFilter=${encodeURIComponent(
           JSON.stringify(SERVICE_FILTER)

@@ -118,8 +118,9 @@ const searchFor = async (term: string, names: string[]) => {
   await expect.poll(shownNames).toEqual(names);
 };
 
-const copy = () => userEvent.keyboard('{Control>}c{/Control}');
-const paste = () => userEvent.keyboard('{Control>}v{/Control}');
+// Meta on macOS, Control elsewhere, as the select-all step presses.
+const copy = () => userEvent.keyboard('{ControlOrMeta>}c{/ControlOrMeta}');
+const paste = () => userEvent.keyboard('{ControlOrMeta>}v{/ControlOrMeta}');
 
 describe('Bulk edit table grid', suiteTimeout(240_000), () => {
   afterEach(() => {
