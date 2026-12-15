@@ -326,5 +326,13 @@ describe('LineageSearchSelect', () => {
     fireEvent.click(await screen.findByTestId('option-column1'));
 
     expect(mockColumnClick).toHaveBeenCalledWith('column1');
+
+    // Clearing passes no value: that must reset the column, not match the
+    // dropped node, whose FQN is also undefined.
+    const clearIcon = container.querySelector('.ant-select-clear');
+    clearIcon && fireEvent.mouseDown(clearIcon);
+
+    expect(mockNodeClick).not.toHaveBeenCalled();
+    expect(mockColumnClick).toHaveBeenLastCalledWith('');
   });
 });
