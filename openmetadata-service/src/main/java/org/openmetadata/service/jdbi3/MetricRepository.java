@@ -1272,6 +1272,31 @@ public class MetricRepository extends EntityRepository<Metric> {
     return observabilityBuilder.build(metricId, linkedAssets, visibleAssetIds, testVisibleAssetIds);
   }
 
+  Set<UUID> getMetricIdsWithLinkedAssets(List<UUID> metricIds) {
+    return toIds(
+        daoCollection
+            .metricDAO()
+            .findMetricIdsWithLinkedAssets(
+                metricIds.stream().map(UUID::toString).toList(),
+                Relationship.APPLIED_TO.ordinal()));
+  }
+
+  /** Linked tables each metric reads from, for every metric in one query. */
+  Map<UUID, List<UUID>> getUpstreamTableIds(List<UUID> metricIds) {
+    return daoCollection
+        .metricDAO()
+        .findUpstreamTables(
+            metricIds.stream().map(UUID::toString).toList(),
+            Relationship.APPLIED_TO.ordinal(),
+            Relationship.UPSTREAM.ordinal())
+        .stream()
+        .collect(
+            Collectors.groupingBy(
+                EntityDataDAOs.MetricUpstreamTable::metricId,
+                Collectors.mapping(
+                    EntityDataDAOs.MetricUpstreamTable::tableId, Collectors.toList())));
+  }
+
   public List<MetricObservability> getObservabilitySummaries(List<UUID> metricIds) {
     List<MetricObservability> summaries = List.of();
     if (!metricIds.isEmpty()) {

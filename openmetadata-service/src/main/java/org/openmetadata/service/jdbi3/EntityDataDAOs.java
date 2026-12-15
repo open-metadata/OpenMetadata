@@ -30,6 +30,7 @@ import java.util.UUID;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
+import org.jdbi.v3.sqlobject.config.RegisterConstructorMapper;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
@@ -426,6 +427,8 @@ public interface EntityDataDAOs {
         @Bind("nameLike") String nameLike);
   }
 
+  record MetricUpstreamTable(UUID metricId, UUID tableId) {}
+
   interface MetricDAO extends EntityDAO<Metric> {
     String HIERARCHY_CTE =
         "WITH RECURSIVE metric_tree(root_id, member_id) AS ("
@@ -682,6 +685,30 @@ public interface EntityDataDAOs {
             + "ORDER BY me.name, me.id LIMIT :limit OFFSET :offset")
     List<String> pageMetricIds(
         @BindList("ids") List<String> ids, @Bind("limit") int limit, @Bind("offset") int offset);
+
+    @SqlQuery(
+        "SELECT DISTINCT fromId FROM entity_relationship WHERE fromId IN (<metricIds>) "
+            + "AND fromEntity = 'metric' AND relation = :appliedTo AND deleted = FALSE")
+    List<String> findMetricIdsWithLinkedAssets(
+        @BindList("metricIds") List<String> metricIds, @Bind("appliedTo") int appliedTo);
+
+    /** Tables each metric is linked to (APPLIED_TO) and reads from (UPSTREAM), for all metrics. */
+    @SqlQuery(
+        """
+        SELECT up.toId AS metricId, up.fromId AS tableId
+        FROM entity_relationship up
+        JOIN entity_relationship applied ON applied.fromId = up.toId AND applied.toId = up.fromId
+          AND applied.fromEntity = 'metric' AND applied.relation = :appliedTo
+          AND applied.deleted = FALSE
+        JOIN table_entity t ON t.id = up.fromId AND (t.deleted IS NULL OR t.deleted = FALSE)
+        WHERE up.toId IN (<metricIds>) AND up.toEntity = 'metric' AND up.fromEntity = 'table'
+          AND up.relation = :upstream AND up.deleted = FALSE
+        """)
+    @RegisterConstructorMapper(MetricUpstreamTable.class)
+    List<MetricUpstreamTable> findUpstreamTables(
+        @BindList("metricIds") List<String> metricIds,
+        @Bind("appliedTo") int appliedTo,
+        @Bind("upstream") int upstream);
 
     @SqlQuery(
         "SELECT fromId FROM entity_relationship WHERE toId = :metricId "

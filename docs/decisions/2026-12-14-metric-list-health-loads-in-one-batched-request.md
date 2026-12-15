@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-14 (initial)
 - **Deciders:** Anuj Kumar Yadav, Sonika
-- **Guard:** `MetricResourceIT#get_metricObservabilitySummaries_scoresEachMetricFromItsUpstreamTables`, `MetricResourceTest#parseSummaryIdsTrimsDeduplicatesAndRejectsBadInput`, `MetricObservabilityBuilderTest#buildSummariesLoadsTheUnionOfUpstreamTablesInBoundedChunks`, `useMetricObservabilitySummaries.test.tsx`
+- **Guard:** `MetricResourceIT#get_metricObservabilitySummaries_scoresEachMetricFromItsUpstreamTables`, `MetricResourceTest#parseSummaryIdsTrimsDeduplicatesAndRejectsBadInput`, `MetricObservabilityBuilderTest#buildSummariesLoadsTheUnionOfUpstreamTablesInBoundedChunks`, `MetricObservabilityBuilderTest#withinTableBudgetAdmitsMetricsInOrderWhileTheirTablesFit`, `MetricObservabilityBuilderTest#buildSummariesPropagatesAnUnexpectedFailureSoTheCallerCanRetry`, `useMetricObservabilitySummaries.test.tsx`
 - **Related:** #40583, Sentry COLLATE-FRONTEND-2T
 
 ## Context
@@ -17,18 +17,21 @@ could not avoid the per-row calls on its own.
 ## Decision
 - List views read health from `GET /api/v1/metrics/observability/summary?ids=<id>,<id>,...`.
   It returns `[{ metric, health, score, reasonCode, rollupReason, evaluatedAt }]`, computed live
-  with the same rules as the single-metric rollup, and loads test data for the union of the
-  requested metrics' upstream tables, in chunks of at most 1,000 tables (the single-metric asset
-  limit), so one request never binds more parameters than one metric's rollup does. Linked assets
-  are still resolved per metric. A summary
+  with the same rules as the single-metric rollup. Two queries cover every requested metric: which
+  ones have linked assets, and which linked tables each reads from (APPLIED_TO and UPSTREAM).
+  Downstream assets are never loaded, so a metric used by many dashboards still gets a health.
+  Test data for the union of those tables is loaded in chunks of at most 1,000 tables, so one
+  request never binds more parameters than one metric's rollup does. A summary
   carries no detail rows, so its reason code is never `PartialDetails`.
 - One request accepts at most **100** ids, the same cap as `GET /glossaryTerms/byIds`; a larger
   list, or an invalid UUID, is a 400. The UI caches health per metric id and sends every id that
   is not cached yet, in batches of 100, so loading more rows or expanding a tree node fetches only
   the new rows.
 - Ids that are missing, deleted or not visible to the caller (`VIEW_BASIC`) are omitted, so the
-  response can be shorter than the input. A metric whose linked assets exceed the rollup's asset
-  limit comes back `Unavailable` instead of failing the batch.
+  response can be shorter than the input. One request loads test data for at most **5,000**
+  upstream tables; metrics are admitted in request order while their tables fit, and a metric
+  that does not fit comes back `Unavailable` (the detail page still computes it). Any other
+  failure is a 5xx, so the list shows Retry instead of a page of `Unknown`.
 - The detail page keeps `GET /metrics/{id}/observability` for the full rollup.
 
 ## Consequences

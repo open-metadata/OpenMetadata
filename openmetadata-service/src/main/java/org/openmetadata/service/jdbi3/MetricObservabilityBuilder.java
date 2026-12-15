@@ -72,6 +72,8 @@ public class MetricObservabilityBuilder {
   // A batch's tables are loaded in chunks no larger than one metric's own cap, so the union of up
   // to 100 metrics never binds more parameters than the single-metric endpoint already does.
   static final int OBSERVATION_TABLE_CHUNK = MetricRepository.MAX_OBSERVABILITY_ASSET_DETAILS;
+  // Bounds the test data one list request loads. Metrics past it are left to the detail page.
+  static final int MAX_SUMMARY_UPSTREAM_TABLES = 5_000;
 
   private final MetricRepository metricRepository;
   private final Timer latency;
@@ -153,12 +155,13 @@ public class MetricObservabilityBuilder {
   }
 
   /**
-   * Health and score only, for list views. Each metric's linked assets are still resolved on their
-   * own, but the test data for the union of every metric's upstream tables (suites, test cases,
-   * definitions, latest results) is loaded once instead of once per metric. The score counts every
-   * upstream test regardless of who asks, exactly as {@link #build} does, so no per-asset
-   * permission sets are needed; for the same reason a summary never reports {@code
-   * PartialDetails}, which describes redacted detail rows a summary does not carry.
+   * Health and score only, for list views. Two queries find, for every requested metric, whether
+   * it has linked assets and which linked tables it reads from; the test data for the union of
+   * those tables is then loaded in chunks. The score counts every upstream test regardless of who
+   * asks, exactly as {@link #build} does, so a summary never reports {@code PartialDetails}.
+   * Metrics whose tables would push the request past {@link #MAX_SUMMARY_UPSTREAM_TABLES} come
+   * back {@code Unavailable}; the detail endpoint still computes them. Any other failure
+   * propagates, so the caller gets a 5xx it can retry.
    */
   public List<MetricObservability> buildSummaries(List<EntityReference> metrics) {
     List<MetricObservability> summaries;
@@ -167,70 +170,89 @@ public class MetricObservabilityBuilder {
       summaries = computeSummaries(metrics);
     } catch (RuntimeException exception) {
       failures.increment();
-      LOG.warn("Failed to compute Metric observability summaries", exception);
-      summaries = metrics.stream().map(metric -> unavailable().withMetric(metric)).toList();
+      throw exception;
+    } finally {
+      summaryLatency.record(System.nanoTime() - startedAt, TimeUnit.NANOSECONDS);
     }
-    summaryLatency.record(System.nanoTime() - startedAt, TimeUnit.NANOSECONDS);
     return summaries;
   }
 
   private List<MetricObservability> computeSummaries(List<EntityReference> metrics) {
-    Map<UUID, List<MetricAssetDirection>> linkedByMetric = new LinkedHashMap<>();
-    Map<UUID, EntityReference> allUpstreamTables = new LinkedHashMap<>();
-    for (EntityReference metric : metrics) {
-      List<MetricAssetDirection> linked = linkedAssetsOrNull(metric.getId());
-      if (linked != null) {
-        linkedByMetric.put(metric.getId(), linked);
-        directUpstreamTables(linked).forEach(table -> allUpstreamTables.put(table.getId(), table));
-      }
-    }
-    Map<UUID, List<Observation>> observationsByTable =
-        Lists.partition(List.copyOf(allUpstreamTables.values()), OBSERVATION_TABLE_CHUNK).stream()
-            .flatMap(chunk -> loadObservations(chunk).stream())
-            .collect(Collectors.groupingBy(observation -> observation.asset().getId()));
+    List<UUID> metricIds = metrics.stream().map(EntityReference::getId).toList();
+    Set<UUID> withLinkedAssets = metricRepository.getMetricIdsWithLinkedAssets(metricIds);
+    Map<UUID, List<UUID>> upstreamByMetric =
+        withinTableBudget(metricIds, metricRepository.getUpstreamTableIds(metricIds));
+    Map<UUID, List<Observation>> observationsByTable = observationsFor(upstreamByMetric);
     long evaluatedAt = System.currentTimeMillis();
     return metrics.stream()
         .map(
             metric ->
-                summaryFor(metric, linkedByMetric.get(metric.getId()), observationsByTable)
+                summaryFor(
+                        metric,
+                        withLinkedAssets.contains(metric.getId()),
+                        upstreamByMetric.get(metric.getId()),
+                        observationsByTable)
                     .withEvaluatedAt(evaluatedAt))
         .toList();
   }
 
-  private List<MetricAssetDirection> linkedAssetsOrNull(UUID metricId) {
-    List<MetricAssetDirection> linked;
-    try {
-      linked = metricRepository.getAssetsWithDirection(metricId);
-    } catch (IllegalArgumentException tooManyAssets) {
-      linked = null;
+  /**
+   * Admits metrics in request order while the union of their tables stays within the request
+   * budget. A metric that does not fit maps to {@code null}, which its summary reports as
+   * Unavailable; a metric with no upstream tables maps to an empty list.
+   */
+  static Map<UUID, List<UUID>> withinTableBudget(
+      List<UUID> metricIds, Map<UUID, List<UUID>> upstreamByMetric) {
+    Set<UUID> admittedTables = new HashSet<>();
+    Map<UUID, List<UUID>> admitted = new HashMap<>();
+    for (UUID metricId : metricIds) {
+      List<UUID> tables = upstreamByMetric.getOrDefault(metricId, List.of());
+      Set<UUID> union = new HashSet<>(admittedTables);
+      union.addAll(tables);
+      if (union.size() <= MAX_SUMMARY_UPSTREAM_TABLES) {
+        admittedTables = union;
+        admitted.put(metricId, tables);
+      }
     }
-    return linked;
+    return admitted;
+  }
+
+  private Map<UUID, List<Observation>> observationsFor(Map<UUID, List<UUID>> upstreamByMetric) {
+    List<EntityReference> tables =
+        upstreamByMetric.values().stream()
+            .flatMap(List::stream)
+            .distinct()
+            .map(tableId -> new EntityReference().withId(tableId).withType(TABLE))
+            .toList();
+    return Lists.partition(tables, OBSERVATION_TABLE_CHUNK).stream()
+        .flatMap(chunk -> loadObservations(chunk).stream())
+        .collect(Collectors.groupingBy(observation -> observation.asset().getId()));
   }
 
   private MetricObservability summaryFor(
       EntityReference metric,
-      List<MetricAssetDirection> linkedAssets,
+      boolean hasLinkedAssets,
+      List<UUID> upstreamTableIds,
       Map<UUID, List<Observation>> observationsByTable) {
     MetricObservability summary;
-    if (linkedAssets == null) {
+    if (upstreamTableIds == null) {
       summary = unavailable().withMetric(metric);
     } else {
-      List<EntityReference> upstreamTables = directUpstreamTables(linkedAssets);
-      Set<UUID> upstreamIds =
-          upstreamTables.stream().map(EntityReference::getId).collect(Collectors.toSet());
-      List<Observation> observations =
-          upstreamTables.stream()
-              .flatMap(table -> observationsByTable.getOrDefault(table.getId(), List.of()).stream())
-              .toList();
-      MetricObservability full =
-          summarize(metric, linkedAssets, upstreamTables, observations, List.of(), upstreamIds);
+      RollupAccumulator accumulator = new RollupAccumulator(Set.of());
+      upstreamTableIds.stream()
+          .flatMap(tableId -> observationsByTable.getOrDefault(tableId, List.of()).stream())
+          .forEach(accumulator::add);
+      Double score = accumulator.score();
+      MetricHealth health = healthFor(score);
+      MetricObservabilityReasonCode reason =
+          reasonFor(hasLinkedAssets, !upstreamTableIds.isEmpty(), score, health, 0);
       summary =
           new MetricObservability()
               .withMetric(metric)
-              .withHealth(full.getHealth())
-              .withScore(full.getScore())
-              .withReasonCode(full.getReasonCode())
-              .withRollupReason(full.getRollupReason());
+              .withHealth(health)
+              .withScore(score)
+              .withReasonCode(reason)
+              .withRollupReason(reason.value());
     }
     return summary;
   }
@@ -524,7 +546,7 @@ public class MetricObservabilityBuilder {
     MetricHealth health = healthFor(score);
     int restricted = upstreamTables.size() - visibleAssets.size();
     MetricObservabilityReasonCode reason =
-        reasonFor(linkedAssets, upstreamTables, score, health, restricted);
+        reasonFor(!linkedAssets.isEmpty(), !upstreamTables.isEmpty(), score, health, restricted);
     return new MetricObservability()
         .withMetric(metric)
         .withHealth(health)
@@ -552,15 +574,15 @@ public class MetricObservabilityBuilder {
   }
 
   private static MetricObservabilityReasonCode reasonFor(
-      List<MetricAssetDirection> linkedAssets,
-      List<EntityReference> upstreamTables,
+      boolean hasLinkedAssets,
+      boolean hasUpstreamTables,
       Double score,
       MetricHealth health,
       int restricted) {
     MetricObservabilityReasonCode reason;
-    if (linkedAssets.isEmpty()) {
+    if (!hasLinkedAssets) {
       reason = MetricObservabilityReasonCode.NO_LINKED_ASSETS;
-    } else if (upstreamTables.isEmpty()) {
+    } else if (!hasUpstreamTables) {
       reason = MetricObservabilityReasonCode.NO_UPSTREAM_TABLES;
     } else if (restricted > 0) {
       reason = MetricObservabilityReasonCode.PARTIAL_DETAILS;
