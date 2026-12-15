@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -30,6 +31,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.governance.workflows.Workflow.SUPERSEDED_BY_NEWER_RUN;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.Period;
 import java.time.ZoneOffset;
@@ -40,6 +42,8 @@ import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.flowable.common.engine.api.FlowableException;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.task.service.delegate.DelegateTask;
@@ -77,6 +81,7 @@ import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.Cyc
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.util.AsyncService;
 
 class CreateTaskTest {
@@ -1171,6 +1176,45 @@ class CreateTaskTest {
 
       verify(asyncService)
           .submitDatabaseTask(any(), eq(prior.getWorkflowInstanceId().toString()), any());
+    }
+  }
+
+  @Test
+  void aRunContinuingInsideAResolutionSupersedesAPriorBeingResolvedOnceThatResolutionEnds()
+      throws Exception {
+    UUID workflowDefinitionId = UUID.randomUUID();
+    Task prior = openApprovalOf(workflowDefinitionId);
+    TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
+    when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
+        .thenReturn(List.of(prior));
+    CountDownLatch priorHeld = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    CompletableFuture<Void> anotherReviewer =
+        CompletableFuture.runAsync(
+            () -> {
+              try (TaskResolutionScope ignored = TaskResolutionScope.open(prior.getId())) {
+                priorHeld.countDown();
+                awaitQuietly(release);
+              }
+            });
+    assertTrue(priorHeld.await(5, TimeUnit.SECONDS));
+
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(UUID.randomUUID())) {
+      assertTimeout(Duration.ofSeconds(5), () -> supersede(taskRepository, workflowDefinitionId));
+      verify(taskRepository, never()).closeIfStillOpen(any(), any(), any());
+    } finally {
+      release.countDown();
+    }
+
+    anotherReviewer.get(5, TimeUnit.SECONDS);
+    verify(taskRepository).closeIfStillOpen(eq(prior.getId()), any(), any());
+  }
+
+  private static void awaitQuietly(CountDownLatch latch) {
+    try {
+      latch.await(10, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
     }
   }
 

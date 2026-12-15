@@ -140,9 +140,14 @@ public record ParentChange(
   // and as it was under the parent it left, its own values with that parent's inheritance applied
   // by its repository. A value of its own that hides the parent's, such as its own owners, so
   // never counts. A failed read keeps every field the children inherit, so a move that cannot be
-  // judged still reaches them.
+  // judged still reaches them. A type nothing inherits from is not read at all.
   private static Set<String> changedByMove(final ChangeEvent event, final List<FieldChange> moves) {
     final Set<String> inherited = InheritedFields.inheritableFrom(event.getEntityType());
+    return inherited.isEmpty() ? inherited : changedAmong(inherited, event, moves);
+  }
+
+  private static Set<String> changedAmong(
+      final Set<String> inherited, final ChangeEvent event, final List<FieldChange> moves) {
     Set<String> changed = inherited;
     try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
       final String fields = String.join(",", inherited);

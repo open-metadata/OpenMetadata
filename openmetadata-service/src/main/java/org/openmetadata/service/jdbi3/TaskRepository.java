@@ -41,6 +41,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -76,6 +78,7 @@ import org.openmetadata.service.events.lifecycle.handlers.IncidentTcrsSyncHandle
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
+import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestTasks;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
@@ -1364,6 +1367,25 @@ public class TaskRepository extends EntityRepository<Task> {
    * is executing.
    */
   public Task closeTaskAndCancelWorkflowRun(Task task, String user, String comment) {
+    AtomicReference<Task> closed = new AtomicReference<>();
+    boolean held =
+        TaskResolutionScope.holdExclusively(
+            task.getId(), () -> closed.set(closeUndecidedTaskAndItsRun(task, user, comment)));
+    if (!held) {
+      throw TaskStateConflictException.of(
+          "Task '%s' is being resolved; retry the close".formatted(task.getId()));
+    }
+    return closed.get();
+  }
+
+  // Runs holding the task against resolutions: one a reviewer decided since the caller read it
+  // keeps the decision and the run that carries it.
+  private Task closeUndecidedTaskAndItsRun(Task task, String user, String comment) {
+    Task committed = findCommittedTask(task.getId());
+    if (committed != null && isTerminalStatus(committed.getStatus())) {
+      throw TaskStateConflictException.of(
+          "Task '%s' is already in status '%s'".formatted(task.getId(), committed.getStatus()));
+    }
     Task closed = closeTask(task, user, comment);
     if (closed.getWorkflowInstanceId() != null) {
       endWorkflowProcess(closed, user);
@@ -2193,10 +2215,23 @@ public class TaskRepository extends EntityRepository<Task> {
   /**
    * Re-reads the task and closes it only while it is still open, so an outcome recorded since it
    * was looked up is never overwritten. Approved counts as non-terminal for the access-request
-   * lifecycle, so "still open" is the open statuses the close looks the task up by. Returns
-   * whether it closed the task.
+   * lifecycle, so "still open" is the open statuses the close looks the task up by. The task is
+   * held against resolutions on every server while it is read and closed, so a reviewer resolving
+   * it finishes first and the close sees the outcome; a resolution this thread cannot wait for
+   * closes it when it ends, if it leaves it open. Returns whether it closed the task now.
    */
   public boolean closeIfStillOpen(UUID taskId, String user, String comment) {
+    AtomicBoolean closed = new AtomicBoolean();
+    boolean held =
+        TaskResolutionScope.holdOrDefer(
+            taskId, () -> closed.set(closeIfOpenNow(taskId, user, comment)));
+    if (!held) {
+      LOG.info("[TaskRepository] Task {} is held by another server and stays open", taskId);
+    }
+    return closed.get();
+  }
+
+  private boolean closeIfOpenNow(UUID taskId, String user, String comment) {
     Task current = findCommittedTask(taskId);
     boolean stillOpen = current != null && OPEN_TASK_STATUSES.contains(current.getStatus());
     if (stillOpen) {

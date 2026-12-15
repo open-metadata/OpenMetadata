@@ -1,0 +1,141 @@
+package org.openmetadata.service.tasks;
+
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.Optional;
+import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
+
+/**
+ * Task locks held as database advisory locks: MySQL named locks or PostgreSQL session advisory
+ * locks. A lock belongs to the database session that took it, so each held lock keeps its own
+ * connection until it is released, and the database frees it if that connection or its server
+ * dies.
+ */
+@Slf4j
+public final class DatabaseTaskLocks implements TaskLocks {
+  // MySQL lock names are capped at 64 characters; this prefix and a UUID take 55.
+  private static final String MYSQL_LOCK_PREFIX = "om_task_resolution_";
+  private static final String POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
+
+  private final Jdbi jdbi;
+  private final boolean mysql;
+
+  public DatabaseTaskLocks(final Jdbi jdbi, final boolean mysql) {
+    this.jdbi = jdbi;
+    this.mysql = mysql;
+  }
+
+  @Override
+  public Optional<Held> acquire(final UUID taskId, final Duration wait) {
+    final Handle handle = jdbi.open();
+    boolean acquired = false;
+    try {
+      acquired =
+          mysql ? acquireOnMySql(handle, taskId, wait) : acquireOnPostgres(handle, taskId, wait);
+    } finally {
+      if (!acquired) {
+        handle.close();
+      }
+    }
+    return acquired ? Optional.of(() -> release(handle, taskId)) : Optional.empty();
+  }
+
+  private static boolean acquireOnMySql(
+      final Handle handle, final UUID taskId, final Duration wait) {
+    return handle
+            .createQuery("SELECT COALESCE(GET_LOCK(:name, :seconds), 0)")
+            .bind("name", mySqlLockName(taskId))
+            .bind("seconds", wait.toSeconds())
+            .mapTo(Integer.class)
+            .one()
+        == 1;
+  }
+
+  private static boolean acquireOnPostgres(
+      final Handle handle, final UUID taskId, final Duration wait) {
+    return wait.isZero()
+        ? tryOnPostgres(handle, postgresLockKey(taskId))
+        : waitOnPostgres(handle, postgresLockKey(taskId), wait);
+  }
+
+  private static boolean tryOnPostgres(final Handle handle, final long key) {
+    return handle
+        .createQuery("SELECT pg_try_advisory_lock(:key)")
+        .bind("key", key)
+        .mapTo(Boolean.class)
+        .one();
+  }
+
+  // A session advisory lock outlives the transaction it was taken in; the transaction only scopes
+  // the lock_timeout that bounds the wait.
+  private static boolean waitOnPostgres(final Handle handle, final long key, final Duration wait) {
+    boolean acquired;
+    try {
+      handle.useTransaction(
+          transaction -> {
+            transaction
+                .createQuery("SELECT set_config('lock_timeout', :timeout, true)")
+                .bind("timeout", "%dms".formatted(wait.toMillis()))
+                .mapTo(String.class)
+                .one();
+            transaction
+                .createQuery("SELECT 1 FROM (SELECT pg_advisory_lock(:key)) AS taken")
+                .bind("key", key)
+                .mapTo(Integer.class)
+                .one();
+          });
+      acquired = true;
+    } catch (UnableToExecuteStatementException e) {
+      if (!isLockTimeout(e)) {
+        throw e;
+      }
+      acquired = false;
+    }
+    return acquired;
+  }
+
+  private static boolean isLockTimeout(final UnableToExecuteStatementException e) {
+    // Jdbi wraps the driver's failure; PostgreSQL reports an expired lock_timeout as 55P03.
+    return e.getCause() instanceof SQLException sqlException
+        && POSTGRES_LOCK_NOT_AVAILABLE.equals(sqlException.getSQLState());
+  }
+
+  private void release(final Handle handle, final UUID taskId) {
+    try {
+      final boolean released =
+          mysql
+              ? handle
+                      .createQuery("SELECT COALESCE(RELEASE_LOCK(:name), 0)")
+                      .bind("name", mySqlLockName(taskId))
+                      .mapTo(Integer.class)
+                      .one()
+                  == 1
+              : handle
+                  .createQuery("SELECT pg_advisory_unlock(:key)")
+                  .bind("key", postgresLockKey(taskId))
+                  .mapTo(Boolean.class)
+                  .one();
+      if (!released) {
+        LOG.warn("[DatabaseTaskLocks] The lock of task {} was no longer held to release", taskId);
+      }
+    } catch (RuntimeException e) {
+      // The connection goes back to the pool still holding the lock; the pool retires it within
+      // its maximum lifetime, which frees the lock.
+      LOG.error("[DatabaseTaskLocks] Could not release the lock of task {}", taskId, e);
+    } finally {
+      handle.close();
+    }
+  }
+
+  private static String mySqlLockName(final UUID taskId) {
+    return MYSQL_LOCK_PREFIX + taskId;
+  }
+
+  private static long postgresLockKey(final UUID taskId) {
+    return taskId.getMostSignificantBits() ^ taskId.getLeastSignificantBits();
+  }
+}

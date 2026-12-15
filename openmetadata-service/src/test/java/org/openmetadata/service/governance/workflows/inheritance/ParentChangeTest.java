@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 
 import java.util.List;
 import java.util.Map;
@@ -146,6 +147,21 @@ class ParentChangeTest {
 
       assertTrue(change.changesAssigneeSources());
       assertEquals(InheritedFields.inheritableFrom(Entity.GLOSSARY_TERM), change.inheritedFields());
+    }
+  }
+
+  @Test
+  void aMoveOfATypeNothingInheritsFromReadsNothing() {
+    ChangeEvent tagMove =
+        termMove().withEntityType(Entity.TAG).withEntityFullyQualifiedName("c.new.tag");
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      ParentChange change = ParentChange.of(tagMove, ParentChange.Author.PERSON).orElseThrow();
+
+      assertEquals(Set.of(), change.inheritedFields());
+      entity.verify(
+          () -> Entity.getEntity(anyString(), any(UUID.class), anyString(), any(Include.class)),
+          never());
     }
   }
 

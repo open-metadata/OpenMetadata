@@ -15,17 +15,28 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -66,10 +77,16 @@ import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ConflictException;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.inheritance.InheritedFields;
+import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.resources.databases.DatasourceConfig;
+import org.openmetadata.service.tasks.DatabaseTaskLocks;
+import org.openmetadata.service.tasks.TaskLocks;
 import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -173,32 +190,76 @@ public class DerivedTaskAssigneesIT {
   @Test
   void termEdit_supersedesAnApprovalOnlyAfterTheResolutionInProgressEnds(TestNamespace ns)
       throws Exception {
-    Glossary glossary = createGlossary(ns, shared().USER1);
-    GlossaryTerm term = createTerm(glossary, null, "edited_while_resolving", List.of(), List.of());
-    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
-
     // The server runs in this JVM, so holding the scope stands for a reviewer's resolve still in
-    // progress when the edit starts the term's approval again.
-    Task restarted;
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(approval.getId())) {
-      patch(
-          SdkClients.adminClient(),
-          Entity.GLOSSARY_TERM,
-          term.getId(),
-          "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"edited while resolving\"}]");
-      restarted = awaitNewerOpenTask(term.getFullyQualifiedName(), approval.getId());
-      Awaitility.await("the approval being resolved stays open")
-          .during(HOLD)
-          .atMost(HOLD.plus(POLL.multipliedBy(5)))
-          .pollInterval(POLL)
-          .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Open);
+    // progress on this server when the edit starts the term's approval again.
+    editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
+        ns, "edited_while_resolving", approval -> TaskResolutionScope.open(approval.getId()));
+  }
+
+  @Test
+  void termEdit_supersedesAnApprovalAnotherServerResolvesOnlyAfterThatResolutionEnds(
+      TestNamespace ns) throws Exception {
+    editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
+        ns, "edited_while_resolving_elsewhere", DerivedTaskAssigneesIT::anotherServerHolds);
+  }
+
+  @Test
+  void resolve_waitsForAnotherServerSupersedingTheApprovalAndIsRefusedOnceItIsCancelled(
+      TestNamespace ns) throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "superseded_elsewhere", List.of(), List.of());
+    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+
+    CompletableFuture<Void> resolve;
+    try (AutoCloseable ignored = anotherServerHolds(approval)) {
+      resolve =
+          CompletableFuture.runAsync(
+              () ->
+                  ChangeRequestITSupport.resolveAs(
+                      SdkClients.user1Client(),
+                      approval,
+                      "approve",
+                      TaskResolutionType.Approved,
+                      null));
+      Awaitility.await("the resolve waits for the other server's supersede")
+          .during(Duration.ofSeconds(5))
+          .atMost(Duration.ofSeconds(10))
+          .pollInterval(Duration.ofMillis(500))
+          .until(() -> !resolve.isDone());
+      // What the other server's supersede does while it holds the lock: close the task, end its
+      // run.
+      tasks.closeTask(tasks.findCommittedTask(approval.getId()), "admin", "Superseded");
+      WorkflowHandler.getInstance().terminateTaskProcessInstance(approval.getId(), "Superseded");
     }
 
-    Awaitility.await("the newer run supersedes the approval once its resolution ends")
-        .atMost(TIMEOUT)
-        .pollInterval(POLL)
-        .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Cancelled);
-    assertEquals(TaskEntityStatus.Open, readTask(restarted.getId()).getStatus());
+    // Refused either way: 409 once it held the lock and read the task again, 400 if the request
+    // only read the task after the other server cancelled it.
+    ExecutionException refused =
+        assertThrows(ExecutionException.class, () -> resolve.get(1, TimeUnit.MINUTES));
+    OpenMetadataException error = assertInstanceOf(OpenMetadataException.class, refused.getCause());
+    assertTrue(Set.of(400, 409).contains(error.getStatusCode()), error.getMessage());
+    assertEquals(TaskEntityStatus.Cancelled, readTask(approval.getId()).getStatus());
+    assertNotEquals(EntityStatus.APPROVED, termStatus(term.getId()));
+  }
+
+  @Test
+  void terminate_isRefusedWhileAnotherServerResolvesTheRunsApprovalAndEndsItOnceThatEnds(
+      TestNamespace ns) throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "terminated_in_review", List.of(), List.of());
+    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    String workflowInstanceId = approval.getWorkflowInstanceId().toString();
+
+    try (AutoCloseable ignored = anotherServerHolds(approval)) {
+      HttpResponse<String> refused = terminate(workflowInstanceId);
+      assertEquals(409, refused.statusCode(), refused.body());
+    }
+    assertEquals(TaskEntityStatus.Open, readTask(approval.getId()).getStatus());
+
+    HttpResponse<String> terminated = terminate(workflowInstanceId);
+    assertEquals(200, terminated.statusCode(), terminated.body());
+    assertEquals(TaskEntityStatus.Cancelled, readTask(approval.getId()).getStatus());
   }
 
   @Test
@@ -1307,6 +1368,66 @@ public class DerivedTaskAssigneesIT {
         .until(
             () -> openTaskAbout(filters, aboutFqn),
             task -> task != null && expectedAssignees.equals(ids(task.getAssignees())));
+  }
+
+  // The edit starts the term's approval again while a reviewer resolves the open one: the newer
+  // run opens its task at once and supersedes the approval only once the resolution ends.
+  private void editSupersedesTheApprovalOnlyOnceItsResolutionEnds(
+      TestNamespace ns, String termName, Function<Task, AutoCloseable> resolutionInProgress)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, termName, List.of(), List.of());
+    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+
+    Task restarted;
+    try (AutoCloseable ignored = resolutionInProgress.apply(approval)) {
+      patch(
+          SdkClients.adminClient(),
+          Entity.GLOSSARY_TERM,
+          term.getId(),
+          "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"edited while resolving\"}]");
+      restarted = awaitNewerOpenTask(term.getFullyQualifiedName(), approval.getId());
+      Awaitility.await("the approval being resolved stays open")
+          .during(Duration.ofSeconds(5))
+          .atMost(Duration.ofSeconds(10))
+          .pollInterval(Duration.ofSeconds(1))
+          .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Open);
+    }
+
+    Awaitility.await("the newer run supersedes the approval once its resolution ends")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Cancelled);
+    assertEquals(TaskEntityStatus.Open, readTask(restarted.getId()).getStatus());
+  }
+
+  // Another server resolving or superseding a task holds the task's lock on a database connection
+  // of its own. The database is all the servers share, so the lock taken here on a second
+  // connection is all this server can see of that other one.
+  /** Calls terminate directly, since the SDK client does not expose a 2xx status code. */
+  private static HttpResponse<String> terminate(String workflowInstanceId)
+      throws IOException, InterruptedException {
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(
+                URI.create(
+                    "%s/v1/governance/workflowInstances/%s/terminate"
+                        .formatted(SdkClients.baseUrl(), workflowInstanceId)))
+            .header("Authorization", "Bearer %s".formatted(SdkClients.getAdminToken()))
+            .POST(HttpRequest.BodyPublishers.noBody())
+            .build();
+    try (HttpClient http = HttpClient.newHttpClient()) {
+      return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+  }
+
+  private static AutoCloseable anotherServerHolds(Task task) {
+    TaskLocks.Held held =
+        new DatabaseTaskLocks(
+                Entity.getJdbi(), Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL()))
+            .acquire(task.getId(), Duration.ZERO)
+            .orElseThrow();
+    return held::release;
   }
 
   private Task awaitNewerOpenTask(String aboutFqn, UUID olderTaskId) {

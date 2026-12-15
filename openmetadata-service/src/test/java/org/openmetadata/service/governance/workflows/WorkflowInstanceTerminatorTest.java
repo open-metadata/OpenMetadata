@@ -21,6 +21,7 @@ import java.sql.SQLTransactionRollbackException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.flowable.bpmn.model.BpmnModel;
@@ -47,6 +48,8 @@ import org.openmetadata.service.governance.workflows.elements.triggers.impl.Fetc
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
+import org.openmetadata.service.tasks.TaskLocks;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 
 class WorkflowInstanceTerminatorTest {
 
@@ -364,6 +367,31 @@ class WorkflowInstanceTerminatorTest {
     order.verify(taskCloser).findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID));
     order.verify(runtimeService).deleteProcessInstance(ROOT_ID, Workflow.TERMINATED_BY_ADMIN);
     order.verify(taskCloser).closeTasks(openTaskIds, "admin", "Terminated by admin: pod died");
+  }
+
+  @Test
+  void aTaskAReviewerIsStillResolvingRefusesTheTerminationAndKeepsTheProcess() {
+    givenRunningTree();
+    UUID resolving = UUID.randomUUID();
+    List<UUID> openTaskIds = List.of(UUID.randomUUID(), resolving);
+    when(taskCloser.findTaskIds(List.of(ROOT_ID, CHILD_ID, GRANDCHILD_ID))).thenReturn(openTaskIds);
+    TaskResolutionScope.useTaskLocks(
+        (taskId, wait) -> taskId.equals(resolving) ? Optional.empty() : Optional.of(() -> {}));
+    try {
+      WorkflowInstanceConflictException refused =
+          assertThrows(
+              WorkflowInstanceConflictException.class,
+              () -> terminator.terminate(request("pod died")));
+
+      assertTrue(
+          refused.getMessage().contains("a reviewer is resolving one of its tasks"),
+          refused.getMessage());
+    } finally {
+      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
+    }
+    verify(runtimeService, never()).deleteProcessInstance(anyString(), anyString());
+    verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
+    assertEquals(WorkflowStatus.RUNNING, storedInstance.get().getStatus());
   }
 
   @Test

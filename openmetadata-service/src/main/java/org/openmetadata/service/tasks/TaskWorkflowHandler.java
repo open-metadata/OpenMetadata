@@ -197,7 +197,7 @@ public class TaskWorkflowHandler {
       ChangeRequestReview review) {
     Task resolved;
     try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
-      requireNotCancelledSinceRead(task);
+      requireNotCancelled(task);
       resolved =
           resolveInScope(
               task,
@@ -213,11 +213,12 @@ public class TaskWorkflowHandler {
   }
 
   /**
-   * A newer run of the task's workflow may have cancelled it after this request read it. Checked
-   * once the scope holds the task, so no newer run can cancel it from here on, and before anything
-   * records the resolver's decision or drives the cancelled run.
+   * Refuses a task that is Cancelled as committed now: before this request read it, or since, when
+   * a newer run of its workflow superseded it. Checked once the scope holds the task, so no newer
+   * run on any server can cancel it from here on, and before anything records the resolver's
+   * decision or drives the cancelled run.
    */
-  private static void requireNotCancelledSinceRead(Task task) {
+  private static void requireNotCancelled(Task task) {
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     Task committed = taskRepository.findCommittedTask(task.getId());
     if (committed != null && committed.getStatus() == TaskEntityStatus.Cancelled) {

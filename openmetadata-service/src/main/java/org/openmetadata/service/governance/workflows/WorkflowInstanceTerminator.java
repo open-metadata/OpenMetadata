@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -32,6 +33,7 @@ import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 
 /**
  * Terminates a governance workflow instance, including one left running by a server that died
@@ -81,6 +83,10 @@ public class WorkflowInstanceTerminator {
   /** Why a process that reads no stop request is not terminated while a job of it executes. */
   static final String JOB_EXECUTING_MESSAGE =
       "Workflow instance %s cannot be terminated now: a job is executing for this workflow instance; retry after it finishes";
+
+  /** Why a process is not terminated while a reviewer resolves one of its tasks. */
+  static final String TASK_RESOLVING_MESSAGE =
+      "Workflow instance %s cannot be terminated now: a reviewer is resolving one of its tasks; retry after it finishes";
 
   private final RuntimeService runtimeService;
   private final ManagementService managementService;
@@ -226,10 +232,28 @@ public class WorkflowInstanceTerminator {
   /**
    * Deletes the process, then records the run's end when the whole run was deleted and closes the
    * tasks the process still had open. The open tasks are read first because the delete removes what
-   * links them, and nothing is recorded when the delete is refused.
+   * links them, and nothing is recorded when the delete is refused. Those tasks are held against
+   * resolutions across the delete; one a reviewer is resolving keeps the process running.
    */
   private boolean deleteTaskProcess(TaskCloseRequest request, ClosedTaskProcess closed) {
     List<UUID> otherOpenTaskIds = otherOpenTaskIds(request, closed.processTreeIds());
+    AtomicBoolean isWholeRunEnded = new AtomicBoolean();
+    boolean isHeld =
+        TaskResolutionScope.holdAllExclusively(
+            otherOpenTaskIds,
+            () ->
+                isWholeRunEnded.set(deleteThenCloseOtherTasks(request, closed, otherOpenTaskIds)));
+    if (!isHeld) {
+      LOG.warn(
+          "[WorkflowTerminate] Task {} closed; another task of its process {} is being resolved, so the process keeps running",
+          request.taskId(),
+          closed.processInstanceId());
+    }
+    return isWholeRunEnded.get();
+  }
+
+  private boolean deleteThenCloseOtherTasks(
+      TaskCloseRequest request, ClosedTaskProcess closed, List<UUID> otherOpenTaskIds) {
     boolean isDeleted =
         deleteProcessInstance(closed.processInstanceId(), Workflow.TASK_CLOSED_BY_USER);
     if (isDeleted && closed.isWholeRun()) {
@@ -267,10 +291,34 @@ public class WorkflowInstanceTerminator {
     }
   }
 
-  /** Deletes the process tree; {@code false} when a job executing now holds rows it needs. */
+  /**
+   * Deletes the process tree; {@code false} when a job executing now holds rows it needs. Its open
+   * tasks are held against resolutions meanwhile: a reviewer's workflow step writes the entity
+   * outside the engine's transaction, so a process deleted under it would leave the entity decided
+   * by a step the engine then rolls back. A reviewer still resolving one after the wait refuses the
+   * termination.
+   */
   private boolean deleteProcessTree(
       TerminationRequest request, List<String> rootIds, List<String> processTreeIds) {
     List<UUID> openTaskIds = taskCloser.findTaskIds(processTreeIds);
+    AtomicBoolean isDeleted = new AtomicBoolean();
+    boolean isHeld =
+        TaskResolutionScope.holdAllExclusively(
+            openTaskIds,
+            () ->
+                isDeleted.set(deleteThenCloseTasks(request, rootIds, processTreeIds, openTaskIds)));
+    if (!isHeld) {
+      throw new WorkflowInstanceConflictException(
+          TASK_RESOLVING_MESSAGE.formatted(request.workflowInstanceId()));
+    }
+    return isDeleted.get();
+  }
+
+  private boolean deleteThenCloseTasks(
+      TerminationRequest request,
+      List<String> rootIds,
+      List<String> processTreeIds,
+      List<UUID> openTaskIds) {
     boolean isDeleted =
         rootIds.stream()
             .allMatch(rootId -> deleteProcessInstance(rootId, Workflow.TERMINATED_BY_ADMIN));

@@ -33,7 +33,6 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.resilience4j.core.IntervalFunction;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
-import java.time.Duration;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
@@ -152,9 +151,6 @@ public class CreateTask implements TaskListener {
   static final String LIFECYCLE_MOVE_KEY = "lifecycleMove";
   private static final Set<TaskEntityType> PREVIEWED_APPROVAL_TYPES =
       Set.of(TaskEntityType.GlossaryApproval, TaskEntityType.RequestApproval);
-  // A reviewer's resolution completes one workflow step and its entity change; a newer run waits
-  // this long for it before giving up on superseding the task.
-  private static final Duration SUPERSEDE_WAIT_FOR_RESOLUTION = Duration.ofSeconds(30);
   private static final Comparator<Task> OLDEST_FIRST =
       Comparator.comparing(
               Task::getCreatedAt, Comparator.nullsLast(Comparator.<Long>naturalOrder()))
@@ -849,17 +845,25 @@ public class CreateTask implements TaskListener {
    */
   private Task approvalStillOpen(
       DelegateTask delegateTask, TaskRepository taskRepository, Task task) {
-    Task committed =
-        task.getCategory() == TaskCategory.Approval
-            ? taskRepository.findCommittedTask(task.getId())
-            : null;
-    boolean closed = committed != null && committed.getStatus() == TaskEntityStatus.Cancelled;
+    boolean closed = isCancelledApproval(taskRepository, task);
     if (closed) {
       endRunWithoutTask(delegateTask, YIELDED_TO_REVIEW_DECISION);
     }
     return closed ? null : task;
   }
 
+  private static boolean isCancelledApproval(TaskRepository taskRepository, Task task) {
+    Task committed =
+        task.getCategory() == TaskCategory.Approval
+            ? taskRepository.findCommittedTask(task.getId())
+            : null;
+    return committed != null && committed.getStatus() == TaskEntityStatus.Cancelled;
+  }
+
+  /**
+   * Supersedes the approvals still open from earlier runs of the same workflow: the new task
+   * continues their approval cycle.
+   */
   void supersedePriorApprovalTask(
       DelegateTask delegateTask,
       TaskRepository taskRepository,
@@ -868,38 +872,36 @@ public class CreateTask implements TaskListener {
       UUID currentWorkflowDefinitionId,
       UUID currentWorkflowInstanceId,
       String updatedBy) {
-    // Best-effort cleanup: failing to supersede a prior task must never abort creation of the new
-    // approval task, so all exceptions are contained here instead of bubbling up as a BpmnError.
-    if (taskCategory == TaskCategory.Approval) {
-      try {
-        // A change request's review keeps one live approval per (entity, workflow, requester): a
-        // new held edit supersedes only the same requester's prior review, so other requesters'
-        // reviews survive. Every other run keeps the entity-level supersede (requesterToMatch =
-        // null).
-        String requesterToMatch = reviewsChangeRequest(delegateTask) ? updatedBy : null;
-        List<Task> priors =
-            reviewsStaleRevision(delegateTask)
-                ? List.of()
-                : taskRepository.listNonTerminalTasksByEntityAndCategory(
-                    entity.getFullyQualifiedName(), taskCategory);
-        priors.stream()
-            .filter(
-                prior ->
-                    isSupersedablePriorApprovalTask(
-                        prior,
-                        currentWorkflowDefinitionId,
-                        currentWorkflowInstanceId,
-                        requesterToMatch))
-            .forEach(
-                prior ->
-                    cancelAndTerminatePriorApproval(
-                        delegateTask, taskRepository, prior, updatedBy));
-      } catch (Exception e) {
-        LOG.warn(
-            "[CreateTask] Failed to supersede prior approval task(s) for entity '{}': {}",
-            entity.getFullyQualifiedName(),
-            e.getMessage());
+    if (taskCategory == TaskCategory.Approval && !reviewsStaleRevision(delegateTask)) {
+      // A change request's review keeps one live approval per (entity, workflow, requester): a
+      // new held edit supersedes only the same requester's prior review, so other requesters'
+      // reviews survive. Every other run keeps the entity-level supersede (requesterToMatch =
+      // null).
+      String requesterToMatch = reviewsChangeRequest(delegateTask) ? updatedBy : null;
+      for (Task prior :
+          findPriorOpenApprovals(
+              taskRepository,
+              entity,
+              currentWorkflowDefinitionId,
+              currentWorkflowInstanceId,
+              requesterToMatch)) {
+        supersedeQuietly(delegateTask, taskRepository, prior, updatedBy);
       }
+    }
+  }
+
+  // Best effort per prior: failing to supersede one must neither abort creating this run's task nor
+  // skip the other priors.
+  private void supersedeQuietly(
+      DelegateTask delegateTask, TaskRepository taskRepository, Task prior, String updatedBy) {
+    try {
+      cancelAndTerminatePriorApproval(delegateTask, taskRepository, prior, updatedBy);
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "[CreateTask] Failed to supersede prior approval task '{}' (workflowInstance '{}'): {}",
+          prior.getId(),
+          prior.getWorkflowInstanceId(),
+          e.getMessage());
     }
   }
 
@@ -983,26 +985,34 @@ public class CreateTask implements TaskListener {
     return definitionId;
   }
 
-  // The prior was listed before this close and a reviewer may be deciding it: the close waits for
-  // that resolution and runs only if it left the task open. A decided task keeps its outcome and
-  // its run, which ends on its own; a resolution starting during the close is refused.
+  // The prior was listed before this close and a reviewer may be deciding it, on any server: the
+  // close waits for that resolution and runs only if it left the task open. A decided task keeps
+  // its outcome and its run, which ends on its own; a resolution starting during the close finds
+  // the task cancelled. A run continuing inside a resolution, on its request thread, does not wait:
+  // a prior still being resolved stays open beside this run's task.
   private void cancelAndTerminatePriorApproval(
       DelegateTask delegateTask, TaskRepository taskRepository, Task prior, String updatedBy) {
     LOG.info(
         "[CreateTask] Superseding prior approval task '{}' (workflowInstance '{}') with a newer run",
         prior.getId(),
         prior.getWorkflowInstanceId());
-    TaskResolutionScope.supersede(
-        prior.getId(),
-        SUPERSEDE_WAIT_FOR_RESOLUTION,
-        () -> {
-          if (taskRepository.closeIfStillOpen(prior.getId(), updatedBy, SUPERSEDED_BY_NEWER_RUN)) {
-            dispatchPriorInstanceTermination(
-                inferWorkflowDefinitionRef(delegateTask),
-                prior.getId(),
-                prior.getWorkflowInstanceId());
-          }
-        });
+    boolean held =
+        TaskResolutionScope.holdOrDefer(
+            prior.getId(),
+            () -> {
+              if (taskRepository.closeIfStillOpen(
+                  prior.getId(), updatedBy, SUPERSEDED_BY_NEWER_RUN)) {
+                dispatchPriorInstanceTermination(
+                    inferWorkflowDefinitionRef(delegateTask),
+                    prior.getId(),
+                    prior.getWorkflowInstanceId());
+              }
+            });
+    if (!held) {
+      LOG.warn(
+          "[CreateTask] Prior approval task '{}' is held by another server and stays open",
+          prior.getId());
+    }
   }
 
   private void dispatchPriorInstanceTermination(
@@ -1807,9 +1817,8 @@ public class CreateTask implements TaskListener {
   }
 
   /**
-   * The task this run opened, or null when the run yields after opening it: superseding the prior
-   * approval waits for a reviewer deciding it, and a decision recorded meanwhile stands over this
-   * run as well.
+   * The task this run opened, or null when the run yields after opening it: a reviewer decided the
+   * asset's review while the run opened its task, and that decision stands over this run as well.
    */
   private Task taskUnlessYielded(
       DelegateTask delegateTask,

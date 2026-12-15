@@ -1,11 +1,18 @@
 package org.openmetadata.service.tasks;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.exception.TaskStateConflictException;
@@ -23,24 +30,53 @@ import org.openmetadata.service.exception.TaskStateConflictException;
  * of a task holds the scope, and the deferred close waits for the last of them: two reviewers voting
  * on the same task at once never run each other's close early.
  *
- * <p>A newer run of the task's workflow superseding it and a reviewer resolving it exclude each
- * other: the supersede waits for the resolutions in progress, and a resolution that starts while
- * the supersede holds the task is refused before it records anything.
+ * <p>Closing a task from outside its resolution, which a newer run superseding it does too, and
+ * resolving it exclude each other on every server sharing the database, through the task's {@link
+ * TaskLocks lock}. The resolutions of a task on one server hold it together, from the first one's
+ * start to the last one's end. A close {@link #holdExclusively holds} the task alone: it waits for
+ * the resolutions in progress, and one that starts while it holds the task is refused.
  */
 @Slf4j
 public final class TaskResolutionScope implements AutoCloseable {
+  /**
+   * How long a resolution waits for the task's lock, and a close for the resolutions in progress. A
+   * resolution completes one workflow step, so the wait is normally well under a second.
+   */
+  public static final Duration HOLD_WAIT = Duration.ofSeconds(30);
+
   private static final Map<UUID, Holders> RESOLVING = new ConcurrentHashMap<>();
+  // The tasks this thread holds, so a close it makes while holding one (the close a resolution
+  // defers, the close a supersede runs) does not wait for itself. Emptied as each hold ends.
+  private static final ThreadLocal<List<UUID>> HELD_BY_THIS_THREAD = new ThreadLocal<>();
+  private static volatile TaskLocks taskLocks = TaskLocks.THIS_SERVER_ONLY;
 
   private final UUID taskId;
 
   private TaskResolutionScope(final UUID taskId) {
     this.taskId = taskId;
-    RESOLVING.compute(taskId, TaskResolutionScope::joinResolution);
+    final AtomicBoolean first = new AtomicBoolean();
+    final Holders holders =
+        RESOLVING.compute(taskId, (id, current) -> joinResolution(id, current, first));
+    try {
+      if (first.get()) {
+        acquireForResolutions(taskId, holders.taskLock());
+      }
+      awaitTaskLock(taskId, holders.taskLock());
+    } catch (RuntimeException e) {
+      leave();
+      throw e;
+    }
+    rememberOnThisThread(taskId);
+  }
+
+  /** The locks every resolution and close takes; the server installs its database's at start. */
+  public static void useTaskLocks(final TaskLocks locks) {
+    taskLocks = locks;
   }
 
   /**
-   * Holds the task for a resolution; throws {@link TaskStateConflictException} while a newer run
-   * is superseding it.
+   * Holds the task for a resolution. Throws {@link TaskStateConflictException} while a close holds
+   * it, or when another server still holds it after {@link #HOLD_WAIT}.
    */
   public static TaskResolutionScope open(final UUID taskId) {
     return new TaskResolutionScope(taskId);
@@ -50,6 +86,11 @@ public final class TaskResolutionScope implements AutoCloseable {
   public static boolean isResolving(final UUID taskId) {
     final Holders holders = RESOLVING.get(taskId);
     return holders != null && holders.isResolution();
+  }
+
+  /** Whether this thread holds any task: it is resolving one, or closing one. */
+  public static boolean holdsAnyTaskOnThisThread() {
+    return HELD_BY_THIS_THREAD.get() != null;
   }
 
   /**
@@ -64,26 +105,80 @@ public final class TaskResolutionScope implements AutoCloseable {
   }
 
   /**
-   * Runs {@code closeForNewerRun} with the task held against resolutions. A resolution in progress
-   * is waited for first, up to {@code wait}, so the close sees the outcome it recorded; one that
-   * starts while the close runs is refused. Throws {@link TaskStateConflictException} without
-   * running the close when the task is still being resolved after {@code wait}.
+   * Runs {@code close} holding the task against resolutions on every server and returns true, so
+   * it sees the outcome of any resolution in progress and none starts until it ends. Waits up to
+   * {@link #HOLD_WAIT} for them, and returns false without running it when one still holds the
+   * task. A thread that already holds the task runs it at once. A thread holding another task does
+   * not wait at all: it is inside a resolution, holding a resolution permit and a workflow
+   * transaction, and the task it could not hold is left to the reviewer resolving it.
    */
-  public static void supersede(
-      final UUID taskId, final Duration wait, final Runnable closeForNewerRun) {
-    final Holders claim = Holders.supersedeClaim();
-    awaitClaim(taskId, claim, System.nanoTime() + wait.toNanos());
+  public static boolean holdExclusively(final UUID taskId, final Runnable close) {
+    boolean ran = true;
+    if (isHeldByThisThread(taskId)) {
+      close.run();
+    } else {
+      final Duration wait = holdsAnyTaskOnThisThread() ? Duration.ZERO : HOLD_WAIT;
+      ran = claimThenRun(taskId, System.nanoTime() + wait.toNanos(), close);
+    }
+    return ran;
+  }
+
+  /**
+   * Runs {@code action} holding every one of the tasks, as {@link #holdExclusively} holds one, and
+   * returns true; returns false without running it when any of them is still held once {@link
+   * #HOLD_WAIT} has passed. The tasks are taken in id order, so two callers holding overlapping
+   * sets never wait on each other in a cycle.
+   */
+  public static boolean holdAllExclusively(final List<UUID> taskIds, final Runnable action) {
+    final Duration wait = holdsAnyTaskOnThisThread() ? Duration.ZERO : HOLD_WAIT;
+    return holdInOrder(
+        taskIds.stream().distinct().sorted().toList(), System.nanoTime() + wait.toNanos(), action);
+  }
+
+  private static boolean holdInOrder(
+      final List<UUID> taskIds, final long deadline, final Runnable action) {
+    boolean ran = true;
+    if (taskIds.isEmpty()) {
+      action.run();
+    } else {
+      final UUID first = taskIds.getFirst();
+      final AtomicBoolean restRan = new AtomicBoolean();
+      final Runnable rest =
+          () -> restRan.set(holdInOrder(taskIds.subList(1, taskIds.size()), deadline, action));
+      if (isHeldByThisThread(first)) {
+        rest.run();
+      } else {
+        ran = claimThenRun(first, deadline, rest);
+      }
+      ran = ran && restRan.get();
+    }
+    return ran;
+  }
+
+  /**
+   * Runs {@code close} holding the task, as {@link #holdExclusively} does, or, when a resolution on
+   * this server still holds it, defers it to that resolution's end, as {@link #deferClose} does.
+   * Returns false, without running it, only while another server holds the task past {@link
+   * #HOLD_WAIT} or another close holds it here.
+   */
+  public static boolean holdOrDefer(final UUID taskId, final Runnable close) {
+    return holdExclusively(taskId, close) || deferClose(taskId, close);
+  }
+
+  /**
+   * The last resolution of the task to end runs the close deferred during any of them, then
+   * releases the task lock.
+   */
+  @Override
+  public void close() {
     try {
-      closeForNewerRun.run();
+      leave();
     } finally {
-      RESOLVING.remove(taskId, claim);
-      claim.released().countDown();
+      forgetOnThisThread(taskId);
     }
   }
 
-  /** The last resolution of the task to end runs the close deferred during any of them. */
-  @Override
-  public void close() {
+  private void leave() {
     final AtomicReference<Holders> lastHolders = new AtomicReference<>();
     RESOLVING.computeIfPresent(
         taskId,
@@ -96,39 +191,139 @@ public final class TaskResolutionScope implements AutoCloseable {
         });
     final Holders ended = lastHolders.get();
     if (ended != null) {
-      ended.released().countDown();
-      runDeferredClose(ended.close());
+      try {
+        runDeferredClose(ended.close());
+        heldLock(ended.taskLock()).ifPresent(TaskLocks.Held::release);
+      } finally {
+        ended.released().countDown();
+      }
     }
   }
 
-  private static Holders joinResolution(final UUID taskId, final Holders holders) {
+  private static Holders joinResolution(
+      final UUID taskId, final Holders holders, final AtomicBoolean first) {
     if (holders != null && !holders.isResolution()) {
       throw TaskStateConflictException.of(
-          "Task '%s' is being superseded by a newer run of its workflow".formatted(taskId));
+          "Task '%s' is being closed or superseded by a newer run of its workflow"
+              .formatted(taskId));
     }
+    first.set(holders == null);
     return holders == null ? Holders.firstResolution() : holders.joinedByOne();
   }
 
-  private static void awaitClaim(final UUID taskId, final Holders claim, final long deadline) {
-    Holders current = RESOLVING.putIfAbsent(taskId, claim);
-    while (current != null) {
-      awaitRelease(taskId, current, deadline);
-      current = RESOLVING.putIfAbsent(taskId, claim);
+  private static void acquireForResolutions(
+      final UUID taskId, final CompletableFuture<Optional<TaskLocks.Held>> taskLock) {
+    try {
+      taskLock.complete(taskLocks.acquire(taskId, HOLD_WAIT));
+    } catch (RuntimeException e) {
+      taskLock.completeExceptionally(e);
     }
   }
 
-  private static void awaitRelease(final UUID taskId, final Holders current, final long deadline) {
+  // The first resolution takes the lock for all of them; one joining meanwhile waits for it.
+  private static void awaitTaskLock(
+      final UUID taskId, final CompletableFuture<Optional<TaskLocks.Held>> taskLock) {
+    Optional<TaskLocks.Held> held;
+    try {
+      held = taskLock.get(HOLD_WAIT.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (ExecutionException e) {
+      throw new IllegalStateException(
+          "Could not take the lock of task '%s'".formatted(taskId), e.getCause());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      held = Optional.empty();
+    } catch (TimeoutException e) {
+      held = Optional.empty();
+    }
+    if (held.isEmpty()) {
+      throw TaskStateConflictException.of(
+          "Task '%s' is being resolved or closed on another server".formatted(taskId));
+    }
+  }
+
+  private static boolean claimThenRun(
+      final UUID taskId, final long deadline, final Runnable close) {
+    final Holders claim = Holders.closeClaim();
+    boolean ran = false;
+    if (awaitClaim(taskId, claim, deadline)) {
+      rememberOnThisThread(taskId);
+      try {
+        ran = runHoldingTaskLock(taskId, Duration.ofNanos(remaining(deadline)), close);
+      } finally {
+        forgetOnThisThread(taskId);
+        RESOLVING.remove(taskId, claim);
+        claim.released().countDown();
+      }
+    }
+    return ran;
+  }
+
+  // Waits for whoever holds the task on this server to leave it, until the deadline.
+  private static boolean awaitClaim(final UUID taskId, final Holders claim, final long deadline) {
+    Holders current = RESOLVING.putIfAbsent(taskId, claim);
+    boolean released = true;
+    while (current != null && released) {
+      released = awaitRelease(current, deadline);
+      current = released ? RESOLVING.putIfAbsent(taskId, claim) : current;
+    }
+    return released;
+  }
+
+  private static boolean awaitRelease(final Holders current, final long deadline) {
     boolean released;
     try {
-      released =
-          current.released().await(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+      released = current.released().await(remaining(deadline), TimeUnit.NANOSECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       released = false;
     }
-    if (!released) {
-      throw TaskStateConflictException.of(
-          "Task '%s' is still being resolved; a newer run did not supersede it".formatted(taskId));
+    return released;
+  }
+
+  private static boolean runHoldingTaskLock(
+      final UUID taskId, final Duration wait, final Runnable close) {
+    final Optional<TaskLocks.Held> held = taskLocks.acquire(taskId, wait);
+    held.ifPresent(
+        lock -> {
+          try {
+            close.run();
+          } finally {
+            lock.release();
+          }
+        });
+    return held.isPresent();
+  }
+
+  private static long remaining(final long deadline) {
+    return Math.max(0, deadline - System.nanoTime());
+  }
+
+  private static Optional<TaskLocks.Held> heldLock(
+      final CompletableFuture<Optional<TaskLocks.Held>> taskLock) {
+    return taskLock.exceptionally(e -> Optional.empty()).getNow(Optional.empty());
+  }
+
+  private static boolean isHeldByThisThread(final UUID taskId) {
+    final List<UUID> held = HELD_BY_THIS_THREAD.get();
+    return held != null && held.contains(taskId);
+  }
+
+  private static void rememberOnThisThread(final UUID taskId) {
+    List<UUID> held = HELD_BY_THIS_THREAD.get();
+    if (held == null) {
+      held = new ArrayList<>();
+      HELD_BY_THIS_THREAD.set(held);
+    }
+    held.add(taskId);
+  }
+
+  private static void forgetOnThisThread(final UUID taskId) {
+    final List<UUID> held = HELD_BY_THIS_THREAD.get();
+    if (held != null) {
+      held.remove(taskId);
+      if (held.isEmpty()) {
+        HELD_BY_THIS_THREAD.remove();
+      }
     }
   }
 
@@ -145,16 +340,22 @@ public final class TaskResolutionScope implements AutoCloseable {
   }
 
   /**
-   * Who holds a task: {@code count} resolutions and the close deferred until they end, or, with
-   * a count of zero, a newer run superseding it. {@code released} opens when the holders leave.
+   * Who holds a task: {@code count} resolutions, the close deferred until they end and the task
+   * lock the first of them takes for all; or, with a count of zero, a close holding it alone.
+   * {@code released} opens when the holders leave.
    */
-  private record Holders(int count, Runnable close, CountDownLatch released) {
+  private record Holders(
+      int count,
+      Runnable close,
+      CompletableFuture<Optional<TaskLocks.Held>> taskLock,
+      CountDownLatch released) {
     static Holders firstResolution() {
-      return new Holders(1, null, new CountDownLatch(1));
+      return new Holders(1, null, new CompletableFuture<>(), new CountDownLatch(1));
     }
 
-    static Holders supersedeClaim() {
-      return new Holders(0, null, new CountDownLatch(1));
+    static Holders closeClaim() {
+      return new Holders(
+          0, null, CompletableFuture.completedFuture(Optional.empty()), new CountDownLatch(1));
     }
 
     boolean isResolution() {
@@ -162,16 +363,28 @@ public final class TaskResolutionScope implements AutoCloseable {
     }
 
     Holders joinedByOne() {
-      return new Holders(count + 1, close, released);
+      return new Holders(count + 1, close, taskLock, released);
     }
 
+    /** Adds a close to run at the end, after any deferred before it, each re-reading the task. */
     Holders withClose(final Runnable deferredClose) {
-      return new Holders(count, deferredClose, released);
+      final Runnable earlier = close;
+      final Runnable closes =
+          earlier == null
+              ? deferredClose
+              : () -> {
+                try {
+                  earlier.run();
+                } finally {
+                  deferredClose.run();
+                }
+              };
+      return new Holders(count, closes, taskLock, released);
     }
 
     /** One holder fewer, or null once none is left. */
     Holders withoutOne() {
-      return count > 1 ? new Holders(count - 1, close, released) : null;
+      return count > 1 ? new Holders(count - 1, close, taskLock, released) : null;
     }
   }
 }
