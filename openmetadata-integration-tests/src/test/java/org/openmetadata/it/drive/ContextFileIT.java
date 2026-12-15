@@ -835,15 +835,20 @@ class ContextFileIT {
   void testADomainRuleLetsTheDomainSeeDocumentsInItsFolders(TestNamespace ns) throws Exception {
     RestClient admin = RestClient.admin();
     Domain mine = createDomain(ns, "my-folder-domain");
+    Domain other = createDomain(ns, "other-folder-domain");
     User reader =
         userSeeingOnlyDocuments(
             ns, "FolderDomainDocs", "!hasDomain()", List.of(mine.getFullyQualifiedName()));
     Folder folder = folderInDomain(admin, ns.prefix("my-domain-folder"), mine);
+    Folder otherFolder = folderInDomain(admin, ns.prefix("other-domain-folder"), other);
     ContextFile inFolder =
         createFile(
             admin,
             uploadedFile(ns.prefix("folder-doc")).withFolder(folder.getFullyQualifiedName()));
-    ContextFile outside = createFile(admin, uploadedFile(ns.prefix("loose-doc")));
+    ContextFile outside =
+        createFile(
+            admin,
+            uploadedFile(ns.prefix("other-doc")).withFolder(otherFolder.getFullyQualifiedName()));
     RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
 
     assertEquals(200, statusOf(readerRest, FILE_PATH + "/" + inFolder.getId()));

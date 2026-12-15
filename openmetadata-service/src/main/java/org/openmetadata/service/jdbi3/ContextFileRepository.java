@@ -832,12 +832,13 @@ public class ContextFileRepository extends EntityRepository<ContextFile> {
     ContextFile original =
         Entity.getEntity(
             CONTEXT_FILE_ENTITY, id, "folder,owners,tags,domains", Include.NON_DELETED);
-    ContextFile updated = JsonUtils.deepCopy(original, ContextFile.class);
-    // Drop the old folder's domain, so the file takes the new folder's unless it has its own.
-    updated.setDomains(
+    // Own domains only on both sides: the updater hands an unchanged entity back the domains it was
+    // given, so an inherited one would stay the old folder's instead of becoming the new folder's.
+    original.setDomains(
         listOrEmpty(original.getDomains()).stream()
             .filter(domain -> !Boolean.TRUE.equals(domain.getInherited()))
             .toList());
+    ContextFile updated = JsonUtils.deepCopy(original, ContextFile.class);
 
     EntityReference resolvedFolder = null;
     if (newFolderRef != null && newFolderRef.getId() != null) {
