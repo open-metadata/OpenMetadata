@@ -225,6 +225,10 @@ class _CustomSecretStr(SecretStr):
         expect a string (e.g. URL building with ``quote_plus``) do not crash.
         """
         # Importing inside function to avoid circular import error
+        from metadata.utils.secrets.secrets_manager import (  # pylint: disable=import-outside-toplevel,cyclic-import
+            describe_error,
+            loggable_reference,
+        )
         from metadata.utils.secrets.secrets_manager_factory import (  # pylint: disable=import-outside-toplevel,cyclic-import
             SecretsManagerFactory,
         )
@@ -237,11 +241,15 @@ class _CustomSecretStr(SecretStr):
             and SecretsManagerFactory().get_secrets_manager()
         ):
             secret_id = self._secret_value.replace(SECRET, "")
-            logger.info(f"Getting secret value for {secret_id}")
+            logger.info("Getting secret value for %s", loggable_reference(secret_id))
             try:
                 secret_value = SecretsManagerFactory().get_secrets_manager().get_string_value(secret_id)
             except Exception as exc:
-                logger.error(f"Secret value [{secret_id}] not present in the configured secrets manager: {exc}")
+                logger.error(
+                    "Secret value [%s] not present in the configured secrets manager: %s",
+                    loggable_reference(secret_id),
+                    describe_error(exc, secret_id),
+                )
 
         if secret_value is None:
             logger.warning("Resolved a null secret value; treating it as an empty string")

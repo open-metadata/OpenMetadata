@@ -109,6 +109,7 @@ ignore_imports =
 # metadata.ingestion.models spans layers: custom_pydantic sits below the generated
 # models while the rest of the package is framework-level.
     metadata.ingestion.models.custom_basemodel_validation -> metadata.utils.entity_link
+    metadata.ingestion.models.custom_pydantic -> metadata.utils.secrets.secrets_manager
     metadata.ingestion.models.custom_pydantic -> metadata.utils.secrets.secrets_manager_factory
     metadata.ingestion.models.patch_request -> metadata.ingestion.api.models
     metadata.ingestion.models.topology -> metadata.ingestion.source.**

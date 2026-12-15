@@ -159,6 +159,25 @@ def test_config_maps_pass_through_when_no_secrets_manager_is_configured():
     assert admin_config["ssl.key.password"] == "secret:/om/messaging/prod/key"
 
 
+def test_a_credential_typed_as_a_reference_does_not_reach_the_logs(caplog):
+    from metadata.ingestion.source.messaging.kafka.connection import get_connection
+
+    config = _kafka_config(consumerConfig={"ssl.key.password": "secret:hunter2"})
+    secrets_manager = MagicMock()
+    secrets_manager.get_string_value.side_effect = KeyError("no secret named hunter2")
+
+    with (
+        patch(f"{CONNECTION_MODULE}.AdminClient"),
+        patch("metadata.utils.secrets.secrets_manager_factory.SecretsManagerFactory") as mock_factory,
+        caplog.at_level("DEBUG"),
+    ):
+        mock_factory.return_value.get_secrets_manager.return_value = secrets_manager
+        get_connection(config)
+
+    assert "not present in the configured secrets manager" in caplog.text
+    assert "hunter2" not in caplog.text
+
+
 def test_literal_secret_prefixed_values_pass_through_under_the_default_db_provider():
     """The default provider never hands out references, so a literal `secret:` value is kept."""
     from metadata.ingestion.source.messaging.kafka.connection import get_connection

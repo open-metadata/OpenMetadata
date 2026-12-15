@@ -1,7 +1,9 @@
 import json
+import os
 import uuid
 from unittest import TestCase
-from urllib.parse import quote_plus
+from unittest.mock import patch
+from urllib.parse import quote, quote_plus
 
 import pytest
 from pydantic import BaseModel as PydanticBaseModel
@@ -47,7 +49,11 @@ from metadata.generated.schema.type.basic import (
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.connections.builders import get_password_secret
 from metadata.ingestion.models.custom_pydantic import BaseModel, CustomSecretStr
-from metadata.utils.secrets.secrets_manager import SecretsManager
+from metadata.utils.secrets.secrets_manager import (
+    HIDDEN_REFERENCE,
+    SecretsManager,
+    loggable_reference,
+)
 from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
 from metadata.utils.singleton import Singleton
 
@@ -974,6 +980,81 @@ class TestNullSecretResolution:
         resolved = CustomSecretStr(self.EXTERNAL_SECRET_REFERENCE).get_secret_value()
 
         assert quote_plus(resolved) == ""
+
+
+class _UnreadableSecretsManager(SecretsManager):
+    """Test double for a secrets manager that cannot return the referenced secret. Like real
+    providers, its error repeats the id it was asked for."""
+
+    def get_string_value(self, secret_id: str) -> str:
+        raise KeyError(f"no secret named {secret_id}")
+
+
+class TestSecretReferenceLogging:
+    """A credential typed after `secret:` must not reach the logs; a server-made path still does."""
+
+    @pytest.fixture(autouse=True)
+    def clean_singletons(self):
+        Singleton.clear_all()
+        yield
+        Singleton.clear_all()
+
+    def _unreadable(self):
+        factory = SecretsManagerFactory(SecretsManagerProvider.db, SecretsManagerClientLoader.noop)
+        factory.secrets_manager = _UnreadableSecretsManager()
+
+    def test_a_typed_credential_does_not_reach_the_logs(self, caplog):
+        self._unreadable()
+
+        with caplog.at_level("DEBUG"):
+            CustomSecretStr("secret:hunter2").get_secret_value()
+
+        assert "hunter2" not in caplog.text
+        assert HIDDEN_REFERENCE in caplog.text
+
+    def test_a_server_made_reference_is_still_logged(self, caplog):
+        reference = "/collate/acme-pov/database/mysql_prod/password"
+        self._unreadable()
+
+        with caplog.at_level("DEBUG"):
+            CustomSecretStr(f"secret:{reference}").get_secret_value()
+
+        assert reference in caplog.text
+
+    def test_a_kubernetes_error_with_the_id_in_its_url_does_not_reach_the_logs(self, caplog):
+        key_body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+        typed = f"-----BEGIN PRIVATE KEY-----\n{key_body}\n-----END PRIVATE KEY-----"
+        url_error = ConnectionError(
+            f"Max retries exceeded with url: /api/v1/namespaces/default/secrets/{quote(typed, safe='')}"
+        )
+        with (
+            patch("metadata.utils.secrets.kubernetes_secrets_manager.config"),
+            patch("metadata.utils.secrets.kubernetes_secrets_manager.client") as kubernetes_client,
+            patch.dict(os.environ, {"KUBERNETES_NAMESPACE": "default"}),
+        ):
+            kubernetes_client.CoreV1Api.return_value.read_namespaced_secret.side_effect = url_error
+            SecretsManagerFactory(SecretsManagerProvider.kubernetes, SecretsManagerClientLoader.env)
+            with caplog.at_level("DEBUG"):
+                CustomSecretStr(f"secret:{typed}").get_secret_value()
+
+        assert "Could not get the secret value" in caplog.text
+        assert key_body not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("secret_id", "shown"),
+    [
+        ("/collate/acme-pov/database/mysql_prod/password", True),
+        ("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", False),
+        ("/9j/4AAQSkZJRg+ABAQ/EASAB=", False),
+        ("hunter2", False),
+        ("db-password", False),
+        ("/" + "a/" * 300 + "b", False),
+        (None, False),
+    ],
+)
+def test_only_a_server_made_reference_is_shown(secret_id, shown):
+    assert loggable_reference(secret_id) == (secret_id if shown else HIDDEN_REFERENCE)
 
 
 class DashboardDataModelTransformationTest(TestCase):
