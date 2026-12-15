@@ -59,6 +59,11 @@ def sections(payload):
     }
 
 
+def assert_alert_heading(payload, heading):
+    assert payload["blocks"][0]["text"]["text"] == f"❌ {heading}"
+    assert payload["text"].startswith(f"{heading}: ")
+
+
 @pytest.fixture
 def report(tmp_path):
     needs = workflow_jobs()["nightly-status"]["needs"]
@@ -76,7 +81,11 @@ def report(tmp_path):
             env={
                 **os.environ,
                 "NEEDS_JSON": json.dumps(
-                    {name: {"result": status} for name, status in statuses.items()}
+                    {
+                        name: {"result": status}
+                        for name, status in statuses.items()
+                        if status is not None
+                    }
                 ),
                 "WORKLOAD": workload,
                 "GITHUB_REF": ref,
@@ -137,6 +146,7 @@ def test_every_team_has_a_slack_step():
 def test_nightly_selected_workload_can_pass(report, workload, selected, ref):
     status, summary, payloads = report(workload, selected, ref=ref)
     assert status == "false"
+    assert summary.splitlines()[0] == "### Nightly CI passed"
     assert summary.count("| success |") == len(selected)
     assert payloads == {}
 
@@ -144,9 +154,11 @@ def test_nightly_selected_workload_can_pass(report, workload, selected, ref):
 def test_python_failure_alerts_ingestion_only(report):
     status, summary, payloads = report("all", PYTHON | JAVA, {"python-unit": "failure"})
     assert status == "true"
+    assert summary.splitlines()[0] == "### Nightly CI failed"
     assert "| Python unit tests | failure |" in summary
     assert set(payloads) == {"ingestion"}
     payload = payloads["ingestion"]
+    assert_alert_heading(payload, "Nightly CI · Ingestion · 1 job failed")
     assert payload["channel"] == "C03EYBDDX17"
     assert sections(payload) == {"*Failed*": ["• Python unit tests"]}
     assert "https://github.com/example/project/actions/runs/123" in payload["text"]
@@ -166,6 +178,7 @@ def test_java_failure_alerts_platform_and_lists_skipped_jobs(report):
     assert "| Java integration runtime build | failure |" in summary
     assert set(payloads) == {"platform"}
     payload = payloads["platform"]
+    assert_alert_heading(payload, "Nightly CI · Platform · 1 job failed")
     assert payload["channel"] == "C0AC5T013V1"
     after = " (after Java integration runtime build)"
     assert sections(payload) == {
@@ -194,6 +207,7 @@ def test_backend_failure_alerts_platform_for_the_python_jobs_it_skipped(report):
     )
     assert status == "true"
     assert set(payloads) == {"platform"}
+    assert_alert_heading(payloads["platform"], "Nightly CI · Platform · 1 job failed")
     listed = sections(payloads["platform"])
     assert listed["*Failed*"] == ["• Backend image build"]
     assert len(listed["*Did not run*"]) == len(skipped)
@@ -215,6 +229,8 @@ def test_failures_in_both_teams_alert_each_team(report):
         {"python-unit": "failure", "it-mysql-elasticsearch": "failure"},
     )
     assert status == "true"
+    assert_alert_heading(payloads["ingestion"], "Nightly CI · Ingestion · 1 job failed")
+    assert_alert_heading(payloads["platform"], "Nightly CI · Platform · 1 job failed")
     assert sections(payloads["ingestion"]) == {"*Failed*": ["• Python unit tests"]}
     assert INGESTION_ON_DUTY in json.dumps(payloads["ingestion"])
     assert sections(payloads["platform"]) == {
@@ -223,14 +239,44 @@ def test_failures_in_both_teams_alert_each_team(report):
     assert PLATFORM_ON_DUTY in json.dumps(payloads["platform"])
 
 
-def test_unexpected_skip_alerts_the_owner_of_the_skipped_job(report):
+@pytest.mark.parametrize(
+    ("result", "reported"),
+    [("skipped", "skipped"), ("cancelled", "cancelled"), (None, "missing")],
+)
+def test_incomplete_job_alerts_its_owner(report, result, reported):
     status, summary, payloads = report(
-        "connectors", CONNECTORS, {"python-cli-e2e": "skipped"}
+        "connectors", CONNECTORS, {"python-cli-e2e": result}
     )
     assert status == "true"
-    assert "| Connector CLI E2E tests | skipped |" in summary
+    assert f"| Connector CLI E2E tests | {reported} |" in summary
     assert set(payloads) == {"ingestion"}
+    assert_alert_heading(
+        payloads["ingestion"], "Nightly CI · Ingestion · 1 job did not complete"
+    )
     assert sections(payloads["ingestion"]) == {
-        "*Did not complete*": ["• Connector CLI E2E tests (skipped)"]
+        "*Did not complete*": [f"• Connector CLI E2E tests ({reported})"]
     }
     assert INGESTION_ON_DUTY in json.dumps(payloads["ingestion"])
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "outcome_text"),
+    [
+        (
+            {"python-unit": "failure", "python-operator": "cancelled"},
+            "1 failed, 1 incomplete",
+        ),
+        ({"python-unit": "failure", "python-operator": "failure"}, "2 jobs failed"),
+        (
+            {"python-unit": "cancelled", "python-operator": "cancelled"},
+            "2 jobs did not complete",
+        ),
+    ],
+)
+def test_alert_heading_counts_multiple_jobs(report, outcomes, outcome_text):
+    status, _, payloads = report("python", PYTHON, outcomes)
+    assert status == "true"
+    assert set(payloads) == {"ingestion"}
+    assert_alert_heading(
+        payloads["ingestion"], f"Nightly CI · Ingestion · {outcome_text}"
+    )
