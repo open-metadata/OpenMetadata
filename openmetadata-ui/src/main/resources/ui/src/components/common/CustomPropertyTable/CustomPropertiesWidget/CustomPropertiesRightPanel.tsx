@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { ButtonUtility, Input } from '@openmetadata/ui-core-components';
+import { Badge, ButtonUtility, Input } from '@openmetadata/ui-core-components';
 import {
   ArrowUpRight,
   Search,
@@ -157,6 +157,21 @@ export const CustomPropertiesRightPanel = ({
     );
   };
 
+  const customTitle = widgetSettings?.title;
+  const renamedBadge = useMemo(
+    () =>
+      customTitle ? (
+        <Badge
+          color="brand"
+          data-testid="custom-properties-widget-renamed"
+          size="sm"
+          type="pill-color">
+          {t('label.renamed')}
+        </Badge>
+      ) : undefined,
+    [customTitle, t]
+  );
+
   if (widgetSettings && !widgetSettings.showHeader) {
     return (
       <ul
@@ -224,7 +239,8 @@ export const CustomPropertiesRightPanel = ({
         </>
       }
       headerContent={searchField}
-      title={t('label.custom-property-plural')}>
+      headerExtra={renamedBadge}
+      title={customTitle || t('label.custom-property-plural')}>
       {visibleItems.length ? (
         <ul
           className="tw:m-0 tw:grid tw:list-none tw:grid-cols-2 tw:overflow-y-auto tw:p-0"

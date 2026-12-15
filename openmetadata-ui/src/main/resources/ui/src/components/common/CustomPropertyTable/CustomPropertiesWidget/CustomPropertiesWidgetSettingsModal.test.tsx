@@ -38,6 +38,7 @@ type WidgetSettings = {
   showHeader: boolean;
   size: 'small' | 'large';
   propertyLayout: { name: string; width: 'half' | 'full' }[];
+  title: string;
 };
 
 const baseSettings: WidgetSettings = {
@@ -46,6 +47,7 @@ const baseSettings: WidgetSettings = {
   showHeader: true,
   size: 'small',
   propertyLayout: [{ name: 'a', width: 'half' }],
+  title: '',
 };
 
 const renderModal = (settings: Partial<WidgetSettings> = {}) => {
@@ -131,6 +133,21 @@ describe('CustomPropertiesWidgetSettingsModal', () => {
         displayMode: 'selected',
         propertyNames: ['b'],
       }),
+      'preview'
+    );
+  });
+
+  it('saves the widget title typed in the form', async () => {
+    const { onSave } = renderModal();
+
+    await user.type(
+      screen.getByTestId('custom-properties-widget-title'),
+      'Key Personnel'
+    );
+    await user.click(screen.getByTestId('save-widget-settings'));
+
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Key Personnel' }),
       'preview'
     );
   });
