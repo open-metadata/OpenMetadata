@@ -6955,7 +6955,7 @@
     "run-index-status": "Ausführung {{index}} · {{status}}",
     "run-query-to-see-query-results": "Führen Sie die Abfrage aus, um hier Ergebnisse zu sehen.",
     "run-query-to-see-results": "Führen Sie die Abfrage aus, um passende Begriffe hier zu sehen.",
-    "run-sample-data-to-ingest-sample-data": "Führen Sie Beispieldaten aus, um Beispieldaten-Assets in Ihrem {{brandName}} zu erfassen.",
+    "run-sample-data-to-ingest-sample-data": "Führen Sie Beispieldaten aus, um Daten-Assets mit Beispieldaten in Ihrem {{brandName}} zu erfassen.",
     "run-status-at-timestamp": "Status: {{status}} zu {{timestamp}}",
     "run-status-click-details": "{{status}} Ausführung · für Details klicken",
     "run-successful-test-to-continue": "Führen Sie einen erfolgreichen Test durch, um fortzufahren.",
