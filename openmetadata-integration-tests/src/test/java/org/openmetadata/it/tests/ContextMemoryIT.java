@@ -748,6 +748,35 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
             });
   }
 
+  /** Most cited asks for no stages, so a memory still awaiting review stays out however cited. */
+  @Test
+  void mostUsedListingWithoutStatusesOmitsPendingMemories(TestNamespace ns) {
+    ContextMemory approved =
+        createEntity(memoryWithVisibility(ns, "cited-approved", MemoryVisibility.PUBLIC));
+    ContextMemory pending =
+        createEntity(
+            memoryWithVisibility(ns, "cited-pending", MemoryVisibility.PUBLIC)
+                .withEntityStatus(ContextMemoryStatus.UNPROCESSED));
+    recordOutcomes(approved, 2);
+    recordOutcomes(pending, 20);
+    List<String> both = Stream.of(approved, pending).map(m -> m.getId().toString()).toList();
+
+    Awaitility.await("only the approved memory is listed under Most used")
+        .pollDelay(Duration.ofMillis(500))
+        .pollInterval(Duration.ofSeconds(2))
+        .atMost(Duration.ofSeconds(180))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertEquals(List.of(approved.getId().toString()), mostUsedOrderOf(both));
+              assertEquals(
+                  List.of(pending.getId().toString(), approved.getId().toString()),
+                  mostUsedListingOf(both, "Unprocessed,Approved").stream()
+                      .map(memory -> memory.getId().toString())
+                      .toList());
+            });
+  }
+
   private void recordOutcomes(ContextMemory memory, int applied) {
     long countedAt = System.currentTimeMillis();
     MemoryOutcomes outcomes =
@@ -784,7 +813,14 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
   }
 
   private List<ContextMemory> mostUsedListingOf(List<String> ids) {
+    return mostUsedListingOf(ids, null);
+  }
+
+  private List<ContextMemory> mostUsedListingOf(List<String> ids, String statuses) {
     ListParams params = new ListParams().addFilter("sortBy", "appliedCount");
+    if (statuses != null) {
+      params.addFilter("statuses", statuses);
+    }
     params.addFilter("sortOrder", "desc");
     params.setLimit(1000);
     params.setOffset(0);

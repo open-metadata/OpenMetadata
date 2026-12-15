@@ -128,12 +128,16 @@ describe('Context Center memories list', suiteTimeout(90_000), () => {
       .element(dialog().getByRole('button', { name: 'Delete' }))
       .toBeVisible();
     await expect.element(editButton()).toBeVisible();
-    expect(new URLSearchParams(location.search).get('memory')).toBe(MINE.name);
+    await expect
+      .poll(() => new URLSearchParams(location.search).get('memory'))
+      .toBe(MINE.name);
 
     await userEvent.click(dialog().getByRole('button', { name: 'Cancel' }));
 
     await expect.element(dialog()).not.toBeInTheDocument();
-    expect(new URLSearchParams(location.search).has('memory')).toBe(false);
+    await expect
+      .poll(() => new URLSearchParams(location.search).has('memory'))
+      .toBe(false);
   });
 
   test('search sends q and shows only the matching memory', async () => {

@@ -290,7 +290,8 @@ describe(
       );
 
       await expect.element(dialog()).not.toBeInTheDocument();
-      expect(currentUrl()).toBe(MEMORIES_PAGE);
+      // The dialog unmounts a moment before the page drops ?memory= from the URL.
+      await expect.poll(currentUrl).toBe(MEMORIES_PAGE);
 
       visit(successorUrl);
 
@@ -299,7 +300,7 @@ describe(
       await userEvent.keyboard('{Escape}');
 
       await expect.element(dialog()).not.toBeInTheDocument();
-      expect(currentUrl()).toBe(`${MEMORIES_PAGE}?${preserved}`);
+      await expect.poll(currentUrl).toBe(`${MEMORIES_PAGE}?${preserved}`);
 
       visit(successorUrl);
       await userEvent.click(
@@ -315,7 +316,7 @@ describe(
       );
 
       await expect.element(dialog()).not.toBeInTheDocument();
-      expect(currentUrl()).toBe(`${MEMORIES_PAGE}?${preserved}`);
+      await expect.poll(currentUrl).toBe(`${MEMORIES_PAGE}?${preserved}`);
 
       visit(successorUrl);
       await userEvent.click(
@@ -323,7 +324,7 @@ describe(
       );
 
       await expect.element(dialog()).not.toBeInTheDocument();
-      expect(currentUrl()).toBe(`${MEMORIES_PAGE}?${preserved}`);
+      await expect.poll(currentUrl).toBe(`${MEMORIES_PAGE}?${preserved}`);
 
       await userEvent.click(statusFilter());
 
@@ -367,7 +368,8 @@ describe(
           ]);
         await expect.element(dialog()).not.toBeInTheDocument();
         await expect.poll(() => lists.length).toBeGreaterThan(listed);
-        expect(currentUrl()).toBe(MEMORIES_PAGE);
+        // The dialog unmounts a moment before the page drops ?memory= from the URL.
+        await expect.poll(currentUrl).toBe(MEMORIES_PAGE);
       }
     );
   }
