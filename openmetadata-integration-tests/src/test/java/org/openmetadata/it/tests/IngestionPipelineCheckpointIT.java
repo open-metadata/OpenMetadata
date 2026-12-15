@@ -123,6 +123,50 @@ public class IngestionPipelineCheckpointIT {
   }
 
   @Test
+  void tableViewDenialExcludesSavedOutcomesFromLookupAndSummary(TestNamespace ns) {
+    Fixture fixture = fixture(ns);
+    put(SdkClients.adminClient(), fixture, checkpoint(fixture, true, 3, 2));
+    IngestionPipelineCheckpointSummary saved = summary(fixture);
+    assertEquals(1L, saved.getCompletedCount());
+    assertEquals(3L, saved.getSteps().get("sampler").getRecords());
+    assertEquals(2L, saved.getSteps().get("sampler").getErrors());
+    OpenMetadataClient restricted =
+        policyClient(
+            ns,
+            List.of(
+                new Rule()
+                    .withName("allowPipelineView")
+                    .withResources(List.of(Entity.INGESTION_PIPELINE))
+                    .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                    .withEffect(Rule.Effect.ALLOW),
+                new Rule()
+                    .withName("denyTableView")
+                    .withResources(List.of(Entity.TABLE))
+                    .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                    .withEffect(Rule.Effect.DENY)));
+    assertEquals(
+        fixture.pipeline().getId(),
+        restricted.ingestionPipelines().get(fixture.pipeline().getId().toString()).getId());
+    assertEquals(
+        403,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> restricted.tables().get(fixture.table().getId().toString()))
+            .getStatusCode());
+    assertTrue(lookup(restricted, fixture, fixture.table()).isEmpty());
+    IngestionPipelineCheckpointSummary hidden =
+        restricted
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                fixture.path() + "/summary",
+                null,
+                IngestionPipelineCheckpointSummary.class);
+    assertEquals(0L, hidden.getCompletedCount());
+    assertTrue(hidden.getSteps().isEmpty());
+  }
+
+  @Test
   void ingestionBotCanCheckpoint(TestNamespace ns) {
     Fixture fixture = fixture(ns);
     IngestionPipelineCheckpoint checkpoint = checkpoint(fixture, true, 1, 0);
@@ -238,6 +282,28 @@ public class IngestionPipelineCheckpointIT {
   }
 
   private OpenMetadataClient statusOnlyClient(TestNamespace ns) {
+    return policyClient(
+        ns,
+        List.of(
+            new Rule()
+                .withName("denyCheckpointReads")
+                .withResources(List.of(Entity.INGESTION_PIPELINE))
+                .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                .withEffect(Rule.Effect.DENY),
+            new Rule()
+                .withName("allowStatus")
+                .withResources(List.of(Entity.INGESTION_PIPELINE))
+                .withOperations(List.of(MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS))
+                .withEffect(Rule.Effect.ALLOW),
+            new Rule()
+                .withName("denyTableWrites")
+                .withResources(List.of(Entity.TABLE))
+                .withOperations(
+                    List.of(MetadataOperation.EDIT_TAGS, MetadataOperation.EDIT_SAMPLE_DATA))
+                .withEffect(Rule.Effect.DENY)));
+  }
+
+  private OpenMetadataClient policyClient(TestNamespace ns, List<Rule> rules) {
     var admin = SdkClients.adminClient();
     var policy =
         ns.trackRoot(
@@ -245,29 +311,7 @@ public class IngestionPipelineCheckpointIT {
             admin
                 .policies()
                 .create(
-                    new CreatePolicy()
-                        .withName(ns.prefix("status_only_policy"))
-                        .withRules(
-                            List.of(
-                                new Rule()
-                                    .withName("denyCheckpointReads")
-                                    .withResources(List.of(Entity.INGESTION_PIPELINE))
-                                    .withOperations(List.of(MetadataOperation.VIEW_ALL))
-                                    .withEffect(Rule.Effect.DENY),
-                                new Rule()
-                                    .withName("allowStatus")
-                                    .withResources(List.of(Entity.INGESTION_PIPELINE))
-                                    .withOperations(
-                                        List.of(MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS))
-                                    .withEffect(Rule.Effect.ALLOW),
-                                new Rule()
-                                    .withName("denyTableWrites")
-                                    .withResources(List.of(Entity.TABLE))
-                                    .withOperations(
-                                        List.of(
-                                            MetadataOperation.EDIT_TAGS,
-                                            MetadataOperation.EDIT_SAMPLE_DATA))
-                                    .withEffect(Rule.Effect.DENY)))));
+                    new CreatePolicy().withName(ns.prefix("checkpoint_policy")).withRules(rules)));
     var role =
         ns.trackRoot(
             Entity.ROLE,
@@ -275,9 +319,9 @@ public class IngestionPipelineCheckpointIT {
                 .roles()
                 .create(
                     new CreateRole()
-                        .withName(ns.prefix("status_only_role"))
+                        .withName(ns.prefix("checkpoint_role"))
                         .withPolicies(List.of(policy.getFullyQualifiedName()))));
-    String name = ns.shortPrefix("statusonly");
+    String name = ns.shortPrefix("checkpointviewer");
     var user =
         ns.trackRoot(
             Entity.USER,
