@@ -688,13 +688,24 @@ public interface EntityDataDAOs {
     List<String> pageMetricIds(
         @BindList("ids") List<String> ids, @Bind("limit") int limit, @Bind("offset") int offset);
 
+    /** One page of each metric's linked assets, ordered by asset id. */
     @SqlQuery(
-        "SELECT fromId AS metricId, toId AS assetId, toEntity AS assetType "
-            + "FROM entity_relationship WHERE fromId IN (<metricIds>) "
-            + "AND fromEntity = 'metric' AND relation = :appliedTo AND deleted = FALSE")
+        """
+        SELECT metricId, assetId, assetType FROM (
+          SELECT fromId AS metricId, toId AS assetId, toEntity AS assetType,
+            ROW_NUMBER() OVER (PARTITION BY fromId ORDER BY toId) AS linkNumber
+          FROM entity_relationship
+          WHERE fromId IN (<metricIds>) AND fromEntity = 'metric'
+            AND relation = :appliedTo AND deleted = FALSE
+        ) links
+        WHERE linkNumber > :offset AND linkNumber <= :offset + :pageSize
+        """)
     @RegisterConstructorMapper(MetricLinkedAsset.class)
-    List<MetricLinkedAsset> findLinkedAssets(
-        @BindList("metricIds") List<String> metricIds, @Bind("appliedTo") int appliedTo);
+    List<MetricLinkedAsset> findLinkedAssetsPage(
+        @BindList("metricIds") List<String> metricIds,
+        @Bind("appliedTo") int appliedTo,
+        @Bind("offset") int offset,
+        @Bind("pageSize") int pageSize);
 
     /** Tables each metric is linked to (APPLIED_TO) and reads from (UPSTREAM), for all metrics. */
     @SqlQuery(
