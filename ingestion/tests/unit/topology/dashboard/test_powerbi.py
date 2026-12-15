@@ -1614,7 +1614,8 @@ class PowerBIUnitTest(TestCase):
     def test_parse_table_info_from_directlake_entity_source(self):
         cases = [
             ("dim_customer", "silver", [{"schema": "silver", "table": "dim_customer", "unique_match": True}]),
-            ("dim_customer", None, None),
+            # lakehouse without schemas: the scan gives no schemaName
+            ("dim_customer", None, [{"schema": None, "table": "dim_customer", "unique_match": True}]),
             ('ROW ( "_Ordre", 0 )', "silver", None),
             ("let Source = Foo.Bar(1) in Source", "silver", None),
             (
@@ -3005,6 +3006,54 @@ class PowerBIUnitTest(TestCase):
         assert [(model_str(item.fromColumns[0]), model_str(item.toColumn)) for item in lineage] == [
             ("warehouse.db.schema.orders.order_id", "model.orders.order_id"),
             ("warehouse.db.schema.orders.customer_id", "model.orders.customer_id"),
+        ]
+
+    @pytest.mark.order(62)
+    def test_column_lineage_matches_columns_renamed_in_the_model(self):
+        """
+        DirectLake scans give no sourceColumn, so a model column renamed from the warehouse
+        column ('Card Number' from card_number) links when only one warehouse column has that
+        name once case, spaces and punctuation are ignored
+        """
+        model_columns = ["Card Number", "Amount (EUR)", "Status", "Card Id"]
+        warehouse_columns = ["card_number", "amount_eur", "STATUS", "card_id", "cardid"]
+        cards = PowerBiTable(name="Card", source=[], columns=[PowerBiColumns(name=name) for name in model_columns])
+        warehouse_cards = Table(
+            id=uuid.uuid4(),
+            name="dim_card",
+            fullyQualifiedName="warehouse.db.cds.dim_card",
+            columns=[
+                Column(name=name, dataType=DataType.STRING, fullyQualifiedName=f"warehouse.db.cds.dim_card.{name}")
+                for name in warehouse_columns
+            ],
+        )
+        datamodel = DashboardDataModel(
+            name="renamed_column_datamodel",
+            id=uuid.uuid4(),
+            dataModelType=DataModelType.PowerBIDataModel.value,
+            columns=[
+                Column(
+                    name="Card",
+                    dataType=DataType.TABLE,
+                    children=[
+                        Column(name=name, dataType=DataType.STRING, fullyQualifiedName=f"model.Card.{name}")
+                        for name in model_columns
+                    ],
+                )
+            ],
+        )
+        with patch.object(self.powerbi.metadata, "search_in_any_service", return_value=warehouse_cards):
+            (result,) = list(
+                self.powerbi._get_table_and_datamodel_lineage(
+                    db_service_prefix=None, table=cards, datamodel_entity=datamodel
+                )
+            )
+        lineage = result.right.edge.lineageDetails.columnsLineage
+        # 'Card Id' matches both card_id and cardid, so it gets no edge rather than a guessed one
+        assert [(model_str(item.fromColumns[0]), model_str(item.toColumn)) for item in lineage] == [
+            ("warehouse.db.cds.dim_card.card_number", "model.Card.Card Number"),
+            ("warehouse.db.cds.dim_card.amount_eur", "model.Card.Amount (EUR)"),
+            ("warehouse.db.cds.dim_card.STATUS", "model.Card.Status"),
         ]
 
     @pytest.mark.order(62)
