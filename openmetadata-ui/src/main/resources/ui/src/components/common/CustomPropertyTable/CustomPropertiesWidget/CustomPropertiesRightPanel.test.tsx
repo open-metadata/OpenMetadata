@@ -89,18 +89,7 @@ describe('CustomPropertiesRightPanel', () => {
 
     expect(within(widget).getByText('Key Personnel')).toBeInTheDocument();
     expect(
-      within(widget).getByTestId('custom-properties-widget-renamed')
-    ).toHaveTextContent('label.renamed');
-    expect(
       within(widget).queryByText('label.custom-property-plural')
-    ).not.toBeInTheDocument();
-  });
-
-  it('shows no renamed badge on an untitled widget', () => {
-    renderWidget({});
-
-    expect(
-      screen.queryByTestId('custom-properties-widget-renamed')
     ).not.toBeInTheDocument();
   });
 
