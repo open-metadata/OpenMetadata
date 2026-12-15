@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static java.util.stream.Collectors.toSet;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -48,6 +49,7 @@ import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.ExecutionError;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.Table;
@@ -888,6 +890,83 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     final PipelineSummary summary = summaries.getData().getFirst();
     assertEquals(endTime, summary.getLastRunTime());
     assertEquals(PipelineSummary.LastRunStatus.FAILED, summary.getLastRunStatus());
+  }
+
+  /**
+   * The landing page's pipeline status card reads one summary page per status of each pipeline's
+   * latest run, and shows a failed run's error from the status endpoint.
+   */
+  @Test
+  void get_pipelineSummariesFilterByLatestRunStatusAndRunsKeepTheirError_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final String namePrefix = ns.prefix("pipeline_summary_status");
+    final String failureMessage = "Task load_dim_user failed: permission denied";
+    final long now = System.currentTimeMillis();
+    final Pipeline failed =
+        createPipelineWithRuns(
+            client,
+            service,
+            namePrefix + "_failed",
+            run(now, StatusType.Failed)
+                .withError(new ExecutionError().withErrorMessage(failureMessage)));
+    final Pipeline succeeded =
+        createPipelineWithRuns(
+            client, service, namePrefix + "_succeeded", run(now, StatusType.Successful));
+    final Pipeline recovered =
+        createPipelineWithRuns(
+            client,
+            service,
+            namePrefix + "_recovered",
+            run(now - Duration.ofHours(1).toMillis(), StatusType.Failed),
+            run(now, StatusType.Successful));
+
+    final ResultList<PipelineSummary> failures =
+        listPipelineSummaries(client, service.getName(), namePrefix, StatusType.Failed);
+    final ResultList<PipelineSummary> successes =
+        listPipelineSummaries(client, service.getName(), namePrefix, StatusType.Successful);
+    final PipelineStatus failedRun =
+        client
+            .pipelines()
+            .listPipelineStatuses(failed.getFullyQualifiedName(), 0L, now)
+            .getData()
+            .getFirst();
+
+    assertEquals(1, failures.getPaging().getTotal());
+    assertEquals(failed.getId(), failures.getData().getFirst().getPipelineId());
+    assertEquals(
+        PipelineSummary.LastRunStatus.FAILED, failures.getData().getFirst().getLastRunStatus());
+    assertEquals(2, successes.getPaging().getTotal());
+    assertEquals(
+        Set.of(succeeded.getId(), recovered.getId()),
+        successes.getData().stream().map(PipelineSummary::getPipelineId).collect(toSet()));
+    assertTrue(
+        successes.getData().stream()
+            .allMatch(
+                summary -> summary.getLastRunStatus() == PipelineSummary.LastRunStatus.SUCCESSFUL));
+    assertEquals(StatusType.Failed, failedRun.getExecutionStatus());
+    assertEquals(failureMessage, failedRun.getError().getErrorMessage());
+  }
+
+  private static PipelineStatus run(long timestamp, StatusType executionStatus) {
+    return new PipelineStatus().withTimestamp(timestamp).withExecutionStatus(executionStatus);
+  }
+
+  private Pipeline createPipelineWithRuns(
+      OpenMetadataClient client, PipelineService service, String name, PipelineStatus... runs) {
+    final Pipeline pipeline =
+        createEntity(
+            new CreatePipeline().withName(name).withService(service.getFullyQualifiedName()));
+    for (PipelineStatus run : runs) {
+      client.pipelines().addPipelineStatus(pipeline.getFullyQualifiedName(), run);
+    }
+    return pipeline;
+  }
+
+  private ResultList<PipelineSummary> listPipelineSummaries(
+      OpenMetadataClient client, String service, String search, StatusType status) {
+    return listPipelineSummaries(
+        client, service, search, "&status=" + encodeQueryValue(status.value()));
   }
 
   /**
@@ -2477,18 +2556,19 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
 
   private ResultList<PipelineSummary> listPipelineSummaries(
       OpenMetadataClient client, String service, String search, int limit, String after) {
-    StringBuilder path =
-        new StringBuilder("/v1/pipelines/summary?service=")
-            .append(encodeQueryValue(service))
-            .append("&search=")
-            .append(encodeQueryValue(search))
-            .append("&limit=")
-            .append(limit);
-    if (after != null) {
-      path.append("&after=").append(encodeQueryValue(after));
-    }
-    String response =
-        client.getHttpClient().executeForString(HttpMethod.GET, path.toString(), null);
+    final String afterParam = after == null ? "" : "&after=" + encodeQueryValue(after);
+    return listPipelineSummaries(client, service, search, "&limit=" + limit + afterParam);
+  }
+
+  private ResultList<PipelineSummary> listPipelineSummaries(
+      OpenMetadataClient client, String service, String search, String extraParams) {
+    final String path =
+        "/v1/pipelines/summary?service="
+            + encodeQueryValue(service)
+            + "&search="
+            + encodeQueryValue(search)
+            + extraParams;
+    final String response = client.getHttpClient().executeForString(HttpMethod.GET, path, null);
     return JsonUtils.readValue(response, new TypeReference<ResultList<PipelineSummary>>() {});
   }
 

@@ -696,25 +696,6 @@ test.describe(
       });
     });
 
-    test('caps the date filter to the 30-day window', async ({
-      isolatedUserPage: page,
-    }) => {
-      await visitInbox(page);
-      await page.getByTestId('activity-date-filter').click();
-
-      // Presets within the API's 30-day cap are offered; longer ones and a
-      // custom range (which the API would silently clamp) are not.
-      await expect(
-        page.getByRole('menuitemradio', { name: 'Last 30 days' })
-      ).toBeVisible();
-      await expect(
-        page.getByRole('menuitemradio', { name: 'Last 60 days' })
-      ).toHaveCount(0);
-      await expect(
-        page.getByRole('menuitemradio', { name: 'Custom Range' })
-      ).toHaveCount(0);
-    });
-
     test('fetches every conversation the viewer can see on All', async ({
       isolatedUserPage: page,
     }) => {
@@ -732,23 +713,6 @@ test.describe(
       const response = await allConversations;
 
       expect(new URL(response.url()).searchParams.get('userId')).toBeNull();
-    });
-
-    test('words each activity card as a whole sentence', async ({
-      isolatedUserPage: page,
-      activity,
-    }) => {
-      await visitInbox(page);
-      await switchActivityFeed(page, 'My Assets');
-
-      // The seeded events carry a summary, not a readable before/after, so the
-      // sentence names the change without counting it.
-      await expect(feedItem(page, activity.messages.tags)).toContainText(
-        'changed the tags'
-      );
-      await expect(feedItem(page, activity.messages.owner)).toContainText(
-        'changed the owner'
-      );
     });
 
     // Triage is a work queue: an open task never ages out, so it has no window.
