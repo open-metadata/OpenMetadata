@@ -96,7 +96,9 @@ describe('Credential file upload', suiteTimeout(150_000), () => {
       )
     );
 
-    await expect.element(privateKey().getByRole('alert')).toBeVisible();
+    await expect
+      .element(privateKey().getByRole('alert'))
+      .toHaveTextContent('This file is not UTF-8 text.');
     await expect.element(dropZone()).toBeVisible();
     await expect.element(pasteBox()).toHaveValue('');
     expect(

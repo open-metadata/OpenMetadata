@@ -399,6 +399,9 @@ describe(
       await userEvent.keyboard('{Enter}');
 
       await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
+      // PageDown moved focus off col_000, and Enter committed whichever column
+      // it landed on.
+      await expect.element(columnTrigger()).toHaveTextContent(/col_\d{3}/);
       await expect.element(columnTrigger()).not.toHaveTextContent('col_000');
 
       await userEvent.click(columnTrigger());

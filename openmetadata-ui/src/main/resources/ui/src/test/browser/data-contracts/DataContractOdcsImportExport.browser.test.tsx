@@ -27,7 +27,6 @@
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { ODCS_EXPORT_VERSIONS } from '../../../constants/DataContract.constants';
 import {
   DataContract,
   MaxLatencyUnit,
@@ -948,6 +947,16 @@ describe('ODCS import and export', suiteTimeout(120_000), () => {
     // the server writes each version is DataContractResourceIT's
     // testNativeCustomPropertiesExportAsValidOdcsAcrossAllRoutes.
     describe('the ODCS export version', () => {
+      // Written out, as the spec does, so a version dropped from the picker
+      // fails here rather than leaving the list with it.
+      const VERSIONS = [
+        'v3.1.0',
+        'v3.0.2',
+        'v3.0.1',
+        'v3.0.0',
+        'v2.2.2',
+        'v2.2.1',
+      ];
       const exportModal = () => page.getByTestId('odcs-export-modal');
       const versionPicker = () =>
         exportModal().getByRole('button', { name: /Version/ });
@@ -999,7 +1008,8 @@ describe('ODCS import and export', suiteTimeout(120_000), () => {
         expect(await exported[0].text()).toBe('apiVersion: v3.1.0\n');
       });
 
-      test.each(ODCS_EXPORT_VERSIONS)(
+      // v3.1.0 is the default, which openExport already checks is selected.
+      test.each(VERSIONS.slice(1))(
         '%s can be picked, and Cancel closes without exporting',
         async (version) => {
           await openExport();
@@ -1016,7 +1026,7 @@ describe('ODCS import and export', suiteTimeout(120_000), () => {
         }
       );
 
-      test.each(ODCS_EXPORT_VERSIONS)(
+      test.each(VERSIONS)(
         '%s is asked for and downloaded when picked',
         async (version) => {
           await openExport();

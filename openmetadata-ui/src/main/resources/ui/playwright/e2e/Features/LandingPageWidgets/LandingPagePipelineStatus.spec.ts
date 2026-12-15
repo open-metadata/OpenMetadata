@@ -119,7 +119,7 @@ test.describe(
       'counts each status chip from the server',
       migratedTo.split(
         'src/test/browser/landing-page/LandingPagePipelineStatus.browser.test.tsx',
-        'PipelineResourceIT#get_pipelineSummariesFilterByLastRunStatus_200_OK'
+        'PipelineResourceIT#get_pipelineSummariesFilterByLatestRunStatusAndRunsKeepTheirError_200_OK'
       ),
       async ({ page, failedPipeline }) => {
         // Depended on so at least one failure exists to count.
@@ -144,7 +144,7 @@ test.describe(
       'lists a failed pipeline with why its last run failed',
       migratedTo.split(
         'src/test/browser/landing-page/LandingPagePipelineStatus.browser.test.tsx',
-        'PipelineResourceIT#get_pipelineSummariesFilterByLastRunStatus_200_OK'
+        'PipelineResourceIT#get_pipelineSummariesFilterByLatestRunStatusAndRunsKeepTheirError_200_OK'
       ),
       async ({ page, failedPipeline }) => {
         const { widget } = await openPipelineStatus(page);

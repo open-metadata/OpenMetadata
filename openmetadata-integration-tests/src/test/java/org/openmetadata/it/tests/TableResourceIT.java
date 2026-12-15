@@ -3608,8 +3608,13 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     client.tables().updateCustomMetric(table.getId(), metric);
     assertEquals(List.of(metric.getExpression()), tableMetricExpressions(client, table));
 
-    client.tables().updateCustomMetric(table.getId(), metric.withExpression("SELECT 1 FROM t"));
-    assertEquals(List.of("SELECT 1 FROM t"), tableMetricExpressions(client, table));
+    final String updatedExpression = "SELECT 1 FROM t";
+    client
+        .tables()
+        .updateCustomMetric(
+            table.getId(),
+            new CustomMetric().withName(metric.getName()).withExpression(updatedExpression));
+    assertEquals(List.of(updatedExpression), tableMetricExpressions(client, table));
 
     client.tables().deleteCustomMetric(table.getId(), metric.getName());
     assertEquals(List.of(), tableMetricExpressions(client, table));
@@ -3629,10 +3634,16 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     client.tables().updateCustomMetric(table.getId(), metric);
     assertEquals(List.of(metric.getExpression()), columnMetricExpressions(client, table));
 
+    final String updatedExpression = "SELECT AVG(value) FROM t";
     client
         .tables()
-        .updateCustomMetric(table.getId(), metric.withExpression("SELECT AVG(value) FROM t"));
-    assertEquals(List.of("SELECT AVG(value) FROM t"), columnMetricExpressions(client, table));
+        .updateCustomMetric(
+            table.getId(),
+            new CustomMetric()
+                .withName(metric.getName())
+                .withColumnName(columnName)
+                .withExpression(updatedExpression));
+    assertEquals(List.of(updatedExpression), columnMetricExpressions(client, table));
 
     client
         .getHttpClient()
