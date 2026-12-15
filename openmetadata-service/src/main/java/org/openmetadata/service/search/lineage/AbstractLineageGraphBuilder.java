@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -109,6 +110,39 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     }
     int toIndex = Math.min(from + size, list.size());
     return list.subList(from, toIndex);
+  }
+
+  /**
+   * Orders a node's upstream edges the way the downstream search sorts hits (lower-cased name, then
+   * fqnHash) and the UI lays them out, so a next page continues where the last one ended
+   * (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+   */
+  protected List<EsLineageData> sortUpstreamByName(List<EsLineageData> upstreamEntities) {
+    List<EsLineageData> sorted = new ArrayList<>(upstreamEntities);
+    sorted.sort(
+        Comparator.comparing((EsLineageData data) -> entityNameOf(fromFqn(data)))
+            .thenComparing(AbstractLineageGraphBuilder::fromFqnHash));
+    return sorted;
+  }
+
+  private static String fromFqn(EsLineageData data) {
+    String fqn = data.getFromEntity() == null ? null : data.getFromEntity().getFullyQualifiedName();
+    return fqn == null ? "" : fqn;
+  }
+
+  private static String fromFqnHash(EsLineageData data) {
+    String hash = data.getFromEntity() == null ? null : data.getFromEntity().getFqnHash();
+    return nullOrEmpty(hash) ? FullyQualifiedName.buildHash(fromFqn(data)) : hash;
+  }
+
+  /** Lower-cased like the {@code name.keyword} normalizer the downstream search sorts on. */
+  static String entityNameOf(String fqn) {
+    String name = "";
+    if (!nullOrEmpty(fqn)) {
+      String[] parts = FullyQualifiedName.split(fqn);
+      name = FullyQualifiedName.unquoteName(parts[parts.length - 1]).toLowerCase(Locale.ROOT);
+    }
+    return name;
   }
 
   /**

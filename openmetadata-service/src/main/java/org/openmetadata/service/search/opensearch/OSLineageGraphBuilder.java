@@ -164,7 +164,9 @@ public class OSLineageGraphBuilder
 
           List<EsLineageData> paginatedUpstreamEntities =
               paginateList(
-                  upStreamEntities, lineageRequest.getLayerFrom(), lineageRequest.getLayerSize());
+                  sortUpstreamByName(upStreamEntities),
+                  lineageRequest.getLayerFrom(),
+                  lineageRequest.getLayerSize());
           for (EsLineageData data : paginatedUpstreamEntities) {
             result.getUpstreamEdges().putIfAbsent(data.getDocId(), data.withToEntity(toEntity));
             String fromFqn = data.getFromEntity().getFullyQualifiedName();
