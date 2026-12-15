@@ -404,9 +404,11 @@ jest.mock(
             </button>
           );
         })}
-        <button data-testid="follow-button" onClick={onFollowClick}>
-          Follow
-        </button>
+        {onFollowClick && (
+          <button data-testid="follow-button" onClick={onFollowClick}>
+            Follow
+          </button>
+        )}
         <span data-testid="follower-count">
           {(dataAsset as ServicesType)?.followers?.length}
         </span>
@@ -1201,6 +1203,21 @@ describe('ServiceDetailsPage', () => {
           ServiceCategory.DASHBOARD_SERVICES
         );
       });
+    });
+
+    it('should offer no follow on a metadata service', async () => {
+      (useRequiredParams as jest.Mock).mockReturnValue({
+        serviceCategory: ServiceCategory.METADATA_SERVICES,
+        tab: EntityTabs.INSIGHTS,
+      });
+
+      await renderComponent();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('service-page')).toBeInTheDocument();
+      });
+
+      expect(screen.queryByTestId('follow-button')).not.toBeInTheDocument();
     });
 
     it('should count the user once after unfollowing and following again', async () => {

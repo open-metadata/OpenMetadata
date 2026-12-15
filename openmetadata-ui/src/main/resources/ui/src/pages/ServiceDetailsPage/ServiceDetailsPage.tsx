@@ -2212,7 +2212,9 @@ const ServiceDetailsPage: FunctionComponent = () => {
               permissions={servicePermission}
               showDomain={!isMetadataService}
               onDisplayNameUpdate={handleUpdateDisplayName}
-              onFollowClick={handleFollowClick}
+              // The metadata service index is in no alias the Following tab
+              // searches, so a followed one could never show there.
+              onFollowClick={isMetadataService ? undefined : handleFollowClick}
               onOwnerUpdate={handleUpdateOwner}
               onRestoreDataAsset={handleRestoreService}
               onStyleUpdate={

@@ -1399,6 +1399,21 @@ describe('ConnectionServiceDetailsPage', () => {
       expect(screen.getByTestId('version-btn')).toBeInTheDocument();
     });
 
+    it('offers no follow on a metadata service', async () => {
+      mockServiceCategory = 'metadataServices';
+      mockTabParam = undefined;
+      await act(async () => {
+        render(<ConnectionServiceDetailsPage />);
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('service-agents-tab')).toBeInTheDocument()
+      );
+
+      expect(
+        screen.queryByTestId('entity-follow-button')
+      ).not.toBeInTheDocument();
+    });
+
     it('offers no follow on a soft-deleted service', async () => {
       (getServiceByFQN as jest.Mock).mockResolvedValueOnce({
         ...MOCK_SERVICE,
