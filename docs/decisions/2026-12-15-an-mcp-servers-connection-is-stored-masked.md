@@ -30,9 +30,18 @@ by a JSON Patch `copy` into `description`.
 ## Consequences
 
 Once the migration has run, a copy, a failed patch or any other read of a stored server can only
-return the mask. A row still saved in plaintext, which only a server older than 2.2.0 could write
-during an upgrade, keeps its old values in the change it records on its next save. An edit that
-sends a masked value back stores the mask, which is what is stored already. The URL is hidden from
-the catalog, as it already was from every read; showing its host would be a change to the masker.
+return the mask. A row still in plaintext, written by an older server during an upgrade or served
+from the entity cache kept across it (a PUT reads its original through the cache), is masked when
+its next change is recorded too, so neither that change nor the previous version keeps the values.
+An edit that sends a masked value back stores the mask, which is what is stored already.
+
+The step is one-way. The values it masks, harmless parts such as the package in `args` or the URL's
+host included, no longer exist anywhere, so showing any of them later, even to admins, is not
+possible for servers saved before; only servers ingested again after such a change would have
+them.
+
 A change request is staged from the masked entity, so a new one holds only the mask; one pending
-from before the upgrade keeps the values it proposed, masked on read.
+from before the upgrade keeps the values it proposed, masked on read, and is masked when approved.
+Change events written before the masking that runs on every change event keep their values, masked
+on read; the step leaves that table alone, which is large and has no index to find these rows, and
+its old rows age out.

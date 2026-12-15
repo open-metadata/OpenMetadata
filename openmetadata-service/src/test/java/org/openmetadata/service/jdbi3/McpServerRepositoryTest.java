@@ -287,7 +287,7 @@ class McpServerRepositoryTest {
   }
 
   @Test
-  void testGetUpdaterPreservesConnectionsWhenRecordingChanges() {
+  void testGetUpdaterMasksTheStoredConnectionBeforeRecordingChanges() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       final McpServerRepository repo = createRepo(entityMock);
       final McpServer original =
@@ -297,10 +297,7 @@ class McpServerRepositoryTest {
               .withConnectionConfig(connectionWithCredentials().withTimeout(4000));
       final EntityRepository<McpServer>.EntityUpdater updater =
           repo.getUpdater(original, updated, EntityRepository.Operation.SOFT_DELETE, null);
-      assertEquals(connectionWithCredentials(), original.getConnectionConfig());
-      assertEquals(
-          original.getConnectionConfig().getArgs(), updated.getConnectionConfig().getArgs());
-      assertEquals(original.getConnectionConfig().getEnv(), updated.getConnectionConfig().getEnv());
+      assertMaskedConnection(original.getConnectionConfig());
       assertEquals(connectionWithCredentials().getUrl(), updated.getConnectionConfig().getUrl());
       assertEquals(4000, updated.getConnectionConfig().getTimeout());
 
@@ -309,7 +306,11 @@ class McpServerRepositoryTest {
 
       assertEquals(
           "connectionConfig", updater.changeDescription.getFieldsUpdated().getFirst().getName());
-      assertEquals(connectionWithCredentials(), original.getConnectionConfig());
+      assertFalse(
+          JsonUtils.pojoToJson(
+                  updater.changeDescription.getFieldsUpdated().getFirst().getOldValue())
+              .contains("environment-secret"));
+      assertMaskedConnection(original.getConnectionConfig());
       assertEquals(connectionWithCredentials().withTimeout(4000), updated.getConnectionConfig());
     }
   }

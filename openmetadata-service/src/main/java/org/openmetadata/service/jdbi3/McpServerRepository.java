@@ -125,6 +125,11 @@ public class McpServerRepository extends EntityRepository<McpServer> {
   @Override
   public EntityRepository<McpServer>.EntityUpdater getUpdater(
       McpServer original, McpServer updated, Operation operation, ChangeSource changeSource) {
+    // The stored server can still hold plaintext: a row an older server wrote during an upgrade,
+    // or one the entity cache kept across it (a PUT reads the original through the cache).
+    // Masking it, change descriptions included, keeps the recorded change and the previous
+    // version masked too. ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
+    McpServerMasker.mask(original);
     return new McpServerUpdater(original, updated, operation);
   }
 

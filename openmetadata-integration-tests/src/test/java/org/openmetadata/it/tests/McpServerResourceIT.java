@@ -246,6 +246,7 @@ public class McpServerResourceIT {
     assertEquals(
         0.2, stored.getVersion(), "The patch must consolidate the existing session version");
     assertMaskedConnection(stored.getConnectionConfig());
+    assertNoConnectionSecrets(JsonUtils.pojoToJson(stored));
     assertConnectionReadsMasked(rolelessClient(ns), server);
   }
 
