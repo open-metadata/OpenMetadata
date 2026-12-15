@@ -405,8 +405,12 @@ public class DerivedTaskAssigneesIT {
     Task second =
         awaitOpenTask(
             term.getFullyQualifiedName(), Set.of(shared().USER1.getId(), shared().USER2.getId()));
-    Task superseded = readTask(first.getId());
     assertTrue(!second.getId().equals(first.getId()), "the workflow run must open a new task");
+    Awaitility.await("the superseded approval is closed")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .until(() -> readTask(first.getId()).getStatus() != TaskEntityStatus.Open);
+    Task superseded = readTask(first.getId());
     assertEquals(TaskEntityStatus.Cancelled, superseded.getStatus());
     assertEquals(Set.of(shared().USER1.getId()), ids(superseded.getAssignees()));
   }
