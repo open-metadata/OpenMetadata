@@ -1221,10 +1221,12 @@ const LineageProvider = ({ children }: LineageProviderProps) => {
   );
 
   function onEntitySelect(selectedEntity: EntityReference, nodeId: string) {
-    const isExistingNode = nodes.some(
-      (n) =>
-        n.data.node.fullyQualifiedName === selectedEntity.fullyQualifiedName
-    );
+    const isExistingNode =
+      !isUndefined(selectedEntity.fullyQualifiedName) &&
+      nodes.some(
+        (n) =>
+          n.data?.node?.fullyQualifiedName === selectedEntity.fullyQualifiedName
+      );
     if (isExistingNode) {
       setNodes((es) =>
         es

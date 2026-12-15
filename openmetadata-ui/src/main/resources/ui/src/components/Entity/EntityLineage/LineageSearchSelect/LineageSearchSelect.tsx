@@ -308,9 +308,13 @@ const LineageSearchSelect = () => {
 
   const onOptionSelect = useCallback(
     (value?: string) => {
-      const selectedNode = nodes.find(
-        (node: Node) => node.data.node.fullyQualifiedName === value
-      );
+      // Clearing passes no value; a dropped node has no FQN either, so only
+      // look for a node when there is a value to match.
+      const selectedNode = value
+        ? nodes.find(
+            (node: Node) => node.data?.node?.fullyQualifiedName === value
+          )
+        : undefined;
       if (selectedNode) {
         const { position } = selectedNode;
         onNodeClick(selectedNode);
@@ -346,7 +350,7 @@ const LineageSearchSelect = () => {
   useEffect(() => {
     const pending = pendingRevealRef.current;
     const isDrawn = nodes.some(
-      (node: Node) => node.data.node.fullyQualifiedName === pending
+      (node: Node) => node.data?.node?.fullyQualifiedName === pending
     );
     if (pending && isDrawn) {
       pendingRevealRef.current = undefined;
