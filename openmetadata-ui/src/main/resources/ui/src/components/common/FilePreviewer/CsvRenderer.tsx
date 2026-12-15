@@ -51,7 +51,9 @@ const CsvRenderer = ({ content, fileName }: PreviewRendererProps) => {
               id={column.id}
               isRowHeader={index === 0}
               key={column.id}
-              label={column.label}
+              label={
+                column.label || t('label.column-entity', { entity: index + 1 })
+              }
             />
           ))}
         </Table.Header>

@@ -45,6 +45,14 @@ describe('CsvRenderer', () => {
     expect(screen.queryByText(TRUNCATED)).not.toBeInTheDocument();
   });
 
+  it('names a blank header cell so the column header stays accessible', async () => {
+    render(<CsvRenderer content={new Blob([',a\n0,x\n'])} objectUrl="" />);
+
+    expect(
+      await screen.findByRole('columnheader', { name: 'label.column-entity' })
+    ).toBeInTheDocument();
+  });
+
   it('caps rows and shows the truncation notice for large files', async () => {
     render(
       <CsvRenderer
