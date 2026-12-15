@@ -14,8 +14,8 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import type { Metric } from '../../../generated/entity/data/metric';
 import {
-  MetricGranularity,
   Language,
+  MetricGranularity,
   MetricType,
   UnitOfMeasurement,
 } from '../../../generated/entity/data/metric';
@@ -102,6 +102,7 @@ const editDefinition = async (
   code?: string
 ) => {
   await userEvent.click(page.getByTestId('metric-definition-edit'));
+
   await expect.element(definitionDialog()).toBeVisible();
 
   for (const [field, option] of picks) {
@@ -196,8 +197,8 @@ describe('Metric details: definition', suiteTimeout(180_000), () => {
       );
 
       await expect
-        .element(page.getByTestId('metric-expression-panel'))
-        .toHaveTextContent('JavaScript');
+        .element(page.getByTestId('metric-expression-language'))
+        .toHaveTextContent(/^JavaScript$/);
       await expect
         .element(page.getByTestId('metric-expression-code'))
         .toHaveTextContent('SUM(sales)');
@@ -209,8 +210,8 @@ describe('Metric details: definition', suiteTimeout(180_000), () => {
       await editDefinition([['metric-definition-language-select', 'SQL']]);
 
       await expect
-        .element(page.getByTestId('metric-expression-panel'))
-        .toHaveTextContent('SQL');
+        .element(page.getByTestId('metric-expression-language'))
+        .toHaveTextContent(/^SQL$/);
       expect(expression()).toEqual({
         language: Language.SQL,
         code: 'SUM(sales)',
@@ -235,9 +236,7 @@ const relatedBox = (metric: (typeof RELATED)[number]) =>
 
 /** Clicks a metric's checkbox label: the input itself is visually hidden. */
 const toggleRelated = (metric: (typeof RELATED)[number]) =>
-  userEvent.click(
-    relatedForm().getByText(metric.displayName, { exact: true })
-  );
+  userEvent.click(relatedForm().getByText(metric.displayName, { exact: true }));
 
 /**
  * Searches the related-metrics form by name. The form lists every metric
@@ -274,11 +273,14 @@ describe('Metric details: related metrics', suiteTimeout(120_000), () => {
       await toggleRelated(first);
 
       await expect.element(relatedBox(first)).toBeChecked();
+
       await userEvent.click(relatedForm().getByTestId('saveRelatedMetrics'));
 
       await expect
         .element(
-          page.getByTestId('metric-entity-list-body').getByTestId(first.displayName)
+          page
+            .getByTestId('metric-entity-list-body')
+            .getByTestId(first.displayName)
         )
         .toBeVisible();
       expect(related()).toEqual([first.id]);
@@ -286,18 +288,23 @@ describe('Metric details: related metrics', suiteTimeout(120_000), () => {
       await userEvent.click(page.getByTestId('edit-related-metrics'));
       await findRelated(second, searches);
       await toggleRelated(second);
+
       // The saved metric stays listed, selected, whatever the search.
       await expect.element(relatedBox(first)).toBeChecked();
+
       await toggleRelated(first);
 
       await expect.element(relatedBox(first)).not.toBeChecked();
       await expect.element(relatedBox(second)).toBeChecked();
+
       await userEvent.click(relatedForm().getByTestId('saveRelatedMetrics'));
 
       const list = page.getByTestId('metric-entity-list-body');
 
       await expect.element(list.getByTestId(second.displayName)).toBeVisible();
-      await expect.element(list.getByTestId(first.displayName)).not.toBeInTheDocument();
+      await expect
+        .element(list.getByTestId(first.displayName))
+        .not.toBeInTheDocument();
       expect(related()).toEqual([second.id]);
     },
     scaled(90_000)

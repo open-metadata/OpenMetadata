@@ -20,16 +20,16 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { PAGE_SIZE_BASE } from '../../../constants/constants';
 import {
-  Kind,
-  MetricHierarchyItem,
-} from '../../../generated/api/data/metricHierarchyItem';
-import {
   CreateMetric,
   Language,
   MetricGranularity,
   MetricType,
   UnitOfMeasurement,
 } from '../../../generated/api/data/createMetric';
+import {
+  Kind,
+  MetricHierarchyItem,
+} from '../../../generated/api/data/metricHierarchyItem';
 import {
   entityConfig,
   servePickers,
@@ -185,6 +185,10 @@ describe('Metric creation', () => {
 
       await userEvent.fill(page.getByTestId('name'), 'pw_new_metric');
       await userEvent.fill(page.getByTestId('display-name'), 'PW new metric');
+      await userEvent.fill(
+        page.getByRole('textbox', { name: 'Description', exact: true }),
+        'Total sales over the last quarter'
+      );
       await pickFormOption('granularity-select', 'Quarter');
       await pickFormOption('metric-type-select', 'Sum');
       await pickFormOption('unit-of-measurement-select', 'Dollars');
@@ -199,6 +203,7 @@ describe('Metric creation', () => {
       expect(created[0]).toMatchObject({
         name: 'pw_new_metric',
         displayName: 'PW new metric',
+        description: 'Total sales over the last quarter',
         granularity: MetricGranularity.Quarter,
         metricType: MetricType.Sum,
         unitOfMeasurement: UnitOfMeasurement.Dollars,

@@ -2254,35 +2254,6 @@ public class SearchResourceIT {
             });
   }
 
-  /** Explore's filtered export sends its quick filter as {@code query_filter}. */
-  @Test
-  void testExportWithQueryFilterExportsOnlyMatchingRows(TestNamespace ns) throws Exception {
-    Table kept = createTestTable(ns, "export_filter_test_kept");
-    Table dropped = createTestTable(ns, "export_filter_test_dropped");
-    String filter =
-        """
-        {"query":{"bool":{"must":[{"bool":{"should":[
-          {"term":{"name.keyword":"%s"}}]}}]}}}
-        """
-            .formatted(kept.getName());
-    String path =
-        "/v1/search/export?q=export_filter_test&index=table_search_index&query_filter="
-            + URLEncoder.encode(filter, StandardCharsets.UTF_8);
-
-    Awaitility.await("The filtered export must hold only the matching table")
-        .atMost(30, TimeUnit.SECONDS)
-        .pollInterval(500, TimeUnit.MILLISECONDS)
-        .untilAsserted(
-            () -> {
-              HttpResponse<String> response = httpGetExport(path);
-              assertEquals(200, response.statusCode());
-              String body = response.body();
-              assertEquals(2, body.split("\n").length, "header + the one matching row: " + body);
-              assertTrue(body.contains(kept.getName()), body);
-              assertFalse(body.contains(dropped.getName()), body);
-            });
-  }
-
   @Test
   void testExportWithFromBeyondResults(TestNamespace ns) throws Exception {
     HttpResponse<String> response =

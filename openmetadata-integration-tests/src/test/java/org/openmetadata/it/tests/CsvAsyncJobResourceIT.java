@@ -21,13 +21,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -379,6 +383,54 @@ public class CsvAsyncJobResourceIT {
     assertTrue(
         result.body().startsWith("Entity Type,"),
         "Search export CSV must start with the header row: " + firstLine(result.body()));
+  }
+
+  /**
+   * Explore's export sends the visible scope as {@code size}/{@code from} and its filters as
+   * {@code query_filter}; the job's CSV holds exactly those rows.
+   */
+  @Test
+  void test_searchExportJobAppliesQueryFilterSizeAndFrom(TestNamespace ns) throws Exception {
+    List<String> names =
+        List.of("csvjob_search_a", "csvjob_search_b", "csvjob_search_c").stream()
+            .map(suffix -> createMetric(ns, suffix.substring("csvjob_".length())).getName())
+            .toList();
+
+    // Every metric is indexed before a narrower export is compared against them.
+    Awaitility.await("All three metrics reach the export")
+        .atMost(JOB_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(() -> assertEquals(names, exportedNames(names, names, "")));
+
+    assertEquals(List.of(names.getFirst()), exportedNames(names, List.of(names.getFirst()), ""));
+    assertEquals(List.of(names.get(1)), exportedNames(names, names, "&from=1&size=1"));
+  }
+
+  /** The metric names, in name order, of a search export filtered to {@code filtered}. */
+  private List<String> exportedNames(List<String> all, List<String> filtered, String paging)
+      throws Exception {
+    String jobId =
+        startJob(
+            "GET",
+            "/v1/search/export/async?index=metric_search_index&q=*"
+                + "&sort_field=name.keyword&sort_order=asc&query_filter="
+                + URLEncoder.encode(nameFilter(filtered), StandardCharsets.UTF_8)
+                + paging,
+            null,
+            adminToken());
+    awaitJobStatus(jobId, "COMPLETED");
+    String csv = request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken()).body();
+    return all.stream().filter(csv::contains).toList();
+  }
+
+  private String nameFilter(List<String> names) {
+    String terms =
+        names.stream()
+            .map(
+                name ->
+                    "{\"term\":{\"name.keyword\":\"%s\"}}".formatted(name.toLowerCase(Locale.ROOT)))
+            .collect(Collectors.joining(","));
+    return "{\"query\":{\"bool\":{\"must\":[{\"bool\":{\"should\":[" + terms + "]}}]}}}";
   }
 
   @Test

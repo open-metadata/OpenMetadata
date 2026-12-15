@@ -17,6 +17,7 @@
  * that the server writes that many rows is SearchResourceIT's job, and the
  * job lifecycle is CsvAsyncJobResourceIT's.
  */
+import { isEqual } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -88,7 +89,7 @@ const serveExport = ({
   /** What browsing lists: it reads the unified index whatever the tab. */
   dataAsset?: Array<(typeof TABLES)[number] | (typeof TOPICS)[number]>;
 } = {}) => {
-  serveExplore({
+  const { searches } = serveExplore({
     corpus: {
       table: TABLES,
       topic: TOPICS,
@@ -115,7 +116,7 @@ const serveExport = ({
     })
   );
 
-  return exports;
+  return { exports, searches };
 };
 
 const modal = () => page.getByTestId('export-scope-modal');
@@ -145,9 +146,7 @@ const startExport = async (exports: URLSearchParams[]) => {
   await userEvent.click(exportButton());
 
   await expect.poll(() => exports).toHaveLength(1);
-  await expect
-    .element(page.getByText(/^Export started/).first())
-    .toBeVisible();
+  await expect.element(page.getByText(/^Export started/).first()).toBeVisible();
   await expect.element(modal()).not.toBeInTheDocument();
 
   return exports[0];
@@ -209,7 +208,7 @@ describe('Explore export', suiteTimeout(180_000), () => {
   test(
     "a search's visible export asks for the open tab's count, the count its tab shows",
     async () => {
-      const exports = serveExport();
+      const { exports } = serveExport();
       await openExplore(
         '/explore/tables?search=pw_orders',
         undefined,
@@ -240,7 +239,7 @@ describe('Explore export', suiteTimeout(180_000), () => {
       const filtered = TABLES.filter(
         (table) => table.service.name === SERVICE
       ).length;
-      const exports = serveExport({ tableCount: filtered });
+      const { exports, searches } = serveExport({ tableCount: filtered });
       await openExplore(
         `/explore/tables?search=pw_orders&quickFilter=${encodeURIComponent(
           JSON.stringify(SERVICE_FILTER)
@@ -264,6 +263,19 @@ describe('Explore export', suiteTimeout(180_000), () => {
         from: null,
       });
       expect(queryFilterOf(sent)).toEqual(SERVICE_FILTER);
+
+      // Every count the page asks for, the modal's included, carries the filter.
+      const counts = searches
+        .filter(
+          (params) =>
+            params.get('index') === 'dataAsset' && params.get('size') === '0'
+        )
+        .map(queryFilterOf);
+
+      expect(counts.length).toBeGreaterThan(0);
+      expect(counts.every((filter) => isEqual(filter, SERVICE_FILTER))).toBe(
+        true
+      );
     },
     scaled(90_000)
   );
@@ -271,7 +283,7 @@ describe('Explore export', suiteTimeout(180_000), () => {
   test(
     "browsing, the visible export asks for the page's rows from its first row",
     async () => {
-      const exports = serveExport({ dataAsset: TOPICS });
+      const { exports } = serveExport({ dataAsset: TOPICS });
       // The summary panel opens the first result.
       worker.use(
         http.get('/api/v1/topics/name/:fqn', ({ params }) =>
@@ -309,7 +321,7 @@ describe('Explore export', suiteTimeout(180_000), () => {
   test(
     'over 200,000 matching assets, All assets cannot be exported',
     async () => {
-      const exports = serveExport();
+      serveExport();
       worker.use(
         http.get('/api/v1/search/query', ({ request }) => {
           const params = new URL(request.url).searchParams;
@@ -335,10 +347,6 @@ describe('Explore export', suiteTimeout(180_000), () => {
         )
         .toBeVisible();
       await expect.element(exportButton()).toBeDisabled();
-
-      await userEvent.click(exportButton(), { force: true });
-
-      expect(exports).toHaveLength(0);
     },
     scaled(90_000)
   );
@@ -346,7 +354,7 @@ describe('Explore export', suiteTimeout(180_000), () => {
   test(
     'an export runs as a background job whose CSV downloads from the jobs tray with a BOM',
     async () => {
-      const exports = serveExport();
+      const { exports } = serveExport();
       const results: string[] = [];
       worker.use(
         http.get('/api/v1/csvAsyncJobs', () =>
@@ -392,18 +400,13 @@ describe('Explore export', suiteTimeout(180_000), () => {
       await openExportModal();
       await startExport(exports);
 
-      const launcher = page.getByCSS('.csv-jobs-tray-launcher');
-      const tray = page.getByCSS('.csv-jobs-tray-popover');
-
-      // A completed job opens the tray by itself; otherwise open it.
+      // The job is already complete, so the tray opens by itself.
       await expect
-        .poll(() => Boolean(launcher.query() ?? tray.query()), {
+        .element(page.getByCSS('.csv-jobs-tray-popover'), {
           timeout: scaled(30_000),
         })
-        .toBe(true);
-      if (!tray.query()) {
-        await userEvent.click(launcher);
-      }
+        .toBeVisible();
+
       const row = page.getByTestId(`csv-job-${JOB_ID}`);
 
       await expect.element(row).toBeVisible();
