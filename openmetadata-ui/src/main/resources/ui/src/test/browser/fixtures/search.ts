@@ -235,9 +235,10 @@ export const queryFilterWildcards = (url: URL): Record<string, string> => {
  * GET /search/query answered the way the index answers a page's name search:
  * each `*term*` wildcard in `query_filter` matches a document's name or
  * display name in any case, as the keyword fields' lowercase normalizer
- * does. Returns every request, so a test can check the query the page sent.
+ * does. Given a corpus, each request searches only its `index`'s documents.
+ * Returns every request, so a test can check the query the page sent.
  */
-export const serveWildcardSearch = (docs: Doc[]) => {
+export const serveWildcardSearch = (docs: Doc[] | SearchCorpus) => {
   const calls: URL[] = [];
   worker.use(
     http.get('/api/v1/search/query', ({ request }) => {
@@ -246,7 +247,10 @@ export const serveWildcardSearch = (docs: Doc[]) => {
       const terms = Object.values(queryFilterWildcards(url)).map((value) =>
         value.replaceAll('*', '').toLowerCase()
       );
-      const hits = docs.filter((doc) =>
+      const indexDocs = Array.isArray(docs)
+        ? docs
+        : docs[url.searchParams.get('index') ?? ''] ?? [];
+      const hits = indexDocs.filter((doc) =>
         terms.some((term) =>
           [doc.name, doc.displayName ?? ''].some((value) =>
             value.toLowerCase().includes(term)
