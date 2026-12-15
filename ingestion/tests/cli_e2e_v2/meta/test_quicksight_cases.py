@@ -190,7 +190,7 @@ def test_invocation_anchors_dashboards_to_the_run(quicksight_env):
     assert connection["awsAccountId"] == "${E2E_QUICKSIGHT_AWS_ACCOUNTID}"
     assert connection["awsConfig"]["awsRegion"] == "${E2E_QUICKSIGHT_REGION}"
     assert config["sourceConfig"]["config"]["dashboardFilterPattern"] == {
-        "includes": [f"^{re.escape(source.run_id)} .*"],
+        "includes": [f"^{re.escape(source.run_id)} (?:.*)"],
         "excludes": [".*Health$"],
     }
 
@@ -204,6 +204,21 @@ def test_invocation_refuses_includes_outside_the_run(quicksight_env, pattern):
             options=DashboardServiceMetadataPipeline(dashboardFilterPattern={"includes": [pattern]}),
             server=_SERVER,
         )
+
+
+def test_invocation_keeps_alternation_inside_the_run(quicksight_env):
+    with fresh_quicksight_source(_account()) as source:
+        anchor = f"^{re.escape(source.run_id)} "
+        config = quicksight_invocation(
+            service_name="e2e_service",
+            source=source,
+            options=DashboardServiceMetadataPipeline(dashboardFilterPattern={"includes": [f"{anchor}X|.*"]}),
+            server=_SERVER,
+        ).config["source"]
+        (include,) = config["sourceConfig"]["config"]["dashboardFilterPattern"]["includes"]
+        assert re.match(include, f"{source.run_id} X")
+        assert not re.match(include, "Sales")
+        assert not re.match(include, f"{_NEIGHBOUR} X")
 
 
 def test_invocation_refuses_another_account(quicksight_env, monkeypatch):

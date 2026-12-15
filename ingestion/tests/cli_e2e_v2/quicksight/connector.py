@@ -72,7 +72,10 @@ def _athena_connection() -> dict[str, Any]:
 
 
 def _owned_dashboard_filter(source: QuickSightSource, requested: dict[str, Any] | None) -> dict[str, list[str]]:
-    """Every include must start with the run's anchor; with none requested, the anchor alone."""
+    """Every include must start with the run's anchor; with none requested, the anchor alone.
+
+    The remainder is wrapped in a group so a top-level `|` cannot match outside the run.
+    """
     anchor = f"^{re.escape(source.run_id)} "
     requested = requested or {}
     if requested.keys() - {"includes", "excludes"}:
@@ -80,7 +83,8 @@ def _owned_dashboard_filter(source: QuickSightSource, requested: dict[str, Any] 
     includes = list(requested.get("includes") or [f"{anchor}.*"])
     if any(not pattern.startswith(anchor) for pattern in includes):
         raise ValueError("Dashboard include patterns must start with the run's anchor")
-    return {"includes": includes, "excludes": list(requested.get("excludes") or [])}
+    scoped = [f"{anchor}(?:{pattern[len(anchor) :]})" for pattern in includes]
+    return {"includes": scoped, "excludes": list(requested.get("excludes") or [])}
 
 
 def quicksight_invocation(
