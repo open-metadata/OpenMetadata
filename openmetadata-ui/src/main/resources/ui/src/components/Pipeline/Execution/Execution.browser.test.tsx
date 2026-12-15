@@ -68,6 +68,12 @@ const servePipeline = (tasks: Array<{ name: string }> = []) =>
   );
 
 const last = (calls: RecordedCall[]) => calls[calls.length - 1];
+/** The list's rows: every row carries its task's duration cell. */
+const shownRows = () =>
+  page
+    .getByTestId('list-view-table')
+    .getByTestId(/^duration-/)
+    .elements();
 
 describe('Pipeline › Executions list', () => {
   const indicator = () => page.getByTestId('page-indicator');
@@ -102,12 +108,22 @@ describe('Pipeline › Executions list', () => {
     'Next and Previous follow the server cursors, one read per page',
     async () => {
       const calls = await openExecutions({ pageSize: String(PAGE_SIZE_BASE) });
-      const goTo = async (button: string, row: number) => {
+      // Each run has one task, so a page shows one row per run.
+      const expectPage = async (pageNumber: number, row: number) => {
+        await expect.element(page.getByText(runLabel(runs[row]))).toBeVisible();
+        await expect
+          .element(indicator())
+          .toHaveTextContent(new RegExp(`${pageNumber}\\s*of\\s*3`));
+        await expect
+          .poll(() => shownRows().length)
+          .toBe(Math.min(PAGE_SIZE_BASE, runs.length - row));
+      };
+      const goTo = async (button: string, pageNumber: number, row: number) => {
         await networkIdle();
         const before = calls.length;
         await userEvent.click(page.getByTestId(button));
 
-        await expect.element(page.getByText(runLabel(runs[row]))).toBeVisible();
+        await expectPage(pageNumber, row);
 
         await networkIdle();
 
@@ -121,14 +137,19 @@ describe('Pipeline › Executions list', () => {
           timeout: scaled(60_000),
         })
         .toBeVisible();
+
+      await expectPage(1, 0);
+
       await expect.element(page.getByTestId('previous')).toBeDisabled();
 
-      expect((await goTo('next', 15)).get('after')).toBe(encodeCursor(15));
-      expect((await goTo('next', 30)).get('after')).toBe(encodeCursor(30));
+      expect((await goTo('next', 2, 15)).get('after')).toBe(encodeCursor(15));
+      expect((await goTo('next', 3, 30)).get('after')).toBe(encodeCursor(30));
       await expect.element(page.getByTestId('next')).toBeDisabled();
-      expect((await goTo('previous', 15)).get('before')).toBe(encodeCursor(30));
+      expect((await goTo('previous', 2, 15)).get('before')).toBe(
+        encodeCursor(30)
+      );
 
-      const firstPage = await goTo('previous', 0);
+      const firstPage = await goTo('previous', 1, 0);
 
       expect(firstPage.get('before')).toBeNull();
       expect(firstPage.get('after')).toBeNull();
@@ -266,18 +287,20 @@ describe('Pipeline › Executions views', () => {
         page.getByTestId('radio-switch').getByText('Tree', { exact: true })
       );
 
-      const trees = page.getByRole('treegrid', { name: 'Tasks', exact: true });
+      const trees = () =>
+        page.getByRole('treegrid', { name: 'Tasks', exact: true }).elements();
+      const markersOf = (tree: Element) =>
+        tree.querySelectorAll('.execution-node-container').length;
 
-      await expect.poll(() => trees.elements().length).toBe(2);
+      // One tree names the tasks; the other holds one marker per task.
+      await expect
+        .poll(() => trees().map(markersOf))
+        .toEqual([0, TASKS.length]);
 
-      const [labels, markers] = trees.elements();
+      const labels = trees().find((tree) => markersOf(tree) === 0);
       for (const { name } of TASKS) {
-        expect(labels.textContent).toContain(name);
+        expect(labels?.textContent).toContain(name);
       }
-
-      expect(
-        markers.querySelectorAll('.execution-node-container')
-      ).toHaveLength(TASKS.length);
     },
     scaled(90_000)
   );
@@ -286,10 +309,18 @@ describe('Pipeline › Executions views', () => {
     'a status filter shows the run the server returns and survives a reload',
     async () => {
       const failedRun = taskRun(NEWEST_RUN, { presto_task: 'Failed' });
+      // More runs than one page holds, so a filtered total that kept the
+      // unfiltered one would still offer a second page.
       const { app, calls } = await open([
         failedRun,
-        taskRun(NEWEST_RUN - 60_000),
+        ...many(PAGE_SIZE_BASE + 5, (i) => taskRun(NEWEST_RUN - i * 60_000)),
       ]);
+
+      await expect
+        .element(page.getByTestId('page-indicator'))
+        .toHaveTextContent(/1\s*of\s*2/);
+      await expect.element(page.getByTestId('next')).toBeEnabled();
+
       // The server narrows a run to its tasks in the asked status
       // (PipelineResourceIT#list_pipelineStatuses_byTaskStatus_200_OK).
       worker.use(
@@ -319,11 +350,15 @@ describe('Pipeline › Executions views', () => {
           .element(page.getByTestId('status-button'))
           .toHaveTextContent('Failed');
         await expect
+          .element(listTable().getByTestId('duration-presto_task'))
+          .toBeVisible();
+        await expect
           .element(listTable().getByTestId('duration-snowflake_task'))
           .not.toBeInTheDocument();
         await expect
-          .element(listTable().getByTestId('duration-presto_task'))
-          .toBeVisible();
+          .element(page.getByTestId('page-indicator'))
+          .toHaveTextContent(/1\s*of\s*1/);
+        await expect.element(page.getByTestId('next')).toBeDisabled();
         expect(last(calls).searchParams.get('taskStatus')).toBe('Failed');
       };
 

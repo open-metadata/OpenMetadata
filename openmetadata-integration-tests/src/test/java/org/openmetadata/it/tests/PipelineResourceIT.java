@@ -2193,6 +2193,40 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             .map(PipelineStatus::getTimestamp)
             .toList());
 
+    // Previous from the last page reads the middle page back, as the Executions tab pages.
+    ResultList<PipelineStatus> middle =
+        listPipelineStatuses(
+            client,
+            fqn,
+            startTs,
+            endTs,
+            "&limit=4&after="
+                + encodeQueryValue(
+                    listPipelineStatuses(client, fqn, startTs, endTs, "&limit=4")
+                        .getPaging()
+                        .getAfter()));
+    ResultList<PipelineStatus> last =
+        listPipelineStatuses(
+            client,
+            fqn,
+            startTs,
+            endTs,
+            "&limit=4&after=" + encodeQueryValue(middle.getPaging().getAfter()));
+    assertEquals(
+        List.of(baseTime + 3000, baseTime + 2000, baseTime + 1000, baseTime), timestamps(last));
+    assertEquals(
+        List.of(baseTime + 7000, baseTime + 6000, baseTime + 5000, baseTime + 4000),
+        timestamps(middle));
+    assertEquals(
+        timestamps(middle),
+        timestamps(
+            listPipelineStatuses(
+                client,
+                fqn,
+                startTs,
+                endTs,
+                "&limit=4&before=" + encodeQueryValue(last.getPaging().getBefore()))));
+
     ResultList<PipelineStatus> totalOnly =
         listPipelineStatuses(client, fqn, startTs, endTs, "&limit=0");
     assertTrue(totalOnly.getData().isEmpty());
@@ -2539,6 +2573,10 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             .formatted(encodeQueryValue(fqn), startTs, endTs, query);
     String response = client.getHttpClient().executeForString(HttpMethod.GET, path, null);
     return JsonUtils.readValue(response, new TypeReference<ResultList<PipelineStatus>>() {});
+  }
+
+  private static List<Long> timestamps(ResultList<PipelineStatus> page) {
+    return page.getData().stream().map(PipelineStatus::getTimestamp).toList();
   }
 
   private String encodeQueryValue(String value) {

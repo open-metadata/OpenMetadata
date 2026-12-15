@@ -18,6 +18,7 @@
  */
 import { describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
+import { DetailPageWidgetKeys } from '../../../enums/CustomizeDetailPage.enum';
 import { Table } from '../../../generated/entity/data/table';
 import { ADMIN } from '../fixtures/personas';
 import { scaled, suiteTimeout } from '../timeouts';
@@ -30,6 +31,10 @@ const ALIASES = ALIAS_NAMES.map((name) => `mssql_synonym_svc.dbo.${name}`);
 const TABLE_CONFIG = entityConfig('Table');
 
 const widget = () => page.getByTestId('table-aliases-table');
+// The page's grid gives each widget it lays out a test id of its key; an
+// empty Aliases widget filters itself out of that layout.
+const aliasesCard = () => page.getByTestId(DetailPageWidgetKeys.TABLE_ALIASES);
+const tagsCard = () => page.getByTestId(DetailPageWidgetKeys.TAGS);
 
 describe('Table aliases widget', suiteTimeout(90_000), () => {
   test(
@@ -47,6 +52,7 @@ describe('Table aliases widget', suiteTimeout(90_000), () => {
         ADMIN
       );
 
+      await expect.element(aliasesCard()).toBeVisible();
       await expect.element(widget()).toBeVisible();
 
       for (const [index, name] of ALIAS_NAMES.entries()) {
@@ -68,10 +74,9 @@ describe('Table aliases widget', suiteTimeout(90_000), () => {
     async () => {
       await mountEntityPage(TABLE_CONFIG, ADMIN);
 
-      await expect
-        .element(page.getByTestId('data-assets-header'))
-        .toBeVisible();
-      await expect.element(widget()).not.toBeInTheDocument();
+      // Its neighbours render, so the layout the widget left has settled.
+      await expect.element(tagsCard()).toBeVisible();
+      await expect.element(aliasesCard()).not.toBeInTheDocument();
     },
     scaled(90_000)
   );

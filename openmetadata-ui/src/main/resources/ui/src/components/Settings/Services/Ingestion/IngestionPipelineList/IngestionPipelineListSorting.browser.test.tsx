@@ -62,7 +62,10 @@ const byName = (a: IngestionPipeline, b: IngestionPipeline) =>
 const byLabel = (a: IngestionPipeline, b: IngestionPipeline) =>
   label(a).localeCompare(label(b));
 
-/** Serves the list as the endpoint does: name order unless asked to sort, offset cursors. */
+/**
+ * Serves the list as the endpoint does: name order unless asked to sort, and
+ * `before`/`after` cursors around the page (offsets here, opaque on the server).
+ */
 const servePipelines = () => {
   const listings: { url: URL; labels: string[] }[] = [];
   worker.use(
@@ -76,15 +79,20 @@ const servePipelines = () => {
         sorted.reverse();
       }
       const limit = Number(params.get('limit') ?? PAGE_SIZE);
-      const start = Number(params.get('after') ?? 0);
-      const data = sorted.slice(start, start + limit);
+      const before = params.get('before');
+      const start = before
+        ? Math.max(Number(before) - limit, 0)
+        : Number(params.get('after') ?? 0);
+      const end = start + limit;
+      const data = sorted.slice(start, end);
       listings.push({ url, labels: data.map(label) });
 
       return HttpResponse.json({
         data,
         paging: {
           total: COUNT,
-          ...(start + limit < COUNT && { after: String(start + limit) }),
+          ...(start > 0 && { before: String(start) }),
+          ...(end < COUNT && { after: String(end) }),
         },
       });
     }),
@@ -171,7 +179,9 @@ describe('Agents list › Name column sorting', suiteTimeout(150_000), () => {
     // Replaying a sorted cursor down the name-ordered listing used to come
     // back empty under a "page 2" paginator.
     expect(replayed.searchParams.get('sortField')).toBe('displayName');
+    expect(replayed.searchParams.get('sortOrder')).toBe(SORT_ORDER.ASC);
     expect(replayed.searchParams.get('after')).toBe(String(PAGE_SIZE));
     await expect.poll(rowLabels).toEqual(secondPage);
+    await expect.element(page.getByTestId('previous')).toBeEnabled();
   });
 });
