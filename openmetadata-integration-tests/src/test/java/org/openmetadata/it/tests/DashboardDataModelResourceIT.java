@@ -243,6 +243,7 @@ public class DashboardDataModelResourceIT
       Awaitility.await("data models tab search for " + term)
           .atMost(90, TimeUnit.SECONDS)
           .pollInterval(500, TimeUnit.MILLISECONDS)
+          .ignoreExceptions()
           .until(
               () -> dataModelsTabSearch(client, service, term).contains(model.getId().toString()));
     }

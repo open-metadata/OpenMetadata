@@ -96,6 +96,8 @@ export interface ColumnLike {
 /** The columns of one entity as the server holds them, and each column write. */
 export interface ColumnServer<C extends ColumnLike = Column> {
   current: () => C[];
+  /** Each `GET /{parent}/name/{fqn}/columns` list read's query, in order. */
+  lists: URLSearchParams[];
   /** Each `GET /columns/name/{fqn}` the page sent (the column detail panel's read). */
   reads: string[];
   /** Each column search's query (`q`, `tags`, `glossaryTerms`, paging). */
@@ -170,6 +172,7 @@ export const serveColumns = <C extends ColumnLike = Column>(
 ): ColumnServer<C> => {
   const server: ColumnServer<C> = {
     current: store.read,
+    lists: [],
     reads: [],
     searches: [],
     updates: [],
@@ -180,6 +183,7 @@ export const serveColumns = <C extends ColumnLike = Column>(
   worker.use(
     http.get(`/api/v1/${parent}/name/:fqn/columns`, ({ request }) => {
       const params = new URL(request.url).searchParams;
+      server.lists.push(params);
 
       return HttpResponse.json(
         pageOf(store.read(), {

@@ -264,7 +264,9 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
           .element(header)
           .not.toHaveAttribute('aria-sort', /cending/);
         await expect.poll(shown).toEqual(labels(rotated));
-        // The sort is applied to the loaded page; nothing is refetched.
+        // The sort is applied to the loaded page; nothing is refetched. Wait
+        // for the network to settle so a late refetch would be counted.
+        await networkIdle();
         expect(list.length).toBe(served);
       });
     }

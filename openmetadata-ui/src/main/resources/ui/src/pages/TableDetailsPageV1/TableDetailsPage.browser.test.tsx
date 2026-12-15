@@ -130,12 +130,16 @@ describe('Table page', suiteTimeout(120_000), () => {
       .element(expandIcon(FLAT.fullyQualifiedName ?? ''))
       .not.toBeInTheDocument();
 
-    await entityPage.reload();
     await userEvent.click(
       page.getByRole('tab', { name: 'Data Observability' })
     );
+    const listed = entityPage.columns.lists.length;
     await userEvent.click(page.getByRole('tab', { name: 'Column Profile' }));
 
+    // The column profile reads the table's columns itself.
+    await expect
+      .poll(() => entityPage.columns.lists.length)
+      .toBeGreaterThan(listed);
     await expect
       .element(expandIcon(ADDRESS.fullyQualifiedName ?? ''))
       .toBeVisible();
@@ -162,6 +166,9 @@ describe('Table page', suiteTimeout(120_000), () => {
   describe('labels on a searched column', () => {
     const target = ALL_COLUMNS[1];
     const targetFqn = target.fullyQualifiedName ?? '';
+    const columnAt = <C extends { fullyQualifiedName?: string }>(
+      columns: C[]
+    ) => columns.find((column) => column.fullyQualifiedName === targetFqn);
 
     const searchColumns = async (name: string) => {
       await userEvent.fill(
@@ -199,7 +206,7 @@ describe('Table page', suiteTimeout(120_000), () => {
       await toggleTag(row(targetFqn), tag, false);
 
       await expect.element(chip()).not.toBeInTheDocument();
-      expect(columns.current()[1].tags).toEqual([]);
+      expect(columnAt(columns.current())?.tags).toEqual([]);
     });
 
     test('a glossary term added to a column shows on it in the column search and can be removed there', async () => {
@@ -212,8 +219,8 @@ describe('Table page', suiteTimeout(120_000), () => {
       const editTerms = () =>
         glossaryCell()
           .getByTestId('add-tag')
-          .or(glossaryCell().getByTestId('edit-button'))
-          .first();
+          // Only one shows: add-tag with no terms, edit-button once there are.
+          .or(glossaryCell().getByTestId('edit-button'));
 
       await pickGlossaryTerm(editTerms(), term, true);
 
@@ -226,7 +233,7 @@ describe('Table page', suiteTimeout(120_000), () => {
       await pickGlossaryTerm(editTerms(), term, false);
 
       await expect.element(chip()).not.toBeInTheDocument();
-      expect(columns.current()[1].tags).toEqual([]);
+      expect(columnAt(columns.current())?.tags).toEqual([]);
     });
   });
 
