@@ -6,8 +6,8 @@ user-invocable: true
 
 # Test plan
 
-Rules: `.claude/rules/java-tests.md` (kinds, U1 to U5, E1 to E11) and `.claude/rules/java-it.md`
-(what an IT is, R1 to R9, I1 to I10).
+Rules: `.claude/rules/java-tests.md` (kinds, U1 to U5, E1 to E12) and `.claude/rules/java-it.md`
+(what an IT is, R1 to R9, I1 to I11).
 
 1. List the behaviours. Read the diff (`git diff origin/main...HEAD`). Write one sentence for each
    behaviour the change adds or alters. A refactor that changes no behaviour has none; say so.
@@ -25,5 +25,19 @@ Rules: `.claude/rules/java-tests.md` (kinds, U1 to U5, E1 to E11) and `.claude/r
 6. List the existing tests the new ones make redundant; delete them in the same PR (E5).
 7. Write the plan into the PR body under "Test plan":
    | Behaviour | Existing test | New test | Kind | Package | Why this kind | What it adds | Cost |
-8. Write only the tests in the plan, without changing production code to make them possible (U5).
-   Then run the pr-checklist skill.
+8. Write only the tests in the plan, without changing production code to make them possible (U5),
+   in the shapes below. Then run the pr-checklist skill.
+
+## Writing the test
+
+- Parameterized cases (E12). A case with more than one value is a record from a `@MethodSource`,
+  so the display name and each field read as the case; a closed set of values is an `@EnumSource`,
+  not a `@CsvSource` of strings. Before adding a case to an IT, multiply its data and time (E10).
+- Waits (I7). Keep the timeout and the poll in constants of the class and put the id in the alias:
+  `await("task " + id + " is closed").atMost(TIMEOUT).pollInterval(POLL).until(() -> ...)`.
+  Choose the poll for how fast the condition can change (seconds for a workflow run or a
+  reindex), not Awaitility's 100 ms default. To prove that something does not happen, first wait
+  for the change you did cause, then hold a `during(...)` window whose alias names what must stay
+  ("task stays open").
+- Setup (I11). `@BeforeAll` holds what every method only reads (clients, a service tree no test
+  edits). Anything a test patches, deletes or fills is made in `@BeforeEach` or the test itself.

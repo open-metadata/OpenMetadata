@@ -1,5 +1,5 @@
 ---
-description: Rules every IT follows: what an IT is, where it lives and runs, the golden rules R1 to R9 and how to meet them today on the shared server (I1 to I10)
+description: Rules every IT follows: what an IT is, where it lives and runs, the golden rules R1 to R9 and how to meet them today on the shared server (I1 to I11)
 paths: "openmetadata-integration-tests/**"
 ---
 
@@ -90,8 +90,13 @@ R9 is U5 and E7 in `java-tests.md`.
     that declare it.
 - I6 (U5 in `java-tests.md`). No test hooks in production code: no static setter, `*ForTest`
   method or singleton so a test can swap something. Each one forces another serial class.
-- I7 (close to R7). Wait on your own data. Use Awaitility on a condition about entities you
-  created. No `Thread.sleep`, and no fixed `during(...)` quiet periods.
+- I7 (close to R7). Wait on your own data, and name the wait. Use Awaitility on a condition about
+  entities you created, with an alias that names it and its id, `atMost` from a named constant of
+  the class, and an explicit `pollInterval`. No `Thread.sleep`. A fixed `during(...)` window only
+  proves that something does not happen, and its alias says what must not happen; when a later
+  event of your own marks the end (your alert's tick, I2), wait for that instead. (Source: CI
+  failures of RdfResourceIT and DomainIsolationIT that said only "lambda expression ... null within
+  10 seconds", naming neither the entity nor the condition.)
 - I8 (local addition, no R rule). Restoring in `finally` does not make a server-wide change safe:
   other classes ran while it was changed.
 - I9 (R8). One home, one subject per class. To place a new IT, open
@@ -105,3 +110,9 @@ R9 is U5 and E7 in `java-tests.md`.
   benchmark (`TestTags.BENCHMARK`, `SCALE` or `LOAD` until `openmetadata-benchmarks` exists): it
   never gates a merge, and runs on demand or on a schedule. Lane and kind tags go on the class, from `TestTags`,
   never on a method. An IT never leaves the merge queue because it is slow: make it cheaper (E10).
+- I11 (R3, R6). Shared setup is read-only. `@BeforeAll` builds only data that every method reads and
+  no method changes. Methods run concurrently, so anything a test changes it creates in the test or
+  in `@BeforeEach`. (Source: QuartzTablePurgeMigrationIT and OrganizationPolicyClaimSqlMigrationIT
+  run their methods one at a time because each changes the scratch database the class shares;
+  SampleDataStorageMigrationIT left the serial lane once each test copied its tables in
+  `@BeforeEach`.)

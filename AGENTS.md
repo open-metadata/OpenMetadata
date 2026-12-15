@@ -117,8 +117,8 @@ then regenerate — never hand-edit generated output.** Details in `.claude/rule
 | Rule file | Reach for it when you are editing… |
 |---|---|
 | `java.md` / `java-impact-map.md` | any `**/*.java` — style, spotless, no-wildcard, Kafka-grade method/class rules, ITs; own new code and ITs in `.github/java-tests/impact-map.json` before the PR |
-| `java-tests.md` | `**/src/test/java/**`: the kinds of test and where each runs; unit rules; when a test earns its place (E1 to E11) |
-| `java-it.md` | `openmetadata-integration-tests/**`: what an IT is, the golden rules (R1 to R9) and how to meet them on today's shared server (I1 to I10), one home per context |
+| `java-tests.md` | `**/src/test/java/**`: the kinds of test and where each runs; unit rules; when a test earns its place (E1 to E12) |
+| `java-it.md` | `openmetadata-integration-tests/**`: what an IT is, the golden rules (R1 to R9) and how to meet them on today's shared server (I1 to I11), one home per context |
 | `frontend-react.md` | UI `*.{ts,tsx}` — components, hooks, state, types, and the CI lint code-rules |
 | `frontend-styling.md` | UI `*.{ts,tsx,less,css}` — `tw:` prefix, design tokens, ring→border, token-audit |
 | `component-library.md` | UI `*.{ts,tsx}` — prefer `ui-core-components` (Ant Design is removed) |

@@ -1,5 +1,5 @@
 ---
-description: Rules every Java test follows: the kinds of test and where each runs, the unit test rules (U1 to U5), and when a test earns its place (E1 to E11)
+description: Rules every Java test follows: the kinds of test and where each runs, the unit test rules (U1 to U5), and when a test earns its place (E1 to E12)
 paths: "**/src/test/java/**/*.java"
 ---
 
@@ -122,3 +122,10 @@ intent; use it only to decide a case the instruction does not cover.
 - E11. Every changed behaviour has a test. Every behaviour the PR adds or changes has a test, unless
   the plan states why it needs none. (Source: Google, "If you liked it, you should have put a test
   on it.")
+- E12. Each parameterized case stands alone. Every case is a test of its own, and in an IT the
+  cases run at the same time: each creates its own data and shares none with another case. The
+  display name states the case (`name = "{0}"`, or a record's `toString`), and the expected values
+  sit in the case as literals (E8). A test with one case is a `@Test`. In an IT every case costs a
+  full test, and cases that each start heavy server work start it all at once (E10). (Source:
+  #36561, two cases of one IT drew the same name prefix and the second create got a 409;
+  BundledPacksRoundTripIT, whose 15 pack installs would start together, so the class runs serial.)

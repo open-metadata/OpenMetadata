@@ -582,7 +582,9 @@ Severity:
   directly; it changes shared state or asserts on global totals; it holds a global lock; it is a
   benchmark; it sleeps or polls privately.
 - 🟡 Over-testing (E1, E3, E5): name the test to drop or merge.
-- 🟡 Logic in a test or an unclear failure message (E8); large data without a reason (E10).
+- 🟡 Logic in a test or an unclear failure message (E8), including an unnamed wait (I7); large data
+  without a reason (E10); a parameterized case with no name for its case, or a one-case
+  `@ParameterizedTest` (E12).
 
 ### Which change needs which test
 
@@ -632,7 +634,7 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
 
 - **Shared state.**
   - Mutating a shared `@BeforeAll` fixture that another method asserts on, in a concurrently run IT
-    class.
+    class (I11), or data one parameterized case shares with another (E12).
   - PATCHing the shared `admin` user's roles while other specs run.
   - Deleting fixtures you did not create (KPIs, tags).
   - Comparing counts against totals that other workers change.
@@ -655,6 +657,8 @@ Ask which assertion goes red if the fix is reverted. The shapes seen in this win
   - Never re-click a toggle inside a retry; check `aria-expanded` on the real trigger.
   - Sleeps in disguise (`awaitQuietly` on a latch nobody counts down) are still sleeps.
   - An exception inside `Awaitility.untilAsserted` aborts the poll on the first attempt.
+  - A Java wait without an alias, a literal timeout, or a `during(...)` window that does not prove
+    an absence (I7).
 - **Eventual consistency.** Wait for every fixture you assert on to be indexed, not just the last
   one. Filter polls by your own FQN instead of relying on default page limits. A refetch that
   races a 202 background delete reads stale data.
