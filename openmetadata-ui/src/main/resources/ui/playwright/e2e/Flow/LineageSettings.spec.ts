@@ -399,173 +399,172 @@ test.describe.serial(
       }
     );
 
-    test(
-      'Verify lineage settings for PipelineViewMode as Edge',
-      migratedTo.browser(
-        'src/test/browser/settings/LineageSettings.browser.test.tsx'
-      ),
-      async ({ page, dataStewardPage }) => {
-        // Update setting to show pipeline as Edge
-        await sidebarClick(page, SidebarItem.SETTINGS);
-        await page.getByTestId('preferences').click();
-        await page.getByTestId('preferences.lineageConfig').click();
+    // Kept: the browser test covers how each view mode draws the pipeline, but
+    // no Java IT checks the server keeps pipelineViewMode after a PUT
+    // (SystemResourceIT#test_updateLineageSettings asserts only the depths).
+    test('Verify lineage settings for PipelineViewMode as Edge', async ({
+      page,
+      dataStewardPage,
+    }) => {
+      // Update setting to show pipeline as Edge
+      await sidebarClick(page, SidebarItem.SETTINGS);
+      await page.getByTestId('preferences').click();
+      await page.getByTestId('preferences.lineageConfig').click();
 
-        await selectOptionWithRetry(
-          page.getByTestId('field-pipeline-view-mode').getByRole('button'),
-          page.getByRole('option', { name: 'Edge', exact: true })
-        );
-        const lineageSettingUpdate = page.waitForResponse(
-          '/api/v1/system/settings'
-        );
-        await page.getByTestId('save-button').click();
-        await lineageSettingUpdate;
+      await selectOptionWithRetry(
+        page.getByTestId('field-pipeline-view-mode').getByRole('button'),
+        page.getByRole('option', { name: 'Edge', exact: true })
+      );
+      const lineageSettingUpdate = page.waitForResponse(
+        '/api/v1/system/settings'
+      );
+      await page.getByTestId('save-button').click();
+      await lineageSettingUpdate;
 
-        await table.visitEntityPage(dataStewardPage);
-        await visitLineageTab(dataStewardPage);
+      await table.visitEntityPage(dataStewardPage);
+      await visitLineageTab(dataStewardPage);
 
-        // Select pipeline from Modal
-        await applyPipelineFromModal(dataStewardPage, table, topic, pipeline);
-        await waitForAllLoadersToDisappear(dataStewardPage);
-        await verifyPipelineDataInDrawer(
-          dataStewardPage,
-          table,
-          topic,
-          pipeline,
-          true
-        );
+      // Select pipeline from Modal
+      await applyPipelineFromModal(dataStewardPage, table, topic, pipeline);
+      await waitForAllLoadersToDisappear(dataStewardPage);
+      await verifyPipelineDataInDrawer(
+        dataStewardPage,
+        table,
+        topic,
+        pipeline,
+        true
+      );
 
-        await pipeline.visitEntityPage(dataStewardPage);
-        await visitLineageTab(dataStewardPage);
+      await pipeline.visitEntityPage(dataStewardPage);
+      await visitLineageTab(dataStewardPage);
 
-        await performZoomOut(dataStewardPage, 5);
+      await performZoomOut(dataStewardPage, 5);
 
-        // Pipeline should be shown as Edge and not as Node
-        await expect(
-          dataStewardPage.getByTestId(
-            `pipeline-label-${table.entityResponseData.fullyQualifiedName}-${topic.entityResponseData.fullyQualifiedName}`
-          )
-        ).toBeVisible({ timeout: 10000 });
+      // Pipeline should be shown as Edge and not as Node
+      await expect(
+        dataStewardPage.getByTestId(
+          `pipeline-label-${table.entityResponseData.fullyQualifiedName}-${topic.entityResponseData.fullyQualifiedName}`
+        )
+      ).toBeVisible({ timeout: 10000 });
 
-        // update pipeline view mode to Node
-        await selectOptionWithRetry(
-          page.getByTestId('field-pipeline-view-mode').getByRole('button'),
-          page.getByRole('option', { name: 'Node', exact: true })
-        );
-        const settingsUpdate = page.waitForResponse('/api/v1/system/settings');
-        await page.getByTestId('save-button').click();
-        await settingsUpdate;
+      // update pipeline view mode to Node
+      await selectOptionWithRetry(
+        page.getByTestId('field-pipeline-view-mode').getByRole('button'),
+        page.getByRole('option', { name: 'Node', exact: true })
+      );
+      const settingsUpdate = page.waitForResponse('/api/v1/system/settings');
+      await page.getByTestId('save-button').click();
+      await settingsUpdate;
 
-        await dataStewardPage.reload({ waitUntil: 'domcontentloaded' });
-        await waitForAllLoadersToDisappear(dataStewardPage);
+      await dataStewardPage.reload({ waitUntil: 'domcontentloaded' });
+      await waitForAllLoadersToDisappear(dataStewardPage);
 
-        // Pipeline should be shown as Node and not as Edge
-        await expect(
-          dataStewardPage.getByTestId(
-            `pipeline-label-${table.entityResponseData.fullyQualifiedName}-${topic.entityResponseData.fullyQualifiedName}`
-          )
-        ).not.toBeVisible();
+      // Pipeline should be shown as Node and not as Edge
+      await expect(
+        dataStewardPage.getByTestId(
+          `pipeline-label-${table.entityResponseData.fullyQualifiedName}-${topic.entityResponseData.fullyQualifiedName}`
+        )
+      ).not.toBeVisible();
 
-        await expect(
-          dataStewardPage.getByTestId(
-            `lineage-node-${pipeline.entityResponseData.fullyQualifiedName}`
-          )
-        ).toBeVisible();
-      }
-    );
+      await expect(
+        dataStewardPage.getByTestId(
+          `lineage-node-${pipeline.entityResponseData.fullyQualifiedName}`
+        )
+      ).toBeVisible();
+    });
 
     // ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag
-    test(
-      'Architecture Layer overlay tags nodes with their layer by FQN pattern or tag',
-      migratedTo.browser(
-        'src/test/browser/settings/LineageSettings.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        const { apiContext, afterAction } = await getApiContext(page);
-        const settingsUrl = '/api/v1/system/settings/lineageSettings';
-        const stored = await (await apiContext.get(settingsUrl)).json();
-        const tableFqn = table.entityResponseData.fullyQualifiedName ?? '';
-        const topicFqn = topic.entityResponseData.fullyQualifiedName ?? '';
+    // Kept: the browser test covers the layer matching, which runs in the
+    // client, but no Java IT checks the server keeps architectureLayers after a
+    // PUT (SystemResourceIT#test_updateLineageSettings asserts only the depths).
+    test('Architecture Layer overlay tags nodes with their layer by FQN pattern or tag', async ({
+      page,
+    }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const settingsUrl = '/api/v1/system/settings/lineageSettings';
+      const stored = await (await apiContext.get(settingsUrl)).json();
+      const tableFqn = table.entityResponseData.fullyQualifiedName ?? '';
+      const topicFqn = topic.entityResponseData.fullyQualifiedName ?? '';
 
-        try {
-          // The topic gets its layer from a tag, as dbt-tagged assets do.
-          await topic.patch({
-            apiContext,
-            patchData: [
-              {
-                op: 'add',
-                path: '/tags',
-                value: [
-                  {
-                    tagFQN: 'PII.Sensitive',
-                    source: 'Classification',
-                    labelType: 'Manual',
-                    state: 'Confirmed',
-                  },
-                ],
-              },
-            ],
-          });
-          // Lineage nodes come from the search index, which takes the tag a
-          // moment later.
-          await expect
-            .poll(
-              async () =>
-                JSON.stringify(
-                  await (
-                    await apiContext.get(
-                      `/api/v1/lineage/getLineage?fqn=${encodeURIComponent(
-                        tableFqn
-                      )}&type=table&upstreamDepth=0&downstreamDepth=1`
-                    )
-                  ).json()
-                ).includes('PII.Sensitive'),
-              { timeout: 30_000 }
-            )
-            .toBe(true);
-
-          // The table feeds the topic, which sits two layers later: a skipped layer.
-          await apiContext.put('/api/v1/system/settings', {
-            data: {
-              config_type: 'lineageSettings',
-              config_value: {
-                ...stored.config_value,
-                architectureLayers: [
-                  { name: 'bronze', fqnPatterns: [tableFqn] },
-                  { name: 'silver', fqnPatterns: ['pw-no-such-asset.*'] },
-                  { name: 'gold', tags: ['PII.Sensitive'] },
-                ],
-              },
+      try {
+        // The topic gets its layer from a tag, as dbt-tagged assets do.
+        await topic.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'add',
+              path: '/tags',
+              value: [
+                {
+                  tagFQN: 'PII.Sensitive',
+                  source: 'Classification',
+                  labelType: 'Manual',
+                  state: 'Confirmed',
+                },
+              ],
             },
-          });
+          ],
+        });
+        // Lineage nodes come from the search index, which takes the tag a
+        // moment later.
+        await expect
+          .poll(
+            async () =>
+              JSON.stringify(
+                await (
+                  await apiContext.get(
+                    `/api/v1/lineage/getLineage?fqn=${encodeURIComponent(
+                      tableFqn
+                    )}&type=table&upstreamDepth=0&downstreamDepth=1`
+                  )
+                ).json()
+              ).includes('PII.Sensitive'),
+            { timeout: 30_000 }
+          )
+          .toBe(true);
 
-          // The layers are read when the app loads.
-          await redirectToHomePage(page);
-          await table.visitEntityPage(page);
-          await visitLineageTab(page);
+        // The table feeds the topic, which sits two layers later: a skipped layer.
+        await apiContext.put('/api/v1/system/settings', {
+          data: {
+            config_type: 'lineageSettings',
+            config_value: {
+              ...stored.config_value,
+              architectureLayers: [
+                { name: 'bronze', fqnPatterns: [tableFqn] },
+                { name: 'silver', fqnPatterns: ['pw-no-such-asset.*'] },
+                { name: 'gold', tags: ['PII.Sensitive'] },
+              ],
+            },
+          },
+        });
 
-          await page.getByTestId('lineage-layer-btn').click();
-          const architectureLayer = page.getByTestId(
-            'lineage-layer-architecture-btn'
-          );
-          await architectureLayer.click();
-          await expect(architectureLayer).toHaveAttribute('data-selected');
-          await clickOutside(page);
+        // The layers are read when the app loads.
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await visitLineageTab(page);
 
-          await expect(
-            page
-              .getByTestId(`lineage-node-${tableFqn}`)
-              .getByTestId('architecture-layer-tag')
-          ).toHaveText('bronze');
-          await expect(
-            page
-              .getByTestId(`lineage-node-${topicFqn}`)
-              .getByTestId('architecture-layer-tag')
-          ).toHaveText('gold');
-        } finally {
-          await apiContext.put('/api/v1/system/settings', { data: stored });
-          await afterAction();
-        }
+        await page.getByTestId('lineage-layer-btn').click();
+        const architectureLayer = page.getByTestId(
+          'lineage-layer-architecture-btn'
+        );
+        await architectureLayer.click();
+        await expect(architectureLayer).toHaveAttribute('data-selected');
+        await clickOutside(page);
+
+        await expect(
+          page
+            .getByTestId(`lineage-node-${tableFqn}`)
+            .getByTestId('architecture-layer-tag')
+        ).toHaveText('bronze');
+        await expect(
+          page
+            .getByTestId(`lineage-node-${topicFqn}`)
+            .getByTestId('architecture-layer-tag')
+        ).toHaveText('gold');
+      } finally {
+        await apiContext.put('/api/v1/system/settings', { data: stored });
+        await afterAction();
       }
-    );
+    });
   }
 );

@@ -321,11 +321,8 @@ describe(
           });
         })
       );
-      const plus = downstream.getByTestId('plus-icon');
-
-      await expect.element(plus).toBeVisible();
-
-      await userEvent.click(plus);
+      // The handles show on hover; the click moves the pointer onto them.
+      await userEvent.click(downstream.getByTestId('plus-icon'));
 
       await expect.element(node(DOWN_2)).toBeVisible();
 
@@ -337,12 +334,10 @@ describe(
       expect(expanded[0].searchParams.get('downstreamDepth')).toBe('1');
 
       // Collapsing the root's downstream side hides everything after it.
-      const collapse = node(ROOT).getByTestId('downstream-collapse-handle');
       await userEvent.hover(node(ROOT));
-
-      await expect.element(collapse).toBeVisible();
-
-      await userEvent.click(collapse);
+      await userEvent.click(
+        node(ROOT).getByTestId('downstream-collapse-handle')
+      );
 
       await expect.element(node(DOWN_1)).not.toBeInTheDocument();
       await expect.element(node(DOWN_2)).not.toBeInTheDocument();
