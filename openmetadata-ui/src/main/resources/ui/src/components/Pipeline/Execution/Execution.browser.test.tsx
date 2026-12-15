@@ -24,6 +24,7 @@ import { worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
 import { renderApp } from '../../../test/browser/renderWithApp';
 import { scaled } from '../../../test/browser/timeouts';
+import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 
 const PIPELINE_FQN = 'pw_airflow.pw_pipeline';
 const ROUTE = `/pipeline/${PIPELINE_FQN}/executions`;
@@ -196,6 +197,34 @@ describe('Pipeline › Executions list', () => {
       await expectFirstPageRead(calls, 'limit', '25');
 
       await expect.element(page.getByText(runLabel(runs[24]))).toBeVisible();
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'Date and Time shows when a backfill ran, not its logical date',
+    async () => {
+      const logicalDate = Date.UTC(2025, 0, 1);
+      const startedAt = Date.UTC(2026, 0, 1, 9, 30);
+      servePipeline();
+      serveList(STATUS_PATH, [
+        {
+          timestamp: logicalDate,
+          startTime: startedAt,
+          executionStatus: 'Failed',
+          taskStatus: [{ name: 'pw_backfill', executionStatus: 'Failed' }],
+        },
+      ]);
+      await renderApp(ROUTE);
+
+      const row = page.getByRole('row').filter({ hasText: 'pw_backfill' });
+
+      await expect
+        .element(row, { timeout: scaled(60_000) })
+        .toHaveTextContent(formatDateTime(startedAt));
+      await expect
+        .element(row)
+        .not.toHaveTextContent(formatDateTime(logicalDate));
     },
     scaled(90_000)
   );
