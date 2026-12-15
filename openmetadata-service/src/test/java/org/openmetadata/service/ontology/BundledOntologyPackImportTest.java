@@ -38,10 +38,7 @@ import org.apache.jena.vocabulary.OWL;
 import org.apache.jena.vocabulary.RDF;
 import org.apache.jena.vocabulary.RDFS;
 import org.apache.jena.vocabulary.SKOS;
-import org.junit.jupiter.api.DynamicContainer;
-import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -90,43 +87,46 @@ class BundledOntologyPackImportTest {
 
   static Stream<Arguments> packs() {
     return Stream.of(
-        Arguments.of("brick", 12629, 10412, 10424),
-        Arguments.of("dcat", 119, 568, 583),
-        Arguments.of("dpv", 5048, 7069, 7069),
-        Arguments.of("epcis", 761, 472, 472),
-        Arguments.of("fhir", 18314, 17486, 17760),
-        Arguments.of("fibo", 97452, 198, 200),
-        Arguments.of("foaf", 256, 7, 8),
-        Arguments.of("gs1", 6976, 8622, 8652),
-        Arguments.of("hr-open", 14, 0, 0),
-        Arguments.of("iof", 10532, 284, 287),
-        Arguments.of("isa-95", 16, 0, 0),
-        Arguments.of("odrl", 1286, 16, 16),
-        Arguments.of("org", 115, 46, 48),
-        Arguments.of("owl-time", 241, 260, 260),
-        Arguments.of("prov-o", 659, 8, 8),
-        Arguments.of("sosa-ssn", 325, 14, 14));
+        Arguments.of("brick", 12629, 10412),
+        Arguments.of("dcat", 119, 568),
+        Arguments.of("dpv", 5048, 7069),
+        Arguments.of("epcis", 761, 472),
+        Arguments.of("fhir", 18314, 17486),
+        Arguments.of("fibo", 97452, 198),
+        Arguments.of("foaf", 256, 7),
+        Arguments.of("gs1", 6976, 8622),
+        Arguments.of("hr-open", 14, 0),
+        Arguments.of("iof", 10532, 284),
+        Arguments.of("isa-95", 16, 0),
+        Arguments.of("odrl", 1286, 16),
+        Arguments.of("org", 115, 46),
+        Arguments.of("owl-time", 241, 260),
+        Arguments.of("prov-o", 659, 8),
+        Arguments.of("sosa-ssn", 325, 14));
   }
 
-  /** The install plan of each pack: the concepts, properties and axioms it adds. */
+  /**
+   * The install plan of each pack: the concepts, properties and axioms it adds, and the statements
+   * its preview skips.
+   */
   static Stream<Arguments> plans() {
     return Stream.of(
-        Arguments.of("brick", 1794, 151, 10669),
-        Arguments.of("dcat", 9, 26, 70),
-        Arguments.of("dpv", 1204, 150, 3690),
-        Arguments.of("epcis", 26, 62, 641),
-        Arguments.of("fhir", 1076, 3242, 13102),
-        Arguments.of("fibo", 2413, 1035, 93964),
-        Arguments.of("foaf", 14, 68, 168),
-        Arguments.of("gs1", 56, 396, 6072),
-        Arguments.of("hr-open", 9, 0, 5),
-        Arguments.of("iof", 871, 229, 9415),
-        Arguments.of("isa-95", 9, 0, 7),
-        Arguments.of("odrl", 214, 66, 1004),
-        Arguments.of("org", 9, 26, 65),
-        Arguments.of("owl-time", 20, 58, 159),
-        Arguments.of("prov-o", 30, 65, 559),
-        Arguments.of("sosa-ssn", 22, 49, 254));
+        Arguments.of("brick", 1794, 151, 10669, 10424),
+        Arguments.of("dcat", 9, 26, 70, 583),
+        Arguments.of("dpv", 1204, 150, 3690, 7069),
+        Arguments.of("epcis", 26, 62, 641, 472),
+        Arguments.of("fhir", 1076, 3242, 13102, 17760),
+        Arguments.of("fibo", 2413, 1035, 93964, 200),
+        Arguments.of("foaf", 14, 68, 168, 8),
+        Arguments.of("gs1", 56, 396, 6072, 8652),
+        Arguments.of("hr-open", 9, 0, 5, 0),
+        Arguments.of("iof", 871, 229, 9415, 287),
+        Arguments.of("isa-95", 9, 0, 7, 0),
+        Arguments.of("odrl", 214, 66, 1004, 16),
+        Arguments.of("org", 9, 26, 65, 48),
+        Arguments.of("owl-time", 20, 58, 159, 260),
+        Arguments.of("prov-o", 30, 65, 559, 8),
+        Arguments.of("sosa-ssn", 22, 49, 254, 14));
   }
 
   static Stream<String> packIds() {
@@ -145,7 +145,7 @@ class BundledOntologyPackImportTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("packs")
   void aBundledPackReadsToTheRecordedMembersAndSkippedReport(
-      final String packId, final int members, final int skipped, final int previewSkipped) {
+      final String packId, final int members, final int skipped) {
     final var document = NativeOntologyRdfImporter.read(wholePack(packId));
 
     assertEquals(
@@ -167,53 +167,32 @@ class BundledOntologyPackImportTest {
   }
 
   /**
-   * Plans each pack once, as its library preview and its install job do, runs every check of the
-   * plan on it, and lets the plan go before the next pack, so only one plan is held at a time.
+   * Plans each pack once, as its library preview and its install job do, and holds the plan to
+   * everything installing it requires. The plan is local, so only one pack's plan is held at a time.
    */
-  @TestFactory
-  Stream<DynamicContainer> everyPacksInstallPlan() {
-    final Map<String, Integer> previewSkipped =
-        packs()
-            .map(Arguments::get)
-            .collect(Collectors.toMap(row -> (String) row[0], row -> (Integer) row[3]));
-    return plans()
-        .map(Arguments::get)
-        .map(
-            row -> {
-              final PlannedPack pack = new PlannedPack((String) row[0]);
-              return DynamicContainer.dynamicContainer(
-                  pack.packId(),
-                  Stream.of(
-                          DynamicTest.dynamicTest(
-                              "fits one ontology and previews without errors",
-                              () ->
-                                  fitsOneOntologyAndPreviewsWithoutErrors(
-                                      pack, previewSkipped.get(pack.packId()))),
-                          DynamicTest.dynamicTest(
-                              "plans its pinned counts",
-                              () ->
-                                  plansItsPinnedCounts(
-                                      pack, (int) row[1], (int) row[2], (int) row[3])),
-                          DynamicTest.dynamicTest(
-                              "every member fits the row it is stored in",
-                              () -> everyMemberFitsTheRowItIsStoredIn(pack)),
-                          DynamicTest.dynamicTest(
-                              "every slice the install applies passes the preflight",
-                              () -> everySliceTheInstallAppliesPassesThePreflight(pack)),
-                          DynamicTest.dynamicTest(
-                              "every member passes the write path checks and stores unchanged",
-                              () -> everyMemberPassesTheWritePathChecksAndStoresUnchanged(pack)),
-                          DynamicTest.dynamicTest(
-                              "every rule is distinct and its subject stays within the rule bound",
-                              () -> everyRuleIsDistinctAndItsSubjectStaysWithinTheRuleBound(pack)))
-                      .onClose(pack::release));
-            });
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("plans")
+  void aPacksInstallPlanIsInstallable(
+      final String packId,
+      final int concepts,
+      final int properties,
+      final int axioms,
+      final int previewSkipped) {
+    final NativeOntologyImportPreview preview = previewPack(packId);
+    final List<OntologyChangeOperation> operations = preview.getChangeSet().getOperations();
+
+    assertAll(
+        packId,
+        () -> fitsOneOntologyAndPreviewsWithoutErrors(packId, preview, previewSkipped),
+        () -> plansItsPinnedCounts(packId, operations, concepts, properties, axioms),
+        () -> everyMemberFitsTheRowItIsStoredIn(packId, operations),
+        () -> everySliceTheInstallAppliesPassesThePreflight(packId, operations),
+        () -> everyMemberPassesTheWritePathChecksAndStoresUnchanged(packId, operations),
+        () -> everyRuleIsDistinctAndItsSubjectStaysWithinTheRuleBound(packId, operations));
   }
 
   private static void fitsOneOntologyAndPreviewsWithoutErrors(
-      final PlannedPack pack, final int previewSkipped) {
-    final String packId = pack.packId();
-    final var preview = pack.preview();
+      final String packId, final NativeOntologyImportPreview preview, final int previewSkipped) {
     assertTrue(
         (long) preview.getChangeSet().getOperations().size() + 1
             <= OntologyReleaseManifest.MAX_MEMBERS,
@@ -234,9 +213,11 @@ class BundledOntologyPackImportTest {
   }
 
   private static void plansItsPinnedCounts(
-      final PlannedPack pack, final int concepts, final int properties, final int axioms) {
-    final String packId = pack.packId();
-    final List<OntologyChangeOperation> operations = pack.operations();
+      final String packId,
+      final List<OntologyChangeOperation> operations,
+      final int concepts,
+      final int properties,
+      final int axioms) {
 
     assertEquals(
         List.of(concepts, properties, axioms),
@@ -251,10 +232,10 @@ class BundledOntologyPackImportTest {
    * Each definition table keys a row by its name (fqnHash), and a concept or property also by its
    * IRI, so a plan with two members of one name or IRI would store fewer rows than it applies.
    */
-  private static void everyMemberFitsTheRowItIsStoredIn(final PlannedPack pack) {
-    final String packId = pack.packId();
+  private static void everyMemberFitsTheRowItIsStoredIn(
+      final String packId, final List<OntologyChangeOperation> operations) {
     final List<OntologyDefinition> definitions =
-        pack.operations().stream().map(NativeOntologyChanges::definition).toList();
+        operations.stream().map(NativeOntologyChanges::definition).toList();
 
     assertEquals(
         List.of(),
@@ -296,11 +277,11 @@ class BundledOntologyPackImportTest {
    * members, and the change-set preflight checks each slice on its own: every class a member names
    * must be a vocabulary class, created in the same slice, or stored by an earlier one.
    */
-  private static void everySliceTheInstallAppliesPassesThePreflight(final PlannedPack pack) {
-    final String packId = pack.packId();
+  private static void everySliceTheInstallAppliesPassesThePreflight(
+      final String packId, final List<OntologyChangeOperation> operations) {
     final List<OntologyPackSlicePlan.Slice> slices =
         OntologyPackSlicePlan.of(
-                pack.operations(), NativeOntologyRdfImporter.MAX_CHANGED_DEFINITIONS, packId)
+                operations, NativeOntologyRdfImporter.MAX_CHANGED_DEFINITIONS, packId)
             .slices();
 
     final OntologyChangeSet changeSet =
@@ -322,9 +303,7 @@ class BundledOntologyPackImportTest {
    * hold, so a member carrying one would differ when installed again.
    */
   private static void everyMemberPassesTheWritePathChecksAndStoresUnchanged(
-      final PlannedPack pack) {
-    final String packId = pack.packId();
-    final List<OntologyChangeOperation> operations = pack.operations();
+      final String packId, final List<OntologyChangeOperation> operations) {
     final OwlProfileGuard profile = new OwlProfileGuard(iri -> null);
 
     assertEquals(
@@ -366,10 +345,9 @@ class BundledOntologyPackImportTest {
    * {@link OntologyWriteClosureLimits#WORKING_MODEL_CLOSURE} rules of one subject.
    */
   private static void everyRuleIsDistinctAndItsSubjectStaysWithinTheRuleBound(
-      final PlannedPack pack) {
-    final String packId = pack.packId();
+      final String packId, final List<OntologyChangeOperation> operations) {
     final List<OntologyAxiom> rules =
-        pack.operations().stream()
+        operations.stream()
             .map(OntologyChangeOperation::getAxiom)
             .filter(Objects::nonNull)
             .toList();
@@ -403,7 +381,7 @@ class BundledOntologyPackImportTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("packs")
   void everyDefinitionAPackInstallsStartsWithOneOfItsNamespaces(
-      final String packId, final int members, final int skipped, final int previewSkipped) {
+      final String packId, final int members, final int skipped) {
     final List<String> namespaces = namespacesOf(packId);
     final var document = NativeOntologyRdfImporter.read(wholePack(packId));
 
@@ -421,7 +399,7 @@ class BundledOntologyPackImportTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("packs")
   void everyNamespaceOfAPackStartsAClassOrPropertyItDeclares(
-      final String packId, final int members, final int skipped, final int previewSkipped) {
+      final String packId, final int members, final int skipped) {
     final Model model = wholePack(packId);
     final List<String> declared =
         Stream.of(
@@ -499,35 +477,6 @@ class BundledOntologyPackImportTest {
             URI.create("https://ref.gs1.org/voc/afterHoursContact"),
             List.of(URI.create("https://ref.gs1.org/voc/contactPoint"))),
         links);
-  }
-
-  /** One pack's preview, planned when a check first needs it and dropped when its checks end. */
-  private final class PlannedPack {
-    private final String packId;
-    private NativeOntologyImportPreview preview;
-
-    PlannedPack(final String packId) {
-      this.packId = packId;
-    }
-
-    String packId() {
-      return packId;
-    }
-
-    NativeOntologyImportPreview preview() {
-      if (preview == null) {
-        preview = previewPack(packId);
-      }
-      return preview;
-    }
-
-    List<OntologyChangeOperation> operations() {
-      return preview().getChangeSet().getOperations();
-    }
-
-    void release() {
-      preview = null;
-    }
   }
 
   private List<OntologyChangeOperation> installPlan(final String packId) {
