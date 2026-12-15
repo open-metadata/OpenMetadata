@@ -340,6 +340,24 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
   }
 
   @Test
+  void test_createAndPutCarryExternalId(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Team team =
+        createEntity(
+            createRequest(ns.prefix("externalIdCreate"), ns).withExternalId("idp-group-a"));
+    assertEquals("idp-group-a", client.teams().get(team.getId().toString()).getExternalId());
+
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/teams",
+            createRequest(team.getName(), ns).withExternalId("idp-group-b"),
+            Team.class);
+    assertEquals("idp-group-b", client.teams().get(team.getId().toString()).getExternalId());
+  }
+
+  @Test
   void test_departmentRejectsDirectUsersOnPatch(TestNamespace ns) {
     Team department =
         createEntity(
