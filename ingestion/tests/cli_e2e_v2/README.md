@@ -1,7 +1,7 @@
 # CLI E2E v2
 
 Real source → `metadata` subprocess → real OpenMetadata sink/server → persisted SDK observations.
-MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). dbt Cloud builds the same dbt project as dbt on Redshift in owned dbt Cloud jobs and reads the real artifacts back (see [dbt Cloud](#dbt-cloud)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)). Datalake S3 owns one prefix per test in a real S3 bucket (see [Datalake S3](#datalake-s3)).
+MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). dbt Cloud builds the same dbt project as dbt on Redshift in owned dbt Cloud jobs and reads the real artifacts back (see [dbt Cloud](#dbt-cloud)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)). Datalake S3 owns one prefix per test in a real S3 bucket (see [Datalake S3](#datalake-s3)), and Athena owns one Glue database over one S3 prefix per test in the same AWS account (see [Athena](#athena)).
 
 | Connector | Source ownership | v1 path it replaces |
 |---|---|---|
@@ -21,6 +21,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `dbt_cloud` | owned dbt Cloud project per session, owned jobs per test building into a fresh Redshift schema | none (new coverage) |
 | `hive` | disposable HiveServer2 container (no authorization layer), fresh Hive database per test | `cli_e2e/test_cli_hive.py` |
 | `datalake_s3` | one configured S3 bucket, fresh `cli-e2e-v2/<uuid>/` prefix of uploaded files per test | `cli_e2e/test_cli_datalake_s3.py` (always skipped) |
+| `athena` | fresh `cli-e2e-v2-athena-<uuid>` Glue database and S3 prefix per test in one real AWS account | `cli_e2e/test_cli_athena.py` |
 
 ## Run
 
@@ -91,6 +92,7 @@ cli_e2e_v2/
   dbt_cloud/           owned dbt Cloud project and jobs building dbt_redshift's project into an owned schema
   hive/                owned HiveServer2 container and one Hive database per test, same layout as exasol/
   datalake_s3/         one owned prefix of uploaded files per test in the configured S3 bucket
+  athena/              owned Glue databases over owned S3 prefixes, same layout as postgres/
   meta/                offline runtime and framework behavior tests
   server.py            explicit OM configuration and authentication
   conftest.py          shared fixtures and thin pytest hooks
@@ -1085,3 +1087,63 @@ Added beyond v1: `deletion.tables` (a removed object marks only its table delete
 `Run Datalake S3 CLI E2E v2 tests` step, with credentials from the role the workflow's
 `configure aws credentials` step assumes (`E2E_AWS_IAM_ROLE_ARN`). v1's skipped test stays in
 `py-cli-e2e-tests-v1.yml` until this suite has passed for the agreed stability window.
+
+## Athena
+
+Athena cannot run in a container, so `athena/` owns one fresh Glue database per test
+(`cli-e2e-v2-athena-<uuid>`, parameter `owner=cli-e2e-v2`) whose tables live under one fresh S3 prefix,
+`<data root>/<database>/`. Cleanup deletes that database's Glue tables, the database and every object
+under that prefix, on success and failure, and refuses any name or prefix it did not create. Every
+workflow carries an anchored `schemaFilterPattern` for the owned databases, because the catalog also
+holds unowned ones; the invocation helper rejects a schema filter naming anything else. Missing
+configuration is an error, not a skip.
+
+```bash
+export E2E_ATHENA_REGION=... E2E_ATHENA_S3STAGINGDIR=s3://.../ E2E_ATHENA_WORKGROUP=...
+export E2E_ATHENA_DATA_ROOT=s3://.../prefix/   # optional; default s3://<staging bucket>/cli-e2e-v2/
+python -m pytest ingestion/tests/cli_e2e_v2/athena --e2e-contract-check -v
+```
+
+AWS credentials come from the default chain, for the fixtures and the CLI alike (`awsConfig` sets only
+the region). In CI that is the role `configure-aws-credentials` assumes; locally, export temporary
+credentials or select a profile with `AWS_PROFILE`. Athena tables are Glue entries over S3, so the
+baseline writes Hive (`STORED AS PARQUET`) and Iceberg DDL rather than SQLAlchemy `create_all`.
+
+**IAM.** One identity seeds and ingests. It needs, on the owned databases and prefix:
+
+| Service | Actions |
+|---|---|
+| Athena (workgroup) | `StartQueryExecution`, `GetQueryExecution`, `GetQueryResults`, `StopQueryExecution`, `GetWorkGroup`, `ListTableMetadata`, `GetTableMetadata`, `ListDatabases`, `GetDataCatalog` |
+| Glue | `CreateDatabase`, `DeleteDatabase`, `GetDatabase`, `GetDatabases`, `CreateTable`, `UpdateTable`, `DeleteTable`, `GetTable`, `GetTables`, `GetPartitions`, `BatchCreatePartition`, `CreatePartition` |
+| S3 (data root) | `ListBucket`, `GetObject`, `PutObject`, `DeleteObject`, `GetBucketLocation` |
+| S3 (staging dir) | `ListBucket`, `GetObject`, `PutObject`, `GetBucketLocation` |
+| Lake Formation | `GetResourceLFTags` (optional: without it ingestion only warns that LF-tags were skipped) |
+
+v1 → v2 mapping. v1 was skipped wholesale (`pytestmark = skip`, "AWS credentials not available"),
+read a pre-existing, unowned `e2e_db` and asserted only status-count floors:
+
+| v1 behaviour | v2 contract |
+|---|---|
+| vanilla ingestion, no failures, ≥ 7 records | `catalog.metadata` (complete inventory, native types, descriptions, External / Iceberg / Partitioned / View table types) |
+| profiler on ≥ 2 tables (`profileSample: 5`) | `profile.metrics` (exact row counts on every table format, column metrics) |
+| auto-classification, 50 sample rows | `sample.limit`, `classification.tags` |
+| schema include filter | `filter.schema.include-one`, `filter.schema.exclude-wins` |
+| table include `.*customers.*` / exclude `.*sales.*` / mix (filtered-count floors) | `filter.table.include-one`, `filter.table.exclude-one`, `filter.table.regex-exclude-wins`, `filter.table.exclude-wins` |
+| deleted table (`delete_table_and_view` was a no-op) | `deletion.tables` |
+
+Added beyond v1: `schema.description` (the Glue database description), `partition.columns` (Hive
+partition keys become `tablePartition`), `lineage.view`, `ingest.repeat`, `sample.values.native`,
+`sample.values.replacement` (on the Iceberg table, the only format Athena can `UPDATE`).
+`fk.relationships` and `procedure.code` are declared `unsupported`: Glue tables have no keys and
+Athena has no stored procedures. v1's lineage test skipped itself, its usage test has an empty body,
+and it configured no time partition or data-quality case.
+
+Ingestion maps `tinyint` and `smallint` to `INT` and `double` to `FLOAT` (`athena/utils.py`); the
+suite encodes what OM stores rather than renaming types for existing tables.
+
+**Wired into CI.** `athena` is in `ci-nightly.yml`'s default connector list and runs with four workers
+in its own step, which receives only the `E2E_ATHENA_*` values; the AWS role comes from the job's
+existing `configure-aws-credentials` step. The role only reaches `cli-e2e-v2-*` Glue databases and
+buckets, so the owned database prefix and the staging bucket must keep that name.
+Remove the v1 Athena test and its `ci-nightly.yml` default connector entry only after this suite has
+passed for the agreed stability window.
