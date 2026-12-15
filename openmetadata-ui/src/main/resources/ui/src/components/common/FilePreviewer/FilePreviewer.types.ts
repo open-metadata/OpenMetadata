@@ -34,6 +34,7 @@ export interface PreviewRendererProps {
 export enum PreviewRendererId {
   Markdown = 'markdown',
   Text = 'text',
+  Csv = 'csv',
   Pdf = 'pdf',
   Image = 'image',
   Unsupported = 'unsupported',

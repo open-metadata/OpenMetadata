@@ -12,3 +12,5 @@
  */
 
 export const MAX_PREVIEW_TEXT_CHARS = 100000;
+export const MAX_PREVIEW_CSV_ROWS = 500;
+export const MAX_COMPACT_CSV_ROWS = 10;

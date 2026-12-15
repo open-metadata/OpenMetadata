@@ -50,8 +50,8 @@ describe('resolveRenderer', () => {
     ).toBe(PreviewRendererId.Markdown);
   });
 
-  it('maps CSV to the text renderer', () => {
-    expect(resolve({ fileType: FileType.CSV })).toBe(PreviewRendererId.Text);
+  it('maps CSV to the CSV table renderer', () => {
+    expect(resolve({ fileType: FileType.CSV })).toBe(PreviewRendererId.Csv);
   });
 
   it('returns Unsupported for file types with no renderer yet', () => {

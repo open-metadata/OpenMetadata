@@ -71,7 +71,7 @@ export const resolveRenderer = ({
         ? PreviewRendererId.Markdown
         : PreviewRendererId.Text;
     case FileType.CSV:
-      return PreviewRendererId.Text;
+      return PreviewRendererId.Csv;
     default:
       return PreviewRendererId.Unsupported;
   }
