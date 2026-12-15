@@ -440,9 +440,23 @@ class ConversationResourceIT {
         assertThrows(InvalidRequestException.class, () -> listConversationsWithFields(dotLink));
     assertTrue(listError.getMessage().contains(expectedLink), listError.getMessage());
 
+    // A name that is not a column gets the same answer, so the reply does not reveal which
+    // columns a table has.
     String notAColumnLink = "<#E::table::%s.no_such_column>".formatted(tableFqn);
+    InvalidRequestException notAColumnError =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> createConversation(notAColumnLink, "Not a column"));
+    assertTrue(
+        notAColumnError.getMessage().contains("::columns::no_such_column>"),
+        notAColumnError.getMessage());
+
+    String missingTableLink =
+        "<#E::table::%s.missing_table.id>"
+            .formatted(table.getDatabaseSchema().getFullyQualifiedName());
     ApiException notFound =
-        assertThrows(ApiException.class, () -> createConversation(notAColumnLink, "Not a column"));
+        assertThrows(
+            ApiException.class, () -> createConversation(missingTableLink, "Missing table"));
     assertEquals(404, notFound.getStatusCode(), notFound.getMessage());
   }
 

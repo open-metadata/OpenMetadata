@@ -1854,8 +1854,15 @@ class EntityUtilTest {
   @ParameterizedTest
   @CsvSource(
       delimiter = '|',
-      value = {"order_id | order_id", "address.city | address.city", "\"order.no\" | \"order.no\""})
-  void dotNotationColumnOfAnExistingTableIsRejectedWithTheColumnLink(
+      value = {
+        "order_id | order_id",
+        "address.city | address.city",
+        "\"order.no\" | \"order.no\"",
+        // Not a column of the table: rejected the same way, so the answer never tells whether a
+        // column exists on a table the caller may not be allowed to view.
+        "no_such_column | no_such_column"
+      })
+  void dotNotationLinkUnderAnExistingTableIsRejectedWithTheColumnLink(
       String columnPart, String expectedColumn) {
     MessageParser.EntityLink link =
         new MessageParser.EntityLink(Entity.TABLE, DOTTED_TABLE_FQN + "." + columnPart);
@@ -1880,13 +1887,11 @@ class EntityUtilTest {
       delimiter = '|',
       value = {
         "table | \"dot.svc\".db.schema.\"orders.v2\"",
-        "table | \"dot.svc\".db.schema.\"orders.v2\".no_such_column",
         "table | dot.svc.db.schema.orders.v2",
         "table | \"dot.svc\".db.schema.missing_table.order_id",
         "glossaryTerm | glossary.parent.child.grandchild.leaf"
       })
-  void linksThatAreNotAColumnOfAnExistingTableFallThroughToTheLookup(
-      String entityType, String fqn) {
+  void linksThatAreNotUnderAnExistingTableFallThroughToTheLookup(String entityType, String fqn) {
     MessageParser.EntityLink link = new MessageParser.EntityLink(entityType, fqn);
 
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
