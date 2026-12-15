@@ -11,7 +11,7 @@ argument-hint: "[--base <ref>] [--add-it A,B] [--add-unit C] [--add-area D] [--r
 | --- | --- | --- | --- | --- |
 | Unit tests | full | full | — | impacted classes |
 | Integration tests (`openmetadata-integration-tests`) | skipped | full, every lane and engine | — | impacted classes |
-| search-it (`tests/search/*IT`) | — | — | openmetadata-nightly | impacted classes |
+| search-it (`@Tag(TestTags.SEARCH_CLUSTER)`, `tests/search/*IT`) | — | — | openmetadata-nightly | impacted classes |
 | JavaUIIT (`*UIIT`), scale-it | — | — | openmetadata-nightly | reported, not run |
 
 The merge queue is the first CI run of the ITs. An IT failure there ejects the PR and
@@ -147,8 +147,8 @@ mvn -B verify -pl :openmetadata-integration-tests -am -DskipBootJar=true \
 
 - Lane: `parallel` by default. Classes tagged `@Tag(TestTags.SERIAL)`, and those in the IT pom's
   `multiNodeTests` and `retryQueueTests`, use `global-state`; `@Tag(TestTags.RDF)` classes use `rdf`.
-  `tests/search/*IT` use `-Psearch-it -DdatabaseType=postgres -DsearchType=opensearch` instead
-  of an engine profile.
+  `@Tag(TestTags.SEARCH_CLUSTER)` classes use `-Psearch-it -DdatabaseType=postgres
+  -DsearchType=opensearch` instead of an engine profile.
 - Engine: `-Pmysql-elasticsearch`, or `-Ppostgres-opensearch` for Postgres SQL and OpenSearch
   code. Without any `-P<engine>`, a lane run executes zero tests and still prints BUILD SUCCESS.
 - Without a lane, `-Dit.test` runs the class twice, once in each failsafe execution.
