@@ -22,7 +22,7 @@ import {
 } from '../../../test/browser/fixtures/paging';
 import { worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
-import { renderApp } from '../../../test/browser/renderWithApp';
+import { currentUrl, renderApp } from '../../../test/browser/renderWithApp';
 import { scaled } from '../../../test/browser/timeouts';
 
 const PIPELINE_FQN = 'pw_airflow.pw_pipeline';
@@ -42,7 +42,7 @@ const runs = many(40, (i) => ({
 }));
 const runLabel = (run: (typeof runs)[number]) => run.taskStatus[0].name;
 
-const servePipeline = () =>
+const servePipeline = (tasks: Array<{ name: string }> = []) =>
   worker.use(
     http.get('/api/v1/pipelines/name/:fqn', () =>
       HttpResponse.json({
@@ -56,7 +56,7 @@ const servePipeline = () =>
           fullyQualifiedName: 'pw_airflow',
         },
         serviceType: 'Airflow',
-        tasks: [],
+        tasks,
         owners: [],
         tags: [],
         domains: [],
@@ -67,8 +67,9 @@ const servePipeline = () =>
     )
   );
 
+const last = (calls: RecordedCall[]) => calls[calls.length - 1];
+
 describe('Pipeline › Executions list', () => {
-  const last = (calls: RecordedCall[]) => calls[calls.length - 1];
   const indicator = () => page.getByTestId('page-indicator');
 
   const openExecutions = async (query: Record<string, string>) => {
@@ -196,6 +197,149 @@ describe('Pipeline › Executions list', () => {
       await expectFirstPageRead(calls, 'limit', '25');
 
       await expect.element(page.getByText(runLabel(runs[24]))).toBeVisible();
+    },
+    scaled(90_000)
+  );
+});
+
+// From playwright/e2e/Pages/PipelineExecution.spec.ts: what one run of a
+// two-task pipeline looks like in each view, and a status filter the URL keeps.
+describe('Pipeline › Executions views', () => {
+  const TASKS = [{ name: 'snowflake_task' }, { name: 'presto_task' }];
+  const TEN_MINUTES = 10 * 60_000;
+  const taskRun = (
+    timestamp: number,
+    statuses: Record<string, string> = {}
+  ) => ({
+    timestamp,
+    executionStatus: Object.values(statuses).includes('Failed')
+      ? 'Failed'
+      : 'Successful',
+    taskStatus: TASKS.map(({ name }) => ({
+      name,
+      executionStatus: statuses[name] ?? 'Successful',
+      startTime: timestamp - TEN_MINUTES,
+      endTime: timestamp,
+    })),
+  });
+  const listTable = () => page.getByTestId('list-view-table');
+
+  const open = async (statusRuns: ReturnType<typeof taskRun>[]) => {
+    servePipeline(TASKS);
+    const calls = serveList(STATUS_PATH, statusRuns);
+    const app = await renderApp(ROUTE);
+
+    await expect
+      .element(page.getByTestId('duration-presto_task').first(), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+
+    return { app, calls };
+  };
+
+  test(
+    'the list shows each task with its start, end and duration',
+    async () => {
+      await open([taskRun(NEWEST_RUN)]);
+
+      for (const column of ['Start Time', 'End Time', 'Duration']) {
+        await expect
+          .element(listTable().getByRole('columnheader', { name: column }))
+          .toBeVisible();
+      }
+      for (const { name } of TASKS) {
+        await expect
+          .element(listTable().getByTestId(`duration-${name}`))
+          .toHaveTextContent('10m');
+      }
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'the tree lists every task beside one marker per task',
+    async () => {
+      await open([taskRun(NEWEST_RUN)]);
+
+      await userEvent.click(
+        page.getByTestId('radio-switch').getByText('Tree', { exact: true })
+      );
+
+      const trees = page.getByRole('treegrid', { name: 'Tasks', exact: true });
+
+      await expect.poll(() => trees.elements().length).toBe(2);
+
+      const [labels, markers] = trees.elements();
+      for (const { name } of TASKS) {
+        expect(labels.textContent).toContain(name);
+      }
+
+      expect(
+        markers.querySelectorAll('.execution-node-container')
+      ).toHaveLength(TASKS.length);
+    },
+    scaled(90_000)
+  );
+
+  test(
+    'a status filter shows the run the server returns and survives a reload',
+    async () => {
+      const failedRun = taskRun(NEWEST_RUN, { presto_task: 'Failed' });
+      const { app, calls } = await open([
+        failedRun,
+        taskRun(NEWEST_RUN - 60_000),
+      ]);
+      // The server narrows a run to its tasks in the asked status
+      // (PipelineResourceIT#list_pipelineStatuses_byTaskStatus_200_OK).
+      worker.use(
+        http.get(STATUS_PATH, ({ request }) => {
+          const url = new URL(request.url);
+          if (url.searchParams.get('taskStatus') !== 'Failed') {
+            return undefined;
+          }
+          calls.push(url);
+
+          return HttpResponse.json({
+            data: [
+              {
+                ...failedRun,
+                taskStatus: failedRun.taskStatus.filter(
+                  ({ executionStatus }) => executionStatus === 'Failed'
+                ),
+              },
+            ],
+            paging: { total: 1 },
+          });
+        })
+      );
+
+      const expectFailedOnly = async () => {
+        await expect
+          .element(page.getByTestId('status-button'))
+          .toHaveTextContent('Failed');
+        await expect
+          .element(listTable().getByTestId('duration-snowflake_task'))
+          .not.toBeInTheDocument();
+        await expect
+          .element(listTable().getByTestId('duration-presto_task'))
+          .toBeVisible();
+        expect(last(calls).searchParams.get('taskStatus')).toBe('Failed');
+      };
+
+      await userEvent.click(page.getByTestId('status-button'));
+      await userEvent.click(
+        page.getByRole('menuitemradio', { name: 'Failed' })
+      );
+      await expectFailedOnly();
+
+      const before = calls.length;
+      await app.unmount();
+      await renderApp(currentUrl());
+
+      await expect.poll(() => calls.length).toBeGreaterThan(before);
+
+      await expectFailedOnly();
     },
     scaled(90_000)
   );
