@@ -179,8 +179,9 @@ class ParentChangeTest {
   }
 
   // A term moved from the glossary's root under a term: the glossary passed down what it left,
-  // the new parent what it joined. Its repository applies inheritance as the real one does:
-  // reviewers merge, owners fill only an empty value.
+  // the new parent what it joined. Its repository stands in for the real inheritance with what
+  // these cases need: the term holds the parent's reviewers (none of its own), and the parent's
+  // owners only while it has none of its own.
   private static MockedStatic<Entity> termMovedBetween(
       Passed left, Passed joined, List<EntityReference> ownOwners) {
     GlossaryTerm moved =

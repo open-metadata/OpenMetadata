@@ -164,10 +164,10 @@ public record ParentChange(
     } catch (RuntimeException e) {
       LOG.warn(
           "Could not compare what {} {} inherited before and after its move; its children see"
-              + " every inherited field change: {}",
+              + " every inherited field change",
           event.getEntityType(),
           event.getEntityFullyQualifiedName(),
-          e.getMessage());
+          e);
     }
     return changed;
   }
