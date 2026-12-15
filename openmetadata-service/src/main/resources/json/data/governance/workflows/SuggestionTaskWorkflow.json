@@ -27,8 +27,7 @@
         "assignees": {
           "addReviewers": true,
           "addOwners": false,
-          "cascadeOwners": true,
-          "emptyAssigneeStrategy": "assignAdmins",
+          "emptyAssigneeStrategy": "serviceAndDomainOwners",
           "candidates": []
         },
         "approvalThreshold": 1,
