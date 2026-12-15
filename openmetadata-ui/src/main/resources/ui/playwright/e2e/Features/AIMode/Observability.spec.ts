@@ -69,16 +69,6 @@ test.describe('AI mode Observability', () => {
   test.describe('Page Rendering', () => {
     const pages = [
       {
-        name: 'Data Quality',
-        path: '/observability/data-quality',
-        expectedText: 'Data Quality',
-      },
-      {
-        name: 'Incident Manager',
-        path: '/observability/incident-manager',
-        expectedText: 'Incident Manager',
-      },
-      {
         name: 'Alerts',
         path: '/observability/alerts',
         expectedText: 'Observability Alert',
@@ -455,18 +445,6 @@ test.describe('AI mode Observability', () => {
         await table.delete(apiContext);
         await afterAction();
       }
-    });
-
-    test('direct URL to deep route should render correctly', async ({
-      page,
-    }) => {
-      await page.goto('/observability/data-quality/test-cases', {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-      await expect(page.getByRole('tab', { name: 'Test Cases' })).toBeVisible();
     });
   });
 

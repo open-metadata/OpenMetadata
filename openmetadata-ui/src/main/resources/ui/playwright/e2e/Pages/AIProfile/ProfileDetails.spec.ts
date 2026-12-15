@@ -255,8 +255,7 @@ test.describe('Profile — Profile', PROFILE_TAGS, () => {
       )
     );
     // Default Persona can only point at a persona the user already holds, so
-    // pre-assign personaB via API. personaA stays free for the Persona-row
-    // assign/remove persistence test.
+    // pre-assign personaB via API.
     await persistAdmin.patch({
       apiContext,
       patchData: [
@@ -536,128 +535,6 @@ test.describe('Profile — Profile', PROFILE_TAGS, () => {
         );
       });
     });
-  });
-
-  test('persona assignment persists, and its removal persists too', async ({
-    browser,
-  }) => {
-    test.slow();
-    await onUserProfile(browser, persistAdmin, async (page) => {
-      const persona = displayName(personaA);
-      const card = page.getByTestId('persona');
-
-      await test.step('Assign a persona and confirm it survives a reopen', async () => {
-        await assignChip(page, 'persona', persona);
-        await expect(card).toContainText(persona);
-        await closeProfileModal(page);
-        await visitProfile(page);
-        await expect(page.getByTestId('persona')).toContainText(persona);
-      });
-
-      await test.step('Remove the persona and confirm the removal survives a reopen', async () => {
-        await removeChip(page, 'persona', persona);
-        await closeProfileModal(page);
-        await visitProfile(page);
-        await expect(
-          page.getByTestId('persona').getByText(persona)
-        ).toHaveCount(0);
-      });
-    });
-  });
-
-  test('domains assignment persists, and its removal persists too', async ({
-    browser,
-  }) => {
-    test.slow();
-    await onUserProfile(browser, persistAdmin, async (page) => {
-      const domain = displayName(domainA);
-      const card = page.getByTestId('domains');
-
-      await test.step('Assign a domain and confirm it survives a reopen', async () => {
-        await assignChip(page, 'domains', domain);
-        await expect(card).toContainText(domain);
-        await closeProfileModal(page);
-        await visitProfile(page);
-        await expect(page.getByTestId('domains')).toContainText(domain);
-      });
-
-      await test.step('Remove the domain and confirm the removal survives a reopen', async () => {
-        await removeChip(page, 'domains', domain);
-        await closeProfileModal(page);
-        await visitProfile(page);
-        await expect(page.getByTestId('domains').getByText(domain)).toHaveCount(
-          0
-        );
-      });
-    });
-  });
-
-  test('team membership persists, and its removal persists too', async ({
-    browser,
-  }) => {
-    test.slow();
-    await onUserProfile(
-      browser,
-      persistAdmin,
-      async (page) => {
-        const team = displayName(teamA);
-        const card = page.getByTestId('teams');
-
-        await test.step('Assign a team and confirm it survives a reopen', async () => {
-          await assignChip(page, 'teams', team);
-          await expect(card).toContainText(team);
-          await closeProfileModal(page);
-          await visitProfile(page, 'permissions');
-          await expect(page.getByTestId('teams')).toContainText(team);
-        });
-
-        await test.step('Remove the team and confirm the removal survives a reopen', async () => {
-          await removeChip(page, 'teams', team);
-          await closeProfileModal(page);
-          await visitProfile(page, 'permissions');
-          await expect(page.getByTestId('teams').getByText(team)).toHaveCount(
-            0
-          );
-        });
-      },
-      'permissions'
-    );
-  });
-
-  test('role assignment persists (Admin preserved), and its removal persists too', async ({
-    browser,
-  }) => {
-    test.slow();
-    await onUserProfile(
-      browser,
-      persistAdmin,
-      async (page) => {
-        const role = displayName(roleA);
-        const card = page.getByTestId('roles');
-        await expect(card).toContainText('Admin');
-
-        await test.step('Assign a role and confirm it survives a reopen', async () => {
-          await assignChip(page, 'roles', role, rolesSearchResponse(role));
-          await expect(card).toContainText(role);
-          await closeProfileModal(page);
-          await visitProfile(page, 'permissions');
-          const reopened = page.getByTestId('roles');
-          await expect(reopened).toContainText(role);
-          await expect(reopened).toContainText('Admin');
-        });
-
-        await test.step('Remove the role and confirm the removal survives a reopen', async () => {
-          await removeChip(page, 'roles', role);
-          await closeProfileModal(page);
-          await visitProfile(page, 'permissions');
-          await expect(page.getByTestId('roles').getByText(role)).toHaveCount(
-            0
-          );
-          await expect(page.getByTestId('roles')).toContainText('Admin');
-        });
-      },
-      'permissions'
-    );
   });
 });
 

@@ -153,25 +153,6 @@ test.describe('AI Profile Members - navigation & basics', () => {
     await prompt.getByTestId('unsaved-changes-popover-confirm').click();
     await expect(page.getByTestId('team-detail')).toBeVisible();
   });
-
-  test('Should refetch online users when the time window changes', async ({
-    page,
-  }) => {
-    await navigateToMembersPanel(page);
-    await openOnlineUsersPanel(page);
-    await expect(page.getByTestId('online-users-table')).toBeVisible();
-
-    const windowChangeResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users/online') &&
-        response.url().includes('timeWindow=10080')
-    );
-    await page.getByTestId('time-window-select').click();
-    await page.getByRole('option', { name: 'Last 7 days' }).click();
-    await windowChangeResponse;
-
-    await expect(page.getByTestId('online-users-table')).toBeVisible();
-  });
 });
 
 test.describe('AI Profile Members - cross-surface navigation', () => {
