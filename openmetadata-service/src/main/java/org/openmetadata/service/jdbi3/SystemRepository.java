@@ -914,6 +914,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
   /**
    * Refuses a value the settings reads cannot map back to its type, such as an unknown enum value:
    * once stored, it would hide the setting from every read and fail every later write.
+   * ADR:2026-12-15-a-setting-is-stored-only-if-its-read-maps-it
    */
   private static String readableStorageJsonOf(final Settings setting) {
     final String json = storageJsonOf(setting);
