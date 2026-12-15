@@ -686,9 +686,9 @@ dependencies = [
     { name = "a2wsgi" },
     { name = "aiosqlite" },
     { name = "alembic" },
-    { name = "apache-airflow-providers-common-compat", version = "1.22.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-io", version = "1.10.1", source = { registry = "https://pypi.org/simple" } },
-    { name = "apache-airflow-providers-common-sql", version = "2.3.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-sql", version = "3.2.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-smtp", version = "3.2.2", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-standard", version = "1.20.1", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-task-sdk", version = "1.4.0", source = { registry = "https://pypi.org/simple" } },
@@ -773,7 +773,7 @@ wheels = [
 
 [[package]]
 name = "apache-airflow-providers-common-compat"
-version = "1.22.0"
+version = "1.23.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -786,9 +786,9 @@ dependencies = [
     { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "asgiref" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f8/ae/e6019988b3f4ea6607a2cc8e9ce779dbd4b4871a7ce4739b5cfda82df761/apache_airflow_providers_common_compat-1.22.0.tar.gz", hash = "sha256:b57f853d0fdbbff38f9ae9deddb95e307186f5c2818044816b667b17ba401d89", size = 56455, upload-time = "2026-10-17T18:10:53.261Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/84/fb/4ffc23f418bbcae1ae60b1a2dc628d3a8875d877d40e84dae0d6cb2f5bbc/apache_airflow_providers_common_compat-1.23.1.tar.gz", hash = "sha256:b1c31d63a37ac0adf8f6683d86692eddc645c91955b7f4c446f5ded547559fec", size = 59662, upload-time = "2026-11-09T18:25:37.746Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0b/a3/5f32cbb8ff037d7c00f26e1866de9dbcdf8732accb0ed6f9920b5e3424ca/apache_airflow_providers_common_compat-1.22.0-py3-none-any.whl", hash = "sha256:1731a4916c17e45c0460ee05a9c67b9ba186876e31faa007afdd10989fd64b10", size = 50905, upload-time = "2026-10-17T18:10:47.642Z" },
+    { url = "https://files.pythonhosted.org/packages/58/70/5ae286a540f7fd19b2b6c2d4ad183938a11a45e0cbdf4cb4ef0dbf124aaf/apache_airflow_providers_common_compat-1.23.1-py3-none-any.whl", hash = "sha256:43bf19e4914bcfda75d63eef4095638b7a205d1e0bd433b2e980e93e209cb8fd", size = 52867, upload-time = "2026-11-09T18:25:00.358Z" },
 ]
 
 [[package]]
@@ -820,7 +820,7 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "apache-airflow-providers-common-compat", version = "1.22.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ce/92/2f24b81c68e7bd44d8caedc7a7cc5e98c0e1728cd2561f40752e619fd160/apache_airflow_providers_common_io-1.10.1.tar.gz", hash = "sha256:375c39def9c715951a0b373d1a5038d1e74a6a3e5a7a469834b33c2d2e86c8b6", size = 29924, upload-time = "2026-10-13T11:03:18.881Z" }
 wheels = [
@@ -848,7 +848,7 @@ wheels = [
 
 [[package]]
 name = "apache-airflow-providers-common-sql"
-version = "2.3.0"
+version = "3.2.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -859,14 +859,14 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "apache-airflow-providers-common-compat", version = "1.22.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
     { name = "methodtools" },
     { name = "more-itertools" },
     { name = "sqlparse" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/38/36/882c8b67bc7793500782c6d1f802d4dafe4ddd22b99723232f3fb424bfb3/apache_airflow_providers_common_sql-2.3.0.tar.gz", hash = "sha256:2e146e34a1876be1cfb072094c313cfcccc70e445e8f33507965cff794802b66", size = 158783, upload-time = "2026-10-13T11:03:20.444Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/06/66/15aa0fd5f457d09aada343da95d39360b911caf00373b4b402773ae80268/apache_airflow_providers_common_sql-3.2.0.tar.gz", hash = "sha256:97470aa0c54efa8c97af5a7bb81c0290b65c7782e8a2aad96c3c95028291a9d6", size = 170964, upload-time = "2026-12-08T20:00:30.535Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/06/1c75e9198fdd4824abd28616eac514480494c1a4ee98580f0eab1839e7b8/apache_airflow_providers_common_sql-2.3.0-py3-none-any.whl", hash = "sha256:93c67ed32ca6225067f4a0b6e2e85e979e33a54db7a4ada35a16db41751b55f0", size = 101605, upload-time = "2026-10-13T11:01:31.401Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/71/3412ad8e4a7f5fb52173c6fdc7209a26f1fa29ea82a2b78ac2f7b29f1546/apache_airflow_providers_common_sql-3.2.0-py3-none-any.whl", hash = "sha256:dca29059d03ee498e3cf383f7a666ea5fcaaf614bef45341166b6090676958dc", size = 105892, upload-time = "2026-12-08T19:59:49.47Z" },
 ]
 
 [[package]]
@@ -900,8 +900,8 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "apache-airflow-providers-common-compat", version = "1.22.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "apache-airflow-providers-common-sql", version = "2.3.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-sql", version = "3.2.0", source = { registry = "https://pypi.org/simple" } },
     { name = "elasticsearch" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ef/92/c7453c408b11fcc292590cea7ce40b9fb9e3a8914f8709069ee008584da4/apache_airflow_providers_elasticsearch-6.9.2.tar.gz", hash = "sha256:74e7317145e756028a959c5ea90c9160a93d14f117ca7a4cf8ae1def4317783b", size = 90910, upload-time = "2026-10-13T11:03:27.676Z" }
@@ -944,7 +944,7 @@ resolution-markers = [
 dependencies = [
     { name = "aiohttp" },
     { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "apache-airflow-providers-common-compat", version = "1.22.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
     { name = "asgiref" },
     { name = "pydantic" },
     { name = "requests" },
@@ -985,7 +985,7 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "apache-airflow-providers-common-compat", version = "1.22.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
     { name = "opensearch-py" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/df/ba/91536e29ea82adde19ae6a5cc77738fedc9923fc722e181767e8bf9c2174/apache_airflow_providers_opensearch-1.14.0.tar.gz", hash = "sha256:24b46ed5fb1690423d723631dc5cebdc1af898245b19322f5e4ca6640555c1bb", size = 57589, upload-time = "2026-10-13T11:03:54.415Z" }
@@ -1024,7 +1024,7 @@ resolution-markers = [
 dependencies = [
     { name = "aiosmtplib" },
     { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "apache-airflow-providers-common-compat", version = "1.22.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/3d/b2/c234a7fc1fafeb2a2faab71bed775841889ca30132dc9436ea098c42769f/apache_airflow_providers_smtp-3.2.2.tar.gz", hash = "sha256:bddbfcf118e77e4ab01f95bc48504a7fc31e5b13c682ddd5699b7b49ce40deec", size = 56622, upload-time = "2026-11-23T19:17:00.705Z" }
 wheels = [
@@ -1060,7 +1060,7 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "apache-airflow-providers-common-compat", version = "1.22.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-common-compat", version = "1.23.1", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/72/88/4841dc0238a066da7875dbce63bf06117182f8b56acb4a5417cf2c43cc08/apache_airflow_providers_standard-1.20.1.tar.gz", hash = "sha256:fe54e9983618ce2f17a61c45c41553da279d68494722d8e387c9779a74606fa1", size = 227786, upload-time = "2026-10-13T11:04:13.144Z" }
 wheels = [
