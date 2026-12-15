@@ -34,7 +34,9 @@ retry waits per dataset on a throttled run. A subsequent ingestion run can colle
 
 With admin APIs, an HTTP 404 in a workspace with no successful history read in the run skips the
 history reads for the rest of that workspace's models. Once a read in the workspace succeeds, a
-404 concerns only its own model.
+404 concerns only its own model. The client remembers this for at most 1,000 workspaces, which
+bounds memory on large tenants without changing the outcome: workspaces are read one at a time, so
+the workspace being read is never the one dropped.
 
 If history is unavailable or has no valid successful completion, emit no update observation.
 The shared lifecycle merge preserves a newer stored observation across repeated ingestion.
