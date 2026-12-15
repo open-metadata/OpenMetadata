@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -855,25 +856,58 @@ public class PermissionsResourceIT {
         Map.of(
             MetadataOperation.VIEW_BASIC, Permission.Access.DENY,
             MetadataOperation.VIEW_ALL, Permission.Access.ALLOW));
-    assertQueryAccess(
-        adminClient,
-        createPrincipalWithRules(
-            adminClient,
-            ns,
-            "queryViewIfOwner",
-            List.of(
-                new Rule()
-                    .withName("allowTableView")
-                    .withResources(List.of(Entity.TABLE))
-                    .withOperations(List.of(MetadataOperation.VIEW_ALL))
-                    .withEffect(Rule.Effect.ALLOW),
-                queryRule(
-                        "allowQueryViewIfOwner",
-                        Rule.Effect.ALLOW,
-                        List.of(MetadataOperation.VIEW_ALL, MetadataOperation.VIEW_BASIC))
-                    .withCondition("isOwner()")),
-            List.of()),
-        Map.of(MetadataOperation.VIEW_BASIC, Permission.Access.CONDITIONAL_ALLOW));
+    // Evaluated on its own: a user also inherits OrganizationPolicy, whose unconditional ViewAll
+    // rule outranks conditionalAllow, so only the policy's own answer shows the isOwner() rule.
+    final Policy ownerOnly =
+        adminClient
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(ns.prefix("queryViewIfOwner_policy"))
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("allowTableView")
+                                .withResources(List.of(Entity.TABLE))
+                                .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                                .withEffect(Rule.Effect.ALLOW),
+                            queryRule(
+                                    "allowQueryViewIfOwner",
+                                    Rule.Effect.ALLOW,
+                                    List.of(
+                                        MetadataOperation.VIEW_ALL, MetadataOperation.VIEW_BASIC))
+                                .withCondition("isOwner()"))));
+    try {
+      assertEquals(
+          Permission.Access.CONDITIONAL_ALLOW.value(),
+          policyQueryAccess(adminClient, ownerOnly.getId(), MetadataOperation.VIEW_BASIC),
+          "an isOwner() rule on Query view answers conditionalAllow");
+    } finally {
+      adminClient.policies().delete(ownerOnly.getId().toString());
+    }
+  }
+
+  /** What {@code /permissions/policies} answers for {@code operation} on the Query resource. */
+  private static String policyQueryAccess(
+      OpenMetadataClient adminClient, UUID policyId, MetadataOperation operation) throws Exception {
+    final JsonNode resources =
+        OBJECT_MAPPER
+            .readTree(
+                adminClient
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET, "/v1/permissions/policies?ids=" + policyId, null))
+            .path("data");
+    for (JsonNode resource : resources) {
+      if (Entity.QUERY.equals(resource.path("resource").asText())) {
+        for (JsonNode permission : resource.path("permissions")) {
+          if (operation.value().equals(permission.path("operation").asText())) {
+            return permission.path("access").asText();
+          }
+        }
+      }
+    }
+    return null;
   }
 
   private void assertQueryAccess(
