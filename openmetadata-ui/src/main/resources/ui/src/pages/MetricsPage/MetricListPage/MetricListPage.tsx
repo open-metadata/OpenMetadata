@@ -101,6 +101,7 @@ import { usePageForSize } from '../../../hooks/paging/usePageForSize';
 import { useSavedPageSize } from '../../../hooks/paging/useSavedPageSize';
 import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useMetricHierarchy } from '../../../hooks/useMetricHierarchy';
+import { useMetricObservabilitySummaries } from '../../../hooks/useMetricObservabilitySummaries';
 import {
   deleteMetricAsync,
   exportMetricDetailsInCSV,
@@ -417,6 +418,11 @@ const MetricListPage = () => {
     () => realMetrics.map(({ id }) => id),
     [realMetrics]
   );
+  const healthById = useMetricObservabilitySummaries(selectableMetricIds, {
+    enabled: [hasViewPermission, visibleColumns.includes('health')].every(
+      Boolean
+    ),
+  });
   const selectedMetrics = useMemo(
     () => realMetrics.filter(({ id }) => selectedMetricIds.includes(id)),
     [realMetrics, selectedMetricIds]
@@ -1066,7 +1072,12 @@ const MetricListPage = () => {
       key: 'health',
       title: t(METRIC_COLUMN_LABEL_KEYS.health),
       width: 130,
-      render: (_, { row }) => <MetricListHealth metricId={row.id} />,
+      render: (_, { row }) => (
+        <MetricListHealth
+          healthState={healthById.get(row.id)}
+          metricId={row.id}
+        />
+      ),
     },
     {
       key: 'owners',
@@ -1153,7 +1164,10 @@ const MetricListPage = () => {
           <MetricStatusPill status={metric.entityStatus} />
         )}
         {visibleColumns.includes('health') && (
-          <MetricListHealth metricId={metric.id} />
+          <MetricListHealth
+            healthState={healthById.get(metric.id)}
+            metricId={metric.id}
+          />
         )}
         {visibleColumns.includes('owners') && renderOwners(metric.owners)}
       </Box>

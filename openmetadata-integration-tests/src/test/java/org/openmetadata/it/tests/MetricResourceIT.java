@@ -1800,6 +1800,22 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                           "/v1/metrics/" + restrictedParent.getId() + "/observability",
                           null,
                           Object.class));
+          JsonNode restrictedSummaries =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metrics/observability/summary?ids="
+                              + restrictedParent.getId()
+                              + ","
+                              + visibleChild.getId(),
+                          null,
+                          Object.class));
+          assertEquals(1, restrictedSummaries.size());
+          assertEquals(
+              visibleChild.getId().toString(),
+              restrictedSummaries.get(0).get("metric").get("id").asText());
           assertApiStatus(
               403,
               () ->
@@ -3445,6 +3461,129 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                     item.get("asset").get("id").asText(), item.get("direction").asText()));
     assertEquals("downstream", directions.get(downstream.getId().toString()));
     assertEquals("unrelated", directions.get(unrelated.getId().toString()));
+  }
+
+  @Test
+  void get_metricObservabilitySummaries_scoresEachMetricFromItsUpstreamTables(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = ShortStackFactory.table(ns);
+    Metric first = createEntity(createRequest(ns.prefix("obs_summary_first"), ns));
+    Metric second = createEntity(createRequest(ns.prefix("obs_summary_second"), ns));
+    Metric bare = createEntity(createRequest(ns.prefix("obs_summary_bare"), ns));
+    Metric linkedOnly = createEntity(createRequest(ns.prefix("obs_summary_linked"), ns));
+    Metric lineageOnly = createEntity(createRequest(ns.prefix("obs_summary_lineage"), ns));
+    Metric deletedLink = createEntity(createRequest(ns.prefix("obs_summary_deleted"), ns));
+    Table deletedTable = ShortStackFactory.table(ns);
+    linkUpstreamTable(client, first, table);
+    linkUpstreamTable(client, second, table);
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics/" + linkedOnly.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets().withAssets(List.of(table.getEntityReference().withType("table"))),
+            BulkOperationResult.class);
+    client
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(table.getEntityReference())
+                        .withToEntity(lineageOnly.getEntityReference())));
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics/" + deletedLink.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets()
+                .withAssets(List.of(deletedTable.getEntityReference().withType("table"))),
+            BulkOperationResult.class);
+    client.tables().delete(deletedTable.getId().toString(), Map.of());
+    TestCase passing =
+        TestCaseBuilder.create(client)
+            .name(ns.uniqueShortId() + "_pass")
+            .forColumn(table, "id")
+            .testDefinition("columnValuesToBeNotNull")
+            .create();
+    TestCase failing =
+        TestCaseBuilder.create(client)
+            .name(ns.uniqueShortId() + "_fail")
+            .forColumn(table, "v")
+            .testDefinition("columnValuesToBeNotNull")
+            .create();
+    long start = System.currentTimeMillis() - 10_000L;
+    client
+        .testCaseResults()
+        .create(passing.getFullyQualifiedName(), testResult(TestCaseStatus.Success, start));
+    client
+        .testCaseResults()
+        .create(failing.getFullyQualifiedName(), testResult(TestCaseStatus.Failed, start));
+
+    JsonNode summaries =
+        JSON.valueToTree(
+            client
+                .getHttpClient()
+                .execute(
+                    HttpMethod.GET,
+                    "/v1/metrics/observability/summary?ids="
+                        + String.join(
+                            ",",
+                            first.getId().toString(),
+                            second.getId().toString(),
+                            bare.getId().toString(),
+                            linkedOnly.getId().toString(),
+                            lineageOnly.getId().toString(),
+                            deletedLink.getId().toString(),
+                            UUID.randomUUID().toString()),
+                    null,
+                    Object.class));
+
+    Map<String, JsonNode> byId = new HashMap<>();
+    summaries.forEach(summary -> byId.put(summary.get("metric").get("id").asText(), summary));
+    assertEquals(6, byId.size());
+    for (Metric scored : List.of(first, second)) {
+      JsonNode summary = byId.get(scored.getId().toString());
+      assertEquals("Degraded", summary.get("health").asText());
+      assertEquals(50.0, summary.get("score").asDouble());
+      assertTrue(summary.path("tests").isEmpty());
+    }
+    assertEquals("Unknown", byId.get(bare.getId().toString()).get("health").asText());
+    assertEquals("NoLinkedAssets", byId.get(bare.getId().toString()).get("reasonCode").asText());
+    assertEquals(
+        "NoUpstreamTables", byId.get(linkedOnly.getId().toString()).get("reasonCode").asText());
+    assertEquals(
+        "NoLinkedAssets", byId.get(lineageOnly.getId().toString()).get("reasonCode").asText());
+    assertEquals(
+        "NoLinkedAssets", byId.get(deletedLink.getId().toString()).get("reasonCode").asText());
+    assertApiStatus(
+        400,
+        () ->
+            client
+                .getHttpClient()
+                .execute(
+                    HttpMethod.GET,
+                    "/v1/metrics/observability/summary?ids=not-a-uuid",
+                    null,
+                    Object.class));
+  }
+
+  private void linkUpstreamTable(OpenMetadataClient client, Metric metric, Table table) {
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics/" + metric.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets().withAssets(List.of(table.getEntityReference().withType("table"))),
+            BulkOperationResult.class);
+    client
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(table.getEntityReference())
+                        .withToEntity(metric.getEntityReference())));
   }
 
   @Test
