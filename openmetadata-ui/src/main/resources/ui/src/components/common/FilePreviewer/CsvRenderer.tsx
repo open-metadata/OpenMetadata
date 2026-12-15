@@ -60,7 +60,9 @@ const CsvRenderer = ({ content, fileName }: PreviewRendererProps) => {
             <Table.Row id={row.id} key={row.id}>
               {csv.columns.map((column, colIndex) => (
                 <Table.Cell key={column.id}>
-                  <Typography className="tw:whitespace-nowrap" size="text-sm">
+                  <Typography
+                    className="tw:block tw:w-max tw:max-w-96 tw:break-words"
+                    size="text-sm">
                     {row.cells[colIndex] ?? ''}
                   </Typography>
                 </Table.Cell>
