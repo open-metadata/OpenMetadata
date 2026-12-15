@@ -41,6 +41,7 @@ import {
   Persona,
   servePersona,
 } from '../fixtures/personas';
+import { serveSearch } from '../fixtures/search';
 import { TABLE_FQN } from '../fixtures/table';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
@@ -128,6 +129,8 @@ const V3: DataContract = {
 
 /** GET /dataContracts/{id}/versions: newest first, each version as its JSON. */
 const serveContractVersions = () => {
+  // The timeline author's hover card can query asset counts when it opens.
+  serveSearch({});
   const requests = { versions: 0 };
   worker.use(
     http.get('/api/v1/dataContracts/name/:fqn', () => HttpResponse.json(V3)),
