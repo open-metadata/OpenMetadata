@@ -118,11 +118,20 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
    * (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
    */
   protected List<EsLineageData> sortUpstreamByName(List<EsLineageData> upstreamEntities) {
-    List<EsLineageData> sorted = new ArrayList<>(upstreamEntities);
-    sorted.sort(
-        Comparator.comparing((EsLineageData data) -> entityNameOf(fromFqn(data)))
-            .thenComparing(AbstractLineageGraphBuilder::fromFqnHash));
-    return sorted;
+    return upstreamEntities.stream()
+        .map(data -> Map.entry(childSortKey(fromFqn(data), fromFqnHash(data)), data))
+        .sorted(Map.Entry.comparingByKey())
+        .map(Map.Entry::getValue)
+        .toList();
+  }
+
+  /**
+   * The key a node's children are ordered by: lower-cased name, then fqnHash. The separator sorts
+   * below every character, so a name orders before any longer name it prefixes.
+   */
+  static String childSortKey(String fqn, String fqnHash) {
+    String hash = nullOrEmpty(fqnHash) ? FullyQualifiedName.buildHash(fqn) : fqnHash;
+    return entityNameOf(fqn) + '\u0000' + hash;
   }
 
   private static String fromFqn(EsLineageData data) {
@@ -131,8 +140,7 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   }
 
   private static String fromFqnHash(EsLineageData data) {
-    String hash = data.getFromEntity() == null ? null : data.getFromEntity().getFqnHash();
-    return nullOrEmpty(hash) ? FullyQualifiedName.buildHash(fromFqn(data)) : hash;
+    return data.getFromEntity() == null ? null : data.getFromEntity().getFqnHash();
   }
 
   /** Lower-cased like the {@code name.keyword} normalizer the downstream search sorts on. */

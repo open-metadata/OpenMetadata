@@ -33,8 +33,8 @@ const loadElkLayout = async () => (await import('./ELKUtil/ELKUtil')).default;
 const isLoadMoreNode = (node: Node) =>
   node.type === EntityLineageNodeType.LOAD_MORE;
 
-// Code-point order, as the search engine sorts keyword fields; localeCompare
-// would disagree with the server on accented and other non-ASCII names.
+// Binary order, like the server's keyword sort; localeCompare would disagree
+// with it on accented and other non-ASCII names.
 const compareCodePoints = (a: string, b: string) =>
   a < b ? -1 : Number(a > b);
 
