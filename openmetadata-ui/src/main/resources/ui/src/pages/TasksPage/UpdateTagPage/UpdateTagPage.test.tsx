@@ -314,6 +314,7 @@ describe('UpdateTagPage', () => {
     const { getColumnObjectByPath } = jest.requireMock(
       '../../../utils/TaskFieldUtils'
     );
+    const stubImplementation = getColumnObjectByPath.getMockImplementation();
     getColumnObjectByPath.mockImplementation(
       jest.requireActual('../../../utils/TaskFieldUtils').getColumnObjectByPath
     );
@@ -343,6 +344,7 @@ describe('UpdateTagPage', () => {
       );
     } finally {
       mockSearch = DEFAULT_SEARCH;
+      getColumnObjectByPath.mockImplementation(stubImplementation);
     }
   });
 });
