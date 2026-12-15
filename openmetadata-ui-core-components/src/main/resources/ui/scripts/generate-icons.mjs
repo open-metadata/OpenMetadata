@@ -195,6 +195,11 @@ const removeLinecapLinejoin = {
   params: { attrs: ['stroke-linecap', 'stroke-linejoin'] },
 };
 
+// Depth inside <mask> while SVGO walks an icon; enter/exit always pair, so it
+// is back to 0 after every file. Mask colors encode visibility, not theme
+// color (black cuts a shape out), so they must not become currentColor.
+let maskDepth = 0;
+
 /** SVGO config for regular icons — also replaces hardcoded hex colors with currentColor. */
 const svgoRegularConfig = (iconBaseName) => ({
   multipass: true,
@@ -207,7 +212,18 @@ const svgoRegularConfig = (iconBaseName) => ({
       name: 'replaceHardcodedColors',
       fn: () => ({
         element: {
+          exit: (node) => {
+            if (node.name === 'mask') {
+              maskDepth--;
+            }
+          },
           enter: (node) => {
+            if (node.name === 'mask') {
+              maskDepth++;
+            }
+            if (maskDepth > 0) {
+              return;
+            }
             const HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
             // preset-default's convertColors already rewrote `white` to `#fff`
             // by the time this runs, so match the hex forms too — otherwise the

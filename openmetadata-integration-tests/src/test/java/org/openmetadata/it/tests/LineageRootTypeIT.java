@@ -27,6 +27,7 @@ import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.LineageCsvExport;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -38,6 +39,7 @@ import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DashboardService;
+import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.LineageDetails;
@@ -207,12 +209,31 @@ public class LineageRootTypeIT {
   }
 
   @Test
-  void anOrphanDocumentSharingTheRootsTypeAndFqnDoesNotDisplaceTheRoot(TestNamespace ns) {
+  void anOrphanDocumentSharingTheRootsTypeAndFqnDoesNotDisplaceTheRoot(TestNamespace ns)
+      throws Exception {
     assumeTrue(!OssTestServer.isExternalMode(), "Writes a search document directly");
     String schema = DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName();
     Table root = TableTestFactory.createWithName(ns, schema, "orphaned_root");
     Table downstream = TableTestFactory.createWithName(ns, schema, "orphaned_down");
-    addEdge(root.getEntityReference(), downstream.getEntityReference());
+    String columnPair =
+        root.getFullyQualifiedName() + ".id->" + downstream.getFullyQualifiedName() + ".id";
+    admin()
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(root.getEntityReference())
+                        .withToEntity(downstream.getEntityReference())
+                        .withLineageDetails(
+                            new LineageDetails()
+                                .withColumnsLineage(
+                                    List.of(
+                                        new ColumnLineage()
+                                            .withFromColumns(
+                                                List.of(root.getFullyQualifiedName() + ".id"))
+                                            .withToColumn(
+                                                downstream.getFullyQualifiedName() + ".id"))))));
     awaitIndexed(
         () ->
             assertTrue(
@@ -262,6 +283,12 @@ public class LineageRootTypeIT {
                       "1"))
               .path("nodes");
       assertTrue(page.has(downstream.getFullyQualifiedName()));
+      assertEquals(
+          List.of(columnPair),
+          LineageCsvExport.columnRows(Entity.TABLE, fqn, false, null).stream()
+              .map(row -> row.get("fromChildEntityFQN") + "->" + row.get("toChildEntityFQN"))
+              .toList(),
+          "column impact export");
       JsonNode scene =
           lineage(
               admin(),
