@@ -33,6 +33,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Response;
 import es.co.elastic.clients.transport.rest5_client.low_level.ResponseException;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -586,6 +587,70 @@ class ElasticSearchVectorServiceTest {
     assertEquals(
         "Elasticsearch request failed with status 503: {\"error\":\"unavailable\"}",
         failure.getCause().getMessage());
+  }
+
+  @Test
+  void strictPassageSearchReportsMemoryLookupFailure() throws Exception {
+    String parent = UUID.randomUUID().toString();
+    String hits =
+        """
+        {"hits":{"hits":[{"_source":{"entityType":"contextMemory","parentId":"%s",
+        "textToLLMContext":"sample"}}]}}
+        """
+            .formatted(parent);
+    answerByEndpointSuffix(Map.of("/_search", response(200, hits)));
+    var outage = new IllegalStateException("memory store unavailable");
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entities.when(() -> Entity.getEntityRepository(Entity.CONTEXT_MEMORY)).thenThrow(outage);
+      var failure =
+          assertThrows(
+              IOException.class,
+              () -> vectorService.requireChunkHitsByParent(parent, "sample", 2, null));
+      assertSame(outage, failure.getCause());
+      assertEquals(List.of(), vectorService.searchChunkHitsByParent(parent, "sample", 2, null));
+    }
+  }
+
+  @Test
+  void vectorSearchReportsMemoryLookupFailure() throws Exception {
+    String hits =
+        """
+        {"hits":{"total":{"value":2},"hits":[{"_source":{"entityType":"contextMemory",
+        "parentId":"%s"}}]}}
+        """
+            .formatted(UUID.randomUUID());
+    answerByEndpointSuffix(Map.of("/_search", response(200, hits)));
+    var outage = new IllegalStateException("memory store unavailable");
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entities.when(() -> Entity.getEntityRepository(Entity.CONTEXT_MEMORY)).thenThrow(outage);
+      var failure =
+          assertThrows(
+              RuntimeException.class, () -> vectorService.search("sample", Map.of(), 1, 0, 10, 0));
+      assertEquals("Vector search failed", failure.getMessage());
+      assertSame(outage, failure.getCause().getCause());
+    }
+    verify(mockRestClient, times(1)).performRequest(any(Request.class));
+  }
+
+  @Test
+  void vectorSearchOmitsTheTotalAndKeepsHasMoreAfterRefilling() throws Exception {
+    mockRestClientResponseSequence(
+        """
+        {"hits":{"total":{"value":3},"hits":[{"_source":{"entityType":"contextMemory",
+        "parentId":"unknown"}}]}}
+        """,
+        """
+        {"hits":{"total":{"value":3},"hits":[{"_source":{"parentId":"first"}},
+        {"_source":{"parentId":"second"}}]}}
+        """);
+
+    var page = vectorService.search("sample", Map.of(), 1, 0, 10, 0);
+
+    assertEquals("first", page.hits.getFirst().get("parentId"));
+    assertTrue(page.hasMore);
+    assertNull(page.totalHits);
   }
 
   @Test

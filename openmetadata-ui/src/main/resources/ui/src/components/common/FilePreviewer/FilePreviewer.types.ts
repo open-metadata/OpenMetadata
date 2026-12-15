@@ -34,6 +34,7 @@ export interface PreviewRendererProps {
 export enum PreviewRendererId {
   Markdown = 'markdown',
   Text = 'text',
+  Csv = 'csv',
   Pdf = 'pdf',
   Image = 'image',
   Unsupported = 'unsupported',
@@ -43,4 +44,10 @@ export interface ResolveRendererArgs {
   fileType?: FileType;
   fileExtension?: string;
   mimeType?: string;
+}
+
+export interface CsvPreview {
+  columns: { id: string; label: string }[];
+  rows: { id: string; cells: string[] }[];
+  isTruncated: boolean;
 }

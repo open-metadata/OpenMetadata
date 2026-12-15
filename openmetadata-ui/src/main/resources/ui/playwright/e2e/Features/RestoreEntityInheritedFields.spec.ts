@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { ServiceTypes } from '../../constant/settings';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -55,6 +56,21 @@ const SERVICE_ENTITY_TAB: Partial<Record<ServiceTypes, string>> = {
   [ServiceTypes.ML_MODEL_SERVICES]: 'ML Models',
   [ServiceTypes.STORAGE_SERVICES]: 'Containers',
   [ServiceTypes.SEARCH_SERVICES]: 'Search Indexes',
+};
+
+// What the restore keeps is the server's: one BaseEntityIT method per entity type.
+const RESTORE_IT: Record<string, string> = {
+  ApiEndpoint: 'APIEndpointResourceIT',
+  Table: 'TableResourceIT',
+  'Store Procedure': 'StoredProcedureResourceIT',
+  Dashboard: 'DashboardResourceIT',
+  Pipeline: 'PipelineResourceIT',
+  Topic: 'TopicResourceIT',
+  MlModel: 'MlModelResourceIT',
+  Container: 'ContainerResourceIT',
+  SearchIndex: 'SearchIndexResourceIT',
+  DashboardDataModel: 'DashboardDataModelResourceIT',
+  Chart: 'ChartResourceIT',
 };
 
 let domain: Domain;
@@ -102,101 +118,111 @@ entityFactories.forEach((createEntity) => {
       await redirectToHomePage(page);
     });
 
-    test('Validate restore with Inherited domain and data products assigned', async ({
-      page,
-    }) => {
-      test.slow();
+    test(
+      'Validate restore with Inherited domain and data products assigned',
+      migratedTo.javaIT(
+        `${
+          RESTORE_IT[entity.getType()]
+        }#delete_restore_keepsDomainInheritedFromParent`
+      ),
+      async ({ page }) => {
+        test.slow();
 
-      await entity.visitEntityPage(page);
+        await entity.visitEntityPage(page);
 
-      // Navigate to the parent entity page (which already exposes
-      // KnowledgePanel.DataProducts) and assign a domain there. For
-      // Table/StoredProcedure that parent is the database, for ApiEndpoint the
-      // API collection; every other entity uses the service crumb (the first
-      // crumb, which always stays inline). The DataAssetsHeader breadcrumb
-      // auto-collapses on narrow viewports, so intermediate crumbs are reached
-      // via the overflow-aware helper rather than by inline-link position.
-      let parentCrumbName: string | undefined;
-      if (
-        entity instanceof TableClass ||
-        entity instanceof StoredProcedureClass
-      ) {
-        parentCrumbName = entity.database.name;
-      } else if (entity instanceof ApiEndpointClass) {
-        parentCrumbName = entity.apiCollection.name;
-      }
-
-      if (parentCrumbName) {
-        await clickBreadcrumbAncestor(page, parentCrumbName);
-      } else {
-        await page.getByTestId('breadcrumb').getByRole('link').first().click();
-      }
-
-      await setDomain(page, domain.responseData);
-      await waitForAllLoadersToDisappear(page);
-
-      // Entities that navigate to a parent entity page (Table/StoredProcedure →
-      // database, ApiEndpoint → API collection) expose KnowledgePanel.DataProducts
-      // directly, so they skip this step. The rest land on the service crumb's
-      // management page, where the panel lives inside ServiceMainTabContent —
-      // reached via the entity-count tab (e.g. "Collections", "Dashboards").
-      if (!parentCrumbName && entity.serviceType) {
-        const tabLabel = SERVICE_ENTITY_TAB[entity.serviceType];
-
-        if (tabLabel) {
-          await page
-            .getByRole('tab', { name: new RegExp(tabLabel, 'i') })
-            .click();
-          await waitForAllLoadersToDisappear(page);
+        // Navigate to the parent entity page (which already exposes
+        // KnowledgePanel.DataProducts) and assign a domain there. For
+        // Table/StoredProcedure that parent is the database, for ApiEndpoint the
+        // API collection; every other entity uses the service crumb (the first
+        // crumb, which always stays inline). The DataAssetsHeader breadcrumb
+        // auto-collapses on narrow viewports, so intermediate crumbs are reached
+        // via the overflow-aware helper rather than by inline-link position.
+        let parentCrumbName: string | undefined;
+        if (
+          entity instanceof TableClass ||
+          entity instanceof StoredProcedureClass
+        ) {
+          parentCrumbName = entity.database.name;
+        } else if (entity instanceof ApiEndpointClass) {
+          parentCrumbName = entity.apiCollection.name;
         }
-      }
 
-      // Assign data product to the parent so the entity inherits it.
-      // Domain is directly assigned above, no polling needed.
-      await assignDataProduct(page, domain.responseData, [
-        dataProduct.responseData,
-      ]);
+        if (parentCrumbName) {
+          await clickBreadcrumbAncestor(page, parentCrumbName);
+        } else {
+          await page
+            .getByTestId('breadcrumb')
+            .getByRole('link')
+            .first()
+            .click();
+        }
 
-      // Back to entity; poll until the inherited domain propagates via ES.
-      await redirectToHomePage(page);
-      await entity.visitEntityPage(page);
+        await setDomain(page, domain.responseData);
+        await waitForAllLoadersToDisappear(page);
 
-      await expect
-        .poll(
-          async () => {
-            const entityResponse = waitForResponseWithStatus(
-              page,
-              (r) =>
-                r.request().method() === 'GET' &&
-                r.url().includes(`/api/v1/${entity.endpoint}/`),
-              200
-            );
-            await page.reload({ waitUntil: 'domcontentloaded' });
-            await entityResponse;
+        // Entities that navigate to a parent entity page (Table/StoredProcedure →
+        // database, ApiEndpoint → API collection) expose KnowledgePanel.DataProducts
+        // directly, so they skip this step. The rest land on the service crumb's
+        // management page, where the panel lives inside ServiceMainTabContent —
+        // reached via the entity-count tab (e.g. "Collections", "Dashboards").
+        if (!parentCrumbName && entity.serviceType) {
+          const tabLabel = SERVICE_ENTITY_TAB[entity.serviceType];
+
+          if (tabLabel) {
+            await page
+              .getByRole('tab', { name: new RegExp(tabLabel, 'i') })
+              .click();
             await waitForAllLoadersToDisappear(page);
-
-            return page
-              .getByTestId('domain-link')
-              .textContent()
-              .catch(() => null);
-          },
-          {
-            message: `Waiting for inherited domain "${domain.responseData.displayName}"`,
-            timeout: 120_000,
-            intervals: [3_000, 5_000, 10_000],
           }
-        )
-        .toContain(domain.responseData.displayName);
+        }
 
-      // Entity owns no domain or data products (both inherited from parent),
-      // so the backend restore check passes.
-      await softDeleteEntity(
-        page,
-        entity.entityResponseData.name,
-        entity.endpoint,
-        entity.entityResponseData?.['displayName'] ??
-          entity.entityResponseData.name
-      );
-    });
+        // Assign data product to the parent so the entity inherits it.
+        // Domain is directly assigned above, no polling needed.
+        await assignDataProduct(page, domain.responseData, [
+          dataProduct.responseData,
+        ]);
+
+        // Back to entity; poll until the inherited domain propagates via ES.
+        await redirectToHomePage(page);
+        await entity.visitEntityPage(page);
+
+        await expect
+          .poll(
+            async () => {
+              const entityResponse = waitForResponseWithStatus(
+                page,
+                (r) =>
+                  r.request().method() === 'GET' &&
+                  r.url().includes(`/api/v1/${entity.endpoint}/`),
+                200
+              );
+              await page.reload({ waitUntil: 'domcontentloaded' });
+              await entityResponse;
+              await waitForAllLoadersToDisappear(page);
+
+              return page
+                .getByTestId('domain-link')
+                .textContent()
+                .catch(() => null);
+            },
+            {
+              message: `Waiting for inherited domain "${domain.responseData.displayName}"`,
+              timeout: 120_000,
+              intervals: [3_000, 5_000, 10_000],
+            }
+          )
+          .toContain(domain.responseData.displayName);
+
+        // Entity owns no domain or data products (both inherited from parent),
+        // so the backend restore check passes.
+        await softDeleteEntity(
+          page,
+          entity.entityResponseData.name,
+          entity.endpoint,
+          entity.entityResponseData?.['displayName'] ??
+            entity.entityResponseData.name
+        );
+      }
+    );
   });
 });

@@ -10,11 +10,19 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Divider, Typography } from '@openmetadata/ui-core-components';
+import {
+  Badge,
+  Box,
+  Divider,
+  Input,
+  Typography,
+} from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useEntityTypeCustomProperties } from '../../../../hooks/useEntityTypeCustomProperties';
 import Loader from '../../Loader/Loader';
+import { CUSTOM_PROPERTIES_WIDGET_TITLE_MAX_LENGTH } from './CustomPropertiesWidget.constants';
 import { CustomPropertiesWidgetStyle } from './CustomPropertiesWidget.interface';
 import { withWidgetStyle } from './CustomPropertiesWidget.utils';
 import {
@@ -77,6 +85,8 @@ export const CustomPropertiesWidgetSettingsForm = ({
   const { customProperties, isLoading } =
     useEntityTypeCustomProperties(entityType);
   const hasStyle = Boolean(style);
+  const titleHeadingId = useId();
+  const titleDescriptionId = useId();
 
   const handleStyleChange = (nextStyle: CustomPropertiesWidgetStyle) => {
     onStyleChange(nextStyle);
@@ -118,6 +128,40 @@ export const CustomPropertiesWidgetSettingsForm = ({
       data-testid="custom-properties-widget-settings"
       direction="col"
       gap={6}>
+      <Box direction="col" gap={4}>
+        <Box direction="col" gap={1}>
+          <Box align="center" gap={2}>
+            <Typography
+              as="h3"
+              className="not-prose tw:m-0 tw:text-primary"
+              id={titleHeadingId}
+              size="text-sm"
+              weight="semibold">
+              {t('label.widget-title')}
+            </Typography>
+            <Badge color="brand" size="sm" type="pill-color">
+              {t('label.new')}
+            </Badge>
+          </Box>
+          <Typography color="secondary" id={titleDescriptionId} size="text-sm">
+            {t('message.custom-properties-widget-title-description', {
+              entity: t('label.custom-property-plural'),
+            })}
+          </Typography>
+        </Box>
+        <Input
+          aria-describedby={titleDescriptionId}
+          aria-labelledby={titleHeadingId}
+          autoComplete="off"
+          className="tw:max-w-md"
+          inputDataTestId="custom-properties-widget-title"
+          maxLength={CUSTOM_PROPERTIES_WIDGET_TITLE_MAX_LENGTH}
+          placeholder={t('label.custom-property-plural')}
+          value={value.title}
+          onChange={(title) => onChange({ ...value, title })}
+        />
+      </Box>
+      <Divider />
       <SettingsStep
         description={t('message.custom-properties-widget-style-description')}
         state={hasStyle ? 'done' : 'active'}
