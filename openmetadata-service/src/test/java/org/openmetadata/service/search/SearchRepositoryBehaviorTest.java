@@ -112,6 +112,7 @@ import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -125,6 +126,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.IndexingFailureRecorder
 import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
@@ -266,6 +268,7 @@ class SearchRepositoryBehaviorTest {
           Entity.DOMAIN,
           Entity.DATABASE_SERVICE,
           Entity.DATABASE,
+          Entity.DATABASE_SCHEMA,
           Entity.TEST_SUITE,
           Entity.TEST_CASE,
           Entity.GLOSSARY,
@@ -327,6 +330,7 @@ class SearchRepositoryBehaviorTest {
                 ? mock(QueryRepository.class)
                 : mock(EntityRepository.class);
         doReturn(descriptors).when(mockRepo).getSearchPropagationDescriptors();
+        doReturn(mock(EntityDAO.class)).when(mockRepo).getDao();
         doReturn(true).when(mockRepo).isSearchIndexable(any());
         repoMap.put(entityType, mockRepo);
         org.openmetadata.service.search.capability.EntityIndexCapabilityRegistry.register(
@@ -2956,6 +2960,42 @@ class SearchRepositoryBehaviorTest {
     assertTrue(updates.getLeft().contains("ctx._source.remove('disabled')"));
     assertEquals(List.of("suite1"), updates.getRight().get(Entity.FIELD_TEST_SUITES));
     assertEquals("Orders Table", updates.getRight().get(Entity.FIELD_DISPLAY_NAME));
+  }
+
+  @Test
+  void inheritedOwnerAndDomainChangesGuardBothWritesWithTheirOwnNearestSources() throws Exception {
+    EntityInterface<?> database = mockEntity(Entity.DATABASE, UUID.randomUUID(), "db");
+    when(database.getFullyQualifiedName()).thenReturn("svc.db");
+    EntityDAO<?> schemas = Entity.getEntityRepository(Entity.DATABASE_SCHEMA).getDao();
+    EntityDAO<?> tables = Entity.getEntityRepository(Entity.TABLE).getDao();
+    String schemaOwnerSource = UUID.randomUUID().toString();
+    String tableDomainSource = UUID.randomUUID().toString();
+    when(schemas.listDescendantIdsRelatedFrom(
+            "svc.db", Entity.DATABASE_SCHEMA, Relationship.OWNS, List.of(Entity.USER, Entity.TEAM)))
+        .thenReturn(List.of(schemaOwnerSource));
+    when(tables.listDescendantIdsRelatedFrom(
+            "svc.db", Entity.TABLE, Relationship.HAS, List.of(Entity.DOMAIN)))
+        .thenReturn(List.of(tableDomainSource));
+    ChangeDescription change =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS)),
+            List.of(new FieldChange().withName(Entity.FIELD_DOMAINS)),
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS)));
+
+    Pair<String, Map<String, Object>> updates = invokeGetInheritedFieldChanges(change, database);
+    String script = updates.getLeft();
+    assertEquals(
+        Map.of(Entity.DATABASE_SCHEMA, Map.of(schemaOwnerSource, true)),
+        updates.getRight().get("nearerOwners"));
+    assertEquals(
+        Map.of(Entity.TABLE, Map.of(tableDomainSource, true)),
+        updates.getRight().get("nearerDomains"));
+    String ownerGuard = "if (inheritsThroughParent(ctx._source, params.nearerOwners) && ";
+    String domainGuard = "if (inheritsThroughParent(ctx._source, params.nearerDomains) && ";
+    assertTrue(script.contains(ownerGuard + "ctx._source.owners != null)"));
+    assertTrue(script.contains(ownerGuard + "(ctx._source.owners == null ||"));
+    assertTrue(script.contains(domainGuard + "(ctx._source.domains == null ||"));
+    assertTrue(script.contains("source.getValue().containsKey(ancestor.id)"));
   }
 
   @Test

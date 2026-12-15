@@ -148,6 +148,10 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   (`UpstreamLineageEntries` via `SearchLineagePermissionFilter`), in one batch per response, not per
   hit and not in a new copy of the rule
   (ADR:2026-12-11-search-hits-name-only-the-lineage-the-caller-can-view).
+- **Inherited fields in derived records follow their canonical source.** When a background write
+  matches multiple levels of descendants, verify that each field still follows the closest
+  applicable source. Cover assignments, replacements and removals, including descendants behind
+  an intermediate override.
 - **Guards fail closed.** A guard rejects, or treats the caller as unprivileged, when its key input
   is absent:
   - an optional `type` parameter;

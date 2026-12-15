@@ -299,6 +299,51 @@ public interface EntityDAO<T extends EntityInterface<?>> {
         .toList();
   }
 
+  // A soft-deleted owner retains its relationship for a restore, while inheritance
+  // resolves only owners that can still be read.
+  @SqlQuery(
+      "SELECT e.id FROM <table> e WHERE e.fqnHash LIKE :prefix AND EXISTS ("
+          + "SELECT 1 FROM entity_relationship r WHERE r.toId = e.id AND r.toEntity = :entityType "
+          + "AND r.relation = :relation AND r.fromEntity = :fromType AND EXISTS ("
+          + "SELECT 1 FROM <sourceTable> s WHERE s.id = r.fromId <sourceCondition>))")
+  List<String> listIdsRelatedFromByPrefixHash(
+      @Define("table") String table,
+      @Bind("prefix") String prefix,
+      @Bind("entityType") String entityType,
+      @Bind("relation") int relation,
+      @Bind("fromType") String fromType,
+      @Define("sourceTable") String sourceTable,
+      @Define("sourceCondition") String sourceCondition);
+
+  default List<String> listDescendantIdsRelatedFrom(
+      String fqn, String entityType, Relationship relation, List<String> fromTypes) {
+    List<String> ids = List.of();
+    if (getNameHashColumn().equals("fqnHash")) {
+      String prefix = FullyQualifiedName.buildHash(fqn) + ".%";
+      ids =
+          fromTypes.stream()
+              .flatMap(
+                  fromType ->
+                      listIdsWithActiveSource(prefix, entityType, relation, fromType).stream())
+              .distinct()
+              .toList();
+    }
+    return ids;
+  }
+
+  private List<String> listIdsWithActiveSource(
+      String prefix, String entityType, Relationship relation, String fromType) {
+    EntityDAO<?> source = Entity.getEntityRepository(fromType).getDao();
+    return listIdsRelatedFromByPrefixHash(
+        getTableName(),
+        prefix,
+        entityType,
+        relation.ordinal(),
+        fromType,
+        source.getTableName(),
+        source.getCondition(Include.NON_DELETED));
+  }
+
   /**
    * Like {@link #listIdFqnByPrefixHash} but excludes soft-deleted rows. Used by the bulk
    * stale-deletion path which only considers currently-live entities when deciding what the

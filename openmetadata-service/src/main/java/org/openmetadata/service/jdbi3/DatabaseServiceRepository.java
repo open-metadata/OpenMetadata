@@ -57,6 +57,7 @@ import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.resources.services.database.DatabaseServiceResource;
+import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -72,6 +73,14 @@ public class DatabaseServiceRepository
         "",
         ServiceType.DATABASE);
     supportsSearch = true;
+  }
+
+  @Override
+  public List<PropagationDescriptor> getSearchPropagationDescriptors() {
+    // A database inherits the service's domains, and starts a separate owner inheritance chain.
+    return super.getSearchPropagationDescriptors().stream()
+        .filter(descriptor -> !Entity.FIELD_OWNERS.equals(descriptor.fieldName()))
+        .toList();
   }
 
   @Override
