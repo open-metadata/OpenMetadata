@@ -144,16 +144,16 @@ class McpServerRepositoryTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void testPreparePreservesConnectionConfig(boolean update) {
+  void testPrepareMasksConnectionConfig(boolean update) {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       final McpServerRepository repo = createRepo(entityMock);
       final McpServer server =
           new McpServer().withName("credentials").withConnectionConfig(connectionWithCredentials());
 
       repo.prepare(server, update);
-      assertEquals(connectionWithCredentials(), server.getConnectionConfig());
+      assertMaskedConnection(server.getConnectionConfig());
       repo.prepare(server, update);
-      assertEquals(connectionWithCredentials(), server.getConnectionConfig());
+      assertMaskedConnection(server.getConnectionConfig());
     }
   }
 

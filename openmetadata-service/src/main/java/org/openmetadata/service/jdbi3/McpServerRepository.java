@@ -81,11 +81,17 @@ public class McpServerRepository extends EntityRepository<McpServer> {
     updated.withService(original.getService());
   }
 
+  /**
+   * The connection is saved masked: its values are never used once saved, and a value never saved
+   * cannot be read back. Every save passes here, so it is masked before the change is recorded.
+   * ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
+   */
   @Override
   public void prepare(McpServer mcpServer, boolean update) {
     if (mcpServer.getService() != null) {
       populateService(mcpServer);
     }
+    McpServerMasker.maskConnectionConfig(mcpServer.getConnectionConfig());
     AIAssetStatusSync.sync(mcpServer);
   }
 
