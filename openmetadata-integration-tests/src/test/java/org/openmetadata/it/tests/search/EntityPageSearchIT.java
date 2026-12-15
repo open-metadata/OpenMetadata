@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.openmetadata.it.tests.search.SearchAssetFixtures.ALL_INDEX;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.DATA_ASSET_INDEX;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.DELETED;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.awaitExactIds;
@@ -136,6 +137,29 @@ class EntityPageSearchIT {
         .getHttpClient()
         .execute(HttpMethod.DELETE, followers + "/" + follower, null, ChangeEvent.class);
     awaitExactIds(asset + " un-followed", followed, List.of());
+  }
+
+  /**
+   * A follow puts the service in the search the profile Following tab runs, over every index; an
+   * un-follow takes it out.
+   */
+  @ParameterizedTest
+  @EnumSource(FollowedService.class)
+  void followedServiceIsInItsFollowersSearchUntilUnfollowed(
+      FollowedService service, TestNamespace ns) {
+    String id = service.create(ns).getId().toString();
+    UUID follower = createOwner(ns).getId();
+    String followers = "/v1/services/" + service.collection + "/" + id + "/followers";
+    Map<String, Object> followed =
+        pinned(must(List.of(term(FOLLOWERS_FIELD, follower.toString()))), List.of(id));
+
+    client().getHttpClient().execute(HttpMethod.PUT, followers, follower, ChangeEvent.class);
+    awaitExactIds(ALL_INDEX, service + " followed", followed, List.of(id));
+
+    client()
+        .getHttpClient()
+        .execute(HttpMethod.DELETE, followers + "/" + follower, null, ChangeEvent.class);
+    awaitExactIds(ALL_INDEX, service + " un-followed", followed, List.of());
   }
 
   private static List<String> followersOf(String id) {
