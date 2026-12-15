@@ -488,13 +488,15 @@ class ChangeRequestResourceIT {
     }
     String single = taskJsonAs(SdkClients.user3Client(), task.getId());
     String listed = openEntityTasksJsonAs(SdkClients.user3Client(), fqn);
-    String commented =
-        JsonUtils.pojoToJson(
+    // A comment's response carries the whole task, so commenting is refused rather than redacted.
+    assertThrows(
+        ForbiddenException.class,
+        () ->
             SdkClients.user3Client()
                 .tasks()
                 .addComment(task.getId().toString(), "Looks fine to me"));
     assertTrue(listed.contains(task.getId().toString()));
-    for (String body : List.of(single, listed, commented)) {
+    for (String body : List.of(single, listed)) {
       assertFalse(body.contains(staged));
       assertFalse(body.contains(requestId.toString()));
     }
