@@ -109,10 +109,8 @@ describe(
   'Database service permissions under isOwner()',
   suiteTimeout(120_000),
   () => {
-    test.each([
-      ['a role with Create on databaseService', SERVICE_CREATOR, true],
-      ['a role with only ViewAll', DATA_CONSUMER, false],
-    ] as const)('%s: Add Service shown %s', async (_, persona, canCreate) => {
+    /** Opens the database services list as `persona`, with no services. */
+    const openServicesList = async (persona: Persona) => {
       servePersona(persona);
       worker.use(
         http.get('/api/v1/services/databaseServices', () =>
@@ -126,19 +124,10 @@ describe(
           timeout: scaled(60_000),
         })
         .toBeVisible();
+    };
 
-      await networkIdle();
-
-      if (!canCreate) {
-        // The permission provider renders nothing but a loader until the
-        // user's permissions arrive, so the visible container means the
-        // button's permission check has already run.
-        await expect
-          .element(page.getByTestId('add-service-button'))
-          .not.toBeInTheDocument();
-
-        return;
-      }
+    test('a role with Create on databaseService: Add Service opens add-service', async () => {
+      await openServicesList(SERVICE_CREATOR);
 
       await userEvent.click(page.getByTestId('add-service-button'));
 
@@ -146,6 +135,25 @@ describe(
       await expect
         .element(page.getByTestId('Mysql'), { timeout: scaled(60_000) })
         .toBeVisible();
+    });
+
+    test('a role with only ViewAll: no Add Service button', async () => {
+      await openServicesList(DATA_CONSUMER);
+
+      // The header shows a skeleton in the button's place while it fetches
+      // the pipeline service status; the button's permission check renders
+      // only once that is done.
+      await expect
+        .poll(() =>
+          page.getByTestId('header').element().querySelector('.button-skeleton')
+        )
+        .toBeNull();
+
+      await networkIdle();
+
+      await expect
+        .element(page.getByTestId('add-service-button'))
+        .not.toBeInTheDocument();
     });
 
     test.each([
