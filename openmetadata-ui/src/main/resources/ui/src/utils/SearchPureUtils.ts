@@ -284,6 +284,16 @@ export const getTermQuery = (
   };
 };
 
+/**
+ * The assets a user follows. A column document copies its table's followers,
+ * but a column cannot be followed on its own: without the exclusion a
+ * followed table brings every one of its columns along.
+ */
+export const getFollowedAssetsQuery = (userId: string) =>
+  getTermQuery({ followers: userId }, 'should', 1, {
+    mustNotTerms: { entityType: EntityType.TABLE_COLUMN },
+  });
+
 // One option shape for tag-like entities (tiers, tags, certifications).
 export const toTagSelectOptions = (
   tags: Array<{
