@@ -60,12 +60,31 @@ export const memoryOf = (
   ...overrides,
 });
 
-const SORT_KEYS: Record<string, (memory: ContextMemory) => number | string> = {
-  updatedAt: (memory) => memory.updatedAt ?? 0,
-  appliedCount: (memory) => memory.appliedCount ?? 0,
-  usageCount: (memory) => memory.usageCount ?? 0,
-  updatedBy: (memory) => memory.updatedBy ?? '',
+type SortKey = (memory: ContextMemory) => number | string;
+
+// ContextMemoryResource#searchSort: appliedCount reads outcomes.appliedCount
+// and breaks ties on usageCount.
+const SORT_KEYS: Record<string, SortKey[]> = {
+  updatedAt: [(memory) => memory.updatedAt ?? 0],
+  appliedCount: [
+    (memory) => memory.outcomes?.appliedCount ?? 0,
+    (memory) => memory.usageCount ?? 0,
+  ],
+  usageCount: [(memory) => memory.usageCount ?? 0],
+  updatedBy: [(memory) => memory.updatedBy ?? ''],
 };
+
+const compareBy =
+  (keys: SortKey[], direction: number) =>
+  (a: ContextMemory, b: ContextMemory) => {
+    for (const key of keys) {
+      if (key(a) !== key(b)) {
+        return key(a) > key(b) ? direction : -direction;
+      }
+    }
+
+    return 0;
+  };
 
 const matchesQuery = (memory: ContextMemory, q: string | null) =>
   !q ||
@@ -87,7 +106,7 @@ const listMemories = (memories: ContextMemory[], url: URL) => {
   const statuses = (params.get('statuses') ?? '').split(',').filter(Boolean);
   const sortBy = params.get('sortBy') ?? 'updatedAt';
   const direction = params.get('sortOrder') === 'asc' ? 1 : -1;
-  const key = SORT_KEYS[sortBy] ?? SORT_KEYS.updatedAt;
+  const keys = SORT_KEYS[sortBy] ?? SORT_KEYS.updatedAt;
 
   const filtered = memories
     .filter((memory) => matchesQuery(memory, params.get('q')))
@@ -105,10 +124,9 @@ const listMemories = (memories: ContextMemory[], url: URL) => {
         statuses.includes(memory.entityStatus ?? ContextMemoryStatus.Approved)
     )
     .filter(
-      (memory) =>
-        params.get('pinned') !== 'true' || Boolean(memory.pinned)
+      (memory) => params.get('pinned') !== 'true' || Boolean(memory.pinned)
     )
-    .sort((a, b) => (key(a) > key(b) ? direction : key(a) < key(b) ? -direction : 0));
+    .sort(compareBy(keys, direction));
 
   return offsetPage(filtered, url);
 };

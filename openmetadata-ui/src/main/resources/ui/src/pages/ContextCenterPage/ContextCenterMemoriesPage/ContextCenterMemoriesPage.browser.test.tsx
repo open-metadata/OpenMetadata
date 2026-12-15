@@ -32,7 +32,6 @@ import {
   ADMIN,
   DATA_CONSUMER,
   Persona,
-  servePersona,
 } from '../../../test/browser/fixtures/personas';
 import { worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
