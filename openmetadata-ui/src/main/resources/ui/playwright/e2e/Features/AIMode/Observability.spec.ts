@@ -14,7 +14,12 @@
 import { expect, test } from '@playwright/test';
 import { AlertClass } from '../../../support/entity/AlertClass';
 import { TableClass } from '../../../support/entity/TableClass';
-import { getApiContext, uuid } from '../../../utils/common';
+import {
+  getApiContext,
+  selectOptionWithRetry,
+  toastNotification,
+  uuid,
+} from '../../../utils/common';
 import { expectFormHint } from '../../../utils/dataQuality';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import { loginAsIsolatedAdmin } from '../../../utils/isolatedDomainUser';
@@ -120,6 +125,171 @@ test.describe('AI mode Observability', () => {
       await expect(
         page.getByTestId('test-definition-form-body')
       ).not.toBeVisible();
+    });
+
+    test('creates a test definition through the drawer', async ({ page }) => {
+      const testDefinitionName = `AiDrawerTestDefinition${uuid()}`;
+
+      await page.goto('/observability/test-library', {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(page);
+
+      const { apiContext } = await getApiContext(page);
+
+      try {
+        await page.getByTestId('add-test-definition-button').click();
+        await page
+          .getByTestId('test-definition-form-body')
+          .waitFor({ state: 'visible' });
+
+        await page
+          .getByTestId('test-definition-name')
+          .locator('input')
+          .fill(testDefinitionName);
+
+        // Entity type is a react-aria Select below the fold of the drawer body. A bare click
+        // auto-scrolls it into view, and that scroll event lands after the listbox opens, so
+        // react-aria closes the popover on scroll. The helper scrolls and settles first.
+        await selectOptionWithRetry(
+          page.locator('[id="root/entityType"]'),
+          page.getByRole('option', { exact: true, name: 'TABLE' })
+        );
+
+        // supportedDataTypes is required while the default OpenMetadata
+        // platform is selected. Select two values to guard its multi-select
+        // contract; the listbox stays open between selections.
+        const supportedDataTypes = page.locator(
+          '[id="root/supportedDataTypes"]'
+        );
+        await supportedDataTypes.fill('NUMBER');
+        await page.getByRole('option', { exact: true, name: 'NUMBER' }).click();
+        await supportedDataTypes.fill('VARCHAR');
+        await page
+          .getByRole('option', { exact: true, name: 'VARCHAR' })
+          .click();
+        await expect(
+          page
+            .getByTestId('supported-data-types')
+            .getByText('NUMBER', { exact: true })
+        ).toBeVisible();
+        await expect(
+          page
+            .getByTestId('supported-data-types')
+            .getByText('VARCHAR', { exact: true })
+        ).toBeVisible();
+        // Dismiss the combobox popover by clicking another field inside the
+        // drawer. Escape would close the drawer itself.
+        await page.getByTestId('test-definition-name').locator('input').click();
+        await expect(page.getByRole('listbox')).toBeHidden();
+        await expect(
+          page.getByTestId('test-definition-form-body')
+        ).toBeVisible();
+
+        const createResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+            response.request().method() === 'POST'
+        );
+
+        await page.getByTestId('save-test-definition').click();
+
+        const response = await createResponse;
+
+        expect(response.status()).toBe(201);
+        expect(response.request().postDataJSON()).toEqual(
+          expect.objectContaining({
+            supportedDataTypes: ['NUMBER', 'VARCHAR'],
+          })
+        );
+
+        await toastNotification(page, /created successfully/i);
+      } finally {
+        // Cleanup runs even if an assertion fails, so no orphaned definition
+        // is left behind in the shared environment.
+        await apiContext.delete(
+          `/api/v1/dataQuality/testDefinitions/name/${testDefinitionName}?hardDelete=true&recursive=false`
+        );
+      }
+    });
+
+    test('edits a test definition through the drawer', async ({ page }) => {
+      // "Aaaa" prefix sorts the row to the first page so its edit action is
+      // reliably rendered without paginating.
+      const testDefinitionName = `AaaaAiDrawerEditDefinition${uuid()}`;
+
+      // Load the app first so getApiContext picks up the admin auth token.
+      await page.goto('/observability/test-library', {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(page);
+
+      const { apiContext } = await getApiContext(page);
+
+      try {
+        // Seed via API so the edit path is deterministic (no UI create step).
+        const seedResponse = await apiContext.post(
+          '/api/v1/dataQuality/testDefinitions',
+          {
+            data: {
+              description: 'Seed for the AI drawer edit test',
+              displayName: testDefinitionName,
+              entityType: 'TABLE',
+              name: testDefinitionName,
+              supportedDataTypes: ['NUMBER'],
+              testPlatforms: ['OpenMetadata'],
+            },
+          }
+        );
+        expect(seedResponse.status()).toBe(201);
+
+        // Reload so the seeded definition appears in the table.
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+
+        await page
+          .getByTestId(`edit-test-definition-${testDefinitionName}`)
+          .click();
+
+        // Edit opens the same drawer, pre-filled, with the immutable name
+        // disabled.
+        await page
+          .getByTestId('test-definition-form-body')
+          .waitFor({ state: 'visible' });
+
+        const nameInput = page
+          .getByTestId('test-definition-name')
+          .locator('input');
+        await expect(nameInput).toHaveValue(testDefinitionName);
+        await expect(nameInput).toBeDisabled();
+
+        const updatedDisplayName = `${testDefinitionName} Updated`;
+        const displayNameInput = page
+          .getByTestId('display-name')
+          .locator('input');
+        await displayNameInput.clear();
+        await displayNameInput.fill(updatedDisplayName);
+
+        const patchResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+            response.request().method() === 'PATCH'
+        );
+
+        await page.getByTestId('save-test-definition').click();
+
+        const response = await patchResponse;
+        expect(response.status()).toBe(200);
+
+        const updatedBody = await response.json();
+        expect(updatedBody.displayName).toBe(updatedDisplayName);
+
+        await toastNotification(page, /updated successfully/i);
+      } finally {
+        await apiContext.delete(
+          `/api/v1/dataQuality/testDefinitions/name/${testDefinitionName}?hardDelete=true&recursive=false`
+        );
+      }
     });
 
     // Regression: the route used to sit inside a LiveRefreshBoundary, which

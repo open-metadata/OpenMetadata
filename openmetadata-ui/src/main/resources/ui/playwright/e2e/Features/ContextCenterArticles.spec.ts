@@ -111,8 +111,6 @@ let quickLinkTitle = '';
 let quickLinkName = '';
 let listKnowledgeCenter: KnowledgeCenterClass;
 let editorKnowledgeCenter: KnowledgeCenterClass;
-let dataConsumerEditorKnowledgeCenter: KnowledgeCenterClass;
-let dataStewardEditorKnowledgeCenter: KnowledgeCenterClass;
 let relatedKnowledgeCenter: KnowledgeCenterClass;
 let dataAsset: TopicClass;
 let tableAsset: TableClass;
@@ -190,8 +188,6 @@ test.describe('Context Center Articles', () => {
 
     listKnowledgeCenter = new KnowledgeCenterClass();
     editorKnowledgeCenter = new KnowledgeCenterClass();
-    dataConsumerEditorKnowledgeCenter = new KnowledgeCenterClass();
-    dataStewardEditorKnowledgeCenter = new KnowledgeCenterClass();
     tableAsset = new TableClass();
     dataAsset = new TopicClass();
     user = new UserClass();
@@ -210,8 +206,6 @@ test.describe('Context Center Articles', () => {
     await dataProduct.create(apiContext);
     await listKnowledgeCenter.create(apiContext, MIN_CARDS);
     await editorKnowledgeCenter.create(apiContext, 6);
-    await dataConsumerEditorKnowledgeCenter.create(apiContext, 6);
-    await dataStewardEditorKnowledgeCenter.create(apiContext, 6);
     await relatedKnowledgeCenter.create(apiContext, 15);
 
     draftArticleA = await createArticleViaApi(apiContext, {

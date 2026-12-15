@@ -245,8 +245,7 @@ test.describe('Profile — Profile', PROFILE_TAGS, () => {
       )
     );
     // Default Persona can only point at a persona the user already holds, so
-    // pre-assign personaB via API. personaA stays free for the Persona-row
-    // assign/remove persistence test.
+    // pre-assign personaB via API.
     await persistAdmin.patch({
       apiContext,
       patchData: [

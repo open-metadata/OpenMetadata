@@ -12,7 +12,8 @@
  */
 import { expect, Page, Response, test } from '@playwright/test';
 import { TableClass } from '../../../support/entity/TableClass';
-import { getApiContext } from '../../../utils/common';
+import { getApiContext, uuid } from '../../../utils/common';
+import { selectTestType } from '../../../utils/dataQuality';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import { enableAiAppMode, redirectToAiModeHomePage } from '../../Utils/appMode';
 
@@ -172,5 +173,54 @@ test.describe('AI Observability - test case edit drawer', () => {
     await expect(
       page.locator('#testCaseFormV1_params_maxValueForMaxInCol')
     ).toHaveValue('100', { timeout: 10000 });
+  });
+
+  test('creates a table-level test case from the data-quality page', async ({
+    page,
+  }) => {
+    await page.goto('/observability/data-quality/test-cases', {
+      waitUntil: 'domcontentloaded',
+    });
+    await waitForAllLoadersToDisappear(page);
+
+    await page.getByTestId('add-test-case-btn').click();
+    await page.getByTestId('test-case-form-v1').waitFor({ state: 'visible' });
+
+    // Select the table (async search) — the form opens without a table prop.
+    await page.click('[id="root\\/table"]');
+    const tableSearch = page.waitForResponse(
+      '/api/v1/search/query?*index=table*'
+    );
+    await page.fill('[id="root\\/table"]', table.entity.name);
+    await tableSearch;
+    // eslint-disable-next-line om-playwright/no-positional-locator -- already narrowed by FQN; .first() only guards against a longer FQN that contains this one as a prefix
+    await page
+      .getByRole('option')
+      .filter({ hasText: table.entityResponseData.fullyQualifiedName })
+      .first()
+      .click();
+
+    const testCaseName = `pw_ai_create_${uuid()}`;
+    await page
+      .getByTestId('test-case-name')
+      .locator('input')
+      .fill(testCaseName);
+
+    await selectTestType(page, 'Table Row Count To Be Between');
+
+    await page.fill('#testCaseFormV1_params_minValue', '5');
+    await page.fill('#testCaseFormV1_params_maxValue', '50');
+
+    const createResponse = page.waitForResponse(
+      (response: Response) =>
+        response.url().includes('/api/v1/dataQuality/testCases') &&
+        response.request().method() === 'POST'
+    );
+    await page.getByTestId('create-btn').click();
+    const response = await createResponse;
+
+    expect(response.status()).toBe(201);
+    const created = await response.json();
+    expect(created?.name).toBe(testCaseName);
   });
 });

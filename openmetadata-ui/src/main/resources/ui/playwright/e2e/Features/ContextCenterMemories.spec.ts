@@ -11,10 +11,9 @@
  *  limitations under the License.
  */
 
-import { expect, mergeTests } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
-import { test as isolatedUserTest } from '../../support/fixtures/isolatedUser';
 import { TeamClass } from '../../support/team/TeamClass';
 import { deleteFixtureEntity } from '../../utils/apiResponse';
 import {
@@ -41,20 +40,14 @@ import {
 } from '../../utils/entity';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
-import { test as base } from '../fixtures/pages';
+import { test } from '../fixtures/pages';
 
 // The asset search escapes Elasticsearch-reserved characters, so a name like
 // `pw-table-…` is sent as `pw\-table\-…`.
 const unescapeSearchQuery = (query: string | null) =>
   (query ?? '').replace(/\\(.)/g, '$1');
 
-const test = mergeTests(base, isolatedUserTest);
-
-// The shared admin has no distinct display name; the other seeded roles cannot create memories.
-test.use({
-  storageState: 'playwright/.auth/admin.json',
-  isolatedUserOptions: { isAdmin: true },
-});
+test.use({ storageState: 'playwright/.auth/admin.json' });
 
 // ─── Shared test data ─────────────────────────────────────────────────────────
 
@@ -1475,7 +1468,7 @@ test.describe(
       test(
         'shared memory is NOT visible to a user absent from sharedWith',
         migratedTo.javaIT(
-          'ContextMemoryIT#restrictedMemoriesAreSearchableByOwnerAndSharedPrincipalOnly'
+          'ContextMemorySearchMatrixIT#lexicalSearchAdmitsExactlyTheRequestedOwnersPendingMemories'
         ),
         async ({ dataConsumerPage: page }) => {
           test.slow();
