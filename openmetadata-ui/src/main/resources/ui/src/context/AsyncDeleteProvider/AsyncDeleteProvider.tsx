@@ -11,7 +11,14 @@
  *  limitations under the License.
  */
 import { AxiosError } from 'axios';
-import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { DeleteType } from '../../components/common/DeleteWidget/DeleteWidget.interface';
 import {
@@ -149,5 +156,25 @@ const AsyncDeleteProvider = ({ children }: AsyncDeleteProviderProps) => {
 };
 
 export const useAsyncDeleteProvider = () => useContext(AsyncDeleteContext);
+
+/**
+ * Runs `onCompleted` once for each delete job that reports COMPLETED while the caller is mounted.
+ * An async delete answers 202 before the job runs, so a view that reloads on the 202 still lists
+ * the entity; this is the signal that the rows are really gone. A job that had already completed
+ * when the caller mounted is skipped: the caller's own first fetch saw its result.
+ */
+export const useOnAsyncDeleteCompleted = (onCompleted: () => void) => {
+  const { asyncDeleteJob } = useAsyncDeleteProvider();
+  const completedJobId =
+    asyncDeleteJob?.status === 'COMPLETED' ? asyncDeleteJob.jobId : undefined;
+  const handledJobIdRef = useRef(completedJobId);
+
+  useEffect(() => {
+    if (completedJobId && completedJobId !== handledJobIdRef.current) {
+      handledJobIdRef.current = completedJobId;
+      onCompleted();
+    }
+  }, [completedJobId, onCompleted]);
+};
 
 export default AsyncDeleteProvider;
