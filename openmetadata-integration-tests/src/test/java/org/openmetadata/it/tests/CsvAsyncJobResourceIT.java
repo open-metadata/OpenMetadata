@@ -410,11 +410,13 @@ public class CsvAsyncJobResourceIT {
     assertEquals(names.subList(0, 2), exportedNames(METRIC_INDEX, names, names, "&size=2"));
     assertEquals(
         List.of(names.get(1)), exportedNames(METRIC_INDEX, names, names, "&from=1&size=1"));
+    // The alias's paging rests on every index under it sorting by name.keyword.
+    awaitSearchHits(DATA_ASSET_ALIAS, nameFilter(names), names.size());
     assertEquals(
         List.of(names.get(1)), exportedNames(DATA_ASSET_ALIAS, names, names, "&from=1&size=1"));
   }
 
-  /** Waits until a search of {@code index} with {@code queryFilter} counts {@code expected} hits. */
+  /** Export jobs read the index without waiting, so a doc must be searchable before one starts. */
   private void awaitSearchHits(String index, String queryFilter, int expected) {
     String path =
         "/v1/search/query?index="
@@ -455,10 +457,13 @@ public class CsvAsyncJobResourceIT {
             adminToken());
     awaitJobStatus(jobId, "COMPLETED");
     String csv = request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken()).body();
-    return all.stream()
-        .filter(csv::contains)
-        .sorted(Comparator.comparingInt(csv::indexOf))
-        .toList();
+    List<String> exported =
+        all.stream().filter(csv::contains).sorted(Comparator.comparingInt(csv::indexOf)).toList();
+    // Every data row is one of this test's metrics: an export that ignored the filter would add
+    // other assets' rows even when its first rows happen to be ours.
+    long dataRows = csv.lines().filter(line -> !line.isBlank()).count() - 1;
+    assertEquals(exported.size(), dataRows, csv);
+    return exported;
   }
 
   private String nameFilter(List<String> names) {

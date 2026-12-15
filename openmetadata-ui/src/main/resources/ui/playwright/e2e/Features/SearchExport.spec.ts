@@ -34,7 +34,7 @@ import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 const EXPORT_BROWSER = migratedTo.browser(
   'src/test/browser/explore/ExploreExport.browser.test.tsx'
 );
-// The server half: the job's CSV holds the rows the size, from and filter name.
+// The server half: the job's CSV holds exactly the rows that size, from and query_filter select.
 const ASYNC_EXPORT_IT =
   'CsvAsyncJobResourceIT#test_searchExportJobAppliesQueryFilterSizeAndFrom';
 const exportSplit = (javaIT: string) =>

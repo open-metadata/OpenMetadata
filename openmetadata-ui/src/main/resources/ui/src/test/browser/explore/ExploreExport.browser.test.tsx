@@ -448,7 +448,8 @@ describe('Explore export', suiteTimeout(180_000), () => {
 
       await expect.element(launcher).toBeVisible();
 
-      // The server reports the job finished on the export channel.
+      // While the tray is closed only a push makes it refetch its jobs, so the
+      // finished state reaches it through the export channel.
       job.status = 'COMPLETED';
       job.progress = job.total;
       socket.emit(
