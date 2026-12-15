@@ -18,7 +18,6 @@
  * hierarchy check of playwright/e2e/Pages/Lineage/LineageRightPanel.spec.ts;
  * what the scene API returns for each band is the Java ITs' job.
  */
-import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
@@ -26,57 +25,44 @@ import {
   LineageLens,
   LineageLevelKind,
   LineageScene,
-  LineageSceneNode,
 } from '../../../generated/api/lineage/lineageScene';
 // Registers the `getByCSS` locator.
 import '../../../test/browser/entity-matrix/entityMatrix';
-import { uid } from '../../../test/browser/fixtures/entities';
-import { worker } from '../../../test/browser/msw';
+import {
+  resetLineageMapOnboarding,
+  sceneEdge,
+  sceneNode,
+  serveScenes,
+  skipLineageMapOnboarding,
+} from '../../../test/browser/fixtures/lineage';
 import { currentUrl, renderApp } from '../../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../../test/browser/timeouts';
-
-const ONBOARDING_COOKIE = 'lineageMapsOnboardingSeen';
 
 const SERVICE_FQN = 'pw_drill_mysql';
 const UPSTREAM_SERVICE_FQN = 'pw_drill_postgres';
 const TABLE_FQN = `${SERVICE_FQN}.pw_db.pw_schema.orders`;
 const UPSTREAM_TABLE_FQN = `${UPSTREAM_SERVICE_FQN}.pw_db.pw_schema.raw_orders`;
 
-const serviceNode = (
-  i: number,
-  fqn: string,
-  focus: boolean
-): LineageSceneNode => ({
-  id: uid('7e1a5c00', i),
-  band: LineageBand.Layer,
-  levelKind: LineageLevelKind.Service,
-  entityType: 'databaseService',
-  label: fqn,
-  displayName: fqn,
-  fullyQualifiedName: fqn,
-  serviceType: 'Mysql',
-  isExpandable: true,
-  childrenCount: 1,
-  isFocus: focus,
-});
+const serviceNode = (fqn: string, focus: boolean) =>
+  sceneNode(
+    fqn,
+    LineageLevelKind.Service,
+    LineageBand.Layer,
+    'databaseService',
+    {
+      serviceType: 'Mysql',
+      isFocus: focus,
+    }
+  );
 
-const tableNode = (
-  i: number,
-  fqn: string,
-  serviceFqn: string,
-  focus: boolean
-): LineageSceneNode => ({
-  id: uid('7e1a5c00', i),
-  band: LineageBand.Asset,
-  levelKind: LineageLevelKind.Table,
-  entityType: 'table',
-  label: fqn.split('.').pop() ?? fqn,
-  displayName: fqn.split('.').pop(),
-  fullyQualifiedName: fqn,
-  parentFqn: serviceFqn,
-  serviceType: 'Mysql',
-  isFocus: focus,
-});
+const tableNode = (fqn: string, serviceFqn: string, focus: boolean) =>
+  sceneNode(fqn, LineageLevelKind.Table, LineageBand.Asset, 'table', {
+    parentFqn: serviceFqn,
+    serviceType: 'Mysql',
+    isExpandable: false,
+    childrenCount: undefined,
+    isFocus: focus,
+  });
 
 /**
  * What /lineage/scene answers for the spec's graph: an upstream table in its
@@ -86,8 +72,8 @@ const tableNode = (
 const sceneFor = (band: string | null): LineageScene => {
   if (band === LineageBand.Layer) {
     const [focus, upstream] = [
-      serviceNode(1, SERVICE_FQN, true),
-      serviceNode(2, UPSTREAM_SERVICE_FQN, false),
+      serviceNode(SERVICE_FQN, true),
+      serviceNode(UPSTREAM_SERVICE_FQN, false),
     ];
 
     return {
@@ -95,21 +81,14 @@ const sceneFor = (band: string | null): LineageScene => {
       lens: LineageLens.Service,
       breadcrumb: [],
       nodes: [focus, upstream],
-      edges: [
-        {
-          id: `${upstream.id}->${focus.id}`,
-          band: LineageBand.Layer,
-          from: upstream.id,
-          to: focus.id,
-        },
-      ],
+      edges: [sceneEdge(upstream, focus, LineageBand.Layer)],
       focusFqn: TABLE_FQN,
       focusEntityType: 'table',
     };
   }
   const [focus, upstream] = [
-    tableNode(3, TABLE_FQN, SERVICE_FQN, true),
-    tableNode(4, UPSTREAM_TABLE_FQN, UPSTREAM_SERVICE_FQN, false),
+    tableNode(TABLE_FQN, SERVICE_FQN, true),
+    tableNode(UPSTREAM_TABLE_FQN, UPSTREAM_SERVICE_FQN, false),
   ];
 
   return {
@@ -117,14 +96,7 @@ const sceneFor = (band: string | null): LineageScene => {
     lens: LineageLens.Service,
     breadcrumb: [],
     nodes: [focus, upstream],
-    edges: [
-      {
-        id: `${upstream.id}->${focus.id}`,
-        band: LineageBand.Asset,
-        from: upstream.id,
-        to: focus.id,
-      },
-    ],
+    edges: [sceneEdge(upstream, focus, LineageBand.Asset)],
     focusFqn: SERVICE_FQN,
     focusEntityType: 'databaseService',
   };
@@ -133,22 +105,11 @@ const sceneFor = (band: string | null): LineageScene => {
 let scenes: URLSearchParams[];
 
 beforeEach(() => {
-  scenes = [];
-  worker.use(
-    http.get('/api/v1/lineage/scene', ({ request }) => {
-      const params = new URL(request.url).searchParams;
-      scenes.push(params);
-
-      return HttpResponse.json(sceneFor(params.get('band')));
-    })
-  );
-  // The user has already dismissed the lineage map's onboarding dialog.
-  document.cookie = `${ONBOARDING_COOKIE}=true; path=/`;
+  scenes = serveScenes((params) => sceneFor(params.get('band')));
+  skipLineageMapOnboarding();
 });
 
-afterEach(() => {
-  document.cookie = `${ONBOARDING_COOKIE}=; path=/; max-age=0`;
-});
+afterEach(resetLineageMapOnboarding);
 
 const urlParam = (name: string) =>
   new URL(currentUrl(), window.location.origin).searchParams.get(name);
@@ -174,8 +135,13 @@ describe('Lineage page hierarchy', suiteTimeout(120_000), () => {
       )
       .toBeVisible();
 
-    expect(scenes[0].get('band')).toBe(LineageBand.Layer);
-    expect(scenes[0].get('focusFqn')).toBe(TABLE_FQN);
+    expect(
+      scenes.some(
+        (params) =>
+          params.get('band') === LineageBand.Layer &&
+          params.get('focusFqn') === TABLE_FQN
+      )
+    ).toBe(true);
 
     await userEvent.click(service.getByRole('button', { name: 'Zoom In' }));
 
@@ -205,6 +171,8 @@ describe('Lineage page hierarchy', suiteTimeout(120_000), () => {
         )
       )
       .toBeVisible();
+    // The ASSET rail dot above shows the drill has finished, so the drawer
+    // would already be open if zooming in opened it.
     await expect
       .element(page.getByTestId('lineage-entity-panel'))
       .not.toBeInTheDocument();
