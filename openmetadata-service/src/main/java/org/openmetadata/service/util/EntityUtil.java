@@ -431,7 +431,7 @@ public final class EntityUtil {
   }
 
   public static EntityReference validateEntityLink(EntityLink entityLink) {
-    rejectColumnInTableFqn(entityLink);
+    rejectColumnInTableFqn(entityLink, ALL);
     String entityType = entityLink.getEntityType();
     String fqn = entityLink.getEntityFQN();
     return Entity.getEntityReferenceByName(entityType, fqn, ALL);
@@ -446,9 +446,10 @@ public final class EntityUtil {
    *
    * <p>Only the table is checked, not the column: this runs before callers authorize the link, so
    * answering differently for an existing column would tell a caller who cannot view the table
-   * which column names it has.
+   * which column names it has. {@code include} is the one the caller resolves the link with, so
+   * the hint never names a table that caller would then report as missing.
    */
-  public static void rejectColumnInTableFqn(EntityLink entityLink) {
+  public static void rejectColumnInTableFqn(EntityLink entityLink, Include include) {
     String[] parts =
         Entity.TABLE.equals(entityLink.getEntityType())
             ? FullyQualifiedName.split(entityLink.getEntityFQN())
@@ -457,7 +458,7 @@ public final class EntityUtil {
       String tableFqn = FullyQualifiedName.build(Arrays.copyOfRange(parts, 0, TABLE_FQN_PARTS));
       String columnName =
           FullyQualifiedName.build(Arrays.copyOfRange(parts, TABLE_FQN_PARTS, parts.length));
-      if (Entity.findByNameOrNull(Entity.TABLE, tableFqn, ALL) != null) {
+      if (Entity.findByNameOrNull(Entity.TABLE, tableFqn, include) != null) {
         throw new IllegalArgumentException(
             CatalogExceptionMessage.columnInTableEntityLink(
                 entityLink.getLinkString(), tableFqn, columnName));
