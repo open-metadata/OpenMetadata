@@ -12,7 +12,6 @@
  */
 import { Page } from '@playwright/test';
 import { EXTENDED_TEST_TIMEOUT } from '../../constant/common';
-import { migratedTo } from '../../constant/migration';
 import { PolicyClass } from '../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../support/access-control/RolesClass';
 import { TableClass } from '../../support/entity/TableClass';
@@ -29,10 +28,12 @@ import { test as base } from '../fixtures/pages';
 // and otherwise redirects to 404. These specs assert that gate end-to-end: a
 // user with EditAll reaches every bulk edit/import page, while Data Consumer,
 // Data Steward and view-only users are blocked from all of them.
-
-const MOVED_TO = migratedTo.browser(
-  'src/test/browser/bulk-import/BulkEditImportPermissions.browser.test.tsx'
-);
+//
+// Kept: src/test/browser/bulk-import/BulkEditImportPermissions.browser.test.tsx
+// covers the router's gate against mocked grants, but no Java IT checks the
+// server resolves these policies (the seeded Data Steward and Data Consumer
+// policies, a ViewAll-only role, an EditAll role) to EditAll on glossaries,
+// terms, databases, schemas and database services by name.
 
 const BULK_EDIT_RESOURCES = [
   'glossary',
@@ -180,44 +181,36 @@ test.describe(
       await afterAction();
     });
 
-    test(
-      'Editor with EditAll can access every bulk edit and import page',
-      MOVED_TO,
-      async ({ bulkEditorPage }) => {
-        test.setTimeout(150_000);
-        await redirectToHomePage(bulkEditorPage);
-        await verifyAllBulkRoutes(bulkEditorPage, true);
-      }
-    );
+    test('Editor with EditAll can access every bulk edit and import page', async ({
+      bulkEditorPage,
+    }) => {
+      test.setTimeout(150_000);
+      await redirectToHomePage(bulkEditorPage);
+      await verifyAllBulkRoutes(bulkEditorPage, true);
+    });
 
-    test(
-      'Data Consumer is blocked from every bulk edit and import page',
-      MOVED_TO,
-      async ({ dataConsumerPage }) => {
-        test.setTimeout(150_000);
-        await redirectToHomePage(dataConsumerPage);
-        await verifyAllBulkRoutes(dataConsumerPage, false);
-      }
-    );
+    test('Data Consumer is blocked from every bulk edit and import page', async ({
+      dataConsumerPage,
+    }) => {
+      test.setTimeout(150_000);
+      await redirectToHomePage(dataConsumerPage);
+      await verifyAllBulkRoutes(dataConsumerPage, false);
+    });
 
-    test(
-      'Data Steward is blocked from every bulk edit and import page',
-      MOVED_TO,
-      async ({ dataStewardPage }) => {
-        test.setTimeout(150_000);
-        await redirectToHomePage(dataStewardPage);
-        await verifyAllBulkRoutes(dataStewardPage, false);
-      }
-    );
+    test('Data Steward is blocked from every bulk edit and import page', async ({
+      dataStewardPage,
+    }) => {
+      test.setTimeout(150_000);
+      await redirectToHomePage(dataStewardPage);
+      await verifyAllBulkRoutes(dataStewardPage, false);
+    });
 
-    test(
-      'View-only user is blocked from every bulk edit and import page',
-      MOVED_TO,
-      async ({ viewOnlyPage }) => {
-        test.setTimeout(150_000);
-        await redirectToHomePage(viewOnlyPage);
-        await verifyAllBulkRoutes(viewOnlyPage, false);
-      }
-    );
+    test('View-only user is blocked from every bulk edit and import page', async ({
+      viewOnlyPage,
+    }) => {
+      test.setTimeout(150_000);
+      await redirectToHomePage(viewOnlyPage);
+      await verifyAllBulkRoutes(viewOnlyPage, false);
+    });
   }
 );

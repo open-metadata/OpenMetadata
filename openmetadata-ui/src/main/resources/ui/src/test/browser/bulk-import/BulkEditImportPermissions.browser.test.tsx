@@ -17,7 +17,9 @@
  * terms, tables, databases, schemas and database services reaches all twelve
  * pages; Data Consumer, Data Steward and a ViewAll-only user reach none. Real
  * routes and permission checks; only the network is mocked. Each persona
- * mirrors the policy the spec created.
+ * mirrors the policy the spec created. That the server resolves those
+ * policies to these grants on each type has no Java IT, so the spec's tests
+ * stay in Playwright.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
@@ -36,6 +38,7 @@ import {
 import {
   DATA_CONSUMER,
   DATA_STEWARD,
+  permissionsFor,
   Persona,
   servePersona,
 } from '../fixtures/personas';
@@ -173,14 +176,23 @@ describe.each<{ label: string; who: Persona; allowed: boolean }>([
         servePersona(who);
         const wrap = serveTarget(target);
         // The router also sends a page to /404 when its permission lookup
-        // fails, so record the lookups servePersona answers to show the 404
-        // comes from the persona's permissions.
-        const lookups: string[] = [];
+        // fails, so answer the lookup here and record the EditAll access it
+        // gave: the 404 must follow a lookup that answered notAllow.
+        const answered: Array<{ lookup: string; editAll: string }> = [];
         worker.use(
           http.get('/api/v1/permissions/:resource/name/:fqn', ({ params }) => {
-            lookups.push(`${params.resource}/${params.fqn}`);
+            const body = permissionsFor(who, String(params.resource), {
+              owners: [],
+            });
+            answered.push({
+              lookup: `${params.resource}/${params.fqn}`,
+              editAll:
+                body.permissions.find(
+                  ({ operation }) => operation === Operation.EditAll
+                )?.access ?? '',
+            });
 
-            return undefined;
+            return HttpResponse.json(body);
           })
         );
         await renderApp(url, who.user, { wrap });
@@ -202,7 +214,10 @@ describe.each<{ label: string; who: Persona; allowed: boolean }>([
             .toBe('/404');
         }
 
-        expect(lookups).toContain(`${target.type}/${target.fqn}`);
+        expect(answered).toContainEqual({
+          lookup: `${target.type}/${target.fqn}`,
+          editAll: allowed ? 'allow' : 'notAllow',
+        });
       }
     );
   }
