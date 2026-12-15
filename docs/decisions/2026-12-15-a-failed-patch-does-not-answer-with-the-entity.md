@@ -46,5 +46,9 @@ No stored value reaches a caller through a patch's answer. Whether a path exists
 permissions are decided: a patch that applies asks for fewer label operations than one that does
 not, and a refusal lists the operations it lacks; inputs the server cannot represent, such as a very
 deep copy chain, can also still fail there. That was so before this decision too, and a caller who
-can view the entity sees its structure in a read. A caller
-without label permissions whose patch does not apply gets a 403 where it used to get a 400.
+can view the entity sees its structure in a read.
+
+A caller whose tag patch does not apply needs all of `EditTags`, `EditTier`, `EditCertification`
+and `EditGlossaryTerms` to reach the stale-patch 400, since every listed operation must be allowed.
+A role that grants only some of them, such as one that edits tags alone, gets a 403 where it used
+to get a 400; the default Data Consumer and Data Steward grant all four.
