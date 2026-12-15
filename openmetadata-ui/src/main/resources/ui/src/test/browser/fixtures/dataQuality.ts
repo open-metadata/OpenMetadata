@@ -236,6 +236,13 @@ export const serveTestCases = (
       const rows = testCases.filter((testCase) =>
         keep.every((test) => test(testCase))
       );
+      // The search index sorts by the name keyword when the list asks for it.
+      if (url.searchParams.get('sortField') === 'name.keyword') {
+        rows.sort((a, b) => a.name.localeCompare(b.name));
+        if (url.searchParams.get('sortType') === 'desc') {
+          rows.reverse();
+        }
+      }
 
       const page = offsetPage(rows, url);
 

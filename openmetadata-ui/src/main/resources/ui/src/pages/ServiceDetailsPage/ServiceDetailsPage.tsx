@@ -387,13 +387,8 @@ const ServiceDetailsPage: FunctionComponent = () => {
   const isInitialLoadRef = useRef(true);
   const isInitialPaginationLoadRef = useRef(true);
 
-  const { isFollowing, followers = [] } = useMemo(
-    () => ({
-      isFollowing: serviceDetails?.followers?.some(
-        ({ id }) => id === currentUser?.id
-      ),
-      followers: serviceDetails?.followers ?? [],
-    }),
+  const isFollowing = useMemo(
+    () => serviceDetails?.followers?.some(({ id }) => id === currentUser?.id),
     [serviceDetails, currentUser]
   );
   const { CollateAIAgentsWidget } = useMemo(
@@ -1124,15 +1119,21 @@ const ServiceDetailsPage: FunctionComponent = () => {
 
   const followService = useCallback(async () => {
     try {
-      const res = await addServiceFollower(serviceId, USERId ?? '');
+      const res = await addServiceFollower(
+        serviceId,
+        USERId ?? '',
+        serviceCategory
+      );
       const { newValue } = res.changeDescription.fieldsAdded[0];
-      const newFollowers = [...(followers ?? []), ...newValue];
       setServiceDetails((prev) => {
         if (!prev) {
           return prev;
         }
 
-        return { ...prev, followers: newFollowers };
+        return {
+          ...prev,
+          followers: [...(prev.followers ?? []), ...newValue],
+        };
       });
     } catch (error) {
       showErrorToast(
@@ -1142,10 +1143,14 @@ const ServiceDetailsPage: FunctionComponent = () => {
         })
       );
     }
-  }, [USERId, serviceId]);
+  }, [USERId, serviceId, serviceCategory]);
   const unFollowService = useCallback(async () => {
     try {
-      const res = await removeServiceFollower(serviceId, USERId);
+      const res = await removeServiceFollower(
+        serviceId,
+        USERId,
+        serviceCategory
+      );
       const { oldValue } = res.changeDescription.fieldsDeleted[0];
       setServiceDetails((pre) => {
         if (!pre) {
@@ -1167,7 +1172,7 @@ const ServiceDetailsPage: FunctionComponent = () => {
         })
       );
     }
-  }, [USERId, serviceId]);
+  }, [USERId, serviceId, serviceCategory]);
   const handleFollowClick = useCallback(async () => {
     isFollowing ? await unFollowService() : await followService();
   }, [isFollowing, unFollowService, followService]);
@@ -2207,7 +2212,9 @@ const ServiceDetailsPage: FunctionComponent = () => {
               permissions={servicePermission}
               showDomain={!isMetadataService}
               onDisplayNameUpdate={handleUpdateDisplayName}
-              onFollowClick={handleFollowClick}
+              // The metadata service index is in no alias the Following tab
+              // searches, so a followed one could never show there.
+              onFollowClick={isMetadataService ? undefined : handleFollowClick}
               onOwnerUpdate={handleUpdateOwner}
               onRestoreDataAsset={handleRestoreService}
               onStyleUpdate={
