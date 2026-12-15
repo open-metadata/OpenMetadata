@@ -117,6 +117,34 @@ describe('DeploymentSummaryCard', () => {
       });
     });
 
+    it('counts partial classification as finished and needing attention', () => {
+      render(
+        <DeploymentSummaryCard
+          agents={[
+            buildAgent({
+              status: 'partial',
+              pipelineType: PipelineType.AutoClassification,
+              assets: 100,
+              errors: 2,
+            }),
+          ]}
+        />
+      );
+
+      expect(screen.getByTestId('deployment-summary-title')).toHaveTextContent(
+        'label.deployment-complete'
+      );
+      expect(
+        screen.queryByTestId('deployment-progress-bar')
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByTestId('deployment-summary-subtitle')
+      ).toHaveTextContent('label.need-attention');
+      expect(screen.getByTestId('summary-assets-ingested')).toHaveTextContent(
+        '0'
+      );
+    });
+
     it('should not call a deployment with stopped agents healthy', () => {
       render(
         <DeploymentSummaryCard

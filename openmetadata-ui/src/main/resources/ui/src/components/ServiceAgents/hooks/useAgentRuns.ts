@@ -36,7 +36,8 @@ const RUN_HISTORY_LIMIT = 10;
 export const useAgentRuns = (
   fqn: string,
   enabled: boolean,
-  fetchRuns?: () => Promise<AgentRun[]>
+  fetchRuns?: () => Promise<AgentRun[]>,
+  isDatabaseAutoClassification = false
 ): { runs: AgentRun[]; isLoading: boolean } => {
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -57,7 +58,9 @@ export const useAgentRuns = (
             // display string and cannot be ordered.
             [...res.data]
               .sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0))
-              .map(mapPipelineStatusToRun)
+              .map((status) =>
+                mapPipelineStatusToRun(status, isDatabaseAutoClassification)
+              )
         );
     runsPromise
       .then((mappedRuns) => {
@@ -75,7 +78,7 @@ export const useAgentRuns = (
     return () => {
       isActive = false;
     };
-  }, [fqn, enabled, fetchRuns]);
+  }, [fqn, enabled, fetchRuns, isDatabaseAutoClassification]);
 
   return { runs, isLoading };
 };

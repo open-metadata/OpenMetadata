@@ -80,7 +80,11 @@ const computeTarget = (
   let target = agent.target;
   if (knownTotal !== null) {
     target = knownTotal;
-  } else if (target === 0 && assets > 0) {
+  } else if (
+    !agent.isDatabaseAutoClassification &&
+    target === 0 &&
+    assets > 0
+  ) {
     target = Math.max(assets, 1);
   }
 
@@ -138,7 +142,7 @@ const buildCompletedFields = (
   const assets = computeAssets(agent, update);
 
   return {
-    status: 'success',
+    status: agent.isDatabaseAutoClassification ? agent.status : 'success',
     pct: 100,
     assets,
     target: Math.max(assets, 1),
@@ -197,6 +201,8 @@ export const resetAgentProgress = (agent: Agent): Agent => ({
   pct: 0,
   assets: 0,
   target: 0,
+  errors: agent.isDatabaseAutoClassification ? 0 : agent.errors,
+  warnings: agent.isDatabaseAutoClassification ? 0 : agent.warnings,
   eta: null,
   finishedAt: undefined,
 });

@@ -15,6 +15,7 @@ import { act, renderHook } from '@testing-library/react-hooks';
 import { ServiceCategory } from '../../../enums/service.enum';
 import {
   IngestionPipeline,
+  PipelineState,
   PipelineType,
 } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import {
@@ -267,5 +268,190 @@ describe('useMetadataAgents', () => {
         (agent) => agent.fqn === 'testSnowflake.autopilot_agent'
       )
     ).toHaveLength(1);
+  });
+});
+
+describe('classification status reconciliation', () => {
+  const pipeline = (
+    runId = 'run-1',
+    state = PipelineState.Running,
+    processed = 98
+  ): IngestionPipeline => ({
+    ...buildPipeline('classification'),
+    pipelineType: PipelineType.AutoClassification,
+    pipelineStatuses: [
+      {
+        runId,
+        pipelineState: state,
+        status: [
+          {
+            name: 'Source',
+            records: 102,
+            progress: { Table: { processed, total: 100 } },
+          },
+          { name: 'Sampler', records: 100, errors: 2 },
+        ],
+      },
+    ],
+  });
+  const emit = (
+    type: ProgressUpdateType,
+    timestamp: number,
+    runId = 'run-1',
+    assets = 98
+  ) =>
+    capturedOnEvent(
+      buildEvent(
+        'testSnowflake.classification',
+        { runId },
+        { runId, updateType: type, timestamp, totalAssetsIngested: assets }
+      )
+    );
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('restores same-run discovery once, retaining newer live counts', async () => {
+    let resolve!: (value: IngestionPipeline) => void;
+    mockGetIngestionPipelineByFqn.mockReturnValue(
+      new Promise<IngestionPipeline>((done) => {
+        resolve = done;
+      })
+    );
+    const { result } = renderAgentsHook([pipeline()]);
+    act(() => {
+      emit(ProgressUpdateType.Discovery, 100);
+      emit(ProgressUpdateType.Discovery, 100);
+      emit(ProgressUpdateType.Processing, 101, 'run-1', 99);
+    });
+    await act(async () => {
+      resolve(pipeline());
+    });
+
+    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
+    expect(result.current.agents[0]).toMatchObject({
+      assets: 99,
+      errors: 2,
+      status: 'running',
+    });
+  });
+
+  it('reconciles partial completion while another agent still runs', async () => {
+    mockGetIngestionPipelineByFqn.mockResolvedValue(
+      pipeline('run-1', PipelineState.PartialSuccess, 100)
+    );
+    const { result } = renderAgentsHook([
+      pipeline(),
+      buildPipeline('metadata_agent'),
+    ]);
+    await act(async () => {
+      capturedOnEvent(buildEvent('testSnowflake.metadata_agent'));
+      emit(ProgressUpdateType.PipelineComplete, 102, 'run-1', 100);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      assets: 100,
+      errors: 2,
+      status: 'partial',
+    });
+    expect(result.current.agents[1].status).toBe('running');
+  });
+
+  it('uses recovered table progress when restarting a formerly partial run', async () => {
+    mockGetIngestionPipelineByFqn.mockResolvedValue(
+      pipeline('run-1', PipelineState.PartialSuccess)
+    );
+    const { result } = renderAgentsHook([
+      pipeline('run-1', PipelineState.PartialSuccess),
+    ]);
+    await act(async () => {
+      emit(ProgressUpdateType.Discovery, 100);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'running',
+      assets: 98,
+      target: 100,
+      pct: 98,
+    });
+  });
+
+  it('keeps restored counts on reconnect and parent refresh', async () => {
+    mockGetIngestionPipelineByFqn.mockResolvedValue(pipeline());
+    const { result, rerender } = renderAgentsHook([pipeline()]);
+    await act(async () => {
+      emit(ProgressUpdateType.Discovery, 100);
+    });
+    act(() => {
+      emit(ProgressUpdateType.Processing, 101, 'run-1', 99);
+    });
+    rerender({ pipelines: [pipeline('run-1', PipelineState.Running, 0)] });
+
+    expect(result.current.agents[0]).toMatchObject({
+      assets: 99,
+      errors: 2,
+      currentRunId: 'run-1',
+    });
+
+    await act(async () => {
+      emit(ProgressUpdateType.Discovery, 102);
+    });
+
+    expect(result.current.agents[0].assets).toBe(99);
+  });
+
+  it('does not apply a discovery reply after terminal reconciliation', async () => {
+    let resolve!: (value: IngestionPipeline) => void;
+    mockGetIngestionPipelineByFqn.mockReturnValueOnce(
+      new Promise<IngestionPipeline>((done) => {
+        resolve = done;
+      })
+    );
+    mockGetIngestionPipelineByFqn.mockResolvedValueOnce(
+      pipeline('run-1', PipelineState.Failed, 100)
+    );
+    const { result } = renderAgentsHook([pipeline()]);
+    await act(async () => {
+      emit(ProgressUpdateType.Discovery, 100);
+      emit(ProgressUpdateType.Error, 101, 'run-1', 100);
+    });
+    await act(async () => {
+      resolve(pipeline());
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'failed',
+      assets: 100,
+      errors: 2,
+    });
+  });
+
+  it('ignores a status reply after a different run starts', async () => {
+    let resolve!: (value: IngestionPipeline) => void;
+    mockGetIngestionPipelineByFqn.mockReturnValue(
+      new Promise<IngestionPipeline>((done) => {
+        resolve = done;
+      })
+    );
+    const { result } = renderAgentsHook([pipeline()]);
+    act(() => {
+      emit(ProgressUpdateType.Discovery, 100);
+      emit(ProgressUpdateType.Processing, 101, 'run-2', 1);
+    });
+    await act(async () => {
+      resolve(pipeline('run-1', PipelineState.PartialSuccess));
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      assets: 1,
+      errors: 0,
+      currentRunId: 'run-2',
+      status: 'running',
+    });
+
+    act(() => {
+      emit(ProgressUpdateType.Processing, 99, 'run-1', 99);
+    });
+
+    expect(result.current.agents[0].currentRunId).toBe('run-2');
   });
 });

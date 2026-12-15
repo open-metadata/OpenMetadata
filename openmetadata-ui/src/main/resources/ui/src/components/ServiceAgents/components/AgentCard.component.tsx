@@ -284,11 +284,12 @@ const AgentLiveStatusZone: FC<AgentLiveStatusZoneProps> = ({
           </>
         )}
       </Box>
-      {isRunning && (
-        <div data-testid="agent-progress-bar">
-          <ProgressBar pct={agent.pct} status={agent.status} />
-        </div>
-      )}
+      {isRunning &&
+        (!agent.isDatabaseAutoClassification || agent.target > 0) && (
+          <div data-testid="agent-progress-bar">
+            <ProgressBar pct={agent.pct} status={agent.status} />
+          </div>
+        )}
       {!isRunning && (
         <RecentRunsSection agent={agent} onRunDetails={onRunDetails} />
       )}

@@ -322,7 +322,12 @@ describe('RunHistoryDrawer', () => {
       />
     );
 
-    expect(useAgentRuns).toHaveBeenCalledWith(agent.fqn, true, fetchRuns);
+    expect(useAgentRuns).toHaveBeenCalledWith(
+      agent.fqn,
+      true,
+      fetchRuns,
+      undefined
+    );
   });
 
   describe('header title', () => {

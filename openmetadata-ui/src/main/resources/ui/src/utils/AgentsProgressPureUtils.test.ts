@@ -359,3 +359,42 @@ describe('resetAgentProgress', () => {
     });
   });
 });
+
+describe('database Auto Classification progress', () => {
+  const agent: Agent = {
+    ...baseAgent,
+    isDatabaseAutoClassification: true,
+    currentRunId: 'run-1',
+    status: 'running',
+    assets: 98,
+  };
+
+  it('keeps an unknown inventory indeterminate while displaying recovered tables', () => {
+    expect(
+      applyProgressToAgent(agent, buildUpdate({ totalAssetsIngested: 98 }))
+    ).toMatchObject({ assets: 98, target: 0, pct: 0 });
+  });
+
+  it('waits for pipeline status before turning completion into success', () => {
+    expect(
+      applyProgressToAgent(
+        agent,
+        buildUpdate({ updateType: ProgressUpdateType.PipelineComplete })
+      ).status
+    ).toBe('running');
+    expect(
+      applyProgressToAgent(
+        { ...agent, status: 'partial' },
+        buildUpdate({ updateType: ProgressUpdateType.PipelineComplete })
+      ).status
+    ).toBe('partial');
+  });
+
+  it('clears errors and warnings when a fresh run resets the card', () => {
+    expect(resetAgentProgress(agent)).toMatchObject({
+      assets: 0,
+      errors: 0,
+      warnings: 0,
+    });
+  });
+});

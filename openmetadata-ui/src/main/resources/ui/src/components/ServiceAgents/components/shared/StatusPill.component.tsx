@@ -24,6 +24,7 @@ interface StatusPillProps {
 
 const STATUS_LABEL_KEY: Record<AgentStatus, string> = {
   failed: 'label.failed',
+  partial: 'label.partial-success',
   stopped: 'label.stopped',
   queued: 'label.queued',
   running: 'label.running',
@@ -35,6 +36,7 @@ const IDLE_DOT_CLASS = 'tw:bg-utility-gray-400';
 
 const DOT_CLASS: Record<AgentStatus, string> = {
   failed: 'tw:bg-utility-error-500',
+  partial: 'tw:bg-utility-warning-500',
   stopped: 'tw:bg-utility-warning-500',
   queued: IDLE_DOT_CLASS,
   running: 'tw:bg-utility-brand-500',
