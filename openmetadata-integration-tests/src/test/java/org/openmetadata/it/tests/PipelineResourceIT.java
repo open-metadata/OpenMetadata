@@ -2193,18 +2193,18 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             .map(PipelineStatus::getTimestamp)
             .toList());
 
-    // Previous from the last page reads the middle page back, as the Executions tab pages.
+    // Previous from the last page reads the middle page back, as the Executions tab pages; the
+    // first page offers no Previous and the last no Next.
+    ResultList<PipelineStatus> first =
+        listPipelineStatuses(client, fqn, startTs, endTs, "&limit=4");
+    assertNull(first.getPaging().getBefore());
     ResultList<PipelineStatus> middle =
         listPipelineStatuses(
             client,
             fqn,
             startTs,
             endTs,
-            "&limit=4&after="
-                + encodeQueryValue(
-                    listPipelineStatuses(client, fqn, startTs, endTs, "&limit=4")
-                        .getPaging()
-                        .getAfter()));
+            "&limit=4&after=" + encodeQueryValue(first.getPaging().getAfter()));
     ResultList<PipelineStatus> last =
         listPipelineStatuses(
             client,
@@ -2214,6 +2214,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             "&limit=4&after=" + encodeQueryValue(middle.getPaging().getAfter()));
     assertEquals(
         List.of(baseTime + 3000, baseTime + 2000, baseTime + 1000, baseTime), timestamps(last));
+    assertNull(last.getPaging().getAfter());
     assertEquals(
         List.of(baseTime + 7000, baseTime + 6000, baseTime + 5000, baseTime + 4000),
         timestamps(middle));

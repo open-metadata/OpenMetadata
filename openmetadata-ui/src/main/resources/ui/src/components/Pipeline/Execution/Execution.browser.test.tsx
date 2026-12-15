@@ -292,9 +292,14 @@ describe('Pipeline › Executions views', () => {
       const markersOf = (tree: Element) =>
         tree.querySelectorAll('.execution-node-container').length;
 
-      // One tree names the tasks; the other holds one marker per task.
+      // One tree names the tasks; the other holds one marker per task. Either
+      // may come first in the page.
       await expect
-        .poll(() => trees().map(markersOf))
+        .poll(() =>
+          trees()
+            .map(markersOf)
+            .sort((a, b) => a - b)
+        )
         .toEqual([0, TASKS.length]);
 
       const labels = trees().find((tree) => markersOf(tree) === 0);

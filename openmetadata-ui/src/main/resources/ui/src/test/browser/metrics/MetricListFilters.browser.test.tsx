@@ -18,6 +18,7 @@
  * buckets come lowercased from the index normalizer, so the option key is the
  * lowercased FQN.
  */
+import { escapeRegExp } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -31,7 +32,9 @@ import { renderApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 
 const TAG = 'PersonalData.PW Metric Filter Tag';
-const TERM = 'PW Metric Filter Glossary.PW Metric Filter Term';
+// A dot in the glossary name quotes it in the FQN, which the query filter's
+// JSON then escapes.
+const TERM = '"PW Metric.Filter Glossary".PW Metric Filter Term';
 
 const label = (tagFQN: string, source: string) => ({
   tagFQN,
@@ -121,7 +124,10 @@ const serveMetrics = () => {
     http.get('/api/v1/search/aggregate', ({ request }) => {
       const params = new URL(request.url).searchParams;
       const field = params.get('field') ?? '';
-      const include = new RegExp(`^${params.get('value') || '.*'}$`, 'i');
+      // The client wraps the raw text in `.*…*`; the server matches that text
+      // literally, so escape it before matching here.
+      const text = (params.get('value') ?? '').replace(/^\.\*|\.\*$/g, '');
+      const include = new RegExp(`^.*${escapeRegExp(text)}.*$`, 'i');
       const keys = [
         ...new Set(
           METRICS.map(indexed).flatMap(

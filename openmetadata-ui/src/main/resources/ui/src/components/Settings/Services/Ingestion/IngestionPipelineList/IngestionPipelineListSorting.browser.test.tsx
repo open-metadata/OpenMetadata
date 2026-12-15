@@ -27,6 +27,10 @@ import {
   PipelineType,
 } from '../../../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { many, uid } from '../../../../../test/browser/fixtures/entities';
+import {
+  cursorPage,
+  encodeCursor,
+} from '../../../../../test/browser/fixtures/paging';
 import { worker } from '../../../../../test/browser/msw';
 import { networkIdle } from '../../../../../test/browser/network';
 import {
@@ -40,21 +44,22 @@ const COUNT = PAGE_SIZE + 2;
 
 // `name` ascending is the reverse of `displayName` ascending, so a listing
 // sorted on `name` is told apart from one sorted on what the cell shows.
-const PIPELINES = many(
-  COUNT,
-  (i): IngestionPipeline => ({
+const PIPELINES = many(COUNT, (i): IngestionPipeline => {
+  const name = `pw-agent-${String(COUNT - i).padStart(2, '0')}`;
+
+  return {
     id: uid('agent', i),
-    name: `pw-agent-${String(COUNT - i).padStart(2, '0')}`,
+    name,
     displayName: `sort-probe-${String(i).padStart(2, '0')}`,
-    fullyQualifiedName: `pw_service.pw-agent-${i}`,
+    fullyQualifiedName: `pw_service.${name}`,
     pipelineType: PipelineType.Metadata,
     sourceConfig: { config: {} },
     airflowConfig: {},
     enabled: true,
     deployed: true,
     owners: [],
-  })
-);
+  };
+});
 const label = (pipeline: IngestionPipeline) =>
   pipeline.displayName || pipeline.name;
 const byName = (a: IngestionPipeline, b: IngestionPipeline) =>
@@ -63,8 +68,8 @@ const byLabel = (a: IngestionPipeline, b: IngestionPipeline) =>
   label(a).localeCompare(label(b));
 
 /**
- * Serves the list as the endpoint does: name order unless asked to sort, and
- * `before`/`after` cursors around the page (offsets here, opaque on the server).
+ * Serves the list as the endpoint does: name order unless asked to sort, paged
+ * with opaque `before`/`after` cursors.
  */
 const servePipelines = () => {
   const listings: { url: URL; labels: string[] }[] = [];
@@ -78,23 +83,10 @@ const servePipelines = () => {
       if (params.get('sortOrder') === SORT_ORDER.DESC) {
         sorted.reverse();
       }
-      const limit = Number(params.get('limit') ?? PAGE_SIZE);
-      const before = params.get('before');
-      const start = before
-        ? Math.max(Number(before) - limit, 0)
-        : Number(params.get('after') ?? 0);
-      const end = start + limit;
-      const data = sorted.slice(start, end);
-      listings.push({ url, labels: data.map(label) });
+      const listing = cursorPage(sorted, url);
+      listings.push({ url, labels: listing.data.map(label) });
 
-      return HttpResponse.json({
-        data,
-        paging: {
-          total: COUNT,
-          ...(start > 0 && { before: String(start) }),
-          ...(end < COUNT && { after: String(end) }),
-        },
-      });
+      return HttpResponse.json(listing);
     }),
     http.get('/api/v1/services/ingestionPipelines/status', () =>
       HttpResponse.json({ code: 200, platform: 'airflow' })
@@ -147,7 +139,11 @@ describe('Agents list › Name column sorting', suiteTimeout(150_000), () => {
       await expect.poll(rowLabels).toEqual(labels);
     }
 
-    expect(rowLabels()[0]).toBe([...PIPELINES].sort(byLabel).map(label).at(-1));
+    // The descending first page is the labels in reverse, not the name order
+    // the list opened in.
+    expect(rowLabels()).toEqual(
+      [...PIPELINES].sort(byLabel).reverse().slice(0, PAGE_SIZE).map(label)
+    );
   });
 
   test('keeps a sorted second page across a reload', async () => {
@@ -165,7 +161,7 @@ describe('Agents list › Name column sorting', suiteTimeout(150_000), () => {
 
     await expect
       .poll(() => lastListing(listings).url.searchParams.get('after'))
-      .toBe(String(PAGE_SIZE));
+      .toBe(encodeCursor(PAGE_SIZE));
 
     const secondPage = lastListing(listings).labels;
 
@@ -180,7 +176,7 @@ describe('Agents list › Name column sorting', suiteTimeout(150_000), () => {
     // back empty under a "page 2" paginator.
     expect(replayed.searchParams.get('sortField')).toBe('displayName');
     expect(replayed.searchParams.get('sortOrder')).toBe(SORT_ORDER.ASC);
-    expect(replayed.searchParams.get('after')).toBe(String(PAGE_SIZE));
+    expect(replayed.searchParams.get('after')).toBe(encodeCursor(PAGE_SIZE));
     await expect.poll(rowLabels).toEqual(secondPage);
     await expect.element(page.getByTestId('previous')).toBeEnabled();
   });
