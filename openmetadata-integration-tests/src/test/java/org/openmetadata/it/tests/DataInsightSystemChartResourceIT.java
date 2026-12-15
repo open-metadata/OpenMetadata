@@ -262,9 +262,16 @@ public class DataInsightSystemChartResourceIT {
 
     assertEquals(200, response.statusCode(), response.body());
     JsonNode results = JsonUtils.readTree(response.body()).path("results");
-    assertFalse(results.isEmpty(), "Expected the snapshot's metrics in " + response.body());
+    assertTrue(
+        results.findValuesAsText("group").contains("metric"),
+        "Expected the snapshot's metrics in " + response.body());
+    // Other tests' snapshots of the day add their entity types as empty groups; none holds ours.
     results.forEach(
-        result -> assertEquals("metric", result.path("group").asText(), result.toString()));
+        result ->
+            assertTrue(
+                "metric".equals(result.path("group").asText())
+                    || result.path("count").asDouble() == 0.0,
+                result.toString()));
   }
 
   private static void snapshotMetrics(long day) throws Exception {
