@@ -131,7 +131,7 @@ public class MetricRepository extends EntityRepository<Metric> {
   static final int MAX_OBSERVABILITY_ASSET_DETAILS = 1_000;
   static final int LINKED_ASSET_PAGE_SIZE = 100;
   // Each page re-ranks all of a metric's links, so rounds are capped at the detail rollup's
-  // linked-asset limit. ponytail: offset paging, switch to keyset per metric if 10 rounds is slow.
+  // linked-asset limit. Offset paging; switch to keyset per metric if 10 rounds is slow.
   static final int MAX_LINKED_ASSET_PAGES =
       MAX_OBSERVABILITY_ASSET_DETAILS / LINKED_ASSET_PAGE_SIZE;
   // Fields every hierarchy row carries (tree roots, group members, detail context), so the list
