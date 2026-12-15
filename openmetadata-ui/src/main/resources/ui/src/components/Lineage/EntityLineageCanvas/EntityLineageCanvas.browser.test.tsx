@@ -44,7 +44,8 @@ import {
 import { scaled } from '../../../test/browser/timeouts';
 import { EntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 
-// The data assets DataAssetLineage.spec.ts draws lineage for.
+// The data assets DataAssetLineage.spec.ts draws lineage for, and Chart,
+// which LineageRightPanel.spec.ts opens in the drawer too.
 const LINEAGE_TYPES: EntityLabel[] = [
   'Table',
   'Container',
@@ -61,6 +62,7 @@ const LINEAGE_TYPES: EntityLabel[] = [
   'File',
   'Spreadsheet',
   'Worksheet',
+  'Chart',
 ];
 
 const node = (doc: LineageDoc) =>
@@ -288,6 +290,12 @@ describe('Lineage canvas', () => {
       await expect
         .element(drawer().getByTestId('entity-header-title'))
         .toHaveTextContent(downstream.displayName ?? '');
+      await expect.element(drawer().getByTestId('overview-tab')).toBeVisible();
+
+      // Every lineage type carries custom properties (CUSTOM_PROPERTIES_TABS_SET).
+      await expect
+        .element(drawer().getByTestId('custom-properties-tab'))
+        .toBeVisible();
 
       await userEvent.click(drawer().getByTestId('drawer-close-icon'));
 
