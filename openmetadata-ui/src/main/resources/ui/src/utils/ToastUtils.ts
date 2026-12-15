@@ -20,7 +20,7 @@ import { getErrorText } from './StringUtils';
 
 // A JSON patch built from a stale copy targets a member the server no longer has.
 const STALE_PATCH_ERROR =
-  /^JSON Patch operation \d+ \(.+\) does not apply to the current version of the entity$/;
+  /^JSON Patch operation \d+ \(.+\) does not apply to the current version of the entity(: .+)?$/;
 
 interface AxiosErrorResolution {
   errorMessage: string | JSX.Element;

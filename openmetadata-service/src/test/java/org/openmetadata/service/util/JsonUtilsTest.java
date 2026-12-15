@@ -297,7 +297,7 @@ class JsonUtilsTest {
             () -> JsonUtils.applyPatch(original, jsonPatchBuilder.build(), Team.class));
     assertEquals(
         "JSON Patch operation 0 ('add' at '/users/4') does not apply to the current version of the"
-            + " entity",
+            + " entity: index 4 is out of range at '/users'",
         jsonException.getMessage());
 
     // Delete the two users from the team
@@ -317,7 +317,7 @@ class JsonUtilsTest {
             () -> JsonUtils.applyPatch(original, jsonPatchBuilder2.build(), Team.class));
     assertEquals(
         "JSON Patch operation 0 ('remove' at '/users/3') does not apply to the current version of"
-            + " the entity",
+            + " the entity: index 3 is out of range at '/users'",
         jsonException.getMessage());
   }
 
@@ -339,7 +339,7 @@ class JsonUtilsTest {
 
     assertEquals(
         "JSON Patch operation 1 ('copy' from '/profile/missing' at '/description') does not apply"
-            + " to the current version of the entity",
+            + " to the current version of the entity: no member 'profile' at the root",
         failure.getMessage());
     assertFalse(failure.getMessage().contains("not shown"));
     assertFalse(failure.getMessage().contains("stored-name"));
@@ -355,9 +355,11 @@ class JsonUtilsTest {
       delimiter = '|',
       value = {
         "{\"op\": \"test\", \"path\": \"/profile/missing\", \"value\": 1}"
-            + "|The JSON Patch operation 'test' failed for path '/profile/missing'",
+            + "|The JSON Patch operation 'test' failed for path '/profile/missing': no member"
+            + " 'profile' at the root",
         "{\"op\": \"te\u017Ft\", \"path\": \"/profile/missing\", \"value\": 1}"
-            + "|The JSON Patch operation 'test' failed for path '/profile/missing'",
+            + "|The JSON Patch operation 'test' failed for path '/profile/missing': no member"
+            + " 'profile' at the root",
         "{\"op\": \"add\", \"path\": \"/profile/missing\"}"
             + "|The JSON Patch operation 'add' must contain a 'value' member",
         "{\"op\": \"move\", \"path\": \"/profile/missing\"}"
@@ -378,6 +380,27 @@ class JsonUtilsTest {
 
     assertEquals(expected, failure.getMessage());
     assertFalse(failure.getMessage().contains("stored-name"));
+  }
+
+  /** The reason names the caller's own pointer and the shape it met, never a stored value. */
+  @Test
+  void aFailedOperationSaysWhyFromItsOwnPointer() {
+    Team original = new Team().withName("stored-name");
+
+    JsonException intoAValue =
+        assertThrows(
+            JsonException.class,
+            () ->
+                JsonUtils.applyPatch(
+                    original,
+                    readPatch("[{\"op\": \"add\", \"path\": \"/name/x\", \"value\": 1}]"),
+                    Team.class));
+
+    assertEquals(
+        "JSON Patch operation 0 ('add' at '/name/x') does not apply to the current version of the"
+            + " entity: '/name' holds no members",
+        intoAValue.getMessage());
+    assertFalse(intoAValue.getMessage().contains("stored-name"));
   }
 
   @Test

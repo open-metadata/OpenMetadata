@@ -426,14 +426,23 @@ public final class JsonUtils {
     try {
       patched = Json.createPatch(Json.createArrayBuilder().add(operation).build()).apply(document);
     } catch (JsonException e) {
-      throw new JsonException(
-          kind == JsonPatch.Operation.TEST
-              ? String.format(
-                  "The JSON Patch operation 'test' failed for path '%s'",
-                  operation.getString("path", ""))
-              : failedOperationMessage(operation, index));
+      LOG.debug("JSON Patch operation {} failed with {}", index, e.getClass().getSimpleName());
+      throw new JsonException(failureMessage(document, operation, kind, index));
     }
     return patched;
+  }
+
+  /** The operation, and why it does not apply when its pointers tell, never a stored value. */
+  private static String failureMessage(
+      JsonStructure document, JsonObject operation, JsonPatch.Operation kind, int index) {
+    final String failure =
+        kind == JsonPatch.Operation.TEST
+            ? String.format(
+                "The JSON Patch operation 'test' failed for path '%s'",
+                operation.getString("path", ""))
+            : failedOperationMessage(operation, index);
+    final String reason = JsonPatchFailureReason.of(document, operation, kind);
+    return reason == null ? failure : failure + ": " + reason;
   }
 
   /**

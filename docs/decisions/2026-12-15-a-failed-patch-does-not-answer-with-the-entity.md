@@ -22,8 +22,10 @@ whether a guessed value matched.
 
 - `JsonUtils.applyPatch` reports a failure that depends on the document by the operation's index,
   `op`, `from` and `path` only, "JSON Patch operation 1 ('copy' from '/a' at '/b') does not apply
-  to the current version of the entity". The library's message and its cause are dropped, so the
-  value stays out of the log too.
+  to the current version of the entity", followed by why when the operation's own pointers tell
+  it, from the document's shape and never its values: ": no member 'y' at '/a/x'", ": index 7 is
+  out of range at '/tags'" or ": '/name' holds no members". The library's message and its cause
+  are dropped, so no value reaches the log either; the exception's type is logged at debug.
 - A failed `test` keeps the library's wording without the value, "The JSON Patch operation 'test'
   failed for path '/version'": clients detect a stale version by it (Collate's ontology Studio).
   A malformed operation, an unknown `op`, a missing `value`, a missing or non-string `from`, or an

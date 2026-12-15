@@ -22,7 +22,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 }));
 
 const STALE_PATCH_MESSAGE =
-  "JSON Patch operation 0 ('add' at '/extension/owner') does not apply to the current version of the entity";
+  "JSON Patch operation 0 ('add' at '/extension/owner') does not apply to the current version of the entity: no member 'extension' at the root";
 
 const serverError = (method: string, message: string) =>
   ({
