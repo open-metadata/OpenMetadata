@@ -177,6 +177,36 @@ class ProfilerTest(TestCase):
             nonParametricSkew=1.0,
         )
 
+    def test_null_missing_count_in_column_profile(self):
+        """Ensure the nullMissingCount metric is persisted in ColumnProfile.
+
+        Regression test for the bug where ``NullMissingCount.name()`` returns
+        ``"nullMissingCount"`` but ``ColumnProfile`` (``extra="forbid"``) had no
+        matching field, so ``ColumnProfile(**results)`` raised a pydantic
+        ``ValidationError`` and the whole table profile was dropped.
+        """
+        # Isolate from table/column config mutations made by other tests
+        self.sqa_profiler_interface.table_entity.tableProfilerConfig = None
+
+        profiler = Profiler(
+            Metrics.nullMissingCount.value,
+            Metrics.valuesCount.value,
+            profiler_interface=self.sqa_profiler_interface,
+        )
+        profiler.compute_metrics()
+
+        # Before the schema fix this raised:
+        #   ValidationError: ... Extra inputs are not permitted ... nullMissingCount
+        profile = profiler.get_profile()
+
+        nickname_profile = next(col_profile for col_profile in profile.columnProfile if col_profile.name == "nickname")
+        # "Jane" has nickname=None; "John" has "johnny b goode". 1 null, 0 empty strings.
+        assert nickname_profile.nullMissingCount == 1.0
+
+        name_profile = next(col_profile for col_profile in profile.columnProfile if col_profile.name == "name")
+        # Neither null nor empty string values
+        assert name_profile.nullMissingCount == 0.0
+
     def test_required_metrics(self):
         """
         Check that we raise properly MissingMetricException

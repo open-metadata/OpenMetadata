@@ -13,6 +13,7 @@
 
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -45,6 +46,8 @@ import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.api.BulkAssets;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -119,6 +122,112 @@ public class DomainSearchAssetsIT {
         () -> {
           final String assets = search(client, ASSETS_INDEX, domain);
           assertTrue(containsAll(assets, glossary.getId(), term.getId()), assets);
+        });
+  }
+
+  /** Replaces `table`'s domains with `domain`, as moving it between domains does. */
+  private static void moveTable(
+      final OpenMetadataClient client, final Table table, final Domain domain) {
+    final String patch =
+        "[{\"op\":\"replace\",\"path\":\"/domains\",\"value\":[{\"id\":\""
+            + domain.getId()
+            + "\",\"type\":\"domain\"}]}]";
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH, "/v1/tables/" + table.getId(), JsonUtils.readTree(patch));
+  }
+
+  @Test
+  void aMovedAssetLeavesItsOldDomainsAssets(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Domain from = createDomain(client, "move_from_" + ns.shortPrefix(), null);
+    final Domain to = createDomain(client, "move_to_" + ns.shortPrefix(), null);
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    final Table table = createTable(client, schema, "moved_asset", from);
+
+    moveTable(client, table, to);
+
+    awaitSearch(
+        () -> {
+          final String fromAssets = search(client, ASSETS_INDEX, from);
+          final String toAssets = search(client, ASSETS_INDEX, to);
+          assertFalse(containsAll(fromAssets, table.getId()), fromAssets);
+          assertTrue(containsAll(toAssets, table.getId()), toAssets);
+        });
+  }
+
+  @Test
+  void anAssetMovedIntoASubdomainStaysUnderItsParent(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Domain parent = createDomain(client, "move_parent_" + ns.shortPrefix(), null);
+    final Domain sub = createDomain(client, "move_sub", parent.getFullyQualifiedName());
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    final Table table = createTable(client, schema, "moved_down", parent);
+
+    moveTable(client, table, sub);
+
+    awaitSearch(
+        () -> {
+          final String subAssets = search(client, ASSETS_INDEX, sub);
+          final String parentAssets = search(client, ASSETS_INDEX, parent);
+          assertTrue(containsAll(subAssets, table.getId()), subAssets);
+          assertTrue(containsAll(parentAssets, table.getId()), parentAssets);
+          assertEquals(
+              sub.getId(),
+              client.tables().get(table.getId().toString(), "domains").getDomains().get(0).getId());
+        });
+  }
+
+  private static int assetCount(
+      final OpenMetadataClient client, final String path, final String fqn) {
+    return JsonUtils.readTree(client.getHttpClient().executeForString(HttpMethod.GET, path, null))
+        .path(fqn)
+        .asInt(0);
+  }
+
+  private static void bulkAssets(
+      final OpenMetadataClient client, final String path, final Table table) {
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            path,
+            new BulkAssets().withAssets(List.of(table.getEntityReference())).withDryRun(false));
+  }
+
+  @Test
+  void theAssetCountsFollowAssetsAddedAndRemoved(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Domain domain = createDomain(client, "counts_" + ns.shortPrefix(), null);
+    final DataProduct product = createDataProduct(client, "counts_dp_" + ns.shortPrefix(), domain);
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    final Table table = createTable(client, schema, "counted_later", domain);
+    final String domainCounts = "/v1/domains/assets/counts";
+    final String productCounts = "/v1/dataProducts/assets/counts";
+    final String productAssets = "/v1/dataProducts/" + product.getFullyQualifiedName() + "/assets/";
+
+    awaitSearch(
+        () -> {
+          assertEquals(1, assetCount(client, domainCounts, domain.getFullyQualifiedName()));
+          assertEquals(0, assetCount(client, productCounts, product.getFullyQualifiedName()));
+        });
+
+    bulkAssets(client, productAssets + "add", table);
+
+    awaitSearch(
+        () -> assertEquals(1, assetCount(client, productCounts, product.getFullyQualifiedName())));
+
+    bulkAssets(client, productAssets + "remove", table);
+    bulkAssets(client, "/v1/domains/" + domain.getFullyQualifiedName() + "/assets/remove", table);
+
+    awaitSearch(
+        () -> {
+          assertEquals(0, assetCount(client, productCounts, product.getFullyQualifiedName()));
+          assertEquals(0, assetCount(client, domainCounts, domain.getFullyQualifiedName()));
         });
   }
 

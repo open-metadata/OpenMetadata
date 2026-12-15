@@ -17,7 +17,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { ReactNode, useEffect } from 'react';
+import { ReactNode, useEffect, useLayoutEffect, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { Node, ReactFlowInstance } from 'reactflow';
 import {
@@ -186,6 +186,28 @@ const UpdateEntityDataConsumer = () => {
         } as SourceType)
       }>
       Update Entity
+    </button>
+  );
+};
+
+// The canvas and the impact-analysis table sync their entity from an effect.
+const EffectEntityDataConsumer = () => {
+  const { updateEntityData } = useLineageHandlers();
+  const [fqn, setFqn] = useState<string>();
+
+  useLayoutEffect(() => {
+    if (fqn) {
+      updateEntityData(EntityType.TABLE, {
+        id: 'e3',
+        name: 't3',
+        fullyQualifiedName: fqn,
+      } as SourceType);
+    }
+  }, [fqn]);
+
+  return (
+    <button data-testid="sync-entity" onClick={() => setFqn('svc.db.s.t3')}>
+      Sync Entity
     </button>
   );
 };
@@ -701,6 +723,34 @@ describe('Lineage integration', () => {
     await waitFor(() => {
       expect(useLineageStore.getState().loading).toBe(false);
     });
+  });
+
+  it('updateEntityData can be called from an effect without flushSync warnings', async () => {
+    (getLineageDataByFQN as jest.Mock).mockResolvedValue({
+      nodes: {},
+      downstreamEdges: {},
+      upstreamEdges: {},
+    });
+    render(
+      <MemoryRouter>
+        <Lineage entityFqn="" isPlatformLineage={false}>
+          <EffectEntityDataConsumer />
+        </Lineage>
+      </MemoryRouter>
+    );
+    const consoleError = jest.spyOn(console, 'error');
+
+    fireEvent.click(screen.getByTestId('sync-entity'));
+
+    expect(useLineageStore.getState().entityFqn).toBe('svc.db.s.t3');
+    expect(consoleError.mock.calls.flat().map(String).join('\n')).not.toContain(
+      'flushSync was called from inside a lifecycle'
+    );
+
+    await waitFor(() => {
+      expect(useLineageStore.getState().loading).toBe(false);
+    });
+    consoleError.mockRestore();
   });
 
   it('fetches lineage when switching from impact-analysis mode to lineage mode', async () => {

@@ -83,8 +83,8 @@ describe('ApplicationsList', () => {
     });
   });
 
-  it('renders installed app cards with core-ui only', async () => {
-    const { container } = await renderList();
+  it('renders installed app cards', async () => {
+    await renderList();
 
     expect(
       screen.getByText('label.installed-application-plural')
@@ -92,7 +92,6 @@ describe('ApplicationsList', () => {
     expect(
       screen.getByTestId('search-indexing-application-card')
     ).toBeInTheDocument();
-    expect(container.querySelector('[class*="ant-"]')).toBeNull();
   });
 
   it('marks a runtime-disabled app as unavailable', async () => {

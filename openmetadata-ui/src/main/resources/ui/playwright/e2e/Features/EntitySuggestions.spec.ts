@@ -12,6 +12,7 @@
  */
 import { APIRequestContext, Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { ApiCollectionClass } from '../../support/entity/ApiCollectionClass';
 import { ApiEndpointClass } from '../../support/entity/ApiEndpointClass';
@@ -147,6 +148,10 @@ const TARGETS: TargetCase[] = [
   },
 ];
 
+// These pages render their own header, which the browser test's entity-page
+// helper does not mount; they stay covered here.
+const PAGES_WITHOUT_BROWSER_TEST = ['dataProduct', 'glossaryTerm'];
+
 test.describe(
   'Entity description suggestions',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
@@ -159,87 +164,94 @@ test.describe(
       TARGETS,
       TARGETS.filter(({ entityType }) => entityType === 'metric')
     )) {
-      test(`accepting a description suggestion on ${entityType} updates the page without a reload`, async ({
-        page,
-      }) => {
-        test.slow();
+      test(
+        `accepting a description suggestion on ${entityType} updates the page without a reload`,
+        PAGES_WITHOUT_BROWSER_TEST.includes(entityType)
+          ? {}
+          : migratedTo.split(
+              'src/test/browser/activity-feed/EntitySuggestions.browser.test.tsx',
+              'TaskEntityTypeResolutionIT#approvedDescriptionSuggestionAppliesToEntity'
+            ),
+        async ({ page }) => {
+          test.slow();
 
-        const { target, getFqn } = build();
-        const suggestedDescription = `Suggested ${entityType} description ${uuid()}`;
-        await redirectToHomePage(page);
-        const { apiContext, afterAction } = await getApiContext(page);
-        let taskId: string | undefined;
+          const { target, getFqn } = build();
+          const suggestedDescription = `Suggested ${entityType} description ${uuid()}`;
+          await redirectToHomePage(page);
+          const { apiContext, afterAction } = await getApiContext(page);
+          let taskId: string | undefined;
 
-        try {
-          await test.step('Create the entity and its suggestion', async () => {
-            await target.create(apiContext);
+          try {
+            await test.step('Create the entity and its suggestion', async () => {
+              await target.create(apiContext);
 
-            const response = await apiContext.post('/api/v1/tasks', {
-              data: {
-                about: `<#E::${entityType}::${getFqn()}>`,
-                type: 'Suggestion',
-                category: 'MetadataUpdate',
-                payload: {
-                  source: 'Agent',
-                  suggestionType: 'Description',
-                  fieldPath: 'description',
-                  suggestedValue: suggestedDescription,
+              const response = await apiContext.post('/api/v1/tasks', {
+                data: {
+                  about: `<#E::${entityType}::${getFqn()}>`,
+                  type: 'Suggestion',
+                  category: 'MetadataUpdate',
+                  payload: {
+                    source: 'Agent',
+                    suggestionType: 'Description',
+                    fieldPath: 'description',
+                    suggestedValue: suggestedDescription,
+                  },
                 },
-              },
+              });
+
+              expect(response.ok()).toBe(true);
+
+              taskId = (await response.json()).id;
             });
 
-            expect(response.ok()).toBe(true);
+            await test.step('Open the suggestion on the entity page', async () => {
+              const suggestionsResponse = waitForResponseWithStatus(
+                page,
+                (response) =>
+                  response.url().includes('/api/v1/tasks') &&
+                  response.url().includes('type=Suggestion'),
+                200
+              );
+              await target.visitEntityPage(page);
+              await suggestionsResponse;
+              await waitForAllLoadersToDisappear(page);
 
-            taskId = (await response.json()).id;
-          });
+              await page.getByTestId(/^avatar-carousel-item-/).click();
 
-          await test.step('Open the suggestion on the entity page', async () => {
-            const suggestionsResponse = waitForResponseWithStatus(
-              page,
-              (response) =>
-                response.url().includes('/api/v1/tasks') &&
-                response.url().includes('type=Suggestion'),
-              200
-            );
-            await target.visitEntityPage(page);
-            await suggestionsResponse;
-            await waitForAllLoadersToDisappear(page);
+              await expect(
+                page.getByTestId('suggested-SuggestDescription-card')
+              ).toBeVisible();
+            });
 
-            await page.getByTestId(/^avatar-carousel-item-/).click();
+            await test.step('Accept it and see the description applied', async () => {
+              const acceptResponse = waitForResponseWithStatus(
+                page,
+                (response) =>
+                  response.url().includes(`/api/v1/tasks/${taskId}`) &&
+                  response.request().method() !== 'GET',
+                200
+              );
+              await page.getByTestId('accept-suggestion').click();
+              await acceptResponse;
 
-            await expect(
-              page.getByTestId('suggested-SuggestDescription-card')
-            ).toBeVisible();
-          });
-
-          await test.step('Accept it and see the description applied', async () => {
-            const acceptResponse = waitForResponseWithStatus(
-              page,
-              (response) =>
-                response.url().includes(`/api/v1/tasks/${taskId}`) &&
-                response.request().method() !== 'GET',
-              200
-            );
-            await page.getByTestId('accept-suggestion').click();
-            await acceptResponse;
-
-            await expect(
-              page.getByTestId('suggested-SuggestDescription-card')
-            ).not.toBeVisible();
-            await expect(
-              page.getByTestId('asset-description-container')
-            ).toContainText(suggestedDescription);
-          });
-        } finally {
-          if (taskId) {
-            await apiContext
-              .delete(`/api/v1/tasks/${taskId}?hardDelete=true`)
-              .catch(() => undefined);
+              await expect(
+                page.getByTestId('suggested-SuggestDescription-card')
+              ).not.toBeVisible();
+              await expect(
+                page.getByTestId('asset-description-container')
+              ).toContainText(suggestedDescription);
+            });
+          } finally {
+            if (taskId) {
+              await apiContext
+                .delete(`/api/v1/tasks/${taskId}?hardDelete=true`)
+                .catch(() => undefined);
+            }
+            await target.delete(apiContext);
+            await afterAction();
           }
-          await target.delete(apiContext);
-          await afterAction();
         }
-      });
+      );
     }
   }
 );

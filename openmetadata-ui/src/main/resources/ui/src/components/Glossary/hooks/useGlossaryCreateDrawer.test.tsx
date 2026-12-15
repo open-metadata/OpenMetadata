@@ -129,7 +129,9 @@ describe('useGlossaryCreateDrawer', () => {
     const dialog = await screen.findByRole('dialog');
 
     // The panel is full-width, so capping it at 40vw makes it 40% of the screen.
-    expect(dialog.parentElement).toHaveStyle({ maxWidth: '40vw' });
+    expect(
+      dialog.parentElement?.style.getPropertyValue('--slideout-width')
+    ).toBe('40vw');
     expect(screen.getByTestId('add-glossary-form')).toBeInTheDocument();
     expect(screen.queryByTestId('right-panel')).not.toBeInTheDocument();
   });

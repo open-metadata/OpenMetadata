@@ -69,7 +69,7 @@ class StoredEmbeddingReuseIT {
   @TestInstance(TestInstance.Lifecycle.PER_CLASS)
   class OnOpenSearch {
     private final OpenSearchContainer<?> container =
-        new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.4.0"))
+        new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:3.10.1"))
             .withStartupTimeout(Duration.ofMinutes(5))
             .withEnv("DISABLE_SECURITY_PLUGIN", "true")
             .withEnv("DISABLE_INSTALL_DEMO_CONFIG", "true")

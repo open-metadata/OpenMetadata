@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { expect, test } from '../../support/fixtures/base';
 import { allowAnalyticsCollection } from '../../support/fixtures/serverLoad';
@@ -65,30 +66,35 @@ test.describe(
     for (const key of Object.keys(PAGES)) {
       const pageDetails = PAGES[key as keyof typeof PAGES];
 
-      test(`Visit ${pageDetails.name} page should trigger collect API`, async ({
-        page,
-      }) => {
-        // Wait for the request and response after the click action
-        const collectResponsePromise = page.waitForResponse(
-          '/api/v1/analytics/web/events/collect'
-        );
+      test(
+        `Visit ${pageDetails.name} page should trigger collect API`,
+        migratedTo.split(
+          'src/test/browser/app-mode/PageViewCollect.browser.test.tsx',
+          'WebAnalyticEventResourceIT#testCollectEchoesThePageViewTheUiSends'
+        ),
+        async ({ page }) => {
+          // Wait for the request and response after the click action
+          const collectResponsePromise = page.waitForResponse(
+            '/api/v1/analytics/web/events/collect'
+          );
 
-        await settingClick(
-          page,
-          pageDetails.menuId as unknown as SettingOptionsType
-        );
+          await settingClick(
+            page,
+            pageDetails.menuId as unknown as SettingOptionsType
+          );
 
-        const collectResponse = await collectResponsePromise;
-        const requestPayload = JSON.parse(
-          collectResponse.request().postData() ?? '{}'
-        );
-        const collectJsonResponse = await collectResponse.json();
+          const collectResponse = await collectResponsePromise;
+          const requestPayload = JSON.parse(
+            collectResponse.request().postData() ?? '{}'
+          );
+          const collectJsonResponse = await collectResponse.json();
 
-        // omit the eventId from the response
-        delete collectJsonResponse.eventId;
+          // omit the eventId from the response
+          delete collectJsonResponse.eventId;
 
-        expect(collectJsonResponse).toStrictEqual(requestPayload);
-      });
+          expect(collectJsonResponse).toStrictEqual(requestPayload);
+        }
+      );
     }
   }
 );

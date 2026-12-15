@@ -23,6 +23,7 @@ import org.openmetadata.schema.api.data.MetricExpression;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.data.APICollection;
 import org.openmetadata.schema.entity.data.Container;
+import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -43,6 +44,7 @@ import org.openmetadata.service.clients.llm.LlmConfigHolder;
 import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
+import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.EmbeddingUnavailableException;
 import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
@@ -64,6 +66,8 @@ public class VectorDocBuilder {
   public static final int CHUNK_DOC_VERSION = 9;
 
   public static final String ACCESS_FINGERPRINT_FIELD = "accessFingerprint";
+  private static final String CONTEXT_SEPARATOR = " | ";
+  private static final String CHUNK_FOOTER_FORMAT = " | chunk %d/%d";
 
   /**
    * Upper bound on the denormalized {@code description} copied onto each chunk doc. The full body
@@ -277,14 +281,13 @@ public class VectorDocBuilder {
     EntityReference reference = entity.getEntityReference();
     String entityType = reference == null ? null : reference.getType();
     final String body = ontologyBody == null ? buildBodyText(entity, entityType) : ontologyBody;
-    final String semanticBody =
-        OntologyTermSearch.isTerm(entityType) ? body : buildSemanticBodyText(entity, entityType);
+    final String semanticBody = semanticBodyFor(entity, entityType, body);
     ChunkContext ctx =
         new ChunkContext(
             entity,
             entityType,
             entity.getId().toString(),
-            computeFingerprintForEntity(entity, body),
+            computeFingerprintForEntity(entity, body, semanticBody),
             buildMetaLightText(entity, entityType),
             buildSemanticMetaLightText(entity, entityType),
             TextChunkManager.chunk(body),
@@ -306,11 +309,10 @@ public class VectorDocBuilder {
     int chunkCount = ctx.chunks().size();
     String semanticChunk = semanticChunkFor(ctx.chunks(), ctx.semanticChunks(), index);
     String textToEmbed = joinSemanticParts(ctx.semanticMetaLight(), semanticChunk);
-    // PageBodyTextContributor uses this footer and the metadata separator to locate article text.
+    // Passage readers match the indexed text using the separator and footer.
     // ADR:2026-11-26-mcp-article-passages-match-indexed-chunks
     String textToLLMContext =
-        String.format(
-            "%s%s | chunk %d/%d", ctx.metaLight(), ctx.chunks().get(index), index + 1, chunkCount);
+        ctx.metaLight() + ctx.chunks().get(index) + chunkFooter(index, chunkCount);
     // Shallow-copy the shared entity-level fields, then overlay this chunk's per-chunk fields.
     Map<String, Object> fields = new HashMap<>(ctx.denormalizedFields());
     fields.put("embedding", embeddingSource.embeddingFor(index, textToEmbed));
@@ -321,6 +323,14 @@ public class VectorDocBuilder {
     fields.put("parentId", ctx.parentId());
     fields.put("fingerprint", ctx.fingerprint());
     return fields;
+  }
+
+  public static String chunkTextSuffix(String text, int index, int count) {
+    return CONTEXT_SEPARATOR + text + chunkFooter(index, count);
+  }
+
+  private static String chunkFooter(int index, int count) {
+    return String.format(CHUNK_FOOTER_FORMAT, index + 1, count);
   }
 
   /**
@@ -428,6 +438,9 @@ public class VectorDocBuilder {
     }
     if (entity instanceof ContextMemory memory) {
       addContextMemoryFields(fields, memory);
+    }
+    if (entity instanceof ContextFile file) {
+      fields.putAll(ContextMemoryIndex.shareConfigFields(file.getShareConfig()));
     }
     return fields;
   }
@@ -643,9 +656,8 @@ public class VectorDocBuilder {
     String metaLight = buildMetaLightText(entity, entityType);
     String body = ontologyBody == null ? buildBodyText(entity, entityType) : ontologyBody;
     String semanticMetaLight = buildSemanticMetaLightText(entity, entityType);
-    String semanticBody =
-        OntologyTermSearch.isTerm(entityType) ? body : buildSemanticBodyText(entity, entityType);
-    String fingerprint = computeFingerprintForEntity(entity, body);
+    String semanticBody = semanticBodyFor(entity, entityType, body);
+    String fingerprint = computeFingerprintForEntity(entity, body, semanticBody);
 
     List<String> chunks = TextChunkManager.chunk(body);
     int chunkCount = chunks.size();
@@ -704,12 +716,24 @@ public class VectorDocBuilder {
   }
 
   public static String computeFingerprintForEntity(EntityInterface<?> entity, String body) {
+    final String entityType = entity.getEntityReference().getType();
+    final String semanticBody = semanticBodyFor(entity, entityType, body);
+    return computeFingerprintForEntity(entity, body, semanticBody);
+  }
+
+  private static String computeFingerprintForEntity(
+      EntityInterface<?> entity, String body, String semanticBody) {
     String metaLight = buildMetaLightText(entity, entity.getEntityReference().getType());
     // Live writers, staged rebuilds and ontology release checks share the process's embedding
     // configuration.
     String prefix = VertexAIEmbeddingClient.fingerprintPrefix(LlmConfigHolder.get());
+    final boolean chunksChanged =
+        TextChunkManager.hasChangedChunks(body)
+            || (!Objects.equals(body, semanticBody)
+                && TextChunkManager.hasChangedChunks(semanticBody));
+    final String chunkingVersion = chunksChanged ? "chunkUnitsV1|" : "";
     return TextChunkManager.computeFingerprint(
-        prefix + metaLight + "|" + body + shareConfigPart(entity));
+        chunkingVersion + prefix + metaLight + "|" + body + shareConfigPart(entity));
   }
 
   /**
@@ -740,6 +764,9 @@ public class VectorDocBuilder {
         .append(sortedReviewerIds(entity))
         .append('|')
         .append(sortedPolicyTagFqns(entity));
+    if (entity instanceof ContextFile file) {
+      sb.append(shareConfigPart(ContextMemoryIndex.shareConfigFields(file.getShareConfig())));
+    }
     return TextChunkManager.computeFingerprint(sb.toString());
   }
 
@@ -807,16 +834,21 @@ public class VectorDocBuilder {
    * Share config remains in the fingerprint for compatibility with existing chunk documents.
    * Status and anchor are filter metadata; tracking them separately avoids paid re-embedding.
    */
-  @SuppressWarnings("unchecked")
   private static String shareConfigPart(EntityInterface<?> entity) {
-    String part = "";
-    if (entity instanceof ContextMemory memory) {
-      Map<String, Object> shareConfig = ContextMemoryIndex.shareConfigFields(memory);
-      List<String> sharedWithIds = new ArrayList<>((List<String>) shareConfig.get("sharedWithIds"));
-      Collections.sort(sharedWithIds);
-      part = "|" + shareConfig.get("visibility") + "|" + String.join(",", sharedWithIds);
-    }
-    return part;
+    return entity instanceof ContextMemory memory
+        ? shareConfigPart(ContextMemoryIndex.shareConfigFields(memory))
+        : "";
+  }
+
+  @SuppressWarnings("unchecked")
+  private static String shareConfigPart(Map<String, Object> shareConfig) {
+    final String sharedWithIds =
+        ((List<String>) shareConfig.get(ContextMemorySearchVisibility.FIELD_SHARED_WITH_IDS))
+            .stream().sorted().collect(Collectors.joining(","));
+    return "|"
+        + shareConfig.get(ContextMemorySearchVisibility.FIELD_VISIBILITY)
+        + "|"
+        + sharedWithIds;
   }
 
   static String buildMetaLightText(EntityInterface<?> entity, String entityType) {
@@ -931,7 +963,7 @@ public class VectorDocBuilder {
 
     // The article reader matches this separator as part of the stored chunk suffix.
     // ADR:2026-11-26-mcp-article-passages-match-indexed-chunks
-    return String.join("; ", parts) + " | ";
+    return String.join("; ", parts) + CONTEXT_SEPARATOR;
   }
 
   /**
@@ -1136,6 +1168,14 @@ public class VectorDocBuilder {
     return metaLight + ". " + body;
   }
 
+  private static String semanticBodyFor(
+      final EntityInterface<?> entity, final String entityType, final String body) {
+    // Reuse the ontology release body and avoid fetching the file's canonical snapshot again.
+    return OntologyTermSearch.isTerm(entityType) || entity instanceof ContextFile
+        ? body
+        : buildSemanticBodyText(entity, entityType);
+  }
+
   static String buildSemanticBodyText(EntityInterface<?> entity, String entityType) {
     if (OntologyTermSearch.isTerm(entityType)) {
       return buildBodyText(entity, entityType);
@@ -1280,11 +1320,26 @@ public class VectorDocBuilder {
     return String.join(", ", values);
   }
 
+  /**
+   * A table's columns in the {@code name (description)} format, nested child columns flattened
+   * depth-first as dotted paths from the top-level column (as {@link #schemaFieldsText} does for a
+   * topic) so a term that only appears on a nested column still reaches the embedded and lexical
+   * text. A table without nested columns yields the same text as before the flattening.
+   */
   static String columnsToString(List<Column> columns) {
-    if (columns == null || columns.isEmpty()) return "[]";
-    return columns.stream()
-        .map(col -> nameWithDescription(col.getName(), col.getDescription()))
-        .collect(Collectors.joining(", "));
+    List<String> entries = new ArrayList<>();
+    appendColumns(entries, null, columns);
+    return entries.isEmpty() ? "[]" : String.join(", ", entries);
+  }
+
+  private static void appendColumns(List<String> entries, String parentPath, List<Column> columns) {
+    if (!nullOrEmpty(columns)) {
+      for (Column column : columns) {
+        String path = parentPath == null ? column.getName() : parentPath + "." + column.getName();
+        entries.add(nameWithDescription(path, column.getDescription()));
+        appendColumns(entries, path, column.getChildren());
+      }
+    }
   }
 
   /**

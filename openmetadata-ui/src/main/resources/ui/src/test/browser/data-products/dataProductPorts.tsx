@@ -12,7 +12,8 @@
  */
 import { ToastProvider } from '@openmetadata/ui-core-components';
 import { http, HttpResponse } from 'msw';
-import { Locator, page } from 'vitest/browser';
+import { expect } from 'vitest';
+import { Locator, page, userEvent } from 'vitest/browser';
 import { BulkAssets } from '../../../generated/api/bulkAssets';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import {
@@ -489,4 +490,108 @@ export const openDataProduct = async (
   );
 
   return server;
+};
+
+/** The four assets the Playwright quick-filter matrix seeded: one table carries Tier1. */
+export const seededForQuickFilters = () => {
+  const tiered = asset('table', 1, { tier: 'Tier.Tier1' });
+  const plain = asset('table', 2);
+  const all = [tiered, plain, asset('topic', 1), asset('dashboard', 1)];
+
+  return { tiered, plain, all };
+};
+
+/**
+ * The asset picker's quick filters (playwright/utils/assetDrawerQuickFilter.ts):
+ * the popover's search filters its options, Close discards a staged pick,
+ * Update narrows the list, and a second filter intersects with the first.
+ * `open` opens the picker over `assets.all`; returns the last query filter.
+ */
+export const runAssetDrawerQuickFilterMatrix = async (
+  server: Pick<PortsServer, 'searches'>,
+  open: () => Promise<void>,
+  { tiered, plain, all }: ReturnType<typeof seededForQuickFilters>
+) => {
+  const drawer = () => page.getByTestId('asset-selection-modal');
+  const popover = () => page.getByTestId('drop-down-menu');
+  const trigger = (key: string) => page.getByTestId(`search-dropdown-${key}`);
+  const badge = (key: string) => trigger(key).getByTestId('filter-count-badge');
+  const openFilter = async (key: string) => {
+    await userEvent.click(trigger(key));
+
+    await expect.element(popover()).toBeVisible();
+  };
+  const listed = () =>
+    [
+      ...drawer()
+        .element()
+        .querySelectorAll('[data-testid^="table-data-card_"]'),
+    ]
+      .map((el) =>
+        el.getAttribute('data-testid')?.replace('table-data-card_', '')
+      )
+      .sort();
+  const fqns = (...assets: Asset[]) =>
+    assets.map((a) => a.fullyQualifiedName).sort();
+  const lastFilter = () => server.searches.at(-1)?.get('query_filter') ?? '';
+
+  await open();
+
+  await expect.poll(listed).toEqual(fqns(...all));
+
+  // The popover is interactive and its search filters its options.
+  await openFilter('entityType');
+
+  await expect.element(popover().getByTestId('table')).toBeVisible();
+  await expect.element(popover().getByTestId('topic')).toBeVisible();
+
+  await userEvent.fill(popover().getByRole('textbox'), 'table');
+
+  await expect.element(popover().getByTestId('table')).toBeVisible();
+  await expect.element(popover().getByTestId('topic')).not.toBeInTheDocument();
+
+  await userEvent.fill(
+    popover().getByRole('textbox'),
+    'a-non-existent-option-value'
+  );
+
+  await expect.element(popover()).toHaveTextContent(/no data available/i);
+
+  await userEvent.click(popover().getByTestId('close-btn'));
+
+  await expect.element(popover()).not.toBeInTheDocument();
+
+  // Close discards the staged selection.
+  await openFilter('entityType');
+  await userEvent.click(popover().getByTestId('dashboard'));
+  await userEvent.click(popover().getByTestId('close-btn'));
+
+  await expect.element(popover()).not.toBeInTheDocument();
+  await expect.element(badge('entityType')).not.toBeInTheDocument();
+  expect(listed()).toEqual(fqns(...all));
+
+  // Selecting a type and Update narrows the list to it.
+  await openFilter('entityType');
+  await userEvent.click(popover().getByTestId('table'));
+  await userEvent.click(popover().getByTestId('update-btn'));
+
+  await expect.element(popover()).not.toBeInTheDocument();
+  await expect.element(badge('entityType')).toHaveTextContent('1');
+  await expect.poll(listed).toEqual(fqns(tiered, plain));
+  expect(lastFilter()).toContain('{"term":{"entityType":"table"}}');
+
+  // A second filter intersects with the first.
+  await openFilter('tier.tagFQN');
+  await userEvent.click(popover().getByTestId('Tier.Tier1'));
+  await userEvent.click(popover().getByTestId('update-btn'));
+
+  await expect.element(popover()).not.toBeInTheDocument();
+  await expect.poll(listed).toEqual(fqns(tiered));
+
+  const filter = lastFilter();
+
+  expect(filter).toContain('{"term":{"entityType":"table"}}');
+  expect(filter).toContain('{"term":{"tier.tagFQN":"Tier.Tier1"}}');
+
+  return filter;
 };

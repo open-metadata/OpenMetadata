@@ -686,13 +686,6 @@ class SnowflakeSinkResolver(SinkDatasetResolver):
             return column.upper()
         return column
 
-    @staticmethod
-    def _topic_names(config: dict, topics: list[KafkaConnectTopics] | None) -> list[str]:
-        names = [str(topic.name) for topic in topics or [] if topic.name]
-        if names:
-            return names
-        return [name.strip() for name in (config.get("topics") or "").split(",") if name.strip()]
-
 
 @sink_resolver_registry.add("SnowflakeSink")  # Confluent Cloud managed plugin name
 @sink_resolver_registry.add("SnowflakeSinkConnector")  # self-managed Java class

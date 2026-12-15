@@ -99,6 +99,7 @@ import org.openmetadata.service.lineage.LineageGraphPruner;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
+import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
@@ -117,7 +118,6 @@ import org.openmetadata.service.util.RestUtil;
 public class LineageRepository {
   private final CollectionDAO dao;
 
-  private static final SearchClient searchClient = Entity.getSearchRepository().getSearchClient();
   private static final String EDGE_RESPONSE_KEY = "edge";
 
   /**
@@ -125,6 +125,14 @@ public class LineageRepository {
    * pipeline, and the other callers do not act for a REST principal.
    */
   private static final Consumer<EntityReference> PIPELINE_AUTHORIZED_BY_CALLER = pipeline -> {};
+
+  /**
+   * The search client of the current search repository, read when it is needed: a copy taken when
+   * this class loaded would keep whichever repository was registered at that moment.
+   */
+  private static SearchClient searchClient() {
+    return Entity.getSearchRepository().getSearchClient();
+  }
 
   public LineageRepository() {
     this.dao = Entity.getCollectionDAO();
@@ -720,7 +728,7 @@ public class LineageRepository {
     EsLineageData lineageData =
         buildEntityLineageData(fromEntity, toEntity, lineageDetails).withToEntity(null);
     Pair<String, String> to = new ImmutablePair<>("_id", toEntity.getId().toString());
-    searchClient.updateLineage(destinationIndexName, to, lineageData);
+    searchClient().updateLineage(destinationIndexName, to, lineageData);
     invalidateLineageCacheForEdge(fromEntity, toEntity);
   }
 
@@ -1029,19 +1037,14 @@ public class LineageRepository {
       throws IOException {
     CsvDocumentation documentation = getCsvDocumentation("lineage", false);
     List<CsvHeader> headers = documentation.getHeaders();
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
+            fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType);
     SearchLineageResult result =
-        SearchLineagePermissionFilter.filterFor(
+        SearchLineagePermissionFilter.filterLineageFor(
             subjectContext,
-            Entity.getSearchRepository()
-                .searchLineageForExport(
-                    fqn,
-                    upstreamDepth,
-                    downstreamDepth,
-                    queryFilter,
-                    deleted,
-                    entityType,
-                    subjectContext),
-            fqn);
+            Entity.getSearchRepository().searchLineage(request, subjectContext),
+            request);
     CsvFile csvFile = new CsvFile().withHeaders(headers);
 
     addRecords(csvFile, result.getUpstreamEdges().values().stream().toList());
@@ -1103,21 +1106,20 @@ public class LineageRepository {
       Long endTime,
       SubjectContext subjectContext) {
     try {
+      SearchLineageRequest request =
+          new SearchLineageRequest()
+              .withFqn(fqn)
+              .withUpstreamDepth(upstreamDepth)
+              .withDownstreamDepth(downstreamDepth)
+              .withQueryFilter(queryFilter)
+              .withIncludeDeleted(deleted)
+              .withIsConnectedVia(isConnectedVia(entityType))
+              .withStartTime(startTime)
+              .withEndTime(endTime)
+              .withDirection(null);
       SearchLineageResult response =
-          Entity.getSearchRepository()
-              .searchLineage(
-                  new SearchLineageRequest()
-                      .withFqn(fqn)
-                      .withUpstreamDepth(upstreamDepth)
-                      .withDownstreamDepth(downstreamDepth)
-                      .withQueryFilter(queryFilter)
-                      .withIncludeDeleted(deleted)
-                      .withIsConnectedVia(isConnectedVia(entityType))
-                      .withStartTime(startTime)
-                      .withEndTime(endTime)
-                      .withDirection(null),
-                  subjectContext);
-      response = SearchLineagePermissionFilter.filterFor(subjectContext, response, fqn);
+          Entity.getSearchRepository().searchLineage(request, subjectContext);
+      response = SearchLineagePermissionFilter.filterLineageFor(subjectContext, response, request);
       String jsonResponse = JsonUtils.pojoToJson(response);
       JsonNode rootNode = JsonUtils.readTree(jsonResponse);
 
@@ -1131,29 +1133,7 @@ public class LineageRepository {
 
       StringWriter csvContent = new StringWriter();
       CSVWriter csvWriter = new CSVWriter(csvContent);
-      String[] headers = {
-        "fromEntityFQN",
-        "fromServiceName",
-        "fromServiceType",
-        "fromOwners",
-        "fromDomain",
-        "toEntityFQN",
-        "toServiceName",
-        "toServiceType",
-        "toOwners",
-        "toDomain",
-        "fromChildEntityFQN",
-        "toChildEntityFQN",
-        "pipelineName",
-        "pipelineDisplayName",
-        "pipelineType",
-        "pipelineDescription",
-        "pipelineOwners",
-        "pipelineDomain",
-        "pipelineServiceName",
-        "pipelineServiceType"
-      };
-      csvWriter.writeNext(headers);
+      csvWriter.writeNext(LINEAGE_CSV_HEADERS);
 
       JsonNode upstreamEdges = rootNode.path("upstreamEdges");
       writeEdge(csvWriter, entityMap, upstreamEdges);
@@ -1186,12 +1166,14 @@ public class LineageRepository {
       baseRow.put("fromServiceType", getText(fromEntity, "serviceType"));
       baseRow.put("fromOwners", getOwners(fromEntity.path(FIELD_OWNERS)));
       baseRow.put("fromDomain", getDomainFQN(fromEntity.path(FIELD_DOMAINS)));
+      baseRow.put("fromEntityDisplayName", getText(fromEntity, FIELD_DISPLAY_NAME));
 
       baseRow.put("toEntityFQN", getText(toEntity, FIELD_FULLY_QUALIFIED_NAME));
       baseRow.put("toServiceName", getText(toEntity.path(FIELD_SERVICE), FIELD_NAME));
       baseRow.put("toServiceType", getText(toEntity, "serviceType"));
       baseRow.put("toOwners", getOwners(toEntity.path(FIELD_OWNERS)));
       baseRow.put("toDomain", getDomainFQN(toEntity.path(FIELD_DOMAINS)));
+      baseRow.put("toEntityDisplayName", getText(toEntity, FIELD_DISPLAY_NAME));
 
       JsonNode columns = edge.path("columns");
       JsonNode pipeline = edge.path("pipeline");
@@ -1286,7 +1268,9 @@ public class LineageRepository {
       pipelineOwners,
       pipelineDomain,
       pipelineServiceName,
-      pipelineServiceType
+      pipelineServiceType,
+      baseRow.getOrDefault("fromEntityDisplayName", ""),
+      baseRow.getOrDefault("toEntityDisplayName", "")
     };
     // Cells are user-controlled, so formula triggers are escaped (e.g. a =HYPERLINK description).
     csvWriter.writeNext(Arrays.stream(row).map(CsvUtil::neutralizeFormula).toArray(String[]::new));
@@ -1772,12 +1756,13 @@ public class LineageRepository {
   private void removeLineageFromSearch(EntityReference fromEntity, EntityReference toEntity) {
     String uniqueValue = getDocumentUniqueId(fromEntity, toEntity);
     try {
-      searchClient.updateChildren(
-          List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
-          "upstreamLineage.docUniqueId",
-          List.of(uniqueValue),
-          new ImmutablePair<>(
-              REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
+      searchClient()
+          .updateChildren(
+              List.of(Entity.getSearchRepository().getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
+              "upstreamLineage.docUniqueId",
+              List.of(uniqueValue),
+              new ImmutablePair<>(
+                  REMOVE_LINEAGE_SCRIPT, Collections.singletonMap("docUniqueId", uniqueValue)));
       invalidateLineageCacheForEdge(fromEntity, toEntity);
     } catch (Exception e) {
       SearchIndexRetryQueue.enqueue(
@@ -2258,29 +2243,7 @@ public class LineageRepository {
 
       StringWriter csvContent = new StringWriter();
       CSVWriter csvWriter = new CSVWriter(csvContent);
-      String[] headers = {
-        "fromEntityFQN",
-        "fromServiceName",
-        "fromServiceType",
-        "fromOwners",
-        "fromDomain",
-        "toEntityFQN",
-        "toServiceName",
-        "toServiceType",
-        "toOwners",
-        "toDomain",
-        "fromChildEntityFQN",
-        "toChildEntityFQN",
-        "pipelineName",
-        "pipelineDisplayName",
-        "pipelineType",
-        "pipelineDescription",
-        "pipelineOwners",
-        "pipelineDomain",
-        "pipelineServiceName",
-        "pipelineServiceType"
-      };
-      csvWriter.writeNext(headers);
+      csvWriter.writeNext(LINEAGE_CSV_HEADERS);
 
       JsonNode upstreamEdges = rootNode.path("upstreamEdges");
       writeEdge(csvWriter, entityMap, upstreamEdges);
@@ -2390,6 +2353,31 @@ public class LineageRepository {
     return resolved;
   }
 
+  // Columns are append-only (ADR:2026-12-09-lineage-csv-export-columns-are-append-only).
+  private static final String[] LINEAGE_CSV_HEADERS = {
+    "fromEntityFQN",
+    "fromServiceName",
+    "fromServiceType",
+    "fromOwners",
+    "fromDomain",
+    "toEntityFQN",
+    "toServiceName",
+    "toServiceType",
+    "toOwners",
+    "toDomain",
+    "fromChildEntityFQN",
+    "toChildEntityFQN",
+    "pipelineName",
+    "pipelineDisplayName",
+    "pipelineType",
+    "pipelineDescription",
+    "pipelineOwners",
+    "pipelineDomain",
+    "pipelineServiceName",
+    "pipelineServiceType",
+    "fromEntityDisplayName",
+    "toEntityDisplayName"
+  };
   private static final String LINEAGE_ENTITY_TYPE = "lineage";
   private static final String LINEAGE_FQN_DELIMITER = "--upstream-->";
 

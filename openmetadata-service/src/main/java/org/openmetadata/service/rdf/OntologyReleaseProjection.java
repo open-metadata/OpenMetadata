@@ -25,6 +25,7 @@ import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.OntologyRelease;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.OntologyConceptType;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.OntologyReleaseMember;
@@ -69,6 +70,7 @@ public final class OntologyReleaseProjection {
         members.stream()
             .map(
                 member -> new Definition(member, OntologyReleaseReader.definition(release, member)))
+            .filter(definition -> !(definition.value() instanceof OntologyShape))
             .toList();
     if (!includeInverses) {
       withoutInverses(definitions);
@@ -173,15 +175,34 @@ public final class OntologyReleaseProjection {
           };
       if (!(definition.value() instanceof OntologyAxiom)) {
         labels(subject, definition.value());
+        if (definition.value() instanceof OntologyConcept concept) {
+          OntologyTextAnnotations.write(subject, concept.getTextAnnotations());
+        }
+        if (definition.value() instanceof OntologyProperty property) {
+          OntologyTextAnnotations.write(subject, property.getTextAnnotations());
+        }
         deprecation(fragment, subject, definition.value());
       }
       target.add(fragment);
       if (sources == StatementSources.ANNOTATED && !(definition.value() instanceof Ontology)) {
         final Resource source = target.createResource(memberIri);
-        fragment
-            .listStatements(subject, null, (RDFNode) null)
-            .toList()
-            .forEach(statement -> annotate(target, statement, source));
+        final var nodes =
+            definition.value() instanceof OntologyAxiom
+                ? fragment
+                    .listStatements(null, RDF.type, (RDFNode) null)
+                    .filterKeep(
+                        s -> OntologyFunctionalAxioms.AXIOM_NODE_TYPES.contains(s.getObject()))
+                    .mapWith(Statement::getSubject)
+                    .toList()
+                : List.<Resource>of();
+        if (nodes.isEmpty()) {
+          fragment
+              .listStatements(subject, null, (RDFNode) null)
+              .forEachRemaining(statement -> annotate(target, statement, source));
+        } else {
+          // OWL maps annotations on n-ary axioms and negative assertions directly onto their node.
+          nodes.forEach(node -> target.add(node, DCTerms.source, source));
+        }
       }
     } finally {
       fragment.close();

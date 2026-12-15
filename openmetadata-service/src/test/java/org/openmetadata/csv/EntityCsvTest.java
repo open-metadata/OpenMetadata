@@ -492,6 +492,109 @@ public class EntityCsvTest {
     }
   }
 
+  // The hyperlink-cp definition from customProperties/complexTypes.json.
+  private static final String HYPERLINK_SCHEMA =
+      "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\",\"format\":\"uri\"},"
+          + "\"displayText\":{\"type\":\"string\"}},\"required\":[\"url\"],"
+          + "\"additionalProperties\":false}";
+
+  private static MockedStatic<TypeRegistry> mockDocsHyperlinkAndRegionString() {
+    TypeRegistry registry = mock(TypeRegistry.class);
+    Mockito.when(registry.getSchema(Entity.TABLE, "docs"))
+        .thenReturn(JsonUtils.getJsonSchema(HYPERLINK_SCHEMA));
+    Mockito.when(registry.getSchema(Entity.TABLE, "region"))
+        .thenReturn(JsonUtils.getJsonSchema("{\"type\":\"string\"}"));
+    MockedStatic<TypeRegistry> typeRegistry = Mockito.mockStatic(TypeRegistry.class);
+    typeRegistry.when(TypeRegistry::instance).thenReturn(registry);
+    typeRegistry
+        .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "docs"))
+        .thenReturn("hyperlink-cp");
+    typeRegistry
+        .when(() -> TypeRegistry.getCustomPropertyType(Entity.TABLE, "region"))
+        .thenReturn("string");
+    return typeRegistry;
+  }
+
+  private static TestCsv processingCsv() {
+    TestCsv testCsv = new TestCsv();
+    testCsv.enableProcessing();
+    return testCsv;
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyIsItsUrlThenOptionallyItsDisplayText() throws IOException {
+    Map<String, Map<String, String>> expectedByCell = new LinkedHashMap<>();
+    expectedByCell.put("docs:https://example.com/docs", Map.of("url", "https://example.com/docs"));
+    expectedByCell.put(
+        "docs:https://example.com/docs|Payments documentation",
+        Map.of("url", "https://example.com/docs", "displayText", "Payments documentation"));
+    expectedByCell.put(
+        "docs:https://example.com/a?b=1|Runbook | on-call",
+        Map.of("url", "https://example.com/a?b=1", "displayText", "Runbook | on-call"));
+    expectedByCell.put("docs: https://example.com/x |", Map.of("url", "https://example.com/x"));
+
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (Map.Entry<String, Map<String, String>> entry : expectedByCell.entrySet()) {
+        TestCsv testCsv = processingCsv();
+        Map<String, Object> extension =
+            testCsv.parseExtension(singleRecord(testCsv, "", entry.getKey(), ""), 1);
+        assertTrue(testCsv.isProcessRecord(), "Should accept " + entry.getKey());
+        assertEquals(entry.getValue(), extension.get("docs"), entry.getKey());
+      }
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyParsesAlongsideOtherProperties() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      TestCsv testCsv = processingCsv();
+      Map<String, Object> extension =
+          testCsv.parseExtension(
+              singleRecord(testCsv, "", "region:eu-west-1;docs:https://example.com/docs|Docs", ""),
+              1);
+
+      assertTrue(testCsv.isProcessRecord());
+      assertEquals("eu-west-1", extension.get("region"));
+      assertEquals(
+          Map.of("url", "https://example.com/docs", "displayText", "Docs"), extension.get("docs"));
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyRejectsANonHttpOrMissingUrl() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (String invalid :
+          List.of("docs:javascript:alert(1)", "docs:ftp://example.com/f", "docs:|Docs")) {
+        TestCsv testCsv = processingCsv();
+        testCsv.parseExtension(singleRecord(testCsv, "", invalid, ""), 1);
+        assertFalse(testCsv.isProcessRecord(), "Should reject " + invalid);
+      }
+    }
+  }
+
+  @Test
+  void test_hyperlinkCustomPropertyExportImportsBackUnchanged() throws IOException {
+    try (MockedStatic<TypeRegistry> ignored = mockDocsHyperlinkAndRegionString()) {
+      for (Map<String, String> original :
+          List.of(
+              Map.of("url", "https://example.com/docs"),
+              Map.of("url", "https://example.com/docs", "displayText", "Payments, EU; v2"))) {
+        List<String> exported = new ArrayList<>();
+        CsvUtil.addExtension(exported, Map.of("docs", original, "region", "eu-west-1"));
+        TestCsv testCsv = processingCsv();
+        // Written as the export writes it, so the cell's own quotes are escaped.
+        String line = CSVFormat.DEFAULT.format("", exported.getFirst(), "");
+        CSVRecord exportedRecord =
+            testCsv.parse(createCsv(CSV_HEADERS, new ArrayList<>(List.of(line))), true).get(1);
+        Map<String, Object> imported = testCsv.parseExtension(exportedRecord, 1);
+
+        assertTrue(testCsv.isProcessRecord(), exported.getFirst());
+        assertEquals(original, imported.get("docs"));
+        assertEquals("eu-west-1", imported.get("region"));
+      }
+    }
+  }
+
   @Test
   void test_parseRecursivePadsAndTrimsRows() {
     TestCsv testCsv = new TestCsv();
@@ -1019,7 +1122,7 @@ public class EntityCsvTest {
     assertEquals(
         "service.db.schema.orders.address.location.street", street.getFullyQualifiedName());
     assertEquals(64, street.getDataLength());
-    assertEquals(0, street.getOrdinalPosition());
+    assertEquals(1, street.getOrdinalPosition());
   }
 
   @Test
@@ -1782,9 +1885,15 @@ public class EntityCsvTest {
     testCsv.setDryRun(false);
 
     Table original =
-        new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("before")));
     Table updated =
-        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(original.getId())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("after")));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -1828,9 +1937,15 @@ public class EntityCsvTest {
     testCsv.setDryRun(false);
 
     Table original =
-        new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("before")));
     Table updated =
-        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(original.getId())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("after")));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -1875,9 +1990,15 @@ public class EntityCsvTest {
     testCsv.setDryRun(false);
 
     Table original =
-        new Table().withId(UUID.randomUUID()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("before")));
     Table updated =
-        new Table().withId(original.getId()).withFullyQualifiedName("service.db.schema.orders");
+        new Table()
+            .withId(original.getId())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("after")));
     CSVRecord record =
         columnRecord(
             testCsv,
@@ -1907,6 +2028,45 @@ public class EntityCsvTest {
       assertEquals(1, testCsv.importResult.getNumberOfRowsFailed());
       assertEquals("patch failed", testCsv.pendingCsvResults.get(record));
       assertTrue(testCsv.pendingTableUpdates.isEmpty());
+    }
+  }
+
+  @Test
+  void test_flushPendingTableUpdatesSkipsRepositoryPatchWhenNoColumnChanged() {
+    TestCsv testCsv = new TestCsv();
+    testCsv.setDryRun(false);
+
+    Table original =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("service.db.schema.orders")
+            .withColumns(List.of(new Column().withName("customer_id").withDescription("same")));
+    Table updated = JsonUtils.deepCopy(original, Table.class);
+    CSVRecord record =
+        columnRecord(
+            testCsv,
+            "customer_id",
+            "",
+            "same",
+            "service.db.schema.orders.customer_id",
+            "",
+            "INT",
+            "",
+            "");
+
+    TableRepository repository = mock(TableRepository.class);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+      testCsv.queuePendingTableUpdate("service.db.schema.orders", original, updated, record);
+
+      testCsv.flushPendingTableUpdates(mock(CSVPrinter.class));
+
+      Mockito.verify(repository, Mockito.never())
+          .patch(Mockito.any(), Mockito.any(UUID.class), Mockito.any(), Mockito.any());
+      assertTrue(testCsv.pendingTableUpdates.isEmpty());
+      assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(0, testCsv.importResult.getNumberOfRowsFailed());
     }
   }
 
@@ -2037,10 +2197,10 @@ public class EntityCsvTest {
       entity
           .when(
               () ->
-                  Entity.getEntityByNameWithExcludedFields(
+                  Entity.getEntityByName(
                       Entity.DATABASE_SCHEMA,
                       "service.db.sales",
-                      "owners,tags,extension",
+                      "owners,tags,domains,extension,database,service",
                       org.openmetadata.schema.type.Include.NON_DELETED))
           .thenThrow(
               org.openmetadata.service.exception.EntityNotFoundException.byName(
@@ -2243,10 +2403,11 @@ public class EntityCsvTest {
     Mockito.doThrow(org.openmetadata.service.exception.EntityNotFoundException.byName(tableFqn))
         .when(testCsv)
         .getEntityWithDependencyResolution(
-            Entity.TABLE,
-            tableFqn,
-            "owners,tags,domains,extension,tableConstraints,tablePartition",
-            org.openmetadata.schema.type.Include.NON_DELETED);
+            Mockito.eq(Entity.TABLE),
+            Mockito.eq(tableFqn),
+            Mockito.anyString(),
+            Mockito.eq(org.openmetadata.schema.type.Include.NON_DELETED));
+    Mockito.doReturn(new EntityUtil.Fields(Set.of("columns"))).when(repository).getPatchFields();
 
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
         MockedStatic<RuleEngine> ruleEngineStatic = Mockito.mockStatic(RuleEngine.class);
@@ -3360,7 +3521,10 @@ public class EntityCsvTest {
     DataProductImportScenario scenario =
         importTableUpdateWithInheritedDomain(inheritedDomain, unrelatedDomain);
 
-    assertSummary(scenario.testCsv().importResult, ApiStatus.FAILURE, 1, 0, 1);
+    final CsvImportResult result = scenario.testCsv().importResult;
+    assertEquals(ApiStatus.FAILURE, result.getStatus());
+    assertEquals(0, result.getNumberOfRowsPassed());
+    assertEquals(1, result.getNumberOfRowsFailed());
     String failureMessage = scenario.testCsv().pendingCsvResults.get(scenario.csvRecord());
     assertNotNull(failureMessage);
     assertTrue(

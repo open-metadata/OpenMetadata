@@ -125,7 +125,15 @@ export const TriggerButton = ({
         iconTrailing={isOpen ? ChevronUp : ChevronDown}
         isDisabled={isDisabled}
         size={bordered ? 'md' : 'sm'}>
-        <span data-testid={`search-dropdown-${label}`} id={textId}>
+        <span
+          className={cx(
+            // A hidden bold copy reserves the open width, so bolding the label doesn't shift the row.
+            'tw:inline-flex tw:flex-col tw:after:invisible tw:after:h-0 tw:after:overflow-hidden tw:after:font-bold tw:after:content-[attr(data-label)]',
+            isOpen && 'tw:font-bold'
+          )}
+          data-label={text}
+          data-testid={`search-dropdown-${label}`}
+          id={textId}>
           {text}
         </span>
         {countBadge}
@@ -441,15 +449,6 @@ const OptionRow = ({
   );
 };
 
-/**
- * A filter dropdown: trigger + optional search + checkbox/check rows with
- * counts, an optional pinned null row ("No X"), an optional tri-state
- * "Select all" over the displayed rows, and immediate or staged commits.
- *
- * Every row renders through the same components (`Dropdown.Item`,
- * `CheckboxBase` size `sm`), so checkbox size, alignment, and typography are
- * uniform by construction.
- */
 const FilterSelect = ({
   label,
   options,
@@ -1116,6 +1115,24 @@ const FilterSelect = ({
   );
 };
 
+/**
+ * A filter dropdown: trigger + optional search + checkbox/check rows with
+ * counts, an optional pinned null row ("No X"), an optional tri-state
+ * "Select all" over the displayed rows, and immediate or staged commits.
+ *
+ * Every row renders through the same components (`Dropdown.Item`,
+ * `CheckboxBase` size `sm`), so checkbox size, alignment, and typography are
+ * uniform by construction.
+ *
+ * **What it is:** a filter trigger that opens a searchable option list; selected values show as a
+ * count or chips.
+ *
+ * **Use for** the filter toolbar above a list or table. **Don't use** for a form value — that is
+ * `Select`.
+ *
+ * **In AI mode:** `bordered triggerVariant="button" selectionMode="multiple"`, next to a search
+ * `Input size="sm"`.
+ */
 const _FilterSelect = FilterSelect as typeof FilterSelect & {
   Tree: typeof TreeSelect;
 };

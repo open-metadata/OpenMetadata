@@ -40,13 +40,21 @@ final class ODCSOpenMetadataRules {
   @JsonIgnoreProperties(ignoreUnknown = true)
   @JsonInclude(JsonInclude.Include.NON_NULL)
   record Implementation(
-      String name, String testDefinition, List<TestCaseParameterValue> parameterValues) {}
+      String name,
+      String testDefinition,
+      List<TestCaseParameterValue> parameterValues,
+      Boolean useDynamicAssertion) {}
 
   private ODCSOpenMetadataRules() {}
 
+  /** Only a dynamic test writes {@code useDynamicAssertion}, so a static test's rule is unchanged. */
   static String implementation(
-      String name, String testDefinition, List<TestCaseParameterValue> parameterValues) {
-    return JsonUtils.pojoToJson(new Implementation(name, testDefinition, parameterValues));
+      String name,
+      String testDefinition,
+      List<TestCaseParameterValue> parameterValues,
+      Boolean useDynamicAssertion) {
+    Boolean dynamic = Boolean.TRUE.equals(useDynamicAssertion) ? Boolean.TRUE : null;
+    return JsonUtils.pojoToJson(new Implementation(name, testDefinition, parameterValues, dynamic));
   }
 
   static ODCSRuleOutcome toTestCase(RuleOnTarget ruleOnTarget) {
@@ -61,6 +69,9 @@ final class ODCSOpenMetadataRules {
                       ruleOnTarget.columnOrTableLink(),
                       listOrEmpty(implementation.parameterValues()));
               outcome.testCase().setName(implementation.name());
+              if (Boolean.TRUE.equals(implementation.useDynamicAssertion())) {
+                outcome.testCase().setUseDynamicAssertion(true);
+              }
               return outcome;
             })
         .orElseGet(

@@ -2030,7 +2030,9 @@ test.describe('Context Center Articles', () => {
           .fill(newDisplayName);
         // The 'Unsaved' badge is the editor's own signal that the edit has been
         // registered, so it is the thing to wait on before navigating away.
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await expect
           .poll(async () => {
             const drafts = await readDraftStore(page);
@@ -2105,7 +2107,9 @@ test.describe('Context Center Articles', () => {
         // and bump the server version out from under the stashed draft.
         unblockAutoSave = await blockArticleAutoSave(page, draftArticleA.id);
         await page.fill('.om-block-editor', reloadDescription);
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(page, draftArticleA.id, reloadDescription);
       });
 
@@ -2182,7 +2186,9 @@ test.describe('Context Center Articles', () => {
       await test.step('Navigate to the article and type content to create a draft', async () => {
         await navigateToArticle(page, articleToDelete.fullyQualifiedName);
         await page.fill('.om-block-editor', 'This draft should be deleted');
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(
           page,
           articleToDelete.id,
@@ -2234,14 +2240,18 @@ test.describe('Context Center Articles', () => {
       await test.step('Type in draft article A without saving', async () => {
         await navigateToArticle(page, draftArticleA.fullyQualifiedName);
         await page.fill('.om-block-editor', contentA);
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(page, draftArticleA.id, contentA);
       });
 
       await test.step('Navigate to draft article B and type without saving', async () => {
         await navigateToArticle(page, draftArticleB.fullyQualifiedName);
         await page.fill('.om-block-editor', contentB);
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(page, draftArticleB.id, contentB);
       });
 

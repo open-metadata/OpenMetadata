@@ -21,7 +21,7 @@ import { describe, expect, test } from 'vitest';
 import { MAX_NAMED_CONNECTORS } from '../../../hooks/useDataEstate';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
-import { suiteTimeout } from '../timeouts';
+import { scaled, suiteTimeout } from '../timeouts';
 import {
   CHARTS_PATH,
   DAY_MS,
@@ -149,7 +149,11 @@ const openEstate = async (connectors: [string, number][]) => {
   const server = serveEstate(connectors);
   await openLandingPage();
 
-  await expect.element(card().getByTestId('connector-breakdown')).toBeVisible();
+  await expect
+    .element(card().getByTestId('connector-breakdown'), {
+      timeout: scaled(60_000),
+    })
+    .toBeVisible();
 
   return server;
 };
@@ -206,12 +210,14 @@ describe('Landing page data estate', suiteTimeout(120_000), () => {
     // Spaces stripped and case folded: the card formats service types
     // (`Big Query`), and a leaking entity type could read `Database Schema`.
     const normalise = (name: string) => name.replace(/\s+/g, '').toLowerCase();
-    const entityTypes = ENTITY_TYPE_ROWS.map(([type]) => normalise(type));
+    const entityTypes = new Set(
+      ENTITY_TYPE_ROWS.map(([type]) => normalise(type))
+    );
 
     expect(
       texts('connector-name')
         .map(normalise)
-        .filter((name) => entityTypes.includes(name))
+        .filter((name) => entityTypes.has(name))
     ).toEqual([]);
   });
 

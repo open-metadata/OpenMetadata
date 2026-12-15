@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { useState } from 'react';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Button } from '../components/base/buttons/button';
 import { Select } from '../components/base/select/select';
 import type { SelectItemType } from '../components/base/select/select';

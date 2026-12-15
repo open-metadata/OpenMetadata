@@ -25,7 +25,6 @@ import {
   GlobalSettingsMenuCategory,
 } from '../../../constants/GlobalSettings.constants';
 import { getSettingPath } from '../../../utils/RouterUtils';
-import './DataAssetRulesPage.less';
 
 const DataAssetRulesPage: React.FC = () => {
   const { t } = useTranslation();
@@ -71,7 +70,7 @@ const DataAssetRulesPage: React.FC = () => {
     <PageLayoutV1 pageTitle={t('label.data-asset-rules')}>
       <div data-testid="data-asset-rules-page">
         <TitleBreadcrumb titleLinks={breadcrumb} />
-        <div className="m-t-md data-asset-rules-header">
+        <div className="m-t-md data-asset-rules-header tw:flex">
           <PageHeader
             data={{
               header: t('label.data-asset-rules'),

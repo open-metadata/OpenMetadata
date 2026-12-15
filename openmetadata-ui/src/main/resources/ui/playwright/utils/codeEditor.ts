@@ -23,7 +23,6 @@ import { Locator, Page } from '@playwright/test';
  */
 export const CODE_EDITOR = '.cm-editor';
 export const CODE_EDITOR_CONTENT = '.cm-content';
-export const CODE_EDITOR_SCROLLER = '.cm-scroller';
 export const CODE_EDITOR_LINE = '.cm-line';
 export const CODE_EDITOR_PLACEHOLDER = '.cm-placeholder';
 

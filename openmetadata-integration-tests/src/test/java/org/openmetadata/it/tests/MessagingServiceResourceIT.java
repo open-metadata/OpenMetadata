@@ -464,6 +464,37 @@ public class MessagingServiceResourceIT
     assertPasswordsNotMasked(persistedConnection, "Bot GET after masked PATCH");
   }
 
+  /**
+   * Clearing the SASL password in the edit-connection form sends a JSON-patch remove for it. The
+   * stored secret must go, so the next read has no password at all rather than the mask.
+   */
+  @Test
+  void patch_removeSaslPassword_dropsTheStoredSecret(TestNamespace ns) {
+    MessagingService service = createKafkaServiceWithCredentials(ns, "patch_remove_secret");
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "remove").put("path", "/connection/config/saslPassword");
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/connection/config/bootstrapServers")
+        .put("value", "roundtrip-broker:9092");
+
+    SdkClients.adminClient().messagingServices().patch(service.getId(), patch);
+
+    KafkaConnection adminView =
+        extractKafkaConnection(
+            SdkClients.adminClient()
+                .messagingServices()
+                .getByName(service.getFullyQualifiedName()));
+    assertEquals("roundtrip-broker:9092", adminView.getBootstrapServers());
+    assertNull(adminView.getSaslPassword(), "Admin GET after remove must not show a mask");
+    assertNull(
+        extractKafkaConnection(
+                SdkClients.ingestionBotClient().messagingServices().get(service.getId()))
+            .getSaslPassword(),
+        "The stored saslPassword must be gone");
+  }
+
   @Test
   void test_regularUserListMessagingServices_connectionHidden(TestNamespace ns) {
     MessagingService service = createKafkaServiceWithCredentials(ns, "user_list_hidden");

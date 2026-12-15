@@ -44,29 +44,6 @@ export const selectPersonaFromDropdown = async (
   await page.keyboard.press('Escape');
 };
 
-export const updatePersonaDisplayName = async ({
-  page,
-  displayName,
-}: {
-  page: Page;
-  displayName: string;
-}) => {
-  await page.click('[data-testid="manage-button"]');
-
-  await page.click(
-    '[data-testid="manage-dropdown-list-container"] [data-testid="rename-button"]'
-  );
-
-  await page.locator('#name').waitFor({ state: 'visible' });
-
-  await expect(page.locator('#name')).toBeDisabled();
-
-  await page.locator('#displayName').waitFor({ state: 'visible' });
-  await page.fill('#displayName', displayName);
-
-  await page.click('[data-testid="save-button"]');
-};
-
 /**
  * Navigate to persona settings as admin
  */

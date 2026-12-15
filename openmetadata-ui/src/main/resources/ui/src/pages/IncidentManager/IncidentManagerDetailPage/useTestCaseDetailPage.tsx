@@ -20,7 +20,6 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ManageButtonItemLabel } from '../../../components/common/ManageButtonContentItem/ManageButtonContentItem.component';
 import { EntityName } from '../../../components/Modals/EntityNameModal/EntityNameModal.interface';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
@@ -32,6 +31,7 @@ import {
 } from '../../../generated/tests/testCase';
 import { EntityHistory } from '../../../generated/type/entityHistory';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../../hooks/useFqn';
 import { FeedCounts } from '../../../interface/feed.interface';
@@ -47,10 +47,6 @@ import {
 } from '../../../rest/testAPI';
 import { getRenderedActiveTab } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityVersionByField } from '../../../utils/EntityVersionUtilsPure';
-import {
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import observabilityRouterClassBase from '../../../utils/ObservabilityRouterClassBase';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
@@ -139,9 +135,6 @@ export const useTestCaseDetailPage = ({
     isTabExpanded,
     setIsTabExpanded,
   } = useTestCaseStore();
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
   const [versionList, setVersionList] = useState<EntityHistory>({
     entityType: EntityType.TEST_CASE,
     versions: [],
@@ -175,6 +168,11 @@ export const useTestCaseDetailPage = ({
   } = useEntityPermissions(ResourceEntity.TEST_CASE, testCaseFQN, {
     enabled: Boolean(testCaseFQN),
   });
+  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
+    EntityType.TEST_CASE,
+    testCaseFQN,
+    { enabled: Boolean(hasViewPermission), includeActivity: false }
+  );
 
   const hasEditPermission = !isDeleted && canEditAll;
   const editDisplayNamePermission = !isDeleted && canEditDisplayName;
@@ -395,22 +393,6 @@ export const useTestCaseDetailPage = ({
     }
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = useCallback(() => {
-    getFeedCounts(EntityType.TEST_CASE, testCaseFQN, handleFeedCount);
-  }, [testCaseFQN]);
-
-  // Only the open-task count is used here (tab badge); skip the
-  // activity-events fetch that getFeedCounts would bundle in.
-  const fetchTaskCounts = useCallback(() => {
-    if (testCaseFQN) {
-      fetchEntityTaskCountsInto(testCaseFQN, setFeedCount);
-    }
-  }, [testCaseFQN]);
-
   const handleCancelDimension = useCallback(
     () => setIsDimensionEdit(false),
     []
@@ -471,10 +453,6 @@ export const useTestCaseDetailPage = ({
   }, [testCase?.changeDescription, testCase?.displayName, isVersionPage]);
 
   useEffect(() => {
-    if (hasViewPermission && testCaseFQN) {
-      fetchTaskCounts();
-    }
-
     return () => {
       reset();
       testCaseClassBase.setShowSqlQueryTab(false);

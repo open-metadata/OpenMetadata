@@ -52,7 +52,9 @@ export const VersionButton = forwardRef<
       name: impersonatingBot ?? '',
     });
 
-    const versionText = `v${parseFloat(toString(versionNumber)).toFixed(1)}`;
+    const versionText = `v${Number.parseFloat(toString(versionNumber)).toFixed(
+      1
+    )}`;
 
     return (
       <div

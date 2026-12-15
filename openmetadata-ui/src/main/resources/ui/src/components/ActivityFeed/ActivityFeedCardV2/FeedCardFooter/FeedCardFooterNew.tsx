@@ -24,14 +24,12 @@ import {
 } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
 import { FEED_FOOTER_AVATAR_SIZE } from '../../../../constants/Feeds.constants';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../../enums/reactions.enum';
 import { ReactionType } from '../../../../generated/type/reaction';
 import UserPopOverCard from '../../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../../common/ProfilePicture/ProfilePicture';
-import { useActivityFeedProvider } from '../../ActivityFeedProvider/ActivityFeedProvider';
+import { useActivityFeedActions } from '../../ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../../ActivityFeedProvider/useFeedActions';
 import Reactions from '../../Reactions/Reactions';
 import FeedCardReplyButton from '../FeedCardReplyButton/FeedCardReplyButton';
 import { FeedCardFooterProps } from './FeedCardFooter.interface';
@@ -47,7 +45,8 @@ function FeedCardFooterNew({
   showReplyCount = false,
 }: Readonly<FeedCardFooterProps>) {
   const { t } = useTranslation();
-  const { showDrawer, updateReactions } = useActivityFeedProvider();
+  const { showDrawer } = useActivityFeedActions();
+  const { updateReactions } = useFeedActions();
 
   const postLength = useMemo(
     () => conversation?.replyCount ?? 0,
@@ -157,7 +156,6 @@ function FeedCardFooterNew({
             )}
             <Reactions
               reactions={conversation?.reactions ?? []}
-              variant={ReactionsVariant.Pill}
               onReactionSelect={onReactionUpdate ?? noop}
             />
           </Box>

@@ -871,7 +871,7 @@ def test_ghcr_cache_pulls_authenticate_with_github_token() -> None:
         "reusable-build-backend.yml",
         "ci-merge-queue.yml",
         "ci-nightly.yml",
-        "py-cli-e2e-tests-v2.yml",
+        "py-cli-e2e-tests-v1.yml",
     ):
         perms = load(WORKFLOWS / wf).get("permissions") or {}
         assert perms.get("packages") == "read", f"{wf} needs packages: read"

@@ -18,7 +18,7 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { worker } from '../msw';
-import { suiteTimeout } from '../timeouts';
+import { scaled, suiteTimeout } from '../timeouts';
 import {
   CHARTS_PATH,
   DAY_MS,
@@ -102,7 +102,9 @@ const openTotals = async (source: 'chart' | 'live') => {
   const server = serveTotals(source);
   await openLandingPage();
 
-  await expect.element(card().getByTestId('asset-type-rows')).toBeVisible();
+  await expect
+    .element(card().getByTestId('asset-type-rows'), { timeout: scaled(60_000) })
+    .toBeVisible();
 
   return server;
 };

@@ -259,7 +259,7 @@ describe('RichTextEditorPreviewerV1', () => {
 
     render(<RichTextEditorPreviewerV1 {...mockProp} maxLength={50} />);
 
-    expect(mockT).toHaveBeenCalledWith('label.more-lowercase');
+    expect(mockT).toHaveBeenCalledWith('label.show-more-lowercase');
   });
 
   it('should render read less button with correct translation', () => {
@@ -275,7 +275,43 @@ describe('RichTextEditorPreviewerV1', () => {
       fireEvent.click(screen.getByTestId('read-more-button'));
     });
 
-    expect(mockT).toHaveBeenCalledWith('label.less-lowercase');
+    expect(mockT).toHaveBeenCalledWith('label.show-less-lowercase');
+  });
+
+  it('should collapse again when the previewer receives a new description', () => {
+    const { rerender } = render(
+      <RichTextEditorPreviewerV1 {...mockProp} maxLength={50} />
+    );
+
+    fireEvent.click(screen.getByTestId('read-more-button'));
+
+    expect(screen.getByTestId('read-less-button')).toBeInTheDocument();
+
+    rerender(
+      <RichTextEditorPreviewerV1
+        {...mockProp}
+        markdown={`Another description. ${mockLongMarkdown}`}
+        maxLength={50}
+      />
+    );
+
+    expect(screen.getByTestId('read-more-button')).toBeInTheDocument();
+  });
+
+  it('should place the toggle inline only when there is more text to show', () => {
+    const { rerender } = render(
+      <RichTextEditorPreviewerV1 {...mockProp} maxLength={50} />
+    );
+
+    expect(screen.getByTestId('viewer-container')).toHaveClass(
+      'has-inline-toggle'
+    );
+
+    rerender(<RichTextEditorPreviewerV1 {...mockProp} markdown="Short text" />);
+
+    expect(screen.getByTestId('viewer-container')).not.toHaveClass(
+      'has-inline-toggle'
+    );
   });
 
   it('should pass extensionOptions to BlockEditor', () => {

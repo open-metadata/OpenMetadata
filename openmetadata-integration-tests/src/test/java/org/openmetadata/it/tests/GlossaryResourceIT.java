@@ -29,6 +29,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -159,7 +160,7 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
   protected void hardDeleteEntity(String id) {
     SdkClients.adminClient()
         .glossaries()
-        .delete(id, java.util.Map.of("hardDelete", "true", "recursive", "true"));
+        .delete(id, Map.of("hardDelete", "true", "recursive", "true"));
   }
 
   @Override
@@ -1612,6 +1613,116 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
   private record StatusCase(
       String termName, String displayName, String description, String csvCasing) {}
 
+  /**
+   * A glossary CSV import reports each invalid row (a term that is its own parent, a parent that
+   * does not exist, a missing name) as failed and still imports the valid rows, nested ones
+   * included.
+   */
+  @Test
+  void importCsv_failsOnlyTheInvalidRows(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = createEntity(createMinimalRequest(ns));
+    String g = glossary.getName();
+    // An existing term re-imported as its own parent is a hierarchy error.
+    client
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName("self")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Already imported"));
+    String header = client.glossaries().exportCsv(g).lines().findFirst().orElse("");
+    String csv =
+        header
+            + "\n"
+            + csvRow(header, Map.of("parent", g + ".self", "name", "self"))
+            + csvRow(header, Map.of("name", "validParent"))
+            + csvRow(header, Map.of("parent", g + ".validParent", "name", "validChild"))
+            + csvRow(header, Map.of("parent", g + ".noSuchParent", "name", "orphan"))
+            + csvRow(header, Map.of("description", "<p>no name</p>"));
+
+    CsvImportResult result =
+        JsonUtils.readValue(client.glossaries().importCsv(g, csv, false), CsvImportResult.class);
+
+    assertEquals(3, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
+    assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), "Some rows import, some fail");
+    assertTrue(
+        result
+            .getImportResultsCsv()
+            .contains("Invalid hierarchy: Term '" + g + ".self' cannot be its own parent"),
+        result.getImportResultsCsv());
+    assertNotNull(client.glossaryTerms().getByName(g + ".validParent"));
+    assertNotNull(client.glossaryTerms().getByName(g + ".validParent.validChild"));
+  }
+
+  /** A glossary's CSV export lists every term, each nested one with its parent's FQN. */
+  @Test
+  void exportCsv_listsEveryTermWithItsParent(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = createEntity(createMinimalRequest(ns));
+    String g = glossary.getFullyQualifiedName();
+    for (int i = 0; i < 20; i++) {
+      client
+          .glossaryTerms()
+          .create(
+              new CreateGlossaryTerm()
+                  .withName("ExportTerm" + i)
+                  .withGlossary(g)
+                  .withDescription("Term " + i));
+    }
+    GlossaryTerm parent =
+        client
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName("HierarchyParent")
+                    .withGlossary(g)
+                    .withDescription("Parent"));
+    GlossaryTerm child =
+        client
+            .glossaryTerms()
+            .create(
+                new CreateGlossaryTerm()
+                    .withName("HierarchyChild")
+                    .withGlossary(g)
+                    .withParent(parent.getFullyQualifiedName())
+                    .withDescription("Child"));
+    client
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName("HierarchyGrandchild")
+                .withGlossary(g)
+                .withParent(child.getFullyQualifiedName())
+                .withDescription("Grandchild"));
+
+    List<String> rows = client.glossaries().exportCsv(glossary.getName()).lines().toList();
+
+    for (int i = 0; i < 20; i++) {
+      String name = "ExportTerm" + i;
+      assertTrue(rows.stream().anyMatch(r -> r.contains("," + name + ",")), name);
+    }
+    assertTrue(
+        rows.stream()
+            .anyMatch(r -> r.startsWith(parent.getFullyQualifiedName() + ",HierarchyChild,")),
+        String.join("\n", rows));
+    assertTrue(
+        rows.stream()
+            .anyMatch(r -> r.startsWith(child.getFullyQualifiedName() + ",HierarchyGrandchild,")),
+        String.join("\n", rows));
+  }
+
+  /** One CSV row for `header`, with `values` by column name (a trailing `*` is ignored). */
+  private static String csvRow(String header, Map<String, String> values) {
+    String[] columns = header.split(",");
+    String[] row = new String[columns.length];
+    for (int i = 0; i < columns.length; i++) {
+      String value = values.get(columns[i].trim().replace("*", ""));
+      row[i] = value == null ? "" : "\"" + value + "\"";
+    }
+    return String.join(",", row) + "\n";
+  }
+
   /** Invalid glossaryStatus values must still surface as a clear validation failure. */
   @Test
   void test_importCsv_glossaryStatusInvalidValueFails(TestNamespace ns) {
@@ -2149,8 +2260,101 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
     }
   }
 
+  // ADR:2026-12-04-a-csv-writes-a-hyperlink-as-its-url-then-its-display-text
+  @Test
+  void test_csvImportHyperlinkCustomProperty(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String propertyName = ns.prefix("docsLink");
+    String regionProperty = ns.prefix("region");
+    try {
+      CustomPropertyTestSupport.registerProperty(
+          client, Entity.GLOSSARY_TERM, propertyName, "hyperlink-cp");
+      CustomPropertyTestSupport.registerProperty(
+          client, Entity.GLOSSARY_TERM, regionProperty, "string");
+      Glossary glossary = createEntity(createMinimalRequest(ns));
+      String linkTerm = ns.prefix("linkTerm");
+      String urlOnlyTerm = ns.prefix("urlOnlyTerm");
+      String unsafeTerm = ns.prefix("unsafeTerm");
+      String linkRow =
+          String.format(
+              ",%s,Link Term,desc,,,,,,,Approved,,,,\"%s:https://docs.example.com/a|Runbook | on-call;%s:eu-west-1\"\n",
+              linkTerm, propertyName, regionProperty);
+      String urlOnlyRow =
+          String.format(
+              ",%s,Url Term,desc,,,,,,,Approved,,,,%s:https://docs.example.com/b\n",
+              urlOnlyTerm, propertyName);
+
+      // A link that is not http or https fails its own row; the others pass.
+      String dryRunCsv =
+          GLOSSARY_TERM_CSV_HEADER
+              + linkRow
+              + urlOnlyRow
+              + String.format(
+                  ",%s,Unsafe Term,desc,,,,,,,Approved,,,,%s:javascript:alert(1)\n",
+                  unsafeTerm, propertyName);
+      CsvImportResult dryRunResult =
+          JsonUtils.readValue(
+              client.glossaries().importCsv(glossary.getFullyQualifiedName(), dryRunCsv, true),
+              CsvImportResult.class);
+      assertEquals(
+          ApiStatus.PARTIAL_SUCCESS, dryRunResult.getStatus(), dryRunResult.getImportResultsCsv());
+      assertEquals(2, dryRunResult.getNumberOfRowsPassed(), dryRunResult.getImportResultsCsv());
+      assertEquals(1, dryRunResult.getNumberOfRowsFailed(), dryRunResult.getImportResultsCsv());
+      assertTrue(
+          dryRunResult.getImportResultsCsv().contains("http or https"),
+          dryRunResult.getImportResultsCsv());
+
+      CsvImportResult importResult =
+          JsonUtils.readValue(
+              client
+                  .glossaries()
+                  .importCsv(
+                      glossary.getFullyQualifiedName(),
+                      GLOSSARY_TERM_CSV_HEADER + linkRow + urlOnlyRow,
+                      false),
+              CsvImportResult.class);
+      assertEquals(ApiStatus.SUCCESS, importResult.getStatus(), importResult.getImportResultsCsv());
+
+      Map<String, String> link =
+          Map.of("url", "https://docs.example.com/a", "displayText", "Runbook | on-call");
+      Map<String, String> urlOnly = Map.of("url", "https://docs.example.com/b");
+      assertEquals(link, storedExtension(client, glossary, linkTerm, propertyName));
+      assertEquals("eu-west-1", storedExtension(client, glossary, linkTerm, regionProperty));
+      assertEquals(urlOnly, storedExtension(client, glossary, urlOnlyTerm, propertyName));
+
+      // The export writes the same form, and it imports back unchanged.
+      String exportedCsv = client.glossaries().exportCsv(glossary.getFullyQualifiedName());
+      assertTrue(
+          exportedCsv.contains(propertyName + ":https://docs.example.com/a|Runbook | on-call"),
+          exportedCsv);
+      assertTrue(exportedCsv.contains(propertyName + ":https://docs.example.com/b"), exportedCsv);
+      CsvImportResult reimportResult =
+          JsonUtils.readValue(
+              client.glossaries().importCsv(glossary.getFullyQualifiedName(), exportedCsv, false),
+              CsvImportResult.class);
+      assertEquals(
+          ApiStatus.SUCCESS, reimportResult.getStatus(), reimportResult.getImportResultsCsv());
+      assertEquals(link, storedExtension(client, glossary, linkTerm, propertyName));
+      assertEquals("eu-west-1", storedExtension(client, glossary, linkTerm, regionProperty));
+      assertEquals(urlOnly, storedExtension(client, glossary, urlOnlyTerm, propertyName));
+    } finally {
+      CustomPropertyTestSupport.removeProperty(client, Entity.GLOSSARY_TERM, propertyName);
+      CustomPropertyTestSupport.removeProperty(client, Entity.GLOSSARY_TERM, regionProperty);
+    }
+  }
+
+  private static Object storedExtension(
+      OpenMetadataClient client, Glossary glossary, String termName, String propertyName) {
+    GlossaryTerm term =
+        client
+            .glossaryTerms()
+            .getByName(glossary.getFullyQualifiedName() + "." + termName, "extension");
+    return CustomPropertyTestSupport.extensionValue(term.getExtension(), propertyName);
+  }
+
   /**
    * ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read: reading by name a glossary a
+   * deny rule refuses is refused, which is what sends the UI to its permission page.
    * deny rule refuses is refused, which is what sends the UI to its permission page.
    */
   @Test

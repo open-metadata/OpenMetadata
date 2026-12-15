@@ -18,7 +18,9 @@ import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../hooks/useAppMode';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
+import { useLineageStore } from '../../hooks/useLineageStore';
 import { useSearchStore } from '../../hooks/useSearchStore';
+import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
 import { queryClient } from '../../queryClient';
 import '../../styles/globalStyles';
 import i18next from '../../utils/i18next/LocalUtil';
@@ -35,7 +37,8 @@ if (__BROWSER_IMPACT__) {
 
 const runnerUrl = globalThis.location.href;
 const unhandledApiCalls: string[] = [];
-// App-wide stores pages write (signed-in user, domain, search, app mode).
+// App-wide stores pages write (signed-in user, domain, search, app mode,
+// lineage config).
 // Files run in one page (`isolate: false`), so reset them between tests;
 // otherwise a test inherits e.g. the previous test's currentUser.
 const resetStores = () => {
@@ -44,27 +47,35 @@ const resetStores = () => {
   useDomainStore.setState(useDomainStore.getInitialState(), true);
   useSearchStore.setState(useSearchStore.getInitialState(), true);
   useAppModeStore.setState(useAppModeStore.getInitialState(), true);
+  useLineageStore.setState(useLineageStore.getInitialState(), true);
+};
+
+// msw 2 reads onUnhandledRequest and msw 3 onUnhandledFrame; Collate compiles
+// this file against its own msw, so both names stay until both repos are on 3.
+const startOptions = {
+  quiet: true,
+  onUnhandledRequest: 'bypass',
+  onUnhandledFrame: 'bypass',
+} as const;
+
+const recordUnhandledApiCall = ({ request }: { request: Request }) => {
+  const { pathname, searchParams } = new URL(request.url);
+  // Only API traffic must be mocked; Vite module/asset requests pass through.
+  if (pathname.startsWith('/api/')) {
+    // index/q identify which picker a stray search came from.
+    const hint = ['index', 'q']
+      .filter((key) => searchParams.has(key))
+      .map((key) => `${key}=${searchParams.get(key)}`)
+      .join('&');
+    unhandledApiCalls.push(
+      `${request.method} ${pathname}${hint ? `?${hint}` : ''}`
+    );
+  }
 };
 
 beforeAll(async () => {
-  await worker.start({
-    quiet: true,
-    onUnhandledRequest(request, print) {
-      const { pathname, searchParams } = new URL(request.url);
-      // Only API traffic must be mocked; Vite module/asset requests pass through.
-      if (pathname.startsWith('/api/')) {
-        // index/q identify which picker a stray search came from.
-        const hint = ['index', 'q']
-          .filter((key) => searchParams.has(key))
-          .map((key) => `${key}=${searchParams.get(key)}`)
-          .join('&');
-        unhandledApiCalls.push(
-          `${request.method} ${pathname}${hint ? `?${hint}` : ''}`
-        );
-        print.error();
-      }
-    },
-  });
+  worker.events.on('request:unhandled', recordUnhandledApiCall);
+  await worker.start(startOptions);
 });
 
 afterEach(async () => {
@@ -84,6 +95,8 @@ afterEach(async () => {
     const unhandled = [...new Set(unhandledApiCalls.splice(0))];
     worker.resetHandlers();
     globalThis.history.replaceState(null, '', runnerUrl);
+    // The settings modal's hash lives in module state, which the URL reset above does not reach.
+    resetSettingsHashForTests();
     localStorage.clear();
     resetStores();
     // Explore keeps search results for 30 s across mounts (as across a user's
