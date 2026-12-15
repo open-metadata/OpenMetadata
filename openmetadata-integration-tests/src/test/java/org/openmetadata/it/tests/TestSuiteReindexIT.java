@@ -31,7 +31,9 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.tests.CreateTestSuite;
+import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -95,9 +97,22 @@ public class TestSuiteReindexIT {
             ns, DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName());
     removeUntilItStaysGone(TABLE_INDEX, table.getId());
 
-    reindex(Map.of("entities", List.of(Entity.TABLE), "batchSize", 100));
+    // Not the seeded default (100), so the run must take the batch size it is given.
+    AppRunRecord run = reindex(Map.of("entities", List.of(Entity.TABLE), "batchSize", 200));
 
     awaitIndexed(TABLE_INDEX, table.getId());
+    // The doc's return alone could be a late live write; the run must report writing tables.
+    assertTrue(tableSuccessRecords(run) > 0, () -> "the run indexed no tables: " + run);
+  }
+
+  private static int tableSuccessRecords(AppRunRecord run) {
+    StepStats tables =
+        run.getSuccessContext()
+            .getStats()
+            .getEntityStats()
+            .getAdditionalProperties()
+            .get(Entity.TABLE);
+    return tables == null ? 0 : tables.getSuccessRecords();
   }
 
   /**
@@ -182,16 +197,17 @@ public class TestSuiteReindexIT {
 
   /** Whether the doc is still absent at every poll through the window; false once a write lands. */
   private static boolean staysAbsent(String index, UUID id) throws Exception {
+    boolean absent = true;
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
       Awaitility.await(id + " stays absent from " + index)
           .during(ABSENCE_WINDOW)
           .atMost(ABSENCE_WINDOW.plusSeconds(5))
           .pollInterval(ABSENCE_POLL)
           .until(() -> countDocsWithId(searchClient, index, id) == 0);
-      return true;
     } catch (ConditionTimeoutException restored) {
-      return false;
+      absent = false;
     }
+    return absent;
   }
 
   private static void awaitIndexed(String index, UUID id) throws Exception {
@@ -204,7 +220,7 @@ public class TestSuiteReindexIT {
     }
   }
 
-  private static void reindex(Map<String, Object> config) {
+  private static AppRunRecord reindex(Map<String, Object> config) {
     long triggeredAt = System.currentTimeMillis();
     ReindexHelpers.triggerSearchIndexWithConfigWhenIdle(server, config, Duration.ofMinutes(2));
     Awaitility.await(config + " reindex completion")
@@ -214,8 +230,10 @@ public class TestSuiteReindexIT {
             () ->
                 ReindexHelpers.freshRunIsTerminal(
                     server, ReindexHelpers.SEARCH_INDEX_APP, triggeredAt));
-    String status = ReindexHelpers.latestRunStatus(server, ReindexHelpers.SEARCH_INDEX_APP);
+    AppRunRecord run = ReindexHelpers.fetchLatestRun(server, ReindexHelpers.SEARCH_INDEX_APP);
+    String status = ReindexHelpers.statusOf(run);
     assertTrue(SUCCESS_STATUSES.contains(status), config + " reindex ended with " + status);
+    return run;
   }
 
   private static int countDocsWithId(Rest5Client searchClient, String index, UUID id)

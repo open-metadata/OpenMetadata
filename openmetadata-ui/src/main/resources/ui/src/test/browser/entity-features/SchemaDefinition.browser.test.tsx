@@ -45,5 +45,13 @@ describe('Schema definition', suiteTimeout(90_000), () => {
       .poll(() => editor.getByCSS('.cm-line').all().length)
       .toBeGreaterThan(0);
     await expect.element(editor).toHaveTextContent(QUERY);
+
+    await expect.element(editor).toHaveAttribute('aria-readonly', 'true');
+
+    await userEvent.click(editor);
+    await userEvent.keyboard('typed');
+
+    await expect.element(editor).toHaveTextContent(QUERY);
+    await expect.element(editor).not.toHaveTextContent('typed');
   });
 });

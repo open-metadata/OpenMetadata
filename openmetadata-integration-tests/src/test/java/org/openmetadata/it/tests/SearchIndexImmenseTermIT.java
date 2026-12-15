@@ -73,6 +73,7 @@ public class SearchIndexImmenseTermIT {
   private static final String TABLE_ASSET_TYPE = "table";
   private static final int LUCENE_MAX_TERM_BYTES = 32766;
   private static final int NESTING_DEPTH = 25;
+  private static final int TOKEN_LENGTH = 10;
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final HttpClient HTTP_CLIENT =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
@@ -125,10 +126,13 @@ public class SearchIndexImmenseTermIT {
     awaitSearchable(TABLE_ASSET_TYPE, searchableColumnName, table.getId().toString());
   }
 
+  /** Ten random letters from a-f, drawn from UUIDs until there are enough of them. */
   private static String lettersToken() {
-    return (UUID.randomUUID() + UUID.randomUUID().toString())
-        .replaceAll("[^a-f]", "")
-        .substring(0, 10);
+    StringBuilder letters = new StringBuilder();
+    while (letters.length() < TOKEN_LENGTH) {
+      letters.append(UUID.randomUUID().toString().replaceAll("[^a-f]", ""));
+    }
+    return letters.substring(0, TOKEN_LENGTH);
   }
 
   private NestedContainer createDeeplyNestedContainer(

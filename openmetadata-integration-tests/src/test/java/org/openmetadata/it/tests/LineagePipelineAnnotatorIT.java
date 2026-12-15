@@ -224,18 +224,18 @@ public class LineagePipelineAnnotatorIT {
         .ignoreExceptions()
         .untilAsserted(
             () -> {
-              Set<String> intoPipeline = platformServiceEdgesInto(pipe);
-              Set<String> intoMessaging = platformServiceEdgesInto(messaging);
-              assertTrue(intoPipeline.contains(pair(db, pipe)), intoPipeline.toString());
-              assertTrue(intoMessaging.contains(pair(pipe, messaging)), intoMessaging.toString());
-              assertFalse(intoMessaging.contains(pair(db, messaging)), intoMessaging.toString());
+              Set<String> pipelineEdges = platformServiceEdgesOf(pipe);
+              Set<String> messagingEdges = platformServiceEdgesOf(messaging);
+              assertTrue(pipelineEdges.contains(pair(db, pipe)), pipelineEdges.toString());
+              assertTrue(messagingEdges.contains(pair(pipe, messaging)), messagingEdges.toString());
+              assertFalse(messagingEdges.contains(pair(db, messaging)), messagingEdges.toString());
             });
   }
 
   // --- Helpers ---
 
-  /** The "fromId->toId" pairs of the service view's edges, filtered to one service node. */
-  private Set<String> platformServiceEdgesInto(String serviceId) throws Exception {
+  /** The "fromId->toId" pairs of one service node's edges in the service view, both directions. */
+  private Set<String> platformServiceEdgesOf(String serviceId) throws Exception {
     return edgePairs(platformServiceView(serviceId));
   }
 
