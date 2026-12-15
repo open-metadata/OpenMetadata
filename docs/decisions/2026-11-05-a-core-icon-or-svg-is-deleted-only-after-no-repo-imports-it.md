@@ -52,6 +52,6 @@ longer covers service logos — they are WebP files in OpenMetadata `assets/img`
 collate-local-webserver no longer import them.
 
 v4, 2026-12-15. Illustrations are WebP files in each UI's `assets/img`, not svgs
-(ADR:2026-12-08-image-urls-come-from-core-svg-files v3). The illustration svgs they replace in
+(ADR:2026-12-08-image-urls-come-from-core-svg-files v4). The illustration svgs they replace in
 `assets/img` and `assets/svg` fall under this record's first rule: they are removed only after
 collate-ui and collate-local-webserver no longer import them (open-metadata/openmetadata-collate#9676).
