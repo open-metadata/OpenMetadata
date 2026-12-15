@@ -8,7 +8,7 @@ from metadata.generated.schema.entity.data.dashboardDataModel import (
     DashboardDataModel,
     DataModelType,
 )
-from metadata.generated.schema.entity.data.table import Column, DataType
+from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
@@ -19,6 +19,7 @@ from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.dashboard.powerbi.metadata import PowerbiSource
 from metadata.ingestion.source.dashboard.powerbi.models import (
     Dataflow,
@@ -1463,6 +1464,86 @@ class PowerBIUnitTest(TestCase):
             self.assertIn("customers_clean", fqn_search_string)
             self.assertNotIn("powerbi_table_name", fqn_search_string)
 
+    def test_parse_table_info_from_directlake_entity_source(self):
+        cases = [
+            ("dim_customer", "silver", [{"schema": "silver", "table": "dim_customer", "unique_match": True}]),
+            # lakehouse without schemas: the scan gives no schemaName
+            ("dim_customer", None, [{"schema": None, "table": "dim_customer", "unique_match": True}]),
+            ('ROW ( "_Ordre", 0 )', "silver", None),
+            ("let Source = Foo.Bar(1) in Source", "silver", None),
+            (
+                MOCK_DATAFLOW_CATALOG_ACCESS_BLOCK,
+                "silver",
+                [{"database": "dw_datawarehouse", "schema": "dbo", "table": "DimAccounts"}],
+            ),
+        ]
+        for expression, schema_name, expected in cases:
+            with self.subTest(expression=expression, schema_name=schema_name):
+                table = PowerBiTable(
+                    name="Customer",
+                    source=[PowerBITableSource(expression=expression, schemaName=schema_name)],
+                )
+                result = self.powerbi._parse_table_info_from_source_exp(table, MOCK_DASHBOARD_DATA_MODEL)
+                assert result == expected
+
+    def test_directlake_renamed_table_lineage_searches_source_table(self):
+        table = PowerBiTable.model_validate(
+            {
+                "name": "Customer",
+                "storageMode": "DirectLake",
+                "columns": [{"name": "CustomerName", "dataType": "String", "isHidden": False, "columnType": "Data"}],
+                "measures": [],
+                "source": [{"expression": "dim_customer", "schemaName": "silver"}],
+            }
+        )
+
+        source_table = MagicMock()
+        cases = [([source_table], [source_table]), ([source_table, MagicMock()], [])]
+        for search_result, expected_sources in cases:
+            with (
+                self.subTest(matches=len(search_result)),
+                patch.object(self.powerbi.metadata, "search_in_any_service", return_value=search_result) as mock_search,
+                patch.object(self.powerbi, "_get_column_lineage", return_value=[]),
+                patch.object(self.powerbi, "_get_add_lineage_request") as mock_add_lineage,
+            ):
+                list(
+                    self.powerbi._get_table_and_datamodel_lineage(
+                        db_service_prefix=None,
+                        table=table,
+                        datamodel_entity=MOCK_DASHBOARD_DATA_MODEL,
+                    )
+                )
+
+                assert mock_search.call_args.kwargs["fqn_search_string"] == "*.*.silver.dim_customer"
+                assert mock_search.call_args.kwargs["fetch_multiple_entities"] is True
+                assert [c.kwargs["from_entity"] for c in mock_add_lineage.call_args_list] == expected_sources
+
+    def test_unresolved_table_lineage_logs_expression_and_search(self):
+        """A debug log alone must say why a model table got no lineage, without asking for the scan"""
+        datamodel = MOCK_DASHBOARD_DATA_MODEL.model_copy(update={"displayName": "Sales Model"})
+        expression = 'let Source = AnalysisServices.Database("srv", "Model") in Source'
+        long_expression = "let Source = " + "x" * 5000 + " in Source"
+        cases = [
+            (expression, expression),
+            (long_expression, long_expression[:2000] + f"... ({len(long_expression)} chars)"),
+        ]
+        for source_expression, logged_expression in cases:
+            table = PowerBiTable(name="Customer", source=[PowerBITableSource(expression=source_expression)])
+            with (
+                self.subTest(chars=len(source_expression)),
+                patch.object(self.powerbi.metadata, "search_in_any_service", return_value=None),
+                self.assertLogs("metadata.Ingestion", level="DEBUG") as logs,
+            ):
+                assert list(self.powerbi._get_table_and_datamodel_lineage(None, table, datamodel)) == []
+
+            output = "\n".join(logs.output)
+            assert (
+                "No parser recognised the source of PowerBI table 'Customer' of data model "
+                f"'Sales Model' [dummy_datamodel] (schemaName=None); expression: {logged_expression}"
+            ) in output
+            assert "No table in OpenMetadata matches *.*.*.Customer for PowerBI table 'Customer'" in output
+            assert "GoogleBigQuery.Database not found" not in output
+
     @pytest.mark.order(25)
     def test_get_dataflow_column_info(self):
         """
@@ -2501,3 +2582,51 @@ class PowerBIUnitTest(TestCase):
         assert request.dataModelType == DataModelType.PowerBIDatamart
         assert request.columns == []
         assert request.sourceUrl.root.endswith("/groups/ws-1/datamarts/datamart_b?experience=power-bi")
+
+    @pytest.mark.order(62)
+    def test_column_lineage_matches_columns_renamed_in_the_model(self):
+        """
+        DirectLake scans give no sourceColumn, so a model column renamed from the warehouse
+        column ('Card Number' from card_number) links when only one warehouse column has that
+        name once case, spaces and punctuation are ignored
+        """
+        model_columns = ["Card Number", "Amount (EUR)", "Status", "Card Id"]
+        warehouse_columns = ["card_number", "amount_eur", "STATUS", "card_id", "cardid"]
+        cards = PowerBiTable(name="Card", source=[], columns=[PowerBiColumns(name=name) for name in model_columns])
+        warehouse_cards = Table(
+            id=uuid.uuid4(),
+            name="dim_card",
+            fullyQualifiedName="warehouse.db.sales.dim_card",
+            columns=[
+                Column(name=name, dataType=DataType.STRING, fullyQualifiedName=f"warehouse.db.sales.dim_card.{name}")
+                for name in warehouse_columns
+            ],
+        )
+        datamodel = DashboardDataModel(
+            name="renamed_column_datamodel",
+            id=uuid.uuid4(),
+            dataModelType=DataModelType.PowerBIDataModel.value,
+            columns=[
+                Column(
+                    name="Card",
+                    dataType=DataType.TABLE,
+                    children=[
+                        Column(name=name, dataType=DataType.STRING, fullyQualifiedName=f"model.Card.{name}")
+                        for name in model_columns
+                    ],
+                )
+            ],
+        )
+        with patch.object(self.powerbi.metadata, "search_in_any_service", return_value=warehouse_cards):
+            (result,) = list(
+                self.powerbi._get_table_and_datamodel_lineage(
+                    db_service_prefix=None, table=cards, datamodel_entity=datamodel
+                )
+            )
+        lineage = result.right.edge.lineageDetails.columnsLineage
+        # 'Card Id' matches both card_id and cardid, so it gets no edge rather than a guessed one
+        assert [(model_str(item.fromColumns[0]), model_str(item.toColumn)) for item in lineage] == [
+            ("warehouse.db.sales.dim_card.card_number", "model.Card.Card Number"),
+            ("warehouse.db.sales.dim_card.amount_eur", "model.Card.Amount (EUR)"),
+            ("warehouse.db.sales.dim_card.STATUS", "model.Card.Status"),
+        ]

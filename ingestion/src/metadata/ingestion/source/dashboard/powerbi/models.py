@@ -156,6 +156,7 @@ class PowerBITableSource(BaseModel):
     """
 
     expression: Optional[Union[str, List[str]]] = None  # noqa: UP006, UP007, UP045
+    schemaName: str | None = None  # noqa: N815
 
     @field_validator("expression", mode="before")
     @classmethod
