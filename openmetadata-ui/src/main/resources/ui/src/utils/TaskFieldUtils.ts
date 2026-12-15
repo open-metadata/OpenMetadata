@@ -274,10 +274,6 @@ export const getEntityTableName = (
   name: string,
   entityData: EntityData
 ): string => {
-  if (name.includes('.')) {
-    return name;
-  }
-
   const finder = getOwnHandler(ENTITY_TABLE_NAME_FINDERS, entityType);
   if (!finder) {
     return name;
@@ -306,12 +302,16 @@ export const getTaskMessage = ({
   startMessage: string;
 }) => {
   // The task name must not carry the quotes of a dotted name: the server
-  // rejects a task whose name contains a double quote.
-  const fieldName = getTaskFieldNames(value).join(FQN_SEPARATOR_CHAR);
+  // rejects a task whose name contains a double quote. Only a top-level field
+  // is looked up for its display name, so a nested path such as address.city
+  // never matches a top-level column literally named "address.city".
+  const fieldNames = getTaskFieldNames(value);
+  const fieldName =
+    fieldNames.length === 1
+      ? getEntityTableName(entityType, fieldNames[0], entityData)
+      : fieldNames.join(FQN_SEPARATOR_CHAR);
 
-  const entityColumnsName = field
-    ? `${field}/${getEntityTableName(entityType, fieldName, entityData)}`
-    : '';
+  const entityColumnsName = field ? `${field}/${fieldName}` : '';
 
   return `${startMessage} for ${entityType} ${getEntityName(
     entityData

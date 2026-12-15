@@ -14,6 +14,7 @@
 import { act } from '@testing-library/react';
 import { EntityType } from '../enums/entity.enum';
 import { Glossary } from '../generated/entity/data/glossary';
+import { DataType, Table } from '../generated/entity/data/table';
 import { mockTableData } from '../mocks/TableVersion.mock';
 import { MOCK_ASSIGNEE_DATA } from '../mocks/Task.mock';
 import { getUserAndTeamSearch } from '../rest/miscAPI';
@@ -213,6 +214,44 @@ describe('Tests for getTaskMessage', () => {
     );
     expect(dottedChildMessage).toEqual(
       'Request Description for table raw_product_catalog columns/address.zip.code'
+    );
+  });
+
+  it('function getTaskMessage should use the display name of a dotted top-level column only', () => {
+    const entityData = {
+      ...mockTableData,
+      columns: [
+        {
+          name: 'order.no',
+          displayName: 'Order Number',
+          dataType: DataType.Varchar,
+        },
+        {
+          name: 'address.city',
+          displayName: 'Flat City',
+          dataType: DataType.Varchar,
+        },
+      ],
+    } as Table;
+
+    const dottedColumnMessage = getTaskMessage({
+      ...taskDescriptionMessage,
+      entityData,
+      value: '""order.no""',
+      field: 'columns',
+    });
+    const nestedColumnMessage = getTaskMessage({
+      ...taskDescriptionMessage,
+      entityData,
+      value: '"address.city"',
+      field: 'columns',
+    });
+
+    expect(dottedColumnMessage).toEqual(
+      'Request Description for table raw_product_catalog columns/Order Number'
+    );
+    expect(nestedColumnMessage).toEqual(
+      'Request Description for table raw_product_catalog columns/address.city'
     );
   });
 });
