@@ -163,6 +163,16 @@ public final class InheritedFields {
     return follows;
   }
 
+  /**
+   * Whether two parents pass down the same value of {@code field}: the same references for an
+   * owner-like or merged field, whatever marks them inherited; an equal value for any other field.
+   */
+  public static boolean sameValue(final String field, final JsonNode left, final JsonNode right) {
+    return FILLED_WHEN_EMPTY.contains(field) || MERGED.contains(field)
+        ? ids(left).equals(ids(right))
+        : Objects.equals(present(left), present(right));
+  }
+
   private static boolean allInherited(final JsonNode references) {
     boolean inherited = true;
     if (references != null && references.isArray()) {
@@ -176,7 +186,9 @@ public final class InheritedFields {
   private static Set<String> ids(final JsonNode references) {
     final Set<String> ids = new HashSet<>();
     if (references != null && references.isArray()) {
-      references.forEach(reference -> ids.add(reference.path("id").asText()));
+      // A tag label carries no id; its FQN names it.
+      references.forEach(
+          reference -> ids.add(reference.path("id").asText(reference.path("tagFQN").asText())));
     }
     return ids;
   }

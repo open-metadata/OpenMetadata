@@ -15,6 +15,11 @@ package org.openmetadata.service.governance.workflows.inheritance;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.NullNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -27,16 +32,21 @@ import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.TriggeringChange;
+import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.util.FreshReadScope;
 
 /**
  * A change to an entity that the entities under it see: its owners, reviewers, domains or other
  * fields they inherit, or a move to another parent. Read once from its change event - the entity,
- * the version the change produced, the fields it names and whether its author starts workflows (a
- * bot starts only those that list it in {@code triggeringBots}) - and handed to each listener: the
- * refresh of open tasks' assignees and the start of children's workflows on inherited changes.
+ * the version the change produced, the fields it names (a move named by the inherited fields it
+ * changes) and whether its author starts workflows (a bot starts only those that list it in {@code
+ * triggeringBots}) - and handed to each listener: the refresh of open tasks' assignees and the
+ * start of children's workflows on inherited changes.
+ * ADR:2026-12-09-derived-task-assignees-follow-the-entity
  */
 @Slf4j
 public record ParentChange(
@@ -50,8 +60,8 @@ public record ParentChange(
 
   // Fields open tasks take their assignees from, directly or through the parent they inherit from.
   private static final Set<String> ASSIGNEE_SOURCE_FIELDS =
-      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_REVIEWERS, Entity.FIELD_PARENT, Entity.GLOSSARY);
-  // A move changes what the moved entity's children inherit, whichever fields those are.
+      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_REVIEWERS);
+  // A move stands for the inherited fields it changes, which are read from both parents.
   private static final Set<String> MOVE_FIELDS = Set.of(Entity.FIELD_PARENT, Entity.GLOSSARY);
 
   /** Who made the change, as far as which workflows it starts. */
@@ -65,7 +75,7 @@ public record ParentChange(
         EventType.ENTITY_UPDATED.equals(event.getEventType())
             && !Entity.TASK.equals(event.getEntityType())
             && event.getEntityFullyQualifiedName() != null;
-    final Set<String> fields = updated ? namedFields(changeOf(event)) : Set.of();
+    final Set<String> fields = updated ? fieldsSeenBelow(event, changeOf(event)) : Set.of();
     final boolean seenBelow =
         fields.stream()
             .anyMatch(
@@ -90,26 +100,90 @@ public record ParentChange(
     return fields.stream().anyMatch(ASSIGNEE_SOURCE_FIELDS::contains);
   }
 
-  /**
-   * The fields it changes for what the entity's children inherit: the inheritable fields it names,
-   * or, for a move, every field children inherit from an entity of this type.
-   */
+  /** The fields it changes for what the entity's children inherit. */
   public Set<String> inheritedFields() {
-    final boolean moved = fields.stream().anyMatch(MOVE_FIELDS::contains);
-    return moved
-        ? InheritedFields.inheritableFrom(entityType)
-        : fields.stream()
-            .filter(InheritedFields.inheritable()::contains)
-            .collect(Collectors.toUnmodifiableSet());
+    return fields.stream()
+        .filter(InheritedFields.inheritable()::contains)
+        .collect(Collectors.toUnmodifiableSet());
   }
 
-  private static Set<String> namedFields(final ChangeDescription change) {
+  /**
+   * The fields the change names, a move replaced by the inherited fields it changes: those whose
+   * value differs between the parent the entity left and the one it joined. A move between parents
+   * that pass down the same values changes nothing below, so it neither restarts the workflows of
+   * the entities under it nor moves their open tasks.
+   */
+  private static Set<String> fieldsSeenBelow(
+      final ChangeEvent event, final ChangeDescription change) {
+    final List<FieldChange> named = fieldChanges(change);
+    final List<FieldChange> moves =
+        named.stream().filter(field -> MOVE_FIELDS.contains(field.getName())).toList();
+    final Set<String> fields =
+        named.stream()
+            .map(FieldChange::getName)
+            .filter(name -> !MOVE_FIELDS.contains(name))
+            .collect(Collectors.toCollection(HashSet::new));
+    if (!moves.isEmpty()) {
+      fields.addAll(changedByMove(event, moves));
+    }
+    return Set.copyOf(fields);
+  }
+
+  private static List<FieldChange> fieldChanges(final ChangeDescription change) {
     return change == null
-        ? Set.of()
+        ? List.of()
         : Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
             .flatMap(changes -> listOrEmpty(changes).stream())
-            .map(FieldChange::getName)
-            .collect(Collectors.toUnmodifiableSet());
+            .toList();
+  }
+
+  // Both parents are read as the repository resolves inheritance, the old one by putting the
+  // entity back where the move found it. A failed read keeps every field the children inherit,
+  // so a move that cannot be judged still reaches them.
+  private static Set<String> changedByMove(final ChangeEvent event, final List<FieldChange> moves) {
+    final Set<String> inherited = InheritedFields.inheritableFrom(event.getEntityType());
+    Set<String> changed = inherited;
+    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+      final EntityInterface<?> moved =
+          Entity.getEntity(event.getEntityType(), event.getEntityId(), "", Include.ALL);
+      final ObjectNode before = (ObjectNode) JsonUtils.valueToTree(moved);
+      moves.forEach(move -> before.set(move.getName(), valueOf(move.getOldValue())));
+      final EntityRepository<?> repository = Entity.getEntityRepository(event.getEntityType());
+      final String fields = String.join(",", inherited);
+      final JsonNode left =
+          parentOf(repository, JsonUtils.treeToValue(before, moved.getClass()), fields);
+      final JsonNode joined = parentOf(repository, moved, fields);
+      changed =
+          inherited.stream()
+              .filter(
+                  field -> !InheritedFields.sameValue(field, left.get(field), joined.get(field)))
+              .collect(Collectors.toUnmodifiableSet());
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Could not compare the parents {} {} moved between; its children see every inherited"
+              + " field change: {}",
+          event.getEntityType(),
+          event.getEntityFullyQualifiedName(),
+          e.getMessage());
+    }
+    return changed;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T extends EntityInterface<?>> JsonNode parentOf(
+      final EntityRepository<?> repository, final EntityInterface<?> entity, final String fields) {
+    final EntityInterface<?> parent =
+        ((EntityRepository<T>) repository).getParentEntity((T) entity, fields);
+    return parent == null ? NullNode.getInstance() : JsonUtils.valueToTree(parent);
+  }
+
+  // A recorded value is the JSON of the reference, or absent when the entity had none.
+  private static JsonNode valueOf(final Object recorded) {
+    final JsonNode value =
+        recorded instanceof String json
+            ? JsonUtils.readTree(json)
+            : JsonUtils.valueToTree(recorded);
+    return value == null ? NullNode.getInstance() : value;
   }
 
   /**
