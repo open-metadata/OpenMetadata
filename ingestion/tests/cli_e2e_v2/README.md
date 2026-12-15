@@ -1096,7 +1096,8 @@ Athena cannot run in a container, so `athena/` owns one fresh Glue database per 
 under that prefix, on success and failure, and refuses any name or prefix it did not create. Every
 workflow carries an anchored `schemaFilterPattern` for the owned databases, because the catalog also
 holds unowned ones; the invocation helper rejects a schema filter naming anything else. Missing
-configuration is an error, not a skip.
+configuration is an error, not a skip. Recorded in
+ADR:2026-12-15-athena-e2e-owns-one-glue-database-per-test.
 
 ```bash
 export E2E_ATHENA_REGION=... E2E_ATHENA_S3STAGINGDIR=s3://.../ E2E_ATHENA_WORKGROUP=...
