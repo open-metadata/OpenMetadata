@@ -28,7 +28,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -39,8 +38,10 @@ import org.apache.jena.vocabulary.OWL;
 import org.apache.jena.vocabulary.RDF;
 import org.apache.jena.vocabulary.RDFS;
 import org.apache.jena.vocabulary.SKOS;
+import org.junit.jupiter.api.DynamicContainer;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -75,9 +76,8 @@ import org.openmetadata.service.util.JsonStorageUtils;
  * change to a pack payload or to the importer shows up as a changed literal. The plan is then held
  * to what storing it requires, so no pack needs installing on a database to show that it stores
  * (ADR:2026-11-06-ontology-library-packs-are-verbatim-pinned-upstream-releases, v7). Planning a
- * pack is the slow part, so each pack is planned once per class.
+ * pack is the slow part, so each pack is planned once and all checks of its plan run on it.
  */
-@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class BundledOntologyPackImportTest {
   /** The {@code name} column of the definition tables is {@code varchar(256)}. */
   private static final int NAME_COLUMN_LENGTH = 256;
@@ -87,7 +87,6 @@ class BundledOntologyPackImportTest {
   private final OntologyPackCatalog catalog = OntologyPackCatalog.bundled();
   private final OntologyPackContentLoader loader =
       new OntologyPackContentLoader(getClass().getClassLoader());
-  private final Map<String, NativeOntologyImportPreview> previews = new ConcurrentHashMap<>();
 
   static Stream<Arguments> packs() {
     return Stream.of(
@@ -167,14 +166,58 @@ class BundledOntologyPackImportTest {
     }
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("packs")
-  void everyPackFitsOneOntologyAndPreviewsWithoutErrors(
-      final String packId, final int members, final int skipped, final int previewSkipped) {
+  /**
+   * Plans each pack once, as its library preview and its install job do, runs every check of the
+   * plan on it, and lets the plan go before the next pack, so only one plan is held at a time.
+   */
+  @TestFactory
+  Stream<DynamicContainer> everyPacksInstallPlan() {
+    final Map<String, Integer> previewSkipped =
+        packs()
+            .map(Arguments::get)
+            .collect(Collectors.toMap(row -> (String) row[0], row -> (Integer) row[3]));
+    return plans()
+        .map(Arguments::get)
+        .map(
+            row -> {
+              final PlannedPack pack = new PlannedPack((String) row[0]);
+              return DynamicContainer.dynamicContainer(
+                  pack.packId(),
+                  Stream.of(
+                          DynamicTest.dynamicTest(
+                              "fits one ontology and previews without errors",
+                              () ->
+                                  fitsOneOntologyAndPreviewsWithoutErrors(
+                                      pack, previewSkipped.get(pack.packId()))),
+                          DynamicTest.dynamicTest(
+                              "plans its pinned counts",
+                              () ->
+                                  plansItsPinnedCounts(
+                                      pack, (int) row[1], (int) row[2], (int) row[3])),
+                          DynamicTest.dynamicTest(
+                              "every member fits the row it is stored in",
+                              () -> everyMemberFitsTheRowItIsStoredIn(pack)),
+                          DynamicTest.dynamicTest(
+                              "every slice the install applies passes the preflight",
+                              () -> everySliceTheInstallAppliesPassesThePreflight(pack)),
+                          DynamicTest.dynamicTest(
+                              "every member passes the write path checks and stores unchanged",
+                              () -> everyMemberPassesTheWritePathChecksAndStoresUnchanged(pack)),
+                          DynamicTest.dynamicTest(
+                              "every rule is distinct and its subject stays within the rule bound",
+                              () -> everyRuleIsDistinctAndItsSubjectStaysWithinTheRuleBound(pack)))
+                      .onClose(pack::release));
+            });
+  }
+
+  private static void fitsOneOntologyAndPreviewsWithoutErrors(
+      final PlannedPack pack, final int previewSkipped) {
+    final String packId = pack.packId();
+    final var preview = pack.preview();
     assertTrue(
-        (long) members + 1 <= OntologyReleaseManifest.MAX_MEMBERS,
+        (long) preview.getChangeSet().getOperations().size() + 1
+            <= OntologyReleaseManifest.MAX_MEMBERS,
         packId + " members including root");
-    final var preview = preview(packId);
 
     final var summary = preview.getSummary();
     assertEquals(
@@ -190,11 +233,10 @@ class BundledOntologyPackImportTest {
         bytes <= OntologyReleaseManifest.MAX_RELEASE_BYTES, packId + " release bytes: " + bytes);
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("plans")
-  void aPackPlansItsPinnedCounts(
-      final String packId, final int concepts, final int properties, final int axioms) {
-    final List<OntologyChangeOperation> operations = installPlan(packId);
+  private static void plansItsPinnedCounts(
+      final PlannedPack pack, final int concepts, final int properties, final int axioms) {
+    final String packId = pack.packId();
+    final List<OntologyChangeOperation> operations = pack.operations();
 
     assertEquals(
         List.of(concepts, properties, axioms),
@@ -209,11 +251,10 @@ class BundledOntologyPackImportTest {
    * Each definition table keys a row by its name (fqnHash), and a concept or property also by its
    * IRI, so a plan with two members of one name or IRI would store fewer rows than it applies.
    */
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("packIds")
-  void everyPlannedMemberFitsTheRowItIsStoredIn(final String packId) {
+  private static void everyMemberFitsTheRowItIsStoredIn(final PlannedPack pack) {
+    final String packId = pack.packId();
     final List<OntologyDefinition> definitions =
-        installPlan(packId).stream().map(NativeOntologyChanges::definition).toList();
+        pack.operations().stream().map(NativeOntologyChanges::definition).toList();
 
     assertEquals(
         List.of(),
@@ -255,12 +296,11 @@ class BundledOntologyPackImportTest {
    * members, and the change-set preflight checks each slice on its own: every class a member names
    * must be a vocabulary class, created in the same slice, or stored by an earlier one.
    */
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("packIds")
-  void everySliceTheInstallAppliesPassesThePreflight(final String packId) {
+  private static void everySliceTheInstallAppliesPassesThePreflight(final PlannedPack pack) {
+    final String packId = pack.packId();
     final List<OntologyPackSlicePlan.Slice> slices =
         OntologyPackSlicePlan.of(
-                installPlan(packId), NativeOntologyRdfImporter.MAX_CHANGED_DEFINITIONS, packId)
+                pack.operations(), NativeOntologyRdfImporter.MAX_CHANGED_DEFINITIONS, packId)
             .slices();
 
     final OntologyChangeSet changeSet =
@@ -281,10 +321,10 @@ class BundledOntologyPackImportTest {
    * of the working model, and the storage form, which drops the NUL characters PostgreSQL cannot
    * hold, so a member carrying one would differ when installed again.
    */
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("packIds")
-  void everyPlannedMemberPassesTheWritePathChecksAndStoresUnchanged(final String packId) {
-    final List<OntologyChangeOperation> operations = installPlan(packId);
+  private static void everyMemberPassesTheWritePathChecksAndStoresUnchanged(
+      final PlannedPack pack) {
+    final String packId = pack.packId();
+    final List<OntologyChangeOperation> operations = pack.operations();
     final OwlProfileGuard profile = new OwlProfileGuard(iri -> null);
 
     assertEquals(
@@ -325,11 +365,11 @@ class BundledOntologyPackImportTest {
    * Saving a rule refuses one that states exactly what a live rule states, and validates at most
    * {@link OntologyWriteClosureLimits#WORKING_MODEL_CLOSURE} rules of one subject.
    */
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("packIds")
-  void everyPlannedRuleIsDistinctAndItsSubjectStaysWithinTheRuleBound(final String packId) {
+  private static void everyRuleIsDistinctAndItsSubjectStaysWithinTheRuleBound(
+      final PlannedPack pack) {
+    final String packId = pack.packId();
     final List<OntologyAxiom> rules =
-        installPlan(packId).stream()
+        pack.operations().stream()
             .map(OntologyChangeOperation::getAxiom)
             .filter(Objects::nonNull)
             .toList();
@@ -461,15 +501,40 @@ class BundledOntologyPackImportTest {
         links);
   }
 
-  /** The whole pack previewed into an empty ontology with the install's name prefix. */
-  private NativeOntologyImportPreview preview(final String packId) {
-    return previews.computeIfAbsent(packId, this::previewPack);
+  /** One pack's preview, planned when a check first needs it and dropped when its checks end. */
+  private final class PlannedPack {
+    private final String packId;
+    private NativeOntologyImportPreview preview;
+
+    PlannedPack(final String packId) {
+      this.packId = packId;
+    }
+
+    String packId() {
+      return packId;
+    }
+
+    NativeOntologyImportPreview preview() {
+      if (preview == null) {
+        preview = previewPack(packId);
+      }
+      return preview;
+    }
+
+    List<OntologyChangeOperation> operations() {
+      return preview().getChangeSet().getOperations();
+    }
+
+    void release() {
+      preview = null;
+    }
   }
 
   private List<OntologyChangeOperation> installPlan(final String packId) {
-    return preview(packId).getChangeSet().getOperations();
+    return previewPack(packId).getChangeSet().getOperations();
   }
 
+  /** The whole pack previewed into an empty ontology with the install's name prefix. */
   private NativeOntologyImportPreview previewPack(final String packId) {
     final var selected =
         loader.select(
