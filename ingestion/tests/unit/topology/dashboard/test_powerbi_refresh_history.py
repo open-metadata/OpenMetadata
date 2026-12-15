@@ -28,13 +28,22 @@ from metadata.ingestion.source.dashboard.powerbi.models import Dataflow, Datamar
 
 WORKSPACE_ID = "sales-workspace"
 DATASET_ID = "revenue-dataset"
-REFRESH_PATH = f"/v1.0/myorg/groups/{WORKSPACE_ID}/datasets/{DATASET_ID}/refreshes"
+
+
+def refresh_path(dataset_id: str) -> str:
+    return f"/v1.0/myorg/groups/{WORKSPACE_ID}/datasets/{dataset_id}/refreshes"
+
+
+REFRESH_PATH = refresh_path(DATASET_ID)
 SUCCESS_TIMESTAMP = int(datetime(2026, 12, 8, 15, 45, 0, 125_000, tzinfo=timezone.utc).timestamp() * 1000)
+NOT_FOUND = (404, {"error": {"code": "ItemNotFound"}})
+ADMIN_APIS = {"useAdminApis": True}
+EMPTY_HISTORY = (200, {"value": []})
 
 
 @pytest.fixture
 def powerbi_over_http(monkeypatch):
-    def build(routes, **pipeline_config):
+    def build(routes, connection=None, **pipeline_config):
         config = {
             "source": {
                 "type": "powerbi",
@@ -45,6 +54,7 @@ def powerbi_over_http(monkeypatch):
                         "clientId": "client_id",
                         "clientSecret": "secret",
                         "tenantId": "tenant_id",
+                        **(connection or {}),
                     }
                 },
                 "sourceConfig": {"config": {"type": "DashboardMetadata", "includeOwners": False, **pipeline_config}},
@@ -218,6 +228,134 @@ def test_rate_limited_history_skips_remaining_history_reads(powerbi_over_http, m
     assert all(model.lifeCycle is None for model in models.values())
     assert calls == [("GET", REFRESH_PATH, {"$top": 60})]
     assert waits == []
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [
+        {"isRefreshable": False},
+        {"contentProviderType": "PbixInDirectQueryMode"},
+        {"contentProviderType": "InDirectQueryMode"},
+    ],
+    ids=["workspace-listing", "admin-scan-pbix", "admin-scan"],
+)
+def test_direct_query_models_are_ingested_without_a_history_read(powerbi_over_http, listed):
+    source, calls = powerbi_over_http({})
+
+    model = ingest_models(source, datasets=[Dataset.model_validate({"id": DATASET_ID, "name": "Revenue", **listed})])[
+        DATASET_ID
+    ]
+
+    assert model.lifeCycle is None
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [
+        {"isRefreshable": True},
+        {"contentProviderType": "PbixInCompositeMode"},
+        {"contentProviderType": "RealTime"},
+    ],
+    ids=["refreshable", "composite", "push"],
+)
+def test_models_that_refresh_keep_their_history_read(powerbi_over_http, listed):
+    source, calls = powerbi_over_http(
+        {REFRESH_PATH: (200, {"value": [{"status": "Completed", "endTime": "2026-12-08T15:45:00.125Z"}]})}
+    )
+
+    model = ingest_models(source, datasets=[Dataset.model_validate({"id": DATASET_ID, "name": "Revenue", **listed})])[
+        DATASET_ID
+    ]
+
+    assert model.lifeCycle is not None
+    assert model.lifeCycle.updated is not None
+    assert model.lifeCycle.updated.timestamp.root == SUCCESS_TIMESTAMP
+    assert calls == [("GET", REFRESH_PATH, {"$top": 60})]
+
+
+def test_history_power_bi_does_not_keep_is_not_reported_as_a_failure(powerbi_over_http, caplog):
+    source, _ = powerbi_over_http(
+        {REFRESH_PATH: (415, {"error": {"message": "This API can only be called on a Model-based dataset"}})}
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        model = ingest_models(source)[DATASET_ID]
+
+    assert model.lifeCycle is None
+    assert source.status.warnings == []
+    assert not any(record.levelno >= logging.WARNING and DATASET_ID in record.getMessage() for record in caplog.records)
+
+
+def test_admin_mode_skips_the_rest_of_a_workspace_it_cannot_reach(powerbi_over_http):
+    source, calls = powerbi_over_http(
+        {REFRESH_PATH: NOT_FOUND, refresh_path("costs"): EMPTY_HISTORY}, connection=ADMIN_APIS
+    )
+
+    models = ingest_models(
+        source,
+        datasets=[Dataset(id=DATASET_ID, name="Revenue"), Dataset(id="costs", name="Costs")],
+    )
+
+    assert set(models) == {DATASET_ID, "costs"}
+    assert calls == [("GET", REFRESH_PATH, {"$top": 60})]
+
+
+def test_admin_mode_keeps_reading_a_workspace_after_one_model_succeeded(powerbi_over_http):
+    source, calls = powerbi_over_http(
+        {REFRESH_PATH: EMPTY_HISTORY, refresh_path("costs"): NOT_FOUND, refresh_path("margin"): EMPTY_HISTORY},
+        connection=ADMIN_APIS,
+    )
+
+    ingest_models(
+        source,
+        datasets=[
+            Dataset(id=DATASET_ID, name="Revenue"),
+            Dataset(id="costs", name="Costs"),
+            Dataset(id="margin", name="Margin"),
+        ],
+    )
+
+    assert [path for _, path, _ in calls] == [REFRESH_PATH, refresh_path("costs"), refresh_path("margin")]
+
+
+def test_member_mode_keeps_reading_a_workspace_after_not_found(powerbi_over_http):
+    source, calls = powerbi_over_http(
+        {REFRESH_PATH: NOT_FOUND, refresh_path("costs"): EMPTY_HISTORY},
+        connection={"useAdminApis": False},
+    )
+
+    ingest_models(
+        source,
+        datasets=[Dataset(id=DATASET_ID, name="Revenue"), Dataset(id="costs", name="Costs")],
+    )
+
+    assert [path for _, path, _ in calls] == [REFRESH_PATH, refresh_path("costs")]
+
+
+@pytest.mark.parametrize(
+    ("response", "advice"),
+    [
+        ((403, {"error": {"code": "PowerBINotAuthorizedException"}}), "write permission"),
+        (NOT_FOUND, "member of the workspace"),
+        ((429, {"error": {"code": "TooManyRequests"}}), "throttled"),
+        ((500, {"error": {"code": "InternalServerError"}}), "availability"),
+        (Timeout("request timed out"), "availability"),
+    ],
+    ids=["forbidden", "workspace-unreachable", "throttled", "server-error", "transport-error"],
+)
+def test_each_refresh_history_problem_reaches_the_run_summary_once(powerbi_over_http, monkeypatch, response, advice):
+    source, _ = powerbi_over_http({REFRESH_PATH: response, refresh_path("costs"): response}, connection=ADMIN_APIS)
+    monkeypatch.setattr("metadata.ingestion.ometa.client.time.sleep", lambda _: None)
+
+    ingest_models(
+        source,
+        datasets=[Dataset(id=DATASET_ID, name="Revenue"), Dataset(id="costs", name="Costs")],
+    )
+
+    [warning] = source.status.warnings
+    [reason] = warning.values()
+    assert advice in reason.lower()
 
 
 def test_refresh_history_is_skipped_when_data_model_ingestion_is_disabled(powerbi_over_http):
