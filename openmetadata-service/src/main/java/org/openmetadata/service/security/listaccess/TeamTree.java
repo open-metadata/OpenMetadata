@@ -16,6 +16,15 @@ public interface TeamTree {
   }
 
   /**
+   * This tree, also keeping the member digest of a team set too large to list. Only a Fuseki that
+   * takes teams by id reads that digest (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id), so
+   * search and a version 1 Fuseki do not load those members.
+   */
+  default TeamTree withMemberDigests() {
+    return this;
+  }
+
+  /**
    * {@code complete} is false when the subtree is larger than the SQL may list. {@code allTeams} is
    * true for the root {@code Organization} team, which contains every live team.
    */

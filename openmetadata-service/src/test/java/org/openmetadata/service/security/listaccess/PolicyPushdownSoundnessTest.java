@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
@@ -259,16 +260,105 @@ class PolicyPushdownSoundnessTest {
   @ParameterizedTest
   @ValueSource(ints = {1100, 2000, 2001})
   void expandsTeamsAndMembersUpToTheInclusiveLimit(int size) {
-    UUID root = new UUID(0, 0);
     List<UUID> teams = IntStream.range(0, size).mapToObj(i -> new UUID(0, i)).toList();
     List<UUID> users = IntStream.range(0, size).mapToObj(i -> new UUID(1, i)).toList();
+    UUID root = teams.getFirst();
+    withSnapshotOf(
+        teams,
+        users,
+        new AtomicInteger(),
+        snapshot -> {
+          boolean complete = size <= 2000;
+          assertEquals(
+              complete ? new TeamSubtree(Set.copyOf(teams), true) : TeamSubtree.tooLarge(),
+              snapshot.subtreeOf(root));
+          assertEquals(
+              complete ? new TeamMembers(Set.copyOf(users), true) : TeamMembers.unexpanded(),
+              snapshot.membersOf(Set.of(root)));
+          assertEquals(
+              complete
+                  ? new TeamMembers(Set.copyOf(users), true)
+                  : TeamMembers.digestOnly(Set.copyOf(users)),
+              snapshot.withMemberDigests().membersOf(Set.of(root)));
+        });
+  }
+
+  /**
+   * A version 2 graph read loads the digest of a team set too large to list; a team set that can
+   * be listed is loaded once, whichever engine asks first.
+   */
+  @Test
+  void onlyAVersionTwoGraphReadLoadsTheDigestOfATeamSetTooLargeToList() {
+    UUID root = new UUID(0, 0);
+    List<UUID> large =
+        IntStream.range(0, TeamPolicySnapshot.MAX_SUBTREE_USERS + 1)
+            .mapToObj(i -> new UUID(1, i))
+            .toList();
+    AtomicInteger largeLoads = new AtomicInteger();
+    withSnapshotOf(
+        List.of(root),
+        large,
+        largeLoads,
+        snapshot -> {
+          snapshot.membersOf(Set.of(root));
+          assertEquals(0, largeLoads.get());
+          assertEquals(
+              TeamMembers.digestOnly(Set.copyOf(large)),
+              snapshot.withMemberDigests().membersOf(Set.of(root)));
+          assertEquals(1, largeLoads.get());
+        });
+
+    List<UUID> listable =
+        IntStream.range(0, TeamPolicySnapshot.MAX_SUBTREE_USERS)
+            .mapToObj(i -> new UUID(1, i))
+            .toList();
+    AtomicInteger listableLoads = new AtomicInteger();
+    withSnapshotOf(
+        List.of(root),
+        listable,
+        listableLoads,
+        snapshot -> {
+          snapshot.membersOf(Set.of(root));
+          snapshot.withMemberDigests().membersOf(Set.of(root));
+          assertEquals(1, listableLoads.get());
+        });
+  }
+
+  /**
+   * Search and a version 1 Fuseki cannot use the digest of a team set too large to list, so they
+   * load none of its users (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id).
+   */
+  @Test
+  void aTeamSetTooLargeToListLoadsNoUserForSearchOrVersionOne() {
+    int size = TeamPolicySnapshot.MAX_SUBTREE_USERS + 1;
+    List<UUID> users = IntStream.range(0, size).mapToObj(i -> new UUID(1, i)).toList();
+    UUID root = new UUID(0, 0);
+    AtomicInteger userLoads = new AtomicInteger();
+    withSnapshotOf(
+        List.of(root),
+        users,
+        userLoads,
+        snapshot -> assertEquals(TeamMembers.unexpanded(), snapshot.membersOf(Set.of(root))));
+    assertEquals(0, userLoads.get());
+  }
+
+  /**
+   * Runs {@code check} against a snapshot whose first team has the others as sub-teams and {@code
+   * users} as members; {@code userLoads} counts the user reference loads.
+   */
+  private static void withSnapshotOf(
+      List<UUID> teams,
+      List<UUID> users,
+      AtomicInteger userLoads,
+      Consumer<TeamPolicySnapshot> check) {
+    UUID root = teams.getFirst();
     CollectionDAO database = mock(CollectionDAO.class);
     EntityRelationshipDAO relationships = mock(EntityRelationshipDAO.class);
     when(database.relationshipDAO()).thenReturn(relationships);
     List<String> rootId = List.of(root.toString());
     when(relationships.findToBatch(
             rootId, Relationship.PARENT_OF.ordinal(), Entity.TEAM, Entity.TEAM))
-        .thenReturn(relationshipTargets(teams.subList(1, size)));
+        .thenReturn(relationshipTargets(teams.subList(1, teams.size())));
     when(relationships.findToBatch(rootId, Relationship.HAS.ordinal(), Entity.TEAM, Entity.USER))
         .thenReturn(relationshipTargets(users));
 
@@ -283,22 +373,17 @@ class PolicyPushdownSoundnessTest {
       entities
           .when(() -> Entity.getEntityReferencesByIds(anyString(), any(), eq(Include.ALL)))
           .thenAnswer(
-              call ->
-                  call.<List<UUID>>getArgument(1).stream()
-                      .map(id -> new EntityReference().withId(id))
-                      .toList());
+              call -> {
+                if (Entity.USER.equals(call.getArgument(0))) {
+                  userLoads.incrementAndGet();
+                }
+                return call.<List<UUID>>getArgument(1).stream()
+                    .map(id -> new EntityReference().withId(id))
+                    .toList();
+              });
 
       TeamPolicySnapshot.seedForTest(List.of());
-      TeamPolicySnapshot snapshot = TeamPolicySnapshot.current();
-      boolean complete = size <= 2000;
-      assertEquals(
-          complete ? new TeamSubtree(Set.copyOf(teams), true) : TeamSubtree.tooLarge(),
-          snapshot.subtreeOf(root));
-      assertEquals(
-          complete
-              ? new TeamMembers(Set.copyOf(users), true)
-              : TeamMembers.digestOnly(Set.copyOf(users)),
-          snapshot.membersOf(Set.of(root)));
+      check.accept(TeamPolicySnapshot.current());
     }
   }
 

@@ -48,16 +48,25 @@ allow and under a `NOT` alike.
 - `members` is the lowercase hex SHA-256 of the distinct, lowercased, sorted live member user ids
   joined by `\n` (the empty set digests the empty string). OpenMetadata computes it from the
   team-to-user `has` relationship rows with the same query and cache as before
-  (`MAX_DIGEST_USERS = 20,000`). Fuseki computes it over the `<team> om:has <user>` edges of the
+  (`MAX_DIGEST_USERS = 20,000`), and loads the users of a team set above 2,000 rows only when a
+  version 2 Fuseki plan asks for its digest; search and a version 1 Fuseki load none of them, as
+  before. Fuseki computes it over the `<team> om:has <user>` edges of the
   knowledge graph and uses the graph's members only when the digests are equal. It reads no other
   shape: a user's `om:memberOf` and a team's `om:hasMember` come from entity snapshots that lag a
   change made through the other entity, and other graphs, such as ontology releases, do not state
   membership.
-- The `om:has` edge mirrors the relationship rows. Every relationship write in `EntityRepository`
-  queues its edge write, the bulk ones included (`deleteTo`, `deleteFrom`, `bulkAddToRelationship`,
-  `bulkRemoveToRelationship`, `updateToRelationships`), so a membership changed through a user edit,
-  a team edit or `PUT /teams/{id}/users` converges in the graph. `om:memberOf` and `om:hasMember`
-  are replaced on every write of their entity, also when the list became empty.
+- The `om:has` edge mirrors the team-to-user relationship rows. In `EntityRepository` the
+  single-row `addRelationship` and `deleteRelationship` queue their edge write, and this change makes
+  five bulk methods do the same: `deleteTo`, `deleteFrom`, `bulkAddToRelationship`,
+  `bulkRemoveToRelationship` and `updateToRelationships`. So a membership changed through a user
+  edit, a team edit, `PUT /teams/{id}/users` or `DELETE /teams/{id}/users/{userId}` converges in the
+  graph. Other bulk relationship writes in `EntityRepository` still change the database alone, and
+  their edges reach the graph at the next RDF reindex: `updateFromRelationships` (team parents,
+  reviewers, data products), the batch-create `storeOwners`, `storeDomains`, `storeReviewers` and
+  `storeDataProducts`, the single-entity `storeOwners`, `storeReviewers` and `storeDataProducts`,
+  and the bulk owner removal through `bulkRemoveFromRelationship`. None of them writes a team-to-user
+  `has` row, so the member digest does not depend on them. `om:memberOf` and `om:hasMember` are
+  replaced on each write of their entity, also when the list became empty.
 - On a mismatch Fuseki takes the bound that can only narrow the result: the teams' own rows, or,
   under a `NOT`, every owned row. It warns at most once per team set every five minutes and
   answers with `X-OpenMetadata-Policy-Inexact: 1`. A plan that carries the leaf is marked not exact
@@ -80,8 +89,8 @@ then a narrowed result looks complete to the caller and shows only in Fuseki's l
 #40591 takes effect only once the deployed `openmetadata/fuseki` image advertises version 2; the
 image tag in this repository is not moved by this change. A Fuseki upgraded or rolled back under a
 running server is picked up within five minutes, or at the first refused read. The cost of the
-digest (one `findToBatch` and one reference load of up to 20,000 users per team set and membership
-generation, also for search and a version 1 Fuseki) and of Fuseki's expansion per team set and
-snapshot is not measured; raising the 20,000 ceiling is a cost decision, not a correctness one. A
+digest (for a version 2 graph read of a team set above 2,000 rows: a second `findToBatch` and one
+reference load of up to 20,000 users per team set, membership generation and policy snapshot) and of
+Fuseki's expansion per team set and snapshot is not measured in this record; raising the 20,000 ceiling is a cost decision, not a correctness one. A
 protocol version above 2 is assumed to understand the leaf. SQL and search keep listing members
 as before.

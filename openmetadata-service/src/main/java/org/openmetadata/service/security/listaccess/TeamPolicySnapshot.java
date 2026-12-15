@@ -59,7 +59,7 @@ final class TeamPolicySnapshot implements TeamTree {
   private final Cache<MemberKey, TeamMembers> members =
       Caffeine.newBuilder().maximumSize(MAX_SUBTREES).build();
 
-  private record MemberKey(long membershipGeneration, Set<UUID> teamIds) {}
+  private record MemberKey(long membershipGeneration, Set<UUID> teamIds, boolean withDigest) {}
 
   private TeamPolicySnapshot(List<TeamDenies> denies) {
     this.denies = List.copyOf(denies);
@@ -135,17 +135,62 @@ final class TeamPolicySnapshot implements TeamTree {
 
   @Override
   public TeamMembers membersOf(Set<UUID> teamIds) {
+    return membersOf(teamIds, false);
+  }
+
+  @Override
+  public TeamTree withMemberDigests() {
+    return new WithMemberDigests(this);
+  }
+
+  /**
+   * A team set that can be listed is loaded once for every engine; only a team set too large to
+   * list is loaded again, for its digest, and only when a version 2 Fuseki plan asks.
+   */
+  private TeamMembers membersOf(Set<UUID> teamIds, boolean withDigest) {
     TeamMembers resolved;
     if (teamIds.isEmpty()) {
       resolved = new TeamMembers(Set.of(), true);
     } else {
-      MemberKey key = new MemberKey(SubjectCache.membershipGeneration(), Set.copyOf(teamIds));
-      resolved = members.get(key, k -> loadLiveMembers(k.teamIds()));
+      long generation = SubjectCache.membershipGeneration();
+      Set<UUID> teams = Set.copyOf(teamIds);
+      TeamMembers listed =
+          members.get(new MemberKey(generation, teams, false), TeamPolicySnapshot::loadLiveMembers);
+      resolved =
+          withDigest && !listed.complete()
+              ? members.get(
+                  new MemberKey(generation, teams, true), TeamPolicySnapshot::loadLiveMembers)
+              : listed;
     }
     return resolved;
   }
 
-  private static TeamMembers loadLiveMembers(Set<UUID> teamIds) {
+  /** This snapshot as a version 2 Fuseki plan reads it: with the digest of large team sets. */
+  private record WithMemberDigests(TeamPolicySnapshot snapshot) implements TeamTree {
+    @Override
+    public TeamSubtree subtreeOf(String teamName) {
+      return snapshot.subtreeOf(teamName);
+    }
+
+    @Override
+    public TeamSubtree subtreeOf(UUID teamId) {
+      return snapshot.subtreeOf(teamId);
+    }
+
+    @Override
+    public TeamMembers membersOf(Set<UUID> teamIds) {
+      return snapshot.membersOf(teamIds, true);
+    }
+  }
+
+  private static TeamMembers loadLiveMembers(MemberKey key) {
+    List<UUID> memberIds = memberIdsOf(key.teamIds());
+    return key.withDigest()
+        ? membersFrom(memberIds, TeamPolicySnapshot::liveUsers)
+        : listedMembersFrom(memberIds, TeamPolicySnapshot::liveUsers);
+  }
+
+  private static List<UUID> memberIdsOf(Set<UUID> teamIds) {
     List<String> ids = teamIds.stream().map(UUID::toString).toList();
     List<UUID> memberIds =
         Entity.getCollectionDAO()
@@ -155,22 +200,29 @@ final class TeamPolicySnapshot implements TeamTree {
             .map(edge -> UUID.fromString(edge.getToId()))
             .distinct()
             .toList();
-    return membersFrom(memberIds, TeamPolicySnapshot::liveUsers);
+    return memberIds;
   }
 
   /**
-   * The live members of {@code memberIds}: listed up to {@link #MAX_SUBTREE_USERS}, kept only as a
-   * digest up to {@link #MAX_DIGEST_USERS}, and not loaded above that.
+   * The live members of {@code memberIds} as a version 2 Fuseki plan needs them: listed up to
+   * {@link #MAX_SUBTREE_USERS}, kept only as a digest up to {@link #MAX_DIGEST_USERS}, and not
+   * loaded above that.
    */
   static TeamMembers membersFrom(
+      List<UUID> memberIds, Function<List<UUID>, Set<UUID>> liveUsersOf) {
+    return memberIds.size() > MAX_SUBTREE_USERS && memberIds.size() <= MAX_DIGEST_USERS
+        ? TeamMembers.digestOnly(liveUsersOf.apply(memberIds))
+        : listedMembersFrom(memberIds, liveUsersOf);
+  }
+
+  /** The live members of {@code memberIds}, listed up to {@link #MAX_SUBTREE_USERS}. */
+  static TeamMembers listedMembersFrom(
       List<UUID> memberIds, Function<List<UUID>, Set<UUID>> liveUsersOf) {
     TeamMembers result;
     if (memberIds.isEmpty()) {
       result = new TeamMembers(Set.of(), true);
-    } else if (memberIds.size() > MAX_DIGEST_USERS) {
-      result = TeamMembers.unexpanded();
     } else if (memberIds.size() > MAX_SUBTREE_USERS) {
-      result = TeamMembers.digestOnly(liveUsersOf.apply(memberIds));
+      result = TeamMembers.unexpanded();
     } else {
       result = new TeamMembers(liveUsersOf.apply(memberIds), true);
     }

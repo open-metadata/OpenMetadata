@@ -66,13 +66,23 @@ public final class ListAccess {
    */
   public static RowFilter forAllResources(
       SubjectContext subject, List<MetadataOperation> operations) {
+    return forAllResources(subject, operations, false);
+  }
+
+  /**
+   * {@code withMemberDigests} also loads the member digest of team sets too large to list, which
+   * only a version 2 Fuseki reads.
+   */
+  private static RowFilter forAllResources(
+      SubjectContext subject, List<MetadataOperation> operations, boolean withMemberDigests) {
     RowFilter filter;
     if (subject.isAdmin()) {
       filter = RowFilter.ALL_ROWS;
     } else {
       TeamPolicySnapshot teams = TeamPolicySnapshot.current();
+      TeamTree tree = withMemberDigests ? teams.withMemberDigests() : teams;
       filter =
-          new RowFilterCompiler(new SubjectCaller(subject), teams, teams.denies())
+          new RowFilterCompiler(new SubjectCaller(subject), tree, teams.denies())
               .compileForAllResources(operations);
     }
     return filter;
@@ -93,7 +103,7 @@ public final class ListAccess {
           PolicyPushdownCache.get(
               fusekiCacheScope(operations, ownerInTeam),
               subject,
-              () -> renderFuseki(forAllResources(subject, operations), ownerInTeam));
+              () -> renderFuseki(forAllResources(subject, operations, ownerInTeam), ownerInTeam));
     }
     return plan;
   }
