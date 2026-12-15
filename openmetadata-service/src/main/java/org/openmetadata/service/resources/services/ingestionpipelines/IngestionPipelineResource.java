@@ -20,6 +20,7 @@ import static org.openmetadata.schema.type.MetadataOperation.CREATE;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 import static org.openmetadata.service.jdbi3.IngestionPipelineRepository.validateProfileSample;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -73,14 +74,20 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.api.configuration.LogStorageConfiguration;
+import org.openmetadata.schema.api.configuration.profiler.ProfilerConfiguration;
 import org.openmetadata.schema.api.data.RestoreEntity;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
+import org.openmetadata.schema.api.services.ingestionPipelines.LookupIngestionPipelineCheckpoints;
 import org.openmetadata.schema.api.services.ingestionPipelines.RunIngestionPipelineForEntity;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AgentType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
+import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint;
+import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpointSummary;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientPlatform;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
+import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
@@ -109,9 +116,11 @@ import org.openmetadata.service.monitoring.StreamableLogsMetrics;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.resources.services.ingestionpipelines.run.EntityPipelineRunner;
+import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.secrets.masker.ConnectionSecretsGuard;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.AuthRequest;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -1397,6 +1406,128 @@ public class IngestionPipelineResource
     return Response.ok(streamingOutput)
         .header("Content-Disposition", "attachment; filename=\"" + filename + "\"")
         .build();
+  }
+
+  @GET
+  @Path("/{fqn}/checkpoints/{runId}/summary")
+  @Operation(
+      operationId = "getCheckpointSummary",
+      summary = "Get table checkpoint totals",
+      responses =
+          @ApiResponse(
+              responseCode = "200",
+              content =
+                  @Content(
+                      schema = @Schema(implementation = IngestionPipelineCheckpointSummary.class))))
+  public IngestionPipelineCheckpointSummary getCheckpointSummary(
+      @Context SecurityContext securityContext,
+      @PathParam("fqn") String fqn,
+      @PathParam("runId") UUID runId) {
+    authorizeCheckpointPipeline(securityContext, fqn, MetadataOperation.VIEW_ALL);
+    IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn, Entity.TABLE);
+    return repository.getCheckpointSummary(
+        pipeline, runId, table -> canViewCheckpointTable(securityContext, table));
+  }
+
+  @POST
+  @Path("/{fqn}/checkpoints/{runId}/lookup")
+  @Operation(
+      operationId = "lookupCheckpoints",
+      summary = "Look up table checkpoints",
+      responses =
+          @ApiResponse(
+              responseCode = "200",
+              content =
+                  @Content(
+                      schema =
+                          @Schema(
+                              type = "object",
+                              additionalProperties = Schema.AdditionalPropertiesValue.TRUE))))
+  public Map<UUID, IngestionPipelineCheckpoint> lookupCheckpoints(
+      @Context SecurityContext securityContext,
+      @PathParam("fqn") String fqn,
+      @PathParam("runId") UUID runId,
+      @Schema(implementation = LookupIngestionPipelineCheckpoints.class) JsonNode body) {
+    authorizeCheckpointPipeline(securityContext, fqn, MetadataOperation.VIEW_ALL);
+    JsonUtils.validateJsonSchema(body, LookupIngestionPipelineCheckpoints.class);
+    LookupIngestionPipelineCheckpoints request =
+        JsonUtils.convertValue(body, LookupIngestionPipelineCheckpoints.class);
+    IngestionPipeline pipeline =
+        repository.getCheckpointPipeline(fqn, request.getEntityType().toString());
+    List<UUID> visible =
+        repository.getCheckpointTables(pipeline, request.getEntityIds()).stream()
+            .filter(table -> canViewCheckpointTable(securityContext, table))
+            .map(Table::getId)
+            .toList();
+    return repository.lookupCheckpoints(pipeline, runId, visible);
+  }
+
+  @PUT
+  @Path("/{fqn}/checkpoints/{runId}/{entityType}/{entityId}")
+  @Operation(
+      operationId = "putCheckpoint",
+      summary = "Save a cumulative table checkpoint",
+      responses =
+          @ApiResponse(
+              responseCode = "200",
+              content =
+                  @Content(schema = @Schema(implementation = IngestionPipelineCheckpoint.class))))
+  public IngestionPipelineCheckpoint putCheckpoint(
+      @Context SecurityContext securityContext,
+      @PathParam("fqn") String fqn,
+      @PathParam("runId") UUID runId,
+      @PathParam("entityType") String targetType,
+      @PathParam("entityId") UUID entityId,
+      @Schema(implementation = IngestionPipelineCheckpoint.class) JsonNode body) {
+    authorizeCheckpointPipeline(
+        securityContext, fqn, MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS);
+    IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn, targetType);
+    Table table = repository.getCheckpointTable(pipeline, entityId);
+    authorizeCheckpointWrite(securityContext, pipeline, table);
+    return repository.putCheckpoint(
+        pipeline, runId, entityId, IngestionPipelineRepository.parseCheckpoint(body));
+  }
+
+  private void authorizeCheckpointPipeline(
+      SecurityContext context, String fqn, MetadataOperation operation) {
+    authorizer.authorize(
+        context, new OperationContext(entityType, operation), getResourceContextByName(fqn));
+  }
+
+  private void authorizeCheckpointTable(
+      SecurityContext context, Table table, MetadataOperation operation) {
+    authorizer.authorize(
+        context,
+        new OperationContext(Entity.TABLE, operation),
+        new ResourceContext<>(Entity.TABLE, table.getId(), null));
+  }
+
+  private boolean canViewCheckpointTable(SecurityContext context, Table table) {
+    boolean allowed = true;
+    try {
+      authorizeCheckpointTable(context, table, MetadataOperation.VIEW_ALL);
+    } catch (AuthorizationException denied) {
+      allowed = false;
+    }
+    return allowed;
+  }
+
+  private void authorizeCheckpointWrite(
+      SecurityContext context, IngestionPipeline pipeline, Table table) {
+    authorizeCheckpointTable(context, table, MetadataOperation.VIEW_ALL);
+    var config = repository.getCheckpointConfig(pipeline);
+    if (Boolean.TRUE.equals(config.getEnableAutoClassification())) {
+      authorizeCheckpointTable(context, table, MetadataOperation.EDIT_TAGS);
+    }
+    ProfilerConfiguration global =
+        SettingsCache.getSetting(SettingsType.PROFILER_CONFIGURATION, ProfilerConfiguration.class);
+    boolean storeSamples =
+        global != null && global.getSampleDataConfig() != null
+            ? Boolean.TRUE.equals(global.getSampleDataConfig().getStoreSampleData())
+            : Boolean.TRUE.equals(config.getStoreSampleData());
+    if (storeSamples) {
+      authorizeCheckpointTable(context, table, MetadataOperation.EDIT_SAMPLE_DATA);
+    }
   }
 
   @PUT

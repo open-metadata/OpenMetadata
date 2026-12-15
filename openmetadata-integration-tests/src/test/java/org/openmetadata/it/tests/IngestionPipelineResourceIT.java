@@ -39,22 +39,32 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
+import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestSuite;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.MessagingService;
 import org.openmetadata.schema.entity.services.StorageService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
+import org.openmetadata.schema.entity.services.ingestionPipelines.CheckpointStepCounts;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
+import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint;
+import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpointSummary;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
@@ -65,6 +75,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.StepSummary;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.metadataIngestion.ApplicationPipeline;
 import org.openmetadata.schema.metadataIngestion.DashboardServiceMetadataPipeline;
+import org.openmetadata.schema.metadataIngestion.DatabaseServiceAutoClassificationPipeline;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceQueryUsagePipeline;
 import org.openmetadata.schema.metadataIngestion.DbtPipeline;
@@ -89,6 +100,7 @@ import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
@@ -1020,6 +1032,254 @@ public class IngestionPipelineResourceIT
     pipeline.setLoggerLevel(LogLevels.ERROR);
     IngestionPipeline updated = patchEntity(pipeline.getId().toString(), pipeline);
     assertEquals(LogLevels.ERROR, updated.getLoggerLevel());
+  }
+
+  @Test
+  void test_tableCheckpointsReplaceAndIsolateRuns(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    IngestionPipeline pipeline =
+        createEntity(
+            new CreateIngestionPipeline()
+                .withName(ns.prefix("checkpoints"))
+                .withPipelineType(PipelineType.AUTO_CLASSIFICATION)
+                .withService(service.getEntityReference())
+                .withSourceConfig(
+                    new SourceConfig().withConfig(new DatabaseServiceAutoClassificationPipeline()))
+                .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE)));
+    UUID runId = UUID.randomUUID();
+    String path =
+        "/v1/services/ingestionPipelines/"
+            + pipeline.getFullyQualifiedName()
+            + "/checkpoints/"
+            + runId;
+    var http = SdkClients.adminClient().getHttpClient();
+    assertEquals(
+        0L,
+        http.execute(
+                HttpMethod.GET, path + "/summary", null, IngestionPipelineCheckpointSummary.class)
+            .getCompletedCount());
+    IngestionPipelineCheckpoint checkpoint =
+        new IngestionPipelineCheckpoint()
+            .withRunId(runId)
+            .withCompleted(false)
+            .withSteps(Map.of("sampler", new CheckpointStepCounts().withErrors(1L)));
+    assertEquals(
+        checkpoint,
+        http.execute(
+            HttpMethod.PUT,
+            path + "/table/" + table.getId(),
+            checkpoint,
+            IngestionPipelineCheckpoint.class));
+    IngestionPipelineCheckpointSummary incomplete =
+        http.execute(
+            HttpMethod.GET, path + "/summary", null, IngestionPipelineCheckpointSummary.class);
+    assertEquals(0L, incomplete.getCompletedCount());
+    assertEquals(1L, incomplete.getSteps().get("sampler").getErrors());
+    checkpoint
+        .withCompleted(true)
+        .withSteps(Map.of("sampler", new CheckpointStepCounts().withRecords(1L).withErrors(1L)));
+    http.execute(
+        HttpMethod.PUT,
+        path + "/table/" + table.getId(),
+        checkpoint,
+        IngestionPipelineCheckpoint.class);
+    http.execute(
+        HttpMethod.PUT,
+        path + "/table/" + table.getId(),
+        checkpoint,
+        IngestionPipelineCheckpoint.class);
+    IngestionPipelineCheckpointSummary summary =
+        http.execute(
+            HttpMethod.GET, path + "/summary", null, IngestionPipelineCheckpointSummary.class);
+    assertEquals(1L, summary.getCompletedCount());
+    assertEquals(1L, summary.getSteps().get("sampler").getErrors());
+    assertEquals(1L, summary.getSteps().get("sampler").getRecords());
+    Map<?, ?> matches =
+        http.execute(
+            HttpMethod.POST,
+            path + "/lookup",
+            Map.of("entityType", "table", "entityIds", List.of(table.getId())),
+            Map.class);
+    assertTrue(matches.containsKey(table.getId().toString()));
+    IngestionPipelineCheckpointSummary fresh =
+        http.execute(
+            HttpMethod.GET,
+            path.replace(runId.toString(), UUID.randomUUID().toString()) + "/summary",
+            null,
+            IngestionPipelineCheckpointSummary.class);
+    assertEquals(0L, fresh.getCompletedCount());
+    assertTrue(fresh.getSteps().isEmpty());
+    OpenMetadataException denied =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.testUserClient()
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PUT,
+                        path + "/table/" + table.getId(),
+                        checkpoint,
+                        IngestionPipelineCheckpoint.class));
+    assertEquals(403, denied.getStatusCode());
+    var admin = SdkClients.adminClient();
+    var policy =
+        admin
+            .policies()
+            .create(
+                new CreatePolicy()
+                    .withName(ns.prefix("checkpoint_deny"))
+                    .withRules(
+                        List.of(
+                            new Rule()
+                                .withName("denyCheckpointReads")
+                                .withResources(List.of("ingestionPipeline"))
+                                .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                                .withEffect(Rule.Effect.DENY),
+                            new Rule()
+                                .withName("allowStatus")
+                                .withResources(List.of("ingestionPipeline"))
+                                .withOperations(
+                                    List.of(MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS))
+                                .withEffect(Rule.Effect.ALLOW),
+                            new Rule()
+                                .withName("denyTableWrites")
+                                .withResources(List.of("table"))
+                                .withOperations(
+                                    List.of(
+                                        MetadataOperation.EDIT_TAGS,
+                                        MetadataOperation.EDIT_SAMPLE_DATA))
+                                .withEffect(Rule.Effect.DENY))));
+    var role =
+        admin
+            .roles()
+            .create(
+                new CreateRole()
+                    .withName(ns.prefix("checkpoint_deny_role"))
+                    .withPolicies(List.of(policy.getFullyQualifiedName())));
+    String readerName = ns.prefix("checkpoint_reader");
+    var reader =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(readerName)
+                    .withEmail(readerName + "@test.com")
+                    .withRoles(List.of(role.getId())));
+    try {
+      var deniedHttp =
+          SdkClients.createClient(reader.getName(), reader.getEmail(), new String[] {})
+              .getHttpClient();
+      OpenMetadataException deniedSummary =
+          assertThrows(
+              OpenMetadataException.class,
+              () ->
+                  deniedHttp.execute(
+                      HttpMethod.GET,
+                      path + "/summary",
+                      null,
+                      IngestionPipelineCheckpointSummary.class));
+      assertEquals(403, deniedSummary.getStatusCode());
+      OpenMetadataException deniedLookup =
+          assertThrows(
+              OpenMetadataException.class,
+              () ->
+                  deniedHttp.execute(
+                      HttpMethod.POST,
+                      path + "/lookup",
+                      Map.of("entityType", "table", "entityIds", List.of(table.getId())),
+                      Map.class));
+      assertEquals(403, deniedLookup.getStatusCode());
+      OpenMetadataException statusOnly =
+          assertThrows(
+              OpenMetadataException.class,
+              () ->
+                  deniedHttp.execute(
+                      HttpMethod.PUT,
+                      path + "/table/" + table.getId(),
+                      checkpoint,
+                      IngestionPipelineCheckpoint.class));
+      assertEquals(403, statusOnly.getStatusCode());
+
+    } finally {
+      admin.users().delete(reader.getId());
+      admin.roles().delete(role.getId());
+      admin.policies().delete(policy.getId());
+    }
+
+    assertEquals(
+        checkpoint,
+        SdkClients.ingestionBotClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.PUT,
+                path + "/table/" + table.getId(),
+                checkpoint,
+                IngestionPipelineCheckpoint.class));
+    IngestionPipeline secondAgent =
+        createEntity(
+            new CreateIngestionPipeline()
+                .withName(ns.prefix("checkpoints_second"))
+                .withPipelineType(PipelineType.AUTO_CLASSIFICATION)
+                .withService(service.getEntityReference())
+                .withSourceConfig(
+                    new SourceConfig().withConfig(new DatabaseServiceAutoClassificationPipeline()))
+                .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE)));
+    String secondPath =
+        path.replace(pipeline.getFullyQualifiedName(), secondAgent.getFullyQualifiedName());
+    assertEquals(
+        0L,
+        http.execute(
+                HttpMethod.GET,
+                secondPath + "/summary",
+                null,
+                IngestionPipelineCheckpointSummary.class)
+            .getCompletedCount());
+    http.execute(
+        HttpMethod.PUT,
+        secondPath + "/table/" + table.getId(),
+        checkpoint,
+        IngestionPipelineCheckpoint.class);
+    admin.ingestionPipelines().delete(secondAgent.getId().toString(), Map.of("hardDelete", "true"));
+    OpenMetadataException deleted =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                http.execute(
+                    HttpMethod.GET,
+                    secondPath + "/summary",
+                    null,
+                    IngestionPipelineCheckpointSummary.class));
+    assertEquals(404, deleted.getStatusCode());
+
+    DatabaseSchema otherSchema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table otherTable = TableTestFactory.createSimple(ns, otherSchema.getFullyQualifiedName());
+    OpenMetadataException wrongService =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                http.execute(
+                    HttpMethod.PUT,
+                    path + "/table/" + otherTable.getId(),
+                    checkpoint,
+                    IngestionPipelineCheckpoint.class));
+    assertEquals(400, wrongService.getStatusCode());
+    OpenMetadataException wrongBatch =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                http.execute(
+                    HttpMethod.POST,
+                    path + "/lookup",
+                    Map.of("entityType", "table", "entityIds", List.of(otherTable.getId())),
+                    Map.class));
+    assertEquals(400, wrongBatch.getStatusCode());
+    assertEquals(
+        1L,
+        http.execute(
+                HttpMethod.GET, path + "/summary", null, IngestionPipelineCheckpointSummary.class)
+            .getCompletedCount());
   }
 
   @Test
