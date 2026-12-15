@@ -355,11 +355,9 @@ class JsonUtilsTest {
       delimiter = '|',
       value = {
         "{\"op\": \"test\", \"path\": \"/profile/missing\", \"value\": 1}"
-            + "|The JSON Patch operation 'test' failed for path '/profile/missing': no member"
-            + " 'profile' at the root",
+            + "|The JSON Patch operation 'test' failed for path '/profile/missing'",
         "{\"op\": \"te\u017Ft\", \"path\": \"/profile/missing\", \"value\": 1}"
-            + "|The JSON Patch operation 'test' failed for path '/profile/missing': no member"
-            + " 'profile' at the root",
+            + "|The JSON Patch operation 'test' failed for path '/profile/missing'",
         "{\"op\": \"add\", \"path\": \"/profile/missing\"}"
             + "|The JSON Patch operation 'add' must contain a 'value' member",
         "{\"op\": \"move\", \"path\": \"/profile/missing\"}"

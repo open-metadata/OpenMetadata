@@ -441,7 +441,11 @@ public final class JsonUtils {
                 "The JSON Patch operation 'test' failed for path '%s'",
                 operation.getString("path", ""))
             : failedOperationMessage(operation, index);
-    final String reason = JsonPatchFailureReason.of(document, operation, kind);
+    // A failed test keeps its wording exactly: clients detect a stale version by it.
+    final String reason =
+        kind == JsonPatch.Operation.TEST
+            ? null
+            : JsonPatchFailureReason.of(document, operation, kind);
     return reason == null ? failure : failure + ": " + reason;
   }
 
