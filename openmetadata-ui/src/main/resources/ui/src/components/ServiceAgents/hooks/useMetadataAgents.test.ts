@@ -390,7 +390,7 @@ describe('classification status reconciliation', () => {
     });
   });
 
-  it('uses the completion event after unavailable status reads with warnings alone', async () => {
+  it('shows no status when completion is unconfirmed and cached errors are zero', async () => {
     mockGetIngestionPipelineByFqn.mockRejectedValue(new Error('unavailable'));
     const input = pipeline();
     input.pipelineStatuses = [
@@ -406,7 +406,7 @@ describe('classification status reconciliation', () => {
     });
 
     expect(result.current.agents[0]).toMatchObject({
-      status: 'success',
+      status: 'none',
       warnings: 2,
       assets: 100,
     });

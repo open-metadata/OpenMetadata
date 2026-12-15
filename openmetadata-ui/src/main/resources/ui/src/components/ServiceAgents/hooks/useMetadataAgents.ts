@@ -193,7 +193,7 @@ export const useMetadataAgents = (
             ) {
               return agent;
             }
-            const status = agent.errors > 0 ? 'partial' : 'success';
+            const status = agent.errors > 0 ? 'partial' : 'none';
 
             return agent.status === 'running' ? { ...agent, status } : agent;
           });
