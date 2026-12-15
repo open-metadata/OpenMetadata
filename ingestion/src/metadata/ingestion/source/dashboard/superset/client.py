@@ -279,12 +279,24 @@ class SupersetAPIClient:
         export permission, unexpected bundle) returns None so dashboard
         ingestion continues without a description.
         """
+        if getattr(self, "_dashboard_export_disabled", False):
+            return None
         try:
-            response = self.client.get_raw(f"/dashboard/export/?q=!({dashboard_id})")
+            # No retries: a description is optional, and the default retry
+            # budget would stall ingestion minutes per dashboard on a 503/504.
+            response = self.client.get_raw(f"/dashboard/export/?q=!({dashboard_id})", retries=0)
             if response is None or response.status_code != 200:
-                logger.warning(
-                    f"Could not export Superset dashboard {dashboard_id} for its description; ingesting it without one"
-                )
+                if response is not None and response.status_code in (401, 403):
+                    self._dashboard_export_disabled = True
+                    logger.warning(
+                        f"Superset dashboard export was refused ({response.status_code}); "
+                        "ingesting dashboards without descriptions"
+                    )
+                else:
+                    logger.warning(
+                        f"Could not export Superset dashboard {dashboard_id} for its description; "
+                        "ingesting it without one"
+                    )
                 return None
             with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
                 for name in bundle.namelist():

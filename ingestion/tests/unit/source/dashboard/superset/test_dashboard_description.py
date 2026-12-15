@@ -40,7 +40,7 @@ def _bundle(yaml_text: str) -> bytes:
 def test_export_bundle_multiline_description():
     client = _client_with_export(_bundle("dashboard_title: Sales\ndescription: |\n  Line one\n  Line two\n"))
     assert client.fetch_dashboard_description(7) == "Line one\nLine two"
-    client.client.get_raw.assert_called_once_with("/dashboard/export/?q=!(7)")
+    client.client.get_raw.assert_called_once_with("/dashboard/export/?q=!(7)", retries=0)
 
 
 def test_export_bundle_without_description():
@@ -58,6 +58,21 @@ def test_export_permission_failure_disables_further_calls():
     assert client.fetch_dashboard_description(7) is None
     assert client.fetch_dashboard_description(8) is None
     client.client.get_raw.assert_called_once()
+
+
+def test_export_unauthorized_disables_further_calls():
+    client = _client_with_export(b"unauthorized", status_code=401)
+    assert client.fetch_dashboard_description(7) is None
+    assert client.fetch_dashboard_description(8) is None
+    client.client.get_raw.assert_called_once()
+
+
+def test_export_other_failures_do_not_disable_further_calls():
+    for status_code in (404, 500):
+        client = _client_with_export(b"error", status_code=status_code)
+        assert client.fetch_dashboard_description(7) is None
+        assert client.fetch_dashboard_description(8) is None
+        assert client.client.get_raw.call_count == 2
 
 
 def test_export_bundle_corrupt_zip_degrades_to_none():
