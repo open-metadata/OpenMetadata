@@ -1,9 +1,14 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.jdbi.v3.core.Jdbi;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +21,7 @@ import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.migration.utils.v212.UniqueKeyReplicaIdentity;
 
 /**
  * Postgres rejects UPDATE and DELETE on a table in a publication when the table has no replica
@@ -44,6 +50,35 @@ class PostgresReplicaIdentityIT {
                 SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisreplident))
         )
       ORDER BY c.relname
+      """;
+
+  private static final List<String> TABLES_KEYED_BY_A_NULLABLE_COLUMN =
+      List.of(
+          "tag_usage",
+          "data_quality_data_time_series",
+          "query_cost_time_series",
+          "test_case_resolution_status_time_series",
+          "entity_usage");
+
+  private static final String REPLICA_IDENTITY =
+      """
+      SELECT c.relreplident::text FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = current_schema() AND c.relname = :table AND c.relkind = 'r'
+      """;
+  private static final String COLUMN_IS_NOT_NULL =
+      """
+      SELECT a.attnotnull FROM pg_attribute a
+      JOIN pg_class c ON c.oid = a.attrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = current_schema() AND c.relname = :table AND a.attname = :column
+      """;
+  private static final String LEFTOVER_CHECKS =
+      """
+      SELECT COUNT(*) FROM pg_constraint k
+      JOIN pg_class c ON c.oid = k.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = current_schema() AND c.relname = :table AND k.contype = 'c'
       """;
 
   private Jdbi jdbi;
@@ -100,5 +135,95 @@ class PostgresReplicaIdentityIT {
       jdbi.useHandle(handle -> handle.execute("DROP PUBLICATION IF EXISTS " + publication));
       runs.deleteAllByAppId(appId.toString());
     }
+  }
+
+  @Test
+  void tablesKeyedByANullableColumnUseTheirUniqueKey() {
+    final Map<String, String> identities = new LinkedHashMap<>();
+    TABLES_KEYED_BY_A_NULLABLE_COLUMN.forEach(table -> identities.put(table, identity(table)));
+
+    final Map<String, String> byIndex = new LinkedHashMap<>();
+    TABLES_KEYED_BY_A_NULLABLE_COLUMN.forEach(table -> byIndex.put(table, "i"));
+    assertEquals(byIndex, identities);
+  }
+
+  @Test
+  void aNullableKeyWithoutNullsBecomesTheIdentity() {
+    final String table = scratchTable("x", "y");
+    try {
+      jdbi.useHandle(
+          handle -> {
+            UniqueKeyReplicaIdentity.apply(handle, table, List.of("b"));
+            UniqueKeyReplicaIdentity.apply(handle, table, List.of("b"));
+          });
+
+      assertEquals("i", identity(table));
+      assertTrue(isNotNull(table, "b"));
+      assertEquals(0, leftoverChecks(table));
+    } finally {
+      drop(table);
+    }
+  }
+
+  @Test
+  void aKeyHoldingNullsKeepsTheFullRow() {
+    final String table = scratchTable("x", null);
+    try {
+      jdbi.useHandle(handle -> UniqueKeyReplicaIdentity.apply(handle, table, List.of("b")));
+
+      assertEquals("f", identity(table));
+      assertFalse(isNotNull(table, "b"));
+      assertEquals(0, leftoverChecks(table));
+    } finally {
+      drop(table);
+    }
+  }
+
+  /** One row per value of {@code b}; created FULL in one transaction, so it always has an identity. */
+  private String scratchTable(final String... keyValues) {
+    final String table =
+        "it_replica_identity_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    jdbi.useTransaction(
+        handle -> {
+          handle.execute("CREATE TABLE " + table + " (a TEXT NOT NULL, b TEXT)");
+          handle.execute("CREATE UNIQUE INDEX " + table + "_key ON " + table + " (a, b)");
+          handle.execute("ALTER TABLE " + table + " REPLICA IDENTITY FULL");
+          final List<String> values = Arrays.asList(keyValues);
+          for (int row = 0; row < values.size(); row++) {
+            handle
+                .createUpdate("INSERT INTO " + table + " (a, b) VALUES (:a, :b)")
+                .bind("a", "row" + row)
+                .bind("b", values.get(row))
+                .execute();
+          }
+        });
+    return table;
+  }
+
+  private String identity(final String table) {
+    return jdbi.withHandle(
+        handle ->
+            handle.createQuery(REPLICA_IDENTITY).bind("table", table).mapTo(String.class).one());
+  }
+
+  private boolean isNotNull(final String table, final String column) {
+    return jdbi.withHandle(
+        handle ->
+            handle
+                .createQuery(COLUMN_IS_NOT_NULL)
+                .bind("table", table)
+                .bind("column", column)
+                .mapTo(Boolean.class)
+                .one());
+  }
+
+  private int leftoverChecks(final String table) {
+    return jdbi.withHandle(
+        handle ->
+            handle.createQuery(LEFTOVER_CHECKS).bind("table", table).mapTo(Integer.class).one());
+  }
+
+  private void drop(final String table) {
+    jdbi.useHandle(handle -> handle.execute("DROP TABLE IF EXISTS " + table));
   }
 }
