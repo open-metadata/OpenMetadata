@@ -1,10 +1,10 @@
 # Translated connector docs keep the headings the side panel parses, and the form's field names, in English
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-04 (initial) · v2 2026-12-10 (names from the source product's UI, mistakes in the English source) · v3 2026-12-14 (workflow docs, names the German UI translates)
+- **Revisions:** v1 2026-12-04 (initial) · v2 2026-12-10 (names from the source product's UI, mistakes in the English source) · v3 2026-12-14 (workflow docs, names the German UI translates) · v4 2026-12-15 (text after a parsed heading)
 - **Deciders:** Sascha Halm (proposal), the reviewers of the linked PR
 - **Guard:** reviewer
-- **Related:** open-metadata/OpenMetadata#39209, open-metadata/OpenMetadata#39832, open-metadata/OpenMetadata#39869, open-metadata/OpenMetadata#40335, open-metadata/OpenMetadata#40548
+- **Related:** open-metadata/OpenMetadata#39209, open-metadata/OpenMetadata#39832, open-metadata/OpenMetadata#39869, open-metadata/OpenMetadata#40335, open-metadata/OpenMetadata#40548, open-metadata/OpenMetadata#40607
 
 ## Context
 `ServiceDocPanel.tsx` loads `public/locales/<language>/<ServiceType>/<Connector>.md` and falls back
@@ -64,3 +64,16 @@ Follow-up to #39209, tracked in #40548, with the first translated workflow docs.
   service is the „Agenten“ tab. A name the UI no longer shows in any language (the `Include` and
   `Exclude` fields of the filter patterns) is treated as a mistake in the source (v2).
 - Revisit when a component changes its labels: the docs follow the UI, not the other way round.
+
+## Amendment — 2026-12-15: text after a parsed heading
+
+Follow-up to #39209, tracked in #40607, with the first doc that continues a parsed heading.
+
+- `ServiceDocPanel.tsx` matches `### Usage & Lineage`, `### Profiler & Data Quality` and
+  `### Auto Classification` as a prefix (`\b`) and replaces only that prefix with the translated
+  label; the section lookup for the lineage fields matches the same prefix. Where `en-US` continues
+  the heading after the prefix (`### Usage & Lineage from Query History` in `Databricks.md`), the
+  prefix stays exactly as in `en-US` and the rest is translated
+  (`### Usage & Lineage aus dem Abfrageverlauf`). A German UI then shows "Lineage aus dem
+  Abfrageverlauf"; the line left in English would show "Lineage from Query History".
+- Revisit if the panel starts matching the whole heading line.
