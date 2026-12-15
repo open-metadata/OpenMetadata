@@ -17,10 +17,7 @@
  */
 import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import {
-  entityConfig,
-  mountEntityPage,
-} from '../entity-matrix/entityMatrix';
+import { entityConfig, mountEntityPage } from '../entity-matrix/entityMatrix';
 import {
   csvOf,
   ENTITY_UPDATED,
@@ -73,7 +70,8 @@ const selectedText = async (name: string, key: string) => {
   return activeCell().element().textContent;
 };
 
-const search = () => page.getByTestId('bulk-edit-search').getByRole('searchbox');
+const search = () =>
+  page.getByTestId('bulk-edit-search').getByRole('searchbox');
 
 /** The names of the rows the grid shows; it renders only the columns in view. */
 const shownNames = () => {
@@ -204,7 +202,10 @@ describe('Bulk edit table grid', suiteTimeout(240_000), () => {
         .element(cellOf(SECOND, 'column.displayName'))
         .toHaveTextContent('PW searched display name');
 
-      await searchFor('', EXPORT.map(([name]) => name));
+      await searchFor(
+        '',
+        EXPORT.map(([name]) => name)
+      );
 
       await expect
         .element(cellOf(SECOND, 'column.displayName'))
@@ -235,13 +236,14 @@ describe('Bulk edit table grid', suiteTimeout(240_000), () => {
         .element(cellOf(SECOND, 'column.tags'))
         .toHaveTextContent(TAG_FQN);
 
-      await searchFor('', EXPORT.map(([name]) => name));
+      await searchFor(
+        '',
+        EXPORT.map(([name]) => name)
+      );
 
       expect(await selectedText(FIRST, 'column.tags')).toContain(TAG_FQN);
       expect(await selectedText(SECOND, 'column.tags')).toContain(TAG_FQN);
-      expect(await selectedText('total', 'column.tags')).not.toContain(
-        TAG_FQN
-      );
+      expect(await selectedText('total', 'column.tags')).not.toContain(TAG_FQN);
     },
     scaled(120_000)
   );

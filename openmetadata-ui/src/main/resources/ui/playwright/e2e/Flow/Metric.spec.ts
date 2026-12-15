@@ -136,11 +136,15 @@ test.describe(
       await updateMetricType(page, 'Count');
     });
 
-    test('Verify Unit of Measurement Update', METRIC_DETAILS, async ({ page }) => {
-      await updateUnitOfMeasurement(page, 'Dollars');
-      await removeUnitOfMeasurement(page);
-      await updateUnitOfMeasurement(page, 'Dollars');
-    });
+    test(
+      'Verify Unit of Measurement Update',
+      METRIC_DETAILS,
+      async ({ page }) => {
+        await updateUnitOfMeasurement(page, 'Dollars');
+        await removeUnitOfMeasurement(page);
+        await updateUnitOfMeasurement(page, 'Dollars');
+      }
+    );
 
     test('Verify Granularity Update', METRIC_DETAILS, async ({ page }) => {
       await updateGranularity(page, 'Quarter');
@@ -148,10 +152,14 @@ test.describe(
       await updateGranularity(page, 'Month');
     });
 
-    test('verify metric expression update', METRIC_DETAILS, async ({ page }) => {
-      await updateExpression(page, 'JavaScript', 'SUM(sales)');
-      await updateExpression(page, 'SQL', 'SUM(sales)');
-    });
+    test(
+      'verify metric expression update',
+      METRIC_DETAILS,
+      async ({ page }) => {
+        await updateExpression(page, 'JavaScript', 'SUM(sales)');
+        await updateExpression(page, 'SQL', 'SUM(sales)');
+      }
+    );
 
     test('Verify Related Metrics Update', METRIC_DETAILS, async ({ page }) => {
       await updateRelatedMetric(page, metric2, 'add');
