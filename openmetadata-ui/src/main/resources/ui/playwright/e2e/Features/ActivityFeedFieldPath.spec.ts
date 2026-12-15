@@ -12,6 +12,7 @@
  */
 
 import { DOMAIN_TAGS } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { expect, test } from '../../support/fixtures/isolatedUser';
 import { getWorkerAdminAPIContext, uuid } from '../../utils/common';
@@ -55,42 +56,52 @@ test.describe(
       await table.delete(await getWorkerAdminAPIContext());
     });
 
-    test('lists it on the table Activity Feeds tab with its column and field', async ({
-      isolatedUserPage: page,
-    }) => {
-      await table.visitEntityPage(page);
-      await page.getByTestId('activity_feed').click();
-      await waitForAllLoadersToDisappear(page);
+    test(
+      'lists it on the table Activity Feeds tab with its column and field',
+      migratedTo.split(
+        'src/test/browser/activity-feed/ActivityFeedTabCounts.browser.test.tsx',
+        'ConversationResourceIT#testListingIncludesFieldConversationsOnRequest'
+      ),
+      async ({ isolatedUserPage: page }) => {
+        await table.visitEntityPage(page);
+        await page.getByTestId('activity_feed').click();
+        await waitForAllLoadersToDisappear(page);
 
-      const card = page.locator(
-        `#feedData [data-conversation-id="${conversationId}"]`
-      );
+        const card = page.locator(
+          `#feedData [data-conversation-id="${conversationId}"]`
+        );
 
-      await expect(card).toContainText(message);
-      await expect(card.getByTestId('feed-field-path-column')).toHaveText(
-        columnName
-      );
-      await expect(card.getByTestId('feed-field-path-field')).toHaveText(
-        'Description'
-      );
-    });
+        await expect(card).toContainText(message);
+        await expect(card.getByTestId('feed-field-path-column')).toHaveText(
+          columnName
+        );
+        await expect(card.getByTestId('feed-field-path-field')).toHaveText(
+          'Description'
+        );
+      }
+    );
 
-    test('names its column and field on the Inbox card', async ({
-      isolatedUserPage: page,
-    }) => {
-      await visitInbox(page);
-      await switchActivityFeed(page, 'Mentions');
+    test(
+      'names its column and field on the Inbox card',
+      migratedTo.split(
+        'src/test/browser/activity-feed/ActivityFeedTabCounts.browser.test.tsx',
+        'ConversationResourceIT#testOwnerFollowsAndMentionsFilters'
+      ),
+      async ({ isolatedUserPage: page }) => {
+        await visitInbox(page);
+        await switchActivityFeed(page, 'Mentions');
 
-      const card = page
-        .getByTestId('activity-feed-item')
-        .filter({ hasText: message });
+        const card = page
+          .getByTestId('activity-feed-item')
+          .filter({ hasText: message });
 
-      await expect(
-        card.getByRole('link', { name: columnName, exact: true })
-      ).toBeVisible();
-      await expect(card.getByTestId('feed-field-path-field')).toHaveText(
-        'Description'
-      );
-    });
+        await expect(
+          card.getByRole('link', { name: columnName, exact: true })
+        ).toBeVisible();
+        await expect(card.getByTestId('feed-field-path-field')).toHaveText(
+          'Description'
+        );
+      }
+    );
   }
 );

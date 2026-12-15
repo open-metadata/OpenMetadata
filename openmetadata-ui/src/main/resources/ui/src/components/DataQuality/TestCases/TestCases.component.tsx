@@ -25,9 +25,6 @@ import { TEST_CASE_FILTERS } from '../../../constants/profiler.constant';
 import { DataQualityPageTabs } from '../../../pages/DataQuality/DataQualityPage.interface';
 import { useDataQualityProvider } from '../../../pages/DataQuality/DataQualityProvider';
 import observabilityRouterClassBase from '../../../utils/ObservabilityRouterClassBase';
-import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
-import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
-import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlaceholder';
 import DataQualityTab from '../../Database/Profiler/DataQualityTab/DataQualityTab';
 import PieChartSummaryPanel from '../SummaryPannel/PieChartSummaryPanel.component';
 import { ClassicTestCaseFilter } from './ClassicTestCaseFilter';
@@ -39,7 +36,6 @@ export const TestCases = () => {
   const { t } = useTranslation();
   const { createActions } = useDataQualityProvider();
   const {
-    testCasePermission,
     testSuitePermission,
     testCaseSummary,
     isTestCaseSummaryLoading,
@@ -63,19 +59,6 @@ export const TestCases = () => {
     handleShowDeletedChange,
     handleAfterDeleteAction,
   } = useTestCaseListPage();
-
-  // testCasePermission is a resource-level permission (usePermissionProvider().permissions.
-  // testCase, threaded through useTestCaseListPage). Itself OperationPermission-shaped, so it
-  // runs through getDerivedPermissionFlags exactly like an entity-level fetch (Task 8 Batch 3
-  // DatabaseSchemaTable.tsx precedent). Falls back to DEFAULT_ENTITY_PERMISSION (all-false) to
-  // reproduce the old `?.` optional-chaining undefined-is-falsy behavior.
-  const testCaseFlags = useMemo(
-    () =>
-      getDerivedPermissionFlags(
-        testCasePermission ?? DEFAULT_ENTITY_PERMISSION
-      ),
-    [testCasePermission]
-  );
 
   const emptyStateAction: EmptyPlaceholderAction | undefined = useMemo(() => {
     let action: EmptyPlaceholderAction | undefined;
@@ -151,19 +134,6 @@ export const TestCases = () => {
       testId: 'data-product-select-filter',
     },
   ];
-
-  if (!testCaseFlags.hasViewAccess) {
-    return (
-      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
-        <PermissionPlaceholder
-          data-testid="permission-error-placeholder"
-          permissionValue={t('label.view-entity', {
-            entity: t('label.test-case'),
-          })}
-        />
-      </div>
-    );
-  }
 
   return (
     <Grid

@@ -138,21 +138,37 @@ final class LineageSceneLoader {
         request.size());
   }
 
+  /**
+   * A focused scene is a page of lineage like the lineage graph's: with a node-level filter it is
+   * cut from the whole filtered lineage, at most {@code size} nodes per level. A map counts no
+   * children, so the page's cross links are drawn as its other edges.
+   */
   private SearchLineageResult fetchFocusedLineage(LineageSeed seed, int size) throws IOException {
-    return repository.searchLineage(
-        new SearchLineageRequest()
-            .withFqn(seed.fqn())
-            .withEntityType(seed.entityType())
-            .withRootId(seed.id())
-            .withUpstreamDepth(request.upstreamDepth())
-            .withDownstreamDepth(request.downstreamDepth())
-            .withQueryFilter(request.queryFilterJson())
-            .withPreservePaths(true)
-            .withIncludeDeleted(request.includeDeleted())
-            .withLayerSize(size)
-            .withIsConnectedVia(isConnectedVia(seed.entityType()))
-            .withIncludeSourceFields(getRequiredLineageFields(sourceFieldsForBand(request.band()))),
-        request.subjectContext());
+    return withCrossLinksAsEdges(
+        repository.searchLineage(
+            new SearchLineageRequest()
+                .withFqn(seed.fqn())
+                .withEntityType(seed.entityType())
+                .withRootId(seed.id())
+                .withUpstreamDepth(request.upstreamDepth())
+                .withDownstreamDepth(request.downstreamDepth())
+                .withQueryFilter(request.queryFilterJson())
+                .withPreservePaths(true)
+                .withGraphPage(true)
+                .withIncludeDeleted(request.includeDeleted())
+                .withLayerSize(size)
+                .withIsConnectedVia(isConnectedVia(seed.entityType()))
+                .withIncludeSourceFields(
+                    getRequiredLineageFields(sourceFieldsForBand(request.band()))),
+            request.subjectContext()));
+  }
+
+  static SearchLineageResult withCrossLinksAsEdges(SearchLineageResult lineage) {
+    if (lineage != null && lineage.getCrossEdges() != null) {
+      lineage.getCrossEdges().forEach(downstreamEdgeMap(lineage)::putIfAbsent);
+      lineage.setCrossEdges(null);
+    }
+    return lineage;
   }
 
   boolean enrichRootSceneAssets(SearchLineageResult lineage) throws IOException {

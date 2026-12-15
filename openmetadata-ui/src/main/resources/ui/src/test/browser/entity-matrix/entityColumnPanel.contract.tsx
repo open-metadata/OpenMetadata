@@ -316,6 +316,8 @@ export const describeColumnPanelFlows = (label: EntityLabel) => {
       await expect
         .poll(() => child().current().description)
         .toBe(`<p>${DESCRIPTION}</p>`);
+      // The drawer previews the first 120 characters; the rest is behind Show more.
+      await userEvent.click(panel().getByTestId('read-more-button'));
       await expect
         .element(panel().getByTestId('viewer-container'))
         .toHaveTextContent(DESCRIPTION);

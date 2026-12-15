@@ -219,7 +219,9 @@ const ContextCenterSubNavSections: FC<ContextCenterSubNavSectionsProps> = ({
                 data-testid={`ask-sub-panel-toggle-${sectionKey}`}
                 type="button"
                 onClick={() => toggleExpand(sectionKey)}>
-                {isExpanded ? t('label.show-less') : t('label.view-more')}
+                {isExpanded
+                  ? t('label.show-less-lowercase')
+                  : t('label.show-more-lowercase')}
               </Button>
             </li>
           )}

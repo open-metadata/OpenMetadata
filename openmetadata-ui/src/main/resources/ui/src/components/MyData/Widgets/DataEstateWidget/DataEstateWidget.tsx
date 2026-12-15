@@ -15,7 +15,7 @@ import { Typography } from '@openmetadata/ui-core-components';
 import {
   Assets,
   Calendar,
-  Database01,
+  Database,
 } from '@openmetadata/ui-core-components/icons';
 import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -142,7 +142,7 @@ const DataEstateWidget: React.FC<DataEstateWidgetProps> = ({
               }
             : undefined,
           description: t('message.data-estate-empty-description'),
-          icon: Database01,
+          icon: Database,
           needsSetup: true,
           summary: t('message.data-estate-widget-description'),
           title: t('message.no-assets-yet'),

@@ -7,7 +7,7 @@
   "javaType": "org.openmetadata.schema.type.OntologyBindingChange",
   "definitions": {
     "join": {
-      "description": "How a column bound to an OBJECT property reaches the table that holds the related records. It carries no status. A join that a change set writes is stored as `inferred`, and only a write through the bindings API confirms one.",
+      "description": "How a column bound to an OBJECT property reaches the table that holds the related records. It carries no status. A join that a change set writes is stored as `confirmed` when the bound table declares a foreign key onto the target table on exactly these column pairs, in any order, and as `inferred` otherwise. The change set cannot ask for either.",
       "type": "object",
       "javaType": "org.openmetadata.schema.type.OntologyJoinChange",
       "properties": {

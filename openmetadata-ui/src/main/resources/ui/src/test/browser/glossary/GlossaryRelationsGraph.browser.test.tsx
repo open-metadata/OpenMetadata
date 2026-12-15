@@ -132,7 +132,12 @@ const openGraph = async (url: string) => {
 
   await userEvent.click(tab);
 
-  await expect.element(page.getByTestId('ontology-explorer')).toBeVisible();
+  // OntologyExplorer is a lazy chunk; cold under coverage it outlasts the default wait.
+  await expect
+    .element(page.getByTestId('ontology-explorer'), {
+      timeout: scaled(60_000),
+    })
+    .toBeVisible();
   await expect
     .poll(() => Object.keys(drawn()).length, { timeout: scaled(20_000) })
     .toBeGreaterThan(0);

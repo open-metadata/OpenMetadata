@@ -17,13 +17,18 @@ import {
   CONTEXT_FILE_FIELDS,
   FOLDER_PAGE_SIZE,
 } from '../constants/ContextCenter.constants';
+import { SearchIndex } from '../enums/search.enum';
 import { Asset, AssetType } from '../generated/attachments/asset';
 import { ContextFile } from '../generated/entity/data/contextFile';
 import { Folder } from '../generated/entity/data/folder';
+import { EntityReference } from '../generated/entity/type';
 import { BulkOperationResult } from '../generated/type/bulkOperationResult';
 import { Include } from '../generated/type/include';
 import { ListParams } from '../interface/API.interface';
+import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
+import { postAggregateFieldOptions } from './miscAPI';
+import { searchQuery } from './searchAPI';
 
 export interface CreateFolderRequest {
   name: string;
@@ -117,6 +122,8 @@ export const deleteFolder = async (
 type ListContextFilesParams = ListParams & {
   folderId?: string;
   assetId?: string;
+  /** Only files linked to this data asset. */
+  relatedEntityId?: string;
 };
 
 export const listContextFiles = async (params: ListContextFilesParams = {}) => {
@@ -142,6 +149,122 @@ export const getContextFileById = async (
   const response = await APIClient.get<ContextFile>(
     `/contextCenter/drive/files/${id}`,
     { params: { fields: CONTEXT_FILE_FIELDS, include } }
+  );
+
+  return response.data;
+};
+
+export const getContextFileByFqn = async (
+  fqn: string,
+  params?: ListParams
+): Promise<ContextFile> => {
+  const response = await APIClient.get<ContextFile>(
+    `/contextCenter/drive/files/name/${getEncodedFqn(fqn)}`,
+    { params: { fields: CONTEXT_FILE_FIELDS, ...params } }
+  );
+
+  return response.data;
+};
+
+/**
+ * The active Documents filters, applied by the search server: the quick-filter clauses and the free
+ * text. Undefined means unfiltered, which reads folders over the REST list.
+ */
+export interface DocumentFileFilter {
+  queryFilter?: { query: { bool: { must?: unknown[] } } };
+  searchText?: string;
+}
+
+// One aggregation call counts matches in at most this many folders; at the cap the tree shows every
+// folder instead (ADR:2026-12-07-the-filtered-documents-tree-counts-up-to-1000-folders).
+export const FOLDER_MATCH_AGGREGATION_SIZE = 1000;
+
+/** How many files each folder holds that match the filter, and how many match in all. */
+export const getFolderMatchCounts = async (filter: DocumentFileFilter) => {
+  const response = await postAggregateFieldOptions({
+    index: SearchIndex.DRIVE_FILE,
+    fieldName: 'folder.id',
+    fieldValue: '',
+    // The server cannot build an aggregation from an empty query, so search text alone sends none.
+    ...(filter.queryFilter
+      ? { query: JSON.stringify(filter.queryFilter) }
+      : {}),
+    size: FOLDER_MATCH_AGGREGATION_SIZE,
+    ...(filter.searchText ? { queryText: filter.searchText } : {}),
+  });
+  const buckets: { key: string; doc_count: number }[] =
+    response.data.aggregations?.['sterms#folder.id']?.buckets ?? [];
+
+  return {
+    counts: new Map(buckets.map((bucket) => [bucket.key, bucket.doc_count])),
+    total: response.data.hits?.total?.value ?? 0,
+    // More folders may hold matches than one call returns, so the counts are not the whole tree.
+    isTruncated: buckets.length >= FOLDER_MATCH_AGGREGATION_SIZE,
+  };
+};
+
+/**
+ * One page of a folder's files: the REST list when unfiltered, the search server when filtered.
+ * `after` is the REST cursor, or the next page number on the search path.
+ */
+export const listFolderFiles = async (
+  folderId: string,
+  limit: number,
+  filter?: DocumentFileFilter,
+  after?: string
+): Promise<{ data: ContextFile[]; after?: string }> => {
+  if (!filter) {
+    const response = await listContextFiles({ folderId, limit, after });
+
+    return { data: response.data, after: response.paging.after };
+  }
+  const pageNumber = Number(after ?? 1);
+  const response = await searchQuery({
+    query: filter.searchText ?? '',
+    pageNumber,
+    pageSize: limit,
+    searchIndex: SearchIndex.DRIVE_FILE,
+    sortField: 'updatedAt',
+    sortOrder: 'desc',
+    queryFilter: {
+      query: {
+        bool: {
+          must: [
+            ...(filter.queryFilter?.query.bool.must ?? []),
+            { term: { 'folder.id': folderId } },
+          ],
+        },
+      },
+    },
+  });
+  const files = response.hits.hits.map(
+    (hit) => hit._source as unknown as ContextFile
+  );
+  const hasMore = pageNumber * limit < (response.hits.total?.value ?? 0);
+
+  return { data: files, after: hasMore ? String(pageNumber + 1) : undefined };
+};
+
+/** Links data assets to a file, as an asset page does; already linked assets are left as they are. */
+export const addContextFileRelatedEntities = async (
+  id: string,
+  entities: EntityReference[]
+): Promise<ContextFile> => {
+  const response = await APIClient.put<
+    EntityReference[],
+    AxiosResponse<ContextFile>
+  >(`/contextCenter/drive/files/${id}/relatedEntities`, entities);
+
+  return response.data;
+};
+
+export const removeContextFileRelatedEntities = async (
+  id: string,
+  entities: EntityReference[]
+): Promise<ContextFile> => {
+  const response = await APIClient.delete<ContextFile>(
+    `/contextCenter/drive/files/${id}/relatedEntities`,
+    { data: entities }
   );
 
   return response.data;

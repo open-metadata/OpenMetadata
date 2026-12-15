@@ -35,6 +35,7 @@ import org.mockito.MockedStatic;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -406,5 +407,19 @@ class RootCauseAnalysisToolTest {
 
     String clean = RootCauseAnalysisTool.summarize(fqn, 0, false);
     assertTrue(clean.contains("No failing tests found"), clean);
+  }
+
+  @Test
+  void producerFlagsOnlySoftDeletedNodes() {
+    EntityReference live =
+        new EntityReference().withFullyQualifiedName("svc.db.raw").withType("table");
+    EntityReference deleted =
+        new EntityReference()
+            .withFullyQualifiedName("svc.db.old")
+            .withType("table")
+            .withDeleted(true);
+
+    assertFalse(RootCauseAnalysisTool.producerOf(live).containsKey("deleted"));
+    assertEquals(Boolean.TRUE, RootCauseAnalysisTool.producerOf(deleted).get("deleted"));
   }
 }

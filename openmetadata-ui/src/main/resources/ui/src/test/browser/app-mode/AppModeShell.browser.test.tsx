@@ -15,13 +15,14 @@ import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
 import { ServiceSummary } from '../../../generated/api/services/servicesOverview';
-import { DataQualityReportBatchRequest } from '../../../generated/tests/dataQualityReportBatchRequest';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
 import { many, uid } from '../fixtures/entities';
+import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
-import { mountApp, serveShellChrome } from './appMode';
+import { mountApp, serveObservability, serveShellChrome } from './appMode';
 
 const mountInAiMode = (url: string) => mountApp(url, DefaultAppMode.AI);
 
@@ -113,46 +114,6 @@ describe('AI app mode › URL handling', suiteTimeout(120_000), () => {
     expect(currentUrl()).toBe('/');
   });
 });
-
-/**
- * What the observability pages load: no reports, no incident groups, no
- * glossaries.
- */
-const serveObservability = () => {
-  // Every dataQualityReport request, GET or the POST batch.
-  const reportRequests: string[] = [];
-  worker.use(
-    http.all(
-      '/api/v1/dataQuality/testSuites/dataQualityReport*',
-      ({ request }) => {
-        reportRequests.push(`${request.method} ${request.url}`);
-      }
-    ),
-    http.get('/api/v1/dataQuality/testSuites/dataQualityReport', () =>
-      HttpResponse.json({ data: [], metadata: {} })
-    ),
-    http.post(
-      '/api/v1/dataQuality/testSuites/dataQualityReport/batch',
-      async ({ request }) => {
-        const batch = (await request.json()) as DataQualityReportBatchRequest;
-
-        return HttpResponse.json({
-          results: batch.requests.map(({ key }) => ({
-            key,
-            report: { data: [], metadata: {} },
-          })),
-        });
-      }
-    ),
-    http.get(
-      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/incidentGroups',
-      () => HttpResponse.json(EMPTY_LIST)
-    ),
-    http.get('/api/v1/glossaries', () => HttpResponse.json(EMPTY_LIST))
-  );
-
-  return reportRequests;
-};
 
 describe(
   'AI app mode › cold boot with the installed-apps fetch in flight',
@@ -342,3 +303,49 @@ describe(
     });
   }
 );
+
+describe('AI app mode › intro video', suiteTimeout(120_000), () => {
+  test('a first AI-mode visit shows the shell first, then opens the intro video, and Escape saves the dismissal to the server', async () => {
+    const savedPreferences: unknown[] = [];
+    worker.use(
+      http.put(
+        `/api/v1/users/${ADMIN_USER.id}/preferences/aiModeIntroVideo`,
+        async ({ request }) => {
+          const body = await request.json();
+          savedPreferences.push(body);
+
+          return HttpResponse.json({
+            userId: ADMIN_USER.id,
+            preferences: [body],
+          });
+        }
+      )
+    );
+    await mountApp('/explore', DefaultAppMode.AI, { isFirstAiModeVisit: true });
+
+    const dialog = page.getByRole('dialog', {
+      name: 'Classic to AI Mode: Where Everything Moved',
+    });
+
+    await expect.element(sidebar(), { timeout: scaled(60_000) }).toBeVisible();
+
+    expect(dialog.query()).toBeNull();
+
+    await expect.element(dialog, { timeout: scaled(60_000) }).toBeVisible();
+    await expect
+      .element(dialog.getByText('Classic to AI Mode: Where Everything Moved'))
+      .toBeVisible();
+
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(sidebar()).toBeVisible();
+    expect(
+      usePersistentStorage.getState().getUserPreference(ADMIN_USER.name)
+        .hasSeenAiModeIntroVideo
+    ).toBe(true);
+    await expect
+      .poll(() => savedPreferences)
+      .toEqual([{ type: 'aiModeIntroVideo', config: { seen: true } }]);
+  });
+});

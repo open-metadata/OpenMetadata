@@ -22,6 +22,12 @@ import { Domain } from '../../generated/entity/domains/domain';
 import '../../test/browser/entity-matrix/entityMatrix';
 import { DATA_PRODUCTS, DOMAINS } from '../../test/browser/fixtures/domains';
 import { searchPage } from '../../test/browser/fixtures/paging';
+import {
+  ADMIN,
+  DATA_CONSUMER,
+  Persona,
+  servePersona,
+} from '../../test/browser/fixtures/personas';
 import { worker } from '../../test/browser/msw';
 import { renderApp } from '../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../test/browser/timeouts';
@@ -141,9 +147,10 @@ const serveMarketplace = () => {
   return { searches, created };
 };
 
-const mountMarketplace = async () => {
+const mountMarketplace = async (persona: Persona = ADMIN) => {
   const server = serveMarketplace();
-  await renderApp('/data-marketplace', undefined, {
+  servePersona(persona);
+  await renderApp('/data-marketplace', persona.user, {
     wrap: (app) => (
       <>
         <ToastProvider />
@@ -194,7 +201,9 @@ describe('Data Marketplace', suiteTimeout(150_000), () => {
   test('renders the greeting, search, both widgets and the admin actions', async () => {
     await mountMarketplace();
 
-    await expect.element(page.getByTestId('greeting-text')).toBeVisible();
+    await expect
+      .element(page.getByTestId('greeting-text'))
+      .toHaveTextContent('Admin');
     await expect.element(searchInput()).toBeEnabled();
     await expect
       .element(page.getByTestId('marketplace-dp-widget'))
@@ -213,6 +222,27 @@ describe('Data Marketplace', suiteTimeout(150_000), () => {
       .element(page.getByTestId('add-data-product-btn'))
       .toBeVisible();
     await expect.element(page.getByTestId('add-domain-btn')).toBeVisible();
+  });
+
+  test('a data consumer sees the widgets and greeting but no add buttons', async () => {
+    await mountMarketplace(DATA_CONSUMER);
+
+    await expect
+      .element(page.getByTestId('greeting-text'))
+      .toHaveTextContent('PW Data Consumer');
+    await expect.element(searchInput()).toBeEnabled();
+    await expect
+      .element(page.getByTestId(`marketplace-dp-card-${DATA_PRODUCTS[0].id}`))
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('marketplace-domains-widget'))
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('add-data-product-btn'))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByTestId('add-domain-btn'))
+      .not.toBeInTheDocument();
   });
 
   test('an admin creates a data product from the drawer and the widget refreshes', async () => {

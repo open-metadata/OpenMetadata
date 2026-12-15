@@ -70,9 +70,12 @@ const storedWidget = (i: string) =>
 
 const gridItem = (i: string) => page.getByCSS(`[id="${i}"]`);
 
+// The left panel nests its own .grid-container; the tab's grid comes first.
+const tabGrid = () => page.getByCSS('.grid-container').first();
+
 /** Drags `i` by its handle so the widget's left edge lands `columns` in from the grid's left. */
 const dragToColumn = async (i: string, columns: number, top: number) => {
-  const grid = page.getByCSS('.grid-container');
+  const grid = tabGrid();
   const handle = gridItem(i).getByTestId('drag-widget-button');
   const handleBox = handle.element().getBoundingClientRect();
   const itemBox = gridItem(i).element().getBoundingClientRect();
@@ -143,14 +146,15 @@ describe('Customize tab › widget placement', suiteTimeout(120_000), () => {
       await expect
         .element(gridItem(FIRST).getByTestId('drag-widget-button'))
         .toBeVisible();
+      // LeftPanelContainer is lazy: measure only once its nested grid has mounted.
+      await expect
+        .element(gridItem(DetailPageWidgetKeys.DESCRIPTION))
+        .toBeVisible();
 
       const panelBottom = gridItem(DetailPageWidgetKeys.LEFT_PANEL)
         .element()
         .getBoundingClientRect().bottom;
-      const gridTop = page
-        .getByCSS('.grid-container')
-        .element()
-        .getBoundingClientRect().top;
+      const gridTop = tabGrid().element().getBoundingClientRect().top;
 
       await dragToColumn(FIRST, 4, panelBottom - gridTop + 16);
 

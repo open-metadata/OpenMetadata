@@ -38,9 +38,10 @@ public class LineagePermissionFilter {
    * Ceiling on nodes to authorize in one request. Batching makes the common graph cheap, but a hub
    * asset at max depth can still reach thousands of nodes and each one costs a policy evaluation.
    * Nodes past this limit are <b>removed</b>, never returned unchecked, and {@link
-   * Result#hiddenUnchecked()} reports that the ceiling was reached.
+   * Result#hiddenUnchecked()} reports that the ceiling was reached. The value is measured, not
+   * arbitrary (ADR:2026-12-08-lineage-authorizes-up-to-10000-nodes-per-request).
    */
-  private static final int MAX_FILTERED_NODES = 500;
+  static final int MAX_FILTERED_NODES = 10_000;
 
   /**
    * The pruned graph, plus what has to be said about it. {@code hiddenNodes} counts every node

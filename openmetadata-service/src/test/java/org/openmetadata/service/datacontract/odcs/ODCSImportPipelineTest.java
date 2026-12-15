@@ -103,6 +103,8 @@ class ODCSImportPipelineTest {
             .withName("pipeline_contract")
             .withSchema(List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)));
     return (ObjectNode)
-        new ODCSExportService(ignored -> List.of()).export(contract, version).requireValid();
+        new ODCSExportService(ignored -> List.of())
+            .export(contract, version, ODCSExportContext.EMPTY)
+            .requireValid();
   }
 }

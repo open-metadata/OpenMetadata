@@ -167,13 +167,10 @@ const TableProfilerChart = ({
       setIsSystemProfilerLoading(true);
       try {
         const { data } = await getSystemProfileList(fqn, dateRangeObj);
-        if (data.length > 0) {
-          setShowSystemMetrics(true);
-          const metricsData = calculateSystemMetrics(data, operationMetrics);
-
-          setOperationMetrics(metricsData);
-        }
+        setShowSystemMetrics(data.length > 0);
+        setOperationMetrics(calculateSystemMetrics(data, operationMetrics));
       } catch (error) {
+        setShowSystemMetrics(false);
         showErrorToast(error as AxiosError);
       } finally {
         setIsSystemProfilerLoading(false);

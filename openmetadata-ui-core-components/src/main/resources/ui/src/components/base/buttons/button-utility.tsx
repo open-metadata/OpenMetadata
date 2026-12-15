@@ -116,6 +116,25 @@ interface LinkProps
 /** Union type of button and link props */
 export type Props = ButtonProps | LinkProps;
 
+/**
+ * **What it is:** an icon-only button that carries its own tooltip.
+ *
+ * **Use for** icon-only actions: edit, close, delete, copy, expand, ⋯ menus, thumbs up/down, send.
+ * Always pass `tooltip` — it is the label.
+ *
+ * **Size and colour** (ADR:2026-10-14-icon-only-actions-are-tertiary-button-utility-with-one-edit-icon):
+ * - `lg` — an action that stands on its own: table-row, card and list-row actions, toolbar and
+ *   canvas controls, page-header actions, close, collapse.
+ * - `sm` — tied to a label or section: edit/add beside a section title, header widgets, inline ✓/×,
+ *   activity-feed footer actions, a stat card's open arrow.
+ * - `xs` — expanders, chip remove, input clear, in-cell hover edits, tree-row hover actions.
+ * - `xl` with `color="secondary"` — a bordered icon-only action beside an `md` `Button`
+ *   (`lg` beside an `sm` one).
+ * - Colour is `tertiary`; a primary action (save, confirm, send) stays `color="primary"`;
+ *   `tertiary-destructive` for delete.
+ *
+ * **In AI mode:** icons `XClose`, `Edit01`, `DotsVertical`, `Trash01`.
+ */
 export const ButtonUtility = forwardRef<
   HTMLButtonElement | HTMLAnchorElement,
   Props

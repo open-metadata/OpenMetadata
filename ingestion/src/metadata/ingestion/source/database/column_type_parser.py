@@ -183,6 +183,7 @@ class ColumnTypeParser:
         "TIME WITHOUT TIME ZONE": "TIME",
         "TIMESTAMP": "TIMESTAMP",
         "TIMESTAMPTZ": "TIMESTAMP",
+        "TIMESTAMPZ": "TIMESTAMPZ",
         "TIMESTAMP_NTZ": "TIMESTAMP",
         "TIMESTAMP_LTZ": "TIMESTAMP",
         "TIMESTAMP_TZ": "TIMESTAMP",

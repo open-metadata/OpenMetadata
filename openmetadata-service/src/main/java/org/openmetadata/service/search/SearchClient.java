@@ -20,8 +20,10 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 public interface SearchClient
     extends IndexManagementClient,
@@ -216,7 +218,8 @@ public interface SearchClient
   /**
    * Drops references to {@code params.ids} (lowercase UUIDs) from custom-property values: {@code
    * extension} entries (a single reference or a list), {@code customPropertiesTyped}, and the same
-   * fields on every column and nested child column. A property left without references is removed.
+   * fields on every column, topic schema field and nested child. A property left without
+   * references is removed.
    * Ids are compared in lower case, since documents written before 2.1 may hold them as sent. The
    * ids are held in a set, so each element of a reference list costs one hash lookup.
    */
@@ -249,7 +252,7 @@ public interface SearchClient
             && typed.removeIf(e -> e instanceof Map && isDead(e.get('refId'), dead))) {
           changed = true;
         }
-        for (def nestedKey : ['columns', 'children']) {
+        for (def nestedKey : ['columns', 'children', 'schemaFields']) {
           def nested = holder.get(nestedKey);
           if (nested instanceof List) {
             for (def child : nested) {
@@ -257,6 +260,8 @@ public interface SearchClient
             }
           }
         }
+        def messageSchema = holder.get('messageSchema');
+        if (messageSchema instanceof Map && dropRefs(messageSchema, dead)) { changed = true; }
         return changed;
       }
       Set dead = new HashSet(params.ids);
@@ -977,6 +982,12 @@ public interface SearchClient
     return null;
   }
 
+  /**
+   * The concrete indexes {@code indexExpression} reaches whose {@code owners} field is mapped but
+   * not nested ({@link NonNestedOwnerIndexes}).
+   */
+  NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression) throws IOException;
+
   boolean isClientAvailable();
 
   boolean isNewClientAvailable();
@@ -1014,6 +1025,14 @@ public interface SearchClient
 
   default ExecutorService getAsyncExecutor() {
     return asyncExecutor;
+  }
+
+  /**
+   * Runs a task on the shared async pool. Its thread never serves HTTP, so each task starts and ends
+   * with a clean per-request context (e.g. no entity cached on the thread by an earlier task).
+   */
+  default void submitAsync(Runnable task) {
+    getAsyncExecutor().submit(() -> PerRequestContextCleaner.runInCleanContext(task));
   }
 
   SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException;

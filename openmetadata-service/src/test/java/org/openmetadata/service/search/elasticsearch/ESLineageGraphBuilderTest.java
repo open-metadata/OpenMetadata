@@ -13,6 +13,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -1323,7 +1324,7 @@ class ESLineageGraphBuilderTest {
       esUtilsMock.verify(
           () ->
               EsUtils.getSearchRequest(
-                  any(LineageDirection.class),
+                  nullable(LineageDirection.class),
                   anyString(),
                   any(),
                   any(),
@@ -1520,10 +1521,15 @@ class ESLineageGraphBuilderTest {
                   anyInt(),
                   any(),
                   any(),
-                  any()));
-      assertEquals(
-          Map.of("upstreamLineage.fromEntity.id.keyword", Set.of(rootId.toString())),
-          keys.getValue());
+                  any()),
+          atLeastOnce());
+      // Every downstream lookup from the root, the walk and its child count, is keyed by its id.
+      assertTrue(
+          keys.getAllValues().stream()
+              .allMatch(
+                  key ->
+                      Map.of("upstreamLineage.fromEntity.id.keyword", Set.of(rootId.toString()))
+                          .equals(key)));
     }
   }
 }

@@ -90,11 +90,11 @@ const PersonalSpaceModal: React.FC = () => {
       <Modal>
         <Dialog
           showCloseButton
-          // Untitled, so My Data names the dialog for assistive tech.
+          // Untitled, so the open panel names the dialog for assistive tech.
           aria-label={
             activePanel === 'my-data'
               ? t('label.my-data-and-following')
-              : undefined
+              : t('label.profile')
           }
           className={DIALOG_CLASS}
           width={1600}

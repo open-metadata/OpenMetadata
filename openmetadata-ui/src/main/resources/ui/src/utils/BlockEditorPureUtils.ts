@@ -333,9 +333,10 @@ const cutTextNode = (node: Text, remaining: number): Node => {
 
   const slicedText = node.data.slice(0, remaining);
   const lastSpaceIndex = slicedText.lastIndexOf(' ');
-  node.data = `${
-    lastSpaceIndex > 0 ? slicedText.slice(0, lastSpaceIndex) : slicedText
-  }...`;
+  const keptText =
+    lastSpaceIndex > 0 ? slicedText.slice(0, lastSpaceIndex) : slicedText;
+  // Trailing punctuation before the ellipsis reads as "Pylon...." or "a,...".
+  node.data = `${keptText.replace(/[\s.,;:]+$/, '')}...`;
 
   return node;
 };
@@ -485,7 +486,11 @@ export const getTrimmedHtmlContent = (html: string, limit: number) => {
   return doc.body.innerHTML;
 };
 
-/** Text, mentions and embedded media count as content; layout-only markup does not. */
+/**
+ * Text, mentions, embedded media and math blocks count as content; layout-only
+ * markup does not. A math block keeps its equation in an attribute, so it has no text;
+ * an untouched one (the slash command inserts `math_equation=""`) is not content.
+ */
 export const isDescriptionContentEmpty = (content: string) => {
   if (isEmpty(content)) {
     return true;
@@ -496,7 +501,7 @@ export const isDescriptionContentEmpty = (content: string) => {
   return (
     !doc.body.textContent?.trim() &&
     !doc.body.querySelector(
-      'img, video, audio, iframe, hr, [data-type="mention"], [data-type="file-attachment"]'
+      'img, video, audio, iframe, hr, block-math-equation:not([math_equation=""]), [data-type="mention"], [data-type="file-attachment"]'
     )
   );
 };

@@ -17,6 +17,7 @@ import {
 import { queryByAttribute, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ReactNode } from 'react';
+import { OperationPermission } from '../../../../../context/PermissionProvider/PermissionProvider.interface';
 import { useTableProfiler } from '../TableProfilerProvider';
 import CustomMetricGraphs from './CustomMetricGraphs.component';
 
@@ -79,10 +80,12 @@ jest.mock('../../../../common/DeleteWidget/DeleteEntityModal', () => {
   return jest.fn().mockImplementation(() => <div>DeleteEntityModal</div>);
 });
 const mockOnCustomMetricDrawerOpen = jest.fn();
+const DEFAULT_PERMISSIONS = { EditAll: true, Delete: true };
+let mockPermissions: Partial<OperationPermission> = DEFAULT_PERMISSIONS;
 jest.mock('../TableProfilerProvider', () => {
   return {
     useTableProfiler: jest.fn().mockImplementation(() => ({
-      permissions: { EditAll: true, Delete: true },
+      permissions: mockPermissions,
       onCustomMetricUpdate: jest.fn(),
       onCustomMetricDrawerOpen: mockOnCustomMetricDrawerOpen,
     })),
@@ -189,6 +192,52 @@ describe('CustomMetricGraphs', () => {
     expect(
       await screen.findByTestId('custom-metric-graph-container')
     ).toBeInTheDocument();
+  });
+
+  describe('actions follow the operations the custom metric APIs check', () => {
+    const [metric] = mockProps.customMetrics;
+
+    afterEach(() => {
+      mockPermissions = DEFAULT_PERMISSIONS;
+    });
+
+    it('hides the actions from a user who can delete the table but not edit its tests', async () => {
+      mockPermissions = {
+        Delete: true,
+        EditTests: false,
+        EditDataProfile: false,
+      };
+      render(<CustomMetricGraphs {...mockProps} />);
+
+      expect(await screen.findByText(metric.name)).toBeInTheDocument();
+      expect(
+        screen.queryByTestId(`${metric.name}-custom-metrics-menu`)
+      ).not.toBeInTheDocument();
+    });
+
+    it('lets a user with EditTests delete a metric without table Delete', async () => {
+      mockPermissions = {
+        Delete: false,
+        EditTests: true,
+        EditDataProfile: false,
+      };
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      render(<CustomMetricGraphs {...mockProps} />);
+
+      await user.click(
+        await screen.findByTestId(`${metric.name}-custom-metrics-menu`)
+      );
+
+      expect(
+        await screen.findByRole('menuitemradio', { name: 'label.edit' })
+      ).toHaveAttribute('aria-disabled', 'true');
+
+      await user.click(
+        screen.getByRole('menuitemradio', { name: 'label.delete' })
+      );
+
+      expect(await screen.findByTestId('delete-modal')).toBeInTheDocument();
+    });
   });
 
   it("CustomMetric should be visible based on 'customMetrics' prop", async () => {

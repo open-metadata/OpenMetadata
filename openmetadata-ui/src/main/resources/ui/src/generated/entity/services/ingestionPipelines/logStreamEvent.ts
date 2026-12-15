@@ -11,18 +11,25 @@
  *  limitations under the License.
  */
 /**
- * One event delivered on an ingestion pipeline log Server-Sent Events stream. Every event
- * carries the cursor a client needs to resume the stream where it left off.
+ * One event delivered on an ingestion log Server-Sent Events stream. Log pages carry an
+ * opaque cursor for resuming after their content.
  */
 export interface LogStreamEvent {
     /**
      * Opaque cursor pointing just past `logs`. Pass it back as the `after` query parameter to
      * resume the stream without re-reading what was already delivered.
      */
-    after?:    string;
+    after?: string;
+    /**
+     * Opaque cursor pointing to the start of the initial runner log window. Pass it as the
+     * `before` query parameter to the runner logs REST endpoint to fetch older lines. Absent
+     * when there are no older lines in the chunk.
+     */
+    before?:   string;
     eventType: LogStreamEventType;
     /**
-     * Log content appended since the previous event. Empty on `complete` and `error` events.
+     * The initial log window or log content appended since the previous event. Empty on
+     * `complete` and `error` events.
      */
     logs?: string;
     /**

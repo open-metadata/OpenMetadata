@@ -83,8 +83,13 @@ describe('ContextCard surface', () => {
     render(<ContextCard family="data" />);
     const card = screen.getByTestId('context-card');
 
-    expect(card).toHaveClass(
+    expect(screen.getByTestId('context-card-frame')).toHaveClass(
       'tw:w-89',
+      'tw:rounded-3xl',
+      'tw:shadow-lg'
+    );
+    expect(card).toHaveClass(
+      'tw:w-full',
       'tw:p-4.5',
       'tw:rounded-3xl',
       'tw:bg-surface',
@@ -262,6 +267,78 @@ describe('ContextCard.Header', () => {
     expect(screen.getByRole('img', { name: 'User' })).toHaveTextContent('AJ');
   });
 
+  it('draws a logo in the family tile in place of the glyph', () => {
+    render(
+      <ContextCard.Header
+        icon={Table}
+        iconSrc="/logos/snowflake.svg"
+        title="snowflake_prod"
+        typeLabel="Database Service"
+      />
+    );
+    const tile = screen.getByRole('img', { name: 'Database Service' });
+
+    expect(within(tile).getByTestId('context-card-icon-logo')).toHaveAttribute(
+      'src',
+      '/logos/snowflake.svg'
+    );
+    expect(tile.querySelector('svg')).toBeNull();
+  });
+
+  it('falls back to the glyph when the logo fails to load', () => {
+    render(
+      <ContextCard.Header
+        icon={Table}
+        iconSrc="/logos/missing.svg"
+        title="snowflake_prod"
+      />
+    );
+
+    fireEvent.error(screen.getByTestId('context-card-icon-logo'));
+
+    expect(screen.queryByTestId('context-card-icon-logo')).toBeNull();
+    expect(
+      screen.getByTestId('context-card-icon-tile').querySelector('svg')
+    ).not.toBeNull();
+  });
+
+  it('draws a badge beside the title, and none without one', () => {
+    const { rerender } = render(
+      <ContextCard.Header
+        title="Aaron Johnson"
+        titleBadge={<span>Admin</span>}
+      />
+    );
+
+    expect(screen.getByTestId('context-card-title')).toHaveTextContent(
+      'Aaron Johnson'
+    );
+    expect(screen.getByTestId('context-card-title-badge')).toHaveTextContent(
+      'Admin'
+    );
+
+    rerender(<ContextCard.Header title="Aaron Johnson" />);
+
+    expect(screen.queryByTestId('context-card-title-badge')).toBeNull();
+  });
+
+  it('takes a control as its title, such as a link to a profile', () => {
+    render(
+      <ContextCard.Header
+        title={
+          <a data-card-control href="/users/aaron">
+            Aaron Johnson
+          </a>
+        }
+      />
+    );
+
+    expect(screen.getByRole('link', { name: 'Aaron Johnson' })).toHaveAttribute(
+      'href',
+      '/users/aaron'
+    );
+  });
+
   it('draws a node icon (an avatar) without the family tile', () => {
     render(
       <ContextCard.Header
@@ -361,6 +438,48 @@ describe('ContextCard.Pills', () => {
     expect(pillValue('Columns')).toHaveTextContent('12');
   });
 
+  it('shows a date value as relative time under 7 days, and a date after that', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    const ran = new Date(NOW.getTime() - 3 * DAY);
+    const modified = new Date(NOW.getTime() - 30 * DAY);
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Ran', value: ran },
+          { label: 'Modified', value: modified },
+        ]}
+      />
+    );
+
+    expect(pillValue('Ran')).toHaveTextContent(relative(-3, 'day'));
+    expect(pillValue('Ran').querySelector('time')).toHaveAttribute(
+      'dateTime',
+      ran.toISOString()
+    );
+    expect(pillValue('Modified')).toHaveTextContent(
+      new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
+        modified
+      )
+    );
+    vi.useRealTimers();
+  });
+
+  it('hides a pill whose date is invalid', () => {
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Ran', value: new Date(Number.NaN) },
+          { label: 'Rows', value: 3 },
+        ]}
+      />
+    );
+
+    expect(
+      screen.getAllByTestId('context-card-pill').map((pill) => pill.textContent)
+    ).toEqual(['Rows:3']);
+  });
+
   it('caps a pill at 200 px and ellipsizes a long value', () => {
     render(
       <ContextCard.Pills
@@ -389,6 +508,24 @@ describe('ContextCard.Pills', () => {
 
     expect(pillValue('Health')).toHaveClass('tw:text-error-primary');
     expect(pillValue('Usage')).toHaveClass('tw:text-primary');
+  });
+
+  it('links a value to the page of what it names, but not a failed one', () => {
+    render(
+      <ContextCard.Pills
+        pills={[
+          { label: 'Tier', value: 'Tier1', href: '/tags/Tier.Tier1' },
+          { label: 'Usage', value: 'Low' },
+          { label: 'Owner', href: '/users/a', unavailableReason: 'Forbidden' },
+        ]}
+      />
+    );
+
+    const link = screen.getByRole('link', { name: 'Tier1' });
+
+    expect(link).toHaveAttribute('href', '/tags/Tier.Tier1');
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+    expect(pillValue('Usage').closest('a')).toBeNull();
   });
 
   it('renders nothing when every value is missing', () => {
@@ -480,6 +617,34 @@ describe('ContextCard.Rows', () => {
   });
 });
 
+describe('ContextCard.Code', () => {
+  it('shows a query on one line, ellipsized, on the pill surface', () => {
+    render(
+      <ContextCard.Code>
+        {'SELECT customer_id,\n  SUM(total)\nFROM orders'}
+      </ContextCard.Code>
+    );
+    const code = screen.getByTestId('context-card-code');
+
+    expect(code.tagName).toBe('CODE');
+    expect(code).toHaveTextContent(
+      'SELECT customer_id, SUM(total) FROM orders'
+    );
+    expect(code).toHaveClass(
+      'tw:truncate',
+      'tw:font-mono',
+      'tw:bg-secondary',
+      'tw:border-secondary'
+    );
+  });
+
+  it.each([undefined, '', '   '])('renders nothing for %j', (text) => {
+    render(<ContextCard.Code>{text}</ContextCard.Code>);
+
+    expect(screen.queryByTestId('context-card-code')).toBeNull();
+  });
+});
+
 describe('ContextCard.Visual', () => {
   it('wraps badges in a row by default', () => {
     render(
@@ -554,6 +719,103 @@ describe('ContextCard.Pager', () => {
 // The card is a read-only preview inside a hover card: nothing in it may open
 // another popover or tooltip. View more (a clamped description) and the pager
 // are its only controls.
+describe('ContextCard.Strip', () => {
+  it('shows below the card, outside its surface, and tints the frame', () => {
+    render(
+      <ContextCard family="data">
+        <ContextCard.Header title="dim_address" />
+        <ContextCard.Strip tone="error">
+          Incident · Assigned · Severity 3 · Aaron Johnson
+        </ContextCard.Strip>
+      </ContextCard>
+    );
+    const frame = screen.getByTestId('context-card-frame');
+    const strip = screen.getByTestId('context-card-strip');
+
+    expect(strip).toHaveTextContent(
+      'Incident · Assigned · Severity 3 · Aaron Johnson'
+    );
+    expect(screen.getByTestId('context-card')).not.toContainElement(strip);
+    expect(frame).toContainElement(strip);
+    expect(frame).toHaveClass('tw:bg-utility-error-100');
+    expect(frame).toHaveAttribute('data-strip', 'error');
+  });
+
+  it.each<[ContextCardTone, string]>([
+    ['warning', 'tw:bg-utility-warning-100'],
+    ['success', 'tw:bg-utility-success-100'],
+  ])('tints the frame for the %s tone', (tone, frameClass) => {
+    render(
+      <ContextCard family="data">
+        <ContextCard.Strip tone={tone}>Note</ContextCard.Strip>
+      </ContextCard>
+    );
+
+    expect(screen.getByTestId('context-card-frame')).toHaveClass(frameClass);
+  });
+
+  it('leaves the frame untinted when there is no strip, and after it goes', () => {
+    const { rerender } = render(
+      <ContextCard family="data">
+        <ContextCard.Strip>Incident</ContextCard.Strip>
+      </ContextCard>
+    );
+
+    rerender(<ContextCard family="data" />);
+
+    const frame = screen.getByTestId('context-card-frame');
+
+    expect(screen.queryByTestId('context-card-strip')).toBeNull();
+    expect(frame).not.toHaveAttribute('data-strip');
+    expect(frame.className).not.toMatch(/bg-utility-(error|warning|success)/);
+  });
+});
+
+describe('ContextCard.Tone', () => {
+  it('tints the wash and icon tile once a slot sets the tone', () => {
+    render(
+      <ContextCard family="quality">
+        <ContextCard.Tone tone="error" />
+        <ContextCard.Header icon={Table} title="zip_in_range" />
+      </ContextCard>
+    );
+    const card = screen.getByTestId('context-card');
+
+    expect(card).toHaveAttribute('data-tone', 'error');
+    expect(card.className).toContain('var(--tw-color-utility-error-50)_0');
+    expect(screen.getByTestId('context-card-icon-tile')).toHaveClass(
+      'tw:bg-utility-error-100'
+    );
+  });
+
+  it("gives way to the card's own tone prop", () => {
+    render(
+      <ContextCard family="quality" tone="success">
+        <ContextCard.Tone tone="error" />
+      </ContextCard>
+    );
+
+    expect(screen.getByTestId('context-card')).toHaveAttribute(
+      'data-tone',
+      'success'
+    );
+  });
+
+  it('returns to the family wash when the slot goes', () => {
+    const { rerender } = render(
+      <ContextCard family="quality">
+        <ContextCard.Tone tone="warning" />
+      </ContextCard>
+    );
+
+    rerender(<ContextCard family="quality" />);
+    const card = screen.getByTestId('context-card');
+
+    expect(card).not.toHaveAttribute('data-tone');
+    expect(card.className).toContain('var(--tw-color-utility-indigo-50)_0');
+  });
+});
+
 describe('ContextCard is static', () => {
   beforeEach(() => {
     // As the app registers them: every owner gets a profile link and its own
@@ -576,9 +838,12 @@ describe('ContextCard is static', () => {
         .querySelectorAll('a, button, [tabindex]:not([tabindex="-1"])')
     ).map((element) => element.getAttribute('data-testid'));
 
-  it.each([1, 6])(
-    'with %i owner(s), owners carry no link, hover card or +N list',
-    (count) => {
+  it.each([
+    [1, ['/users/user0']],
+    [6, ['/users/user0', '/users/user1', '/users/user2']],
+  ])(
+    'with %i owner(s), owners link to their profiles but carry no hover card or +N list',
+    (count, hrefs) => {
       render(
         <ContextCard family="data">
           <ContextCard.Rows rows={[ownerRow(count)]} />
@@ -586,11 +851,27 @@ describe('ContextCard is static', () => {
       );
 
       expect(screen.queryByTestId(/^owner-hover-card-/)).toBeNull();
-      expect(interactiveElements()).toEqual([]);
+      expect(interactiveElements()).toEqual(hrefs.map(() => 'owner-link'));
+      expect(
+        screen
+          .getAllByTestId('owner-link')
+          .map((link) => link.getAttribute('href'))
+      ).toEqual(hrefs);
     }
   );
 
-  it('turns off the pointer for everything but its own controls', () => {
+  it('a static people row names its owners without linking them', () => {
+    render(
+      <ContextCard family="data">
+        <ContextCard.Rows rows={[{ ...ownerRow(2), isStatic: true }]} />
+      </ContextCard>
+    );
+
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
+    expect(screen.queryByTestId(/^owner-hover-card-/)).toBeNull();
+  });
+
+  it('turns off the pointer for everything but its own controls and links', () => {
     mockClamped(true);
     render(
       <ContextCard family="data">
@@ -604,12 +885,12 @@ describe('ContextCard is static', () => {
     const { className } = screen.getByTestId('context-card');
 
     expect(className).toContain(
-      'tw:[&_*:not([data-card-control])]:pointer-events-none'
+      'tw:[&_*:not([data-card-control],a[href])]:pointer-events-none'
     );
-    // pointer-events is inherited: without this the controls take `none` from
-    // their parent and cannot be clicked.
+    // pointer-events is inherited: without this the controls and links take
+    // `none` from their parent and cannot be clicked.
     expect(className).toContain(
-      'tw:[&_[data-card-control]]:pointer-events-auto'
+      'tw:[&_:is([data-card-control],a[href])]:pointer-events-auto'
     );
     expect(
       Array.from(document.querySelectorAll('[data-card-control]')).map(
@@ -622,7 +903,7 @@ describe('ContextCard is static', () => {
     ]);
   });
 
-  it('leaves View more and the pager as its only controls', () => {
+  it('leaves View more, the pager and the links as its only controls', () => {
     mockClamped(true);
     render(
       <ContextCard family="quality" tone="error">
@@ -659,6 +940,9 @@ describe('ContextCard is static', () => {
       'context-card-pager-previous',
       'context-card-pager-next',
       'context-card-view-more',
+      'owner-link',
+      'owner-link',
+      'owner-link',
     ]);
   });
 });
@@ -746,7 +1030,9 @@ describe('ContextCard edge cases', () => {
   it('no owner: the owner row stays with a dash', () => {
     tableCard(<ContextCard.Rows rows={[ownerRow(0)]} />);
 
-    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent('—');
+    expect(screen.getByTestId('context-card-row-owner')).toHaveTextContent(
+      '--'
+    );
   });
 
   it('many owners: three avatars then +N', () => {

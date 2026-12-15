@@ -24,14 +24,17 @@ import static org.openmetadata.it.tests.NativeOntologyPageFixtures.topologyPage;
 import static org.openmetadata.it.tests.NativeOntologyPageFixtures.unsignedCursor;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.CUSTOMER;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.ORDER;
+import static org.openmetadata.it.tests.OntologyBindingFixtures.RELATES_TO;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.assertStatus;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.assertion;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.bindAll;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.bindSharedTopic;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.bindings;
+import static org.openmetadata.it.tests.OntologyBindingFixtures.graph;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.lineage;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.objectProperty;
+import static org.openmetadata.it.tests.OntologyBindingFixtures.restriction;
 import static org.openmetadata.it.tests.OntologyBindingFixtures.tables;
 
 import java.net.URI;
@@ -50,12 +53,15 @@ import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateOntologyProperty;
 import org.openmetadata.schema.api.data.NativeOntologyDataGraphPage;
 import org.openmetadata.schema.api.data.NativeOntologyLoadedPrefix;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
+import org.openmetadata.schema.entity.data.OntologyProperty;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.exception.JsonParsingException;
+import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -202,6 +208,45 @@ class NativeOntologyDataGraphPageIT extends BaseOntologyApprovalIT {
     } finally {
       deleteDuplicatePairs(bound.getFirst(), bound.getLast());
     }
+  }
+
+  @Test
+  void anObjectPropertyWithADomainAndRangeGivesOneEdgeOnBothGraphPaths(final TestNamespace ns) {
+    final var ontology = createOntology(ns, "propertyEdges");
+    final var customer = declareClass(ontology, "Customer", CUSTOMER);
+    final var order = declareClass(ontology, "Order", ORDER);
+    final var placedBy = domainRangeProperty(ontology);
+    bindSharedTopic(ns, List.of(customer, order));
+    final var expected = List.of(order.getId() + ">" + customer.getId());
+
+    assertEquals(
+        expected, conceptEdges(graphPage(admin(), ontology, List.of(), clusterPage(0, 12))));
+    final var edges = graph(admin(), ontology, "").getEdges();
+    assertEquals(1, edges.size());
+    assertEquals(order.getId(), edges.getFirst().getFromConceptId());
+    assertEquals(customer.getId(), edges.getFirst().getToConceptId());
+    assertEquals(placedBy.getId(), edges.getFirst().getProperty().getId());
+    assertEquals(placedBy.getIri(), edges.getFirst().getPropertyIri());
+
+    restriction(ontology, ORDER, CUSTOMER);
+    final var page = graphPage(admin(), ontology, List.of(), clusterPage(0, 12));
+    assertEquals(expected, conceptEdges(page));
+    assertNull(page.getTopology().getAfter());
+    assertEquals(1, graph(admin(), ontology, "").getEdges().size());
+  }
+
+  private static OntologyProperty domainRangeProperty(final Ontology ontology) {
+    return admin()
+        .ontologyProperties()
+        .create(
+            new CreateOntologyProperty()
+                .withName("relatesTo")
+                .withDisplayName("Placed by")
+                .withOntology(ontology.getFullyQualifiedName())
+                .withKind(OntologyPropertyKind.OBJECT)
+                .withIri(RELATES_TO)
+                .withDomain(List.of(ORDER))
+                .withRange(List.of(CUSTOMER)));
   }
 
   private static RelatedConcepts relatedConcepts(final TestNamespace ns, final String name) {

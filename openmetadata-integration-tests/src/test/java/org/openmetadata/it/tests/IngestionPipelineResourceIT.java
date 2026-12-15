@@ -1960,6 +1960,31 @@ public class IngestionPipelineResourceIT
     assertEquals(400, refused.getStatusCode(), refused.getMessage());
   }
 
+  /** Editing a test suite pipeline's test case selection replaces the stored selection. */
+  @Test
+  void test_updateTestSuitePipelineTestCasesPersistsSelection(final TestNamespace ns) {
+    final String kept = ns.shortPrefix("tc_kept");
+    final CreateIngestionPipeline request =
+        testSuitePipelineRequest(
+            ns, new TestSuitePipeline().withTestCases(List.of(kept, ns.shortPrefix("tc_dropped"))));
+    final IngestionPipeline pipeline = createEntity(request);
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            INGESTION_PIPELINES_PATH,
+            request.withSourceConfig(
+                new SourceConfig()
+                    .withConfig(new TestSuitePipeline().withTestCases(List.of(kept)))),
+            IngestionPipeline.class);
+
+    final TestSuitePipeline stored =
+        JsonUtils.convertValue(
+            readMasked(pipeline.getId()).getSourceConfig().getConfig(), TestSuitePipeline.class);
+    assertEquals(List.of(kept), stored.getTestCases());
+  }
+
   private static CreateIngestionPipeline testSuitePipelineRequest(
       TestNamespace ns, Object testSuiteConfig) {
     TestSuite logicalSuite =

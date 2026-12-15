@@ -30,6 +30,8 @@ import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -82,6 +84,7 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TaskCloseRequest;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.FieldRelationshipDAO.FieldRelationship;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
@@ -101,6 +104,7 @@ import org.openmetadata.service.tasks.TaskFieldTarget;
 import org.openmetadata.service.tasks.TaskFieldValidator;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver;
 import org.openmetadata.service.tasks.TaskIdGenerator;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.tasks.TaskReviewVotes;
 import org.openmetadata.service.tasks.TaskTargetOperations;
 import org.openmetadata.service.tasks.TaskWorkflowHandler;
@@ -367,6 +371,7 @@ public class TaskRepository extends EntityRepository<Task> {
     }
     fetchAndSetFields(entities, withoutBatched(fields));
     setDomainsAndReviewers(entities, fields);
+    setBatchedReferences(entities, fields);
     setInheritedFields(entities, fields);
     RelationIncludes defaultIncludes = RelationIncludes.fromInclude(NON_DELETED);
     final Fields perTask = withoutBatched(fields);
@@ -454,11 +459,108 @@ public class TaskRepository extends EntityRepository<Task> {
     return references;
   }
 
-  /** The fields that {@link #setDomainsAndReviewers} sets for the whole list in one read. */
+  /**
+   * Reads the assignees, the creator and the entity of all the tasks in one statement, instead of
+   * three reads per task, and gives each task what a GET of it gives: live edges, references
+   * resolved deleted included, sorted, the first one for a single-valued field.
+   */
+  private void setBatchedReferences(final List<Task> tasks, final Fields fields) {
+    final Set<Relationship> relations = batchedRelations(fields);
+    if (!relations.isEmpty()) {
+      final List<EntityRelationshipObject> edges =
+          daoCollection
+              .relationshipDAO()
+              .findFromBatchWithRelations(
+                  entityListToStrings(tasks),
+                  Entity.TASK,
+                  relations.stream().map(Relationship::ordinal).toList(),
+                  NON_DELETED);
+      final Map<UUID, Map<Relationship, List<EntityReference>>> byTask =
+          referencesByTask(edges, sourceReferences(edges));
+      tasks.forEach(
+          task -> applyReferences(task, relations, byTask.getOrDefault(task.getId(), Map.of())));
+    }
+  }
+
+  /** The relations of the requested fields that are read for the whole list. */
+  private static Set<Relationship> batchedRelations(final Fields fields) {
+    final Set<Relationship> relations = EnumSet.noneOf(Relationship.class);
+    if (fields.contains(FIELD_ASSIGNEES) && !isLockingAssigneeReadActive()) {
+      relations.add(Relationship.ASSIGNED_TO);
+    }
+    if (fields.contains(FIELD_CREATED_BY)) {
+      relations.add(Relationship.CREATED);
+    }
+    if (fields.contains(FIELD_ABOUT)) {
+      relations.add(Relationship.MENTIONED_IN);
+    }
+    return relations;
+  }
+
+  /** Each source entity of the edges, resolved once however many tasks point at it. */
+  private static Map<UUID, EntityReference> sourceReferences(
+      final List<EntityRelationshipObject> edges) {
+    final Map<UUID, EntityRelationshipRecord> sources = new LinkedHashMap<>();
+    for (EntityRelationshipObject edge : edges) {
+      final UUID sourceId = UUID.fromString(edge.getFromId());
+      sources.putIfAbsent(
+          sourceId,
+          EntityRelationshipRecord.builder().id(sourceId).type(edge.getFromEntity()).build());
+    }
+    return EntityUtil.getEntityReferences(new ArrayList<>(sources.values())).stream()
+        .collect(Collectors.toMap(EntityReference::getId, reference -> reference, (a, b) -> a));
+  }
+
+  private static Map<UUID, Map<Relationship, List<EntityReference>>> referencesByTask(
+      final List<EntityRelationshipObject> edges, final Map<UUID, EntityReference> references) {
+    final Map<UUID, Map<Relationship, List<EntityReference>>> byTask = new HashMap<>();
+    for (EntityRelationshipObject edge : edges) {
+      final EntityReference reference = references.get(UUID.fromString(edge.getFromId()));
+      if (reference != null) {
+        byTask
+            .computeIfAbsent(
+                UUID.fromString(edge.getToId()), id -> new EnumMap<>(Relationship.class))
+            .computeIfAbsent(Relationship.values()[edge.getRelation()], r -> new ArrayList<>())
+            .add(reference);
+      }
+    }
+    byTask.values().forEach(lists -> lists.values().forEach(TaskRepository::sortReferences));
+    return byTask;
+  }
+
+  private static void sortReferences(final List<EntityReference> references) {
+    references.sort(EntityUtil.compareEntityReference);
+  }
+
+  private static void applyReferences(
+      final Task task,
+      final Set<Relationship> relations,
+      final Map<Relationship, List<EntityReference>> references) {
+    if (relations.contains(Relationship.ASSIGNED_TO)) {
+      task.setAssignees(references.getOrDefault(Relationship.ASSIGNED_TO, List.of()));
+    }
+    if (relations.contains(Relationship.CREATED)) {
+      task.setCreatedBy(firstOrNull(references.get(Relationship.CREATED)));
+    }
+    if (relations.contains(Relationship.MENTIONED_IN)) {
+      task.setAbout(firstOrNull(references.get(Relationship.MENTIONED_IN)));
+    }
+  }
+
+  private static EntityReference firstOrNull(final List<EntityReference> references) {
+    return nullOrEmpty(references) ? null : references.getFirst();
+  }
+
+  /** The fields set for the whole list in one read, which the per-task pass then skips. */
   private static Fields withoutBatched(final Fields fields) {
     final Set<String> rest = new HashSet<>(fields.getFieldList());
     rest.remove(Entity.FIELD_DOMAINS);
     rest.remove(Entity.FIELD_REVIEWERS);
+    rest.remove(FIELD_CREATED_BY);
+    rest.remove(FIELD_ABOUT);
+    if (!isLockingAssigneeReadActive()) {
+      rest.remove(FIELD_ASSIGNEES);
+    }
     return new Fields(rest);
   }
 
@@ -932,7 +1034,7 @@ public class TaskRepository extends EntityRepository<Task> {
     return executeInTransaction(
         () -> {
           // The caller's snapshot may predate a comment or task edit that already committed.
-          Task current = lockTaskForComment(task);
+          Task current = lockCurrentTask(task);
           Task original = JsonUtils.deepCopy(current, Task.class);
           appendComment(current, comment);
           PostCommitActionQueue.runOrDefer(() -> postUpdate(original, current));
@@ -940,7 +1042,8 @@ public class TaskRepository extends EntityRepository<Task> {
         });
   }
 
-  private Task lockTaskForComment(Task task) {
+  /** The task's committed row, read under its row lock; call inside a transaction. */
+  Task lockCurrentTask(Task task) {
     UUID taskId = task.getId();
     Task current = dao.jsonToEntity(dao.findJsonByIdForUpdate(taskId, NON_DELETED), taskId);
     Fields fields = getFields("*");
@@ -1021,7 +1124,7 @@ public class TaskRepository extends EntityRepository<Task> {
   public Task editComment(Task task, UUID commentId, String newMessage, String userName) {
     return executeInTransaction(
         () -> {
-          Task current = lockTaskForComment(task);
+          Task current = lockCurrentTask(task);
           TaskComment comment = findComment(current, commentId);
           if (!isCommentAuthor(comment, userName)) {
             throw new AuthorizationException(
@@ -1041,7 +1144,7 @@ public class TaskRepository extends EntityRepository<Task> {
   public Task deleteComment(Task task, UUID commentId, String userName, boolean isAdmin) {
     return executeInTransaction(
         () -> {
-          Task current = lockTaskForComment(task);
+          Task current = lockCurrentTask(task);
           TaskComment comment = findComment(current, commentId);
           if (!isAdmin && !isCommentAuthor(comment, userName)) {
             throw new AuthorizationException(
@@ -1717,12 +1820,30 @@ public class TaskRepository extends EntityRepository<Task> {
     if (resolution == null) {
       throw new IllegalArgumentException("Resolution cannot be null");
     }
-    Task original = get(null, task.getId(), getFields("*"));
-    if (OntologyApprovalWorkflow.isReview(original)
-        && original.getStatus() == TaskEntityStatus.Cancelled
-        && resolution.getType() == TaskResolutionType.Cancelled) {
-      return original;
-    }
+    // Read under the row lock inside the transaction: a deadlock replay re-runs this body, and a
+    // writer that committed in between, such as an assignee cleanup, must be the base of the
+    // update, or its version check fails the resolve with 412.
+    return executeInTransaction(
+        () -> {
+          Task original = lockCurrentTask(task);
+          return isCancelledReviewCancelledAgain(original, resolution)
+              ? original
+              : resolveLockedTask(original, resolution, transition, updatedBy, reviewVotes);
+        });
+  }
+
+  private static boolean isCancelledReviewCancelledAgain(Task task, TaskResolution resolution) {
+    return OntologyApprovalWorkflow.isReview(task)
+        && task.getStatus() == TaskEntityStatus.Cancelled
+        && resolution.getType() == TaskResolutionType.Cancelled;
+  }
+
+  private Task resolveLockedTask(
+      Task original,
+      TaskResolution resolution,
+      TaskAvailableTransition transition,
+      String updatedBy,
+      List<TaskReviewVote> reviewVotes) {
     Task updated = JsonUtils.deepCopy(original, Task.class);
     updated.setStatus(mapResolutionToStatus(resolution.getType()));
     updated.setResolution(resolution);
@@ -1741,11 +1862,8 @@ public class TaskRepository extends EntityRepository<Task> {
                   resolution.getResolvedAt())));
     }
     applyTransitionTarget(updated, transition, resolution.getResolvedBy());
-    return executeInTransaction(
-        () -> {
-          Task resolved = persistLifecycleChange(original, updated, updatedBy);
-          return addIncidentResolutionComment(original, resolved, resolution, updatedBy);
-        });
+    Task resolved = persistLifecycleChange(original, updated, updatedBy);
+    return addIncidentResolutionComment(original, resolved, resolution, updatedBy);
   }
 
   private Task addIncidentResolutionComment(
@@ -1939,10 +2057,7 @@ public class TaskRepository extends EntityRepository<Task> {
    */
   public void closeApprovalTaskForEntity(
       String entityFqn, TaskEntityType taskType, String user, String comment) {
-    Task task = findOpenTaskByEntityAndType(entityFqn, taskType);
-    if (task != null) {
-      closeTask(task, user, comment);
-    }
+    closeUnlessResolving(findOpenTaskByEntityAndType(entityFqn, taskType), user, comment);
   }
 
   /**
@@ -1994,6 +2109,40 @@ public class TaskRepository extends EntityRepository<Task> {
         .toList();
   }
 
+  /**
+   * One page, in id order after {@code afterId}, of the open tasks about the entity or anything
+   * under it by FQN, as stored: relationship fields such as the assignees are not read.
+   */
+  public List<Task> listOpenTasksUnder(String entityFqn, String afterId, int limit) {
+    return daoCollection
+        .taskDAO()
+        .listUnderAboutByStatuses(
+            FullyQualifiedName.buildHash(entityFqn) + "%",
+            NON_TERMINAL_TASK_STATUS_VALUES,
+            afterId,
+            limit)
+        .stream()
+        .map(json -> JsonUtils.readValue(json, Task.class))
+        .toList();
+  }
+
+  /**
+   * Stores assignees a refresh derived again from the entity, as the governance bot, and records
+   * the change so the new assignees are notified. Call under the task's row lock.
+   */
+  public Task writeDerivedAssignees(Task original, Task updated) {
+    PutResponse<Task> response =
+        update(
+            null,
+            original,
+            updated,
+            WorkflowEventConsumer.GOVERNANCE_BOT,
+            null,
+            Set.of(FIELD_ASSIGNEES));
+    recordTaskChangeEvent(response, WorkflowEventConsumer.GOVERNANCE_BOT);
+    return response.getEntity();
+  }
+
   public Task hydrateStoredTask(Task task) {
     if (task == null || task.getId() == null) {
       return task;
@@ -2006,18 +2155,50 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   /**
-   * Close any open approval-category task for the given entity.
-   * Searches by category=Approval which covers GlossaryApproval, RequestApproval, and any
-   * future approval types. Silently does nothing if no open task exists.
+   * Close the open approval of the entity's status, once that status is decided. Searches by
+   * category=Approval, which covers GlossaryApproval, RequestApproval, and any future approval
+   * types. The review of an edit an Enforce workflow held back is a separate decision about one
+   * pending change, so it is never closed here. Silently does nothing if no such task is open.
    *
    * @param entityFqn Fully qualified name of the target entity
    * @param user The user closing the task
    * @param comment Optional comment explaining why the task was closed
    */
   public void closeApprovalTaskForEntity(String entityFqn, String user, String comment) {
-    Task task = findOpenTaskByEntityAndCategory(entityFqn, TaskCategory.Approval);
+    closeUnlessResolving(findOpenStatusApproval(entityFqn), user, comment);
+  }
+
+  private Task findOpenStatusApproval(String entityFqn) {
+    return listNonTerminalTasksByEntityAndCategory(entityFqn, TaskCategory.Approval).stream()
+        .filter(task -> task.getStatus() == TaskEntityStatus.Open)
+        .filter(task -> !ChangeRequestTasks.reviewsChangeRequest(task))
+        .findFirst()
+        .orElse(null);
+  }
+
+  /**
+   * A task being resolved is closed only if its resolution leaves it open
+   * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
+   */
+  private void closeUnlessResolving(Task task, String user, String comment) {
     if (task != null) {
-      closeTask(task, user, comment);
+      UUID taskId = task.getId();
+      Runnable close = () -> closeIfStillOpen(taskId, user, comment);
+      if (!TaskResolutionScope.deferClose(taskId, close)) {
+        close.run();
+      }
+    }
+  }
+
+  /**
+   * Re-reads the task and closes it only while it is still open, so an outcome recorded since it
+   * was looked up is never overwritten. Approved counts as non-terminal for the access-request
+   * lifecycle, so "still open" is the open statuses the close looks the task up by.
+   */
+  private void closeIfStillOpen(UUID taskId, String user, String comment) {
+    Task current = findCommittedTask(taskId);
+    if (current != null && OPEN_TASK_STATUSES.contains(current.getStatus())) {
+      closeTask(current, user, comment);
     }
   }
 
