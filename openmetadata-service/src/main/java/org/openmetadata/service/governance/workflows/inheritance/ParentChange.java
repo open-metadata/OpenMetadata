@@ -42,8 +42,8 @@ import org.openmetadata.service.util.FreshReadScope;
 /**
  * A change to an entity that the entities under it see: its owners, reviewers, domains or other
  * fields they inherit, or a move to another parent. Read once from its change event - the entity,
- * the version the change produced, the fields it names (a move named by the inherited fields it
- * changes) and whether its author starts workflows (a bot starts only those that list it in {@code
+ * the version the change produced, the fields it names (a move also names the inherited fields
+ * it changes) and whether its author starts workflows (a bot starts only those that list it in {@code
  * triggeringBots}) - and handed to each listener: the refresh of open tasks' assignees and the
  * start of children's workflows on inherited changes.
  * ADR:2026-12-09-derived-task-assignees-follow-the-entity
@@ -60,8 +60,8 @@ public record ParentChange(
 
   // Fields open tasks take their assignees from, directly or through the parent they inherit from.
   private static final Set<String> ASSIGNEE_SOURCE_FIELDS =
-      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_REVIEWERS);
-  // A move stands for the inherited fields it changes, which are read from both parents.
+      Set.of(Entity.FIELD_OWNERS, Entity.FIELD_REVIEWERS, Entity.FIELD_PARENT, Entity.GLOSSARY);
+  // A move also names the inherited fields it changes, which are read from both parents.
   private static final Set<String> MOVE_FIELDS = Set.of(Entity.FIELD_PARENT, Entity.GLOSSARY);
 
   /** Who made the change, as far as which workflows it starts. */
@@ -108,10 +108,11 @@ public record ParentChange(
   }
 
   /**
-   * The fields the change names, a move replaced by the inherited fields it changes: those whose
-   * value differs between the parent the entity left and the one it joined. A move between parents
-   * that pass down the same values changes nothing below, so it neither restarts the workflows of
-   * the entities under it nor moves their open tasks.
+   * The fields the change names and, for a move, the inherited fields it changes: those whose value
+   * differs between the parent the entity left and the one it joined. A move between parents that
+   * pass down the same values restarts no workflow under the entity. It still refreshes the open
+   * tasks there, which writes only what differs, so a parent edited before this event is handled
+   * is still followed.
    */
   private static Set<String> fieldsSeenBelow(
       final ChangeEvent event, final ChangeDescription change) {
@@ -119,10 +120,7 @@ public record ParentChange(
     final List<FieldChange> moves =
         named.stream().filter(field -> MOVE_FIELDS.contains(field.getName())).toList();
     final Set<String> fields =
-        named.stream()
-            .map(FieldChange::getName)
-            .filter(name -> !MOVE_FIELDS.contains(name))
-            .collect(Collectors.toCollection(HashSet::new));
+        named.stream().map(FieldChange::getName).collect(Collectors.toCollection(HashSet::new));
     if (!moves.isEmpty()) {
       fields.addAll(changedByMove(event, moves));
     }

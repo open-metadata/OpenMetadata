@@ -78,17 +78,6 @@ class ParentChangeTest {
   }
 
   @Test
-  void aMoveToAnotherParentChangesWhereChildrenInheritFrom() {
-    ChangeEvent moved =
-        ownersEvent(
-            List.of(),
-            new ChangeDescription()
-                .withFieldsUpdated(List.of(new FieldChange().withName(Entity.FIELD_PARENT))));
-
-    assertTrue(ParentChange.of(moved, ParentChange.Author.PERSON).isPresent());
-  }
-
-  @Test
   void aDomainChangeIsSeenBelowButMovesNoAssignees() {
     ChangeEvent domains =
         ownersEvent(
@@ -103,14 +92,18 @@ class ParentChangeTest {
   }
 
   @Test
-  void aMoveBetweenParentsPassingDownTheSameValuesReachesNobody() {
+  void aMoveBetweenParentsPassingDownTheSameValuesRestartsNothingBelow() {
     try (MockedStatic<Entity> ignored = termMovedBetween(List.of(ALICE), List.of(ALICE))) {
-      assertTrue(ParentChange.of(termMove(), ParentChange.Author.PERSON).isEmpty());
+      ParentChange change = ParentChange.of(termMove(), ParentChange.Author.PERSON).orElseThrow();
+
+      // The open tasks below are still refreshed, which writes only what differs; nothing restarts.
+      assertTrue(change.changesAssigneeSources());
+      assertEquals(Set.of(), change.inheritedFields());
     }
   }
 
   @Test
-  void aMoveStandsForTheInheritedFieldsWhoseValueItChanges() {
+  void aMoveNamesTheInheritedFieldsWhoseValueItChanges() {
     try (MockedStatic<Entity> ignored = termMovedBetween(List.of(ALICE), List.of(ALICE, BOB))) {
       ParentChange change = ParentChange.of(termMove(), ParentChange.Author.PERSON).orElseThrow();
 

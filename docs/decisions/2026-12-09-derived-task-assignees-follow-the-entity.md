@@ -1,7 +1,7 @@
 # Children see a parent's change: derived task assignees follow it, and workflows can start on it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes) · v3 2026-12-11 (no option: every workflow that listens to updates starts on inherited changes; decided assets are never reopened; the refresh runs as a background job) · v4 2026-12-15 (a move reaches only the inherited fields whose value it changes)
+- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes) · v3 2026-12-11 (no option: every workflow that listens to updates starts on inherited changes; decided assets are never reopened; the refresh runs as a background job) · v4 2026-12-15 (a move restarts children's workflows only for the inherited fields whose value it changes)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `DerivedTaskAssigneesIT`, `DerivedAssigneesTest`,
   `ParentChangeTest`, `InheritedFieldsTest`, `InheritedChangeFanOutTest`
@@ -22,8 +22,8 @@ have left.
 ## Decision
 
 1. When an entity's `owners` or `reviewers` change, or it moves to another `parent` or `glossary`
-   that passes down other owners or reviewers (by anyone, bots included), the governance
-   change-event consumer queues a background job that looks at every open task about that entity or anything under it by FQN, after the change event
+   — by anyone, bots included — the governance change-event consumer queues a background job that
+   looks at every open task about that entity or anything under it by FQN, after the change event
    is recorded. The consumer never walks the tasks itself, so a parent with many open tasks under
    it does not hold up the workflows of later events; a job a lost server left behind runs again,
    which is safe because a refresh writes only what differs. These are
@@ -98,9 +98,11 @@ have left.
      integration test against real reads. A change reaches the types that inherit a changed field
      directly or through the entities between them. A move reaches the fields whose value differs
      between the parent the entity left and the one it joined, both read with inheritance applied
-     (`ParentChange`); a move between parents that pass down the same values starts no workflow
-     below and moves no open task, since nothing the children inherit changed. When the two
-     parents cannot be read, the move reaches every field the children inherit. Only inheritance
+     (`ParentChange`), when the move's event is handled; a move between parents that pass down the
+     same values starts no workflow below, since nothing the children inherit changed. Every move
+     still refreshes the open tasks under the entity (item 1), which writes only what differs, so a
+     parent edited between the move and its handling is still followed. When the two parents
+     cannot be read, the move reaches every field the children inherit. Only inheritance
      along the FQN is reached; inheritance through links or relationships (a test case from its
      table, a data product from its domain) is not.
    - **What a child sees.** A run carries an `InheritedChange` (parent and fields, small by
