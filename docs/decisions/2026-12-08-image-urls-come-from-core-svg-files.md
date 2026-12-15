@@ -1,7 +1,7 @@
 # An image URL for a core icon comes from its published SVG file
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial) · v2 2026-12-10 (service logos are WebP files in OpenMetadata `assets/img`)
+- **Revisions:** v1 2026-12-08 (initial) · v2 2026-12-10 (service logos are WebP files in OpenMetadata `assets/img`) · v3 2026-12-15 (illustrations are WebP files in `assets/img`)
 - **Deciders:** Rohit Jain
 - **Guard:** reviewer; the OMD, Collate and collate-local-webserver builds fail on an import of a missing SVG
 - **Related:** open-metadata/OpenMetadata#40094, open-metadata/openmetadata-collate#9436, ADR:2026-11-05-a-core-icon-or-svg-is-deleted-only-after-no-repo-imports-it
@@ -36,3 +36,12 @@ them. One file format and one folder means collate-ui and collate-local-webserve
 file OpenMetadata renders instead of keeping copies that drift. The rule above still holds for every
 other image URL. The old service svgs stay until no repository imports them, per
 ADR:2026-11-05-a-core-icon-or-svg-is-deleted-only-after-no-repo-imports-it.
+
+v3 2026-12-15: illustrations are exempt too. A large raster-style picture that is not an icon
+(the welcome and upgrade screens, the 404 art, page headings, empty-state and landing artwork) is a
+WebP file in the owning UI's `src/assets/img/`, imported by relative path: OpenMetadata's in
+`openmetadata-ui/.../src/assets/img`, Collate-only ones in `collate-ui/.../src/assets/img`. These
+were heavy SVGs (up to 280 KB) that no caller recolours, so a 2× WebP is smaller and renders the
+same. The core-SVG rule above applies to icons and logos only. The svgs they replace stay until no
+repository imports them, per ADR:2026-11-05-a-core-icon-or-svg-is-deleted-only-after-no-repo-imports-it
+(tracked in open-metadata/openmetadata-collate#9676).
