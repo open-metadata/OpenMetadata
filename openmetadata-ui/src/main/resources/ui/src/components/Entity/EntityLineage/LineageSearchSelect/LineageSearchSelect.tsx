@@ -309,7 +309,7 @@ const LineageSearchSelect = () => {
   const onOptionSelect = useCallback(
     (value?: string) => {
       const selectedNode = nodes.find(
-        (node: Node) => node.data.node.fullyQualifiedName === value
+        (node: Node) => node.data?.node?.fullyQualifiedName === value
       );
       if (selectedNode) {
         const { position } = selectedNode;
@@ -346,7 +346,7 @@ const LineageSearchSelect = () => {
   useEffect(() => {
     const pending = pendingRevealRef.current;
     const isDrawn = nodes.some(
-      (node: Node) => node.data.node.fullyQualifiedName === pending
+      (node: Node) => node.data?.node?.fullyQualifiedName === pending
     );
     if (pending && isDrawn) {
       pendingRevealRef.current = undefined;

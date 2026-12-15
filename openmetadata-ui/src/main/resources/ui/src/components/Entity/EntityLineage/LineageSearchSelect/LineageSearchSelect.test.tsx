@@ -299,4 +299,32 @@ describe('LineageSearchSelect', () => {
 
     expect(mockNodeClick).toHaveBeenCalledWith(drawn);
   });
+
+  it('keeps rendering when a node dropped in edit mode has no entity yet', async () => {
+    // onNodeDrop adds a suggestion node whose data has no `node` until an
+    // entity is picked for it.
+    const nodes = [
+      ...mockedNodes,
+      {
+        data: { isEditMode: true, isNewNode: true },
+        position: { x: 500, y: 500 },
+      },
+    ];
+    (useLineageProvider as jest.Mock).mockImplementation(() => ({
+      ...defaultMockProps,
+      nodes,
+    }));
+
+    const { container } = render(<LineageSearchSelect />);
+
+    expect(await screen.findByTestId('lineage-search')).toBeInTheDocument();
+
+    await act(async () => {
+      const selectElm = container.querySelector('.ant-select-selector');
+      selectElm && userEvent.click(selectElm);
+    });
+    fireEvent.click(await screen.findByTestId('option-column1'));
+
+    expect(mockColumnClick).toHaveBeenCalledWith('column1');
+  });
 });
