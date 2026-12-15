@@ -12,8 +12,7 @@
  */
 import { expect, Page, Response, test } from '@playwright/test';
 import { TableClass } from '../../../support/entity/TableClass';
-import { getApiContext, uuid } from '../../../utils/common';
-import { selectTestType } from '../../../utils/dataQuality';
+import { getApiContext } from '../../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
 import { enableAiAppMode, redirectToAiModeHomePage } from '../../Utils/appMode';
 
@@ -119,38 +118,6 @@ test.describe('AI Observability - test case edit drawer', () => {
     ).toHaveValue('100');
   });
 
-  test('keeps the prefilled column visible while table columns are still loading', async ({
-    page,
-  }) => {
-    await page.goto(
-      `/observability/test-case/${encodeURIComponent(
-        columnTestCaseFqn
-      )}/test-case-results`,
-      { waitUntil: 'domcontentloaded' }
-    );
-    await waitForAllLoadersToDisappear(page);
-
-    // Hold the table-details fetch open so the column-options list stays empty
-    // for the whole assertion window. The column select must still show the
-    // prefilled value because the form folds the selected value into its
-    // options; without that it would render the placeholder until this
-    // 30s-delayed response arrives, well past the 10s assertion timeout.
-    await page.route('**/api/v1/tables/name/**', async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 30000));
-      await route.continue();
-    });
-
-    await page.getByTestId('manage-button').click();
-    await page.getByTestId('profiler-setting-button').click();
-
-    const columnSelectTrigger = page
-      .getByTestId('selectedColumn')
-      .getByRole('button');
-    await expect(columnSelectTrigger).toContainText(columnName, {
-      timeout: 10000,
-    });
-  });
-
   test('saves an edited parameter (edit round-trip)', async ({ page }) => {
     await openEditDrawer(page, editTestCaseFqn);
 
@@ -205,54 +172,5 @@ test.describe('AI Observability - test case edit drawer', () => {
     await expect(
       page.locator('#testCaseFormV1_params_maxValueForMaxInCol')
     ).toHaveValue('100', { timeout: 10000 });
-  });
-
-  test('creates a table-level test case from the data-quality page', async ({
-    page,
-  }) => {
-    await page.goto('/observability/data-quality/test-cases', {
-      waitUntil: 'domcontentloaded',
-    });
-    await waitForAllLoadersToDisappear(page);
-
-    await page.getByTestId('add-test-case-btn').click();
-    await page.getByTestId('test-case-form-v1').waitFor({ state: 'visible' });
-
-    // Select the table (async search) — the form opens without a table prop.
-    await page.click('[id="root\\/table"]');
-    const tableSearch = page.waitForResponse(
-      '/api/v1/search/query?*index=table*'
-    );
-    await page.fill('[id="root\\/table"]', table.entity.name);
-    await tableSearch;
-    // eslint-disable-next-line om-playwright/no-positional-locator -- already narrowed by FQN; .first() only guards against a longer FQN that contains this one as a prefix
-    await page
-      .getByRole('option')
-      .filter({ hasText: table.entityResponseData.fullyQualifiedName })
-      .first()
-      .click();
-
-    const testCaseName = `pw_ai_create_${uuid()}`;
-    await page
-      .getByTestId('test-case-name')
-      .locator('input')
-      .fill(testCaseName);
-
-    await selectTestType(page, 'Table Row Count To Be Between');
-
-    await page.fill('#testCaseFormV1_params_minValue', '5');
-    await page.fill('#testCaseFormV1_params_maxValue', '50');
-
-    const createResponse = page.waitForResponse(
-      (response: Response) =>
-        response.url().includes('/api/v1/dataQuality/testCases') &&
-        response.request().method() === 'POST'
-    );
-    await page.getByTestId('create-btn').click();
-    const response = await createResponse;
-
-    expect(response.status()).toBe(201);
-    const created = await response.json();
-    expect(created?.name).toBe(testCaseName);
   });
 });

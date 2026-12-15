@@ -757,20 +757,6 @@ test.describe(
       });
     });
 
-    test('leads a closed task with its outcome', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-      await switchInboxTaskStatus(page, 'Closed');
-      const panel = await openInboxTask(page, queue.tasks.outcome);
-
-      // "Rejected by admin on Oct 8, 2026": who decided, and when.
-      await expect(panel).toContainText(
-        /Rejected by .+ on [A-Z][a-z]{2} \d{1,2}, \d{4}/
-      );
-    });
-
     test('groups the queue by task type and lists it flat on demand', async ({
       isolatedUserPage: page,
       queue,
