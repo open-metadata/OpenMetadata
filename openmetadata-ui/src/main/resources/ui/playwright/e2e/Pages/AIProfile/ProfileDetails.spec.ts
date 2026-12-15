@@ -135,9 +135,17 @@ const assignDefaultPersona = async (page: Page, name: string) => {
   await expect(select).toBeVisible();
   await expect(select.getByTestId('autocomplete-selected-item')).toHaveCount(0);
   await expect(input).toBeEditable();
-  await input.fill(name);
-  const option = await waitForListboxOption(page, input, name);
-  await option.click();
+  // A re-render of the profile while the listbox opens can close it mid-click,
+  // leaving the click waiting on a detached option until the test times out.
+  // Re-open and re-pick until the pick registers (Save enables).
+  await expect(async () => {
+    await input.fill(name);
+    const option = await waitForListboxOption(page, input, name);
+    await option.click({ timeout: 5_000 });
+    await expect(page.getByTestId('default-persona-save')).toBeEnabled({
+      timeout: 2_000,
+    });
+  }).toPass({ timeout: 60_000 });
 
   const saveResponse = waitForResponseWithStatus(
     page,
