@@ -30,26 +30,6 @@ UNITY_CATALOG_GET_ALL_TABLE_COLUMNS_TAGS = """
 SELECT * FROM `{database}`.information_schema.column_tags WHERE schema_name = '{schema}';
 """
 
-UNITY_CATALOG_SQL_STATEMENT = textwrap.dedent(
-    """
-    SELECT
-      statement_type AS query_type,
-      statement_text AS query_text,
-      executed_by AS user_name,
-      start_time AS start_time,
-      null AS database_name,
-      null AS schema_name,
-      end_time AS end_time,
-      total_duration_ms/1000 AS duration
-    from system.query.history
-    WHERE statement_text NOT LIKE '/* {{"app": "OpenMetadata", %%}} */%%'
-    AND statement_text NOT LIKE '/* {{"app": "dbt", %%}} */%%'
-    AND start_time between to_timestamp('{start_time}') and to_timestamp('{end_time}')
-    {filters}
-    LIMIT {result_limit}
-    """
-)
-
 UNITY_CATALOG_GET_TABLE_DDL = "SHOW CREATE TABLE `{database}`.`{schema}`.`{table}`"
 
 UNITY_CATALOG_NATIVE_LINEAGE = textwrap.dedent(

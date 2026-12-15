@@ -1,4 +1,4 @@
-"""Query text must not leave the customer's Databricks workspace: usage and query lineage read nothing."""
+"""Query text must not leave the customer's Databricks workspace: query history is never read."""
 
 from unittest.mock import MagicMock
 

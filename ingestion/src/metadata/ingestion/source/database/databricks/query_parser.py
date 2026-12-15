@@ -63,11 +63,12 @@ class DatabricksQueryParserSource(QueryParserSource, ABC):
     def get_table_query(self) -> Iterator[TableQuery]:
         """
         Query text must not leave the customer's Databricks workspace, so neither
-        system.query.history nor a query log file is read: usage and query lineage
-        produce nothing. View lineage is unaffected.
+        system.query.history nor a query log file is read: query lineage produces
+        nothing. View lineage is unaffected, and usage is counted from the lineage
+        system table instead (see DatabricksUsageSource).
         """
         logger.warning(
-            "Query history is not read for %s: usage and query lineage are not available",
+            "Query history is not read for %s: query lineage is not available",
             self.service_connection.type.value,
         )
         return iter(())
