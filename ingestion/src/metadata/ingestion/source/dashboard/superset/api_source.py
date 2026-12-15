@@ -92,6 +92,15 @@ class SupersetAPISource(SupersetSourceMixin):
                     continue
                 yield dashboard
 
+    def _dashboard_description(self, dashboard_details: DashboardResult) -> str | None:
+        # The REST API does not return dashboard descriptions, so fall back to
+        # the export bundle; failure there must not fail ingestion.
+        if dashboard_details.description:
+            return dashboard_details.description
+        if dashboard_details.id is None:
+            return None
+        return self.client.fetch_dashboard_description(dashboard_details.id)
+
     def yield_dashboard(self, dashboard_details: DashboardResult) -> Iterable[Either[CreateDashboardRequest]]:
         """
         Method to Get Dashboard Entity
@@ -100,6 +109,9 @@ class SupersetAPISource(SupersetSourceMixin):
             dashboard_request = CreateDashboardRequest(
                 name=EntityName(str(dashboard_details.id)),
                 displayName=dashboard_details.dashboard_title,
+                description=(
+                    Markdown(description) if (description := self._dashboard_description(dashboard_details)) else None
+                ),
                 sourceUrl=SourceUrl(f"{clean_uri(self.service_connection.hostPort)}{dashboard_details.url}"),
                 charts=[
                     FullyQualifiedEntityName(
