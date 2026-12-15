@@ -225,7 +225,6 @@ describe('Table constraints', suiteTimeout(90_000), () => {
   }, scaled(90_000));
 
   test('add every constraint type, see them, then remove them in two saves', async () => {
-    // Add
     await userEvent.click(page.getByTestId('table-constraints-add-button'));
 
     await expect.element(modal()).toBeVisible();
@@ -251,7 +250,6 @@ describe('Table constraints', suiteTimeout(90_000), () => {
       { op: 'add', path: '/tableConstraints', value: ADDED },
     ]);
 
-    // Shown
     await expect
       .element(page.getByTestId('table-constraints-add-button'))
       .not.toBeInTheDocument();
@@ -300,7 +298,6 @@ describe('Table constraints', suiteTimeout(90_000), () => {
 
     await expect.element(tooltip).not.toBeInTheDocument();
 
-    // Remove primary, foreign and unique keys
     await userEvent.click(page.getByTestId('edit-table-constraint-button'));
     await removeKeyColumns('primary-constraint-type-select', [
       COLUMN_1,
@@ -315,6 +312,26 @@ describe('Table constraints', suiteTimeout(90_000), () => {
     ]);
     await save(server);
 
+    // A diff of the five-item list against the two that remain: the trailing
+    // three go, and the first two are rewritten in place as the dist and sort
+    // keys.
+    expect(server.patches[1]).toEqual([
+      { op: 'remove', path: '/tableConstraints/4' },
+      { op: 'remove', path: '/tableConstraints/3' },
+      { op: 'remove', path: '/tableConstraints/2' },
+      {
+        op: 'replace',
+        path: '/tableConstraints/1/constraintType',
+        value: ConstraintType.SortKey,
+      },
+      { op: 'replace', path: '/tableConstraints/1/columns/1', value: COLUMN_4 },
+      { op: 'replace', path: '/tableConstraints/1/columns/0', value: COLUMN_3 },
+      {
+        op: 'replace',
+        path: '/tableConstraints/0/constraintType',
+        value: ConstraintType.DistKey,
+      },
+    ]);
     expect(constraintsOf(server)).toEqual([
       { columns: [COLUMN_1, COLUMN_2], constraintType: ConstraintType.DistKey },
       { columns: [COLUMN_3, COLUMN_4], constraintType: ConstraintType.SortKey },
@@ -329,7 +346,6 @@ describe('Table constraints', suiteTimeout(90_000), () => {
       .element(page.getByTestId('PRIMARY_KEY-container'))
       .not.toBeInTheDocument();
 
-    // Remove dist and sort keys
     await userEvent.click(page.getByTestId('edit-table-constraint-button'));
 
     await expect.element(modal()).toBeVisible();
@@ -340,6 +356,10 @@ describe('Table constraints', suiteTimeout(90_000), () => {
     await removeKeyColumns('sort-constraint-type-select', [COLUMN_3, COLUMN_4]);
     await save(server);
 
+    expect(server.patches[2]).toEqual([
+      { op: 'remove', path: '/tableConstraints/1' },
+      { op: 'remove', path: '/tableConstraints/0' },
+    ]);
     expect(constraintsOf(server)).toEqual([]);
     await expect
       .element(page.getByTestId('table-constraints-add-button'))

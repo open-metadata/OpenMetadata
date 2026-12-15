@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.awaitility.Awaitility;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -49,6 +50,7 @@ public class TestSuiteReindexIT {
   private static final String TABLE_INDEX = "openmetadata_table_search_index";
   private static final long NO_SEQ_NO = -1L;
   private static final Duration ABSENCE_WINDOW = Duration.ofSeconds(15);
+  private static final Duration ABSENCE_POLL = Duration.ofSeconds(2);
   private static final Set<String> SUCCESS_STATUSES = Set.of("success", "completed");
 
   private static ServerHandle server;
@@ -78,8 +80,8 @@ public class TestSuiteReindexIT {
   /**
    * A run scoped to tables with its own batch size (what the Search Indexing app's "Run now" sends
    * after the configuration is narrowed to Table) completes and writes the table back to the table
-   * index. Creating the table indexes it live, so the test waits for those writes to stop, removes
-   * its doc and checks it stays gone before the run: after that, only the run can bring it back.
+   * index. Creating the table indexes it live, so the test removes its doc until it stays gone
+   * through a window with no reindex running: after that, only the run can bring it back.
    */
   @Test
   void reindexScopedToTablesWithBatchSizeSucceeds(TestNamespace ns) throws Exception {
@@ -91,9 +93,7 @@ public class TestSuiteReindexIT {
     Table table =
         TableTestFactory.createSimple(
             ns, DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName());
-    awaitLiveIndexingSettled(TABLE_INDEX, table.getId());
-    removeDoc(TABLE_INDEX, table.getId());
-    assertStaysAbsent(TABLE_INDEX, table.getId());
+    removeUntilItStaysGone(TABLE_INDEX, table.getId());
 
     reindex(Map.of("entities", List.of(Entity.TABLE), "batchSize", 100));
 
@@ -146,14 +146,35 @@ public class TestSuiteReindexIT {
     }
   }
 
-  /** Fails if any write (a late live-indexing update, say) puts the doc back within the window. */
-  private static void assertStaysAbsent(String index, UUID id) throws Exception {
+  /**
+   * Removes the doc once live indexing has settled, and again whenever a late live-indexing write
+   * puts it back, until it stays gone for a whole {@link #ABSENCE_WINDOW}.
+   */
+  private static void removeUntilItStaysGone(String index, UUID id) throws Exception {
+    Awaitility.await(id + " stays removed from " + index + " before the reindex")
+        .atMost(Duration.ofMinutes(3))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () -> {
+              awaitLiveIndexingSettled(index, id);
+              removeDoc(index, id);
+              return staysAbsent(index, id);
+            });
+  }
+
+  /** Whether the doc is still absent at every poll through the window; false once a write lands. */
+  private static boolean staysAbsent(String index, UUID id) throws Exception {
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
-      Awaitility.await(id + " stays absent from " + index + " before the reindex")
+      Awaitility.await(id + " stays absent from " + index)
           .during(ABSENCE_WINDOW)
-          .atMost(ABSENCE_WINDOW.plusSeconds(10))
-          .pollInterval(Duration.ofSeconds(2))
+          .atMost(ABSENCE_WINDOW.plusSeconds(5))
+          .pollInterval(ABSENCE_POLL)
           .until(() -> countDocsWithId(searchClient, index, id) == 0);
+      return true;
+    } catch (ConditionTimeoutException restored) {
+      return false;
     }
   }
 

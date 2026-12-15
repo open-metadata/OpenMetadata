@@ -121,6 +121,7 @@ public class SearchIndexImmenseTermIT {
     Table table = SdkClients.adminClient().tables().create(request);
 
     awaitSearchable(TABLE_ASSET_TYPE, descriptionToken, table.getId().toString());
+    awaitFoundByName(TABLE_ASSET_TYPE, request.getName(), table.getId().toString());
     awaitSearchable(TABLE_ASSET_TYPE, searchableColumnName, table.getId().toString());
   }
 
@@ -212,18 +213,44 @@ public class SearchIndexImmenseTermIT {
     return result;
   }
 
+  /** Finds the entity by an exact {@code name.keyword} filter, which ranking cannot push out. */
+  private void awaitFoundByName(String index, String name, String entityId) {
+    String filter = MAPPER.createObjectNode().set("query", nameTerm(name)).toString();
+    Awaitility.await(index + " found by its exact name " + name)
+        .atMost(180, TimeUnit.SECONDS)
+        .pollInterval(2, TimeUnit.SECONDS)
+        .ignoreExceptions()
+        .untilAsserted(() -> assertTrue(search(index, "*", filter).body().contains(entityId)));
+  }
+
+  private static JsonNode nameTerm(String name) {
+    return MAPPER
+        .createObjectNode()
+        .set("term", MAPPER.createObjectNode().put("name.keyword", name));
+  }
+
   private HttpResponse<String> searchContainers(String token) throws Exception {
     return search(CONTAINER_ASSET_TYPE, token);
   }
 
   private HttpResponse<String> search(String index, String query) throws Exception {
-    String path =
-        "/v1/search/query?q="
-            + URLEncoder.encode(query, StandardCharsets.UTF_8)
-            + "&index="
-            + index
-            + "&from=0&size=10&deleted=false";
-    return adminRequest(path);
+    return adminRequest(searchPath(index, query));
+  }
+
+  private HttpResponse<String> search(String index, String query, String queryFilter)
+      throws Exception {
+    return adminRequest(
+        searchPath(index, query)
+            + "&query_filter="
+            + URLEncoder.encode(queryFilter, StandardCharsets.UTF_8));
+  }
+
+  private static String searchPath(String index, String query) {
+    return "/v1/search/query?q="
+        + URLEncoder.encode(query, StandardCharsets.UTF_8)
+        + "&index="
+        + index
+        + "&from=0&size=10&deleted=false";
   }
 
   private HttpResponse<String> adminRequest(String path) throws Exception {
