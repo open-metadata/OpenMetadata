@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { DashboardClass } from '../../support/entity/DashboardClass';
 import { PipelineClass } from '../../support/entity/PipelineClass';
 import { TableClass } from '../../support/entity/TableClass';
@@ -80,46 +81,54 @@ test.describe('Asset source update time in the entity header', () => {
   });
 
   for (const { name, entity } of assetsWithSourceUpdate) {
-    test(`shows when the ${name} was last updated at its source`, async ({
-      page,
-    }) => {
-      await entity.visitEntityPage(page);
-      await expect(page.getByTestId('data-assets-header')).toBeVisible();
-      await expandHeaderProperties(page);
+    test(
+      `shows when the ${name} was last updated at its source`,
+      migratedTo.browser(
+        'src/test/browser/entity-features/SourceUpdatedTime.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await entity.visitEntityPage(page);
+        await expect(page.getByTestId('data-assets-header')).toBeVisible();
+        await expandHeaderProperties(page);
 
-      const header = page.getByTestId('data-asset-header-metadata');
-      const sourceUpdated = header.getByTestId('source-updated-at');
+        const header = page.getByTestId('data-asset-header-metadata');
+        const sourceUpdated = header.getByTestId('source-updated-at');
 
-      await expect(header.getByText('Updated at source')).toBeVisible();
-      await expect(sourceUpdated).toHaveText('Nov 25, 2026, 01:32 AM');
+        await expect(header.getByText('Updated at source')).toBeVisible();
+        await expect(sourceUpdated).toHaveText('Nov 25, 2026, 01:32 AM');
 
-      // React Aria opens a tooltip on hover only after a pointer press on the
-      // page; keyboard focus on the trigger opens it regardless.
-      await header
-        .getByRole('button')
-        .filter({ has: page.getByTestId('source-updated-at') })
-        .focus();
+        // React Aria opens a tooltip on hover only after a pointer press on the
+        // page; keyboard focus on the trigger opens it regardless.
+        await header
+          .getByRole('button')
+          .filter({ has: page.getByTestId('source-updated-at') })
+          .focus();
 
-      await expect(page.getByRole('tooltip')).toHaveText(
-        'Nov 25, 2026, 01:32 AM (UTC+00:00)'
-      );
-    });
+        await expect(page.getByRole('tooltip')).toHaveText(
+          'Nov 25, 2026, 01:32 AM (UTC+00:00)'
+        );
+      }
+    );
   }
 
   for (const { name, entity } of assetsWithoutSourceUpdate) {
-    test(`shows a dash for the source update time when the ${name} source reported none`, async ({
-      page,
-    }) => {
-      await entity.visitEntityPage(page);
+    test(
+      `shows a dash for the source update time when the ${name} source reported none`,
+      migratedTo.browser(
+        'src/test/browser/entity-features/SourceUpdatedTime.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await entity.visitEntityPage(page);
 
-      const header = page.getByTestId('data-assets-header');
+        const header = page.getByTestId('data-assets-header');
 
-      await expect(header).toBeVisible();
-      await expandHeaderProperties(page);
-      await expect(
-        header.getByTestId('header-property-sourceUpdatedAt')
-      ).toContainText('--');
-      await expect(header.getByTestId('source-updated-at')).toHaveCount(0);
-    });
+        await expect(header).toBeVisible();
+        await expandHeaderProperties(page);
+        await expect(
+          header.getByTestId('header-property-sourceUpdatedAt')
+        ).toContainText('--');
+        await expect(header.getByTestId('source-updated-at')).toHaveCount(0);
+      }
+    );
   }
 });

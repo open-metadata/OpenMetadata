@@ -73,6 +73,7 @@ import sas from '../assets/img/service-icon-sas.webp';
 import sftp from '../assets/img/service-icon-sftp.webp';
 import singlestore from '../assets/img/service-icon-singlestore.webp';
 import snowflake from '../assets/img/service-icon-snowflakes.webp';
+import solr from '../assets/img/service-icon-solr.webp';
 import mysql from '../assets/img/service-icon-sql.webp';
 import sqlite from '../assets/img/service-icon-sqlite.webp';
 import starrocks from '../assets/img/service-icon-starrocks.webp';
@@ -134,6 +135,7 @@ import gcs from '../assets/img/service-icon-gcs.webp';
 import alationsink from '../assets/img/service-icon-alation-sink.webp';
 import amundsen from '../assets/img/service-icon-amundsen.webp';
 import atlas from '../assets/img/service-icon-atlas.webp';
+import purview from '../assets/img/service-icon-purview.webp';
 
 // Drive services
 
@@ -260,12 +262,14 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   // Search services
   elasticsearch: elasticsearch,
   opensearch: opensearch,
+  solr: solr,
 
   // Metadata services
   amundsen: amundsen,
   atlas: atlas,
   alationsink: alationsink,
   openmetadata: openMetadataLogo,
+  purview: purview,
 
   // Drive services
   googledrive: googledrive,

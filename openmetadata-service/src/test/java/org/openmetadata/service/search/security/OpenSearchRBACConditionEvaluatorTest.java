@@ -57,6 +57,7 @@ class OpenSearchRBACConditionEvaluatorTest {
     Entity.registerEntity(Team.class, Entity.TEAM, teamRepository);
     Entity.registerEntity(Role.class, Entity.ROLE, roleRepository);
     TeamGraphFixture.install();
+    TeamGraphFixture.registerNoTeamPolicies();
     TeamGraphFixture.stubReferences(teamRepository, Entity.TEAM);
     TeamGraphFixture.stubReferences(roleRepository, Entity.ROLE);
   }
