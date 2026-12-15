@@ -87,6 +87,7 @@ public class NativeOntologyPackInstallJobIT extends BaseOntologyApprovalIT {
     assertEquals(325, done.getMemberCount());
     assertEquals(325, done.getMembersApplied());
     assertEquals(22, count("/v1/ontologyConcepts?ontology=" + ontology.getFullyQualifiedName()));
+    assertEquals(49, count("/v1/ontologyProperties?ontology=" + ontology.getFullyQualifiedName()));
     assertEquals(254, count("/v1/ontologyAxioms?ontologyId=" + ontology.getId()));
     final var installed =
         SdkClients.adminClient().ontologies().get(ontology.getId()).getInstalledPacks();
