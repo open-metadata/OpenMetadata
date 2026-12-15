@@ -425,7 +425,12 @@ describe(
             { name: 'gold', tags: ['PII.Sensitive'] },
           ] as typeof STORED.architectureLayers,
         },
-        { downstream: [{ doc: DOWN_1, depth: 1 }] }
+        {
+          downstream: [
+            { doc: DOWN_1, depth: 1 },
+            { doc: DOWN_2, depth: 1 },
+          ],
+        }
       );
 
       await userEvent.click(page.getByTestId('lineage-layer-btn'));
@@ -442,14 +447,12 @@ describe(
       await expect
         .element(node(DOWN_1).getByTestId('architecture-layer-tag'))
         .toHaveTextContent('gold');
-      // silver's pattern matches no node, so no node carries it.
+      // DOWN_2 matches no layer's pattern or tag (silver's pattern matches
+      // nothing), so it shows with no tag at all.
+      await expect.element(node(DOWN_2)).toBeVisible();
       expect(
-        page
-          .getByTestId('architecture-layer-tag')
-          .elements()
-          .map((tag) => tag.textContent?.trim())
-          .sort()
-      ).toEqual(['bronze', 'gold']);
+        node(DOWN_2).getByTestId('architecture-layer-tag').query()
+      ).toBeNull();
     });
 
     test('the time filter sends its window, and switching views reuses the loaded graph', async () => {

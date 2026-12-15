@@ -321,7 +321,10 @@ describe('Settings service lists', suiteTimeout(180_000), () => {
   test.each(LISTS)(
     'the %s list searches the %s index',
     async (option, index, held) => {
-      const searches = serveServices({ [index]: [held] });
+      // A second service the search term does not match: the Databases list
+      // shows it unfiltered, so only a search that applied leaves `held` alone.
+      const other = service(99, 'pw-other-service', held.serviceType);
+      const searches = serveServices({ [index]: [held, other] });
       await openList(option);
       await searchFor(held.name);
 
@@ -332,7 +335,7 @@ describe('Settings service lists', suiteTimeout(180_000), () => {
       expect(searches.map((search) => search.index)).toEqual(
         searches.map(() => index)
       );
-      await expect.element(serviceRow(held.name)).toBeVisible();
+      await expect.poll(shownRows).toEqual([held.name]);
     }
   );
 });

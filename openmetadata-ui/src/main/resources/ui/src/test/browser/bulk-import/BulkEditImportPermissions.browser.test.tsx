@@ -23,7 +23,6 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import { Operation } from '../../../generated/entity/policies/policy';
-import { queryClient } from '../../../queryClient';
 import '../entity-matrix/entityMatrix';
 import {
   csvOf,
@@ -171,10 +170,9 @@ describe.each<{ label: string; who: Persona; allowed: boolean }>([
     test.each(ROUTES)(
       'bulk $kind of $target.type',
       async ({ target, kind, url }) => {
-        queryClient.clear();
         servePersona(who);
         const wrap = serveTarget(target);
-        const screen = await renderApp(url, who.user, { wrap });
+        await renderApp(url, who.user, { wrap });
 
         if (allowed) {
           await expect
@@ -192,8 +190,6 @@ describe.each<{ label: string; who: Persona; allowed: boolean }>([
             .poll(currentUrl, { timeout: scaled(60_000) })
             .toBe('/404');
         }
-
-        await screen.unmount();
       }
     );
   }
