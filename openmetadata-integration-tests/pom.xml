@@ -27,7 +27,7 @@
     <integrationTests.skipIsolated>${skipITs}</integrationTests.skipIsolated>
     <integrationTests.skipParallel>${skipITs}</integrationTests.skipParallel>
     <integrationTests.forkTimeoutSeconds>3600</integrationTests.forkTimeoutSeconds>
-    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,VectorChunkParentChangeIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,NativeOntologyEveryPackInstallIT,NativeOntologyPackSubclassIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,PipelineStatusTableSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT</integrationTests.globalStateTests>
+    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,VectorChunkParentChangeIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,NativeOntologyPackSubclassIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,PipelineStatusTableSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT</integrationTests.globalStateTests>
     <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT,DomainAuthContextTwoProcessIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <!-- Tests that need the RDF store. The rdf lane runs them against the published
@@ -512,7 +512,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -604,7 +603,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -726,7 +724,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -817,7 +814,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -940,7 +936,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1032,7 +1027,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1155,7 +1149,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1246,7 +1239,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1368,7 +1360,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1459,7 +1450,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1580,7 +1570,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1672,7 +1661,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1810,7 +1798,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1903,7 +1890,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -2032,7 +2018,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -2124,7 +2109,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
