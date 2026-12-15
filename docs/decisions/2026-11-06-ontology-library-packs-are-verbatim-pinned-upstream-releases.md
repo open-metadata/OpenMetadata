@@ -1,7 +1,7 @@
 # Ontology library packs are verbatim pinned upstream releases
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-06 (initial); v2 2026-11-07 (GS1 EPCIS and CBV included pending confirmation); v3 2026-11-07 (verbatim triples: converted-to-Turtle sources; IOF Core and Supply Chain added); v4 2026-11-07 (IOF pack covers every Released module of the production release); v5 2026-11-08 (bounded browsing caches and summary responses); v6 2026-12-08 (packs list their namespaces; library definitions named after the pack); v7 2026-12-15 (the install plan of every pack is a golden master checked against the write path; no pack is installed on a database to prove it stores)
+- **Revisions:** v1 2026-11-06 (initial); v2 2026-11-07 (GS1 EPCIS and CBV included pending confirmation); v3 2026-11-07 (verbatim triples: converted-to-Turtle sources; IOF Core and Supply Chain added); v4 2026-11-07 (IOF pack covers every Released module of the production release); v5 2026-11-08 (bounded browsing caches and summary responses); v6 2026-12-08 (packs list their namespaces; library definitions named after the pack); v7 2026-12-15 (the planned counts of every pack are pinned and its plan is checked against the write path; no pack is installed on a database to prove it stores)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `python3 scripts/ontology-packs/generate.py --check` (`make ontology-packs-check`, also a `make harness-check` warning), OntologyPackCatalogTest, OntologyPackVerifierTest, BundledOntologyPackImportTest, NativeOntologyPackInstallJobIT
 - **Related:** ADR:2026-10-19-native-ontology-imports-use-working-drafts
@@ -62,7 +62,7 @@ An installation made before this amendment keeps its names. Reconcile matches a 
 
 `NativeOntologyPackSubclassIT` installs `gs1` and checks that a class of the same ontology can be put under `gs1-Product` with a `SUBCLASS_OF` axiom and that a class declared only in another ontology is refused as a parent.
 
-## Amendment v7: the install plan of every pack is a golden master; no pack is installed to prove it stores
+## Amendment v7: every pack's planned counts are pinned; no pack is installed to prove it stores
 
 `NativeOntologyEveryPackInstallIT` is deleted. It installed every pack but FIBO through the install
 job on a real database, about 60,000 members at roughly 8 ms each, which took 14 to 21 minutes of
@@ -71,11 +71,11 @@ an install writes does not depend on the pack. What depends on the pack is its c
 is now checked without a database, for every pack including FIBO, in `BundledOntologyPackImportTest`:
 
 - **What each pack installs.** Each pack is planned into an empty ontology with the install's name
-  prefix, as the library preview does, and the plan is pinned as a golden master: the number of
-  concepts, properties and axioms, which a reviewer can read, and `OntologyPackSlicePlan.sliceDigest`
-  of the whole plan, the digest the install job stamps on its slices, which changes when any
-  member's content does. A change to a pack payload or to the importer shows up as a changed
-  literal in the pull request that causes it.
+  prefix, as the library preview does, and its number of concepts, properties and axioms is
+  pinned as a literal. A change to a pack payload or to the importer that adds or drops members
+  shows up as a changed literal in the pull request that causes it. Content is not pinned: a hash
+  of the plan would change with every intended importer improvement without showing a reviewer
+  what changed, and the importer's own unit tests check how it reads each field.
 - **Each slice passes the change-set preflight.** The plan is cut into the slices the install
   applies (`OntologyPackSlicePlan`, 1,000 members), and each slice passes the preflight on its own,
   with the concepts of earlier slices as the stored ones.
