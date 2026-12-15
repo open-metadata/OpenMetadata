@@ -15,12 +15,14 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -552,6 +554,68 @@ class ContextFileRepositoryTest {
       assertFalse(read.getValue().contains(ContextFileRepository.FIELD_RELATED_ENTITIES));
       assertTrue(read.getValue().contains(Entity.FIELD_OWNERS));
     }
+  }
+
+  @Test
+  void aDomainChangeReachesOnlyTheSubFoldersThatInheritIt() {
+    Jdbi jdbi = mock(Jdbi.class);
+    CollectionDAO dao = mock(CollectionDAO.class);
+    when(jdbi.onDemand(CollectionDAO.class)).thenReturn(dao);
+    when(dao.folderDAO()).thenReturn(mock(CollectionDAO.FolderDAO.class));
+    when(dao.relationshipDAO()).thenReturn(relationships);
+    FolderRepository folders = spy(new FolderRepository(jdbi));
+    Folder top = folderWith("top", null);
+    Folder ownDomain = folderWith("legal", domain("Legal"));
+    Folder plain = folderWith("plain", domain("Finance").withInherited(true));
+    Folder deeper = folderWith("deeper", domain("Finance").withInherited(true));
+    subFolders(folders, top, ownDomain, plain);
+    subFolders(folders, plain, deeper);
+    subFolders(folders, deeper);
+
+    List<EntityReference> reached = folders.getDomainInheritingDescendants(top.getId());
+
+    assertEquals(
+        List.of(plain.getId(), deeper.getId()),
+        reached.stream().map(EntityReference::getId).toList());
+    verify(relationships, never())
+        .findToBatch(
+            List.of(ownDomain.getId().toString()),
+            Relationship.CONTAINS.ordinal(),
+            FolderRepository.FOLDER_ENTITY,
+            FolderRepository.FOLDER_ENTITY);
+  }
+
+  private void subFolders(FolderRepository folders, Folder parent, Folder... children) {
+    when(relationships.findToBatch(
+            List.of(parent.getId().toString()),
+            Relationship.CONTAINS.ordinal(),
+            FolderRepository.FOLDER_ENTITY,
+            FolderRepository.FOLDER_ENTITY))
+        .thenReturn(
+            Arrays.stream(children)
+                .map(
+                    child ->
+                        CollectionDAO.EntityRelationshipObject.builder()
+                            .fromId(parent.getId().toString())
+                            .toId(child.getId().toString())
+                            .build())
+                .toList());
+    if (children.length > 0) {
+      doReturn(List.of(children))
+          .when(folders)
+          .get(
+              isNull(),
+              eq(Arrays.stream(children).map(Folder::getId).toList()),
+              any(Fields.class),
+              eq(Include.ALL));
+    }
+  }
+
+  private static Folder folderWith(String name, EntityReference domain) {
+    return new Folder()
+        .withId(UUID.randomUUID())
+        .withName(name)
+        .withDomains(domain == null ? null : List.of(domain));
   }
 
   @Test

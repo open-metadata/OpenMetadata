@@ -2594,6 +2594,7 @@ public class SearchRepository {
         entityReference.getType(),
         List.of(entityReference.getId()),
         listOrEmpty(entity.getDomains()));
+    propagateDomainsToInheritingDescendants(entityReference.getType(), entityReference.getId());
     reindexQueriesForDomainSource(
         entityReference.getType(), entityReference.getId(), entity.getFullyQualifiedName());
   }
@@ -3406,6 +3407,35 @@ public class SearchRepository {
     if (hasScript(updates)) {
       propagateTagChangesToTimeSeriesChildren(indexMapping, parentMatch, updates);
     }
+    if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
+      propagateDomainsToInheritingDescendants(entityType, entity.getId());
+    }
+  }
+
+  /**
+   * Sends a domain change past the direct children to the same-type descendants that inherit it
+   * through each other (e.g. nested folders): their documents are re-read and their children get
+   * the entity's domains. Deferred so the re-reads see the committed change.
+   */
+  private void propagateDomainsToInheritingDescendants(String entityType, UUID id) {
+    deferIfFlushScopeActive(
+        () -> {
+          List<EntityReference> descendants =
+              Entity.getEntityRepository(entityType).getDomainInheritingDescendants(id);
+          if (!descendants.isEmpty()) {
+            EntityInterface<?> entity =
+                Entity.getEntity(entityType, id, FIELD_DOMAINS, Include.ALL);
+            updateEntitiesByReference(descendants, Include.ALL);
+            propagateInheritedDomainsForType(
+                entityType,
+                descendants.stream().map(EntityReference::getId).toList(),
+                listOrEmpty(entity.getDomains()));
+          }
+        },
+        "propagateDomainsToInheritingDescendants",
+        id.toString(),
+        null,
+        entityType);
   }
 
   // Each propagated field adds a separator, so a change whose fields produced no statement leaves a

@@ -108,6 +108,7 @@ class ContextFileIT {
   private static final String MEMORY_PATH = "v1/contextCenter/memories";
   private static final String TASK_PATH = "v1/tasks";
   private static final String FILE_INDEX = "context_file_search_index";
+  private static final String FOLDER_INDEX = "folder_search_index";
   private static final String TIER_1 = "Tier.Tier1";
 
   private ContextFile createFile(RestClient rest, CreateContextFile request)
@@ -850,6 +851,100 @@ class ContextFileIT {
     assertEquals(
         Set.of(inFolder.getId()),
         listedIds(readListing(readerRest, FILE_PATH + "?limit=100&folderId=" + folder.getId())));
+  }
+
+  @Test
+  void testASubFolderAndItsDocumentsTakeTheTopFoldersDomain(TestNamespace ns) throws Exception {
+    RestClient rest = RestClient.admin();
+    Domain finance = createDomain(ns, "finance-tree");
+    Folder top = createFolder(rest, new CreateFolder().withName(ns.prefix("tree-top")));
+    Folder middle = subFolder(rest, ns.prefix("tree-middle"), top);
+    Folder leaf = subFolder(rest, ns.prefix("tree-leaf"), middle);
+    ContextFile file =
+        createFile(rest, uploadedFile(ns.prefix("deep")).withFolder(leaf.getFullyQualifiedName()));
+    SearchDocs.awaitDoc(FILE_INDEX, file.getId(), doc -> true);
+
+    String original = JsonUtils.pojoToJson(top);
+    top.withDomains(List.of(finance.getEntityReference()));
+    rest.patch(FOLDER_PATH, top.getId(), original, top, Folder.class);
+
+    assertInheritedDomain(finance, getFolder(rest, middle.getId()).getDomains());
+    assertInheritedDomain(finance, getFolder(rest, leaf.getId()).getDomains());
+    assertInheritedDomain(finance, getFile(rest, file.getId(), "domains").getDomains());
+    assertInheritedDomain(finance, listedFile(rest, leaf, file.getId()).getDomains());
+    SearchDocs.awaitDoc(FOLDER_INDEX, leaf.getId(), doc -> indexedDomain(doc, finance));
+    SearchDocs.awaitDoc(FILE_INDEX, file.getId(), doc -> indexedDomain(doc, finance));
+
+    String withDomain = JsonUtils.pojoToJson(top);
+    top.withDomains(List.of());
+    rest.patch(FOLDER_PATH, top.getId(), withDomain, top, Folder.class);
+
+    assertTrue(listOrEmpty(getFile(rest, file.getId(), "domains").getDomains()).isEmpty());
+    SearchDocs.awaitDoc(FILE_INDEX, file.getId(), doc -> doc.path("domains").isEmpty());
+  }
+
+  @Test
+  void testASubFolderWithItsOwnDomainKeepsItForItsBranch(TestNamespace ns) throws Exception {
+    RestClient rest = RestClient.admin();
+    Domain finance = createDomain(ns, "finance-branch");
+    Domain legal = createDomain(ns, "legal-branch");
+    Domain marketing = createDomain(ns, "marketing-branch");
+    Folder top = folderInDomain(rest, ns.prefix("branch-top"), finance);
+    Folder legalFolder =
+        createFolder(
+            rest,
+            new CreateFolder()
+                .withName(ns.prefix("branch-legal"))
+                .withParent(top.getFullyQualifiedName())
+                .withDomains(List.of(legal.getFullyQualifiedName())));
+    Folder underLegal = subFolder(rest, ns.prefix("branch-under-legal"), legalFolder);
+    Folder plain = subFolder(rest, ns.prefix("branch-plain"), top);
+    ContextFile legalDoc =
+        createFile(
+            rest, uploadedFile(ns.prefix("nda")).withFolder(underLegal.getFullyQualifiedName()));
+    ContextFile plainDoc =
+        createFile(rest, uploadedFile(ns.prefix("plan")).withFolder(plain.getFullyQualifiedName()));
+
+    assertInheritedDomain(legal, getFile(rest, legalDoc.getId(), "domains").getDomains());
+    assertInheritedDomain(finance, getFile(rest, plainDoc.getId(), "domains").getDomains());
+    SearchDocs.awaitDoc(FILE_INDEX, plainDoc.getId(), doc -> indexedDomain(doc, finance));
+
+    String original = JsonUtils.pojoToJson(top);
+    top.withDomains(List.of(marketing.getEntityReference()));
+    rest.patch(FOLDER_PATH, top.getId(), original, top, Folder.class);
+
+    SearchDocs.awaitDoc(FILE_INDEX, plainDoc.getId(), doc -> indexedDomain(doc, marketing));
+    assertInheritedDomain(legal, getFile(rest, legalDoc.getId(), "domains").getDomains());
+    SearchDocs.awaitDoc(FILE_INDEX, legalDoc.getId(), doc -> indexedDomain(doc, legal));
+  }
+
+  @Test
+  void testADomainRuleReachesDocumentsInSubFolders(TestNamespace ns) throws Exception {
+    RestClient admin = RestClient.admin();
+    Domain mine = createDomain(ns, "my-tree-domain");
+    User reader =
+        userSeeingOnlyDocuments(
+            ns, "SubFolderDomainDocs", "!hasDomain()", List.of(mine.getFullyQualifiedName()));
+    Folder top = folderInDomain(admin, ns.prefix("my-tree-top"), mine);
+    Folder leaf =
+        subFolder(
+            admin, ns.prefix("my-tree-leaf"), subFolder(admin, ns.prefix("my-tree-mid"), top));
+    ContextFile deep =
+        createFile(
+            admin, uploadedFile(ns.prefix("deep-doc")).withFolder(leaf.getFullyQualifiedName()));
+    RestClient readerRest = RestClient.forUser(reader.getEmail(), new String[] {});
+
+    assertEquals(200, statusOf(readerRest, FILE_PATH + "/" + deep.getId()));
+  }
+
+  private Folder subFolder(RestClient rest, String name, Folder parent)
+      throws HttpResponseException {
+    return createFolder(
+        rest, new CreateFolder().withName(name).withParent(parent.getFullyQualifiedName()));
+  }
+
+  private Folder getFolder(RestClient rest, UUID id) throws HttpResponseException {
+    return rest.getById(FOLDER_PATH, id, "domains", Folder.class);
   }
 
   private static Domain createDomain(TestNamespace ns, String name) {

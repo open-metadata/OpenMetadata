@@ -1,11 +1,18 @@
 package org.openmetadata.service.jdbi3;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.jdbi.v3.core.Jdbi;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.schema.type.EntityReference;
@@ -64,7 +71,8 @@ public class FolderRepository extends EntityRepository<Folder> {
       return;
     }
 
-    if (fields.contains("parent")) {
+    // The parent folder is also what a folder inherits its domain from, so a domains read loads it.
+    if (fields.contains("parent") || fields.contains(Entity.FIELD_DOMAINS)) {
       var parentMap = batchFetchFromIdsAndRelationSingleRelation(entities, Relationship.CONTAINS);
       entities.forEach(folder -> folder.setParent(parentMap.get(folder.getId())));
     }
@@ -109,6 +117,78 @@ public class FolderRepository extends EntityRepository<Folder> {
             FOLDER_ENTITY,
             Relationship.CONTAINS.ordinal(),
             ContextFileRepository.CONTEXT_FILE_ENTITY);
+  }
+
+  /**
+   * A folder with no domain of its own takes its parent folder's; owners are not inherited
+   * (ADR:2026-12-08-documents-inherit-their-folders-domain).
+   */
+  @Override
+  protected EntityReference getParentReference(Folder folder) {
+    return folder.getParent();
+  }
+
+  @Override
+  public EntityInterface<?> getParentEntity(Folder folder, String fields) {
+    EntityReference parent =
+        folder.getParent() != null ? folder.getParent() : getParentFolder(folder);
+    return parent == null ? null : Entity.getEntity(parent, fields, Include.ALL);
+  }
+
+  @Override
+  protected String getInheritableFields(String parentEntityType) {
+    return Entity.FIELD_DOMAINS;
+  }
+
+  @Override
+  protected boolean requiresParentForInheritance(Folder folder, EntityUtil.Fields fields) {
+    return fields.contains(Entity.FIELD_DOMAINS) && nullOrEmpty(folder.getDomains());
+  }
+
+  @Override
+  protected void applyInheritance(
+      Folder folder, EntityUtil.Fields fields, EntityInterface<?> parent) {
+    inheritDomains(folder, fields, parent);
+  }
+
+  /** Sub-folders that inherit the domain through each other; one with its own domain ends a branch. */
+  @Override
+  public List<EntityReference> getDomainInheritingDescendants(UUID id) {
+    List<EntityReference> descendants = new ArrayList<>();
+    Set<UUID> seen = new HashSet<>(List.of(id));
+    List<UUID> level = List.of(id);
+    while (!level.isEmpty()) {
+      List<Folder> inheriting =
+          childFolders(level).stream()
+              .filter(folder -> seen.add(folder.getId()) && inheritsItsDomain(folder))
+              .toList();
+      inheriting.forEach(folder -> descendants.add(folder.getEntityReference()));
+      level = inheriting.stream().map(Folder::getId).toList();
+    }
+    return descendants;
+  }
+
+  private List<Folder> childFolders(List<UUID> parentIds) {
+    List<UUID> childIds =
+        daoCollection
+            .relationshipDAO()
+            .findToBatch(
+                parentIds.stream().map(UUID::toString).toList(),
+                Relationship.CONTAINS.ordinal(),
+                FOLDER_ENTITY,
+                FOLDER_ENTITY)
+            .stream()
+            .map(edge -> UUID.fromString(edge.getToId()))
+            .distinct()
+            .toList();
+    return childIds.isEmpty()
+        ? List.of()
+        : get(null, childIds, getFields(Entity.FIELD_DOMAINS), Include.ALL);
+  }
+
+  private static boolean inheritsItsDomain(Folder folder) {
+    return listOrEmpty(folder.getDomains()).stream()
+        .allMatch(domain -> Boolean.TRUE.equals(domain.getInherited()));
   }
 
   /**
