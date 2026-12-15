@@ -92,6 +92,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 @Slf4j
 public final class EntityUtil {
   private static final String ALL_ALIAS = "all";
+  private static final int TABLE_FQN_PARTS = 4;
   //
   // Comparators used for sorting list based on the given type
   //
@@ -430,9 +431,39 @@ public final class EntityUtil {
   }
 
   public static EntityReference validateEntityLink(EntityLink entityLink) {
+    rejectColumnInTableFqn(entityLink, ALL);
     String entityType = entityLink.getEntityType();
     String fqn = entityLink.getEntityFQN();
     return Entity.getEntityReferenceByName(entityType, fqn, ALL);
+  }
+
+  /**
+   * A table FQN always has exactly four parts (service.database.schema.table), so a table link with
+   * more parts may be a column written in dot notation. When the first four parts name an existing
+   * table, reject the link with the column link to use instead of reporting the whole string as a
+   * missing table. A dotted name left unquoted, whose first four parts are not a table, falls
+   * through to the normal lookup and its not-found error.
+   *
+   * <p>Only the table is checked, not the column: this runs before callers authorize the link, so
+   * answering differently for an existing column would tell a caller who cannot view the table
+   * which column names it has. {@code include} is the one the caller resolves the link with, so
+   * the hint never names a table that caller would then report as missing.
+   */
+  public static void rejectColumnInTableFqn(EntityLink entityLink, Include include) {
+    String[] parts =
+        Entity.TABLE.equals(entityLink.getEntityType())
+            ? FullyQualifiedName.split(entityLink.getEntityFQN())
+            : new String[0];
+    if (parts.length > TABLE_FQN_PARTS) {
+      String tableFqn = FullyQualifiedName.build(Arrays.copyOfRange(parts, 0, TABLE_FQN_PARTS));
+      String columnName =
+          FullyQualifiedName.build(Arrays.copyOfRange(parts, TABLE_FQN_PARTS, parts.length));
+      if (Entity.findByNameOrNull(Entity.TABLE, tableFqn, include) != null) {
+        throw new IllegalArgumentException(
+            CatalogExceptionMessage.columnInTableEntityLink(
+                entityLink.getLinkString(), tableFqn, columnName));
+      }
+    }
   }
 
   public static String buildEntityLink(String entityType, String fullyQualifiedName) {
