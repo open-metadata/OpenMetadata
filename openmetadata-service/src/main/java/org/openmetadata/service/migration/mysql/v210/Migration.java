@@ -79,7 +79,7 @@ public class Migration extends MigrationProcessImpl {
   public void runDataMigration() {
     // First, so no later step loads an entity still typed DeltaLake:
     // ADR:2026-10-13-a-removed-connector-is-retired-in-the-first-data-migration-step
-    retireDeltaLakeServices(handle, MYSQL, getPipelineServiceClient());
+    retireDeltaLakeServices(handle, MYSQL, this::getPipelineServiceClient);
     ODCSCustomPropertiesMigration.migrate(handle, MYSQL);
     alignFlowableTableCharsets(handle);
     ConversationMigration.migrate(handle, MYSQL);
