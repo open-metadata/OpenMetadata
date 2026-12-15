@@ -588,7 +588,7 @@ class Repo:
             for relative, header in self.class_headers.items()
             if re.search(r"\babstract\b|@Disabled\b", header)
         }
-        for suite in self.maven["suites"].values():
+        for name, suite in self.maven["suites"].items():
             profile = re.search(
                 rf"<id>{re.escape(suite['profile'])}</id>(.*?)</profile>",
                 self.pom,
@@ -602,9 +602,8 @@ class Repo:
             ]
             never |= {
                 relative
-                for relative in self.it_classes
-                if any(fnmatch.fnmatchcase(relative, p) for p in suite["tests"])
-                and any(fnmatch.fnmatchcase(relative, e) for e in excludes)
+                for relative in self.suites[name]
+                if any(fnmatch.fnmatchcase(relative, e) for e in excludes)
             }
         return never
 
@@ -717,6 +716,22 @@ class Repo:
             patterns += self._classes_tagged(config.get("sourceTags", []))
             lanes[lane] = patterns
         return lanes
+
+    @cached_property
+    def suites(self) -> dict[str, set[str]]:
+        """IT paths each suite profile selects: by path (`tests`) or by class-level tag (`sourceTags`)."""
+        suites: dict[str, set[str]] = {}
+        for suite, config in self.maven["suites"].items():
+            tagged = set(self._classes_tagged(config.get("sourceTags", [])))
+            suites[suite] = {
+                relative
+                for relative, name in self.it_classes.items()
+                if name in tagged
+                or any(
+                    fnmatch.fnmatchcase(relative, p) for p in config.get("tests", [])
+                )
+            }
+        return suites
 
     def _classes_tagged(self, tags: list[str]) -> list[str]:
         """IT classes tagged at class level with one of `tags`, written as a literal
@@ -1386,10 +1401,10 @@ class Planner:
         return [*self.maven["lanes"], *self.maven["suites"]]
 
     def lane_for(self, relative: str) -> str:
-        """Suite profiles match by path; lanes by class name; the lane without members is the default."""
+        """Suite profiles first (by path or tag); lanes by class name; the lane without members is the default."""
         name = self.repo.it_classes[relative]
-        for suite, config in self.maven["suites"].items():
-            if any(fnmatch.fnmatchcase(relative, p) for p in config["tests"]):
+        for suite, members in self.repo.suites.items():
+            if relative in members:
                 return suite
         default_lane = None
         for lane in self.maven["lanes"]:

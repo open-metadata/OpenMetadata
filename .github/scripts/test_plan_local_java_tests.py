@@ -303,6 +303,22 @@ def test_lane_membership_is_read_from_the_it_pom() -> None:
     assert planner.lane_for(by_name["RdfResourceIT"]) == "rdf"
     assert planner.lane_for(by_name["ReindexStatsIT"]) == "search-it"
     assert planner.lane_for(by_name["TableResourceIT"]) == "parallel"
+    # A scale class under tests/search carries no search-cluster tag, so search-it leaves it out.
+    assert by_name["ReindexBenchmarkIT"] not in REPO.suites["search-it"]
+
+
+def test_a_suite_selects_its_classes_by_path_or_by_tag() -> None:
+    # openmetadata-collate runs this script with path-based suites; here search-it selects by its
+    # search-cluster tag, and every class it tags is one the old folder glob matched.
+    by_path = copy.deepcopy(IMPACT_MAP)
+    suite = by_path["maven"]["suites"]["search-it"]
+    del suite["sourceTags"]
+    suite["tests"] = ["org/openmetadata/it/tests/search/*IT.java"]
+    folder = PLANNER.Repo(REPO_ROOT, by_path).suites["search-it"]
+
+    assert REPO.suites["search-it"]
+    tagged = REPO.suites["search-it"]
+    assert {path for path in folder if "/scale/" not in path} == tagged
 
 
 def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
@@ -335,7 +351,9 @@ def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
         parallel = executions["parallel-tests"].find("m:configuration", ns)
         assert isolated.find("m:includes", ns) is None, checked[-1]
         assert resolved(isolated.findtext("m:groups", namespaces=ns)) == {"serial"}, checked[-1]
-        assert "serial" in resolved(parallel.findtext("m:excludedGroups", namespaces=ns))
+        assert {"serial", "search-cluster"} <= resolved(
+            parallel.findtext("m:excludedGroups", namespaces=ns)
+        )
     assert len(checked) == 8
 
 

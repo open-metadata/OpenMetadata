@@ -26,7 +26,7 @@ Where each Java suite runs:
 | --- | --- | --- | --- | --- |
 | Unit tests (`openmetadata-service`, `openmetadata-k8s-operator`) | full | full | — | impacted classes |
 | Integration tests (`openmetadata-integration-tests`, every lane, MySQL+ES / PostgreSQL+OS / +Redis) | reports skipped | full | — | impacted classes |
-| search-it (`tests/search/*IT`) | — | — | openmetadata-nightly | impacted classes |
+| search-it (`@Tag(TestTags.SEARCH_CLUSTER)`, `tests/search/*IT`) | — | — | openmetadata-nightly | impacted classes |
 | JavaUIIT (`*UIIT`) and scale-it (`tests/search/scale/**`) | — | — | openmetadata-nightly | not run; reported |
 | Collate build + unit tests against the OSS change (`Collate CI`) | yes | — | — | — |
 | Collate integration tests against the OSS change (`Collate CI`) | — | yes | — | — |
@@ -102,7 +102,9 @@ rdf lane, so those steps, unit steps and suites such as search-it still run loca
 Each selected IT runs in the failsafe execution CI uses for it, read from
 `openmetadata-integration-tests/pom.xml`. Classes tagged `@Tag(TestTags.SERIAL)`, read from
 their sources (`sourceTags`), and the classes in `multiNodeTests` and `retryQueueTests` run in the
-isolated fork. Classes tagged `@Tag(TestTags.RDF)` run in the rdf lane, which starts Fuseki. `tests/search/*IT` run under `-Psearch-it`. Everything else runs in the
+isolated fork. Classes tagged `@Tag(TestTags.RDF)` run in the rdf lane, which starts Fuseki. A suite names its
+classes by path (`tests`) or by tag (`sourceTags`): classes tagged `@Tag(TestTags.SEARCH_CLUSTER)`
+run under `-Psearch-it`. Everything else runs in the
 parallel lane. Every command names its engine profile (`-Pmysql-elasticsearch` by default),
 because a lane run without one executes zero tests and still prints `BUILD SUCCESS`.
 
@@ -220,7 +222,7 @@ these checks, and step aside when `python3` is missing.
 - Validate with `python3 -m pytest .github/scripts/test_plan_local_java_tests.py`.
 
 The script holds no repo-specific knowledge beyond these defaults. `maven.lanes` (membership read
-from `pomProperties` or a failsafe execution's `pomExecutionIncludes`), `maven.suites`,
+from `pomProperties` or a failsafe execution's `pomExecutionIncludes`), `maven.suites` (membership by path, `tests`, or by tag, `sourceTags`),
 `maven.unitPhase`, `maven.testSideSources`, `maven.generatedSources`, `maven.ciWorkflows`,
 `ownedRoots` and `prHeading` let openmetadata-collate run the same file with its own map. Keep
 the two copies identical.

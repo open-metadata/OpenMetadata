@@ -54,8 +54,8 @@
     "suites": {
       "search-it": {
         "profile": "search-it",
-        "tests": [
-          "org/openmetadata/it/tests/search/*IT.java"
+        "sourceTags": [
+          "search-cluster"
         ],
         "args": [
           "-Djpw.data.mode=ingest"
