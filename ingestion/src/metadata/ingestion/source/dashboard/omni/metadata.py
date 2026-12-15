@@ -99,7 +99,11 @@ OMNI_SQL_VIEW_REF = re.compile(r"\$\{([^}]+)\}")
 OMNI_SQL_VIEW_PLACEHOLDER = "omni_view_ref"
 OMNI_SQL_TABLE_CANDIDATES = 10
 OMNI_SQL_DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
-OMNI_SQL_NUMBER = re.compile(r"0[xX][0-9A-Fa-f]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+OMNI_SQL_NUMBER = re.compile(
+    r"0[xX](?:_?[0-9A-Fa-f])+|0[oO](?:_?[0-7])+|0[bB](?:_?[01])+"
+    r"|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?"
+)
+OMNI_SQL_SEARCH_WILDCARDS = frozenset("*?")
 OMNI_SQL_WORD_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$")
 OMNI_SQL_BACKSLASH_ESCAPE_DIALECTS = frozenset(
     {
@@ -130,6 +134,8 @@ OMNI_SQL_DOUBLE_QUOTE_STRING_DIALECTS = OMNI_SQL_BACKTICK_DIALECTS - {Dialect.CL
 OMNI_SQL_DOLLAR_QUOTE_DIALECTS = frozenset({Dialect.POSTGRES, Dialect.REDSHIFT, Dialect.SNOWFLAKE})
 OMNI_SQL_HASH_COMMENT_DIALECTS = frozenset({Dialect.BIGQUERY, Dialect.MARIADB, Dialect.MYSQL, Dialect.STARROCKS})
 OMNI_SQL_SLASH_COMMENT_DIALECTS = frozenset({Dialect.SNOWFLAKE})
+OMNI_SQL_ESCAPE_STRING_DIALECTS = frozenset({Dialect.POSTGRES})
+OMNI_SQL_NESTED_COMMENT_DIALECTS = frozenset({Dialect.POSTGRES})
 
 # Map Omni field data types to OpenMetadata column types.
 OMNI_DATATYPE_MAP = {
@@ -161,6 +167,34 @@ def _quoted_end(sql: str, start: int, backslash_escapes: bool) -> int:
     return len(sql)
 
 
+def _block_comment_end(sql: str, start: int, nested: bool) -> int:
+    """Index just past the block comment that opens at ``start``."""
+    depth, index = 1, start + 2
+    while index < len(sql):
+        if sql.startswith("*/", index):
+            depth -= 1
+            index += 2
+            if depth == 0:
+                return index
+        elif nested and sql.startswith("/*", index):
+            depth += 1
+            index += 2
+        else:
+            index += 1
+    return len(sql)
+
+
+def _is_escape_string(sql: str, start: int, dialect: Dialect | None) -> bool:
+    """Whether the quote at ``start`` opens a PostgreSQL ``E'...'`` string."""
+    return (
+        dialect in OMNI_SQL_ESCAPE_STRING_DIALECTS
+        and sql[start] == "'"
+        and start > 0
+        and sql[start - 1] in "eE"
+        and (start == 1 or sql[start - 2] not in OMNI_SQL_WORD_CHARS)
+    )
+
+
 def _number_end(sql: str, start: int) -> int | None:
     """Index just past the numeric literal that opens at ``start``, or None when none does."""
     if start and sql[start - 1] in OMNI_SQL_WORD_CHARS | {".", '"', "`", "]", ")"}:
@@ -186,15 +220,17 @@ def scan_omni_sql(sql: str, dialect: Dialect | None, mask_literals: bool = False
             out.append("0")
         elif char in quotes:
             is_string = char == "'" or (char == '"' and dialect in OMNI_SQL_DOUBLE_QUOTE_STRING_DIALECTS)
-            end = _quoted_end(sql, index, is_string and dialect in OMNI_SQL_BACKSLASH_ESCAPE_DIALECTS)
+            backslash_escapes = is_string and (
+                dialect in OMNI_SQL_BACKSLASH_ESCAPE_DIALECTS or _is_escape_string(sql, index, dialect)
+            )
+            end = _quoted_end(sql, index, backslash_escapes)
             out.append("'?'" if mask_literals and is_string else sql[index:end])
         elif dollar:
             close = sql.find(dollar.group(), dollar.end())
             end = len(sql) if close < 0 else close + len(dollar.group())
             out.append("'?'" if mask_literals else sql[index:end])
         elif sql.startswith("/*", index):
-            close = sql.find("*/", index + 2)
-            end = len(sql) if close < 0 else close + 2
+            end = _block_comment_end(sql, index, dialect in OMNI_SQL_NESTED_COMMENT_DIALECTS)
             out.append(" ")
         elif (
             sql.startswith("--", index)
@@ -209,6 +245,11 @@ def scan_omni_sql(sql: str, dialect: Dialect | None, mask_literals: bool = False
             out.append(char)
         index = end
     return "".join(out)
+
+
+def _is_literal_name(name: str) -> bool:
+    """Whether a name is non-blank and carries no search wildcard."""
+    return bool(name.strip()) and not OMNI_SQL_SEARCH_WILDCARDS & set(name)
 
 
 def _fold_display_name(name: str | None) -> str:
@@ -699,34 +740,38 @@ class OmniSource(DashboardServiceSource):
             if lineage:
                 yield lineage
 
-    def _sql_dialect(self, db_service_name: str | None) -> Dialect:
-        db_service = self.metadata.get_by_name(entity=DatabaseService, fqn=db_service_name) if db_service_name else None
-        return ConnectionTypeDialectMapper.dialect_of(db_service.serviceType.value) if db_service else Dialect.ANSI
+    def _sql_dialect(self, db_service_name: str) -> Dialect | None:
+        db_service = self.metadata.get_by_name(entity=DatabaseService, fqn=db_service_name)
+        return ConnectionTypeDialectMapper.dialect_of(db_service.serviceType.value) if db_service else None
 
     def _warehouse_prefixes(self) -> list[str]:
-        """The dbServicePrefixes that name a service and no blank or wildcard-only part."""
+        """The dbServicePrefixes whose every part is non-blank and free of search wildcards."""
         if self._usable_db_service_prefixes is None:
             prefixes = self.get_db_service_prefixes()
             self._usable_db_service_prefixes = [
-                prefix for prefix in prefixes if all(part.strip(" *") for part in prefix.split("."))
+                prefix for prefix in prefixes if all(_is_literal_name(part) for part in prefix.split("."))
             ]
             ignored = len(prefixes) - len(self._usable_db_service_prefixes)
             if ignored:
                 logger.warning(
-                    "Ignoring %d blank or wildcard-only dbServicePrefixes for Omni SQL tile lineage", ignored
+                    "Ignoring %d dbServicePrefixes with a blank or wildcard part for Omni SQL tile lineage", ignored
                 )
         return self._usable_db_service_prefixes
 
     def _prefix_dialect(self, db_service_prefix: str) -> Dialect | None:
-        """Dialect of a prefix's database service, or None when the service cannot be read."""
+        """Dialect of a prefix's database service, or None when the service is missing or cannot be read."""
         service_name = self.parse_db_service_prefix(db_service_prefix)[0] or ""
         if service_name not in self._sql_dialects:
             try:
-                self._sql_dialects[service_name] = self._sql_dialect(service_name)
+                dialect = self._sql_dialect(service_name)
             except Exception as exc:  # pylint: disable=broad-except
                 logger.debug(traceback.format_exc())
                 logger.warning("Could not read database service %r for Omni SQL tile lineage: %s", service_name, exc)
                 return None
+            if dialect is None:
+                logger.warning("Database service %r for Omni SQL tile lineage was not found", service_name)
+                return None
+            self._sql_dialects[service_name] = dialect
         return self._sql_dialects[service_name]
 
     @staticmethod
@@ -777,8 +822,11 @@ class OmniSource(DashboardServiceSource):
                 table_name = parts[-1]
                 schema_name = self.check_database_schema_name(parts[-2]) if len(parts) > 1 else None
                 database_name = self.check_database_schema_name(parts[-3]) if len(parts) > 2 else None
-                if schema_name and table_name != OMNI_SQL_VIEW_PLACEHOLDER:
-                    references.add((database_name, schema_name, table_name))
+                if not schema_name or table_name == OMNI_SQL_VIEW_PLACEHOLDER:
+                    continue
+                reference = (database_name, schema_name, table_name)
+                if all(_is_literal_name(part) for part in reference if part):
+                    references.add(reference)
         return references
 
     def _prefix_admits(self, db_service_prefix: str, reference: tuple[str | None, str, str]) -> bool:

@@ -14,12 +14,13 @@ entry, so a per-call lookup either guesses or draws one edge per service. Catalo
 truncated or fail, and an `overrideLineage` run deletes the stored edges of every dashboard it writes.
 
 ## Decision
-- Only `dbServicePrefixes` entries with no blank or wildcard-only part are used for SQL-tile table lineage.
+- Only `dbServicePrefixes` entries whose every part is non-blank and free of search wildcards (`*`, `?`) are
+  used for SQL-tile table lineage. A table reference carrying a search wildcard is never searched.
   With none left, SQL tiles get lineage from the Omni views they reference only.
 - Omni dashboard lineage is computed once per document, on the first configured prefix's call, across every
   usable prefix.
 - A prefix is eligible for a table reference when its database, schema and table filters admit it. A
-  reference is linked only when every eligible prefix was checked (its service read, its dialect's parse
+  reference is linked only when every eligible prefix was checked (its service found and read, its dialect's parse
   produced the reference, its search answered completely) and together they hold exactly one table.
   Several matches skip the reference.
 - A reference that an eligible prefix could not check is unresolved. The document then yields a
