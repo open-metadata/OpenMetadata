@@ -121,6 +121,7 @@ public class TeamRepository extends EntityRepository<Team> {
       "profile,users,defaultRoles,defaultPersona,parents,children,policies,teamType,email,domains";
   private static final String DEFAULT_ROLES = "defaultRoles";
   private static final String DEFAULT_PERSONA = "defaultPersona";
+  private static final String FIELD_EXTERNAL_ID = "externalId";
   private Team organization = null;
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
 
@@ -1515,6 +1516,7 @@ public class TeamRepository extends EntityRepository<Team> {
       }
       compareAndUpdate(
           "email", () -> recordChange("email", original.getEmail(), updated.getEmail()));
+      updateExternalId();
       AtomicBoolean hierarchyOrPolicyChanged = new AtomicBoolean(false);
       compareAndUpdate(
           "users",
@@ -1555,6 +1557,20 @@ public class TeamRepository extends EntityRepository<Team> {
       if (hierarchyOrPolicyChanged.get()) {
         SubjectCache.invalidateAll();
       }
+    }
+
+    /**
+     * The external id links a team to an identity provider group, so changing it is recorded like
+     * any other field. A PUT built from CreateTeam never carries it, so a PUT without one keeps
+     * the stored link instead of unlinking the team; clear it with a PATCH.
+     */
+    private void updateExternalId() {
+      if (operation.isPut() && updated.getExternalId() == null) {
+        updated.setExternalId(original.getExternalId());
+      }
+      compareAndUpdate(
+          FIELD_EXTERNAL_ID,
+          () -> recordChange(FIELD_EXTERNAL_ID, original.getExternalId(), updated.getExternalId()));
     }
 
     private void updateUsers(Team origTeam, Team updatedTeam) {

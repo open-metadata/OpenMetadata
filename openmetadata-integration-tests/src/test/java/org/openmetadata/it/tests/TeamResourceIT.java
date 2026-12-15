@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.net.URI;
 import java.util.List;
 import java.util.UUID;
@@ -306,6 +308,35 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
                     .execute(HttpMethod.PUT, "/v1/teams", create, Team.class));
 
     assertEquals(DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
+  }
+
+  /** SCIM links a team to an identity provider group through its external id. */
+  @Test
+  void test_externalIdIsStoredAndKeptByPut(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Team team = createEntity(createRequest(ns.prefix("externalIdTeam"), ns));
+    String teamPath = "/v1/teams/" + team.getId();
+
+    client
+        .getHttpClient()
+        .executeForString(HttpMethod.PATCH, teamPath, addOp("/externalId", "idp-group-1"));
+    Team linked = client.teams().get(team.getId().toString());
+    assertEquals("idp-group-1", linked.getExternalId());
+    assertTrue(linked.getVersion() > team.getVersion());
+
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/teams",
+            createRequest(team.getName(), ns).withDescription("edited by PUT"),
+            Team.class);
+    Team afterPut = client.teams().get(team.getId().toString());
+    assertEquals("edited by PUT", afterPut.getDescription());
+    assertEquals("idp-group-1", afterPut.getExternalId());
+
+    client.getHttpClient().executeForString(HttpMethod.PATCH, teamPath, removeOp("/externalId"));
+    assertNull(client.teams().get(team.getId().toString()).getExternalId());
   }
 
   @Test
@@ -1471,6 +1502,20 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
     dbRequest.setName(ns.prefix("database"));
     dbRequest.setService(service.getFullyQualifiedName());
     return SdkClients.adminClient().databases().create(dbRequest);
+  }
+
+  private static final ObjectMapper PATCH_MAPPER = new ObjectMapper();
+
+  private static ArrayNode addOp(String path, String value) {
+    ArrayNode ops = PATCH_MAPPER.createArrayNode();
+    ops.addObject().put("op", "add").put("path", path).put("value", value);
+    return ops;
+  }
+
+  private static ArrayNode removeOp(String path) {
+    ArrayNode ops = PATCH_MAPPER.createArrayNode();
+    ops.addObject().put("op", "remove").put("path", path);
+    return ops;
   }
 
   private User createTestUser(TestNamespace ns, String suffix) {
