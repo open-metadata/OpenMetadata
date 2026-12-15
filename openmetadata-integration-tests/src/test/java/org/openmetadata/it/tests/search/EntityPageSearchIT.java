@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.DATA_ASSET_INDEX;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.DELETED;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.awaitExactIds;
-import static org.openmetadata.it.tests.search.SearchAssetFixtures.awaitResult;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.certificationOp;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.classification;
 import static org.openmetadata.it.tests.search.SearchAssetFixtures.client;
@@ -129,7 +128,7 @@ class EntityPageSearchIT {
     awaitExactIds(asset + " followed", followed, List.of(id));
 
     client().getHttpClient().execute(HttpMethod.PUT, followers, follower, ChangeEvent.class);
-    assertThat(indexedFollowers(id, follower))
+    assertThat(followersOf(id))
         .as(asset + " followers after a repeated follow")
         .containsExactly(follower.toString());
 
@@ -137,14 +136,6 @@ class EntityPageSearchIT {
         .getHttpClient()
         .execute(HttpMethod.DELETE, followers + "/" + follower, null, ChangeEvent.class);
     awaitExactIds(asset + " un-followed", followed, List.of());
-  }
-
-  /** The follower ids the asset's search document holds, once it holds {@code follower}. */
-  private static List<String> indexedFollowers(String id, UUID follower) {
-    return awaitResult(
-        "search document followers of " + id,
-        () -> followersOf(id),
-        followers -> followers.contains(follower.toString()));
   }
 
   private static List<String> followersOf(String id) {
