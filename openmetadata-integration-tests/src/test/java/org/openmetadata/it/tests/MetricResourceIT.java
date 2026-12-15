@@ -2315,6 +2315,58 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
   }
 
   /**
+   * A reviewer who creates a complete metric is its own approver: the create goes through the
+   * approval workflow's create path, which must approve it without opening a review task. The
+   * update path is covered by {@link
+   * #post_metricWithReviewersCreatesApprovalTaskAndReviewerCanApprove}.
+   */
+  @Test
+  void post_metricCreatedByItsReviewer_isAutoApproved(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    String email = "metric-reviewer-author-" + suffix + "@test.openmetadata.org";
+    User reviewer =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName("metric-reviewer-author-" + suffix)
+                    .withEmail(email)
+                    .withIsAdmin(true));
+    try {
+      OpenMetadataClient reviewerClient = SdkClients.createClient(email, email, new String[] {});
+      Metric metric =
+          reviewerClient
+              .metrics()
+              .create(
+                  new CreateMetric()
+                      .withName(ns.prefix("approval_reviewer_authored"))
+                      .withDescription("Complete metric authored by its reviewer")
+                      .withReviewers(List.of(reviewer.getEntityReference())));
+      try {
+        Awaitility.await("A metric created by its reviewer should auto-approve")
+            .atMost(Duration.ofMinutes(2))
+            .pollInterval(Duration.ofSeconds(2))
+            .untilAsserted(
+                () -> {
+                  assertEquals(
+                      EntityStatus.APPROVED,
+                      getEntity(metric.getId().toString()).getEntityStatus());
+                  assertTrue(
+                      listOpenApprovalTasks(metric.getFullyQualifiedName()).getData().isEmpty());
+                });
+      } finally {
+        Map<String, String> params = new HashMap<>();
+        params.put("recursive", "true");
+        params.put("hardDelete", "true");
+        admin.metrics().delete(metric.getId().toString(), params);
+      }
+    } finally {
+      admin.users().delete(reviewer.getId());
+    }
+  }
+
+  /**
    * Metric approval is the generic RequestApproval task type (no dedicated MetricApproval type), so
    * its reject carries the same {@code requiresComment=true} UI hint Glossary does — enforced by the
    * UI, not the backend. Backend comment enforcement is DAR-only. A commentless metric reject must
@@ -3370,6 +3422,15 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     assertEquals("Unknown", observability.get("health").asText());
     assertEquals(0, observability.get("upstreamAssetCount").asInt());
     assertEquals("NoLinkedAssets", observability.get("reasonCode").asText());
+    JsonNode statusCounts = observability.get("statusCounts");
+    Set<String> countNames = new HashSet<>();
+    statusCounts.fieldNames().forEachRemaining(countNames::add);
+    assertEquals(
+        Set.of("aborted", "failed", "missing", "passed", "queued", "terminal"), countNames);
+    statusCounts
+        .fields()
+        .forEachRemaining(
+            count -> assertEquals(0, count.getValue().asInt(), count.getKey() + " should be zero"));
     assertApiStatus(
         404,
         () ->

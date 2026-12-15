@@ -94,6 +94,7 @@ const openMetric = async (persona: Persona, linked: Asset[] = [], tab = '') => {
   const links = new Set(linked.map(({ id }) => id));
   const writes: Write[] = [];
   const tabSearches: SearchBody[] = [];
+  const pickerSearches: SearchBody[] = [];
   const metric = entityConfig('Metric');
   const config: PageConfig = {
     ...metric,
@@ -138,6 +139,8 @@ const openMetric = async (persona: Persona, linked: Asset[] = [], tab = '') => {
           const dropped = idsIn(filter, 'must_not');
           if (kept) {
             tabSearches.push(body);
+          } else {
+            pickerSearches.push(body);
           }
           const q = (body.query ?? '').replace(/\*/g, '').toLowerCase();
           const docs = ASSETS.filter(
@@ -174,7 +177,7 @@ const openMetric = async (persona: Persona, linked: Asset[] = [], tab = '') => {
   };
   await mountEntityPage(config, persona);
 
-  return { writes, tabSearches, links };
+  return { writes, tabSearches, pickerSearches, links };
 };
 
 const card = (asset: Asset) =>
@@ -204,7 +207,7 @@ describe('Metric assets', suiteTimeout(150_000), () => {
   test(
     'admin links assets from the header and they show on the Assets tab',
     async () => {
-      const { writes } = await openMetric(ADMIN);
+      const { writes, pickerSearches } = await openMetric(ADMIN);
       await userEvent.click(page.getByTestId('metric-add-assets-button'));
 
       await expect.element(modal()).toBeVisible();
@@ -220,14 +223,37 @@ describe('Metric assets', suiteTimeout(150_000), () => {
       await expect.element(card(TOPIC)).toBeVisible();
       expect(sent(writes)).toEqual([['add', [TABLE.id, TOPIC.id]]]);
 
-      // A linked asset no longer shows in the picker.
+      // A linked asset no longer shows in the picker. "s" matches both tables'
+      // names, so the unlinked one shows and the linked one must not.
       await userEvent.click(page.getByTestId('metric-add-assets-button'));
-      await userEvent.fill(modal().getByTestId('searchbar'), TABLE.name);
+      await userEvent.fill(modal().getByTestId('searchbar'), 's');
 
-      await expect.element(card(SECOND_TABLE)).not.toBeInTheDocument();
+      await expect
+        .poll(() =>
+          pickerSearches.some(
+            ({ query = '', queryFilter = '' }) =>
+              query.replace(/\*/g, '') === 's' &&
+              [TABLE.id, TOPIC.id].every((id) =>
+                idsIn(queryFilter, 'must_not')?.includes(id)
+              )
+          )
+        )
+        .toBe(true);
+      await expect
+        .element(
+          modal().getByTestId(
+            `table-data-card_${SECOND_TABLE.fullyQualifiedName}`
+          )
+        )
+        .toBeVisible();
       await expect
         .element(
           modal().getByTestId(`table-data-card_${TABLE.fullyQualifiedName}`)
+        )
+        .not.toBeInTheDocument();
+      await expect
+        .element(
+          modal().getByTestId(`table-data-card_${TOPIC.fullyQualifiedName}`)
         )
         .not.toBeInTheDocument();
 

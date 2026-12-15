@@ -21,6 +21,7 @@
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
+import { cleanup } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { CreateIngestionPipeline } from '../../../generated/api/services/ingestionPipelines/createIngestionPipeline';
 import {
@@ -203,6 +204,8 @@ describe('BigQuery sharded tables', suiteTimeout(150_000), () => {
             .shardedTables
         ).toEqual({ enabled });
 
+        // Unmount the create page so only the edit page's tree is live.
+        await cleanup();
         await renderApp(
           `/service/databaseServices/${
             BIGQUERY.name

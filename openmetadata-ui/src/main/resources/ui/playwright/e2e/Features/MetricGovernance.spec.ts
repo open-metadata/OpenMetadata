@@ -194,7 +194,9 @@ test.describe('Metric Governance', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
 
   test(
     'a reviewer-authored metric change is auto-approved',
-    REVIEW_IT,
+    migratedTo.javaIT(
+      'MetricResourceIT#post_metricCreatedByItsReviewer_isAutoApproved'
+    ),
     async ({ browser }) => {
       const { apiContext, afterAction } = await performAdminLogin(browser);
       const reviewer = new UserClass(undefined, true);

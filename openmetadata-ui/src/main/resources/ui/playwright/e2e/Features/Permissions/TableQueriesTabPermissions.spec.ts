@@ -154,8 +154,14 @@ const openTableWithRole = async (
   };
 };
 
-const BROWSER_TEST = migratedTo.browser(
-  'src/test/browser/entity-matrix/TableQueriesTabPermissions.browser.test.tsx'
+const BROWSER_FILE =
+  'src/test/browser/entity-matrix/TableQueriesTabPermissions.browser.test.tsx';
+const BROWSER_TEST = migratedTo.browser(BROWSER_FILE);
+// The browser test's persona fake supplies the Query permissions; the server's
+// answers for these roles are PermissionsResourceIT's.
+const QUERY_ACCESS_SPLIT = migratedTo.split(
+  BROWSER_FILE,
+  'PermissionsResourceIT#queryResourcePermissions_followTheRolesQueryViewRules'
 );
 
 test.describe(
@@ -196,7 +202,7 @@ test.describe(
 
     test(
       'hides the Queries tab and skips the count when Query view is denied',
-      BROWSER_TEST,
+      QUERY_ACCESS_SPLIT,
       async ({ freshUserPage: { page, user } }) => {
         test.slow();
 
@@ -216,7 +222,7 @@ test.describe(
 
     test(
       'hides the Queries tab when only Query ViewBasic is denied and ViewAll is allowed',
-      BROWSER_TEST,
+      QUERY_ACCESS_SPLIT,
       async ({ freshUserPage: { page, user } }) => {
         test.slow();
 
@@ -236,7 +242,7 @@ test.describe(
 
     test(
       'keeps the Queries tab when Query view is only conditionally allowed',
-      BROWSER_TEST,
+      QUERY_ACCESS_SPLIT,
       async ({ freshUserPage: { page, user } }) => {
         test.slow();
 
