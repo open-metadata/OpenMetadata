@@ -10,11 +10,19 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { EntityType } from '../enums/entity.enum';
 import { ExplorePageTabs } from '../enums/Explore.enum';
+import { Chart } from '../generated/entity/data/chart';
+import { Dashboard } from '../generated/entity/data/dashboard';
+import {
+  DashboardDataModel,
+  DataModelType,
+} from '../generated/entity/data/dashboardDataModel';
 import { Pipeline } from '../generated/entity/data/pipeline';
 import { MOCK_CHART_DATA } from '../mocks/Chart.mock';
 import { MOCK_TABLE, MOCK_TIER_DATA } from '../mocks/TableData.mock';
 import { getEntityOverview } from './DataAssetSummaryPanelUtils';
+import { getEntityDetailsPath } from './RouterUtils';
 import { getTierTags } from './TablePureUtils';
 
 jest.mock('./TablePureUtils', () => ({
@@ -114,4 +122,74 @@ describe('getEntityOverview', () => {
       });
     }
   );
+
+  describe.each([
+    {
+      tab: ExplorePageTabs.DASHBOARDS,
+      label: 'label.dashboard label.url-uppercase',
+      entity: {
+        id: 'dashboard-id',
+        name: 'example_dashboard',
+        sourceUrl: 'https://example.com/dashboard',
+        service: {
+          id: 'service-id',
+          type: 'dashboardService',
+          name: 'superset',
+        },
+      } satisfies Dashboard,
+      url: 'https://example.com/dashboard',
+      isExternal: true,
+    },
+    {
+      tab: ExplorePageTabs.CHARTS,
+      label: 'label.chart label.url-uppercase',
+      entity: {
+        id: 'chart-id',
+        name: 'example_chart',
+        sourceUrl: 'https://example.com/chart',
+        service: {
+          id: 'service-id',
+          type: 'dashboardService',
+          name: 'superset',
+        },
+      } satisfies Chart,
+      url: 'https://example.com/chart',
+      isExternal: true,
+    },
+    {
+      tab: ExplorePageTabs.DASHBOARD_DATA_MODEL,
+      label: 'label.data-model label.url-uppercase',
+      entity: {
+        id: 'data-model-id',
+        name: 'example_model',
+        fullyQualifiedName: 'looker.example_model',
+        dataModelType: DataModelType.LookMlView,
+        columns: [],
+      } satisfies DashboardDataModel,
+      url: getEntityDetailsPath(
+        EntityType.DASHBOARD_DATA_MODEL,
+        'looker.example_model'
+      ),
+      isExternal: undefined,
+    },
+  ])('$tab URL label', ({ tab, label, entity, url, isExternal }) => {
+    it.each([undefined, '', 'Custom display name'])(
+      'should display the correct label for displayName %s',
+      (displayName) => {
+        const overview = getEntityOverview(tab, {
+          ...entity,
+          displayName,
+        });
+
+        const link = overview.find((item) => item.name === label);
+
+        expect(link).toMatchObject({
+          value: displayName || entity.name,
+          url,
+          isLink: true,
+        });
+        expect(link?.isExternal).toBe(isExternal);
+      }
+    );
+  });
 });
