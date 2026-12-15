@@ -745,6 +745,10 @@ public class SystemRepository implements DeploymentSettingPreparer {
     GlossaryTermRelationSettingsUtil.validateSystemDefinedRelationTypesPreserved(current, updated);
     GlossaryTermRelationSettingsUtil.normalize(updated);
     GlossaryTermRelationSettingsUtil.validateUniqueNames(updated);
+    SettingsHooks.validate(
+        new Settings()
+            .withConfigType(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS)
+            .withConfigValue(updated));
     String updatedJson = JsonUtils.pojoToJson(updated);
     int updatedRows = dao.updateGlossaryTermRelationSettingsIfCurrent(expectedJson, updatedJson);
     if (updatedRows == 0) {

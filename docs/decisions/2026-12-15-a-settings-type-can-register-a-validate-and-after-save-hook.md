@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-15 (initial)
 - **Deciders:** Shreyansh Verma
-- **Guard:** `SettingsHooksTest.validateRejectsBeforeSaveAndAfterSaveRunsAfter`, `SettingsHooksTest.patchRejectedByTheHookStoresNothingAndAcceptedPatchRunsAfterSave`
+- **Guard:** `SystemResourceIT.settingsHookRefusalStoresNothingOnPutAndPatch`, `SystemResourceIT.settingsHookRefusalStoresNothingOnGlossaryTermRelationPatch`, `SettingsHooksTest.afterSaveFailureIsLoggedWithTheTypeAndDoesNotPropagate`
 - **Related:** open-metadata/openmetadata-collate#9386, ADR:2026-12-10-a-context-health-fix-is-a-metadata-update-task-on-the-custom-workflow
 
 ## Context

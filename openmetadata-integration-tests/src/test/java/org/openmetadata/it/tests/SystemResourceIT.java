@@ -33,6 +33,7 @@ import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.listener.InMemoryListenerConfig;
 import com.unboundid.ldap.sdk.LDAPException;
 import com.unboundid.ldif.LDIFException;
+import jakarta.ws.rs.BadRequestException;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
@@ -51,7 +52,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -165,6 +168,8 @@ import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.oauth.OAuthRecords;
+import org.openmetadata.service.resources.settings.SettingsHook;
+import org.openmetadata.service.resources.settings.SettingsHooks;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.TestLoginCallbackPage;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
@@ -537,6 +542,65 @@ public class SystemResourceIT {
   }
 
   @Test
+  void settingsHookRefusalStoresNothingOnPutAndPatch() throws Exception {
+    String path = "/v1/system/settings/" + SettingsType.LINEAGE_SETTINGS.value();
+    JsonNode original = storedConfigValue(path);
+    ObjectNode refused = original.deepCopy();
+    refused.put("upstreamDepth", REFUSED_DEPTH);
+    ArrayNode refusedPatch = MAPPER.createArrayNode();
+    refusedPatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/upstreamDepth")
+        .put("value", REFUSED_DEPTH);
+    ArrayNode acceptedPatch = MAPPER.createArrayNode();
+    acceptedPatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/upstreamDepth")
+        .set("value", original.get("upstreamDepth"));
+    RefusingHook hook =
+        new RefusingHook(
+            settings ->
+                JsonUtils.convertValue(settings.getConfigValue(), LineageSettings.class)
+                        .getUpstreamDepth()
+                    == REFUSED_DEPTH);
+    SettingsHooks.register(SettingsType.LINEAGE_SETTINGS, hook);
+    try {
+      assertEquals(400, statusOf(() -> putSettings(SettingsType.LINEAGE_SETTINGS, refused)));
+      assertEquals(400, statusOf(() -> patchSettings(path, refusedPatch)));
+      assertEquals(original, storedConfigValue(path));
+      assertEquals(0, hook.afterSaves.get());
+
+      patchSettings(path, acceptedPatch);
+      assertEquals(1, hook.afterSaves.get());
+    } finally {
+      SettingsHooks.register(SettingsType.LINEAGE_SETTINGS, settings -> {});
+    }
+  }
+
+  @Test
+  void settingsHookRefusalStoresNothingOnGlossaryTermRelationPatch() throws Exception {
+    String path = "/v1/system/settings/" + SettingsType.GLOSSARY_TERM_RELATION_SETTINGS.value();
+    JsonNode original = storedConfigValue(path);
+    ArrayNode unchangedPatch = MAPPER.createArrayNode();
+    unchangedPatch
+        .addObject()
+        .put("op", "test")
+        .put("path", "/relationTypes/0/name")
+        .set("value", original.path("relationTypes").path(0).path("name"));
+    RefusingHook hook = new RefusingHook(settings -> true);
+    SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, hook);
+    try {
+      assertEquals(400, statusOf(() -> patchSettings(path, unchangedPatch)));
+      assertEquals(original, storedConfigValue(path));
+      assertEquals(0, hook.afterSaves.get());
+    } finally {
+      SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, settings -> {});
+    }
+  }
+
+  @Test
   void contextHealthSettingsRoundTripAdminOnly() throws Exception {
     String path = "/v1/system/settings/" + SettingsType.CONTEXT_HEALTH_SETTINGS.value();
     String body =
@@ -604,6 +668,54 @@ public class SystemResourceIT {
             "/v1/system/settings/" + SettingsType.APP_CONFIGURATION.value(),
             null,
             RequestOptions.builder().build());
+  }
+
+  private static JsonNode storedConfigValue(String path) throws Exception {
+    return MAPPER
+        .readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(HttpMethod.GET, path, null, RequestOptions.builder().build()))
+        .path("config_value");
+  }
+
+  private static void putSettings(SettingsType type, JsonNode configValue) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("config_type", type.value());
+    body.set("config_value", configValue);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/system/settings",
+            MAPPER.writeValueAsString(body),
+            RequestOptions.builder().build());
+  }
+
+  private static void patchSettings(String path, ArrayNode patch) {
+    SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.PATCH, path, patch);
+  }
+
+  /** Refuses what {@code refused} matches and counts the after-save steps that run. */
+  private static final class RefusingHook implements SettingsHook {
+    private final AtomicInteger afterSaves = new AtomicInteger();
+    private final Predicate<Settings> refused;
+
+    private RefusingHook(Predicate<Settings> refused) {
+      this.refused = refused;
+    }
+
+    @Override
+    public void validate(Settings settings) {
+      if (refused.test(settings)) {
+        throw new BadRequestException("Refused by the test hook");
+      }
+    }
+
+    @Override
+    public void afterSave(Settings settings) {
+      afterSaves.incrementAndGet();
+    }
   }
 
   private static String appConfigurationWith(String defaultAppMode) throws Exception {
@@ -822,6 +934,7 @@ public class SystemResourceIT {
   }
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final int REFUSED_DEPTH = 99;
   private static final String SECURITY_CONFIG_PATH = "/v1/system/security/config";
   private static final String ALLOWED_DOMAIN = "open-metadata.org";
   private static final String OUT_OF_DOMAIN = "not-allowed.example";
