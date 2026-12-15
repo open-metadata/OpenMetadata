@@ -129,8 +129,16 @@ export const useMetadataAgents = (
   const refetchAgent = useCallback(
     async (fqn: string, event?: ServiceProgressEvent) => {
       try {
-        const fresh = await getIngestionPipelineByFqn(fqn, {
-          fields: TabSpecificField.PIPELINE_STATUSES,
+        const fetchStatus = () =>
+          getIngestionPipelineByFqn(fqn, {
+            fields: TabSpecificField.PIPELINE_STATUSES,
+          });
+        const fresh = await fetchStatus().catch((error: unknown) => {
+          if (event && isTerminalProgressUpdate(event.event.updateType)) {
+            return fetchStatus();
+          }
+
+          throw error;
         });
         const mapped = mapPipelineToAgent(fresh, serviceCategory);
         if (isMountedRef.current) {
@@ -173,7 +181,26 @@ export const useMetadataAgents = (
           setAgents(nextAgents);
         }
       } catch {
-        // A transient status fetch failure must not disrupt the list.
+        const finishUnavailableStatus = () => {
+          if (!event || !isMountedRef.current) {
+            return;
+          }
+          const lastEvent = lastRunEventRef.current.get(fqn);
+          const nextAgents = agentsRef.current.map<Agent>((agent) => {
+            if (
+              !isTerminalProgressUpdate(event.event.updateType) ||
+              !isCurrentStatusReply(agent, agent, lastEvent, event)
+            ) {
+              return agent;
+            }
+            const status = agent.errors > 0 ? 'partial' : 'success';
+
+            return agent.status === 'running' ? { ...agent, status } : agent;
+          });
+          agentsRef.current = nextAgents;
+          setAgents(nextAgents);
+        };
+        finishUnavailableStatus();
       }
     },
     [serviceCategory]

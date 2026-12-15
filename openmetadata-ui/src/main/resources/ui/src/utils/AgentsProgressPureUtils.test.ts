@@ -375,6 +375,22 @@ describe('database Auto Classification progress', () => {
     ).toMatchObject({ assets: 98, target: 0, pct: 0 });
   });
 
+  it('discards a previously known table total when it becomes unknown', () => {
+    const update = buildUpdate({
+      globalCounters: [{ entityType: 'Table', done: 98, total: null }],
+    });
+
+    expect(
+      applyProgressToAgent({ ...agent, target: 100, pct: 98 }, update)
+    ).toMatchObject({ assets: 98, target: 0, pct: 0 });
+    expect(
+      applyProgressToAgent(
+        { ...baseAgent, assets: 98, target: 100, pct: 98 },
+        update
+      )
+    ).toMatchObject({ assets: 98, target: 100, pct: 98 });
+  });
+
   it('waits for pipeline status before turning completion into success', () => {
     expect(
       applyProgressToAgent(

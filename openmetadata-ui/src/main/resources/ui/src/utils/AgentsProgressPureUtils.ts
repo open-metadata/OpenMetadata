@@ -124,12 +124,17 @@ const buildRunningFields = (
 ): Pick<Agent, AgentFields> => {
   const assets = computeAssets(agent, update);
   const target = computeTarget(agent, update, assets);
+  const table = update.globalCounters?.find(
+    (counter) => counter.entityType === 'Table'
+  );
+  const unknownTableTotal =
+    agent.isDatabaseAutoClassification && table && table.total == null;
 
   return {
     status: 'running',
-    pct: computeProgressPct(agent, update),
+    pct: unknownTableTotal ? 0 : computeProgressPct(agent, update),
     assets,
-    target,
+    target: unknownTableTotal ? 0 : target,
     eta: computeEta(agent, update),
     finishedAt: undefined,
   };

@@ -356,6 +356,89 @@ describe('classification status reconciliation', () => {
     expect(result.current.agents[1].status).toBe('running');
   });
 
+  it('retries a failed terminal status read once and applies partial success', async () => {
+    mockGetIngestionPipelineByFqn
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce(
+        pipeline('run-1', PipelineState.PartialSuccess, 100)
+      );
+    const { result } = renderAgentsHook([pipeline()]);
+    await act(async () => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+
+    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(2);
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'partial',
+      assets: 100,
+      errors: 2,
+    });
+  });
+
+  it('ends the card after both terminal reads fail while preserving known errors', async () => {
+    mockGetIngestionPipelineByFqn.mockRejectedValue(new Error('unavailable'));
+    const { result } = renderAgentsHook([pipeline()]);
+    await act(async () => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+
+    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(2);
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'partial',
+      assets: 100,
+      errors: 2,
+    });
+  });
+
+  it('uses the completion event after unavailable status reads with warnings alone', async () => {
+    mockGetIngestionPipelineByFqn.mockRejectedValue(new Error('unavailable'));
+    const input = pipeline();
+    input.pipelineStatuses = [
+      {
+        runId: 'run-1',
+        pipelineState: PipelineState.Running,
+        status: [{ name: 'Source', warnings: 2 }],
+      },
+    ];
+    const { result } = renderAgentsHook([input]);
+    await act(async () => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'success',
+      warnings: 2,
+      assets: 100,
+    });
+  });
+
+  it('ignores a failed terminal read fallback after a new run starts', async () => {
+    let reject!: (error: Error) => void;
+    mockGetIngestionPipelineByFqn
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockReturnValueOnce(
+        new Promise<IngestionPipeline>((_resolve, fail) => {
+          reject = fail;
+        })
+      );
+    const { result } = renderAgentsHook([pipeline()]);
+    await act(async () => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+    act(() => {
+      emit(ProgressUpdateType.Processing, 102, 'run-2', 1);
+    });
+    await act(async () => {
+      reject(new Error('unavailable'));
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'running',
+      currentRunId: 'run-2',
+      assets: 1,
+    });
+  });
+
   it('uses recovered table progress when restarting a formerly partial run', async () => {
     mockGetIngestionPipelineByFqn.mockResolvedValue(
       pipeline('run-1', PipelineState.PartialSuccess)
