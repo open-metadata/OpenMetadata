@@ -25,7 +25,7 @@ const BADGE_CLASS = classNames(
   'tw:pr-2.5 tw:pl-2 tw:text-xs tw:leading-3.5 tw:font-semibold tw:tracking-wider tw:whitespace-nowrap tw:uppercase'
 );
 const SUMMARY_ITEM_CLASS = classNames(
-  'bulk-edit-operation-summary-item tw:inline-flex tw:min-h-14 tw:flex-col tw:items-start tw:justify-center',
+  'tw:inline-flex tw:min-h-14 tw:flex-col tw:items-start tw:justify-center',
   'tw:gap-0.5 tw:bg-surface tw:px-4.5 tw:py-2.5 tw:not-last:border-r tw:not-last:border-subtle'
 );
 const COUNT_CLASS =
@@ -58,7 +58,7 @@ export const OperationBadge = ({
     operation === 'CREATE' && originalName && originalName !== currentName;
 
   return (
-    <div className="bulk-edit-operation-cell tw:flex tw:min-w-0 tw:flex-col tw:items-start tw:gap-1.5">
+    <div className="tw:flex tw:min-w-0 tw:flex-col tw:items-start tw:gap-1.5">
       <span
         className={classNames(
           BADGE_CLASS,
@@ -69,7 +69,7 @@ export const OperationBadge = ({
       </span>
       {showRenameHint && (
         <span className="bulk-edit-operation-rename-hint tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:text-xs tw:leading-3.5 tw:whitespace-nowrap tw:text-utility-gray-500">
-          <span className="bulk-edit-operation-old-name tw:max-w-26 tw:truncate tw:line-through">
+          <span className="tw:max-w-26 tw:truncate tw:line-through">
             {originalName}
           </span>
           <span className="bulk-edit-operation-new-name">
@@ -100,7 +100,7 @@ export const OperationSummary = ({
             )}>
             {summary[operation]}
           </span>
-          <span className="bulk-edit-operation-summary-label tw:text-[length:var(--tw-text-xs)] tw:leading-4 tw:font-medium tw:text-utility-gray-600">
+          <span className="tw:text-[length:var(--tw-text-xs)] tw:leading-4 tw:font-medium tw:text-utility-gray-600">
             {getOperationLabel(operation, t).toLowerCase()}
           </span>
         </div>

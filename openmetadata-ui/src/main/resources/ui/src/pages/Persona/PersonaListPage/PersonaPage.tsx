@@ -201,11 +201,11 @@ export const PersonaPage = ({ pageTitle }: { pageTitle: string }) => {
         {/* Main content area with flex-grow to take remaining space */}
         <div className="d-flex flex-col justify-between flex-1">
           {/* Persona cards section */}
-          <div className="persona-cards-grid tw:flex tw:flex-wrap tw:gap-2">
+          <div className="tw:flex tw:flex-wrap tw:gap-2">
             {isLoading
               ? [1, 2, 3].map((key) => (
                   <div
-                    className={`skeleton-card-item ${PERSONA_CARD_CLASS}`}
+                    className={PERSONA_CARD_CLASS}
                     data-testid="skeleton-card-loader"
                     key={key}>
                     <Card>
@@ -216,9 +216,7 @@ export const PersonaPage = ({ pageTitle }: { pageTitle: string }) => {
                   </div>
                 ))
               : persona?.map((persona) => (
-                  <div
-                    className={`persona-card-item ${PERSONA_CARD_CLASS}`}
-                    key={persona.id}>
+                  <div className={PERSONA_CARD_CLASS} key={persona.id}>
                     <div className="w-full h-full">
                       <PersonaDetailsCard persona={persona} />
                     </div>
