@@ -690,7 +690,7 @@ dependencies = [
     { name = "apache-airflow-providers-common-io", version = "1.10.1", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-sql", version = "2.3.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-smtp", version = "3.2.2", source = { registry = "https://pypi.org/simple" } },
-    { name = "apache-airflow-providers-standard", version = "1.20.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "apache-airflow-providers-standard", version = "1.22.1", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-task-sdk", version = "1.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "argcomplete" },
     { name = "asgiref" },
@@ -1049,7 +1049,7 @@ wheels = [
 
 [[package]]
 name = "apache-airflow-providers-standard"
-version = "1.20.1"
+version = "1.22.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -1062,9 +1062,9 @@ dependencies = [
     { name = "apache-airflow", version = "3.4.0", source = { registry = "https://pypi.org/simple" } },
     { name = "apache-airflow-providers-common-compat", version = "1.22.0", source = { registry = "https://pypi.org/simple" } },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/72/88/4841dc0238a066da7875dbce63bf06117182f8b56acb4a5417cf2c43cc08/apache_airflow_providers_standard-1.20.1.tar.gz", hash = "sha256:fe54e9983618ce2f17a61c45c41553da279d68494722d8e387c9779a74606fa1", size = 227786, upload-time = "2026-10-13T11:04:13.144Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e9/af/0bc515412ccc966e72a6df32d8dc41f5628b5b2a0ef0c62912cba1421d38/apache_airflow_providers_standard-1.22.1.tar.gz", hash = "sha256:bdae65101ccd0297ccca3eb44106049d14f593f8b41f298948bcce7fd820e4a3", size = 261892, upload-time = "2026-12-08T20:00:49.571Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2e/66/aa164efd1fa2419a275e1d59a3d7a36f7ed4c07d110e88b4183f6dc637e3/apache_airflow_providers_standard-1.20.1-py3-none-any.whl", hash = "sha256:7b48c5e70488c985cc5f553b425cdbcf22cc4624840c28bcb72654a46e4a1c3b", size = 163504, upload-time = "2026-10-13T11:02:39.461Z" },
+    { url = "https://files.pythonhosted.org/packages/21/a3/851b65e6dae9850ab651baf40c0b2f8d43d64ed3d2e6feed4630c3582bcc/apache_airflow_providers_standard-1.22.1-py3-none-any.whl", hash = "sha256:7da98fa7ecaa4184fe35fc952aae480b67b03eee2ebc3cbd5824ed2e87acdde0", size = 177964, upload-time = "2026-12-08T20:00:13.195Z" },
 ]
 
 [[package]]
