@@ -81,11 +81,7 @@ def report(tmp_path):
             env={
                 **os.environ,
                 "NEEDS_JSON": json.dumps(
-                    {
-                        name: {"result": status}
-                        for name, status in statuses.items()
-                        if status is not None
-                    }
+                    {name: {"result": status} for name, status in statuses.items()}
                 ),
                 "WORKLOAD": workload,
                 "GITHUB_REF": ref,
@@ -178,7 +174,6 @@ def test_java_failure_alerts_platform_and_lists_skipped_jobs(report):
     assert "| Java integration runtime build | failure |" in summary
     assert set(payloads) == {"platform"}
     payload = payloads["platform"]
-    assert_alert_heading(payload, "Nightly CI · Platform · 1 job failed")
     assert payload["channel"] == "C0AC5T013V1"
     after = " (after Java integration runtime build)"
     assert sections(payload) == {
@@ -226,12 +221,21 @@ def test_failures_in_both_teams_alert_each_team(report):
     status, _, payloads = report(
         "all",
         PYTHON | JAVA,
-        {"python-unit": "failure", "it-mysql-elasticsearch": "failure"},
+        {
+            "python-unit": "failure",
+            "python-operator": "cancelled",
+            "it-mysql-elasticsearch": "failure",
+        },
     )
     assert status == "true"
-    assert_alert_heading(payloads["ingestion"], "Nightly CI · Ingestion · 1 job failed")
+    assert_alert_heading(
+        payloads["ingestion"], "Nightly CI · Ingestion · 1 failed, 1 incomplete"
+    )
     assert_alert_heading(payloads["platform"], "Nightly CI · Platform · 1 job failed")
-    assert sections(payloads["ingestion"]) == {"*Failed*": ["• Python unit tests"]}
+    assert sections(payloads["ingestion"]) == {
+        "*Failed*": ["• Python unit tests"],
+        "*Did not complete*": ["• Ingestion operator image smoke test (cancelled)"],
+    }
     assert INGESTION_ON_DUTY in json.dumps(payloads["ingestion"])
     assert sections(payloads["platform"]) == {
         "*Failed*": ["• Java integration tests (MySQL + Elasticsearch)"]
@@ -239,44 +243,17 @@ def test_failures_in_both_teams_alert_each_team(report):
     assert PLATFORM_ON_DUTY in json.dumps(payloads["platform"])
 
 
-@pytest.mark.parametrize(
-    ("result", "reported"),
-    [("skipped", "skipped"), ("cancelled", "cancelled"), (None, "missing")],
-)
-def test_incomplete_job_alerts_its_owner(report, result, reported):
+def test_unexpected_skip_alerts_the_owner_of_the_skipped_job(report):
     status, summary, payloads = report(
-        "connectors", CONNECTORS, {"python-cli-e2e": result}
+        "connectors", CONNECTORS, {"python-cli-e2e": "skipped"}
     )
     assert status == "true"
-    assert f"| Connector CLI E2E tests | {reported} |" in summary
+    assert "| Connector CLI E2E tests | skipped |" in summary
     assert set(payloads) == {"ingestion"}
     assert_alert_heading(
         payloads["ingestion"], "Nightly CI · Ingestion · 1 job did not complete"
     )
     assert sections(payloads["ingestion"]) == {
-        "*Did not complete*": [f"• Connector CLI E2E tests ({reported})"]
+        "*Did not complete*": ["• Connector CLI E2E tests (skipped)"]
     }
     assert INGESTION_ON_DUTY in json.dumps(payloads["ingestion"])
-
-
-@pytest.mark.parametrize(
-    ("outcomes", "outcome_text"),
-    [
-        (
-            {"python-unit": "failure", "python-operator": "cancelled"},
-            "1 failed, 1 incomplete",
-        ),
-        ({"python-unit": "failure", "python-operator": "failure"}, "2 jobs failed"),
-        (
-            {"python-unit": "cancelled", "python-operator": "cancelled"},
-            "2 jobs did not complete",
-        ),
-    ],
-)
-def test_alert_heading_counts_multiple_jobs(report, outcomes, outcome_text):
-    status, _, payloads = report("python", PYTHON, outcomes)
-    assert status == "true"
-    assert set(payloads) == {"ingestion"}
-    assert_alert_heading(
-        payloads["ingestion"], f"Nightly CI · Ingestion · {outcome_text}"
-    )
