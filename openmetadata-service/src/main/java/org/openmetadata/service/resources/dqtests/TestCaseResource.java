@@ -72,6 +72,7 @@ import org.openmetadata.schema.type.BulkCreateResult;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -1865,6 +1866,19 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
     return ids.toString();
   }
 
+  // A test case's followers are its table's (TestCaseRepository.inheritFollowers), and a follow is
+  // recorded on the table alone: the followers copied into a test case's search document are never
+  // updated by a later follow. So the tables are read from the follow relationship itself.
+  private static String followedTableIds(String followedBy) {
+    UUID followerId = UUID.fromString(resolveUserOrTeamIds(followedBy, false));
+    return Entity.getCollectionDAO()
+        .relationshipDAO()
+        .findTo(followerId, Entity.USER, Relationship.FOLLOWS.ordinal(), Entity.TABLE)
+        .stream()
+        .map(table -> table.getId().toString())
+        .collect(Collectors.joining(","));
+  }
+
   private static void validateTimestamps(Long startTimestamp, Long endTimestamp) {
     if ((startTimestamp == null && endTimestamp != null)
         || (startTimestamp != null && endTimestamp == null)) {
@@ -1972,8 +1986,7 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
       searchListFilter.addQueryParam("owners", ownerIds);
     }
     if (!nullOrEmpty(followedBy)) {
-      String followerIds = resolveUserOrTeamIds(followedBy, false); // don't include team members
-      searchListFilter.addQueryParam("followedBy", followerIds);
+      searchListFilter.addQueryParam("followedTableIds", followedTableIds(followedBy));
     }
 
     // Add timestamp parameters

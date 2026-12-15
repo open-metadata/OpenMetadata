@@ -89,8 +89,10 @@ export const TABLE_STATUS_AGGREGATION =
 
 /**
  * The search query for the per-table counts, with the same scope as the
- * card's list: results in the selected window, owned or followed as the
- * scope asks, and only on the tables the list shows.
+ * card's list: results in the selected window, owned as the scope asks, and
+ * only on the tables the list shows. "Followed" needs no clause of its own:
+ * a test's followers are its table's, so the listed tables, all followed,
+ * already scope it.
  */
 export const toTableCountsQuery = (
   filters: DataQualityFilters,
@@ -119,9 +121,6 @@ export const toTableCountsQuery = (
         ignore_unmapped: true,
       },
     });
-  }
-  if (viewer && filters.scope === DataQualityScope.FOLLOWED) {
-    must.push({ term: { 'followers.keyword': viewer.id } });
   }
 
   return JSON.stringify({ query: { bool: { must } } });
