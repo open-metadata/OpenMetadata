@@ -32,16 +32,20 @@ import java.util.Spliterators;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
+import org.openmetadata.service.cache.CacheValueCodec;
 import org.openmetadata.service.fernet.Fernet;
 
 /**
  * Every key under a prefix: sessions, the entity cache and any cached value a distribution adds are
  * read alike. A string is one value and a hash gives one value per field. A list, set or sorted set
  * member that holds a token is reported, never written. Writes are compare-and-set scripts; a string
- * keeps its remaining TTL and a hash field is set with {@code HSET}, which keeps the key's.
+ * keeps its remaining TTL and a hash field is set with {@code HSET}, which keeps the key's. A value
+ * the cache compressed ({@link CacheValueCodec}) is read decoded and written back compressed.
  */
 final class RedisTokenStore implements TokenStore {
   static final int SCAN_COUNT = 1000;
+  // A compressed value stays compressed whatever threshold the servers run with.
+  private static final int COMPRESS_WHEN_SMALLER = 1;
   // PTTL is 0 for a key that expires at the script's frozen clock while GET still returns it; a
   // SET without PX would make it permanent, so that case is a lost race.
   private static final String STRING_CAS =
@@ -100,32 +104,60 @@ final class RedisTokenStore implements TokenStore {
 
   @Override
   public Optional<StoredText> reread(Location at) {
-    String key = String.valueOf(at.keyValues().getFirst());
-    String text = at.container().isEmpty() ? commands.get(key) : commands.hget(key, at.container());
-    return Optional.ofNullable(text).map(it -> StoredText.writable(at, it, Encoding.TEXT));
+    return Optional.ofNullable(stored(at))
+        .map(it -> StoredText.writable(at, decoded(it), Encoding.TEXT));
   }
 
+  /**
+   * A compressed value is compared decoded with what was read; the script then guards the stored
+   * form, so a change in between still loses the race.
+   */
   @Override
   public boolean compareAndSet(StoredText read, String replacement) {
-    String key = String.valueOf(read.at().keyValues().getFirst());
+    String stored = stored(read.at());
+    if (!CacheValueCodec.isCompressed(stored)) {
+      return compareAndSetStored(read.at(), read.text(), replacement);
+    }
+    return read.text().equals(decoded(stored))
+        && compareAndSetStored(
+            read.at(), stored, CacheValueCodec.encode(replacement, COMPRESS_WHEN_SMALLER));
+  }
+
+  private boolean compareAndSetStored(Location at, String expected, String replacement) {
+    String key = String.valueOf(at.keyValues().getFirst());
     Long written =
-        read.at().container().isEmpty()
+        at.container().isEmpty()
             ? commands.eval(
-                STRING_CAS, ScriptOutputType.INTEGER, new String[] {key}, read.text(), replacement)
+                STRING_CAS, ScriptOutputType.INTEGER, new String[] {key}, expected, replacement)
             : commands.eval(
                 HASH_CAS,
                 ScriptOutputType.INTEGER,
                 new String[] {key},
-                read.at().container(),
-                read.text(),
+                at.container(),
+                expected,
                 replacement);
     return written != null && written == 1L;
+  }
+
+  private String stored(Location at) {
+    String key = String.valueOf(at.keyValues().getFirst());
+    return at.container().isEmpty() ? commands.get(key) : commands.hget(key, at.container());
+  }
+
+  /** A value that does not decode stays as stored: the servers evict it unread. */
+  private static String decoded(String stored) {
+    try {
+      return CacheValueCodec.decode(stored);
+    } catch (IllegalArgumentException e) {
+      return stored;
+    }
   }
 
   private Stream<StoredText> valuesOf(String key) {
     return switch (commands.type(key)) {
       case STRING -> Stream.ofNullable(commands.get(key))
-          .map(text -> StoredText.writable(Location.ofRedis(key, ""), text, Encoding.TEXT));
+          .map(
+              text -> StoredText.writable(Location.ofRedis(key, ""), decoded(text), Encoding.TEXT));
       case HASH -> hashFields(key);
       case LIST -> members(key, LIST, commands.lrange(key, 0, -1));
       case SET -> members(
@@ -152,7 +184,9 @@ final class RedisTokenStore implements TokenStore {
                 .map(
                     field ->
                         StoredText.writable(
-                            Location.ofRedis(key, field.getKey()), field.getValue(), Encoding.TEXT))
+                            Location.ofRedis(key, field.getKey()),
+                            decoded(field.getValue()),
+                            Encoding.TEXT))
                 .toList())
         .stream();
   }
