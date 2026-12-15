@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -100,12 +101,15 @@ public class TestSuiteReindexIT {
     // Not the seeded default (100), so the run must take the batch size it is given.
     AppRunRecord run = reindex(Map.of("entities", List.of(Entity.TABLE), "batchSize", 200));
 
+    assertNotNull(run.getConfig(), () -> "no config on the run: " + run);
+    assertEquals(200, ((Number) run.getConfig().get("batchSize")).intValue());
     awaitIndexed(TABLE_INDEX, table.getId());
     // The doc's return alone could be a late live write; the run must report writing tables.
     assertTrue(tableSuccessRecords(run) > 0, () -> "the run indexed no tables: " + run);
   }
 
   private static int tableSuccessRecords(AppRunRecord run) {
+    assertNotNull(run.getSuccessContext(), () -> "no success context: " + run);
     StepStats tables =
         run.getSuccessContext()
             .getStats()

@@ -312,26 +312,7 @@ describe('Table constraints', suiteTimeout(90_000), () => {
     ]);
     await save(server);
 
-    // A diff of the five-item list against the two that remain: the trailing
-    // three go, and the first two are rewritten in place as the dist and sort
-    // keys.
-    expect(server.patches[1]).toEqual([
-      { op: 'remove', path: '/tableConstraints/4' },
-      { op: 'remove', path: '/tableConstraints/3' },
-      { op: 'remove', path: '/tableConstraints/2' },
-      {
-        op: 'replace',
-        path: '/tableConstraints/1/constraintType',
-        value: ConstraintType.SortKey,
-      },
-      { op: 'replace', path: '/tableConstraints/1/columns/1', value: COLUMN_4 },
-      { op: 'replace', path: '/tableConstraints/1/columns/0', value: COLUMN_3 },
-      {
-        op: 'replace',
-        path: '/tableConstraints/0/constraintType',
-        value: ConstraintType.DistKey,
-      },
-    ]);
+    // The saved state, not the patch ops the diff library chose to get there.
     expect(constraintsOf(server)).toEqual([
       { columns: [COLUMN_1, COLUMN_2], constraintType: ConstraintType.DistKey },
       { columns: [COLUMN_3, COLUMN_4], constraintType: ConstraintType.SortKey },
