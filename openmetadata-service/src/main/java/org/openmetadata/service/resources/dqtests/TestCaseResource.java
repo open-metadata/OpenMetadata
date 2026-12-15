@@ -125,6 +125,9 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
   public static final String COLLECTION_PATH = "/v1/dataQuality/testCases/";
   private static final List<MetadataOperation> VIEW_TESTS_ONLY =
       List.of(MetadataOperation.VIEW_TESTS);
+  // The followed tables go into one terms query, which Elasticsearch refuses past
+  // index.max_terms_count (65,536 by default): the read stops well short of it.
+  static final int MAX_FOLLOWED_TABLES = 10_000;
   private final TestCaseMapper mapper = new TestCaseMapper();
   private final TestCaseResultMapper testCaseResultMapper = new TestCaseResultMapper();
   static final String FIELDS =
@@ -521,7 +524,10 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
           @QueryParam("createdBy")
           String createdBy,
       @Parameter(
-              description = "Filter test cases by entities followed by a user",
+              description =
+                  "Filter test cases on the tables a user follows. Only the first "
+                      + MAX_FOLLOWED_TABLES
+                      + " followed tables are considered.",
               schema = @Schema(type = "string"))
           @QueryParam("followedBy")
           String followedBy,
@@ -1871,12 +1877,16 @@ public class TestCaseResource extends EntityResource<TestCase, TestCaseRepositor
   // updated by a later follow. So the tables are read from the follow relationship itself.
   private static String followedTableIds(String followedBy) {
     UUID followerId = UUID.fromString(resolveUserOrTeamIds(followedBy, false));
-    return Entity.getCollectionDAO()
-        .relationshipDAO()
-        .findTo(followerId, Entity.USER, Relationship.FOLLOWS.ordinal(), Entity.TABLE)
-        .stream()
-        .map(table -> table.getId().toString())
-        .collect(Collectors.joining(","));
+    return String.join(
+        ",",
+        Entity.getCollectionDAO()
+            .relationshipDAO()
+            .findToIdsWithLimit(
+                followerId,
+                Entity.USER,
+                Relationship.FOLLOWS.ordinal(),
+                Entity.TABLE,
+                MAX_FOLLOWED_TABLES));
   }
 
   private static void validateTimestamps(Long startTimestamp, Long endTimestamp) {
