@@ -94,14 +94,15 @@ const rowOf = ([name, displayName, description]: string[]) =>
 const EXPECTED_ROWS = [GLOSSARY_HEADER, ...TERMS.map(rowOf)];
 
 /**
- * The export as EntityCsv writes it: every value with a comma or a quote
- * quoted, inner quotes doubled.
+ * The rows escaped by hand the way EntityCsv escapes an export: every value
+ * with a comma or a quote quoted, inner quotes doubled. Not a captured server
+ * export, so it pins the escaping rule, not the server's output.
  */
 const quote = (value: string) =>
   /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-const SERVER_EXPORT = EXPECTED_ROWS.map((row) => row.map(quote).join(',')).join(
-  '\n'
-);
+const HAND_ESCAPED_EXPORT = EXPECTED_ROWS.map((row) =>
+  row.map(quote).join(',')
+).join('\n');
 
 const SOURCE = glossaryOf('QuotesCommas', 81);
 const TARGET = glossaryOf('QuotesCommasTarget', 82);
@@ -110,7 +111,7 @@ const TARGET = glossaryOf('QuotesCommasTarget', 82);
 const openGlossary = async (glossary: typeof SOURCE) => {
   const socket = pushSocket();
   const csv = serveCsvImport(GLOSSARY_HEADER, () => ENTITY_CREATED, socket);
-  const exports = serveCsvExport(socket, () => SERVER_EXPORT);
+  const exports = serveCsvExport(socket, () => HAND_ESCAPED_EXPORT);
   serveGlossaryPage([
     { glossary: SOURCE, terms: [] },
     { glossary: TARGET, terms: [] },
@@ -215,8 +216,8 @@ describe('Glossary CSV with quotes and commas', suiteTimeout(180_000), () => {
       ]);
   });
 
-  test('an export escaped as the server escapes it imports the same into another glossary', async () => {
+  test('a CSV escaped by EntityCsv’s rule imports the same rows into another glossary', async () => {
     const target = await openGlossary(TARGET);
-    await importCsv(target.csv, TARGET, SERVER_EXPORT);
+    await importCsv(target.csv, TARGET, HAND_ESCAPED_EXPORT);
   });
 });

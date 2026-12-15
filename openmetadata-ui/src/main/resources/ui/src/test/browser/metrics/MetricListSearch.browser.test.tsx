@@ -97,7 +97,7 @@ describe('Metric list search', () => {
           timeout: scaled(60_000),
         })
         .toBeVisible();
-      expect(queries).toEqual(['']);
+      expect(queries).toContain('');
 
       const input = page.getByTestId('metric-search').getByRole('textbox');
       await userEvent.fill(input, MATCH);

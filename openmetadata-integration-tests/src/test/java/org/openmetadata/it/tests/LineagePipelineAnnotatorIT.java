@@ -64,6 +64,8 @@ public class LineagePipelineAnnotatorIT {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final int RESHAPE_ATTEMPTS = 5;
+  private static final String UPSTREAM_EDGES = "upstreamEdges";
+  private static final String DOWNSTREAM_EDGES = "downstreamEdges";
   private OpenMetadataClient client;
   private TestNamespace namespace;
 
@@ -131,7 +133,7 @@ public class LineagePipelineAnnotatorIT {
   @Test
   void entityLineage_PipelineAnnotationPreservedOnEdge() throws Exception {
     JsonNode downstreamEdges =
-        searchLineage(table.getFullyQualifiedName(), "table", 0, 1).get("downstreamEdges");
+        searchLineage(table.getFullyQualifiedName(), "table", 0, 1).get(DOWNSTREAM_EDGES);
 
     assertNotNull(downstreamEdges, "downstreamEdges should not be null");
     assertTrue(
@@ -234,6 +236,10 @@ public class LineagePipelineAnnotatorIT {
 
   /** The "fromId->toId" pairs of the service view's edges, filtered to one service node. */
   private Set<String> platformServiceEdgesInto(String serviceId) throws Exception {
+    return edgePairs(platformServiceView(serviceId));
+  }
+
+  private JsonNode platformServiceView(String serviceId) throws Exception {
     String filter =
         "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"id.keyword\":\"" + serviceId + "\"}}]}}}";
     RequestOptions options =
@@ -241,21 +247,24 @@ public class LineagePipelineAnnotatorIT {
             .queryParam("view", "service")
             .queryParam("query_filter", filter)
             .build();
-    JsonNode result =
-        MAPPER.readTree(
-            client
-                .getHttpClient()
-                .executeForString(HttpMethod.GET, "/v1/lineage/getPlatformLineage", null, options));
+    return MAPPER.readTree(
+        client
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, "/v1/lineage/getPlatformLineage", null, options));
+  }
+
+  private static Set<String> edgePairs(JsonNode lineage) {
     Set<String> pairs = new HashSet<>();
-    for (String side : List.of("upstreamEdges", "downstreamEdges")) {
-      for (JsonNode edge : result.path(side)) {
-        pairs.add(
-            edge.path("fromEntity").path("id").asText()
-                + "->"
-                + edge.path("toEntity").path("id").asText());
-      }
+    for (String side : List.of(UPSTREAM_EDGES, DOWNSTREAM_EDGES)) {
+      lineage.path(side).forEach(edge -> pairs.add(edgePair(edge)));
     }
     return pairs;
+  }
+
+  private static String edgePair(JsonNode edge) {
+    return edge.path("fromEntity").path("id").asText()
+        + "->"
+        + edge.path("toEntity").path("id").asText();
   }
 
   private JsonNode searchLineageNodes(String fqn, String type, int upDepth, int downDepth)

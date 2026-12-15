@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,7 @@ public class TestSuiteReindexIT {
 
   private static final String TEST_SUITE_INDEX = "openmetadata_test_suite_search_index";
   private static final String TABLE_INDEX = "openmetadata_table_search_index";
+  private static final long NO_SEQ_NO = -1L;
   private static final Set<String> SUCCESS_STATUSES = Set.of("success", "completed");
 
   private static ServerHandle server;
@@ -75,8 +77,8 @@ public class TestSuiteReindexIT {
   /**
    * A run scoped to tables with its own batch size (what the Search Indexing app's "Run now" sends
    * after the configuration is narrowed to Table) completes and writes the table back to the table
-   * index. Creating the table indexes it live, so its doc is removed first: only the run can bring
-   * it back.
+   * index. Creating the table indexes it live, so the test waits for those writes to stop before
+   * removing its doc: after that, only the run can bring it back.
    */
   @Test
   void reindexScopedToTablesWithBatchSizeSucceeds(TestNamespace ns) throws Exception {
@@ -88,12 +90,48 @@ public class TestSuiteReindexIT {
     Table table =
         TableTestFactory.createSimple(
             ns, DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName());
-    awaitIndexed(TABLE_INDEX, table.getId());
+    awaitLiveIndexingSettled(TABLE_INDEX, table.getId());
     removeDoc(TABLE_INDEX, table.getId());
 
     reindex(Map.of("entities", List.of(Entity.TABLE), "batchSize", 100));
 
     awaitIndexed(TABLE_INDEX, table.getId());
+  }
+
+  /**
+   * Waits until the doc exists and its sequence number holds across a poll interval, so no live
+   * indexing write for the new table is still in flight when the doc is removed.
+   */
+  private static void awaitLiveIndexingSettled(String index, UUID id) throws Exception {
+    AtomicLong previousSeqNo = new AtomicLong(NO_SEQ_NO);
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      Awaitility.await(id + " live indexing settled in " + index)
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(5))
+          .ignoreExceptions()
+          .until(
+              () -> {
+                long seqNo = docSeqNo(searchClient, index, id);
+                return seqNo != NO_SEQ_NO && seqNo == previousSeqNo.getAndSet(seqNo);
+              });
+    }
+  }
+
+  private static long docSeqNo(Rest5Client searchClient, String index, UUID id) throws Exception {
+    searchClient.performRequest(new Request("POST", "/" + index + "/_refresh"));
+    Request request = new Request("POST", "/" + index + "/_search");
+    request.setJsonEntity(
+        "{\"seq_no_primary_term\": true, \"query\": {\"term\": {\"_id\": \"%s\"}}}".formatted(id));
+    String body =
+        new String(
+            searchClient.performRequest(request).getEntity().getContent().readAllBytes(),
+            StandardCharsets.UTF_8);
+    return JsonUtils.readTree(body)
+        .path("hits")
+        .path("hits")
+        .path(0)
+        .path("_seq_no")
+        .asLong(NO_SEQ_NO);
   }
 
   private static void removeDoc(String index, UUID id) throws Exception {

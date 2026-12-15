@@ -102,10 +102,14 @@ public class SearchIndexImmenseTermIT {
   @Test
   void immenseTermDeepTableIndexesAndInLimitColumnNameFindsIt(TestNamespace ns) throws Exception {
     String token = lettersToken();
+    String descriptionToken = "deeptable" + token;
     String searchableColumnName = "findablecol" + token;
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
     CreateTable request = new CreateTable();
     request.setName(ns.prefix("deep-table") + token);
+    // The namespaced name shares its run/class prefix with every table here, so it can rank
+    // below the top 10; a unique letters-only description term finds this table alone.
+    request.setDescription(descriptionToken);
     request.setDatabaseSchema(schema.getFullyQualifiedName());
     request.setColumns(
         List.of(
@@ -116,7 +120,7 @@ public class SearchIndexImmenseTermIT {
                 .withDataLength(64)));
     Table table = SdkClients.adminClient().tables().create(request);
 
-    awaitSearchable(TABLE_ASSET_TYPE, request.getName(), table.getId().toString());
+    awaitSearchable(TABLE_ASSET_TYPE, descriptionToken, table.getId().toString());
     awaitSearchable(TABLE_ASSET_TYPE, searchableColumnName, table.getId().toString());
   }
 

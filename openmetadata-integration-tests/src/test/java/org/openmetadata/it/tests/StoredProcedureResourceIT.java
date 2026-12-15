@@ -657,7 +657,7 @@ public class StoredProcedureResourceIT
 
     assertEquals(
         List.of(created.getId()), response.getData().stream().map(StoredProcedure::getId).toList());
-    assertNotNull(response.getData().get(0).getService());
-    assertEquals(service.getId(), response.getData().get(0).getService().getId());
+    assertNotNull(response.getData().getFirst().getService());
+    assertEquals(service.getId(), response.getData().getFirst().getService().getId());
   }
 }
