@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -28,6 +29,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.tests.ActivityResourceIT.ActivityEventList;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -116,6 +118,8 @@ class ActivityFeedPipelineIT {
    * The system alert records the same change later; a second entry on this test's table is harmless.
    */
   private static EventSubscription activityFeedFor(final TestNamespace ns, final Table table) {
+    assumeFalse(
+        OssTestServer.isExternalMode(), "Creates the alert copy inside the embedded server");
     final EventSubscription system =
         Entity.getEntityByName(Entity.EVENT_SUBSCRIPTION, SYSTEM_ALERT, "", Include.NON_DELETED);
     final EventSubscription copy = JsonUtils.deepCopy(system, EventSubscription.class);
