@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -937,7 +938,7 @@ class AIContextBuilderTest {
   }
 
   @Test
-  void linkedDocuments_shareTheAssetsPillCapAndReadAtMostTwentyDocuments() {
+  void linkedDocuments_shareTheAssetsPillCap() {
     List<ContextFile> documents =
         IntStream.range(0, 25).mapToObj(i -> document(null, null)).toList();
     List<ContextMemory> own =
@@ -960,9 +961,32 @@ class AIContextBuilderTest {
                 }),
             pills -> pills);
 
-    assertEquals(20, asked.size());
+    assertEquals(25, asked.size());
     assertEquals(20, selected.size());
     assertEquals(own, selected.subList(0, 15));
+  }
+
+  @Test
+  void linkedDocuments_reachApprovedPillsOfDocumentsPastTheFirstTwenty() {
+    List<ContextFile> documents =
+        IntStream.range(0, 25).mapToObj(i -> document(null, null)).toList();
+    Set<UUID> withApproved =
+        documents.subList(20, 25).stream().map(ContextFile::getId).collect(Collectors.toSet());
+
+    List<ContextMemory> selected =
+        AIContextBuilder.pillsForContext(
+            AIContextBuilder.withLinkedDocumentPills(
+                List.of(),
+                documents,
+                files -> files,
+                ids ->
+                    ids.stream()
+                        .filter(withApproved::contains)
+                        .map(id -> pill("doc-" + id, ContextMemoryStatus.APPROVED))
+                        .toList()),
+            pills -> pills);
+
+    assertEquals(5, selected.size());
   }
 
   @Test

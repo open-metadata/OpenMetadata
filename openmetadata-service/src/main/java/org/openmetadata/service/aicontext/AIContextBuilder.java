@@ -1087,10 +1087,7 @@ public class AIContextBuilder {
       Function<List<UUID>, List<ContextMemory>> extractedPills) {
     List<ContextFile> live =
         linkedDocuments.stream().filter(file -> !Boolean.TRUE.equals(file.getDeleted())).toList();
-    List<UUID> documentIds =
-        capList(openableByCaller.apply(live), MAX_ARTICLES).stream()
-            .map(ContextFile::getId)
-            .toList();
+    List<UUID> documentIds = openableByCaller.apply(live).stream().map(ContextFile::getId).toList();
     Map<UUID, ContextMemory> pills = new LinkedHashMap<>();
     attached.forEach(pill -> pills.putIfAbsent(pill.getId(), pill));
     if (!documentIds.isEmpty()) {
@@ -1153,27 +1150,31 @@ public class AIContextBuilder {
     return openable;
   }
 
-  /** Pills extracted from the documents ({@code contextFile --MENTIONED_IN--> contextMemory}). */
+  /**
+   * Approved, live pills extracted from the documents ({@code contextFile --MENTIONED_IN-->
+   * contextMemory}), newest first. The query filters the status, so unapproved candidates cannot
+   * fill the scan window.
+   */
   private List<ContextMemory> extractedPills(List<UUID> documentIds) {
     List<EntityReference> refs = new ArrayList<>();
     try {
       Entity.getCollectionDAO()
-          .relationshipDAO()
-          .findToBatch(
+          .contextMemoryDAO()
+          .listExtractedFromFiles(
               documentIds.stream().map(UUID::toString).toList(),
               Relationship.MENTIONED_IN.ordinal(),
-              Entity.CONTEXT_FILE,
-              Entity.CONTEXT_MEMORY)
+              ContextMemoryStatus.APPROVED.value(),
+              MAX_PILLS_SCANNED)
           .forEach(
-              edge ->
+              id ->
                   refs.add(
                       new EntityReference()
-                          .withId(UUID.fromString(edge.getToId()))
+                          .withId(UUID.fromString(id))
                           .withType(Entity.CONTEXT_MEMORY)));
     } catch (Exception e) {
       LOG.warn("AIContext: failed to list document pills for {}: {}", fqn, e.getMessage());
     }
-    return refs.isEmpty() ? List.of() : loadPills(refs.stream().distinct().toList());
+    return refs.isEmpty() ? List.of() : loadPills(refs);
   }
 
   private static ContextFileRepository contextFileRepository() {

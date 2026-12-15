@@ -195,6 +195,31 @@ public class AIContextKnowledgeAuthorizationIT {
     }
   }
 
+  @Test
+  void assetContext_findsAnApprovedPillAmongManyUnapprovedOnesOfALinkedDocument(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Deque<CleanupStep> cleanup = new ArrayDeque<>();
+    try {
+      String p = ns.shortPrefix();
+      Table table =
+          createTable(
+              admin, p + "_t", createSchema(ns, cleanup), createDomain(admin, p + "_d", cleanup));
+      EntityReference document = linkedDocument(ns, "large-doc", null, table, admin);
+      for (int i = 0; i < 101; i++) {
+        extractedPill(ns, document, ContextMemoryStatus.UNPROCESSED);
+      }
+      // Sorts after every other id, so a cap applied before the status filter would cut it.
+      UUID lastId = UUID.fromString("ffffffff" + UUID.randomUUID().toString().substring(8));
+      ContextMemory approved = extractedPill(ns, document, ContextMemoryStatus.APPROVED, lastId);
+
+      assertTrue(
+          articleFqns(assetContext(admin, table)).contains(approved.getFullyQualifiedName()));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
   private static Set<String> articleFqns(JsonNode context) {
     Set<String> fqns = new TreeSet<>();
     context.path("articles").forEach(item -> fqns.add(item.path("fullyQualifiedName").asText()));
@@ -234,10 +259,15 @@ public class AIContextKnowledgeAuthorizationIT {
 
   private static ContextMemory extractedPill(
       TestNamespace ns, EntityReference source, ContextMemoryStatus status) {
+    return extractedPill(ns, source, status, UUID.randomUUID());
+  }
+
+  private static ContextMemory extractedPill(
+      TestNamespace ns, EntityReference source, ContextMemoryStatus status, UUID id) {
     String name = ns.prefix("pill-" + UUID.randomUUID());
     ContextMemory memory =
         new ContextMemory()
-            .withId(UUID.randomUUID())
+            .withId(id)
             .withName(name)
             .withFullyQualifiedName(name)
             .withTitle("What is the refund window?")
