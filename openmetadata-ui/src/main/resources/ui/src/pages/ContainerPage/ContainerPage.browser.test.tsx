@@ -378,6 +378,12 @@ describe('Container page', suiteTimeout(120_000), () => {
       await entityPage.reload();
 
       await expect.element(headerName()).toHaveTextContent(middle.name);
+      // The live children have loaded, so the leaf's absence means something.
+      await expect
+        .poll(() => listed(entityPage.childRequests()))
+        .toBe(
+          `/api/v1/containers/name/${middle.fullyQualifiedName}/children|non-deleted`
+        );
       await expect.element(childRow(leaf)).not.toBeInTheDocument();
 
       await userEvent.click(page.getByTestId('show-deleted'));
