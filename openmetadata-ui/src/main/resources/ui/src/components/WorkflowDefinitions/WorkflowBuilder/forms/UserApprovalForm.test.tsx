@@ -55,21 +55,6 @@ const nodeWithStrategy = (strategy?: EmptyAssigneeStrategy): Node => ({
   },
 });
 
-const nodeWithOwnersFirst = (strategy: EmptyAssigneeStrategy): Node => ({
-  ...node,
-  data: {
-    ...node.data,
-    config: {
-      ...node.data.config,
-      assignees: {
-        ...node.data.config.assignees,
-        cascadeOwners: true,
-        emptyAssigneeStrategy: strategy,
-      },
-    },
-  },
-});
-
 const renderForm = (
   formNode: Node,
   onSave = jest.fn(),
@@ -174,7 +159,7 @@ describe('UserApprovalForm', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('offers approve automatically first, then assign to admins and the service and domain owner options, not keep open', async () => {
+  it('offers approve automatically first, then assign to admins and the owner fallbacks, not keep open', async () => {
     renderForm(nodeWithStrategy(EmptyAssigneeStrategy.None));
 
     fireEvent.click(strategyTrigger());
@@ -185,8 +170,8 @@ describe('UserApprovalForm', () => {
     ).toEqual([
       'label.approve-automatically',
       'label.assign-to-admins',
-      'label.owners-then-approve-automatically',
-      'label.owners-then-assign-to-admins',
+      'label.service-and-domain-owners-then-admins',
+      'label.domain-owners-then-admins',
     ]);
   });
 
@@ -201,8 +186,8 @@ describe('UserApprovalForm', () => {
     ).toEqual([
       'label.approve-automatically',
       'label.assign-to-admins',
-      'label.owners-then-approve-automatically',
-      'label.owners-then-assign-to-admins',
+      'label.service-and-domain-owners-then-admins',
+      'label.domain-owners-then-admins',
       'label.keep-open-unassigned',
     ]);
   });
@@ -237,113 +222,58 @@ describe('UserApprovalForm', () => {
     );
   });
 
-  it('shows a step that asks service and domain owners before the admins and explains it', () => {
-    renderForm(nodeWithOwnersFirst(EmptyAssigneeStrategy.AssignAdmins));
-
-    expect(strategyTrigger()).toHaveTextContent(
-      'label.owners-then-assign-to-admins'
-    );
-    expect(
-      screen.getByText(
-        'message.cascade-owners-hint message.empty-assignee-strategy-assign-admins-hint'
-      )
-    ).toBeInTheDocument();
-  });
-
-  it('does not explain the service and domain owner step when a step does not ask them', () => {
-    renderForm(nodeWithStrategy(EmptyAssigneeStrategy.AssignAdmins));
-
-    expect(
-      screen.queryByText(/message\.cascade-owners-hint/)
-    ).not.toBeInTheDocument();
-  });
-
-  it('still offers keep open after service and domain owners on a step that stores it', async () => {
-    renderForm(nodeWithOwnersFirst(EmptyAssigneeStrategy.Wait));
-
-    expect(strategyTrigger()).toHaveTextContent(
-      'label.owners-then-keep-open-unassigned'
-    );
-
-    fireEvent.click(strategyTrigger());
-    await screen.findAllByRole('option');
-
-    expect(
-      screen.getAllByRole('option').map((option) => option.textContent)
-    ).toContain('label.owners-then-keep-open-unassigned');
-  });
-
-  it('says a task workflow keeps the task open when service and domain owners resolve no one', () => {
-    const taskWorkflow = {
-      name: 'SuggestionTaskWorkflow',
-      description: 'Task workflow',
-      trigger: { type: Type.NoOp },
-    } as WorkflowDefinition;
-    renderForm(
-      nodeWithOwnersFirst(EmptyAssigneeStrategy.None),
-      jest.fn(),
-      '/?mode=view',
-      taskWorkflow
-    );
-
-    expect(strategyTrigger()).toHaveTextContent(
-      'label.owners-then-keep-open-unassigned'
-    );
-    expect(
-      screen.getByText(
-        'message.cascade-owners-hint message.empty-assignee-strategy-wait-hint'
-      )
-    ).toBeInTheDocument();
-  });
-
   it.each([
-    ['none', 'label.approve-automatically', false, EmptyAssigneeStrategy.None],
     [
-      'assignAdmins',
-      'label.assign-to-admins',
-      false,
-      EmptyAssigneeStrategy.AssignAdmins,
+      EmptyAssigneeStrategy.ServiceAndDomainOwners,
+      'label.service-and-domain-owners-then-admins',
+      'message.empty-assignee-strategy-service-and-domain-owners-hint',
     ],
     [
-      'owners-then-none',
-      'label.owners-then-approve-automatically',
-      true,
-      EmptyAssigneeStrategy.None,
-    ],
-    [
-      'owners-then-assignAdmins',
-      'label.owners-then-assign-to-admins',
-      true,
-      EmptyAssigneeStrategy.AssignAdmins,
+      EmptyAssigneeStrategy.DomainOwners,
+      'label.domain-owners-then-admins',
+      'message.empty-assignee-strategy-domain-owners-hint',
     ],
   ])(
-    'saves the %s option as both settings',
-    async (optionId, label, cascadeOwners, strategy) => {
+    'shows a step that stores the %s strategy and explains it',
+    (strategy, label, hint) => {
+      renderForm(nodeWithStrategy(strategy));
+
+      expect(strategyTrigger()).toHaveTextContent(label);
+      expect(screen.getByText(hint)).toBeInTheDocument();
+    }
+  );
+
+  it.each([
+    [
+      'label.service-and-domain-owners-then-admins',
+      EmptyAssigneeStrategy.ServiceAndDomainOwners,
+    ],
+    ['label.domain-owners-then-admins', EmptyAssigneeStrategy.DomainOwners],
+  ])(
+    'saves the %s option as the strategy, without the removed cascadeOwners',
+    async (label, strategy) => {
       const onSave = jest.fn();
-      // Starts from a stored choice none of the options match, so every pick is a change.
-      renderForm(nodeWithOwnersFirst(EmptyAssigneeStrategy.Wait), onSave);
+      const legacyNode = nodeWithStrategy(EmptyAssigneeStrategy.None);
+      // A definition stored or opened before 2.1.2 still carries the removed flag.
+      (
+        legacyNode.data.config.assignees as Record<string, unknown>
+      ).cascadeOwners = true;
+      renderForm(legacyNode, onSave);
 
       fireEvent.click(strategyTrigger());
       const option = await screen.findByRole('option', { name: label });
 
       expect(
-        screen.getByTestId(`user-approval-empty-assignee-strategy-${optionId}`)
+        screen.getByTestId(`user-approval-empty-assignee-strategy-${strategy}`)
       ).toBe(option);
 
       fireEvent.click(option);
       fireEvent.click(screen.getByTestId('save-node-configuration-button'));
 
-      expect(onSave).toHaveBeenCalledWith(
-        'Approve0',
-        expect.objectContaining({
-          config: expect.objectContaining({
-            assignees: expect.objectContaining({
-              cascadeOwners,
-              emptyAssigneeStrategy: strategy,
-            }),
-          }),
-        })
-      );
+      const assignees = onSave.mock.calls[0][1].config.assignees;
+
+      expect(assignees.emptyAssigneeStrategy).toBe(strategy);
+      expect(assignees).not.toHaveProperty('cascadeOwners');
     }
   );
 

@@ -10,6 +10,8 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import axios, { Axios, AxiosRequestConfig } from 'axios';
+
 // Every /api request the page has sent and not yet seen answered, counted
 // where the page sends it. MSW's worker events arrive later, through the
 // service worker; a request started while setup.ts unmounts a page (the
@@ -42,6 +44,22 @@ globalThis.fetch = (input, init) => {
 
   return nativeFetch(input, init).finally(end);
 };
+
+// Count an axios request from the moment the page asks for it, not only from
+// its XHR send: the app's auth interceptor awaits the token (a service-worker
+// round trip that can take seconds) before axios sends. Counted only at send,
+// such a request looked idle, so setup.ts reset the handlers and it was
+// reported unhandled in whichever test ran next. `get`/`post`/… call
+// `this.request`, so the prototype is where every app request passes.
+const nativeRequest = axios.Axios.prototype.request;
+axios.Axios.prototype.request = function (
+  this: Axios,
+  config: AxiosRequestConfig
+) {
+  const end = track(this.getUri(config));
+
+  return nativeRequest.call(this, config).finally(end);
+} as Axios['request'];
 
 // axios sends through XMLHttpRequest.
 const requestUrls = new WeakMap<XMLHttpRequest, string | URL>();

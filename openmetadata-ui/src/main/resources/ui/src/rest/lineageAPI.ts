@@ -76,6 +76,44 @@ export const exportLineageAsync = async (
   return response.data;
 };
 
+export const exportColumnImpactAsync = async ({
+  fqn,
+  entityType,
+  direction,
+  depth,
+  queryFilter,
+  columnFilter,
+  startTime,
+  endTime,
+}: {
+  fqn: string;
+  entityType: string;
+  direction: LineageDirection;
+  depth: number;
+  queryFilter?: string;
+  columnFilter?: string;
+  startTime?: number;
+  endTime?: number;
+}) => {
+  const response = await APIClient.get<CSVExportResponse>(
+    '/lineage/exportColumnImpactAsync',
+    {
+      params: {
+        fqn,
+        type: entityType,
+        direction,
+        depth,
+        query_filter: queryFilter,
+        column_filter: columnFilter,
+        startTime,
+        endTime,
+      },
+    }
+  );
+
+  return response.data;
+};
+
 /**
  * A filter's options over the whole lineage within the given depths, rather than
  * over the nodes already drawn. Same response shape as `/search/aggregate`.

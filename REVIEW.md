@@ -140,6 +140,14 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   - both halves of a paired operation (follower add **and** remove);
   - totals: compute `total` after RBAC filtering, or it reveals how many hits were hidden;
   - background jobs: `ImpersonationContext` is a thread-local and is not copied into jobs.
+- **A returned document is decided by what it names, not only by whether it may be returned.** A
+  search hit, lineage node or other stored document can carry other assets inside it: an
+  `upstreamLineage` entry's upstream asset, an embedded pipeline or stored procedure, the column
+  mappings of an edge, and its SQL, which may be stored apart from the entry (`lineageSqlQueries`). When the caller's reads are filtered, each such reference the caller
+  may not view goes with everything that describes it. Decide them through the shared rule
+  (`UpstreamLineageEntries` via `SearchLineagePermissionFilter`), in one batch per response, not per
+  hit and not in a new copy of the rule
+  (ADR:2026-12-11-search-hits-name-only-the-lineage-the-caller-can-view).
 - **Guards fail closed.** A guard rejects, or treats the caller as unprivileged, when its key input
   is absent:
   - an optional `type` parameter;

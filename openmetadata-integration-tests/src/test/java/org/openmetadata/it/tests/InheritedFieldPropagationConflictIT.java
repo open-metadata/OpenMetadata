@@ -181,8 +181,10 @@ public class InheritedFieldPropagationConflictIT {
             () -> assertEquals(Map.of(), childrenWithoutOwner(tables, owner.getId().toString())));
 
     long queuedAt = System.currentTimeMillis();
+    DatabaseSchema queuedSchema =
+        Entity.getEntity(Entity.DATABASE_SCHEMA, schema.getId(), "owners", Include.ALL);
     SearchIndexRetryQueue.enqueueWithPropagation(
-        Entity.getEntity(Entity.DATABASE_SCHEMA, schema.getId(), "owners", Include.ALL),
+        queuedSchema,
         new ChangeDescription()
             .withPreviousVersion(schema.getVersion())
             .withFieldsAdded(List.of())

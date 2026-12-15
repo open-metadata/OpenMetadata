@@ -1737,6 +1737,9 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
       Channels.closeTransports();
       RdfUpdater.stop();
       AsyncService.getInstance().shutdown();
+      // Before the lanes close: the refresh's queued changes go to the retry queue and the one in
+      // progress stops, so its lane parts still queued are shed with the rest.
+      closeChildChunkAccessRefresh();
       EntityLifecycleEventDispatcher.getInstance().shutdown();
       AppScheduler.shutDown();
       // Before RDF teardown: closing the engine can still fire workflow listeners that write
@@ -1744,6 +1747,13 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
       WorkflowHandler.shutDown();
       RdfUpdater.disable();
       LOG.info("Stopping the application");
+    }
+  }
+
+  private static void closeChildChunkAccessRefresh() {
+    SearchRepository searchRepository = Entity.getSearchRepository();
+    if (searchRepository != null) {
+      searchRepository.closeChildChunkAccessRefresh();
     }
   }
 

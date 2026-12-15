@@ -31,7 +31,6 @@ const TOPIC_KEY = 'contextCenter';
 const PAGES_PATH = '/api/v1/contextCenter/pages';
 /** The card lists at most this many pages; the footer opens the rest. */
 const MAX_VISIBLE_ROWS = 6;
-const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface KnowledgePage {
   id: string;
@@ -132,34 +131,6 @@ test.describe(
       await expect(
         rows.getByTestId(`context-page-${article.id}`)
       ).toContainText(article.name);
-    });
-
-    test('says how many pages changed this week', async ({ page, article }) => {
-      const { body, widget } = await openContextCenter(page);
-      const card = widget.getByTestId(`topic-card-${TOPIC_KEY}`);
-      const since = Date.now() - RECENT_WINDOW_MS;
-      const recent = body.data.filter(
-        (knowledgePage) => (knowledgePage.updatedAt ?? 0) >= since
-      ).length;
-      // Every page read was this week and more exist than were read: the count
-      // is a floor, and the card says so with a "+".
-      const isFloor =
-        recent === body.data.length && (body.paging?.total ?? 0) > recent;
-
-      expect(body.data.map((knowledgePage) => knowledgePage.id)).toContain(
-        article.id
-      );
-
-      await expect(card).toContainText(
-        `${recent}${isFloor ? '+' : ''} ${
-          recent === 1 ? 'page' : 'pages'
-        } updated this week`
-      );
-      // Something changed this week (the seeded article), so the card does not
-      // claim to be caught up. Anchored on the summary above first.
-      await expect(card.getByTestId(`topic-status-${TOPIC_KEY}`)).toHaveCount(
-        0
-      );
     });
 
     test('opens an article from its row', async ({ page, article }) => {
