@@ -1,0 +1,24 @@
+{
+  "$id": "https://open-metadata.org/schema/entity/services/ingestionPipelines/ingestionPipelineCheckpointSummary.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IngestionPipelineCheckpointSummary",
+  "description": "IngestionPipelineCheckpointSummary for database Auto Classification restart recovery.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpointSummary",
+  "properties": {
+    "completedCount": {
+      "type": "integer",
+      "existingJavaType": "java.lang.Long",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "steps": {
+      "$ref": "ingestionPipelineCheckpoint.json#/definitions/steps"
+    }
+  },
+  "required": [
+    "completedCount",
+    "steps"
+  ],
+  "additionalProperties": false
+}
