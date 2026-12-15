@@ -185,7 +185,11 @@ class WorkflowStatusMixin:
                     pipeline_status = self._new_pipeline_status(state)
                 else:
                     # if workflow is ended then update the end date in status
-                    pipeline_status.endDate = Timestamp(int(datetime.now().timestamp() * 1000))
+                    pipeline_status.endDate = (
+                        None
+                        if state is PipelineState.running and getattr(self, "preserve_running_status", False)
+                        else Timestamp(int(datetime.now().timestamp() * 1000))
+                    )
                     pipeline_status.pipelineState = state
 
                 pipeline_status.status = ingestion_status if ingestion_status else pipeline_status.status

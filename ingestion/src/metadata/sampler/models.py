@@ -93,12 +93,21 @@ def limit_stored_rows(table_data: TableData) -> TableData:
     return table_data.model_copy(update={"rows": (table_data.rows or [])[:SAMPLE_DATA_MAX_STORED_COUNT]})
 
 
+class CompletionEvidence(BaseModel):
+    """In-memory acknowledgments for a checkpointed table attempt."""
+
+    classified: bool = False
+    sample_written: bool = False
+    tags_written: bool = False
+
+
 class SamplerResponse(ConfigModel):
     """PII & Sampler Workflow Response. For a given entity, return all the tags and sample data"""
 
     entity: ClassifiableEntityType
     sample_data: SampleData | None = None
     column_tags: list[ColumnTag] | None = None
+    completion: CompletionEvidence | None = Field(default=None, exclude=True)
 
     @model_validator(mode="before")
     @classmethod

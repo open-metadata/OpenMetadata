@@ -45,7 +45,9 @@ class EntityFetcher:
         global_profiler_config: Settings | None,
         status: Status,
         progress: ManualProgress,
+        checkpoint_batch=None,
     ):
+        self.checkpoint_batch = checkpoint_batch
         self.config = config
         self.metadata = metadata
         self.global_profiler_config = global_profiler_config
@@ -58,9 +60,11 @@ class EntityFetcher:
         service_type = service_class(self.config.source.type)
 
         if service_type is DatabaseService:
-            return DatabaseFetcherStrategy(
+            strategy = DatabaseFetcherStrategy(
                 self.config, self.metadata, self.global_profiler_config, self.status, self.progress
             )
+            strategy.checkpoint_batch = self.checkpoint_batch
+            return strategy
 
         if service_type is StorageService:
             return StorageFetcherStrategy(

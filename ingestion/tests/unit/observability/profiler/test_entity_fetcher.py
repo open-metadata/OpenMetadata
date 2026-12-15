@@ -1350,3 +1350,38 @@ def test_discovery_recovers_or_reports_incomplete_inventory(faults, seed_status,
     seed_delays = [30, 60, 90] if seed_status in {503, 504} else []
     page_delays = [30, 60, 90] if incomplete else [30 * attempt for attempt in range(1, faults + 1)]
     assert [call.args[0] for call in sleep.call_args_list] == seed_delays + page_delays + seed_delays
+
+
+def test_checkpoint_batch_skips_before_emission_but_counts_inventory():
+    strategy, registry, progress = _db_strategy_with_progress([TABLE, TABLE], server_total=2)
+    progress.set_total("Table", None)
+    batches = []
+
+    def skip_completed(tables):
+        batches.append(tables)
+        return []
+
+    strategy.checkpoint_batch = skip_completed
+    strategy._single_database_inventory = lambda: True
+    with patch(
+        "metadata.profiler.source.fetcher.fetcher_strategy.profiler_source_factory.create",
+        return_value=MagicMock(spec=ProfilerSourceInterface),
+    ):
+        assert list(strategy.fetch()) == []
+    assert batches == [[TABLE]]
+    assert registry.global_counters() == [("Table", 0, 1)]
+    assert registry.assets_ingested() == 0
+
+
+def test_checkpoint_lookup_chunks_large_discovery_batch():
+    from metadata.workflow.classification import ClassificationRecovery
+
+    calls = []
+    from metadata.generated.schema.type.basic import Uuid
+
+    tables = [TABLE.model_copy(update={"id": Uuid(uuid.uuid4())}) for _ in range(205)]
+    recovery = ClassificationRecovery.__new__(ClassificationRecovery)
+    recovery.summary_loaded = True
+    recovery.call = lambda operation, entity_type, ids: calls.append(ids) or {}
+    assert recovery.batch(tables) == tables
+    assert [len(ids) for ids in calls] == [100, 100, 5]

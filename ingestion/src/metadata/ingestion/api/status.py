@@ -16,7 +16,7 @@ import pprint
 import time
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, PrivateAttr
 
 from metadata.generated.schema.entity.services.ingestionPipelines.status import (
     StackTraceError,
@@ -149,10 +149,22 @@ class Status(BaseModel):
         """
         self.failures.extend(failures)
 
+    _prior_counts: dict[str, int] = PrivateAttr(default_factory=dict)
+
+    def set_prior_counts(self, counts: dict[str, int]) -> None:
+        self._prior_counts = dict(counts)
+
+    def counts(self) -> dict[str, int]:
+        local = {
+            "records": self.record_count if self.record_count > 0 else len(self.records),
+            "updated_records": len(self.updated_records),
+            "errors": len(self.failures),
+            "warnings": len(self.warnings),
+            "filtered": len(self.filtered),
+        }
+        return {key: value + self._prior_counts.get(key, 0) for key, value in local.items()}
+
     def calculate_success(self) -> float:
-        record_count = self.record_count if self.record_count > 0 else len(self.records)
-        source_success = max(
-            record_count + len(self.updated_records), 1
-        )  # To avoid ZeroDivisionError using minimum value as 1
-        source_failed = len(self.failures)
-        return round(source_success * 100 / (source_success + source_failed), 2)
+        counts = self.counts()
+        success = max(counts["records"] + counts["updated_records"], 1)
+        return round(success * 100 / (success + counts["errors"]), 2)

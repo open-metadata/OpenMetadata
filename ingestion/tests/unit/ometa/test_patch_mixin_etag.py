@@ -222,3 +222,65 @@ class TestPatchColumnTagsIfMatch:
         assert result is not None
         assert metadata.client.patch.call_count == 2
         assert metadata.client.patch.call_args_list[1].kwargs["headers"] is None
+
+
+def test_confirmed_tag_replay_preserves_manual_label_without_duplicate_patch():
+    instance = _table(1.0)
+    requested = _column_tag()
+    instance.columns[0].tags = [requested.tag_label.model_copy(update={"labelType": LabelType.Manual})]
+    client = OMetaPatchMixin()
+    client._fetch_entity_if_exists = MagicMock(return_value=instance)
+    client.patch = MagicMock()
+    result = client.patch_column_tags(instance, [requested], confirm=True)
+    assert result.columns[0].tags[0].labelType is LabelType.Manual
+    assert len(result.columns[0].tags) == 1
+    assert not client.patch.called
+
+
+def test_confirmed_tag_patch_rejects_missing_target_even_with_partial_success():
+    instance = _table(1.0)
+    requested = _column_tag()
+    missing = requested.model_copy(update={"column_fqn": COLUMN_FQN + ".missing"})
+    client = OMetaPatchMixin()
+    client._fetch_entity_if_exists = MagicMock(return_value=instance)
+    client.patch = MagicMock(return_value=instance)
+    assert client.patch_column_tags(instance, [requested, missing], confirm=True) is None
+
+
+def test_confirmed_tag_patch_rejects_unapplied_response():
+    instance = _table(1.0)
+    client = OMetaPatchMixin()
+    client._fetch_entity_if_exists = MagicMock(return_value=instance)
+    client.patch = MagicMock(return_value=instance.model_copy(deep=True))
+    assert client.patch_column_tags(instance, [_column_tag()], confirm=True) is None
+
+
+def test_confirmed_tag_patch_uses_exact_nested_column_path():
+    instance = _table(1.0)
+    instance.columns = [
+        Column(
+            name="parent",
+            dataType=DataType.STRUCT,
+            fullyQualifiedName="test_service.test_db.test_schema.customers.parent",
+            children=[
+                Column(
+                    name="Email",
+                    dataType=DataType.STRING,
+                    fullyQualifiedName=COLUMN_FQN.replace("email", "parent.Email"),
+                ),
+                Column(
+                    name="email",
+                    dataType=DataType.STRING,
+                    fullyQualifiedName=COLUMN_FQN.replace("email", "parent.email"),
+                ),
+            ],
+        )
+    ]
+    requested = _column_tag().model_copy(update={"column_fqn": COLUMN_FQN.replace("email", "parent.email")})
+    client = OMetaPatchMixin()
+    client._fetch_entity_if_exists = MagicMock(return_value=instance)
+    client.patch = lambda **kwargs: kwargs["destination"]
+    result = client.patch_column_tags(instance, [requested], confirm=True)
+    assert result is not None
+    assert result.columns[0].children[0].tags == []
+    assert result.columns[0].children[1].tags == [requested.tag_label]

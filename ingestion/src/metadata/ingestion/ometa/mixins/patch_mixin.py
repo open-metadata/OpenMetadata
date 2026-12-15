@@ -56,6 +56,7 @@ from metadata.ingestion.ometa.utils import model_str
 from metadata.pii.types import ClassifiableEntityType
 from metadata.sampler.entity_adapters import EntityAdapter, adapter_for
 from metadata.utils.deprecation import deprecated
+from metadata.utils.fqn import split
 from metadata.utils.logger import get_log_name, ometa_logger
 
 logger = ometa_logger()
@@ -147,12 +148,19 @@ def update_column_tags(
     columns: list[Column],
     column_tag: ColumnTag,
     operation: PatchOperation,
+    *,
+    exact: bool = False,
 ) -> None:
     """
     Inplace update for the incoming column list
     """
     for col in columns:
-        if str(col.fullyQualifiedName.root).lower() == column_tag.column_fqn.lower():
+        matches = (
+            tuple(split(model_str(col.fullyQualifiedName))) == tuple(split(column_tag.column_fqn))
+            if exact
+            else model_str(col.fullyQualifiedName).lower() == column_tag.column_fqn.lower()
+        )
+        if matches:
             if operation == PatchOperation.REMOVE:
                 for tag in col.tags:
                     if tag.tagFQN == column_tag.tag_label.tagFQN:
@@ -162,7 +170,7 @@ def update_column_tags(
             break
 
         if col.children:
-            update_column_tags(col.children, column_tag, operation)
+            update_column_tags(col.children, column_tag, operation, exact=exact)
 
 
 def update_column_description(
@@ -519,6 +527,8 @@ class OMetaPatchMixin(OMetaPatchMixinBase):
         column_tags: list[ColumnTag],
         operation: PatchOperation,
         adapter: "EntityAdapter",
+        *,
+        exact: bool = False,
     ) -> ClassifiableEntityType | None:
         columns = adapter.get_columns(instance)
         if columns is None:
@@ -532,14 +542,38 @@ class OMetaPatchMixin(OMetaPatchMixinBase):
         dest_columns = adapter.get_columns(destination)
         if dest_columns is not None:
             for column_tag in column_tags or []:
-                update_column_tags(dest_columns, column_tag, operation)
+                update_column_tags(dest_columns, column_tag, operation, exact=exact)
         return destination
+
+    @staticmethod
+    def _checkpoint_columns(columns):
+        for column in columns:
+            yield column
+            yield from OMetaPatchMixin._checkpoint_columns(column.children or [])
+
+    def _missing_checkpoint_tags(self, instance, column_tags, adapter):
+        columns = self._checkpoint_columns(adapter.get_columns(instance) or [])
+        by_path = {tuple(split(col.fullyQualifiedName.root)): col for col in columns if col.fullyQualifiedName}
+        missing = []
+        for requested in column_tags:
+            column = by_path.get(tuple(split(requested.column_fqn)))
+            if column is None or not any(
+                tag.tagFQN == requested.tag_label.tagFQN and tag.source == requested.tag_label.source
+                for tag in column.tags or []
+            ):
+                missing.append(requested)
+        return missing
+
+    def _has_checkpoint_tags(self, instance, column_tags, adapter):
+        return instance is not None and not self._missing_checkpoint_tags(instance, column_tags, adapter)
 
     def patch_column_tags(
         self,
         entity: ClassifiableEntityType,
         column_tags: list[ColumnTag],
         operation: Literal[PatchOperation.ADD, PatchOperation.REMOVE] = PatchOperation.ADD,
+        *,
+        confirm: bool = False,
     ) -> T | None:
         """Given an Entity ID, JSON PATCH the tag of the column
 
@@ -570,7 +604,15 @@ class OMetaPatchMixin(OMetaPatchMixinBase):
             if not instance:
                 return None
 
-            destination = self._prepare_destination_for_column_tags(entity, instance, column_tags, operation, adapter)
+            requested_tags = column_tags
+            if confirm:
+                requested_tags = self._missing_checkpoint_tags(instance, column_tags, adapter)
+                if not requested_tags:
+                    return instance
+
+            destination = self._prepare_destination_for_column_tags(
+                entity, instance, requested_tags, operation, adapter, exact=confirm
+            )
             if destination is None:
                 return None
 
@@ -618,6 +660,13 @@ class OMetaPatchMixin(OMetaPatchMixinBase):
                         "Empty PATCH result. Either everything is up to date or the column names are not in [%s]",
                         entity_label,
                     )
+                if confirm:
+                    confirmed = patched_entity or self._fetch_entity_if_exists(
+                        entity=entity_type, entity_id=entity.id, fields=adapter.patch_fields
+                    )
+                    if not self._has_checkpoint_tags(confirmed, column_tags, adapter):
+                        return None
+                    return cast("T | None", confirmed)
                 return cast("T | None", patched_entity)
 
         logger.warning(

@@ -1095,6 +1095,9 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
     def write_sampler_response(self, record: SamplerResponse) -> Either[ClassifiableEntityType]:
         """Ingest the sample data - if needed - and the PII tags"""
         entity = record.entity
+        if record.completion is not None:
+            record.completion.sample_written = not (record.sample_data and record.sample_data.store)
+            record.completion.tags_written = not record.column_tags
 
         if record.sample_data and record.sample_data.store:
             try:
@@ -1102,6 +1105,8 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
                     success = self._ingest_entity_sample_data(
                         entity, sample_data=limit_stored_rows(record.sample_data.data)
                     )
+                if record.completion is not None:
+                    record.completion.sample_written = bool(success)
                 if not success:
                     self.status.failed(
                         StackTraceError(
@@ -1119,7 +1124,14 @@ class MetadataRestSink(Sink):  # pylint: disable=too-many-public-methods
 
         if record.column_tags:
             with stage(AutoClassificationStage.CATALOG_TAG_WRITE):
-                patched = self.metadata.patch_column_tags(entity=entity, column_tags=record.column_tags)
+                if record.completion is None:
+                    patched = self.metadata.patch_column_tags(entity=entity, column_tags=record.column_tags)
+                else:
+                    patched = self.metadata.patch_column_tags(
+                        entity=entity, column_tags=record.column_tags, confirm=True
+                    )
+            if record.completion is not None:
+                record.completion.tags_written = bool(patched)
             entity_fqn = entity.fullyQualifiedName.root if entity.fullyQualifiedName else type(entity).__name__
             if patched:
                 logger.debug("Successfully patched tags for %s", entity_fqn)

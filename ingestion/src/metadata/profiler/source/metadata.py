@@ -12,7 +12,7 @@
 OpenMetadata source for the profiler
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import ClassVar
 
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
@@ -57,6 +57,8 @@ class OpenMetadataSource(Source):
     to test the connection against the Database Service Source.
     We do this here as well.
     """
+
+    checkpoint_batch: Callable | None = None
 
     progress_mode: ClassVar[ProgressMode] = ProgressMode.MANUAL
 
@@ -126,6 +128,7 @@ class OpenMetadataSource(Source):
             global_profiler_config,
             self.status,
             self.progress_tracking.manual,
+            checkpoint_batch=getattr(self, "checkpoint_batch", None),
         )
         yield from entity_fetcher.fetch()
 

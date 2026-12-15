@@ -270,7 +270,7 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
     def _step_meets_success_threshold(self, step: Step) -> bool:
         """True iff the step has no failures or its success ratio meets the workflow's successThreshold."""
         status = step.get_status()
-        if not status.failures:
+        if not status.counts()["errors"]:
             return True
         return status.calculate_success() >= self.workflow_config.successThreshold  # pyright: ignore[reportOperatorIssue]
 
@@ -280,7 +280,7 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
             if not self._step_meets_success_threshold(step):
                 raise WorkflowExecutionError(f"{step.name} reported errors: {Summary.from_step(step)}")
 
-            if raise_warnings and step.status.warnings:
+            if raise_warnings and step.status.counts()["warnings"]:
                 raise WorkflowExecutionError(f"{step.name} reported warning: {Summary.from_step(step)}")
 
     def _log_workflow_execution_info(self) -> None:
@@ -463,15 +463,14 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
         """
         try:
             for step in self.workflow_steps():
-                record_count: int = (
-                    step.status.record_count if step.status.record_count > 0 else len(step.status.records)
-                )
-
+                counts = step.status.counts()
                 logger.info(
-                    f"{step.name}: Processed {record_count} records,"
-                    f" updated {len(step.status.updated_records)} records,"
-                    f" filtered {len(step.status.filtered)} records,"
-                    f" found {len(step.status.failures)} errors"
+                    "%s: Processed %s records, updated %s records, filtered %s records, found %s errors",
+                    step.name,
+                    counts["records"],
+                    counts["updated_records"],
+                    counts["filtered"],
+                    counts["errors"],
                 )
 
             # Only calculate resource metrics when debug is enabled

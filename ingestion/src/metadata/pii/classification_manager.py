@@ -39,6 +39,7 @@ class ClassificationManager:
 
     def __init__(self, metadata: OpenMetadata[Any, Any]):
         self.metadata: OpenMetadata[Any, Any] = metadata
+        self.complete = True
         self._classification_cache: dict[str, list[Classification]] = defaultdict(list)
         self._tags_cache: dict[str, list[Tag]] = {}
 
@@ -63,11 +64,13 @@ class ClassificationManager:
 
         logger.debug("Fetching enabled classifications from OpenMetadata")
 
+        classifications: list[Classification] = []
         try:
-            classifications = list(
+            classifications.extend(
                 self.metadata.list_all_entities(
                     entity=Classification,
                     skip_on_failure=True,
+                    on_skip=self._on_skip,
                     fields=[
                         "name",
                         "autoClassificationConfig",
@@ -76,8 +79,8 @@ class ClassificationManager:
                 )
             )
         except Exception as exc:
+            self.complete = False
             logger.error(f"Failed to fetch classifications: {exc}")
-            return []
 
         for classification in classifications:
             if filter_names and classification.name.root not in filter_names:
@@ -123,22 +126,21 @@ class ClassificationManager:
 
         for classification_name in classification_names:
             try:
-                tags = list(
-                    self.metadata.list_all_entities(
-                        entity=Tag,
-                        skip_on_failure=True,
-                        fields=[
-                            "name",
-                            "fullyQualifiedName",
-                            "recognizers",
-                            "autoClassificationEnabled",
-                            "autoClassificationPriority",
-                            "classification",
-                        ],
-                        params={
-                            "parent": classification_name,
-                        },
-                    )
+                tags = self.metadata.list_all_entities(
+                    entity=Tag,
+                    skip_on_failure=True,
+                    on_skip=self._on_skip,
+                    fields=[
+                        "name",
+                        "fullyQualifiedName",
+                        "recognizers",
+                        "autoClassificationEnabled",
+                        "autoClassificationPriority",
+                        "classification",
+                    ],
+                    params={
+                        "parent": classification_name,
+                    },
                 )
 
                 for tag in tags:
@@ -153,6 +155,7 @@ class ClassificationManager:
                     candidate_tags.append(tag)
 
             except Exception as exc:
+                self.complete = False
                 logger.error(f"Failed to fetch tags for classification {classification_name}: {exc}")
                 continue
 
@@ -163,6 +166,9 @@ class ClassificationManager:
 
         self._tags_cache[cache_key] = candidate_tags
         return candidate_tags
+
+    def _on_skip(self, *_):
+        self.complete = False
 
     def clear_cache(self) -> None:
         """Clear cached classifications and tags. Useful for testing."""

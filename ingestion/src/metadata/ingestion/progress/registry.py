@@ -80,6 +80,7 @@ class GlobalCounter:
 
     total: int | None = None
     done: int = 0
+    restored: int = 0
     scope_estimates: dict[str, int] = field(default_factory=dict)
     reconcilable: bool = False
     inventory_incomplete: bool = False
@@ -187,7 +188,7 @@ class ProgressRegistry:
         counter.total = (counter.total or 0) + n - previous
         counter.scope_estimates[scope] = n
 
-    def track(self, type_: str | None, n: int = 1) -> None:
+    def track(self, type_: str | None, n: int = 1, *, restored: bool = False) -> None:
         """Record ``n`` completed units of ``type_`` (default 1). No-op for a
         ``None`` or undeclared type, so callers may invoke it unconditionally."""
         with self._lock:
@@ -195,6 +196,8 @@ class ProgressRegistry:
             counter = self._global.get(type_) if type_ is not None else None
             if counter is not None:
                 counter.done += n
+                if restored:
+                    counter.restored += n
                 if not counter.reconcilable and counter.total is not None and counter.total < counter.done:
                     counter.total = counter.done
 
@@ -224,10 +227,12 @@ class ProgressRegistry:
         driver = self._driver_counter()
         result = None
         if driver is not None:
-            _, done, total = driver
+            type_, done, total = driver
+            with self._lock:
+                new_work = done - self._global[type_].restored
             elapsed = self.elapsed_seconds()
-            if done > 0 and total is not None and done < total and elapsed is not None and elapsed > 0:
-                result = round(elapsed * (total - done) / done)
+            if new_work > 0 and total is not None and done < total and elapsed is not None and elapsed > 0:
+                result = round(elapsed * (total - done) / new_work)
         return result
 
     def _driver_counter(

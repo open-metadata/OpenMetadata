@@ -168,16 +168,19 @@ class IngestionWorkflow(BaseWorkflow, ABC):
         we are defining Sources as Generators.
         """
         for record in self.source.run():
-            processed_record = record
-            for step in self.steps:
-                # We only process the records for these Step types
-                if processed_record is not None and isinstance(step, (Processor, Stage, Sink)):
-                    processed_record = step.run(processed_record)
+            self._process_record(record, self.steps)
 
         # Try to pick up the BulkSink and execute it, if needed
         bulk_sink = next((step for step in self.steps if isinstance(step, BulkSink)), None)
         if bulk_sink:
             bulk_sink.run()
+
+    def _process_record(self, record, steps):
+        processed_record = record
+        for step in steps:
+            if processed_record is not None and isinstance(step, (Processor, Stage, Sink)):
+                processed_record = step.run(processed_record)
+        return processed_record
 
     def get_failures(self) -> list[StackTraceError]:
         return self.source.get_status().failures
