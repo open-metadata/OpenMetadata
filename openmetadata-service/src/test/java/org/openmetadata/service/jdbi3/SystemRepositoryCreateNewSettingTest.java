@@ -31,15 +31,21 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.api.configuration.OpenMetadataBaseUrlConfiguration;
+import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.configuration.RbacPreferences;
 import org.openmetadata.schema.email.SmtpSettings;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.CatalogGenericExceptionMapper;
 import org.openmetadata.service.exception.SystemSettingsException;
 import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.migration.MigrationValidationClient;
+import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
 
 /**
  * Exercises the {@code SystemRepository.createNewSetting} seed path that {@link
@@ -83,6 +89,59 @@ class SystemRepositoryCreateNewSettingTest {
     settingsCacheMock.close();
     migrationMock.close();
     entityMock.close();
+  }
+
+  @Test
+  void putRefusesToEnableGraphEnforcementWithoutThePolicyFilter() {
+    try (MockedStatic<RdfRepository> rdfMock = mockLegacyFuseki()) {
+      BadRequestException refusal =
+          assertThrows(
+              BadRequestException.class, () -> systemRepository.createOrUpdate(graphEnforcement()));
+      Response response = new CatalogGenericExceptionMapper().toResponse(refusal);
+      assertEquals(400, response.getStatus());
+      assertTrue(
+          JsonUtils.pojoToJson(response.getEntity()).contains("X-OpenMetadata-Policy-Ast"),
+          refusal.getMessage());
+      verify(systemDAO, never()).insertSettings(anyString(), anyString());
+    }
+  }
+
+  @Test
+  void patchRefusesToEnableGraphEnforcementWithoutThePolicyFilter() {
+    try (MockedStatic<RdfRepository> rdfMock = mockLegacyFuseki()) {
+      String original = JsonUtils.pojoToJson(PolicyEnforcement.defaults());
+      when(systemDAO.updateSettingsIfCurrent(
+              eq(SettingsType.RBAC_PREFERENCES.value()), eq(original), anyString()))
+          .thenReturn(1);
+      BadRequestException refusal =
+          assertThrows(
+              BadRequestException.class,
+              () -> systemRepository.replaceSettingIfCurrent(graphEnforcement(), original));
+      Response response = new CatalogGenericExceptionMapper().toResponse(refusal);
+      assertEquals(400, response.getStatus());
+      assertTrue(
+          JsonUtils.pojoToJson(response.getEntity()).contains("X-OpenMetadata-Policy-Ast"),
+          refusal.getMessage());
+      verify(systemDAO, never()).updateSettingsIfCurrent(anyString(), anyString(), anyString());
+    }
+  }
+
+  private static Settings graphEnforcement() {
+    RbacPreferences preferences = PolicyEnforcement.defaults();
+    preferences.getPolicyEnforcement().getKnowledgeGraph().setEnabled(true);
+    return new Settings()
+        .withConfigType(SettingsType.RBAC_PREFERENCES)
+        .withConfigValue(preferences);
+  }
+
+  private static MockedStatic<RdfRepository> mockLegacyFuseki() {
+    RdfRepository repository = mock(RdfRepository.class);
+    when(repository.isEnabled()).thenReturn(true);
+    when(repository.getConfig())
+        .thenReturn(new RdfConfiguration().withStorageType(RdfConfiguration.StorageType.FUSEKI));
+    MockedStatic<RdfRepository> rdfMock = mockStatic(RdfRepository.class);
+    rdfMock.when(RdfRepository::getInstanceOrNull).thenReturn(repository);
+    return rdfMock;
   }
 
   @Test

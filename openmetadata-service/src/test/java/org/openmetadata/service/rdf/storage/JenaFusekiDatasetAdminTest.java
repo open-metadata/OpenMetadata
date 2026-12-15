@@ -311,6 +311,41 @@ class JenaFusekiDatasetAdminTest {
     }
   }
 
+  @Test
+  void startupReportsMissingPolicyFilterOnceAndAdminReadsStillWork() {
+    final Logger logger = (Logger) LoggerFactory.getLogger(JenaFusekiStorage.class);
+    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try (JenaFusekiStorage storage = storage()) {
+      storage.ensureStorageReady();
+      storage.executeSparqlQuery("SELECT * WHERE { ?s ?p ?o }", "json");
+      storage.executeSparqlQuery("SELECT * WHERE { ?s ?p ?o }", "json");
+      assertEquals(
+          1,
+          appender.list.stream()
+              .map(ILoggingEvent::getFormattedMessage)
+              .filter(message -> message.contains(FusekiWriteCapabilities.POLICY_AST))
+              .filter(message -> message.contains(":" + server.getAddress().getPort() + "/"))
+              .count());
+    } finally {
+      logger.detachAppender(appender);
+      appender.stop();
+    }
+  }
+
+  @Test
+  void policyFilterProbeWorksWithoutWriteExtensionsAndCanRefreshAfterAnUpgrade() {
+    optionsHeaders = Map.of(FusekiWriteCapabilities.REQUEST_ID, "1");
+    try (JenaFusekiStorage storage = storage()) {
+      assertFalse(storage.supportsPolicyAst());
+
+      optionsHeaders = Map.of(FusekiWriteCapabilities.POLICY_AST, "1");
+      assertTrue(storage.refreshPolicyAstSupport());
+      assertTrue(storage.supportsPolicyAst());
+    }
+  }
+
   private static RuntimeException failActivationsUntilTheCircuitOpens(
       final JenaFusekiStorage storage) {
     final Model release = ModelFactory.createDefaultModel();

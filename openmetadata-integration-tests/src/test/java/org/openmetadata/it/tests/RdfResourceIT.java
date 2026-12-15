@@ -400,6 +400,26 @@ public class RdfResourceIT {
   }
 
   @Test
+  void rdfStatusReportsTheConnectedStoresPolicyFilterCapability() throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(SdkClients.getServerUrl() + "/v1/rdf/status"))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .GET()
+            .build();
+
+    HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+
+    assertEquals(200, response.statusCode(), response.body());
+    // The pinned openmetadata/fuseki image advertises the policy filter.
+    assertTrue(
+        JsonUtils.getObjectMapper()
+            .readTree(response.body())
+            .path("policyAstSupported")
+            .asBoolean(false),
+        response.body());
+  }
+
+  @Test
   void testOntologyEndpointServesBumpedVersion() throws Exception {
     String url = SdkClients.getServerUrl() + "/v1/rdf/ontology";
     HttpRequest request =

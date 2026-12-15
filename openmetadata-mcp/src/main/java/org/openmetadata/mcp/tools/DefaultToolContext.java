@@ -404,7 +404,8 @@ public class DefaultToolContext {
           new CategoryMatcher(
               meta ->
                   meta.name().contains("RdfNotEnabled")
-                      || meta.name().contains("RdfProjectionDegraded"),
+                      || meta.name().contains("RdfProjectionDegraded")
+                      || meta.name().contains("RdfPolicyFilterUnavailable"),
               McpToolCallUsage.ErrorCategory.VALIDATION,
               STATUS_BAD_REQUEST),
           // Validation by class name runs before the NotFound message heuristic below, so a

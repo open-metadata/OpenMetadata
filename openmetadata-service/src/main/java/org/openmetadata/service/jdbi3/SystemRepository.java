@@ -74,6 +74,7 @@ import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
 import org.openmetadata.schema.configuration.LLMGoogleConfig;
 import org.openmetadata.schema.configuration.LLMOpenAIConfig;
 import org.openmetadata.schema.configuration.LLMProvider;
+import org.openmetadata.schema.configuration.RbacPreferences;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
 import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.schema.email.SmtpSettings;
@@ -128,6 +129,7 @@ import org.openmetadata.service.logstorage.LogStorageFactory;
 import org.openmetadata.service.logstorage.LogStorageInterface;
 import org.openmetadata.service.migration.MigrationValidationClient;
 import org.openmetadata.service.monitoring.ServicesStatusJobHandler;
+import org.openmetadata.service.rdf.KnowledgeGraphAccess;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
 import org.openmetadata.service.search.IndexMappingVersionTracker.MappingDriftState;
@@ -908,7 +910,13 @@ public class SystemRepository implements DeploymentSettingPreparer {
       JsonUtils.validateJsonSchema(authorizerConfig, AuthorizerConfiguration.class);
       setting.setConfigValue(authorizerConfig);
     }
-    return readableStorageJsonOf(setting);
+    final String updatedJson = readableStorageJsonOf(setting);
+    if (setting.getConfigType() == SettingsType.RBAC_PREFERENCES) {
+      KnowledgeGraphAccess.validateEnablement(
+          JsonUtils.convertValue(stored, RbacPreferences.class),
+          JsonUtils.readValue(updatedJson, RbacPreferences.class));
+    }
+    return updatedJson;
   }
 
   /**

@@ -277,7 +277,7 @@ class SparqlQueryToolPolicyPushdownTest {
                         Map.of(
                             "query",
                             "SELECT ?s WHERE { ?s a <https://open-metadata.org/ontology/DataAsset> }")));
-        assertTrue(rejected.getMessage() != null && !rejected.getMessage().isBlank());
+        assertTrue(rejected.getMessage().contains(POLICY_AST_HEADER), rejected.getMessage());
       } finally {
         SubjectCache.invalidateUser(aliceUser.getName());
       }

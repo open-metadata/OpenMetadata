@@ -298,7 +298,9 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   @Override
   public void ensureStorageReady() {
-    writeCapabilities.set(probed(verifyDataset(endpoint)));
+    final FusekiWriteCapabilities ready = verifyDataset(endpoint);
+    writeCapabilities.set(probed(ready));
+    warnAboutMissingPolicyFilter(ready);
     if (!testConnection()) {
       throw new IllegalStateException("RDF dataset is not accessible at " + maskUserInfo(endpoint));
     }
@@ -339,6 +341,51 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   private ProbedCapabilities probed(final FusekiWriteCapabilities capabilities) {
     return new ProbedCapabilities(capabilities, nanoClock.getAsLong());
+  }
+
+  private void warnAboutMissingPolicyFilter(final FusekiWriteCapabilities capabilities) {
+    if (!capabilities.policyAstSupported()) {
+      LOG.warn(
+          "RDF dataset {}: {}",
+          maskUserInfo(endpoint),
+          RdfPolicyFilterUnavailableException.FUSEKI_MESSAGE);
+    }
+  }
+
+  /** Whether the serving dataset advertises the policy filter, as of the last probe. */
+  @Override
+  public boolean supportsPolicyAst() {
+    boolean supported;
+    try {
+      supported = writeCapabilities().policyAstSupported();
+    } catch (RdfStorageUnsupportedException withoutTheExtension) {
+      supported = false;
+    }
+    return supported;
+  }
+
+  /**
+   * Probes the serving dataset now, through the same re-probe lock and capabilities as every read,
+   * so a Fuseki upgraded since the last probe is seen before enforcement is switched on.
+   */
+  @Override
+  public boolean refreshPolicyAstSupport() {
+    reprobeLock.lock();
+    try {
+      final ProbedCapabilities current = writeCapabilities.get();
+      boolean supported;
+      try {
+        final ProbedCapabilities refreshed = probed(probeDataset(endpoint));
+        storeIfUnchanged(current, refreshed);
+        supported = refreshed.capabilities().policyAstSupported();
+      } catch (RdfStorageUnsupportedException withoutTheExtension) {
+        writeCapabilities.compareAndSet(current, null);
+        supported = false;
+      }
+      return supported;
+    } finally {
+      reprobeLock.unlock();
+    }
   }
 
   private FusekiWriteCapabilities writeCapabilities() {
@@ -1736,11 +1783,9 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   private String resolvePolicyAstHeader(AccessScope scope) {
     String header = null;
     if (KnowledgeGraphAccess.filtersFor(scope)) {
-      if (!writeCapabilities().policyAstSupported()) {
-        throw new RdfStorageUnsupportedException(
-            "Fuseki dataset does not advertise "
-                + FusekiWriteCapabilities.POLICY_AST
-                + "; non-admin SPARQL queries require openmetadata/fuseki with Policy AST support");
+      if (!supportsPolicyAst()) {
+        throw new RdfPolicyFilterUnavailableException(
+            RdfPolicyFilterUnavailableException.FUSEKI_MESSAGE);
       }
       PushdownPlan<String> plan =
           ListAccess.forFuseki(

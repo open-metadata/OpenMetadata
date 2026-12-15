@@ -12,6 +12,10 @@
  */
 package org.openmetadata.service.rdf;
 
+import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.configuration.RbacPreferences;
+import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
 
@@ -22,6 +26,33 @@ import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
  */
 public final class KnowledgeGraphAccess {
   private KnowledgeGraphAccess() {}
+
+  public static void validateEnablement(
+      final RbacPreferences current, final RbacPreferences updated) {
+    final PolicyEnforcement.Surface graph = PolicyEnforcement.Surface.KNOWLEDGE_GRAPH;
+    if (graph.enabledIn(updated) && !graph.enabledIn(current)) {
+      final RdfRepository repository = RdfRepository.getInstanceOrNull();
+      if (repository != null
+          && repository.isEnabled()
+          && repository.getConfig().getStorageType() == RdfConfiguration.StorageType.FUSEKI) {
+        requirePolicyAstSupport(repository);
+      }
+    }
+  }
+
+  private static void requirePolicyAstSupport(final RdfRepository repository) {
+    final boolean supported;
+    try {
+      supported = repository.refreshPolicyAstSupport();
+    } catch (RuntimeException exception) {
+      throw new BadRequestException(
+          "Could not verify the RDF policy filter. Check the RDF connection before enabling Knowledge Graph access control.",
+          exception);
+    }
+    if (!supported) {
+      throw new BadRequestException(RdfPolicyFilterUnavailableException.FUSEKI_MESSAGE);
+    }
+  }
 
   public static boolean filtersFor(AccessScope scope) {
     return scope.requiresUserPolicyPushdown()

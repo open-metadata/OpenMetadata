@@ -159,6 +159,16 @@ public abstract class ForwardingRdfStorage implements RdfStorageInterface {
   }
 
   @Override
+  public boolean supportsPolicyAst() {
+    return delegate().supportsPolicyAst();
+  }
+
+  @Override
+  public boolean refreshPolicyAstSupport() {
+    return delegate().refreshPolicyAstSupport();
+  }
+
+  @Override
   public boolean supportsDatasetManagement() {
     return delegate().supportsDatasetManagement();
   }

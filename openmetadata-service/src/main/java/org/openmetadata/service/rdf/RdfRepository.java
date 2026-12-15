@@ -549,7 +549,9 @@ public class RdfRepository {
     if (INSTANCE != null) {
       LOG.warn("RdfRepository already initialized; replacing instance with the new configuration");
     }
-    INSTANCE = new RdfRepository(config);
+    final RdfRepository repository = new RdfRepository(config);
+    repository.supportsPolicyAst();
+    INSTANCE = repository;
   }
 
   public static RdfRepository getInstance() {
@@ -572,6 +574,20 @@ public class RdfRepository {
 
   public boolean isEnabled() {
     return config.getEnabled() != null && config.getEnabled() && storageService != null;
+  }
+
+  public boolean supportsPolicyAst() {
+    boolean supported = false;
+    try {
+      supported = isEnabled() && storageService.supportsPolicyAst();
+    } catch (RuntimeException exception) {
+      LOG.debug("Failed to determine the RDF policy filter capability", exception);
+    }
+    return supported;
+  }
+
+  public boolean refreshPolicyAstSupport() {
+    return isEnabled() && storageService.refreshPolicyAstSupport();
   }
 
   public String getBaseUri() {
