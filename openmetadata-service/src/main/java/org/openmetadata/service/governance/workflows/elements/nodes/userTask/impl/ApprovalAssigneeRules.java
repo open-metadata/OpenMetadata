@@ -101,7 +101,8 @@ public final class ApprovalAssigneeRules {
     assignees.addAll(namedUsers(rule.usersOrEmpty()));
     assignees.addAll(namedTeamMembers(rule.teamsOrEmpty()));
     if (cascadesToOwners(rule, assignees, requesterEntityLinks, ownersAssignable)) {
-      assignees.addAll(ownerCascade(entity, entityLink.getEntityType(), requesterEntityLinks));
+      assignees.addAll(
+          ownerCascade(entity, entityLink.getEntityType(), requesterEntityLinks, rule));
     }
     return assignees;
   }
@@ -331,10 +332,12 @@ public final class ApprovalAssigneeRules {
   private List<String> ownerCascade(
       final EntityInterface<?> entity,
       final String entityType,
-      final Set<String> requesterEntityLinks) {
+      final Set<String> requesterEntityLinks,
+      final AssigneeRule rule) {
     return OwnerCascade.resolve(
         entity,
         entityType,
+        rule.asksServiceOwners(),
         owners ->
             expand(owners).stream()
                 .filter(owner -> !requesterEntityLinks.contains(owner))

@@ -422,6 +422,47 @@ public class DerivedTaskAssigneesIT {
     assertEquals(edit.task().getId(), awaitHeld(edit, Set.of(shared().USER3.getId())).getId());
   }
 
+  /**
+   * Deciding a term's status closes its status approval, never the review of an edit held back by
+   * an Enforce workflow: that review is a separate decision about one pending change. The status
+   * approval is removed first, so the held edit's review is the only open approval when the status
+   * changes.
+   */
+  @Test
+  void termStatusDecided_leavesAHeldEditsReviewOpen(TestNamespace ns) throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "decided", List.of(), List.of(shared().USER3));
+    awaitTermStatus(term, EntityStatus.IN_REVIEW);
+    Task statusApproval =
+        awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    HeldEdit edit = holdTermEdit(ns, term, Set.of(shared().USER1.getId()));
+    SdkClients.adminClient()
+        .tasks()
+        .delete(statusApproval.getId().toString(), Map.of("hardDelete", "true"));
+
+    // A reviewer's own edit approves the term through the seeded approval workflow.
+    Awaitility.await("the reviewer renames %s".formatted(term.getName()))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptionsInstanceOf(ConflictException.class)
+        .until(
+            () -> {
+              patch(
+                  SdkClients.user1Client(),
+                  Entity.GLOSSARY_TERM,
+                  term.getId(),
+                  "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"Decided\"}]");
+              return true;
+            });
+    awaitTermStatus(term, EntityStatus.APPROVED);
+
+    Awaitility.await("the held edit's review stays open after the term is approved")
+        .during(HOLD)
+        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .pollInterval(POLL)
+        .until(() -> readTask(edit.task().getId()).getStatus(), TaskEntityStatus.Open::equals);
+  }
+
   @Test
   void glossaryReviewersCleared_approvesATermNobodyElseCanReview(TestNamespace ns)
       throws Exception {

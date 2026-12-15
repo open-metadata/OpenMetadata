@@ -305,3 +305,45 @@ describe('Metric details: related metrics', suiteTimeout(120_000), () => {
     scaled(90_000)
   );
 });
+
+const DEFINED_METRIC: PageConfig = {
+  ...metricConfig,
+  make: () =>
+    ({
+      ...metricConfig.make(),
+      metricExpression: { language: Language.SQL, code: 'SUM(revenue)' },
+    } as Metric as EntityLike),
+};
+
+describe('Metric details: definition', suiteTimeout(90_000), () => {
+  test(
+    'edits the definition from Overview and shows the saved expression',
+    async () => {
+      const { server } = await mountEntityPage(DEFINED_METRIC, ADMIN);
+      const card = page.getByTestId('metric-definition-card');
+      const dialog = page.getByTestId('metric-definition-edit-dialog');
+
+      await expect.element(card).toHaveTextContent('SUM(revenue)');
+
+      await userEvent.click(page.getByTestId('metric-definition-edit'));
+      await userEvent.fill(
+        dialog.getByRole('textbox', { name: /Code/ }),
+        'SUM(governed_revenue)'
+      );
+      await userEvent.click(page.getByTestId('metric-definition-save'));
+
+      await expect.element(dialog).not.toBeInTheDocument();
+      await expect.element(card).toHaveTextContent('SUM(governed_revenue)');
+      expect(server.patches).toEqual([
+        [
+          {
+            op: 'replace',
+            path: '/metricExpression/code',
+            value: 'SUM(governed_revenue)',
+          },
+        ],
+      ]);
+    },
+    scaled(90_000)
+  );
+});

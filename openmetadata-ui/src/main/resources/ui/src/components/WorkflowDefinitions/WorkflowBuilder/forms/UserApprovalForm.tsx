@@ -22,6 +22,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { InfoCircle } from '@openmetadata/ui-core-components/icons';
+import { omit } from 'lodash';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Node } from 'reactflow';
@@ -42,11 +43,9 @@ import { FormActionButtons } from './FormActionButtons';
 import { MetadataFormSection } from './MetadataFormSection';
 import {
   EMPTY_ASSIGNEE_STRATEGY_OPTIONS,
-  NoApproverChoice,
   NONE_IN_TASK_WORKFLOW_OPTION,
-  SELECTABLE_NO_APPROVER_CHOICES,
+  SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES,
 } from './UserApprovalForm.constants';
-import { noApproverChoiceId } from './UserApprovalForm.utils';
 
 interface UserApprovalFormProps {
   node: Node;
@@ -78,7 +77,6 @@ const DEFAULT_USER_APPROVAL_TRANSITIONS = [
 interface AssigneesConfigSlice {
   addReviewers?: boolean;
   addOwners?: boolean;
-  cascadeOwners?: boolean;
   emptyAssigneeStrategy?: EmptyAssigneeStrategy;
   candidates?: AssigneeCandidate[];
 }
@@ -90,7 +88,6 @@ interface UserApprovalInitialState {
   rejectionThreshold: number;
   addReviewers: boolean;
   addOwners: boolean;
-  cascadeOwners: boolean;
   emptyAssigneeStrategy: EmptyAssigneeStrategy;
   candidates: EntityReference[];
   allowPartialDecisions: boolean;
@@ -99,7 +96,6 @@ interface UserApprovalInitialState {
 const buildAssigneesState = (assignees: AssigneesConfigSlice) => ({
   addReviewers: assignees.addReviewers ?? true,
   addOwners: assignees.addOwners ?? false,
-  cascadeOwners: assignees.cascadeOwners ?? false,
   emptyAssigneeStrategy:
     assignees.emptyAssigneeStrategy ?? EmptyAssigneeStrategy.None,
   candidates: Array.isArray(assignees.candidates) ? assignees.candidates : [],
@@ -139,7 +135,6 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
   const [rejectionThreshold, setRejectionThreshold] = useState(1);
   const [addReviewers, setAddReviewers] = useState(true);
   const [addOwners, setAddOwners] = useState(false);
-  const [cascadeOwners, setCascadeOwners] = useState(false);
   const [emptyAssigneeStrategy, setEmptyAssigneeStrategy] = useState(
     EmptyAssigneeStrategy.None
   );
@@ -148,41 +143,14 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
   const { t } = useTranslation();
   const { isFormDisabled, isNoOp } = useWorkflowModeContext();
   const initialState = useMemo(() => buildInitialState(node), [node]);
-  const noApproverChoices: NoApproverChoice[] =
+  const strategyChoices =
     initialState.emptyAssigneeStrategy === EmptyAssigneeStrategy.Wait
-      ? [
-          ...SELECTABLE_NO_APPROVER_CHOICES,
-          {
-            cascadeOwners: initialState.cascadeOwners,
-            strategy: EmptyAssigneeStrategy.Wait,
-          },
-        ]
-      : SELECTABLE_NO_APPROVER_CHOICES;
+      ? [...SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES, EmptyAssigneeStrategy.Wait]
+      : SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES;
   const strategyOption = (strategy: EmptyAssigneeStrategy) =>
     isNoOp && strategy === EmptyAssigneeStrategy.None
       ? NONE_IN_TASK_WORKFLOW_OPTION
       : EMPTY_ASSIGNEE_STRATEGY_OPTIONS[strategy];
-  const noApproverChoiceLabelKey = (choice: NoApproverChoice) => {
-    const option = strategyOption(choice.strategy);
-
-    return choice.cascadeOwners ? option.ownersFirstLabelKey : option.labelKey;
-  };
-  const selectedOption = strategyOption(emptyAssigneeStrategy);
-  // One hint, so the whole sequence is announced through the Select's aria-describedby.
-  const noApproverHint = cascadeOwners
-    ? `${t('message.cascade-owners-hint')} ${t(
-        selectedOption.ownersFirstHintKey
-      )}`
-    : t(selectedOption.hintKey);
-  const selectNoApproverChoice = (id: string) => {
-    const choice = noApproverChoices.find(
-      (candidate) => noApproverChoiceId(candidate) === id
-    );
-    if (choice) {
-      setCascadeOwners(choice.cascadeOwners);
-      setEmptyAssigneeStrategy(choice.strategy);
-    }
-  };
 
   useEffect(() => {
     if (!node?.data) {
@@ -194,7 +162,6 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
     setRejectionThreshold(initialState.rejectionThreshold);
     setAddReviewers(initialState.addReviewers);
     setAddOwners(initialState.addOwners);
-    setCascadeOwners(initialState.cascadeOwners);
     setEmptyAssigneeStrategy(initialState.emptyAssigneeStrategy);
     setCandidates(initialState.candidates);
     setAllowPartialDecisions(initialState.allowPartialDecisions);
@@ -236,10 +203,14 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
         approvalThreshold,
         rejectionThreshold,
         assignees: {
-          ...(savedConfig.assignees as AssigneesConfigSlice | undefined),
+          // A definition stored or opened before 2.1.2 may still carry cascadeOwners, which the
+          // schema no longer accepts.
+          ...omit(
+            savedConfig.assignees as AssigneesConfigSlice,
+            'cascadeOwners'
+          ),
           addReviewers,
           addOwners,
-          cascadeOwners,
           emptyAssigneeStrategy,
           candidates: candidatesPayload,
         },
@@ -413,26 +384,21 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
         <div className="tw:mb-6">
           <Select
             data-testid="user-approval-empty-assignee-strategy-select"
-            hint={noApproverHint}
+            hint={t(strategyOption(emptyAssigneeStrategy).hintKey)}
             isDisabled={isFormDisabled}
             label={t('label.if-no-one-else-can-approve')}
-            value={noApproverChoiceId({
-              cascadeOwners,
-              strategy: emptyAssigneeStrategy,
-            })}
-            onChange={(key) => selectNoApproverChoice(String(key))}>
-            {noApproverChoices.map((choice) => {
-              const choiceId = noApproverChoiceId(choice);
-
-              return (
-                <Select.Item
-                  data-testid={`user-approval-empty-assignee-strategy-${choiceId}`}
-                  id={choiceId}
-                  key={choiceId}
-                  label={t(noApproverChoiceLabelKey(choice))}
-                />
-              );
-            })}
+            value={emptyAssigneeStrategy}
+            onChange={(key) =>
+              key && setEmptyAssigneeStrategy(key as EmptyAssigneeStrategy)
+            }>
+            {strategyChoices.map((strategy) => (
+              <Select.Item
+                data-testid={`user-approval-empty-assignee-strategy-${strategy}`}
+                id={strategy}
+                key={strategy}
+                label={t(strategyOption(strategy).labelKey)}
+              />
+            ))}
           </Select>
           <Typography
             as="p"

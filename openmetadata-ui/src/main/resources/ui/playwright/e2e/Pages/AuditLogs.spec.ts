@@ -798,76 +798,132 @@ test.describe(
       ),
       async ({ page }) => {
         await redirectToHomePage(page);
-        await settingClick(page, GlobalSettingOptions.AUDIT_LOGS);
+        const { apiContext, afterAction } = await getApiContext(page);
 
-        await page.getByTestId('export-audit-logs-button').waitFor({
-          state: 'visible',
-        });
+        // An unfiltered export of today's logs on a shared instance passes the
+        // backend's 32 MB compressed result cap and fails, so scope it to a
+        // glossary this test owns.
+        const glossaryName = `AuditExport_${Date.now()}`;
+        let glossaryId = '';
+        let glossaryFqn = '';
 
-        await test.step('Open Export modal', async () => {
-          const exportButton = page.getByTestId('export-audit-logs-button');
-          await exportButton.click();
+        try {
+          await test.step('Create a glossary and wait for its audit entry', async () => {
+            const response = await apiContext.post('/api/v1/glossaries', {
+              data: {
+                name: glossaryName,
+                description: 'Glossary scoping the audit log export test',
+              },
+            });
 
-          await page.getByTestId('export-audit-logs-modal').waitFor({
-            state: 'visible',
-          });
-        });
+            expect(response.ok()).toBe(true);
+            const glossary = await response.json();
+            glossaryId = glossary.id;
+            glossaryFqn = glossary.fullyQualifiedName;
 
-        await test.step('Verify modal displays description and date picker', async () => {
-          await expect(
-            page.getByTestId('export-date-range-picker')
-          ).toBeVisible();
-        });
+            const auditEntry = await waitForAuditLogEntry(
+              apiContext,
+              page,
+              glossaryFqn,
+              'glossary',
+              'entityCreated'
+            );
 
-        await test.step('Select date range', async () => {
-          await selectTodayExportRange(page);
-        });
-
-        await test.step('Verify Export button is enabled after date selection', async () => {
-          const exportOkButton = page
-            .getByTestId('export-audit-logs-modal')
-            .getByRole('button', { name: 'Export' });
-          await expect(exportOkButton).toBeEnabled();
-        });
-
-        await test.step('Trigger export and verify API call', async () => {
-          const exportApiCall = page.waitForResponse((response) =>
-            response.url().includes('/api/v1/audit/logs/export')
-          );
-
-          const exportOkButton = page
-            .getByTestId('export-audit-logs-modal')
-            .getByRole('button', { name: 'Export' });
-          await exportOkButton.click();
-
-          const response = await exportApiCall;
-          const responseData = await response.json();
-
-          expect(responseData).toHaveProperty('jobId');
-          expect(responseData).toHaveProperty('message');
-
-          // The job id has to name a background_jobs row. A UUID here would mean the
-          // export ran on a local executor, whose result only that server can serve.
-          expect(responseData.jobId).toMatch(/^\d+$/);
-        });
-
-        // The completion event only reaches sockets held by the server that ran the
-        // job, so the download must not depend on it arriving.
-        await test.step('Export completes and downloads the result', async () => {
-          const download = await page.waitForEvent('download', {
-            timeout: LONG_ACTION_TIMEOUT,
+            expect(auditEntry).not.toBeNull();
           });
 
-          expect(download.suggestedFilename()).toContain('audit_logs_');
+          await navigateToAuditLogsPage(page);
 
-          const stream = await download.createReadStream();
-          const chunks: Uint8Array[] = [];
-          for await (const chunk of stream) {
-            chunks.push(chunk as Uint8Array);
+          await test.step('Search for the glossary', async () => {
+            const searchInput = page.getByPlaceholder('Search audit logs');
+            await searchInput.fill(glossaryName);
+
+            const auditResponse = page.waitForResponse((response) =>
+              response.url().includes('/api/v1/audit')
+            );
+            await searchInput.press('Enter');
+            await auditResponse;
+            await expect(page.getByTestId('audit-log-list')).toBeVisible();
+          });
+
+          await test.step('Open Export modal', async () => {
+            const exportButton = page.getByTestId('export-audit-logs-button');
+            await exportButton.click();
+
+            await page.getByTestId('export-audit-logs-modal').waitFor({
+              state: 'visible',
+            });
+          });
+
+          await test.step('Verify modal displays description and date picker', async () => {
+            await expect(
+              page.getByTestId('export-date-range-picker')
+            ).toBeVisible();
+          });
+
+          await test.step('Select date range', async () => {
+            await selectTodayExportRange(page);
+          });
+
+          await test.step('Verify Export button is enabled after date selection', async () => {
+            const exportOkButton = page
+              .getByTestId('export-audit-logs-modal')
+              .getByRole('button', { name: 'Export' });
+            await expect(exportOkButton).toBeEnabled();
+          });
+
+          await test.step('Trigger export and verify API call', async () => {
+            const exportApiCall = page.waitForResponse(
+              (response) =>
+                response.url().includes('/api/v1/audit/logs/export') &&
+                response.url().includes(`q=${glossaryName}`)
+            );
+
+            const exportOkButton = page
+              .getByTestId('export-audit-logs-modal')
+              .getByRole('button', { name: 'Export' });
+            await exportOkButton.click();
+
+            const response = await exportApiCall;
+            const responseData = await response.json();
+
+            expect(responseData).toHaveProperty('jobId');
+            expect(responseData).toHaveProperty('message');
+
+            // The job id has to name a background_jobs row. A UUID here would mean the
+            // export ran on a local executor, whose result only that server can serve.
+            expect(responseData.jobId).toMatch(/^\d+$/);
+          });
+
+          // The completion event only reaches sockets held by the server that ran the
+          // job, so the download must not depend on it arriving.
+          await test.step('Export completes and downloads the result', async () => {
+            const download = await page.waitForEvent('download', {
+              timeout: LONG_ACTION_TIMEOUT,
+            });
+
+            expect(download.suggestedFilename()).toContain('audit_logs_');
+
+            const stream = await download.createReadStream();
+            const chunks: Uint8Array[] = [];
+            for await (const chunk of stream) {
+              chunks.push(chunk as Uint8Array);
+            }
+
+            const exported = Buffer.concat(chunks).toString('utf-8').trim();
+
+            expect(exported).toMatch(/^\[/);
+            expect(JSON.parse(exported).length).toBeGreaterThan(0);
+            expect(exported).toContain(glossaryFqn);
+          });
+        } finally {
+          if (glossaryId) {
+            await apiContext.delete(
+              `/api/v1/glossaries/${glossaryId}?hardDelete=true`
+            );
           }
-
-          expect(Buffer.concat(chunks).toString('utf-8').trim()).toMatch(/^\[/);
-        });
+          await afterAction();
+        }
       }
     );
 

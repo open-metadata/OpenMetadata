@@ -23,8 +23,9 @@
  * panel. A service name too long for the header ends in an ellipsis, with the full name on hover.
  *
  * Its header carries the current version, which opens the version history as Context Center
- * articles do, and, for a database service, Follow; the service's active announcement shows under
- * the header on every tab; and deleting the service lands on its list.
+ * articles do, and Follow (not on a metadata service, which the Following tab cannot list); the
+ * service's active announcement shows under the header on every tab; and deleting the service
+ * lands on its list.
  *
  * Metadata and security services, which have no child assets, get no data-assets tab, as in
  * classic.
