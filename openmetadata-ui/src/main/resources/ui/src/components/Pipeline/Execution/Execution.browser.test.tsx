@@ -274,6 +274,9 @@ describe('Pipeline › Executions views', () => {
           .element(listTable().getByTestId(`duration-${name}`))
           .toHaveTextContent('10m');
       }
+
+      // One row per task of the one run.
+      await expect.poll(() => shownRows().length).toBe(TASKS.length);
     },
     scaled(90_000)
   );
@@ -361,7 +364,8 @@ describe('Pipeline › Executions views', () => {
         })
       );
 
-      const expectFailedOnly = async () => {
+      /** The filtered list, from a read sent after call `from`. */
+      const expectFailedOnly = async (from: number) => {
         await expect
           .element(page.getByTestId('status-button'))
           .toHaveTextContent('Failed');
@@ -375,14 +379,20 @@ describe('Pipeline › Executions views', () => {
           .element(page.getByTestId('page-indicator'))
           .toHaveTextContent(/1\s*of\s*1/);
         await expect.element(page.getByTestId('next')).toBeDisabled();
-        expect(last(calls).searchParams.get('taskStatus')).toBe('Failed');
+        // Other reads may follow; one of them must be the filtered read.
+        expect(
+          calls
+            .slice(from)
+            .some((url) => url.searchParams.get('taskStatus') === 'Failed')
+        ).toBe(true);
       };
 
+      const beforeFilter = calls.length;
       await userEvent.click(page.getByTestId('status-button'));
       await userEvent.click(
         page.getByRole('menuitemradio', { name: 'Failed' })
       );
-      await expectFailedOnly();
+      await expectFailedOnly(beforeFilter);
 
       const before = calls.length;
       // Read before unmounting: the location probe goes with the app.
@@ -397,7 +407,7 @@ describe('Pipeline › Executions views', () => {
 
       await expect.poll(() => calls.length).toBeGreaterThan(before);
 
-      await expectFailedOnly();
+      await expectFailedOnly(before);
     },
     scaled(90_000)
   );

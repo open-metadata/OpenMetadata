@@ -129,12 +129,17 @@ describe('Agents list › Name column sorting', suiteTimeout(150_000), () => {
       const before = listings.length;
       await userEvent.click(nameHeader());
 
-      await expect.poll(() => listings.length).toBeGreaterThan(before);
+      // The sorted read this click sent, whatever else the page reads.
+      const sortedRead = () =>
+        listings
+          .slice(before)
+          .find(({ url }) => url.searchParams.get('sortOrder') === order);
 
-      const { url, labels } = lastListing(listings);
+      await expect.poll(sortedRead).toBeDefined();
+
+      const { url, labels } = sortedRead() ?? lastListing(listings);
 
       expect(url.searchParams.get('sortField')).toBe('displayName');
-      expect(url.searchParams.get('sortOrder')).toBe(order);
 
       await expect.poll(rowLabels).toEqual(labels);
     }

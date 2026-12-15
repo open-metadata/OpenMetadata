@@ -2198,6 +2198,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     ResultList<PipelineStatus> first =
         listPipelineStatuses(client, fqn, startTs, endTs, "&limit=4");
     assertNull(first.getPaging().getBefore());
+    assertNotNull(first.getPaging().getAfter(), "the first page offers Next");
     ResultList<PipelineStatus> middle =
         listPipelineStatuses(
             client,
@@ -2205,6 +2206,8 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             startTs,
             endTs,
             "&limit=4&after=" + encodeQueryValue(first.getPaging().getAfter()));
+    assertNotNull(middle.getPaging().getBefore(), "the middle page offers Previous");
+    assertNotNull(middle.getPaging().getAfter(), "the middle page offers Next");
     ResultList<PipelineStatus> last =
         listPipelineStatuses(
             client,
@@ -2215,6 +2218,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     assertEquals(
         List.of(baseTime + 3000, baseTime + 2000, baseTime + 1000, baseTime), timestamps(last));
     assertNull(last.getPaging().getAfter());
+    assertNotNull(last.getPaging().getBefore(), "the last page offers Previous");
     assertEquals(
         List.of(baseTime + 7000, baseTime + 6000, baseTime + 5000, baseTime + 4000),
         timestamps(middle));
