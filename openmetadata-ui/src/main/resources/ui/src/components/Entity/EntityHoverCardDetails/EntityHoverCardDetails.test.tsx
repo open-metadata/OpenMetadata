@@ -186,6 +186,125 @@ describe('EntityHoverCardDetails', () => {
     );
   });
 
+  describe('links', () => {
+    const TIER_PILL = {
+      id: 'tier',
+      label: 'Tier',
+      value: 'Tier1',
+      linksTo: { type: EntityType.TAG, fqn: 'Tier.Tier1' },
+    };
+    // The card shows two rows at most, so each case renders its own pair.
+    const DOMAIN_AND_METRIC_ROWS: HoverCardView['rows'] = [
+      {
+        kind: 'domains',
+        id: 'domains',
+        label: 'Domain',
+        domains: [
+          {
+            id: 'd1',
+            type: EntityType.DOMAIN,
+            name: 'Sales',
+            fullyQualifiedName: 'Sales',
+          },
+        ],
+      },
+      {
+        kind: 'metrics',
+        id: 'metrics',
+        label: 'Metrics',
+        metrics: [
+          {
+            id: 'm1',
+            type: EntityType.METRIC,
+            name: 'revenue',
+            fullyQualifiedName: 'revenue',
+          },
+        ],
+      },
+    ];
+    const REF_ROWS: HoverCardView['rows'] = [
+      {
+        kind: 'refs',
+        id: 'roles',
+        label: 'Roles',
+        refs: [
+          {
+            id: 'r1',
+            type: EntityType.ROLE,
+            name: 'DataSteward',
+            fullyQualifiedName: 'DataSteward',
+          },
+          { id: 'x1', type: 'notARoutedType', name: 'Nowhere' },
+        ],
+      },
+    ];
+
+    const hrefOf = (name: string) =>
+      screen.getByRole('link', { name }).getAttribute('href');
+
+    it('links tags, glossary terms and the tier to their pages, not plain facts', () => {
+      renderBody({ view: { ...VIEW, pills: [TIER_PILL, ...VIEW.pills] } });
+
+      expect(hrefOf('PII.Sensitive')).toBe('/tag/PII.Sensitive');
+      expect(hrefOf('Customer')).toBe('/glossary/Business.Customer');
+      expect(hrefOf('Tier1')).toBe('/tag/Tier.Tier1');
+      expect(screen.getByText('12').closest('a')).toBeNull();
+      expect(screen.getByText('VARCHAR(10)').closest('a')).toBeNull();
+    });
+
+    it('links domains and metrics to their pages', () => {
+      renderBody({ view: { ...VIEW, rows: DOMAIN_AND_METRIC_ROWS } });
+
+      expect(hrefOf('Sales')).toBe('/domain/Sales');
+      expect(hrefOf('revenue')).toBe('/metric/revenue');
+    });
+
+    it('links a ref to its page only when its type has one', () => {
+      renderBody({ view: { ...VIEW, rows: REF_ROWS } });
+
+      expect(hrefOf('DataSteward')).toBe('/settings/access/roles/DataSteward');
+      expect(screen.getByText('Nowhere').closest('a')).toBeNull();
+    });
+
+    it("leaves a visual tag, the card's own subject, unlinked", () => {
+      renderBody({
+        view: {
+          ...VIEW,
+          badges: [],
+          rows: [],
+          visualTags: [
+            {
+              tagFQN: 'PII.Sensitive',
+              source: TagSource.Classification,
+              labelType: LabelType.Manual,
+              state: State.Confirmed,
+            },
+          ],
+        },
+      });
+
+      expect(screen.queryAllByRole('link')).toHaveLength(0);
+    });
+
+    it.each([
+      ['tags and the tier', VIEW.rows],
+      ['domains and metrics', DOMAIN_AND_METRIC_ROWS],
+      ['refs', REF_ROWS],
+    ])('links none of the %s on a deleted entity', (_, rows) => {
+      renderBody({
+        view: {
+          ...VIEW,
+          status: { status: 'deleted', time: 1 },
+          pills: [TIER_PILL],
+          rows,
+        },
+      });
+
+      expect(screen.queryAllByRole('link')).toHaveLength(0);
+      expect(screen.getByTestId('context-card-rows')).not.toBeEmptyDOMElement();
+    });
+  });
+
   it('has no visual slot with no badges and no extra info', () => {
     renderBody({ view: { ...VIEW, badges: [] } });
 

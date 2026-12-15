@@ -2491,6 +2491,53 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     assertEquals(2, updated.getJoins().getColumnJoins().size());
   }
 
+  /**
+   * A join is stored once and read from both ends: the joined tables list the join back, which
+   * is what their Frequently Joined panels show.
+   */
+  @Test
+  void put_tableJoins_listedOnTheJoinedTablesToo(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table sale = createEntity(createRequest(ns.prefix("fact_sale"), ns));
+    Table order = createEntity(createRequest(ns.prefix("fact_order"), ns));
+    Table customer = createEntity(createRequest(ns.prefix("dim_customer"), ns));
+    String customerId = customer.getFullyQualifiedName() + ".id";
+    TableJoins joins =
+        new TableJoins()
+            .withStartDate(java.time.LocalDate.now().minusDays(1).toString())
+            .withDayCount(1)
+            .withColumnJoins(
+                List.of(
+                    new ColumnJoin()
+                        .withColumnName("id")
+                        .withJoinedWith(
+                            List.of(
+                                new JoinedWith()
+                                    .withFullyQualifiedName(customerId)
+                                    .withJoinCount(3)))))
+            .withDirectTableJoins(
+                List.of(
+                    new JoinedWith()
+                        .withFullyQualifiedName(order.getFullyQualifiedName())
+                        .withJoinCount(2)));
+
+    client.tables().updateJoins(sale.getId(), joins);
+
+    TableJoins orderJoins = client.tables().get(order.getId().toString(), "joins").getJoins();
+    assertEquals(
+        List.of(sale.getFullyQualifiedName()),
+        orderJoins.getDirectTableJoins().stream().map(JoinedWith::getFullyQualifiedName).toList());
+    assertEquals(2, orderJoins.getDirectTableJoins().get(0).getJoinCount());
+
+    TableJoins customerJoins = client.tables().get(customer.getId().toString(), "joins").getJoins();
+    assertEquals(1, customerJoins.getColumnJoins().size());
+    ColumnJoin back = customerJoins.getColumnJoins().get(0);
+    assertEquals("id", back.getColumnName());
+    assertEquals(
+        List.of(sale.getFullyQualifiedName() + ".id"),
+        back.getJoinedWith().stream().map(JoinedWith::getFullyQualifiedName).toList());
+  }
+
   @Test
   void put_tableJoinsInvalidColumnName_4xx(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
