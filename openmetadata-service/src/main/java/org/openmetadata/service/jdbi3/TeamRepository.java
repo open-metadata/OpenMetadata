@@ -1338,6 +1338,37 @@ public class TeamRepository extends EntityRepository<Team> {
     }
   }
 
+  /**
+   * Adds users to a team without removing any. {@link #updateTeamUsers} replaces the whole
+   * membership with the list it is given, so a caller whose list was read before another member
+   * joined drops that member; this method only inserts, and inserting an existing member is a no-op.
+   */
+  @Transaction
+  public void addTeamUsers(UUID teamId, List<EntityReference> users) {
+    if (nullOrEmpty(users)) {
+      return;
+    }
+    Team team = Entity.getEntity(Entity.TEAM, teamId, USERS_FIELD, Include.NON_DELETED);
+    Set<UUID> currentUserIds =
+        listOrEmpty(team.getUsers()).stream()
+            .map(EntityReference::getId)
+            .collect(Collectors.toSet());
+    Map<UUID, EntityReference> addedUsers = new LinkedHashMap<>();
+    users.stream()
+        .filter(user -> !currentUserIds.contains(user.getId()))
+        .forEach(user -> addedUsers.putIfAbsent(user.getId(), user));
+    if (addedUsers.isEmpty()) {
+      return;
+    }
+    List<EntityReference> added = new ArrayList<>(addedUsers.values());
+    validateDirectUserAddition(team, added);
+    validateUsers(added);
+    List<UUID> addedIds = new ArrayList<>(addedUsers.keySet());
+    bulkAddToRelationship(teamId, addedIds, Entity.TEAM, Entity.USER, Relationship.HAS);
+    evictCachedSubjects();
+    reindexMembership(team, addedIds);
+  }
+
   @Transaction
   public RestUtil.PutResponse<Team> updateTeamUsers(
       String updatedBy, UUID teamId, List<EntityReference> updatedUsers) {
