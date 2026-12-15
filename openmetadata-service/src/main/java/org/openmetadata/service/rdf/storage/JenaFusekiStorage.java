@@ -312,6 +312,13 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   static final Duration CAPABILITIES_REFRESH_INTERVAL = Duration.ofMinutes(5);
 
   /**
+   * A Fuseki that still advertises version 2 can keep refusing the leaf, for a header still over
+   * its size limit; after one re-probe, further refusals re-probe at most this often instead of on
+   * every read.
+   */
+  static final Duration REFUSAL_REPROBE_INTERVAL = Duration.ofSeconds(30);
+
+  /**
    * A probe stores its result by compare-and-set against the value it started from, so a read that
    * loaded older capabilities cannot store them over a newer probe. Re-probes hold {@code
    * reprobeLock}, so one runs at a time.
@@ -320,6 +327,9 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   private final ReentrantLock reprobeLock = new ReentrantLock();
   private volatile LongSupplier nanoClock = System::nanoTime;
+
+  /** When a refused leaf last re-probed; read and written holding {@code reprobeLock}. */
+  private Long refusalReprobedAtNanos;
 
   private record ProbedCapabilities(FusekiWriteCapabilities capabilities, long probedAtNanos) {}
 
@@ -1677,7 +1687,8 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   /**
    * Waits for a probe already in flight rather than starting a second one; if an earlier refused
-   * read already stored the downgrade, this read uses it without probing again.
+   * read already stored the downgrade, this read uses it without probing again. A Fuseki that still
+   * advertises version 2 is re-probed at most once per {@link #REFUSAL_REPROBE_INTERVAL}.
    */
   private boolean reprobeDropsOwnerInTeam() {
     final ProbedCapabilities refreshed;
@@ -1694,12 +1705,18 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     final ProbedCapabilities refreshed;
     if (current == null) {
       refreshed = storeIfUnchanged(null, probed(probeDataset(endpoint)));
-    } else if (current.capabilities().supportsOwnerInTeam()) {
+    } else if (current.capabilities().supportsOwnerInTeam() && isRefusalReprobeDue()) {
+      refusalReprobedAtNanos = nanoClock.getAsLong();
       refreshed = storeIfUnchanged(current, reprobe(current));
     } else {
       refreshed = current;
     }
     return refreshed;
+  }
+
+  private boolean isRefusalReprobeDue() {
+    return refusalReprobedAtNanos == null
+        || nanoClock.getAsLong() - refusalReprobedAtNanos >= REFUSAL_REPROBE_INTERVAL.toNanos();
   }
 
   private static int httpStatusOf(Throwable failure) {

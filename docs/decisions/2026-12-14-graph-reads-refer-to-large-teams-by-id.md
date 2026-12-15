@@ -73,7 +73,10 @@ allow and under a `NOT` alike.
   (`PushdownPlan.exact() == false`).
 - OpenMetadata probes the protocol version again every five minutes, and at once when Fuseki
   answers a header with the leaf with HTTP 400; if Fuseki no longer advertises 2, that read is sent
-  again with the version 1 header.
+  again with the version 1 header. A Fuseki that still advertises 2 and keeps refusing (a header
+  still over its limit) is re-probed on a refusal at most every 30 seconds
+  (`REFUSAL_REPROBE_INTERVAL`), so a rollback within those 30 seconds is seen at the first refusal
+  after them or at the five-minute refresh.
 
 ## Consequences
 

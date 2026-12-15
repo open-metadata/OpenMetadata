@@ -366,6 +366,40 @@ class FusekiPolicyAstClientTest {
     }
   }
 
+  /**
+   * A Fuseki that still advertises version 2 but refuses the header with the leaf (one still over
+   * its size limit) is re-probed after the first refusal, then at most once per interval, not on
+   * every refused read.
+   */
+  @Test
+  void refusalsByAVersionTwoFusekiReprobeAtMostOncePerInterval() throws Exception {
+    VersionedFuseki fuseki = VersionedFuseki.start("2");
+    AtomicLong now = new AtomicLong();
+    try (JenaFusekiStorage storage = new JenaFusekiStorage(fuseki.config());
+        MockedStatic<ListAccess> listAccess = mockVersionedPlans()) {
+      storage.useNanoClock(now::get);
+      fuseki.refuseEveryLeaf();
+
+      assertThrows(RuntimeException.class, () -> readAsNonAdmin(storage));
+      assertEquals(2, fuseki.probes());
+      assertThrows(RuntimeException.class, () -> readAsNonAdmin(storage));
+      now.addAndGet(JenaFusekiStorage.REFUSAL_REPROBE_INTERVAL.toNanos() - 1);
+      assertThrows(RuntimeException.class, () -> readAsNonAdmin(storage));
+      assertEquals(2, fuseki.probes());
+
+      now.incrementAndGet();
+      assertThrows(RuntimeException.class, () -> readAsNonAdmin(storage));
+      assertEquals(3, fuseki.probes());
+      assertEquals(4, fuseki.refusals());
+    } finally {
+      fuseki.stop();
+    }
+  }
+
+  private static String readAsNonAdmin(JenaFusekiStorage storage) {
+    return storage.executeSparqlQuery(ANY_QUERY, "json", AccessScope.forUser(nonAdmin()));
+  }
+
   /** Static mocks are per thread, so a read on another thread installs its own. */
   private static String readOnThisThread(JenaFusekiStorage storage) {
     try (MockedStatic<PolicyEnforcement> enforcement =
@@ -452,7 +486,8 @@ class FusekiPolicyAstClientTest {
       AtomicReference<String> header,
       AtomicInteger refused,
       AtomicInteger probed,
-      AtomicReference<ProbeHold> hold) {
+      AtomicReference<ProbeHold> hold,
+      AtomicBoolean refusesEveryLeaf) {
     static VersionedFuseki start(String advertised) throws Exception {
       VersionedFuseki fuseki =
           new VersionedFuseki(
@@ -462,7 +497,8 @@ class FusekiPolicyAstClientTest {
               new AtomicReference<>(),
               new AtomicInteger(),
               new AtomicInteger(),
-              new AtomicReference<>());
+              new AtomicReference<>(),
+              new AtomicBoolean());
       fuseki.server.createContext("/om/data", fuseki::options);
       fuseki.server.createContext("/om/sparql", fuseki::query);
       fuseki.server.setExecutor(fuseki.handlers);
@@ -513,7 +549,8 @@ class FusekiPolicyAstClientTest {
       String received = exchange.getRequestHeaders().getFirst(FusekiWriteCapabilities.POLICY_AST);
       header.set(received);
       byte[] body;
-      if ("1".equals(version.get()) && received != null && received.contains("OWNER_IN_TEAM")) {
+      boolean refusesLeaf = refusesEveryLeaf.get() || "1".equals(version.get());
+      if (refusesLeaf && received != null && received.contains("OWNER_IN_TEAM")) {
         refused.incrementAndGet();
         body =
             "Invalid X-OpenMetadata-Policy-Ast: Unsupported Policy AST operator"
@@ -530,6 +567,11 @@ class FusekiPolicyAstClientTest {
 
     void advertise(String advertised) {
       version.set(advertised);
+    }
+
+    /** Refuses the leaf whatever version it advertises, as a header over the size limit is. */
+    void refuseEveryLeaf() {
+      refusesEveryLeaf.set(true);
     }
 
     String lastHeader() {
