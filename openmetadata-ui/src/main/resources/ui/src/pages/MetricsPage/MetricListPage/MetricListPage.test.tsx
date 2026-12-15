@@ -33,6 +33,7 @@ import { useMetricHierarchy } from '../../../hooks/useMetricHierarchy';
 import {
   deleteMetricAsync,
   exportMetricDetailsInCSV,
+  getMetricObservabilitySummaries,
   getMetricParentIds,
 } from '../../../rest/metricsAPI';
 import { searchQuery } from '../../../rest/searchAPI';
@@ -499,6 +500,7 @@ jest.mock('../../../rest/searchAPI');
 jest.mock('../../../rest/metricsAPI', () => ({
   deleteMetricAsync: jest.fn(),
   exportMetricDetailsInCSV: jest.fn(),
+  getMetricObservabilitySummaries: jest.fn(),
   getMetricParentIds: jest.fn(),
 }));
 jest.mock('../../../utils/ToastUtils', () => ({
@@ -513,8 +515,16 @@ jest.mock(
   '../../../components/Metric/MetricListHealth/MetricListHealth',
   () => ({
     __esModule: true,
-    default: ({ metricId }: { metricId: string }) => (
-      <span data-testid={`metric-health-${metricId}`}>Healthy</span>
+    default: ({
+      metricId,
+      healthState,
+    }: {
+      metricId: string;
+      healthState?: { observability?: { health: string } };
+    }) => (
+      <span data-testid={`metric-health-${metricId}`}>
+        {healthState?.observability?.health}
+      </span>
     ),
   })
 );
@@ -523,6 +533,8 @@ const mockUseMetricHierarchy = useMetricHierarchy as jest.Mock;
 const mockSearchQuery = searchQuery as jest.Mock;
 const mockDeleteMetric = deleteMetricAsync as jest.Mock;
 const mockExportMetrics = exportMetricDetailsInCSV as jest.Mock;
+const mockGetMetricObservabilitySummaries =
+  getMetricObservabilitySummaries as jest.Mock;
 
 const rootMetric: Metric = {
   id: 'metric-1',
@@ -623,6 +635,9 @@ describe('MetricListPage', () => {
     mockSearchQuery.mockResolvedValue(buildSearchResponse([]));
     mockDeleteMetric.mockResolvedValue({});
     mockExportMetrics.mockResolvedValue({});
+    mockGetMetricObservabilitySummaries.mockResolvedValue([
+      { metric: { id: 'metric-1', type: 'metric' }, health: 'Healthy' },
+    ]);
     setHierarchy();
   });
 
@@ -633,7 +648,15 @@ describe('MetricListPage', () => {
       await screen.findByRole('table', { name: 'label.metric-plural' })
     ).toBeInTheDocument();
     expect(screen.getByText('net_sales')).toBeInTheDocument();
-    expect(screen.getByTestId('metric-health-metric-1')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Healthy', {
+        selector: '[data-testid="metric-health-metric-1"]',
+      })
+    ).toBeInTheDocument();
+    expect(mockGetMetricObservabilitySummaries).toHaveBeenCalledTimes(1);
+    expect(mockGetMetricObservabilitySummaries).toHaveBeenCalledWith([
+      'metric-1',
+    ]);
     expect(
       screen.getByRole('status', { name: 'label.approved' })
     ).toBeInTheDocument();
