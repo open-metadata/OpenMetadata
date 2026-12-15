@@ -26,6 +26,7 @@ import {
   serveLineage,
   ServeLineageSpec,
 } from '../../../../test/browser/fixtures/lineage';
+import { networkIdle } from '../../../../test/browser/network';
 import { currentUrl, renderApp } from '../../../../test/browser/renderWithApp';
 import { scaled } from '../../../../test/browser/timeouts';
 
@@ -208,12 +209,18 @@ describe('Lineage canvas controls', () => {
     'an entity with no lineage draws only its own node',
     async () => {
       await openCanvas();
+      // Counted once the canvas's requests have settled, so a node drawn from
+      // a late response is counted too.
+      await networkIdle();
 
-      expect(
-        document.querySelectorAll(
-          '.react-flow__node > [data-testid^="lineage-node-"]'
+      await expect
+        .poll(
+          () =>
+            document.querySelectorAll(
+              '.react-flow__node > [data-testid^="lineage-node-"]'
+            ).length
         )
-      ).toHaveLength(1);
+        .toBe(1);
     },
     scaled(90_000)
   );

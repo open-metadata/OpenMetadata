@@ -37,7 +37,7 @@ const CONTROLS = migratedTo.browser(
   'src/components/Entity/EntityLineage/LineageControlButtons/LineageControlButtons.browser.test.tsx'
 );
 const PLATFORM = migratedTo.browser(
-  'src/pages/PlatformLineage/PlatformLineage.browser.test.tsx'
+  'src/test/browser/lineage/PlatformLineage.browser.test.tsx'
 );
 
 const table = new TableClass();
@@ -233,7 +233,7 @@ test.describe('Lineage Layers', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       PLATFORM,
       async ({ page }) => {
         const sceneResponse = page.waitForResponse('**/api/v1/lineage/scene?*');
-        // The retained global lineage page has no entry in the current sidebar.
+        // The platform lineage page, which the sidebar's Lineage item opens.
         await page.goto('/lineage');
         expect((await sceneResponse).ok()).toBeTruthy();
         await dismissLineageMapOnboarding(page);
