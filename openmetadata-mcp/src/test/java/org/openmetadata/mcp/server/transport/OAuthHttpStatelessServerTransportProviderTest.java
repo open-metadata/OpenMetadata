@@ -530,6 +530,57 @@ class OAuthHttpStatelessServerTransportProviderTest {
     assertThat(sanitize(null)).isEqualTo("null");
   }
 
+  // ── Origin ────────────────────────────────────────────────────────────────
+
+  @Test
+  void mcpPostFromAnUnlistedOrigin_isRefusedBeforeAuthentication() throws Exception {
+    UserSSOOAuthProvider provider = mock(UserSSOOAuthProvider.class);
+    when(provider.getIssuer()).thenReturn("https://om.example/mcp");
+    HttpServletRequest request = mock(HttpServletRequest.class);
+    when(request.getContextPath()).thenReturn("");
+    when(request.getRequestURI()).thenReturn("/mcp");
+    when(request.getHeader("Origin")).thenReturn("https://evil.example");
+    HttpServletResponse response = mock(HttpServletResponse.class);
+    StringWriter body = new StringWriter();
+    when(response.getWriter()).thenReturn(new PrintWriter(body));
+
+    transportWith(provider).doPost(request, response);
+
+    verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+    assertThat(body.toString()).contains("Origin https://evil.example is not allowed");
+  }
+
+  @Test
+  void isAllowedOrigin_passesNoOriginAListedOriginAndTheServersOwn() {
+    List<String> listed = List.of("https://app.example.com");
+    String issuer = "https://om.example:443/mcp";
+
+    assertThat(OAuthHttpStatelessServerTransportProvider.isAllowedOrigin(null, listed, issuer))
+        .isTrue();
+    assertThat(
+            OAuthHttpStatelessServerTransportProvider.isAllowedOrigin(
+                "https://app.example.com", listed, issuer))
+        .isTrue();
+    assertThat(
+            OAuthHttpStatelessServerTransportProvider.isAllowedOrigin(
+                "https://om.example", listed, issuer))
+        .isTrue();
+    assertThat(
+            OAuthHttpStatelessServerTransportProvider.isAllowedOrigin(
+                "https://om.example:8443", listed, issuer))
+        .isFalse();
+    assertThat(
+            OAuthHttpStatelessServerTransportProvider.isAllowedOrigin(
+                "http://om.example", listed, issuer))
+        .isFalse();
+    assertThat(OAuthHttpStatelessServerTransportProvider.isAllowedOrigin("null", listed, issuer))
+        .isFalse();
+    assertThat(
+            OAuthHttpStatelessServerTransportProvider.isAllowedOrigin(
+                "https://tools.example", List.of("*"), issuer))
+        .isTrue();
+  }
+
   // ── CORS ──────────────────────────────────────────────────────────────────
 
   @Test

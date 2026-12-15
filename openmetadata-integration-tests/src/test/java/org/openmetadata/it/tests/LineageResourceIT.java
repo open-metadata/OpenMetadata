@@ -4384,6 +4384,11 @@ public class LineageResourceIT {
     assertEquals(to.getService().getName(), row.get("toServiceName"));
     assertEquals(DatabaseServiceType.Postgres.value(), row.get("toServiceType"));
     assertEquals(pipeline.getName(), row.get("pipelineName"));
+
+    // The same edge is preserved for a graph export, not for a column export.
+    assertTrue(
+        LineageCsvExport.columnRows(Entity.TABLE, from.getFullyQualifiedName(), false, null)
+            .isEmpty());
   }
 
   private Metric createMetric(OpenMetadataClient client, TestNamespace namespace, String name) {

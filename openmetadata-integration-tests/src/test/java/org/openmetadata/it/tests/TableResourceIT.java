@@ -1789,7 +1789,8 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
   private static final String PARENT_KEY_COLUMN = "pos_id";
 
-  private record ForeignKeyFixture(Table parent, Table child, DatabaseSchema childSchema) {}
+  private record ForeignKeyFixture(
+      Table parent, Table child, DatabaseSchema childSchema, DatabaseSchema parentSchema) {}
 
   /** A child table whose foreign key points at a column of a parent table in another schema. */
   private ForeignKeyFixture createForeignKeyAcrossSchemas(TestNamespace ns) {
@@ -1827,7 +1828,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                 .withReferredColumns(
                     List.of(parent.getFullyQualifiedName() + "." + PARENT_KEY_COLUMN))));
     Table child = client.tables().create(childRequest);
-    return new ForeignKeyFixture(parent, child, childSchema);
+    return new ForeignKeyFixture(parent, child, childSchema, parentSchema);
   }
 
   private void removeParentKeyColumn(Table parent) {
@@ -1961,6 +1962,129 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
     assertTrue(failure.getMessage().contains("Invalid column name no_such_column"));
     assertTrue(failure.getMessage().contains(fixture.parent().getFullyQualifiedName()));
+  }
+
+  /** Issue #25491: hard-deleting the parent must not leave the child's foreign key dangling. */
+  @Test
+  void deleteParentTable_dropsForeignKeysReferringToIt(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+
+    hardDeleteEntity(fixture.parent().getId().toString());
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()),
+        "the foreign key to the deleted table goes with it");
+  }
+
+  /** The dangling key also blocked the child's next write: unlinking it failed on the missing table. */
+  @Test
+  void deleteParentTable_childStaysWritable(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+
+    hardDeleteEntity(fixture.parent().getId().toString());
+
+    Table child =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(fixture.child().getFullyQualifiedName(), "columns,tableConstraints");
+    child.setTableConstraints(droppingForeignKeyConstraints(child));
+
+    patchEntity(child.getId().toString(), child);
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()));
+  }
+
+  /**
+   * Legacy data: a key whose table is gone and whose link is already swept must not block
+   * unlinking it, the way a stale key from an older version cannot block a write (#39793).
+   */
+  @Test
+  void staleForeignKeyOfHardDeletedTable_canBeRemovedFromChild(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+    forgetForeignKeyLink(fixture.child(), fixture.parent());
+
+    hardDeleteEntity(fixture.parent().getId().toString());
+    assertEquals(
+        2,
+        storedConstraintTypes(fixture.child()).size(),
+        "without the link the delete cannot find the child, as for data stored by older versions");
+
+    Table child =
+        SdkClients.adminClient()
+            .tables()
+            .getByName(fixture.child().getFullyQualifiedName(), "columns,tableConstraints");
+    child.setTableConstraints(droppingForeignKeyConstraints(child));
+
+    patchEntity(child.getId().toString(), child);
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()));
+  }
+
+  /** The bulk delete path runs the same cleanup per chunk; the child sits outside the deleted schema. */
+  @Test
+  void recursiveHardDeleteSchema_dropsForeignKeyOfReferringTableOutsideTheSchema(TestNamespace ns) {
+    ForeignKeyFixture fixture = createForeignKeyAcrossSchemas(ns);
+
+    SdkClients.adminClient()
+        .databaseSchemas()
+        .delete(
+            fixture.parentSchema().getId().toString(),
+            Map.of("hardDelete", "true", "recursive", "true"));
+
+    assertEquals(
+        List.of(TableConstraint.ConstraintType.PRIMARY_KEY),
+        storedConstraintTypes(fixture.child()),
+        "the bulk delete path drops the foreign key of a table outside the deleted schema");
+  }
+
+  /** A cascade deleting both tables of an FK pair skips the referring one: the cascade deletes it anyway. */
+  @Test
+  void recursiveHardDeleteSchema_dropsBothTablesOfAForeignKeyPairInIt(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+
+    CreateTable parentRequest = new CreateTable();
+    parentRequest.setName(ns.prefix("fk_pair_parent"));
+    parentRequest.setDatabaseSchema(schema.getFullyQualifiedName());
+    parentRequest.setColumns(List.of(ColumnBuilder.of("id", "BIGINT").build()));
+    Table parent = client.tables().create(parentRequest);
+
+    CreateTable childRequest = new CreateTable();
+    childRequest.setName(ns.prefix("fk_pair_child"));
+    childRequest.setDatabaseSchema(schema.getFullyQualifiedName());
+    childRequest.setColumns(List.of(ColumnBuilder.of("id", "BIGINT").build()));
+    childRequest.setTableConstraints(
+        List.of(
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                .withColumns(List.of("id"))
+                .withReferredColumns(List.of(parent.getFullyQualifiedName() + ".id"))));
+    Table child = client.tables().create(childRequest);
+
+    client
+        .databaseSchemas()
+        .delete(schema.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    ApiAssertions.assertNotFound(
+        () -> client.tables().get(child.getId().toString()),
+        "the cascade deletes the referring table too");
+    ApiAssertions.assertNotFound(
+        () -> client.tables().get(parent.getId().toString()),
+        "the cascade deletes the referred table");
+  }
+
+  private List<TableConstraint> droppingForeignKeyConstraints(Table table) {
+    return table.getTableConstraints().stream()
+        .filter(
+            constraint ->
+                constraint.getConstraintType() != TableConstraint.ConstraintType.FOREIGN_KEY)
+        .toList();
   }
 
   /** Drops the RELATED_TO link a foreign key leaves, so the child can no longer be found from the parent. */
@@ -2365,6 +2489,53 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     Table updated = client.tables().updateJoins(table1.getId(), tableJoins);
     assertNotNull(updated.getJoins());
     assertEquals(2, updated.getJoins().getColumnJoins().size());
+  }
+
+  /**
+   * A join is stored once and read from both ends: the joined tables list the join back, which
+   * is what their Frequently Joined panels show.
+   */
+  @Test
+  void put_tableJoins_listedOnTheJoinedTablesToo(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table sale = createEntity(createRequest(ns.prefix("fact_sale"), ns));
+    Table order = createEntity(createRequest(ns.prefix("fact_order"), ns));
+    Table customer = createEntity(createRequest(ns.prefix("dim_customer"), ns));
+    String customerId = customer.getFullyQualifiedName() + ".id";
+    TableJoins joins =
+        new TableJoins()
+            .withStartDate(java.time.LocalDate.now().minusDays(1).toString())
+            .withDayCount(1)
+            .withColumnJoins(
+                List.of(
+                    new ColumnJoin()
+                        .withColumnName("id")
+                        .withJoinedWith(
+                            List.of(
+                                new JoinedWith()
+                                    .withFullyQualifiedName(customerId)
+                                    .withJoinCount(3)))))
+            .withDirectTableJoins(
+                List.of(
+                    new JoinedWith()
+                        .withFullyQualifiedName(order.getFullyQualifiedName())
+                        .withJoinCount(2)));
+
+    client.tables().updateJoins(sale.getId(), joins);
+
+    TableJoins orderJoins = client.tables().get(order.getId().toString(), "joins").getJoins();
+    assertEquals(
+        List.of(sale.getFullyQualifiedName()),
+        orderJoins.getDirectTableJoins().stream().map(JoinedWith::getFullyQualifiedName).toList());
+    assertEquals(2, orderJoins.getDirectTableJoins().get(0).getJoinCount());
+
+    TableJoins customerJoins = client.tables().get(customer.getId().toString(), "joins").getJoins();
+    assertEquals(1, customerJoins.getColumnJoins().size());
+    ColumnJoin back = customerJoins.getColumnJoins().get(0);
+    assertEquals("id", back.getColumnName());
+    assertEquals(
+        List.of(sale.getFullyQualifiedName() + ".id"),
+        back.getJoinedWith().stream().map(JoinedWith::getFullyQualifiedName).toList());
   }
 
   @Test

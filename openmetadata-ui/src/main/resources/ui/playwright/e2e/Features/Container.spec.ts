@@ -13,6 +13,7 @@
 import { expect } from '@playwright/test';
 import { DataType } from '../../../src/generated/entity/data/table';
 import { CONTAINER_CHILDREN } from '../../constant/contianer';
+import { migratedTo } from '../../constant/migration';
 import { ContainerClass } from '../../support/entity/ContainerClass';
 import {
   getDefaultAdminAPIContext,
@@ -40,6 +41,8 @@ test.use({
     permissions: ['clipboard-read', 'clipboard-write'],
   },
 });
+
+const BROWSER_TEST = 'src/pages/ContainerPage/ContainerPage.browser.test.tsx';
 
 const container = new ContainerClass();
 
@@ -87,217 +90,234 @@ test.describe('Container entity specific tests ', () => {
     await redirectToHomePage(page);
   });
 
-  test('Container page should show Schema and Children count', async ({
-    dataConsumerPage: page,
-  }) => {
-    await container.visitEntityPage(page);
+  test(
+    'Container page should show Schema and Children count',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ dataConsumerPage: page }) => {
+      await container.visitEntityPage(page);
 
-    await expect(page.getByTestId('schema').getByTestId('count')).toBeVisible();
-    await expect(
-      page.getByTestId('children').getByTestId('count')
-    ).toBeVisible();
-  });
-
-  test('Container page children pagination', async ({
-    dataConsumerPage: page,
-  }) => {
-    await container.visitEntityPage(page);
-
-    // Tab is identified by EntityTabs.CHILDREN ('children'); the displayed text
-    // is now 'Containers' (label.container-plural) so target the testid, not text.
-    await page.getByTestId('children').click();
-
-    await expect(page.getByTestId('pagination')).toBeVisible();
-    await expect(page.getByTestId('previous')).toBeDisabled();
-    await expect(page.getByTestId('page-indicator')).toContainText(
-      'Page 1 of 2 '
-    );
-
-    // Check the second page pagination
-    const childrenResponse = page.waitForResponse(
-      (req) =>
-        req.url().includes('/api/v1/containers/name') &&
-        req.url().includes('children?limit=15&offset=15')
-    );
-    await page.getByTestId('next').click();
-    await childrenResponse;
-
-    await expect(page.getByTestId('next')).toBeDisabled();
-    await expect(page.getByTestId('page-indicator')).toContainText(
-      'Page 2 of 2 '
-    );
-
-    // Check around the page sizing change
-    const childrenResponseSizeChange = page.waitForResponse(
-      (req) =>
-        req.url().includes('/api/v1/containers/name') &&
-        req.url().includes('children?limit=25&offset=0')
-    );
-    await page.getByTestId('page-size-selection-dropdown').click();
-    await page.getByText('25 / Page').click();
-    await childrenResponseSizeChange;
-
-    await expect(page.getByTestId('next')).toBeDisabled();
-    await expect(page.getByTestId('previous')).toBeDisabled();
-    await expect(page.getByTestId('page-indicator')).toContainText(
-      'Page 1 of 1'
-    );
-
-    // Back to the original page size
-    const childrenResponseSizeChange2 = page.waitForResponse(
-      (req) =>
-        req.url().includes('/api/v1/containers/name') &&
-        req.url().includes('children?limit=15&offset=0')
-    );
-    await page.getByTestId('page-size-selection-dropdown').click();
-    await page.getByText('15 / Page').click();
-    await childrenResponseSizeChange2;
-
-    await expect(page.getByTestId('previous')).toBeDisabled();
-    await expect(page.getByTestId('page-indicator')).toContainText(
-      'Page 1 of 2'
-    );
-  });
-
-  test('expand / collapse should not appear after updating nested fields for container', async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction: afterSetup } =
-      await getDefaultAdminAPIContext(browser);
-    const nestedContainer = new ContainerClass();
-    const structColName = `struct_col_${uuid()}`;
-    const nestedFieldName = `nested_field_${uuid()}`;
-
-    nestedContainer.entity.dataModel.columns = [
-      {
-        name: structColName,
-        dataType: DataType.Struct,
-        dataTypeDisplay: 'struct',
-        description: 'A struct column with nested fields.',
-        tags: [],
-        ordinalPosition: 1,
-        children: [
-          {
-            name: nestedFieldName,
-            dataType: DataType.Varchar,
-            dataLength: 100,
-            dataTypeDisplay: 'varchar',
-            description: 'A nested field inside the struct.',
-            tags: [],
-            ordinalPosition: 1,
-          },
-        ],
-      },
-    ];
-
-    await nestedContainer.create(apiContext);
-    await afterSetup();
-
-    await redirectToHomePage(page);
-    await nestedContainer.visitEntityPage(page);
-    await waitForAllLoadersToDisappear(page);
-
-    const structRowId =
-      nestedContainer.entityResponseData.dataModel?.columns?.[0]
-        .fullyQualifiedName ?? '';
-    const nestedRowId =
-      nestedContainer.entityResponseData.dataModel?.columns?.[0]?.children?.[0]
-        .fullyQualifiedName ?? '';
-
-    // Expand the struct column to reveal the child row
-    await page
-      .locator(`[data-row-key="${structRowId}"]`)
-      .getByTestId('expand-icon')
-      .click();
-    await expect(page.locator(`[data-row-key="${nestedRowId}"]`)).toBeVisible();
-
-    await assignTagToChildren({
-      page,
-      tag: 'PersonalData.Personal',
-      rowId: nestedRowId,
-      entityEndpoint: 'containers',
-    });
-
-    await expect(
-      page.locator(`[data-row-key="${nestedRowId}"]`).getByTestId('expand-icon')
-    ).not.toBeVisible();
-
-    await removeTagsFromChildren({
-      page,
-      tags: ['PersonalData.Personal'],
-      rowId: nestedRowId,
-      entityEndpoint: 'containers',
-    });
-  });
-
-  test('Copy column link button should copy the column URL to clipboard', async ({
-    dataConsumerPage: page,
-  }) => {
-    await container.visitEntityPage(page);
-
-    await waitForAllLoadersToDisappear(page);
-
-    await testCopyLinkButton({
-      page,
-      buttonTestId: 'copy-column-link-button',
-      containerTestId: 'container-data-model-table',
-      // childrenSelectorId holds the column's FQN after create(); the row
-      // renders only the column name, which is its last segment.
-      rowName: (container.childrenSelectorId ?? '').split('.').pop() ?? '',
-      expectedUrlPath: '/container/',
-      entityFqn: container.entityResponseData?.['fullyQualifiedName'] ?? '',
-    });
-  });
-
-  test('Copy column link should have valid URL format', async ({
-    dataConsumerPage: page,
-  }) => {
-    await container.visitEntityPage(page);
-    await waitForAllLoadersToDisappear(page);
-
-    await expect(page.getByTestId('container-data-model-table')).toBeVisible();
-
-    const copyButton = page.getByTestId('copy-column-link-button').first();
-    await expect(copyButton).toBeVisible();
-
-    const clipboardText = await copyAndGetClipboardText(page, copyButton);
-
-    const validationResult = validateCopiedLinkFormat({
-      clipboardText,
-      expectedEntityType: 'container',
-      entityFqn: container.entityResponseData?.['fullyQualifiedName'] ?? '',
-    });
-
-    expect(validationResult.isValid).toBe(true);
-    expect(validationResult.protocol).toMatch(/^https?:$/);
-    expect(validationResult.pathname).toContain('container');
-
-    // Visit the copied link to verify it opens the side panel
-    await page.goto(clipboardText, { waitUntil: 'domcontentloaded' });
-
-    // Verify side panel is open
-    const sidePanel = page.locator('.column-detail-panel');
-    await expect(sidePanel).toBeVisible();
-
-    // Verify the correct column is showing in the panel
-    const columnName =
-      container.entityResponseData?.dataModel?.columns?.[0]?.name;
-    if (columnName) {
-      await expect(sidePanel).toContainText(columnName);
+      await expect(
+        page.getByTestId('schema').getByTestId('count')
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('children').getByTestId('count')
+      ).toBeVisible();
     }
+  );
 
-    // Close side panel
-    await page.getByTestId('close-button').click();
-    await expect(sidePanel).not.toBeVisible();
+  test(
+    'Container page children pagination',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ dataConsumerPage: page }) => {
+      await container.visitEntityPage(page);
 
-    // Verify URL does not contain the column part
-    await expect(page).toHaveURL(
-      new RegExp(
-        `/container/${container.entityResponseData?.['fullyQualifiedName']}$`
-      )
-    );
-  });
+      // Tab is identified by EntityTabs.CHILDREN ('children'); the displayed text
+      // is now 'Containers' (label.container-plural) so target the testid, not text.
+      await page.getByTestId('children').click();
+
+      await expect(page.getByTestId('pagination')).toBeVisible();
+      await expect(page.getByTestId('previous')).toBeDisabled();
+      await expect(page.getByTestId('page-indicator')).toContainText(
+        'Page 1 of 2 '
+      );
+
+      // Check the second page pagination
+      const childrenResponse = page.waitForResponse(
+        (req) =>
+          req.url().includes('/api/v1/containers/name') &&
+          req.url().includes('children?limit=15&offset=15')
+      );
+      await page.getByTestId('next').click();
+      await childrenResponse;
+
+      await expect(page.getByTestId('next')).toBeDisabled();
+      await expect(page.getByTestId('page-indicator')).toContainText(
+        'Page 2 of 2 '
+      );
+
+      // Check around the page sizing change
+      const childrenResponseSizeChange = page.waitForResponse(
+        (req) =>
+          req.url().includes('/api/v1/containers/name') &&
+          req.url().includes('children?limit=25&offset=0')
+      );
+      await page.getByTestId('page-size-selection-dropdown').click();
+      await page.getByText('25 / Page').click();
+      await childrenResponseSizeChange;
+
+      await expect(page.getByTestId('next')).toBeDisabled();
+      await expect(page.getByTestId('previous')).toBeDisabled();
+      await expect(page.getByTestId('page-indicator')).toContainText(
+        'Page 1 of 1'
+      );
+
+      // Back to the original page size
+      const childrenResponseSizeChange2 = page.waitForResponse(
+        (req) =>
+          req.url().includes('/api/v1/containers/name') &&
+          req.url().includes('children?limit=15&offset=0')
+      );
+      await page.getByTestId('page-size-selection-dropdown').click();
+      await page.getByText('15 / Page').click();
+      await childrenResponseSizeChange2;
+
+      await expect(page.getByTestId('previous')).toBeDisabled();
+      await expect(page.getByTestId('page-indicator')).toContainText(
+        'Page 1 of 2'
+      );
+    }
+  );
+
+  test(
+    'expand / collapse should not appear after updating nested fields for container',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page, browser }) => {
+      const { apiContext, afterAction: afterSetup } =
+        await getDefaultAdminAPIContext(browser);
+      const nestedContainer = new ContainerClass();
+      const structColName = `struct_col_${uuid()}`;
+      const nestedFieldName = `nested_field_${uuid()}`;
+
+      nestedContainer.entity.dataModel.columns = [
+        {
+          name: structColName,
+          dataType: DataType.Struct,
+          dataTypeDisplay: 'struct',
+          description: 'A struct column with nested fields.',
+          tags: [],
+          ordinalPosition: 1,
+          children: [
+            {
+              name: nestedFieldName,
+              dataType: DataType.Varchar,
+              dataLength: 100,
+              dataTypeDisplay: 'varchar',
+              description: 'A nested field inside the struct.',
+              tags: [],
+              ordinalPosition: 1,
+            },
+          ],
+        },
+      ];
+
+      await nestedContainer.create(apiContext);
+      await afterSetup();
+
+      await redirectToHomePage(page);
+      await nestedContainer.visitEntityPage(page);
+      await waitForAllLoadersToDisappear(page);
+
+      const structRowId =
+        nestedContainer.entityResponseData.dataModel?.columns?.[0]
+          .fullyQualifiedName ?? '';
+      const nestedRowId =
+        nestedContainer.entityResponseData.dataModel?.columns?.[0]
+          ?.children?.[0].fullyQualifiedName ?? '';
+
+      // Expand the struct column to reveal the child row
+      await page
+        .locator(`[data-row-key="${structRowId}"]`)
+        .getByTestId('expand-icon')
+        .click();
+      await expect(
+        page.locator(`[data-row-key="${nestedRowId}"]`)
+      ).toBeVisible();
+
+      await assignTagToChildren({
+        page,
+        tag: 'PersonalData.Personal',
+        rowId: nestedRowId,
+        entityEndpoint: 'containers',
+      });
+
+      await expect(
+        page
+          .locator(`[data-row-key="${nestedRowId}"]`)
+          .getByTestId('expand-icon')
+      ).not.toBeVisible();
+
+      await removeTagsFromChildren({
+        page,
+        tags: ['PersonalData.Personal'],
+        rowId: nestedRowId,
+        entityEndpoint: 'containers',
+      });
+    }
+  );
+
+  test(
+    'Copy column link button should copy the column URL to clipboard',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ dataConsumerPage: page }) => {
+      await container.visitEntityPage(page);
+
+      await waitForAllLoadersToDisappear(page);
+
+      await testCopyLinkButton({
+        page,
+        buttonTestId: 'copy-column-link-button',
+        containerTestId: 'container-data-model-table',
+        // childrenSelectorId holds the column's FQN after create(); the row
+        // renders only the column name, which is its last segment.
+        rowName: (container.childrenSelectorId ?? '').split('.').pop() ?? '',
+        expectedUrlPath: '/container/',
+        entityFqn: container.entityResponseData?.['fullyQualifiedName'] ?? '',
+      });
+    }
+  );
+
+  test(
+    'Copy column link should have valid URL format',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ dataConsumerPage: page }) => {
+      await container.visitEntityPage(page);
+      await waitForAllLoadersToDisappear(page);
+
+      await expect(
+        page.getByTestId('container-data-model-table')
+      ).toBeVisible();
+
+      const copyButton = page.getByTestId('copy-column-link-button').first();
+      await expect(copyButton).toBeVisible();
+
+      const clipboardText = await copyAndGetClipboardText(page, copyButton);
+
+      const validationResult = validateCopiedLinkFormat({
+        clipboardText,
+        expectedEntityType: 'container',
+        entityFqn: container.entityResponseData?.['fullyQualifiedName'] ?? '',
+      });
+
+      expect(validationResult.isValid).toBe(true);
+      expect(validationResult.protocol).toMatch(/^https?:$/);
+      expect(validationResult.pathname).toContain('container');
+
+      // Visit the copied link to verify it opens the side panel
+      await page.goto(clipboardText, { waitUntil: 'domcontentloaded' });
+
+      // Verify side panel is open
+      const sidePanel = page.locator('.column-detail-panel');
+      await expect(sidePanel).toBeVisible();
+
+      // Verify the correct column is showing in the panel
+      const columnName =
+        container.entityResponseData?.dataModel?.columns?.[0]?.name;
+      if (columnName) {
+        await expect(sidePanel).toContainText(columnName);
+      }
+
+      // Close side panel
+      await page.getByTestId('close-button').click();
+      await expect(sidePanel).not.toBeVisible();
+
+      // Verify URL does not contain the column part
+      await expect(page).toHaveURL(
+        new RegExp(
+          `/container/${container.entityResponseData?.['fullyQualifiedName']}$`
+        )
+      );
+    }
+  );
 });
 test.describe('Deeply nested container navigation', () => {
   const serviceName = `pw-storage-service-deep-${uuid()}`;
@@ -386,79 +406,81 @@ test.describe('Deeply nested container navigation', () => {
     await afterAction();
   });
 
-  test('should correctly load, display breadcrumbs, and navigate deeply nested containers', async ({
-    page,
-  }) => {
-    const initialContainerResponse = page.waitForResponse(
-      '/api/v1/containers/name/*'
-    );
-    await page.goto(`/container/${deepContainer4Fqn}`, {
-      waitUntil: 'domcontentloaded',
-    });
-    await initialContainerResponse;
-    await waitForAllLoadersToDisappear(page);
-
-    await test.step('correct container loads for 5-part FQN (4 nesting levels)', async () => {
-      await expect(page.getByTestId('entity-header-name')).toContainText(
-        deepContainer4Name
-      );
-    });
-
-    await test.step('breadcrumb shows all 4 ancestor levels at L4', async () => {
-      const breadcrumb = page.getByTestId('breadcrumb');
-
-      // service is the first crumb — always kept inline even when the middle
-      // ancestors auto-collapse into the `…` overflow menu.
-      await expect(breadcrumb).toContainText(serviceName);
-      await expectBreadcrumbToContainAncestor(page, deepContainer1Name);
-      await expectBreadcrumbToContainAncestor(page, deepContainer2Name);
-      await expectBreadcrumbToContainAncestor(page, deepContainer3Name);
-    });
-
-    await test.step('clicking L3 breadcrumb link navigates to L3 and updates page', async () => {
-      const containerResponse = page.waitForResponse(
+  test(
+    'should correctly load, display breadcrumbs, and navigate deeply nested containers',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      const initialContainerResponse = page.waitForResponse(
         '/api/v1/containers/name/*'
       );
-      await clickBreadcrumbAncestor(page, deepContainer3Name);
-      await containerResponse;
+      await page.goto(`/container/${deepContainer4Fqn}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await initialContainerResponse;
       await waitForAllLoadersToDisappear(page);
 
-      await expect(page).toHaveURL(
-        new RegExp(`/container/${deepContainer3Fqn}$`)
-      );
-      await expect(page.getByTestId('entity-header-name')).toContainText(
-        deepContainer3Name
-      );
+      await test.step('correct container loads for 5-part FQN (4 nesting levels)', async () => {
+        await expect(page.getByTestId('entity-header-name')).toContainText(
+          deepContainer4Name
+        );
+      });
 
-      const breadcrumb = page.getByTestId('breadcrumb');
-      await expect(breadcrumb).toContainText(serviceName);
-      await expectBreadcrumbToContainAncestor(page, deepContainer1Name);
-      await expectBreadcrumbToContainAncestor(page, deepContainer2Name);
-      await expect(breadcrumb).not.toContainText(deepContainer4Name);
-    });
+      await test.step('breadcrumb shows all 4 ancestor levels at L4', async () => {
+        const breadcrumb = page.getByTestId('breadcrumb');
 
-    await test.step('clicking L2 breadcrumb link navigates to L2 and updates page', async () => {
-      const containerResponse = page.waitForResponse(
-        '/api/v1/containers/name/*'
-      );
-      await clickBreadcrumbAncestor(page, deepContainer2Name);
-      await containerResponse;
-      await waitForAllLoadersToDisappear(page);
+        // service is the first crumb — always kept inline even when the middle
+        // ancestors auto-collapse into the `…` overflow menu.
+        await expect(breadcrumb).toContainText(serviceName);
+        await expectBreadcrumbToContainAncestor(page, deepContainer1Name);
+        await expectBreadcrumbToContainAncestor(page, deepContainer2Name);
+        await expectBreadcrumbToContainAncestor(page, deepContainer3Name);
+      });
 
-      await expect(page).toHaveURL(
-        new RegExp(`/container/${deepContainer2Fqn}$`)
-      );
-      await expect(page.getByTestId('entity-header-name')).toContainText(
-        deepContainer2Name
-      );
+      await test.step('clicking L3 breadcrumb link navigates to L3 and updates page', async () => {
+        const containerResponse = page.waitForResponse(
+          '/api/v1/containers/name/*'
+        );
+        await clickBreadcrumbAncestor(page, deepContainer3Name);
+        await containerResponse;
+        await waitForAllLoadersToDisappear(page);
 
-      const breadcrumb = page.getByTestId('breadcrumb');
-      await expect(breadcrumb).toContainText(serviceName);
-      await expectBreadcrumbToContainAncestor(page, deepContainer1Name);
-      await expect(breadcrumb).not.toContainText(deepContainer3Name);
-      await expect(breadcrumb).not.toContainText(deepContainer4Name);
-    });
-  });
+        await expect(page).toHaveURL(
+          new RegExp(`/container/${deepContainer3Fqn}$`)
+        );
+        await expect(page.getByTestId('entity-header-name')).toContainText(
+          deepContainer3Name
+        );
+
+        const breadcrumb = page.getByTestId('breadcrumb');
+        await expect(breadcrumb).toContainText(serviceName);
+        await expectBreadcrumbToContainAncestor(page, deepContainer1Name);
+        await expectBreadcrumbToContainAncestor(page, deepContainer2Name);
+        await expect(breadcrumb).not.toContainText(deepContainer4Name);
+      });
+
+      await test.step('clicking L2 breadcrumb link navigates to L2 and updates page', async () => {
+        const containerResponse = page.waitForResponse(
+          '/api/v1/containers/name/*'
+        );
+        await clickBreadcrumbAncestor(page, deepContainer2Name);
+        await containerResponse;
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(page).toHaveURL(
+          new RegExp(`/container/${deepContainer2Fqn}$`)
+        );
+        await expect(page.getByTestId('entity-header-name')).toContainText(
+          deepContainer2Name
+        );
+
+        const breadcrumb = page.getByTestId('breadcrumb');
+        await expect(breadcrumb).toContainText(serviceName);
+        await expectBreadcrumbToContainAncestor(page, deepContainer1Name);
+        await expect(breadcrumb).not.toContainText(deepContainer3Name);
+        await expect(breadcrumb).not.toContainText(deepContainer4Name);
+      });
+    }
+  );
 
   test('auto-collapses the breadcrumb into an overflow menu on a narrow viewport', async ({
     page,
@@ -648,176 +670,191 @@ test.describe('Children tab search + Deleted toggle', () => {
     await waitForAllLoadersToDisappear(page);
   });
 
-  test('search filters direct children only — sibling subtree never leaks', async ({
-    page,
-  }) => {
-    // Baseline — all four live children of the parent are visible, the
-    // soft-deleted one is hidden by default, and the alice-clone under the
-    // sibling parent does not appear (it lives under a different FQN prefix).
-    const childTable = page.getByTestId('container-list-table');
-    await expect(childTable.getByText(aliceChildName)).toBeVisible();
-    await expect(childTable.getByText(bobChildName)).toBeVisible();
-    await expect(childTable.getByText(carolChildName)).toBeVisible();
-    await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
-    await expect(childTable.getByText(aliceClonedSiblingName)).toHaveCount(0);
+  test(
+    'search filters direct children only — sibling subtree never leaks',
+    migratedTo.split(
+      BROWSER_TEST,
+      'ContainerResourceIT#test_listChildren_filterByQuery_scopedToParentAndComposesWithInclude'
+    ),
+    async ({ page }) => {
+      // Baseline — all four live children of the parent are visible, the
+      // soft-deleted one is hidden by default, and the alice-clone under the
+      // sibling parent does not appear (it lives under a different FQN prefix).
+      const childTable = page.getByTestId('container-list-table');
+      await expect(childTable.getByText(aliceChildName)).toBeVisible();
+      await expect(childTable.getByText(bobChildName)).toBeVisible();
+      await expect(childTable.getByText(carolChildName)).toBeVisible();
+      await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
+      await expect(childTable.getByText(aliceClonedSiblingName)).toHaveCount(0);
 
-    // The search request must include the parent's FQN AND the q= bind. If
-    // someone wires this through the global search index, the URL would no
-    // longer match this matcher and the test fails fast — exactly the scoping
-    // regression we want to catch.
-    const searchResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes(`/api/v1/containers/name/`) &&
-        res.url().includes(encodeURIComponent(parentFqn)) &&
-        res.url().includes('/children?') &&
-        res.url().includes(`q=${SEARCH_TERM_ALICE}`),
-      200
-    );
-    await page.getByTestId('searchbar').fill(SEARCH_TERM_ALICE);
-    await searchResponse;
-    await waitForAllLoadersToDisappear(page);
+      // The search request must include the parent's FQN AND the q= bind. If
+      // someone wires this through the global search index, the URL would no
+      // longer match this matcher and the test fails fast — exactly the scoping
+      // regression we want to catch.
+      const searchResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes(`/api/v1/containers/name/`) &&
+          res.url().includes(encodeURIComponent(parentFqn)) &&
+          res.url().includes('/children?') &&
+          res.url().includes(`q=${SEARCH_TERM_ALICE}`),
+        200
+      );
+      await page.getByTestId('searchbar').fill(SEARCH_TERM_ALICE);
+      await searchResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    // Filtered view: only the alice child of the search-parent. The sibling
-    // parent's alice-clone shares the substring but must not appear because
-    // the q= filter is applied AFTER the FQN-depth gate, not in place of it.
-    await expect(childTable.getByText(aliceChildName)).toBeVisible();
-    await expect(childTable.getByText(aliceClonedSiblingName)).toHaveCount(0);
-    await expect(childTable.getByText(bobChildName)).toHaveCount(0);
-    await expect(childTable.getByText(carolChildName)).toHaveCount(0);
+      // Filtered view: only the alice child of the search-parent. The sibling
+      // parent's alice-clone shares the substring but must not appear because
+      // the q= filter is applied AFTER the FQN-depth gate, not in place of it.
+      await expect(childTable.getByText(aliceChildName)).toBeVisible();
+      await expect(childTable.getByText(aliceClonedSiblingName)).toHaveCount(0);
+      await expect(childTable.getByText(bobChildName)).toHaveCount(0);
+      await expect(childTable.getByText(carolChildName)).toHaveCount(0);
 
-    // Empty state — a substring no child contains returns zero rows. Empty
-    // here means the API returned an empty page, not that the filter was
-    // ignored and the previous full result is still on screen.
-    const emptyResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes('/children?') &&
-        res.url().includes(`q=${SEARCH_TERM_NO_MATCH}`),
-      200
-    );
-    await page.getByTestId('searchbar').fill(SEARCH_TERM_NO_MATCH);
-    await emptyResponse;
-    await waitForAllLoadersToDisappear(page);
+      // Empty state — a substring no child contains returns zero rows. Empty
+      // here means the API returned an empty page, not that the filter was
+      // ignored and the previous full result is still on screen.
+      const emptyResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes('/children?') &&
+          res.url().includes(`q=${SEARCH_TERM_NO_MATCH}`),
+        200
+      );
+      await page.getByTestId('searchbar').fill(SEARCH_TERM_NO_MATCH);
+      await emptyResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    await expect(childTable.getByText(aliceChildName)).toHaveCount(0);
-    await expect(childTable.getByText(bobChildName)).toHaveCount(0);
-    await expect(childTable.getByText(carolChildName)).toHaveCount(0);
+      await expect(childTable.getByText(aliceChildName)).toHaveCount(0);
+      await expect(childTable.getByText(bobChildName)).toHaveCount(0);
+      await expect(childTable.getByText(carolChildName)).toHaveCount(0);
 
-    // Clearing the search restores the unfiltered listing — same baseline
-    // as the start of the test.
-    const clearResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes('/children?') &&
-        !res.url().includes('q='),
-      200
-    );
-    await page.getByTestId('searchbar').fill('');
-    await clearResponse;
-    await waitForAllLoadersToDisappear(page);
+      // Clearing the search restores the unfiltered listing — same baseline
+      // as the start of the test.
+      const clearResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes('/children?') &&
+          !res.url().includes('q='),
+        200
+      );
+      await page.getByTestId('searchbar').fill('');
+      await clearResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    await expect(childTable.getByText(aliceChildName)).toBeVisible();
-    await expect(childTable.getByText(bobChildName)).toBeVisible();
-    await expect(childTable.getByText(carolChildName)).toBeVisible();
-  });
+      await expect(childTable.getByText(aliceChildName)).toBeVisible();
+      await expect(childTable.getByText(bobChildName)).toBeVisible();
+      await expect(childTable.getByText(carolChildName)).toBeVisible();
+    }
+  );
 
-  test('Deleted toggle reveals and hides soft-deleted children', async ({
-    page,
-  }) => {
-    const childTable = page.getByTestId('container-list-table');
+  test(
+    'Deleted toggle reveals and hides soft-deleted children',
+    migratedTo.split(
+      BROWSER_TEST,
+      'ContainerResourceIT#test_listChildren_includeDeleted_scopedToDirectChildrenAtEachLevel'
+    ),
+    async ({ page }) => {
+      const childTable = page.getByTestId('container-list-table');
 
-    // Default state — non-deleted only. The soft-deleted child fixture is
-    // hidden, the three live children are visible.
-    await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
-    await expect(childTable.getByText(aliceChildName)).toBeVisible();
+      // Default state — non-deleted only. The soft-deleted child fixture is
+      // hidden, the three live children are visible.
+      await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
+      await expect(childTable.getByText(aliceChildName)).toBeVisible();
 
-    // Toggle on — include flips to 'deleted'. The deleted child appears,
-    // the live children disappear (deleted-only mode, not "all").
-    const deletedOnResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes('/children?') &&
-        res.url().includes('include=deleted'),
-      200
-    );
-    await page.getByTestId('show-deleted').click();
-    await deletedOnResponse;
-    await waitForAllLoadersToDisappear(page);
+      // Toggle on — include flips to 'deleted'. The deleted child appears,
+      // the live children disappear (deleted-only mode, not "all").
+      const deletedOnResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes('/children?') &&
+          res.url().includes('include=deleted'),
+        200
+      );
+      await page.getByTestId('show-deleted').click();
+      await deletedOnResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    await expect(childTable.getByText(deletedChildName)).toBeVisible();
-    await expect(childTable.getByText(aliceChildName)).toHaveCount(0);
-    await expect(childTable.getByText(bobChildName)).toHaveCount(0);
+      await expect(childTable.getByText(deletedChildName)).toBeVisible();
+      await expect(childTable.getByText(aliceChildName)).toHaveCount(0);
+      await expect(childTable.getByText(bobChildName)).toHaveCount(0);
 
-    // Toggle off — back to non-deleted. Re-fetches must hit the API and the
-    // deleted child must drop out again. Pinning include=non-deleted in the
-    // URL guards against the cache returning a stale page from the toggled
-    // request (ChildrenPageCache key includes the include tag for this
-    // reason).
-    const deletedOffResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes('/children?') &&
-        res.url().includes('include=non-deleted'),
-      200
-    );
-    await page.getByTestId('show-deleted').click();
-    await deletedOffResponse;
-    await waitForAllLoadersToDisappear(page);
+      // Toggle off — back to non-deleted. Re-fetches must hit the API and the
+      // deleted child must drop out again. Pinning include=non-deleted in the
+      // URL guards against the cache returning a stale page from the toggled
+      // request (ChildrenPageCache key includes the include tag for this
+      // reason).
+      const deletedOffResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes('/children?') &&
+          res.url().includes('include=non-deleted'),
+        200
+      );
+      await page.getByTestId('show-deleted').click();
+      await deletedOffResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
-    await expect(childTable.getByText(aliceChildName)).toBeVisible();
-  });
+      await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
+      await expect(childTable.getByText(aliceChildName)).toBeVisible();
+    }
+  );
 
-  test('search + Deleted toggle compose to find soft-deleted children by name', async ({
-    page,
-  }) => {
-    const childTable = page.getByTestId('container-list-table');
+  test(
+    'search + Deleted toggle compose to find soft-deleted children by name',
+    migratedTo.split(
+      BROWSER_TEST,
+      'ContainerResourceIT#test_listChildren_filterByQuery_scopedToParentAndComposesWithInclude'
+    ),
+    async ({ page }) => {
+      const childTable = page.getByTestId('container-list-table');
 
-    // Start in default mode and search for the deleted child's substring —
-    // it must NOT appear because include defaults to non-deleted, regardless
-    // of whether the substring matches.
-    const initialSearchResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes('/children?') &&
-        res.url().includes(`q=${SEARCH_TERM_DELETED}`) &&
-        res.url().includes('include=non-deleted'),
-      200
-    );
-    await page.getByTestId('searchbar').fill(SEARCH_TERM_DELETED);
-    await initialSearchResponse;
-    await waitForAllLoadersToDisappear(page);
+      // Start in default mode and search for the deleted child's substring —
+      // it must NOT appear because include defaults to non-deleted, regardless
+      // of whether the substring matches.
+      const initialSearchResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes('/children?') &&
+          res.url().includes(`q=${SEARCH_TERM_DELETED}`) &&
+          res.url().includes('include=non-deleted'),
+        200
+      );
+      await page.getByTestId('searchbar').fill(SEARCH_TERM_DELETED);
+      await initialSearchResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
+      await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
 
-    // Flip Deleted on while the search is active — the request must carry
-    // BOTH q= and include=deleted, and the deleted child becomes visible.
-    // Asserting on the URL params (not just the result) catches the case
-    // where the toggle handler resets the search state — a likely bug if
-    // the page-reset on toggle change ever drops the search value too.
-    const combinedResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes('/children?') &&
-        res.url().includes(`q=${SEARCH_TERM_DELETED}`) &&
-        res.url().includes('include=deleted'),
-      200
-    );
-    await page.getByTestId('show-deleted').click();
-    await combinedResponse;
-    await waitForAllLoadersToDisappear(page);
+      // Flip Deleted on while the search is active — the request must carry
+      // BOTH q= and include=deleted, and the deleted child becomes visible.
+      // Asserting on the URL params (not just the result) catches the case
+      // where the toggle handler resets the search state — a likely bug if
+      // the page-reset on toggle change ever drops the search value too.
+      const combinedResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes('/children?') &&
+          res.url().includes(`q=${SEARCH_TERM_DELETED}`) &&
+          res.url().includes('include=deleted'),
+        200
+      );
+      await page.getByTestId('show-deleted').click();
+      await combinedResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    await expect(childTable.getByText(deletedChildName)).toBeVisible();
-    await expect(childTable.getByText(aliceChildName)).toHaveCount(0);
-  });
+      await expect(childTable.getByText(deletedChildName)).toBeVisible();
+      await expect(childTable.getByText(aliceChildName)).toHaveCount(0);
+    }
+  );
 });
 
 // Multi-level scoping for the Deleted toggle.
@@ -907,94 +944,104 @@ test.describe('Children tab Deleted toggle is scoped per-level', () => {
     await afterAction();
   });
 
-  test('grandparent Deleted toggle returns empty — deleted grandchild does not bubble up', async ({
-    page,
-  }) => {
-    const initialChildrenResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes('/api/v1/containers/name/') &&
-        res.url().includes(encodeURIComponent(grandparentFqn)) &&
-        res.url().includes('/children?'),
-      200
-    );
-    await page.goto(`/container/${grandparentFqn}`, {
-      waitUntil: 'domcontentloaded',
-    });
-    await initialChildrenResponse;
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'grandparent Deleted toggle returns empty — deleted grandchild does not bubble up',
+    migratedTo.split(
+      BROWSER_TEST,
+      'ContainerResourceIT#test_listChildren_includeDeleted_scopedToDirectChildrenAtEachLevel'
+    ),
+    async ({ page }) => {
+      const initialChildrenResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes('/api/v1/containers/name/') &&
+          res.url().includes(encodeURIComponent(grandparentFqn)) &&
+          res.url().includes('/children?'),
+        200
+      );
+      await page.goto(`/container/${grandparentFqn}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await initialChildrenResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    const childTable = page.getByTestId('container-list-table');
+      const childTable = page.getByTestId('container-list-table');
 
-    // Default mode: the alive direct child (the parent in the chain) is visible.
-    // The deleted leaf is NOT — it's a grandchild, not a direct child.
-    await expect(childTable.getByText(parentName)).toBeVisible();
-    await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
+      // Default mode: the alive direct child (the parent in the chain) is visible.
+      // The deleted leaf is NOT — it's a grandchild, not a direct child.
+      await expect(childTable.getByText(parentName)).toBeVisible();
+      await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
 
-    // Toggle ON at the grandparent level. The request must carry include=deleted
-    // and the URL must still target the grandparent FQN — pinning that the toggle
-    // is applied locally and not somehow widened to a service-wide search.
-    const deletedResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes(encodeURIComponent(grandparentFqn)) &&
-        res.url().includes('/children?') &&
-        res.url().includes('include=deleted'),
-      200
-    );
-    await page.getByTestId('show-deleted').click();
-    await deletedResponse;
-    await waitForAllLoadersToDisappear(page);
+      // Toggle ON at the grandparent level. The request must carry include=deleted
+      // and the URL must still target the grandparent FQN — pinning that the toggle
+      // is applied locally and not somehow widened to a service-wide search.
+      const deletedResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes(encodeURIComponent(grandparentFqn)) &&
+          res.url().includes('/children?') &&
+          res.url().includes('include=deleted'),
+        200
+      );
+      await page.getByTestId('show-deleted').click();
+      await deletedResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    // Empty: the grandparent has zero deleted DIRECT children — the deleted leaf
-    // is one level deeper. Both the alive parent and the deleted grandchild are
-    // absent (parent because it's not deleted, grandchild because it's not direct).
-    await expect(childTable.getByText(parentName)).toHaveCount(0);
-    await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
-  });
+      // Empty: the grandparent has zero deleted DIRECT children — the deleted leaf
+      // is one level deeper. Both the alive parent and the deleted grandchild are
+      // absent (parent because it's not deleted, grandchild because it's not direct).
+      await expect(childTable.getByText(parentName)).toHaveCount(0);
+      await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
+    }
+  );
 
-  test('parent Deleted toggle reveals the deleted grandchild — its actual direct parent', async ({
-    page,
-  }) => {
-    const initialChildrenResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes('/api/v1/containers/name/') &&
-        res.url().includes(encodeURIComponent(parentFqn)) &&
-        res.url().includes('/children?'),
-      200
-    );
-    await page.goto(`/container/${parentFqn}`, {
-      waitUntil: 'domcontentloaded',
-    });
-    await initialChildrenResponse;
-    await waitForAllLoadersToDisappear(page);
+  test(
+    'parent Deleted toggle reveals the deleted grandchild — its actual direct parent',
+    migratedTo.split(
+      BROWSER_TEST,
+      'ContainerResourceIT#test_listChildren_includeDeleted_scopedToDirectChildrenAtEachLevel'
+    ),
+    async ({ page }) => {
+      const initialChildrenResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes('/api/v1/containers/name/') &&
+          res.url().includes(encodeURIComponent(parentFqn)) &&
+          res.url().includes('/children?'),
+        200
+      );
+      await page.goto(`/container/${parentFqn}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await initialChildrenResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    const childTable = page.getByTestId('container-list-table');
+      const childTable = page.getByTestId('container-list-table');
 
-    // Default mode at the direct parent of the deleted leaf — the deleted leaf
-    // is hidden because include defaults to non-deleted.
-    await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
+      // Default mode at the direct parent of the deleted leaf — the deleted leaf
+      // is hidden because include defaults to non-deleted.
+      await expect(childTable.getByText(deletedChildName)).toHaveCount(0);
 
-    const deletedResponse = waitForResponseWithStatus(
-      page,
-      (res) =>
-        res.request().method() === 'GET' &&
-        res.url().includes(encodeURIComponent(parentFqn)) &&
-        res.url().includes('/children?') &&
-        res.url().includes('include=deleted'),
-      200
-    );
-    await page.getByTestId('show-deleted').click();
-    await deletedResponse;
-    await waitForAllLoadersToDisappear(page);
+      const deletedResponse = waitForResponseWithStatus(
+        page,
+        (res) =>
+          res.request().method() === 'GET' &&
+          res.url().includes(encodeURIComponent(parentFqn)) &&
+          res.url().includes('/children?') &&
+          res.url().includes('include=deleted'),
+        200
+      );
+      await page.getByTestId('show-deleted').click();
+      await deletedResponse;
+      await waitForAllLoadersToDisappear(page);
 
-    // Toggle ON at the actual direct parent — the deleted leaf appears here and
-    // only here. Asserting it appears at this level (and not at the grandparent
-    // in the previous test) is the dual that pins the per-level scoping.
-    await expect(childTable.getByText(deletedChildName)).toBeVisible();
-  });
+      // Toggle ON at the actual direct parent — the deleted leaf appears here and
+      // only here. Asserting it appears at this level (and not at the grandparent
+      // in the previous test) is the dual that pins the per-level scoping.
+      await expect(childTable.getByText(deletedChildName)).toBeVisible();
+    }
+  );
 });

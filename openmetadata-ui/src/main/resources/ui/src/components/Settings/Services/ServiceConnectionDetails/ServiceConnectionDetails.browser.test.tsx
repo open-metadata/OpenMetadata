@@ -20,7 +20,7 @@
  * A new connector or a new secret field is covered without touching this file.
  */
 import { setWith } from 'lodash';
-import { describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import { APIServiceType } from '../../../../generated/entity/services/apiService';
 import { DashboardServiceType } from '../../../../generated/entity/services/dashboardService';
@@ -34,6 +34,7 @@ import { SearchServiceType } from '../../../../generated/entity/services/searchS
 import { Type as SecurityServiceType } from '../../../../generated/entity/services/securityService';
 import { StorageServiceType } from '../../../../generated/entity/services/storageService';
 import { ConfigData } from '../../../../interface/service.interface';
+import { serveSearch } from '../../../../test/browser/fixtures/search';
 import { renderWithApp } from '../../../../test/browser/renderWithApp';
 import { scaled } from '../../../../test/browser/timeouts';
 import serviceUtilClassBase from '../../../../utils/ServiceUtilClassBase';
@@ -220,6 +221,14 @@ const renderSecret = async (
 };
 
 describe('Service connection details secret masking', () => {
+  // This view searches nothing. Files share one page (isolate: false), and a
+  // page from an earlier file can fire `search/query?index=all` after its test
+  // ends; setup.ts then blames this file. Answer it empty until setup.ts
+  // attributes a late request to the test that started it.
+  beforeEach(() => {
+    serveSearch({});
+  });
+
   test.each(CATEGORIES)(
     '$serviceCategory: every stored secret renders masked',
     async ({ serviceCategory, types, load }) => {
