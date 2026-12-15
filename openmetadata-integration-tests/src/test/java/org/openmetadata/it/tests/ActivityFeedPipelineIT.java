@@ -23,7 +23,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -34,7 +33,6 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
-import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.events.Effect;
@@ -62,7 +60,6 @@ import org.openmetadata.service.jdbi3.EventSubscriptionRepository;
  * the latest event, so the only events ahead of the test's change are those written after it was
  * created. ActivityResourceIT covers the activity API with events it inserts directly.
  */
-@Tag(TestTags.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class ActivityFeedPipelineIT {
   private static final String SYSTEM_ALERT = "ActivityFeedAlert";
