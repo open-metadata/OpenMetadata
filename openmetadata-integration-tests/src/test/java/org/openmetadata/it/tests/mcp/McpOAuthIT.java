@@ -73,6 +73,8 @@ public class McpOAuthIT extends McpTestBase {
 
     assertThat(metadata.get("response_types_supported").toString()).contains("code");
     assertThat(metadata.get("code_challenge_methods_supported").toString()).contains("S256");
+    assertThat(metadata.path("authorization_response_iss_parameter_supported").asBoolean())
+        .isTrue();
   }
 
   @Test
