@@ -399,6 +399,18 @@ class JsonUtilsTest {
             + " entity: '/name' holds no members",
         intoAValue.getMessage());
     assertFalse(intoAValue.getMessage().contains("stored-name"));
+
+    JsonException hugeIndex =
+        assertThrows(
+            JsonException.class,
+            () ->
+                JsonUtils.applyPatch(
+                    new Team().withName("team").withUsers(List.of()),
+                    readPatch("[{\"op\": \"remove\", \"path\": \"/users/99999999999\"}]"),
+                    Team.class));
+    assertTrue(
+        hugeIndex.getMessage().endsWith(": index 99999999999 is out of range at '/users'"),
+        hugeIndex.getMessage());
   }
 
   @Test

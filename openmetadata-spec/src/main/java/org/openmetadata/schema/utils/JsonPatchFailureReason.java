@@ -29,7 +29,8 @@ import java.util.regex.Pattern;
  * holds no members. ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity
  */
 final class JsonPatchFailureReason {
-  private static final Pattern ARRAY_INDEX = Pattern.compile("0|[1-9]\\d{0,9}");
+  // Nine digits at most, so an index always fits an int; a longer one is out of range anyway.
+  private static final Pattern ARRAY_INDEX = Pattern.compile("0|[1-9]\\d{0,8}");
   private static final String APPEND = "-";
   private static final Set<JsonPatch.Operation> WRITES_INTO_A_PARENT =
       Set.of(JsonPatch.Operation.ADD, JsonPatch.Operation.COPY, JsonPatch.Operation.MOVE);
@@ -89,10 +90,10 @@ final class JsonPatchFailureReason {
 
   private static Step arrayStep(JsonArray array, String segment, String at, boolean insert) {
     final boolean append = insert && APPEND.equals(segment);
-    final long index = ARRAY_INDEX.matcher(segment).matches() ? Long.parseLong(segment) : -1;
+    final int index = ARRAY_INDEX.matcher(segment).matches() ? Integer.parseInt(segment) : -1;
     final boolean inRange = index >= 0 && (insert ? index <= array.size() : index < array.size());
     return append || inRange
-        ? new Step(append || index == array.size() ? null : array.get((int) index), null)
+        ? new Step(append || index == array.size() ? null : array.get(index), null)
         : new Step(null, String.format("index %s is out of range at %s", segment, at));
   }
 
