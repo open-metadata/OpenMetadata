@@ -70,6 +70,8 @@ const reservedColumns: Column[] = RESERVED.map((name) => ({
 
 /** More rows than the smallest row limit, so the limit visibly cuts them. */
 const ROW_COUNT = 15;
+/** More rows than the default limit of 100, so 100 and 1000 show apart. */
+const MANY_ROWS = 120;
 
 interface SampleDataServer {
   gets: number;
@@ -119,12 +121,12 @@ const openSampleData = async (
     .toBeVisible();
 };
 
-const withData = () =>
+const withData = (rows = ROW_COUNT) =>
   sampleOf(
     makeTable()
       .columns.slice(0, 3)
       .map((column) => column.name),
-    ROW_COUNT
+    rows
   );
 
 const bodyRows = () =>
@@ -177,10 +179,6 @@ describe('Sample Data tab', suiteTimeout(120_000), () => {
       await setRowLimit(10);
 
       await expect.poll(() => bodyRows().length).toBe(10);
-
-      await setRowLimit(1000);
-
-      await expect.poll(() => bodyRows().length).toBe(ROW_COUNT);
 
       await setRowLimit(100);
 
@@ -307,6 +305,26 @@ describe('Sample Data tab', suiteTimeout(120_000), () => {
       expect(server.gets).toBe(2);
     });
   });
+
+  test(
+    'with more rows than the default limit, 100 shows 100 and 1000 shows them all',
+    async () => {
+      await openSampleData(ADMIN, withData(MANY_ROWS));
+
+      await expect.poll(() => bodyRows().length).toBe(100);
+
+      await setRowLimit(1000);
+
+      await expect.poll(() => bodyRows().length).toBe(MANY_ROWS);
+
+      await setRowLimit(100);
+
+      await expect.poll(() => bodyRows().length).toBe(100);
+
+      expect(server.gets).toBe(1);
+    },
+    scaled(90_000)
+  );
 
   test(
     'columns named like the table widget fields render, each value under its column',
