@@ -1,5 +1,7 @@
 package org.openmetadata.mcp;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+
 import io.dropwizard.core.setup.Environment;
 import io.dropwizard.jetty.MutableServletContextHandler;
 import io.modelcontextprotocol.common.McpTransportContext;
@@ -9,6 +11,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 import jakarta.servlet.DispatcherType;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
@@ -20,6 +23,8 @@ import org.openmetadata.mcp.server.auth.util.UriUtils;
 import org.openmetadata.mcp.server.transport.OAuthHttpStatelessServerTransportProvider;
 import org.openmetadata.mcp.tools.DefaultToolContext;
 import org.openmetadata.mcp.usage.McpUsageRecorder;
+import org.openmetadata.mcp.util.HiddenCharacters;
+import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -47,6 +52,7 @@ public class McpServer implements McpServerProvider {
   protected DefaultPromptsContext promptsContext;
   private Environment environment;
   private volatile String mcpBotName;
+  private final ToolCallLimiter toolCallLimiter = new ToolCallLimiter();
 
   // Default constructor for dynamic loading
   public McpServer() {
@@ -301,15 +307,58 @@ public class McpServer implements McpServerProvider {
             (String) context.get(AuthEnrichedMcpContextExtractor.AUTHORIZATION_HEADER));
     String userName = securityContext.getUserPrincipal().getName();
     String clientName = (String) context.get(AuthEnrichedMcpContextExtractor.CLIENT_NAME);
+    MCPConfiguration config = SecurityConfigurationManager.getCurrentMcpConfig();
     DefaultToolContext.CallToolOutcome outcome = null;
     try {
       ImpersonationContext.setImpersonatedBy(getMcpBotName());
       outcome =
-          toolContext.callToolWithMetadata(authorizer, limits, tool.name(), securityContext, req);
-      return outcome.result();
+          overLimit(userName, config)
+              .orElseGet(
+                  () ->
+                      toolContext.callToolWithMetadata(
+                          authorizer, limits, tool.name(), securityContext, req));
+      return withoutHiddenCharacters(outcome.result());
     } finally {
       recordUsage(tool.name(), userName, clientName, outcome);
     }
+  }
+
+  /**
+   * A distribution can write its own text blocks next to the structured payload, so every text block
+   * is cleaned here as well. ADR:2026-12-15-mcp-tool-results-drop-hidden-characters
+   */
+  static McpSchema.CallToolResult withoutHiddenCharacters(McpSchema.CallToolResult result) {
+    List<McpSchema.Content> content = listOrEmpty(result.content());
+    List<McpSchema.Content> visible = content.stream().map(McpServer::visible).toList();
+    return visible.equals(content)
+        ? result
+        : new McpSchema.CallToolResult(
+            visible, result.isError(), result.structuredContent(), result.meta());
+  }
+
+  private static McpSchema.Content visible(McpSchema.Content content) {
+    return content instanceof McpSchema.TextContent text
+        ? new McpSchema.TextContent(
+            text.annotations(), HiddenCharacters.strip(text.text()), text.meta())
+        : content;
+  }
+
+  /** ADR:2026-12-15-mcp-limits-tool-calls-per-user */
+  private Optional<DefaultToolContext.CallToolOutcome> overLimit(
+      String userName, MCPConfiguration config) {
+    int limit = toolCallsPerMinute(config);
+    return limit > 0 && !toolCallLimiter.tryAcquire(userName, limit)
+        ? Optional.of(
+            DefaultToolContext.rateLimited(
+                String.format(
+                    "Too many tool calls: the limit is %d a minute per user. Try again in a minute.",
+                    limit)))
+        : Optional.empty();
+  }
+
+  static int toolCallsPerMinute(MCPConfiguration config) {
+    Integer configured = config == null ? null : config.getToolCallsPerMinute();
+    return configured != null ? configured : new MCPConfiguration().getToolCallsPerMinute();
   }
 
   private void recordUsage(
