@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
@@ -24,6 +25,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 
 /**
  * "All entities" breadth gate for the default search configuration: seeds a small cohort spanning
@@ -39,6 +41,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
  * relevancy <em>mechanics</em> (boosts, field selection, highlight, limits) are covered on a
  * representative entity by {@link SearchRelevancyPreviewIT}.
  */
+@Tag(TestTags.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
 @ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 class PerEntitySearchDefaultsIT {

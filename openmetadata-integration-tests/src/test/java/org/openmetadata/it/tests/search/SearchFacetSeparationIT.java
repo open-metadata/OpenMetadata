@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.function.Function;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -22,6 +23,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.TagLabel;
@@ -36,6 +38,7 @@ import org.openmetadata.service.Entity;
  * the same builder live indexing uses, so it covers the per-entity reindex request path; the
  * SearchIndexApp bulk sink is not exercised here.
  */
+@Tag(TestTags.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
 class SearchFacetSeparationIT {
 

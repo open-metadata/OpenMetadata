@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,6 +30,7 @@ import org.openmetadata.it.tests.search.AdvancedSearchSeed.Seeded;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
@@ -47,6 +49,7 @@ import org.openmetadata.service.Entity;
  * query builder writes; this pins what that JSON matches. Values are sent lowercased, as the UI
  * sends the aggregation keys of the lowercase-normalized keyword fields.
  */
+@Tag(TestTags.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
 class AdvancedSearchQueryFilterIT {
 

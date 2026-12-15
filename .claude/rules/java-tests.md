@@ -21,7 +21,8 @@ tests". A fitness function (an architecture rule or a ratchet) is a unit test th
 structure; E1 and E3 do not apply to it, and it names the decision it guards.
 
 - Unit tests run on every PR. The merge queue runs every IT; no test leaves it for what it costs
-  (E10). One temporary exception: `search-it` (`tests/search/*IT`) runs in its nightly workflow.
+  (E10). One temporary exception: `search-it` (classes tagged `TestTags.SEARCH_CLUSTER`) runs in its
+  nightly workflow.
 - A lane is not a kind: a class-level `TestTags` constant (`SERIAL`, `RDF`, `MULTI_NODE`) picks an
   IT's lane, never a method tag (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane).
 - A benchmark, scale or load test is a measurement in its own module (`openmetadata-benchmarks`).

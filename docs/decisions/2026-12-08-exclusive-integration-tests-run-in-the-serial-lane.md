@@ -1,9 +1,9 @@
 # Exclusive integration tests run in the serial lane
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial)
+- **Revisions:** v1 2026-12-08 (initial); v2 2026-12-15 (search-it selected by `TestTags.SEARCH_CLUSTER`, not by folder)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** reviewer (`REVIEW.md`, "Flaky by construction"); the tag filters in the IT pom: `integrationTests.parallelExcludedGroups` on every `parallel-tests` execution and `integrationTests.isolatedGroups` on every `isolated-tests` execution
+- **Guard:** reviewer (`REVIEW.md`, "Flaky by construction"); the tag filters in the IT pom: `integrationTests.parallelExcludedGroups` on every `parallel-tests` execution, `integrationTests.isolatedGroups` on every `isolated-tests` execution and `groups` on the `search-it` execution
 - **Related:** #39679, ADR:2026-11-24-backend-ci-gates-integration-lanes-behind-unit-tests-and-builds-once
 
 ## Context
@@ -16,9 +16,13 @@ repeated in 8 Maven profiles, and two classes had drifted into two lanes.
 ## Decision
 - **The merge queue runs every integration test,** on every database profile. A test never leaves
   the merge queue because of what it costs; why it is slow is found and fixed.
-- **One named, temporary exception:** the `search-it` suite (`tests/search/*IT`) resets or pauses
-  the shared search cluster and stays in its existing nightly workflow until those tests can share
-  a server; they then move into the merge queue class by class.
+- **One named, temporary exception:** the `search-it` suite resets or pauses the shared search
+  cluster and stays in its existing nightly workflow until those tests can share a server; they
+  then move into the merge queue class by class. Its classes carry `@Tag(TestTags.SEARCH_CLUSTER)`
+  (today every `*IT` directly under `tests/search`): the `search-it` profile selects that tag, still
+  leaving out `scale`, `seed` and `purge`, and every merge-queue lane excludes it. A class leaves
+  the exception by losing the tag, not by moving package. They run one class at a time, so they
+  carry no `@Isolated`.
 - **Benchmarks are not integration tests.** Benchmark, scale and load tests measure; they never
   gate a merge. They move to their own module, `openmetadata-benchmarks`, and run on demand. Until
   that module and its workflow exist they carry `TestTags.BENCHMARK`, `SCALE` or `LOAD` on the
@@ -27,7 +31,8 @@ repeated in 8 Maven profiles, and two classes had drifted into two lanes.
   a method-level one and never a class list. A class that needs exclusive access is tagged
   `@Tag(TestTags.SERIAL)`, and its Javadoc names the shared state it touches and why it cannot be
   scoped to its own data. The `global-state` lane runs only the `serial` tag, one class at a time;
-  the concurrent lanes leave out `serial`, `multi-node`, `scale`, `benchmark` and `load`. The
+  the concurrent lanes leave out `serial`, `multi-node`, `search-cluster`, `scale`, `benchmark`
+  and `load`. The
   multi-node and retry-queue lanes keep their class lists until their classes carry a lane tag of
   their own. The `rdf` lane is the one place a class may keep `@Isolated`: the serial lane has no
   RDF store, so an RDF class that needs exclusive access stays `@Isolated` in the `rdf` lane, with

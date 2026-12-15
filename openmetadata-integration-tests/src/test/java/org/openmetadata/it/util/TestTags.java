@@ -3,9 +3,10 @@ package org.openmetadata.it.util;
 /**
  * The JUnit tags that decide where an integration test class runs. A tag goes on the class, never
  * on a method, and always through these constants. The IT pom filters on the values: the
- * concurrent lanes leave out {@link #SERIAL}, {@link #MULTI_NODE}, {@link #SCALE}, {@link
- * #BENCHMARK} and {@link #LOAD}; the {@code global-state} lane runs only {@link #SERIAL}. The
- * merge queue runs every lane. Scale, benchmark and load tests are measurements that move to their
+ * concurrent lanes leave out {@link #SERIAL}, {@link #MULTI_NODE}, {@link #SEARCH_CLUSTER}, {@link
+ * #SCALE}, {@link #BENCHMARK} and {@link #LOAD}; the {@code global-state} lane runs only {@link
+ * #SERIAL}; the nightly {@code search-it} suite runs only {@link #SEARCH_CLUSTER}. The merge queue
+ * runs every lane. Scale, benchmark and load tests are measurements that move to their
  * own module and run on demand; until then these tags keep them out of every merge-queue lane
  * (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane).
  */
@@ -22,6 +23,13 @@ public final class TestTags {
 
   /** Needs the RDF store; runs in the {@code rdf} lane. */
   public static final String RDF = "rdf";
+
+  /**
+   * Needs the whole search cluster to itself: it resets, reindexes or pauses search state every
+   * class shares. Runs one class at a time in the nightly {@code search-it} suite, never in a
+   * merge-queue lane (the named, temporary exception in the decision record).
+   */
+  public static final String SEARCH_CLUSTER = "search-cluster";
 
   /** Measures behaviour at scale; runs on demand, never in a merge-queue lane. */
   public static final String SCALE = "scale";

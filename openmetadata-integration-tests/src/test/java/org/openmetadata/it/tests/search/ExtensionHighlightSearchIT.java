@@ -13,14 +13,15 @@ import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.search.AssetTypeConfiguration;
 import org.openmetadata.schema.api.search.SearchSettings;
@@ -44,10 +45,10 @@ import org.openmetadata.service.resources.settings.SettingsCache;
  * tolerates a configured-but-non-highlightable {@code extension.*} field instead of failing the
  * shard.
  *
- * <p>Mutates global SearchSettings → {@link Isolated}; OpenSearch-only (the 500 never manifested on
+ * <p>Mutates global SearchSettings, so it needs the search cluster to itself; OpenSearch-only (the 500 never manifested on
  * Elasticsearch); embedded-only (invalidates the in-JVM settings cache).
  */
-@Isolated
+@Tag(TestTags.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
 class ExtensionHighlightSearchIT {
 
