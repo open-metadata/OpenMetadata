@@ -1,7 +1,7 @@
 # Every Postgres table has a primary key or a replica identity
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial)
+- **Revisions:** v1 2026-12-08 (initial) · v2 2026-12-15 (main and 2.1 carry the statement in 2.0.12)
 - **Deciders:** Mohit Yadav
 - **Guard:** `PostgresReplicaIdentityIT`
 - **Related:** #40109; PRs #40121 (main), #40122 (2.1), #40120 (2.0); the closed #24497
@@ -41,3 +41,12 @@ upgrades stopped at the first migration that wrote to one of these tables.
   scratch tables that tests create, which therefore need a primary key too.
 - Revisit if the `FULL` WAL volume matters: a surrogate primary key on those time-series tables
   would replace it, at the cost of adding a column to large tables.
+
+## Amendment — 2026-12-15: main and 2.1 carry the statement in 2.0.12
+OpenMetadata 2.0.11 shipped with the statement in its `2.0.11` folder, and a statement goes in a
+folder that has not shipped. Main and 2.1 therefore carry it in `2.0.12/postgres/schemaChanges.sql`;
+2.0 keeps it in `2.0.11`, where it shipped. This replaces the Decision's last bullet:
+- `2.0.12` still sorts before 2.1.0, so a 2.0.x database upgrading to 2.1 sets the identities
+  before 2.1.0's delete from `apps_extension_time_series`.
+- A database that ran it as 2.0.11 runs it again as 2.0.12 and changes nothing, because the
+  statement alters only tables that have no primary key and still have the default identity.
