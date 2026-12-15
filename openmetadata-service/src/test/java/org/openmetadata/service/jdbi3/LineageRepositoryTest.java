@@ -48,6 +48,7 @@ import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.*;
@@ -55,6 +56,7 @@ import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.csv.CsvAsyncJobArgs.ColumnImpactExportArgs;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
@@ -182,6 +184,27 @@ class LineageRepositoryTest {
     indexed.set(true);
     backgroundTasks.forEach(Runnable::run);
     assertTrue(indexed.get(), "A completed delete must not later erase the replacement");
+  }
+
+  @Test
+  void columnImpactExportStartsAtTheResolvedRoot() throws Exception {
+    UUID rootId = UUID.randomUUID();
+    ArgumentCaptor<SearchLineageRequest> request =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    when(searchRepository.searchLineageWithDirection(request.capture(), any()))
+        .thenThrow(new IllegalStateException("request captured"));
+    ColumnImpactExportArgs args =
+        new ColumnImpactExportArgs()
+            .setFqn("service.db.schema.shared_name")
+            .setEntityType(Entity.TABLE)
+            .setDirection(LineageDirection.DOWNSTREAM)
+            .setDepth(1);
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> new LineageRepository().exportColumnImpactCsvAsync(args, rootId, null));
+    assertEquals(Entity.TABLE, request.getValue().getEntityType());
+    assertEquals(rootId, request.getValue().getRootId());
   }
 
   private static SearchClient lineageSearchClient() {
