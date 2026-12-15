@@ -1486,6 +1486,24 @@ def test_scan_omni_sql_masks_numeric_literals_but_not_identifiers():
     assert scan_omni_sql(sql, Dialect.SNOWFLAKE) == sql
 
 
+def test_scan_omni_sql_masks_postgres_and_mysql_literal_forms():
+    postgres = "select E'it\\'s secret', e'a\\\\', 1_000_000, 0o17, 0b101, 0x_FF, 1_0.2_5e1_0 from t where name = 'x'"
+    assert scan_omni_sql(postgres, Dialect.POSTGRES, mask_literals=True) == (
+        "select E'?', e'?', 0, 0, 0, 0, 0 from t where name = '?'"
+    )
+    assert scan_omni_sql("select 0b1011, x'0A', b'01', _utf8mb4'v' from t", Dialect.MYSQL, mask_literals=True) == (
+        "select 0, x'?', b'?', _utf8mb4'?' from t"
+    )
+    assert scan_omni_sql("select type'it'", Dialect.POSTGRES, mask_literals=True) == "select type'?'"
+
+
+def test_scan_omni_sql_nests_block_comments_in_postgres_only():
+    sql = "select 1 /* outer /* inner */ ${Returns} 'x' */ from ${Orders}"
+    assert "${Returns}" not in scan_omni_sql(sql, Dialect.POSTGRES)
+    assert "${Returns}" in scan_omni_sql(sql, Dialect.SNOWFLAKE)
+    assert "${Orders}" in scan_omni_sql(sql, Dialect.POSTGRES)
+
+
 def test_scan_omni_sql_with_an_unknown_dialect_strips_every_unambiguous_comment():
     sql = "select '//' from ${Orders} // ${Returns}\n-- ${Refunds}\n/* ${Credits} */ # ${Fees}"
     scanned = scan_omni_sql(sql, None)
@@ -1583,6 +1601,19 @@ def test_sql_tile_tables_treats_an_unreadable_service_as_unresolved(omni_source)
     assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == ([], 1)
 
 
+def test_sql_tile_tables_treats_a_missing_service_as_unresolved(omni_source):
+    searched = _catalog(omni_source, ["Missing", "Prod"], {"Prod": ["Prod.a.sales.orders"]})
+    omni_source._sql_dialect = lambda service_name: None if service_name == "Missing" else Dialect.SNOWFLAKE
+    assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == ([], 1)
+    assert not any(value.startswith("Missing.") for value in searched)
+
+
+def test_sql_tile_tables_skips_references_carrying_search_wildcards(omni_source):
+    searched = _catalog(omni_source, ["Prod"])
+    assert _tables(omni_source, _sql_details('select * from a.sales."ord*" join a."s?les".orders on true')) == ([], 0)
+    assert searched == []
+
+
 def test_sql_tile_tables_ignores_an_unreadable_service_outside_the_prefix_scope(omni_source):
     searched = _catalog(omni_source, ["Broken.a.finance", "Prod"], {"Prod": ["Prod.a.sales.orders"]})
 
@@ -1621,7 +1652,9 @@ def test_sql_tile_tables_skips_a_dialect_whose_prefix_scope_excludes_the_referen
     assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == (["orders"], 0)
 
 
-@pytest.mark.parametrize("prefixes", [[""], ["*"], [" * ", "*.*"], ["Prod.", "*.a"]])
+@pytest.mark.parametrize(
+    "prefixes", [[""], ["*"], [" * ", "*.*"], ["Prod.", "*.a"], ["Prod*"], ["Pr?d"], ["Prod.a*"], ["Prod.a.s?les"]]
+)
 def test_lineage_ignores_blank_and_wildcard_only_db_service_prefixes(omni_source, prefixes):
     searched = _catalog(omni_source, prefixes)
     _index_orders_topic(omni_source)
@@ -1668,6 +1701,31 @@ def test_lineage_without_db_service_prefixes_skips_warehouse_tables_but_links_om
     assert [kind for kind, _ in edges] == ["dashboardDataModel"]
     assert errors == []
     assert searched == []
+
+
+@pytest.mark.parametrize(
+    "dialect, sql, literals",
+    [
+        (
+            Dialect.POSTGRES,
+            "select * from a.sales.orders where note = E'hunter5\\'s-secret' and id = 1_000_007 and f = 0o1234567",
+            ("hunter5", "s-secret", "1_000_007", "1234567"),
+        ),
+        (
+            Dialect.MYSQL,
+            "select * from a.sales.orders where pin = 0b1011011 and note = \"hunter6-secret\" # 'hunter7'",
+            ("1011011", "hunter6-secret", "hunter7"),
+        ),
+    ],
+)
+def test_sql_tile_lineage_keeps_dialect_literals_out_of_the_logs(omni_source, caplog, dialect, sql, literals):
+    _catalog(omni_source, ["Prod"])
+    omni_source._sql_dialect = lambda _: dialect
+    with caplog.at_level(logging.DEBUG):
+        _tables(omni_source, _sql_details(sql))
+    assert caplog.records
+    for literal in literals:
+        assert literal not in caplog.text
 
 
 def test_sql_tile_lineage_keeps_raw_sql_out_of_the_logs(omni_source, caplog):
