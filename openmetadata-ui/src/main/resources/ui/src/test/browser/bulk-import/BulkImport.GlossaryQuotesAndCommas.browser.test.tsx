@@ -15,9 +15,11 @@
  * a glossary CSV whose values hold commas and doubled quotes shows each value
  * whole in the import grid, and the page sends it back (dry run, then for
  * real) with every value intact; Export starts the glossary's export job, and
- * an export escaped the way the server escapes it imports the same way into
+ * a CSV escaped the way the server escapes an export imports the same way into
  * another glossary. That the server stores such values and exports them with
  * doubled quotes is GlossaryResourceIT#importExportCsv_roundTripsQuotesAndCommas.
+ * The export file itself is downloaded from the CSV jobs tray, not this page:
+ * CsvJobsTray.browser.test.tsx ("downloads a completed export") covers that.
  */
 import { parse } from 'papaparse';
 import { describe, expect, test } from 'vitest';

@@ -22,14 +22,13 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DocumentTitleProvider } from '../../../components/common/DocumentTitle/DocumentTitleProvider';
 import { EntityExportModalProvider } from '../../../components/Entity/EntityExportModalProvider/EntityExportModalProvider.component';
+import { EXPORT_EDGE_RGB } from '../../../utils/CanvasUtils';
 import { lineageTable, LINEAGE_ROOT, serveLineage } from '../fixtures/lineage';
 import { renderApp, RenderAppOptions } from '../renderWithApp';
 import { scaled } from '../timeouts';
 
 const ROOT_FQN = LINEAGE_ROOT.fullyQualifiedName ?? '';
-// drawEdgesForExport strokes every entity edge in this colour.
-const EDGE_RGB = [177, 177, 183];
-// The three edges paint about 3,800 pixels of it; without them the nodes'
+// The three edges paint about 3,800 pixels of drawEdgesForExport's colour; without them the nodes'
 // own borders and icons account for a few dozen.
 const MIN_EDGE_PIXELS = 1_000;
 
@@ -70,7 +69,7 @@ const recordBlobDownloads = () => {
 };
 
 /** The number of pixels in the image whose colour is within 2 of `rgb`. */
-const countPixels = async (png: Blob, rgb: number[]) => {
+const countPixels = async (png: Blob, rgb: readonly number[]) => {
   const bitmap = await createImageBitmap(png);
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
   const ctx = canvas.getContext('2d');
@@ -152,7 +151,7 @@ describe('Lineage PNG export', () => {
       // A PNG export must not start the CSV export job.
       expect(calls.exports).toHaveLength(0);
 
-      expect(await countPixels(blob as Blob, EDGE_RGB)).toBeGreaterThan(
+      expect(await countPixels(blob as Blob, EXPORT_EDGE_RGB)).toBeGreaterThan(
         MIN_EDGE_PIXELS
       );
     },

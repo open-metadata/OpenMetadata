@@ -23,7 +23,7 @@ import { DatabaseSchema } from '../../../generated/entity/data/databaseSchema';
 import { serveEntity } from '../fixtures/entityPage';
 import { serveEmptyLists } from '../fixtures/hierarchy';
 import { ADMIN, servePersona } from '../fixtures/personas';
-import { queryFilterWildcards } from '../fixtures/search';
+import { queryFilterWildcards, serveWildcardSearch } from '../fixtures/search';
 import {
   makeDatabase,
   makeDatabaseSchema,
@@ -54,52 +54,13 @@ const OTHER_SCHEMA: DatabaseSchema = {
   fullyQualifiedName: `${DATABASE.fullyQualifiedName}.pw_unrelated`,
 };
 
-type Named = { name: string; displayName?: string };
-
-/** The search index answers each index's documents that match the name wildcards. */
-const serveIndexSearch = (corpus: Record<string, Named[]>) => {
-  const searches: URL[] = [];
-  worker.use(
-    http.get('/api/v1/search/query', ({ request }) => {
-      const url = new URL(request.url);
-      searches.push(url);
-      const terms = Object.values(queryFilterWildcards(url)).map((value) =>
-        value.replaceAll('*', '').toLowerCase()
-      );
-      const hits = (corpus[url.searchParams.get('index') ?? ''] ?? []).filter(
-        (doc) =>
-          terms.length === 0 ||
-          terms.some((term) =>
-            [doc.name, doc.displayName ?? ''].some((value) =>
-              value.toLowerCase().includes(term)
-            )
-          )
-      );
-
-      return HttpResponse.json({
-        hits: {
-          total: { value: hits.length, relation: 'eq' },
-          hits: hits.map((source, i) => ({
-            _index: url.searchParams.get('index'),
-            _id: String(i),
-            _source: source,
-          })),
-        },
-        aggregations: {},
-      });
-    })
-  );
-
-  return searches;
-};
-
 const list = (data: unknown[]) =>
   HttpResponse.json({ data, paging: { total: data.length } });
 
 describe('Schema search', suiteTimeout(90_000), () => {
   test('a schema search on the database page lists the matching schema', async () => {
     servePersona(ADMIN);
-    const searches = serveIndexSearch({
+    const searches = serveWildcardSearch({
       databaseService: [SERVICE, OTHER_SERVICE],
       databaseSchema: [SCHEMA, OTHER_SCHEMA],
     });

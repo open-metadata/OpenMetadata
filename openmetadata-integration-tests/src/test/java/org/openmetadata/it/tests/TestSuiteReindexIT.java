@@ -48,6 +48,7 @@ public class TestSuiteReindexIT {
   private static final String TEST_SUITE_INDEX = "openmetadata_test_suite_search_index";
   private static final String TABLE_INDEX = "openmetadata_table_search_index";
   private static final long NO_SEQ_NO = -1L;
+  private static final Duration ABSENCE_WINDOW = Duration.ofSeconds(15);
   private static final Set<String> SUCCESS_STATUSES = Set.of("success", "completed");
 
   private static ServerHandle server;
@@ -77,8 +78,8 @@ public class TestSuiteReindexIT {
   /**
    * A run scoped to tables with its own batch size (what the Search Indexing app's "Run now" sends
    * after the configuration is narrowed to Table) completes and writes the table back to the table
-   * index. Creating the table indexes it live, so the test waits for those writes to stop before
-   * removing its doc: after that, only the run can bring it back.
+   * index. Creating the table indexes it live, so the test waits for those writes to stop, removes
+   * its doc and checks it stays gone before the run: after that, only the run can bring it back.
    */
   @Test
   void reindexScopedToTablesWithBatchSizeSucceeds(TestNamespace ns) throws Exception {
@@ -92,6 +93,7 @@ public class TestSuiteReindexIT {
             ns, DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName());
     awaitLiveIndexingSettled(TABLE_INDEX, table.getId());
     removeDoc(TABLE_INDEX, table.getId());
+    assertStaysAbsent(TABLE_INDEX, table.getId());
 
     reindex(Map.of("entities", List.of(Entity.TABLE), "batchSize", 100));
 
@@ -141,6 +143,17 @@ public class TestSuiteReindexIT {
       request.setJsonEntity("{\"query\": {\"term\": {\"_id\": \"%s\"}}}".formatted(id));
       searchClient.performRequest(request);
       assertEquals(0, countDocsWithId(searchClient, index, id));
+    }
+  }
+
+  /** Fails if any write (a late live-indexing update, say) puts the doc back within the window. */
+  private static void assertStaysAbsent(String index, UUID id) throws Exception {
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      Awaitility.await(id + " stays absent from " + index + " before the reindex")
+          .during(ABSENCE_WINDOW)
+          .atMost(ABSENCE_WINDOW.plusSeconds(10))
+          .pollInterval(Duration.ofSeconds(2))
+          .until(() -> countDocsWithId(searchClient, index, id) == 0);
     }
   }
 
