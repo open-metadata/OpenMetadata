@@ -1548,6 +1548,9 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       config.setMcpConfiguration(new MCPConfiguration());
     }
     config.getMcpConfiguration().setToolCallsPerMinute(0);
+    // The server's OIDC client takes its read timeout from here. The SSO ITs hold a provider
+    // answer and expect the server to give up after 5 s, well inside their 30 s browser timeout.
+    config.getMcpConfiguration().setReadTimeout(5000);
   }
 
   private static String getProjectRoot() {
