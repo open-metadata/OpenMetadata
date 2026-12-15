@@ -12,8 +12,9 @@
  */
 
 import { FileType } from '../../../generated/entity/data/contextFile';
+import { MAX_PREVIEW_TEXT_CHARS } from './FilePreviewer.constants';
 import { PreviewRendererId, ResolveRendererArgs } from './FilePreviewer.types';
-import { resolveRenderer } from './FilePreviewer.utils';
+import { parseCsvPreview, resolveRenderer } from './FilePreviewer.utils';
 
 const resolve = (a: ResolveRendererArgs) => resolveRenderer(a);
 
@@ -71,5 +72,31 @@ describe('resolveRenderer', () => {
 
   it('returns Unsupported for an empty input', () => {
     expect(resolve({})).toBe(PreviewRendererId.Unsupported);
+  });
+});
+
+describe('parseCsvPreview', () => {
+  it('widens the columns to fit rows longer than the header', () => {
+    const { columns, rows } = parseCsvPreview('id,name\n1,foo,bar\n');
+
+    expect(columns.map((column) => column.label)).toEqual(['id', 'name', '']);
+    expect(rows[0].cells).toEqual(['1', 'foo', 'bar']);
+  });
+
+  it('cuts text over the character cap, drops the partial row and flags truncation', () => {
+    const bigCell = 'x'.repeat(MAX_PREVIEW_TEXT_CHARS);
+    const { rows, isTruncated } = parseCsvPreview(
+      `id,notes\n1,short\n2,${bigCell}\n3,after\n`
+    );
+
+    expect(isTruncated).toBe(true);
+    expect(rows.map((row) => row.cells[0])).toEqual(['1']);
+  });
+
+  it('does not flag a small file as truncated', () => {
+    const { rows, isTruncated } = parseCsvPreview('a,b\n1,2\n');
+
+    expect(isTruncated).toBe(false);
+    expect(rows).toHaveLength(1);
   });
 });

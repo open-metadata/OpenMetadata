@@ -11,8 +11,17 @@
  *  limitations under the License.
  */
 
+import { parse } from 'papaparse';
 import { FileType } from '../../../generated/entity/data/contextFile';
-import { PreviewRendererId, ResolveRendererArgs } from './FilePreviewer.types';
+import {
+  MAX_PREVIEW_CSV_ROWS,
+  MAX_PREVIEW_TEXT_CHARS,
+} from './FilePreviewer.constants';
+import {
+  CsvPreview,
+  PreviewRendererId,
+  ResolveRendererArgs,
+} from './FilePreviewer.types';
 
 const isMarkdown = (ext?: string, mime?: string): boolean =>
   ext === 'md' || ext === 'markdown' || mime === 'text/markdown';
@@ -75,4 +84,33 @@ export const resolveRenderer = ({
     default:
       return PreviewRendererId.Unsupported;
   }
+};
+
+// Caps both characters (one huge cell must not blow up the DOM) and rows. The
+// row a character cut lands in may be partial, so it is dropped. Rows are
+// parsed one past the cap so truncation is detectable without reading the rest.
+export const parseCsvPreview = (text: string): CsvPreview => {
+  const isCut = text.length > MAX_PREVIEW_TEXT_CHARS;
+  const { data } = parse<string[]>(
+    isCut ? text.slice(0, MAX_PREVIEW_TEXT_CHARS) : text,
+    { preview: MAX_PREVIEW_CSV_ROWS + 2, skipEmptyLines: true }
+  );
+  const [headers = [], ...parsedRows] = data;
+  const rows = isCut ? parsedRows.slice(0, -1) : parsedRows;
+  const shownRows = rows.slice(0, MAX_PREVIEW_CSV_ROWS);
+  // Columns span the widest row so cells past the header are still shown.
+  const columnCount = Math.max(
+    headers.length,
+    ...shownRows.map((cells) => cells.length)
+  );
+
+  // A CSV row's position is its only identity, so ids are positional.
+  return {
+    columns: Array.from({ length: columnCount }, (_, index) => ({
+      id: `col-${index}`,
+      label: headers[index] ?? '',
+    })),
+    rows: shownRows.map((cells, index) => ({ id: `row-${index}`, cells })),
+    isTruncated: isCut || rows.length > MAX_PREVIEW_CSV_ROWS,
+  };
 };

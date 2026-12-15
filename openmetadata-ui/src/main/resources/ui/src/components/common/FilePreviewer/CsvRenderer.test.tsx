@@ -13,10 +13,7 @@
 
 import { render, screen } from '@testing-library/react';
 import CsvRenderer from './CsvRenderer';
-import {
-  MAX_COMPACT_CSV_ROWS,
-  MAX_PREVIEW_CSV_ROWS,
-} from './FilePreviewer.constants';
+import { MAX_PREVIEW_CSV_ROWS } from './FilePreviewer.constants';
 
 const TRUNCATED = 'message.file-preview-text-truncated';
 
@@ -58,19 +55,5 @@ describe('CsvRenderer', () => {
 
     expect(await screen.findByText(TRUNCATED)).toBeInTheDocument();
     expect(screen.getAllByRole('row')).toHaveLength(MAX_PREVIEW_CSV_ROWS + 1);
-  });
-
-  it('shows only a few rows and no notice in compact mode', async () => {
-    render(
-      <CsvRenderer
-        compact
-        content={csvWithRows(MAX_COMPACT_CSV_ROWS + 5)}
-        objectUrl=""
-      />
-    );
-
-    expect(await screen.findByTestId('csv-preview-table')).toBeInTheDocument();
-    expect(screen.getAllByRole('row')).toHaveLength(MAX_COMPACT_CSV_ROWS + 1);
-    expect(screen.queryByText(TRUNCATED)).not.toBeInTheDocument();
   });
 });

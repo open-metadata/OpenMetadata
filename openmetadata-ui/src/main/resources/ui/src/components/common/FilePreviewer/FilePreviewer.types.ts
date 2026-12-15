@@ -45,3 +45,9 @@ export interface ResolveRendererArgs {
   fileExtension?: string;
   mimeType?: string;
 }
+
+export interface CsvPreview {
+  columns: { id: string; label: string }[];
+  rows: { id: string; cells: string[] }[];
+  isTruncated: boolean;
+}

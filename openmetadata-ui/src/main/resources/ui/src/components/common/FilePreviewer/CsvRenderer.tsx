@@ -12,63 +12,35 @@
  */
 
 import { Table, Typography } from '@openmetadata/ui-core-components';
-import { parse } from 'papaparse';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  MAX_COMPACT_CSV_ROWS,
-  MAX_PREVIEW_CSV_ROWS,
-} from './FilePreviewer.constants';
-import { PreviewRendererProps } from './FilePreviewer.types';
+import { CsvPreview, PreviewRendererProps } from './FilePreviewer.types';
+import { parseCsvPreview } from './FilePreviewer.utils';
 
-interface ParsedCsv {
-  columns: { id: string; label: string }[];
-  rows: { id: string; cells: string[] }[];
-  isTruncated: boolean;
-}
-
-const CsvRenderer = ({ compact, content, fileName }: PreviewRendererProps) => {
+const CsvRenderer = ({ content, fileName }: PreviewRendererProps) => {
   const { t } = useTranslation();
-  const [csv, setCsv] = useState<ParsedCsv>();
+  const [csv, setCsv] = useState<CsvPreview>();
 
   useEffect(() => {
     let active = true;
-    const maxRows = compact ? MAX_COMPACT_CSV_ROWS : MAX_PREVIEW_CSV_ROWS;
-
     content.text().then((text) => {
-      if (!active) {
-        return;
+      if (active) {
+        setCsv(parseCsvPreview(text));
       }
-      // Parse one row past the cap (plus the header) so truncation is detectable
-      // without parsing the whole file.
-      const { data } = parse<string[]>(text, {
-        preview: maxRows + 2,
-        skipEmptyLines: true,
-      });
-      const [headers = [], ...rows] = data;
-      // A CSV row's position is its only identity, so ids are assigned here.
-      setCsv({
-        columns: headers.map((label, index) => ({ id: `col-${index}`, label })),
-        rows: rows
-          .slice(0, maxRows)
-          .map((cells, index) => ({ id: `row-${index}`, cells })),
-        isTruncated: !compact && rows.length > maxRows,
-      });
     });
 
     return () => {
       active = false;
     };
-  }, [compact, content]);
+  }, [content]);
 
   if (!csv) {
     return null;
   }
 
   return (
-    <div className={compact ? '' : 'tw:p-4'}>
+    <div className="tw:p-4">
       <Table
-        stickyHeader
         aria-label={fileName ?? t('label.preview')}
         data-testid="csv-preview-table"
         size="sm"
