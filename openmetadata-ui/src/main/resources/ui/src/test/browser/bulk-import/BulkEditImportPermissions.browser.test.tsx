@@ -110,7 +110,8 @@ type Target = (typeof ENTITIES)[number];
 
 /** The spec's editor role: EditAll and friends on the six types, ViewAll on all. */
 const BULK_EDITOR: Persona = {
-  ...DATA_CONSUMER,
+  user: DATA_CONSUMER.user,
+  allowed: [Operation.ViewAll],
   allowedOn: Object.fromEntries(
     ENTITIES.map(({ type }) => [
       type,

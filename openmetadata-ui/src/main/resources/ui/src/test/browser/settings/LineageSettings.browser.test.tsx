@@ -24,6 +24,7 @@ import { ReactNode } from 'react';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
+import { ArchitectureLayer } from '../../../generated/configuration/lineageSettings';
 import { useAppConfigurations } from '../../../hooks/useAppConfigurations';
 import {
   edgeBetween,
@@ -44,6 +45,10 @@ import { serveSetting } from './settingsModal';
 closeToastsAfterEach();
 
 /** What the server stores, with the settings the page's form does not edit. */
+const STORED_LAYERS: ArchitectureLayer[] = [
+  { name: 'bronze', fqnPatterns: ['pw.*'] },
+];
+
 const STORED = {
   upstreamDepth: 2,
   downstreamDepth: 2,
@@ -53,7 +58,7 @@ const STORED = {
     cacheTTLSeconds: 600,
     maxNodesPerLayer: 50,
   },
-  architectureLayers: [{ name: 'bronze', fqnPatterns: ['pw.*'] }],
+  architectureLayers: STORED_LAYERS,
 };
 
 const CONFIG_URL = '/settings/preferences/lineageConfig';
@@ -423,7 +428,7 @@ describe(
             { name: 'bronze', fqnPatterns: [ROOT.fullyQualifiedName] },
             { name: 'silver', fqnPatterns: ['pw-no-such-asset.*'] },
             { name: 'gold', tags: ['PII.Sensitive'] },
-          ] as typeof STORED.architectureLayers,
+          ],
         },
         {
           downstream: [

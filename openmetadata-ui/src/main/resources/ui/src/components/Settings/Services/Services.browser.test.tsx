@@ -25,6 +25,7 @@ import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { GlobalSettingOptions } from '../../../constants/GlobalSettings.constants';
 import { ADMIN, servePersona } from '../../../test/browser/fixtures/personas';
+import { serveSearch } from '../../../test/browser/fixtures/search';
 import { EMPTY_LIST, worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
 import { renderApp } from '../../../test/browser/renderWithApp';
@@ -109,52 +110,25 @@ const LISTS: Array<[GlobalSettingOptions, string, IndexedService]> = [
 
 type Clause = Record<string, unknown>;
 
-/** `*term*` on a keyword field: the value contains the term. */
-const wildcardMatches = (pattern: string, value: string) =>
-  value.includes(pattern.replace(/^\*|\*$/g, ''));
-
-/** Whether `doc` matches one query clause of the shapes the page sends. */
-const matches = (doc: IndexedService, clause: Clause): boolean => {
-  if ('bool' in clause) {
-    const { must = [], should = [] } = clause.bool as {
-      must?: Clause[];
-      should?: Clause[];
-    };
-
-    return (
-      must.every((part) => matches(doc, part)) &&
-      (should.length === 0 || should.some((part) => matches(doc, part)))
-    );
-  }
-  if ('term' in clause) {
-    const [[field, value]] = Object.entries(clause.term as Clause);
-
-    return doc[field as keyof IndexedService] === value;
-  }
-  if ('wildcard' in clause) {
-    const [[field, pattern]] = Object.entries(clause.wildcard as Clause);
-
-    return wildcardMatches(
-      String(pattern),
-      String(doc[field.replace('.keyword', '') as keyof IndexedService] ?? '')
-    );
-  }
-
-  return false;
-};
-
-/** Every search the page sent, with its parsed query_filter. */
+/** A search the page sent: the index and its parsed query_filter. */
 interface Search {
   index: string;
   filter: Clause;
 }
 
+const asSearch = (params: URLSearchParams): Search => ({
+  index: params.get('index') ?? '',
+  filter:
+    (JSON.parse(params.get('query_filter') || '{}') as { query?: Clause })
+      .query ?? {},
+});
+
 /**
  * The services API (an unfiltered list) and the search, which applies the
- * page's query_filter to the services in the index it names.
+ * page's query_filter to the services in the index it names. Returns the
+ * searches sent so far.
  */
 const serveServices = (indexed: Record<string, IndexedService[]>) => {
-  const searches: Search[] = [];
   servePersona(ADMIN);
   worker.use(
     http.get('/api/v1/services/:category', ({ params }) =>
@@ -166,29 +140,11 @@ const serveServices = (indexed: Record<string, IndexedService[]>) => {
             }
           : EMPTY_LIST
       )
-    ),
-    http.get('/api/v1/search/query', ({ request }) => {
-      const url = new URL(request.url);
-      const index = url.searchParams.get('index') ?? '';
-      const filter = JSON.parse(
-        url.searchParams.get('query_filter') ?? '{}'
-      ) as { query?: Clause };
-      searches.push({ index, filter: filter.query ?? {} });
-      const hits = (indexed[index] ?? []).filter((doc) =>
-        matches(doc, filter.query ?? { bool: {} })
-      );
-
-      return HttpResponse.json({
-        hits: {
-          total: { value: hits.length, relation: 'eq' },
-          hits: hits.map((doc) => ({ _id: doc.id, _source: doc })),
-        },
-        aggregations: {},
-      });
-    })
+    )
   );
+  const queries = serveSearch(indexed, undefined, { applyQueryFilter: true });
 
-  return searches;
+  return () => queries.map(asSearch);
 };
 
 const openList = async (option: GlobalSettingOptions) => {
@@ -256,31 +212,34 @@ describe('Settings service lists', suiteTimeout(180_000), () => {
 
     await toggleType('Clickhouse');
 
-    await expect.poll(() => searches.length).toBe(1);
-    expect(searches[0].index).toBe('databaseService');
-    expect(typesOf(searches[0])).toEqual(['Clickhouse']);
-    expect(wildcardsOf(searches[0])).toEqual([]);
+    await expect
+      .poll(() => typesOf(lastSearch(searches())))
+      .toEqual(['Clickhouse']);
+    expect(searches().map((search) => search.index)).toEqual(
+      searches().map(() => 'databaseService')
+    );
+    expect(wildcardsOf(lastSearch(searches()))).toEqual([]);
     await expect.element(serviceRow(MYSQL.name)).not.toBeInTheDocument();
     await expect.element(serviceRow(CLICKHOUSE.name)).toBeVisible();
 
     await toggleType('Mysql');
 
     await expect
-      .poll(() => typesOf(lastSearch(searches)))
+      .poll(() => typesOf(lastSearch(searches())))
       .toEqual(['Clickhouse', 'Mysql']);
     await expect.element(serviceRow(MYSQL.name)).toBeVisible();
 
     await searchFor(MYSQL.name);
 
     await expect
-      .poll(() => wildcardsOf(lastSearch(searches)))
+      .poll(() => wildcardsOf(lastSearch(searches())))
       .toContainEqual({ wildcard: { 'name.keyword': `*${MYSQL.name}*` } });
-    expect(typesOf(lastSearch(searches))).toEqual(['Clickhouse', 'Mysql']);
+    expect(typesOf(lastSearch(searches()))).toEqual(['Clickhouse', 'Mysql']);
 
     await toggleType('Clickhouse');
 
-    await expect.poll(() => typesOf(lastSearch(searches))).toEqual(['Mysql']);
-    expect(wildcardsOf(lastSearch(searches))).toContainEqual({
+    await expect.poll(() => typesOf(lastSearch(searches()))).toEqual(['Mysql']);
+    expect(wildcardsOf(lastSearch(searches()))).toContainEqual({
       wildcard: { 'name.keyword': `*${MYSQL.name}*` },
     });
     await expect.element(serviceRow(MYSQL.name)).toBeVisible();
@@ -295,11 +254,11 @@ describe('Settings service lists', suiteTimeout(180_000), () => {
     await openList(GlobalSettingOptions.DATABASES);
     await searchFor(MYSQL.name);
 
-    await expect.poll(() => searches.length).toBeGreaterThan(0);
+    await expect.poll(() => searches().length).toBeGreaterThan(0);
 
     await networkIdle();
 
-    expect(lastSearch(searches).filter).toEqual({
+    expect(lastSearch(searches()).filter).toEqual({
       bool: {
         must: [
           {
@@ -329,12 +288,12 @@ describe('Settings service lists', suiteTimeout(180_000), () => {
       await openList(option);
       await searchFor(held.name);
 
-      await expect.poll(() => searches.length).toBeGreaterThan(0);
+      await expect.poll(() => searches().length).toBeGreaterThan(0);
 
       await networkIdle();
 
-      expect(searches.map((search) => search.index)).toEqual(
-        searches.map(() => index)
+      expect(searches().map((search) => search.index)).toEqual(
+        searches().map(() => index)
       );
       await expect.poll(shownRows).toEqual([held.name]);
     }

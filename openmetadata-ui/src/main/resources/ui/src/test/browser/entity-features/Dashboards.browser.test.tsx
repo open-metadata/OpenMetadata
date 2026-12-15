@@ -85,6 +85,7 @@ const serveChart = () => {
 const chartsTable = () => page.getByTestId('charts-table');
 const chartRow = () => chartsTable().getByText(CHART.displayName ?? '');
 const noCharts = () => chartsTable().getByTestId('no-data-placeholder');
+const manageMenu = () => page.getByTestId('manage-dropdown-list-container');
 
 describe(
   'Dashboard charts and the Deleted toggle',
@@ -111,8 +112,12 @@ describe(
       await expect.element(chartRow()).toBeVisible();
 
       await userEvent.click(page.getByTestId('manage-button'));
-      await userEvent.click(page.getByTestId('delete-button'));
-      await userEvent.click(page.getByTestId('confirm-button'));
+      await userEvent.click(manageMenu().getByTestId('delete-button'));
+      const deleteModal = page.getByTestId('delete-modal');
+
+      await expect.element(deleteModal).toBeVisible();
+
+      await userEvent.click(deleteModal.getByTestId('confirm-button'));
 
       await expect
         .poll(() => entity.server.deletes)
@@ -133,7 +138,7 @@ describe(
       await expect.element(noCharts()).not.toBeInTheDocument();
 
       await userEvent.click(page.getByTestId('manage-button'));
-      await userEvent.click(page.getByTestId('restore-button'));
+      await userEvent.click(manageMenu().getByTestId('restore-button'));
       await userEvent.click(page.getByRole('button', { name: 'Restore' }));
 
       await expect.poll(() => entity.server.current().deleted).toBe(false);
@@ -210,6 +215,10 @@ describe('Data model columns', suiteTimeout(120_000), () => {
       )
       .toEqual([tag]);
     await expect.element(row(FLAT_FQN).getByTestId(`tag-${tag}`)).toBeVisible();
+
+    // Let the PATCH response's re-render land before reading the row.
+    await networkIdle();
+
     expect(row(FLAT_FQN).getByTestId('expand-icon').query()).toBeNull();
     await expect
       .element(row(NESTED_FQN).getByTestId('expand-icon'))
