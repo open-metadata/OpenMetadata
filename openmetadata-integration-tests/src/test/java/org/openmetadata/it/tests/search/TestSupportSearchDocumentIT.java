@@ -58,7 +58,7 @@ class TestSupportSearchDocumentIT {
     assertThat(viaProxy.path("_seq_no")).isEqualTo(direct.path("_seq_no"));
     assertForbidden(
         () ->
-            SdkClients.dataConsumerClient()
+            SdkClients.user2Client()
                 .getHttpClient()
                 .executeForString(
                     HttpMethod.GET,
