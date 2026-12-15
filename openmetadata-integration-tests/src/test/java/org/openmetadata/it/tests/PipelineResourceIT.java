@@ -2350,6 +2350,45 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             .map(PipelineStatus::getTimestamp)
             .toList());
 
+    // Previous from the last page reads the middle page back, as the Executions tab pages; the
+    // first page offers no Previous and the last no Next.
+    ResultList<PipelineStatus> first =
+        listPipelineStatuses(client, fqn, startTs, endTs, "&limit=4");
+    assertNull(first.getPaging().getBefore());
+    assertNotNull(first.getPaging().getAfter(), "the first page offers Next");
+    ResultList<PipelineStatus> middle =
+        listPipelineStatuses(
+            client,
+            fqn,
+            startTs,
+            endTs,
+            "&limit=4&after=" + encodeQueryValue(first.getPaging().getAfter()));
+    assertNotNull(middle.getPaging().getBefore(), "the middle page offers Previous");
+    assertNotNull(middle.getPaging().getAfter(), "the middle page offers Next");
+    ResultList<PipelineStatus> last =
+        listPipelineStatuses(
+            client,
+            fqn,
+            startTs,
+            endTs,
+            "&limit=4&after=" + encodeQueryValue(middle.getPaging().getAfter()));
+    assertEquals(
+        List.of(baseTime + 3000, baseTime + 2000, baseTime + 1000, baseTime), timestamps(last));
+    assertNull(last.getPaging().getAfter());
+    assertNotNull(last.getPaging().getBefore(), "the last page offers Previous");
+    assertEquals(
+        List.of(baseTime + 7000, baseTime + 6000, baseTime + 5000, baseTime + 4000),
+        timestamps(middle));
+    assertEquals(
+        timestamps(middle),
+        timestamps(
+            listPipelineStatuses(
+                client,
+                fqn,
+                startTs,
+                endTs,
+                "&limit=4&before=" + encodeQueryValue(last.getPaging().getBefore()))));
+
     ResultList<PipelineStatus> totalOnly =
         listPipelineStatuses(client, fqn, startTs, endTs, "&limit=0");
     assertTrue(totalOnly.getData().isEmpty());
@@ -2709,6 +2748,10 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             .formatted(encodeQueryValue(fqn), startTs, endTs, query);
     String response = client.getHttpClient().executeForString(HttpMethod.GET, path, null);
     return JsonUtils.readValue(response, new TypeReference<ResultList<PipelineStatus>>() {});
+  }
+
+  private static List<Long> timestamps(ResultList<PipelineStatus> page) {
+    return page.getData().stream().map(PipelineStatus::getTimestamp).toList();
   }
 
   private String encodeQueryValue(String value) {
