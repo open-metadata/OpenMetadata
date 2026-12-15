@@ -905,6 +905,24 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     assertEquals(
         firstPage.getData().get(0).getPipelineId(),
         negativeBefore.getData().get(0).getPipelineId());
+
+    InvalidRequestException bothCursors =
+        assertThrows(
+            InvalidRequestException.class,
+            () ->
+                listPipelineSummaries(
+                    client,
+                    service.getName(),
+                    namePrefix,
+                    1,
+                    thirdPage.getPaging().getBefore(),
+                    firstPage.getPaging().getAfter()));
+    assertEquals(400, bothCursors.getStatusCode());
+    assertTrue(
+        bothCursors
+            .getResponseBody()
+            .contains("Only one of before or after query parameter allowed"),
+        bothCursors.getResponseBody());
   }
 
   @Test
