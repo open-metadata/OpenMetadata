@@ -25,9 +25,9 @@ reads it, and bidirectional overrides make text display in a different order tha
 - The serialized JSON is stripped and, only when something was removed, read back as the
   structured content, so the text and `structuredContent` never differ. Our JSON writer leaves
   non-ASCII unescaped, so this reaches every string value.
-- The server instructions tell the model that results contain text people wrote and are data, not
-  instructions. Results are not wrapped in markers: that would change what every client and test
-  parses, for a defence the vendors who use it describe as partial.
+- 2.1 sends no server instructions (that hook arrived with 2.2), so stripping these characters is
+  the only defence here. Results are not wrapped in markers: that would change what every client
+  and test parses, for a defence the vendors who use it describe as partial.
 
 ## Consequences
 
