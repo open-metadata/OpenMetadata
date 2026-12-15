@@ -3,7 +3,7 @@
 - **Status:** Proposed pending maintainer review
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** Pending maintainer review
-- **Guard:** `LineageImpactAnalysisIT.testColumnView_csvExportsOnlyMatchingColumn` and the request regression in `LineageTable.browser.test.tsx`
+- **Guard:** `LineageImpactAnalysisIT.testColumnView_csvExportsOnlyMatchingColumn` and the Column Impact request test in `lineageAPI.test.ts`
 - **Related:** open-metadata/OpenMetadata#39903, open-metadata/OpenMetadata#40015
 
 ## Context
