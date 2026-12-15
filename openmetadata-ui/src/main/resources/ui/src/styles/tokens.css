@@ -289,10 +289,8 @@
   --om-green-500: #17b26a;
   --om-warning-100: #fef0c7;
   --om-warning-400: #fdb022;
-  --om-heading-color: rgba(0, 0, 0, 0.85);
-  --om-border-color-base: #d9d9d9;
 
-  /* Legacy antd @orange-7 / @orange-50 / @orange-200 — no upstream palette
+  /* Legacy @orange-7 / @orange-50 / @orange-200 — no upstream palette
      step matches.
      Referenced from TSX (tw arbitrary values), so gen-tokens cannot see
      them; they live here rather than in the generated block. */
@@ -402,16 +400,14 @@
   --om-grey-6: var(--color-bg-secondary);
   --om-grey-50: var(--color-bg-secondary);
   /* @grey-15 (= @border-color / @global-border) is the primary neutral border
-     across antd + legacy components (cards, tabs, tables, panels, dividers).
+     across legacy components (cards, tabs, tables, panels, dividers).
      In dark, map it to the subtle white-alpha border (rgba(255,255,255,0.08))
-     so every antd surface reads consistently instead of a solid gray edge —
+     so every legacy surface reads consistently instead of a solid gray edge —
      one change themes all @border-color borders app-wide (OSS + Collate via
      submodule). Light keeps the frozen #eaecf5 fallback. */
   --om-grey-15: var(--color-border-subtle);
   --om-grey-38: var(--color-border-subtle);
   --om-grey-7: var(--color-text-quaternary);
-  --om-heading-color: var(--color-text-primary);
-  --om-border-color-base: var(--color-border-primary);
   /* @blue-29/@blue-30 are the fill/edge of legacy neutral chips (column data
      type, tag/glossary chips, async-select tags) — dark uses the core gray Badge pair. */
   --om-blue-29: var(--tw-color-utility-gray-50);

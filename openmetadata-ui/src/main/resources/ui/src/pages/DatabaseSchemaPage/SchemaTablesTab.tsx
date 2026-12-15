@@ -25,7 +25,7 @@ import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPl
 import NoSearchResultsPlaceholder from '../../components/common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { PagingHandlerParams } from '../../components/common/NextPrevious/NextPrevious.interface';
 import { ColumnsType } from '../../components/common/Table/Table.interface';
-import TableAntd from '../../components/common/Table/TableV2';
+import TableV2 from '../../components/common/Table/TableV2';
 import { useGenericContext } from '../../components/Customization/GenericProvider/GenericContext';
 import { EntityName } from '../../components/Modals/EntityNameModal/EntityNameModal.interface';
 import {
@@ -365,7 +365,7 @@ function SchemaTablesTab({
   );
 
   return (
-    <TableAntd
+    <TableV2
       columns={tableColumn}
       customPaginationProps={{
         showPagination,

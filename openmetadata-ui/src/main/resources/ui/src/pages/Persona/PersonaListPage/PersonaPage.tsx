@@ -44,7 +44,7 @@ import './persona-page.less';
 
 // Three cards per row (two 8px gaps shared across three), wrapping below 300px.
 const PERSONA_CARD_CLASS =
-  'tw:h-30 tw:min-w-75 tw:flex-[0_0_calc(33.333%-6px)]';
+  'tw:h-30 tw:min-w-75 tw:flex-[0_0_calc(100%/3-var(--tw-spacing)*1.5)]';
 
 export const PersonaPage = ({ pageTitle }: { pageTitle: string }) => {
   const { isAdminUser } = useAuth();

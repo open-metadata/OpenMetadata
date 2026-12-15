@@ -202,12 +202,12 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
               <span className="csv-owner-chip tw:inline-flex tw:max-w-45 tw:shrink-0 tw:items-center tw:gap-1.5">
                 <span
                   className={classNames(
-                    'csv-owner-avatar tw:inline-flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:text-[11px] tw:font-semibold tw:text-white',
+                    'csv-owner-avatar tw:inline-flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:text-[length:var(--tw-text-xs)] tw:font-semibold tw:text-white',
                     getAvatarClass(label)
                   )}>
                   {getInitials(label)}
                 </span>
-                <span className="csv-owner-name tw:truncate tw:text-[13px] tw:text-utility-gray-800">
+                <span className="csv-owner-name tw:truncate tw:text-[length:var(--tw-text-sm)] tw:text-utility-gray-800">
                   {label}
                 </span>
               </span>
