@@ -898,11 +898,32 @@ public class LineageRepository {
       String entityType,
       SubjectContext subjectContext)
       throws IOException {
+    return exportCsv(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        deleted,
+        entityType,
+        null,
+        subjectContext);
+  }
+
+  public final String exportCsv(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      String entityType,
+      UUID rootId,
+      SubjectContext subjectContext)
+      throws IOException {
     CsvDocumentation documentation = getCsvDocumentation("lineage", false);
     List<CsvHeader> headers = documentation.getHeaders();
     SearchLineageRequest request =
         SearchRepository.exportRequest(
-            fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType);
+            fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, rootId);
     SearchLineageResult result =
         SearchLineagePermissionFilter.filterLineageFor(
             subjectContext,
@@ -945,17 +966,19 @@ public class LineageRepository {
       String entityType,
       boolean deleted,
       Long startTime,
-      Long endTime) {
+      Long endTime,
+      SubjectContext subjectContext) {
     return exportCsvAsync(
         fqn,
         upstreamDepth,
         downstreamDepth,
         queryFilter,
         entityType,
+        null,
         deleted,
         startTime,
         endTime,
-        null);
+        subjectContext);
   }
 
   public final String exportCsvAsync(
@@ -964,13 +987,14 @@ public class LineageRepository {
       int downstreamDepth,
       String queryFilter,
       String entityType,
+      UUID rootId,
       boolean deleted,
       Long startTime,
       Long endTime,
       SubjectContext subjectContext) {
     SearchLineageRequest request =
         SearchRepository.exportRequest(
-                fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType)
+                fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, rootId)
             .withStartTime(startTime)
             .withEndTime(endTime)
             .withDirection(null);
@@ -984,7 +1008,7 @@ public class LineageRepository {
   }
 
   public final String exportColumnImpactCsvAsync(
-      ColumnImpactExportArgs args, SubjectContext subjectContext) {
+      ColumnImpactExportArgs args, UUID rootId, SubjectContext subjectContext) {
     LineageDirection direction = args.getDirection();
     SearchLineageRequest request =
         SearchRepository.exportRequest(
@@ -993,7 +1017,8 @@ public class LineageRepository {
                 direction == LineageDirection.DOWNSTREAM ? args.getDepth() : 0,
                 args.getQueryFilter(),
                 false,
-                args.getEntityType())
+                args.getEntityType(),
+                rootId)
             .withStartTime(args.getStartTime())
             .withEndTime(args.getEndTime())
             .withDirection(direction)
@@ -2103,10 +2128,44 @@ public class LineageRepository {
       Long startTime,
       Long endTime,
       SubjectContext subjectContext) {
+    return exportByEntityCountCsvAsync(
+        fqn,
+        direction,
+        from,
+        size,
+        nodeDepth,
+        maxDepth,
+        queryFilter,
+        deleted,
+        entityType,
+        null,
+        includeSourceFields,
+        startTime,
+        endTime,
+        subjectContext);
+  }
+
+  public final String exportByEntityCountCsvAsync(
+      String fqn,
+      LineageDirection direction,
+      int from,
+      int size,
+      Integer nodeDepth,
+      int maxDepth,
+      String queryFilter,
+      boolean deleted,
+      String entityType,
+      UUID rootId,
+      String includeSourceFields,
+      Long startTime,
+      Long endTime,
+      SubjectContext subjectContext) {
     try {
       EntityCountLineageRequest request =
           new EntityCountLineageRequest()
               .withFqn(fqn)
+              .withEntityType(entityType)
+              .withRootId(rootId)
               .withDirection(direction)
               .withFrom(from)
               .withSize(size)

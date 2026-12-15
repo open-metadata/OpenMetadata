@@ -394,7 +394,10 @@ const TableDetailsPageV1: React.FC = () => {
             limit: DQ_INDICATOR_FETCH_LIMIT,
           }),
           fetchOpenIncidents(tableFqn, viewTestCasePermission),
-          getDataQualityLineage(tableFqn, { upstreamDepth: 1 }),
+          getDataQualityLineage(tableFqn, {
+            upstreamDepth: 1,
+            type: EntityType.TABLE,
+          }),
         ]);
 
       // A slower response for the table the user just left must not overwrite this one.

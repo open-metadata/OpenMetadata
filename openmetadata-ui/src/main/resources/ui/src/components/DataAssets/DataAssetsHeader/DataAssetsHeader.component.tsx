@@ -286,6 +286,7 @@ export const DataAssetsHeader = ({
         dataAsset.fullyQualifiedName ?? '',
         {
           upstreamDepth: 1,
+          type: entityType,
         }
       );
 
@@ -297,7 +298,7 @@ export const DataAssetsHeader = ({
     } catch {
       setDqFailureCount(0);
     }
-  }, [isDqAlertSupported, dataAsset.fullyQualifiedName]);
+  }, [isDqAlertSupported, dataAsset.fullyQualifiedName, entityType]);
 
   const statusBadge = useMemo(() => {
     const shouldShowStatus =
