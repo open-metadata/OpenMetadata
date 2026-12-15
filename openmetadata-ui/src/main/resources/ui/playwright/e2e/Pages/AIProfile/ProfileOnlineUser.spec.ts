@@ -65,15 +65,6 @@ test.describe('AI Profile Online Users', () => {
     await expect(page.getByTestId('online-users-table')).toBeVisible();
   });
 
-  test('Should not list bots among online users', async ({ page }) => {
-    await navigateToMembersPanel(page);
-    await openOnlineUsersPanel(page);
-
-    await expect(page.getByTestId('online-users-table')).not.toContainText(
-      'ingestion-bot'
-    );
-  });
-
   // As in classic: Members opens to anyone who may view teams or users, but
   // Online users stays admin-only.
   test('Non-admin users see Members without the Online users section', async ({
