@@ -764,34 +764,33 @@ public class ElasticSearchClient implements SearchClient {
 
   public void reindexAcrossIndices(String matchingKey, EntityReference sourceRef) {
     if (isClientAvailable) {
-      getAsyncExecutor()
-          .submit(
-              () -> {
-                try {
-                  int from = 0;
-                  boolean hasMoreResults = true;
+      submitAsync(
+          () -> {
+            try {
+              int from = 0;
+              boolean hasMoreResults = true;
 
-                  while (hasMoreResults) {
-                    List<EntityReference> entities =
-                        ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-                            matchingKey,
-                            ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
-                            from);
+              while (hasMoreResults) {
+                List<EntityReference> entities =
+                    ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
+                        matchingKey,
+                        ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
+                        from);
 
-                    reindexEntities(entities);
+                reindexEntities(entities);
 
-                    from += entities.size();
-                    hasMoreResults = !entities.isEmpty();
-                  }
-                } catch (Exception ex) {
-                  LOG.error("Reindexing Across Entities Failed", ex);
-                  SearchIndexRetryQueue.enqueue(
-                      sourceRef.getId() != null ? sourceRef.getId().toString() : null,
-                      sourceRef.getFullyQualifiedName(),
-                      sourceRef.getType(),
-                      SearchIndexRetryQueue.failureReason("reindexAcrossIndices", ex));
-                }
-              });
+                from += entities.size();
+                hasMoreResults = !entities.isEmpty();
+              }
+            } catch (Exception ex) {
+              LOG.error("Reindexing Across Entities Failed", ex);
+              SearchIndexRetryQueue.enqueue(
+                  sourceRef.getId() != null ? sourceRef.getId().toString() : null,
+                  sourceRef.getFullyQualifiedName(),
+                  sourceRef.getType(),
+                  SearchIndexRetryQueue.failureReason("reindexAcrossIndices", ex));
+            }
+          });
     }
   }
 
