@@ -128,4 +128,4 @@ intent; use it only to decide a case the instruction does not cover.
   sit in the case as literals (E8). A test with one case is a `@Test`. In an IT every case costs a
   full test, and cases that each start heavy server work start it all at once (E10). (Source:
   #36561, two cases of one IT drew the same name prefix and the second create got a 409;
-  BundledPacksRoundTripIT, whose 15 pack installs would start together, so the class runs serial.)
+  the every-pack install IT, whose 15 pack installs would start together, so it ran serial.)
