@@ -21,12 +21,12 @@ import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import { getEntityStatusClass } from '../../../utils/EntityStatusUtils';
 import { getEntityTasksPath } from '../../../utils/TaskNavigationUtils';
 import { INBOX_TASK_ID_PARAM } from '../../discovery/personal-space/personalSpace.constants';
-import ConfirmationModal from '../../Modals/ConfirmationModal/ConfirmationModal';
 import {
   STAGE_REQUESTED,
   STAGE_TRIGGER_CLASS,
 } from './EntityStageBadge.constants';
 import { StagePill } from './StagePill';
+import { WithdrawRequestModal } from './WithdrawRequestModal';
 
 interface PendingRequestMenuProps {
   status: EntityStatus;
@@ -49,7 +49,6 @@ export const PendingRequestMenu = ({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [isConfirmingWithdraw, setIsConfirmingWithdraw] = useState(false);
-  const [isWithdrawing, setIsWithdrawing] = useState(false);
 
   // The request opens where the asset's other tasks are, already selected there.
   const getRequestTaskPath = (taskId: string) =>
@@ -59,16 +58,6 @@ export const PendingRequestMenu = ({
           fqn
         )}?${INBOX_TASK_ID_PARAM}=${encodeURIComponent(taskId)}`
       : ROUTES.TASK_DETAIL.replace(PLACEHOLDER_TASK_ID, taskId);
-
-  const confirmWithdraw = async () => {
-    setIsWithdrawing(true);
-    try {
-      await onWithdraw?.();
-    } finally {
-      setIsWithdrawing(false);
-      setIsConfirmingWithdraw(false);
-    }
-  };
 
   return (
     <>
@@ -112,20 +101,12 @@ export const PendingRequestMenu = ({
         </Dropdown.Popover>
       </Dropdown.Root>
       {onWithdraw && (
-        <ConfirmationModal
-          isDestructive
-          bodyText={t('message.withdraw-stage-request-confirm', {
-            stage: requestedStage,
-            current: status,
-          })}
-          cancelText={t('label.cancel')}
-          confirmText={t('label.withdraw-request')}
-          header={t('label.withdraw-request-question')}
-          isLoading={isWithdrawing}
+        <WithdrawRequestModal
+          requestedStage={requestedStage}
+          status={status}
           visible={isConfirmingWithdraw}
-          width={400}
-          onCancel={() => setIsConfirmingWithdraw(false)}
-          onConfirm={confirmWithdraw}
+          onClose={() => setIsConfirmingWithdraw(false)}
+          onWithdraw={onWithdraw}
         />
       )}
     </>
