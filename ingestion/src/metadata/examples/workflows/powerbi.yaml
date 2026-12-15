@@ -10,11 +10,11 @@ source:
         - https://analysis.windows.net/powerbi/api/.default
       pagination_entity_per_page: 100
       # useAdminApis: true or false
-      # For pbit files, choose one of Local, S3, Azure or GCS configurations
+      # For .pbit files or PBIP/TMDL semantic model folders, choose one of Local, S3, Azure or GCS configurations
       # # For local
       # pbitFilesSource:
       #   pbitFileConfigType: local
-      #   path: "/path/to/pbit/files"
+      #   path: "/path/to/pbit/or/tmdl/files"
       #   pbitFilesExtractDir: "/path/to/extract/pbit/files"
       # # For S3
       # pbitFilesSource:
