@@ -14,6 +14,7 @@
 import { parse } from 'papaparse';
 import { FileType } from '../../../generated/entity/data/contextFile';
 import {
+  MAX_PREVIEW_CSV_CELLS,
   MAX_PREVIEW_CSV_ROWS,
   MAX_PREVIEW_TEXT_CHARS,
 } from './FilePreviewer.constants';
@@ -98,11 +99,20 @@ export const parseCsvPreview = (text: string): CsvPreview => {
   );
   const [headers = [], ...parsedRows] = data;
   const rows = isCut ? parsedRows.slice(0, -1) : parsedRows;
-  const shownRows = rows.slice(0, MAX_PREVIEW_CSV_ROWS);
   // Columns span the widest row so cells past the header are still shown.
-  const columnCount = Math.max(
+  // Every row is padded to that width, so rows are then limited by a cell
+  // budget: one very wide row must not multiply across hundreds of short ones.
+  const widest = Math.max(
     headers.length,
-    ...shownRows.map((cells) => cells.length)
+    ...rows.slice(0, MAX_PREVIEW_CSV_ROWS).map((cells) => cells.length)
+  );
+  const columnCount = Math.min(widest, MAX_PREVIEW_CSV_CELLS);
+  const shownRows = rows.slice(
+    0,
+    Math.min(
+      MAX_PREVIEW_CSV_ROWS,
+      Math.floor(MAX_PREVIEW_CSV_CELLS / Math.max(columnCount, 1))
+    )
   );
 
   // A CSV row's position is its only identity, so ids are positional.
@@ -112,6 +122,7 @@ export const parseCsvPreview = (text: string): CsvPreview => {
       label: headers[index] ?? '',
     })),
     rows: shownRows.map((cells, index) => ({ id: `row-${index}`, cells })),
-    isTruncated: isCut || rows.length > MAX_PREVIEW_CSV_ROWS,
+    isTruncated:
+      isCut || rows.length > shownRows.length || widest > columnCount,
   };
 };

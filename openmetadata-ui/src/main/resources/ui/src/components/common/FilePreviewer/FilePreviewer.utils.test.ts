@@ -13,6 +13,7 @@
 
 import { FileType } from '../../../generated/entity/data/contextFile';
 import {
+  MAX_PREVIEW_CSV_CELLS,
   MAX_PREVIEW_CSV_ROWS,
   MAX_PREVIEW_TEXT_CHARS,
 } from './FilePreviewer.constants';
@@ -105,6 +106,33 @@ describe('parseCsvPreview', () => {
 
     expect(isTruncated).toBe(true);
     expect(rows).toHaveLength(MAX_PREVIEW_CSV_ROWS);
+  });
+
+  it('limits rows so one wide row cannot pad the grid past the cell budget', () => {
+    const wideRow = Array.from({ length: 1000 }, () => 'x').join(',');
+    const shortRows = Array.from(
+      { length: MAX_PREVIEW_CSV_ROWS - 1 },
+      () => 'y'
+    ).join('\n');
+    const { columns, rows, isTruncated } = parseCsvPreview(
+      `id\n${wideRow}\n${shortRows}\n`
+    );
+
+    expect(columns).toHaveLength(1000);
+    expect(columns.length * rows.length).toBeLessThanOrEqual(
+      MAX_PREVIEW_CSV_CELLS
+    );
+    expect(isTruncated).toBe(true);
+  });
+
+  it('caps the column count at the cell budget', () => {
+    const { columns, rows, isTruncated } = parseCsvPreview(
+      `${','.repeat(MAX_PREVIEW_CSV_CELLS)}\n`
+    );
+
+    expect(columns).toHaveLength(MAX_PREVIEW_CSV_CELLS);
+    expect(rows).toHaveLength(0);
+    expect(isTruncated).toBe(true);
   });
 
   it('does not flag a small file as truncated', () => {
