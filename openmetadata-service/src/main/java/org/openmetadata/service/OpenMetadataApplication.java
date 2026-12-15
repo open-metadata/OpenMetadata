@@ -140,6 +140,7 @@ import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.governance.approval.ChangeRequestRecoveryScheduler;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.inheritance.InheritedChangeFanOut;
 import org.openmetadata.service.jdbi3.BulkExecutor;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityCacheRepair;
@@ -241,6 +242,7 @@ import org.openmetadata.service.socket.SocketAddressFilter;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.swagger.SwaggerBundle;
 import org.openmetadata.service.swagger.SwaggerBundleConfiguration;
+import org.openmetadata.service.tasks.DerivedAssigneeRefreshJob;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.CustomParameterNameProvider;
 import org.openmetadata.service.util.PerRequestContextCleanupFilter;
@@ -620,6 +622,8 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
         OntologyPackInstallJobManager.HANDLER_NAME, OntologyPackInstallJobHandler.createDefault());
     registry.register(new ContextMemoryExtractionJobHandler());
     registry.register(new MemoryGlossaryDerivationJobHandler());
+    registry.register(new InheritedChangeFanOut());
+    registry.register(new DerivedAssigneeRefreshJob());
     return registry;
   }
 
@@ -1733,6 +1737,9 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
       Channels.closeTransports();
       RdfUpdater.stop();
       AsyncService.getInstance().shutdown();
+      // Before the lanes close: the refresh's queued changes go to the retry queue and the one in
+      // progress stops, so its lane parts still queued are shed with the rest.
+      closeChildChunkAccessRefresh();
       EntityLifecycleEventDispatcher.getInstance().shutdown();
       AppScheduler.shutDown();
       // Before RDF teardown: closing the engine can still fire workflow listeners that write
@@ -1740,6 +1747,13 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
       WorkflowHandler.shutDown();
       RdfUpdater.disable();
       LOG.info("Stopping the application");
+    }
+  }
+
+  private static void closeChildChunkAccessRefresh() {
+    SearchRepository searchRepository = Entity.getSearchRepository();
+    if (searchRepository != null) {
+      searchRepository.closeChildChunkAccessRefresh();
     }
   }
 

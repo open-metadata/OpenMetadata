@@ -12,6 +12,7 @@
  */
 
 import { APIRequestContext, Page, Response } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { PolicyRulesType } from '../../support/access-control/PoliciesClass';
 import { expect, test } from '../../support/fixtures/userPages';
 import { Glossary } from '../../support/glossary/Glossary';
@@ -219,6 +220,19 @@ const chooseDatatype = async (page: Page, datatype: string) => {
   await page.getByTestId(`property-type-option-${datatype}`).click();
 };
 
+// react-aria closes a combobox list when a container around it scrolls. A picker
+// at the clipped edge of the modal's scrolling body lost its list as the body
+// scrolled it into view, so it is centred first and the scroll left to settle.
+const revealPicker = async (page: Page, testId: string) => {
+  await page.getByTestId(testId).evaluate(
+    (element) =>
+      new Promise((resolve) => {
+        element.scrollIntoView({ block: 'center' });
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      })
+  );
+};
+
 test.describe('Glossary term properties', () => {
   // The describes share one glossary and its two terms, so they must not interleave across workers.
   test.describe.configure({ mode: 'serial' });
@@ -377,6 +391,7 @@ test.describe('Glossary term properties', () => {
         200
       );
       await adminPage.getByTestId(`delete-property-${propertyName}`).click();
+      await impactResponse;
       await expect(adminPage.getByTestId('delete-modal')).toContainText(
         childTerm.responseData.fullyQualifiedName
       );
@@ -832,41 +847,47 @@ test.describe('Glossary term properties', () => {
       await expect(getValueCell(adminPage, markdownName)).toContainText('Bold');
     });
 
-    test('stores an entity reference picked from search', async ({
-      adminPage,
-    }) => {
-      await visitTerm(adminPage, parentTerm);
-      await adminPage.getByTestId('add-property-button').click();
+    test(
+      'stores an entity reference picked from search',
+      migratedTo.browser(
+        'src/test/browser/glossary/GlossaryTermPropertyPickers.browser.test.tsx'
+      ),
+      async ({ adminPage }) => {
+        await visitTerm(adminPage, parentTerm);
+        await adminPage.getByTestId('add-property-button').click();
 
-      await adminPage.getByTestId('property-name-input').fill(referenceName);
-      await chooseDatatype(adminPage, 'entityReference');
-      await adminPage
-        .getByTestId('property-entity-types-input')
-        .getByRole('combobox')
-        .click();
-      await adminPage
-        .getByRole('option', { name: 'User', exact: true })
-        .click();
-      await adminPage.keyboard.press('Escape');
+        await adminPage.getByTestId('property-name-input').fill(referenceName);
+        await chooseDatatype(adminPage, 'entityReference');
+        await revealPicker(adminPage, 'property-entity-types-input');
+        await adminPage
+          .getByTestId('property-entity-types-input')
+          .getByRole('combobox')
+          .click();
+        await adminPage
+          .getByRole('option', { name: 'User', exact: true })
+          .click();
+        await adminPage.keyboard.press('Escape');
 
-      await adminPage
-        .getByTestId('property-value-input')
-        .getByRole('combobox')
-        .click();
-      await adminPage.keyboard.type('admin');
-      const option = adminPage.getByRole('option', {
-        name: 'admin',
-        exact: true,
-      });
-      await expect(option).toBeVisible();
-      await option.click();
-      await adminPage.keyboard.press('Escape');
-      await savePropertyModal(adminPage);
+        await revealPicker(adminPage, 'property-value-input');
+        await adminPage
+          .getByTestId('property-value-input')
+          .getByRole('combobox')
+          .click();
+        await adminPage.keyboard.type('admin');
+        const option = adminPage.getByRole('option', {
+          name: 'admin',
+          exact: true,
+        });
+        await expect(option).toBeVisible();
+        await option.click();
+        await adminPage.keyboard.press('Escape');
+        await savePropertyModal(adminPage);
 
-      await expect(getValueCell(adminPage, referenceName)).toContainText(
-        'admin'
-      );
-    });
+        await expect(getValueCell(adminPage, referenceName)).toContainText(
+          'admin'
+        );
+      }
+    );
   });
 
   test.describe('permissions', () => {

@@ -14,6 +14,7 @@ import { Page } from '@playwright/test';
 import { DataType } from '../../../src/generated/entity/data/table';
 import { COMMON_TIER_TAG } from '../../constant/common';
 import { BIG_ENTITY_DELETE_TIMEOUT } from '../../constant/delete';
+import { migratedTo } from '../../constant/migration';
 import { ApiEndpointClass } from '../../support/entity/ApiEndpointClass';
 import { ContainerClass } from '../../support/entity/ContainerClass';
 import { DashboardClass } from '../../support/entity/DashboardClass';
@@ -69,6 +70,36 @@ const entityClasses = pickEntityMatrix(__filename, allEntityClasses, [
 ]);
 
 let entities: InstanceType<(typeof entityClasses)[number]>[];
+
+const BROWSER_TESTS = 'src/test/browser/entity-features';
+// Each type's version page in a browser test; what the server records in BaseEntityIT.
+const migratedVersionTest: Record<string, [string, string]> = {
+  ApiEndpoint: ['A', 'APIEndpointResourceIT'],
+  Table: ['A', 'TableResourceIT'],
+  'Store Procedure': ['A', 'StoredProcedureResourceIT'],
+  Dashboard: ['A', 'DashboardResourceIT'],
+  Pipeline: ['B', 'PipelineResourceIT'],
+  Topic: ['B', 'TopicResourceIT'],
+  MlModel: ['B', 'MlModelResourceIT'],
+  Container: ['B', 'ContainerResourceIT'],
+  SearchIndex: ['C', 'SearchIndexResourceIT'],
+  DashboardDataModel: ['C', 'DashboardDataModelResourceIT'],
+  Directory: ['C', 'DirectoryResourceIT'],
+  File: ['D', 'FileResourceIT'],
+  Spreadsheet: ['D', 'SpreadsheetResourceIT'],
+  Worksheet: ['D', 'WorksheetResourceIT'],
+};
+const versionTag = (type: string) => {
+  const [group, it] = migratedVersionTest[type];
+
+  return migratedTo.split(
+    `${BROWSER_TESTS}/EntityVersionPages.${group}.browser.test.tsx`,
+    `${it}#get_versionHistoryRecordsEachChange`
+  );
+};
+const NAVIGATION = migratedTo.browser(
+  `${BROWSER_TESTS}/EntityVersionNavigation.browser.test.tsx`
+);
 
 const test = base.extend<{ page: Page }>({
   page: async ({ browser }, use) => {
@@ -161,264 +192,272 @@ test.describe('Entity Version pages', () => {
   });
 
   entityClasses.forEach((EntityClass) => {
-    test(`${new EntityClass().getType()}`, async ({ page }) => {
-      test.slow();
+    test(
+      `${new EntityClass().getType()}`,
+      versionTag(new EntityClass().getType()),
+      async ({ page }) => {
+        test.slow();
 
-      const entity = entities.find(
-        (e) => e instanceof EntityClass
-      ) as InstanceType<typeof EntityClass>;
+        const entity = entities.find(
+          (e) => e instanceof EntityClass
+        ) as InstanceType<typeof EntityClass>;
 
-      const { apiContext } = await getApiContext(page);
-      await entity.visitEntityPage(page);
+        const { apiContext } = await getApiContext(page);
+        await entity.visitEntityPage(page);
 
-      // Read actual version from API response to avoid hardcoding version numbers.
-      const setupPatchVersion = entity.entityResponseData.version;
-      const setupVersionText = `v${Number.parseFloat(
-        String(setupPatchVersion)
-      ).toFixed(1)}`;
-      const versionDetailResponse = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'GET' &&
-          response.url().includes('/versions'),
-        200
-      );
-      await page.locator('[data-testid="version-button"]').click();
-      await versionDetailResponse;
-      // Wait for version selector to render before clicking
-      await page
-        .locator(`[data-testid="version-selector-${setupVersionText}"]`)
-        .waitFor({ state: 'visible' });
-      // Explicitly select the incremental version in the history panel.
-      await page
-        .locator(`[data-testid="version-selector-${setupVersionText}"]`)
-        .click();
-
-      await test.step('should show edited tags and description changes', async () => {
-        await expect(
-          page.locator(
-            `[data-testid="version-entry-${setupVersionText}"] [data-testid="version-change-description"]`
-          )
-        ).toContainText('description');
-
-        await expect(
-          page.locator('[data-testid="domain-link"] [data-testid="diff-added"]')
-        ).toBeVisible();
-
-        await expect(
-          page.locator(
-            `[data-testid="asset-description-container"] ${descriptionBoxReadOnly} [data-testid="diff-added"]`
-          )
-        ).toBeVisible();
-
-        await expect(
-          page.locator(
-            '[data-testid="entity-right-panel"] [data-testid="tag-PersonalData.SpecialCategory"]'
-          )
-        ).toBeVisible();
-
-        await expect(
-          page.locator(
-            '[data-testid="entity-right-panel"] [data-testid="tag-PII.Sensitive"]'
-          )
-        ).toBeVisible();
-      });
-
-      await test.step('should show owner changes', async () => {
-        await page.locator('[data-testid="version-button"]').click();
-        const OWNER1 = EntityDataClass.user1.responseData;
-
-        await entity.patch({
-          apiContext,
-          patchData: [
-            {
-              op: 'add',
-              path: '/owners/0',
-              value: {
-                id: OWNER1.id,
-                type: 'user',
-              },
-            },
-          ],
-        });
-
-        await reloadAndWaitForNetworkIdle(page);
-
-        // patch() updates entityResponseData, so version reflects the incremented value.
-        const ownerPatchVersion = entity.entityResponseData.version;
-        const ownerVersionText = `v${Number.parseFloat(
-          String(ownerPatchVersion)
+        // Read actual version from API response to avoid hardcoding version numbers.
+        const setupPatchVersion = entity.entityResponseData.version;
+        const setupVersionText = `v${Number.parseFloat(
+          String(setupPatchVersion)
         ).toFixed(1)}`;
         const versionDetailResponse = waitForResponseWithStatus(
           page,
           (response) =>
             response.request().method() === 'GET' &&
-            response.url().includes(`/versions/${ownerPatchVersion}`),
+            response.url().includes('/versions'),
           200
         );
         await page.locator('[data-testid="version-button"]').click();
         await versionDetailResponse;
+        // Wait for version selector to render before clicking
         await page
-          .locator(`[data-testid="version-selector-${ownerVersionText}"]`)
+          .locator(`[data-testid="version-selector-${setupVersionText}"]`)
+          .waitFor({ state: 'visible' });
+        // Explicitly select the incremental version in the history panel.
+        await page
+          .locator(`[data-testid="version-selector-${setupVersionText}"]`)
           .click();
 
-        await expect(
-          page.locator(
-            `[data-testid="version-entry-${ownerVersionText}"] [data-testid="version-change-description"]`
-          )
-        ).toContainText('owners');
-
-        await expect(
-          page.locator('[data-testid="owner-link"] [data-testid="diff-added"]')
-        ).toBeVisible();
-      });
-
-      if (entity.endpoint === 'tables') {
-        await test.step('should show column display name changes properly', async () => {
-          await page.locator('[data-testid="version-button"]').click();
-
-          await page
-            .locator(
-              `[data-row-key$="${
-                (entity as TableClass).entity.columns[0].name
-              }"] [data-testid="edit-displayName-button"]`
+        await test.step('should show edited tags and description changes', async () => {
+          await expect(
+            page.locator(
+              `[data-testid="version-entry-${setupVersionText}"] [data-testid="version-change-description"]`
             )
-            .click();
-
-          await page.locator('#displayName').clear();
-          await page.locator('#displayName').fill('New Column Name');
-
-          await page
-            .getByTestId('entity-name-modal')
-            .getByTestId('save-button')
-            .click();
-
-          await page.getByTestId('entity-name-modal').waitFor({
-            state: 'detached',
-          });
-
-          await page.locator('[data-testid="version-button"]').click();
+          ).toContainText('description');
 
           await expect(
             page.locator(
-              `[data-row-key$="${
-                (entity as TableClass).entity.columns[0].name
-              }"] [data-testid="diff-added"]`
+              '[data-testid="domain-link"] [data-testid="diff-added"]'
+            )
+          ).toBeVisible();
+
+          await expect(
+            page.locator(
+              `[data-testid="asset-description-container"] ${descriptionBoxReadOnly} [data-testid="diff-added"]`
+            )
+          ).toBeVisible();
+
+          await expect(
+            page.locator(
+              '[data-testid="entity-right-panel"] [data-testid="tag-PersonalData.SpecialCategory"]'
+            )
+          ).toBeVisible();
+
+          await expect(
+            page.locator(
+              '[data-testid="entity-right-panel"] [data-testid="tag-PII.Sensitive"]'
             )
           ).toBeVisible();
         });
-      }
 
-      await test.step('should show tier changes', async () => {
-        await page.locator('[data-testid="version-button"]').click();
+        await test.step('should show owner changes', async () => {
+          await page.locator('[data-testid="version-button"]').click();
+          const OWNER1 = EntityDataClass.user1.responseData;
 
-        await entity.patch({
-          apiContext,
-          patchData: [
-            {
-              op: 'add',
-              path: '/tags/0',
-              value: {
-                name: COMMON_TIER_TAG[0].name,
-                tagFQN: COMMON_TIER_TAG[0].fullyQualifiedName,
-                labelType: 'Manual',
-                state: 'Confirmed',
+          await entity.patch({
+            apiContext,
+            patchData: [
+              {
+                op: 'add',
+                path: '/owners/0',
+                value: {
+                  id: OWNER1.id,
+                  type: 'user',
+                },
               },
-            },
-          ],
+            ],
+          });
+
+          await reloadAndWaitForNetworkIdle(page);
+
+          // patch() updates entityResponseData, so version reflects the incremented value.
+          const ownerPatchVersion = entity.entityResponseData.version;
+          const ownerVersionText = `v${Number.parseFloat(
+            String(ownerPatchVersion)
+          ).toFixed(1)}`;
+          const versionDetailResponse = waitForResponseWithStatus(
+            page,
+            (response) =>
+              response.request().method() === 'GET' &&
+              response.url().includes(`/versions/${ownerPatchVersion}`),
+            200
+          );
+          await page.locator('[data-testid="version-button"]').click();
+          await versionDetailResponse;
+          await page
+            .locator(`[data-testid="version-selector-${ownerVersionText}"]`)
+            .click();
+
+          await expect(
+            page.locator(
+              `[data-testid="version-entry-${ownerVersionText}"] [data-testid="version-change-description"]`
+            )
+          ).toContainText('owners');
+
+          await expect(
+            page.locator(
+              '[data-testid="owner-link"] [data-testid="diff-added"]'
+            )
+          ).toBeVisible();
         });
 
-        await reloadAndWaitForNetworkIdle(page);
+        if (entity.endpoint === 'tables') {
+          await test.step('should show column display name changes properly', async () => {
+            await page.locator('[data-testid="version-button"]').click();
 
-        // patch() updates entityResponseData, so version reflects the incremented value.
-        const tierPatchVersion = entity.entityResponseData.version;
-        const tierVersionText = `v${Number.parseFloat(
-          String(tierPatchVersion)
-        ).toFixed(1)}`;
-        const versionDetailResponse = waitForResponseWithStatus(
-          page,
-          (response) =>
-            response.request().method() === 'GET' &&
-            response.url().includes(`/versions/${tierPatchVersion}`),
-          200
-        );
-        await page.locator('[data-testid="version-button"]').click();
-        await versionDetailResponse;
-        await page
-          .locator(`[data-testid="version-selector-${tierVersionText}"]`)
-          .click();
+            await page
+              .locator(
+                `[data-row-key$="${
+                  (entity as TableClass).entity.columns[0].name
+                }"] [data-testid="edit-displayName-button"]`
+              )
+              .click();
 
-        await expect(
-          page.locator(
-            `[data-testid="version-entry-${tierVersionText}"] [data-testid="version-change-description"]`
-          )
-        ).toContainText(COMMON_TIER_TAG[0].fullyQualifiedName);
+            await page.locator('#displayName').clear();
+            await page.locator('#displayName').fill('New Column Name');
 
-        await expect(
-          page.locator('[data-testid="Tier"] > [data-testid="diff-added"]')
-        ).toBeVisible();
-      });
+            await page
+              .getByTestId('entity-name-modal')
+              .getByTestId('save-button')
+              .click();
 
-      await test.step('should show version details after soft deleted', async () => {
-        await page.locator('[data-testid="version-button"]').click();
+            await page.getByTestId('entity-name-modal').waitFor({
+              state: 'detached',
+            });
 
-        await page.click('[data-testid="manage-button"]');
-        await page.click('[data-testid="delete-button"]');
+            await page.locator('[data-testid="version-button"]').click();
 
-        await page.getByTestId('delete-modal').waitFor();
+            await expect(
+              page.locator(
+                `[data-row-key$="${
+                  (entity as TableClass).entity.columns[0].name
+                }"] [data-testid="diff-added"]`
+              )
+            ).toBeVisible();
+          });
+        }
 
-        await expect(page.getByTestId('delete-modal')).toBeVisible();
+        await test.step('should show tier changes', async () => {
+          await page.locator('[data-testid="version-button"]').click();
 
-        const deleteResponse = page.waitForResponse(
-          `/api/v1/${entity.endpoint}/async/*?hardDelete=false&recursive=true`
-        );
-        await page.click('[data-testid="confirm-button"]');
+          await entity.patch({
+            apiContext,
+            patchData: [
+              {
+                op: 'add',
+                path: '/tags/0',
+                value: {
+                  name: COMMON_TIER_TAG[0].name,
+                  tagFQN: COMMON_TIER_TAG[0].fullyQualifiedName,
+                  labelType: 'Manual',
+                  state: 'Confirmed',
+                },
+              },
+            ],
+          });
 
-        await deleteResponse;
+          await reloadAndWaitForNetworkIdle(page);
 
-        await toastNotification(
-          page,
-          /deleted successfully!/,
-          BIG_ENTITY_DELETE_TIMEOUT
-        );
+          // patch() updates entityResponseData, so version reflects the incremented value.
+          const tierPatchVersion = entity.entityResponseData.version;
+          const tierVersionText = `v${Number.parseFloat(
+            String(tierPatchVersion)
+          ).toFixed(1)}`;
+          const versionDetailResponse = waitForResponseWithStatus(
+            page,
+            (response) =>
+              response.request().method() === 'GET' &&
+              response.url().includes(`/versions/${tierPatchVersion}`),
+            200
+          );
+          await page.locator('[data-testid="version-button"]').click();
+          await versionDetailResponse;
+          await page
+            .locator(`[data-testid="version-selector-${tierVersionText}"]`)
+            .click();
 
-        await reloadAndWaitForNetworkIdle(page);
+          await expect(
+            page.locator(
+              `[data-testid="version-entry-${tierVersionText}"] [data-testid="version-change-description"]`
+            )
+          ).toContainText(COMMON_TIER_TAG[0].fullyQualifiedName);
 
-        const deletedBadge = page.locator('[data-testid="deleted-badge"]');
+          await expect(
+            page.locator('[data-testid="Tier"] > [data-testid="diff-added"]')
+          ).toBeVisible();
+        });
 
-        await expect(deletedBadge).toHaveText('Deleted');
+        await test.step('should show version details after soft deleted', async () => {
+          await page.locator('[data-testid="version-button"]').click();
 
-        // Soft-delete is UI-only — no patch response to read the version from,
-        // so match any version URL and select the first (latest) panel entry.
-        const versionDetailResponse = waitForResponseWithStatus(
-          page,
-          (response) =>
-            response.request().method() === 'GET' &&
-            /\/versions\/\d+\.\d+/.test(response.url()),
-          200
-        );
-        await page.locator('[data-testid="version-button"]').click();
-        await versionDetailResponse;
+          await page.click('[data-testid="manage-button"]');
+          await page.click('[data-testid="delete-button"]');
 
-        const latestVersionEntry = page
-          .locator('[data-testid^="version-entry-"]')
-          .first();
-        await latestVersionEntry
-          .locator('[data-testid^="version-selector-"]')
-          .click();
+          await page.getByTestId('delete-modal').waitFor();
 
-        await expect(
-          latestVersionEntry.locator(
-            '[data-testid="version-change-description"]'
-          )
-        ).toContainText('Data Asset has been deleted');
+          await expect(page.getByTestId('delete-modal')).toBeVisible();
 
-        // Deleted badge should be visible
-        await expect(
-          page.locator('[data-testid="deleted-badge"]')
-        ).toBeVisible();
-      });
-    });
+          const deleteResponse = page.waitForResponse(
+            `/api/v1/${entity.endpoint}/async/*?hardDelete=false&recursive=true`
+          );
+          await page.click('[data-testid="confirm-button"]');
+
+          await deleteResponse;
+
+          await toastNotification(
+            page,
+            /deleted successfully!/,
+            BIG_ENTITY_DELETE_TIMEOUT
+          );
+
+          await reloadAndWaitForNetworkIdle(page);
+
+          const deletedBadge = page.locator('[data-testid="deleted-badge"]');
+
+          await expect(deletedBadge).toHaveText('Deleted');
+
+          // Soft-delete is UI-only — no patch response to read the version from,
+          // so match any version URL and select the first (latest) panel entry.
+          const versionDetailResponse = waitForResponseWithStatus(
+            page,
+            (response) =>
+              response.request().method() === 'GET' &&
+              /\/versions\/\d+\.\d+/.test(response.url()),
+            200
+          );
+          await page.locator('[data-testid="version-button"]').click();
+          await versionDetailResponse;
+
+          const latestVersionEntry = page
+            .locator('[data-testid^="version-entry-"]')
+            .first();
+          await latestVersionEntry
+            .locator('[data-testid^="version-selector-"]')
+            .click();
+
+          await expect(
+            latestVersionEntry.locator(
+              '[data-testid="version-change-description"]'
+            )
+          ).toContainText('Data Asset has been deleted');
+
+          // Deleted badge should be visible
+          await expect(
+            page.locator('[data-testid="deleted-badge"]')
+          ).toBeVisible();
+        });
+      }
+    );
   });
 
   test.describe('Table historical column values', () => {
@@ -496,62 +535,64 @@ test.describe('Entity Version pages', () => {
       await afterAction();
     });
 
-    test('Table - should show historical column metadata in version view', async ({
-      page,
-    }) => {
-      test.slow();
+    test(
+      'Table - should show historical column metadata in version view',
+      NAVIGATION,
+      async ({ page }) => {
+        test.slow();
 
-      await freshTable.visitEntityPage(page);
+        await freshTable.visitEntityPage(page);
 
-      const versionListResponse = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'GET' &&
-          response.url().includes('/versions'),
-        200
-      );
-      await page.locator('[data-testid="version-button"]').click();
-      await versionListResponse;
-
-      await page
-        .locator('[data-testid="version-selector-v0.1"]')
-        .waitFor({ state: 'visible' });
-
-      const versionDetailResponse = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'GET' &&
-          response.url().includes('/versions/0.1'),
-        200
-      );
-      await page.locator('[data-testid="version-selector-v0.1"]').click();
-      await versionDetailResponse;
-
-      await test.step('should show the historical column description', async () => {
-        await expect(
-          page.locator(
-            `[data-row-key$="${col0Name}"] [data-testid="column-description-cell"] [data-testid="viewer-container"]`
-          )
-        ).toContainText(col0OriginalDesc);
-
-        await expect(
-          page.locator(
-            `[data-row-key$="${col0Name}"] [data-testid="column-description-cell"] [data-testid="viewer-container"]`
-          )
-        ).not.toContainText(col0UpdatedDesc);
-      });
-
-      await test.step('should show the historical data type after precision and scale change', async () => {
-        const historicalColumnRow = page.locator(
-          `[data-row-key$="${col0Name}"]`
+        const versionListResponse = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.request().method() === 'GET' &&
+            response.url().includes('/versions'),
+          200
         );
+        await page.locator('[data-testid="version-button"]').click();
+        await versionListResponse;
 
-        await expect(historicalColumnRow).toContainText(col0OriginalDataType);
-        await expect(historicalColumnRow).not.toContainText(
-          col0UpdatedDataType
+        await page
+          .locator('[data-testid="version-selector-v0.1"]')
+          .waitFor({ state: 'visible' });
+
+        const versionDetailResponse = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.request().method() === 'GET' &&
+            response.url().includes('/versions/0.1'),
+          200
         );
-      });
-    });
+        await page.locator('[data-testid="version-selector-v0.1"]').click();
+        await versionDetailResponse;
+
+        await test.step('should show the historical column description', async () => {
+          await expect(
+            page.locator(
+              `[data-row-key$="${col0Name}"] [data-testid="column-description-cell"] [data-testid="viewer-container"]`
+            )
+          ).toContainText(col0OriginalDesc);
+
+          await expect(
+            page.locator(
+              `[data-row-key$="${col0Name}"] [data-testid="column-description-cell"] [data-testid="viewer-container"]`
+            )
+          ).not.toContainText(col0UpdatedDesc);
+        });
+
+        await test.step('should show the historical data type after precision and scale change', async () => {
+          const historicalColumnRow = page.locator(
+            `[data-row-key$="${col0Name}"]`
+          );
+
+          await expect(historicalColumnRow).toContainText(col0OriginalDataType);
+          await expect(historicalColumnRow).not.toContainText(
+            col0UpdatedDataType
+          );
+        });
+      }
+    );
   });
 
   test.describe('Version drawer close should restore default tab', () => {
@@ -578,85 +619,91 @@ test.describe('Entity Version pages', () => {
       await afterAction();
     });
 
-    test('Table - closing version drawer navigates to entity page without tab', async ({
-      page,
-    }) => {
-      await table.visitEntityPage(page);
-      const entityPathname = new URL(page.url()).pathname;
-      const escapedPathname = entityPathname.replace(
-        /[.*+?^${}()|[\]\\]/g,
-        '\\$&'
-      );
+    test(
+      'Table - closing version drawer navigates to entity page without tab',
+      NAVIGATION,
+      async ({ page }) => {
+        await table.visitEntityPage(page);
+        const entityPathname = new URL(page.url()).pathname;
+        const escapedPathname = entityPathname.replace(
+          /[.*+?^${}()|[\]\\]/g,
+          '\\$&'
+        );
 
-      const versionListResponse = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'GET' &&
-          response.url().includes('/versions'),
-        200
-      );
-      await page.locator('[data-testid="version-button"]').click();
-      await versionListResponse;
+        const versionListResponse = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.request().method() === 'GET' &&
+            response.url().includes('/versions'),
+          200
+        );
+        await page.locator('[data-testid="version-button"]').click();
+        await versionListResponse;
 
-      await page.locator('[data-testid="version-button"]').click();
+        await page.locator('[data-testid="version-button"]').click();
 
-      await expect(page).toHaveURL(
-        new RegExp(`^[^?]*${escapedPathname}(\\?.*)?$`)
-      );
-    });
+        await expect(page).toHaveURL(
+          new RegExp(`^[^?]*${escapedPathname}(\\?.*)?$`)
+        );
+      }
+    );
 
-    test('Database - closing version drawer navigates to entity page without tab', async ({
-      page,
-    }) => {
-      await database.visitEntityPage(page);
-      const entityPathname = new URL(page.url()).pathname;
-      const escapedPathname = entityPathname.replace(
-        /[.*+?^${}()|[\]\\]/g,
-        '\\$&'
-      );
+    test(
+      'Database - closing version drawer navigates to entity page without tab',
+      NAVIGATION,
+      async ({ page }) => {
+        await database.visitEntityPage(page);
+        const entityPathname = new URL(page.url()).pathname;
+        const escapedPathname = entityPathname.replace(
+          /[.*+?^${}()|[\]\\]/g,
+          '\\$&'
+        );
 
-      const versionListResponse = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'GET' &&
-          response.url().includes('/versions'),
-        200
-      );
-      await page.locator('[data-testid="version-button"]').click();
-      await versionListResponse;
+        const versionListResponse = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.request().method() === 'GET' &&
+            response.url().includes('/versions'),
+          200
+        );
+        await page.locator('[data-testid="version-button"]').click();
+        await versionListResponse;
 
-      await page.locator('[data-testid="version-button"]').click();
+        await page.locator('[data-testid="version-button"]').click();
 
-      await expect(page).toHaveURL(
-        new RegExp(`^[^?]*${escapedPathname}(\\?.*)?$`)
-      );
-    });
+        await expect(page).toHaveURL(
+          new RegExp(`^[^?]*${escapedPathname}(\\?.*)?$`)
+        );
+      }
+    );
 
-    test('DatabaseSchema - closing version drawer navigates to entity page without tab', async ({
-      page,
-    }) => {
-      await databaseSchema.visitEntityPage(page);
-      const entityPathname = new URL(page.url()).pathname;
-      const escapedPathname = entityPathname.replace(
-        /[.*+?^${}()|[\]\\]/g,
-        '\\$&'
-      );
+    test(
+      'DatabaseSchema - closing version drawer navigates to entity page without tab',
+      NAVIGATION,
+      async ({ page }) => {
+        await databaseSchema.visitEntityPage(page);
+        const entityPathname = new URL(page.url()).pathname;
+        const escapedPathname = entityPathname.replace(
+          /[.*+?^${}()|[\]\\]/g,
+          '\\$&'
+        );
 
-      const versionListResponse = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'GET' &&
-          response.url().includes('/versions'),
-        200
-      );
-      await page.locator('[data-testid="version-button"]').click();
-      await versionListResponse;
+        const versionListResponse = waitForResponseWithStatus(
+          page,
+          (response) =>
+            response.request().method() === 'GET' &&
+            response.url().includes('/versions'),
+          200
+        );
+        await page.locator('[data-testid="version-button"]').click();
+        await versionListResponse;
 
-      await page.locator('[data-testid="version-button"]').click();
+        await page.locator('[data-testid="version-button"]').click();
 
-      await expect(page).toHaveURL(
-        new RegExp(`^[^?]*${escapedPathname}(\\?.*)?$`)
-      );
-    });
+        await expect(page).toHaveURL(
+          new RegExp(`^[^?]*${escapedPathname}(\\?.*)?$`)
+        );
+      }
+    );
   });
 });

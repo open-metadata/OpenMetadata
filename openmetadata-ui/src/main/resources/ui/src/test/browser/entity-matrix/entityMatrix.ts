@@ -18,6 +18,7 @@
  * (pick owners, toggle tags, edit a description, vote, follow) with the
  * assertions on what the page sent and what it shows after the round trip.
  */
+import { escapeRegExp } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
 import { Locator, locators, page, userEvent } from 'vitest/browser';
@@ -491,6 +492,40 @@ export const openPicker = async (trigger: Locator, ready: Locator) => {
   }
 
   throw new Error('Nothing opened after 4 clicks on the trigger');
+};
+
+/**
+ * Picks `option` in the select inside `field` (a test id) the way a keyboard
+ * user does: a focused select chooses the option whose name is typed. Its
+ * popover is not used because a drawer or dialog re-lays out while it opens,
+ * which detaches the option under a pointer click; that is also why this is
+ * not queryBuilder's pointer-driven `pickSelect`.
+ */
+export const pickSelectOption = async (field: string, option: string) => {
+  const trigger = page.getByTestId(field).getByRole('button');
+
+  await expect.element(trigger).toBeVisible();
+
+  const name = escapeRegExp(option);
+  const exactly = new RegExp(`^\\s*${name}\\s*$`);
+  (trigger.element() as HTMLElement).focus();
+  await userEvent.keyboard(option);
+
+  await expect
+    .poll(() => trigger.element().textContent ?? '')
+    .toMatch(new RegExp(`^\\s*${name}`));
+
+  // Typeahead lands on the first option that starts with the typed text,
+  // which can be a longer name ("Summary" for "Sum"); only then is the option
+  // picked from the open list instead.
+  if (!exactly.test(trigger.element().textContent ?? '')) {
+    const exact = page.getByRole('option', { name: option, exact: true });
+    await openPicker(trigger, exact);
+    await userEvent.click(exact);
+  }
+
+  // Exact, so picking "Day" cannot pass on "Days".
+  await expect.element(trigger).toHaveTextContent(exactly);
 };
 
 export const openOwnerPicker = async (
