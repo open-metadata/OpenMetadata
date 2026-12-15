@@ -1,10 +1,10 @@
 # An image URL for a core icon comes from its published SVG file
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial) · v2 2026-12-10 (service logos are WebP files in OpenMetadata `assets/img`)
+- **Revisions:** v1 2026-12-08 (initial) · v2 2026-12-10 (service logos are WebP files in OpenMetadata `assets/img`) · v3 2026-12-15 (service logos are emitted as files, never inlined)
 - **Deciders:** Rohit Jain
-- **Guard:** reviewer; the OMD, Collate and collate-local-webserver builds fail on an import of a missing SVG
-- **Related:** open-metadata/OpenMetadata#40094, open-metadata/openmetadata-collate#9436, ADR:2026-11-05-a-core-icon-or-svg-is-deleted-only-after-no-repo-imports-it
+- **Guard:** reviewer; the OMD, Collate and collate-local-webserver builds fail on an import of a missing SVG; the bundle budget nightly (`yarn bundle:check`) fails when the service logos are inlined again
+- **Related:** open-metadata/OpenMetadata#40094, open-metadata/openmetadata-collate#9436, open-metadata/OpenMetadata#40476, open-metadata/openmetadata-collate#9612, ADR:2026-11-05-a-core-icon-or-svg-is-deleted-only-after-no-repo-imports-it
 
 ## Context
 Some callers need an image URL instead of a React icon: service and entity logos drawn as
@@ -36,3 +36,11 @@ them. One file format and one folder means collate-ui and collate-local-webserve
 file OpenMetadata renders instead of keeping copies that drift. The rule above still holds for every
 other image URL. The old service svgs stay until no repository imports them, per
 ADR:2026-11-05-a-core-icon-or-svg-is-deleted-only-after-no-repo-imports-it.
+
+v3 2026-12-15: service logos are emitted as files and never inlined as `data:` URLs. Vite inlines
+assets under 4 KiB, and 87 of the 112 WebP logos are smaller than that, so they were inlined into
+the `ServiceIconUtils` chunk (271 KB) and every route reaching the service icon map carried every
+logo (#40476). The OpenMetadata and Collate builds register `serviceIconsAsFiles()` from
+`openmetadata-ui/.../vite/plugins.ts`, which keeps any `service-icon-*` asset a file and leaves every
+other asset on Vite's default. collate-local-webserver is exempt: it has no route budgets and cannot
+import OpenMetadata's `vite/` files, which its copy step does not bring over.
