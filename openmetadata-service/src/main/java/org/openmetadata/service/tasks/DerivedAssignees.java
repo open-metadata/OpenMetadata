@@ -53,7 +53,7 @@ record DerivedAssignees(List<String> links, Votes thresholds, Outcome outcome) {
     final List<String> fromRule = without(ruleAssignees(task, step), excluded);
     final EmptyAssigneeStrategy strategy = step.rule().emptyStrategy();
     final List<String> links =
-        fromRule.isEmpty() && strategy == EmptyAssigneeStrategy.ASSIGN_ADMINS
+        fromRule.isEmpty() && step.rule().fallsBackToAdmins()
             ? without(ApprovalAssigneeRules.adminsStrictly(), excluded)
             : fromRule;
     return new DerivedAssignees(

@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+/* eslint-disable openmetadata-imports/no-lower-layer-page-imports -- a type that still lives in its page module */
 
 import type { ContextCardFamily } from '@openmetadata/ui-core-components';
 import type { Operation } from 'fast-json-patch';
@@ -27,10 +28,12 @@ import type { APICollection } from '../generated/entity/data/apiCollection';
 import type { Database } from '../generated/entity/data/database';
 import type { DatabaseSchema } from '../generated/entity/data/databaseSchema';
 import type { ServicesType } from '../interface/service.interface';
+
 import type { VersionData } from '../pages/EntityVersionPage/EntityVersionPage.component';
 import { patchApiCollection } from '../rest/apiCollectionsAPI';
 import { patchApiEndPoint } from '../rest/apiEndpointsAPI';
 import { patchApplication } from '../rest/applicationAPI';
+import { updateContextFile } from '../rest/assetAPI';
 import { patchChartDetails } from '../rest/chartsAPI';
 import { patchDashboardDetails } from '../rest/dashboardAPI';
 import {
@@ -396,6 +399,7 @@ class EntityUtilClassBase {
     [EntityType.CLASSIFICATION]: patchClassification,
     [EntityType.TEAM]: patchTeamDetail,
     [EntityType.KNOWLEDGE_PAGE]: patchKnowledgePage,
+    [EntityType.CONTEXT_FILE]: updateContextFile,
   };
 
   private createNormalizedLookupMap<T extends Record<string, string>>(

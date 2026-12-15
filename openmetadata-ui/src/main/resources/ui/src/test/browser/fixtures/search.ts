@@ -174,3 +174,64 @@ export const serveSearch = (
 
   return queries;
 };
+
+/** The `wildcard` clauses of a search's `query_filter`, by field. */
+export const queryFilterWildcards = (url: URL): Record<string, string> => {
+  const found: Record<string, string> = {};
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+    } else if (node && typeof node === 'object') {
+      Object.entries(node).forEach(([key, value]) => {
+        if (key === 'wildcard') {
+          Object.assign(found, value);
+        } else {
+          walk(value);
+        }
+      });
+    }
+  };
+  walk(JSON.parse(url.searchParams.get('query_filter') ?? '{}'));
+
+  return found;
+};
+
+/**
+ * GET /search/query answered the way the index answers a page's name search:
+ * each `*term*` wildcard in `query_filter` matches a document's name or
+ * display name in any case, as the keyword fields' lowercase normalizer
+ * does. Returns every request, so a test can check the query the page sent.
+ */
+export const serveWildcardSearch = (docs: Doc[]) => {
+  const calls: URL[] = [];
+  worker.use(
+    http.get('/api/v1/search/query', ({ request }) => {
+      const url = new URL(request.url);
+      calls.push(url);
+      const terms = Object.values(queryFilterWildcards(url)).map((value) =>
+        value.replaceAll('*', '').toLowerCase()
+      );
+      const hits = docs.filter((doc) =>
+        terms.some((term) =>
+          [doc.name, doc.displayName ?? ''].some((value) =>
+            value.toLowerCase().includes(term)
+          )
+        )
+      );
+
+      return HttpResponse.json({
+        hits: {
+          total: { value: hits.length, relation: 'eq' },
+          hits: hits.map((source, i) => ({
+            _index: url.searchParams.get('index'),
+            _id: String(i),
+            _source: source,
+          })),
+        },
+        aggregations: {},
+      });
+    })
+  );
+
+  return calls;
+};
