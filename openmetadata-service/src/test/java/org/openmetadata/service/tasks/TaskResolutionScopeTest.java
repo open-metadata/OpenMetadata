@@ -5,10 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.service.exception.TaskStateConflictException;
 
 class TaskResolutionScopeTest {
 
@@ -53,6 +58,17 @@ class TaskResolutionScopeTest {
       assertFalse(TaskResolutionScope.deferClose(UUID.randomUUID(), () -> {}));
     }
     assertFalse(TaskResolutionScope.deferClose(taskId, () -> {}));
+  }
+
+  @Test
+  void aTaskIsBeingResolvedOnlyWhileAResolutionHoldsIt() {
+    final UUID taskId = UUID.randomUUID();
+    assertFalse(TaskResolutionScope.isResolving(taskId));
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(taskId)) {
+      assertTrue(TaskResolutionScope.isResolving(taskId));
+      assertFalse(TaskResolutionScope.isResolving(UUID.randomUUID()));
+    }
+    assertFalse(TaskResolutionScope.isResolving(taskId));
   }
 
   @Test
@@ -123,5 +139,71 @@ class TaskResolutionScopeTest {
           });
     }
     assertFalse(TaskResolutionScope.deferClose(taskId, () -> {}));
+  }
+
+  @Test
+  void aResolutionStartingWhileANewerRunSupersedesTheTaskIsRefused() {
+    final UUID taskId = UUID.randomUUID();
+    final AtomicBoolean refused = new AtomicBoolean();
+    TaskResolutionScope.supersede(
+        taskId,
+        Duration.ofSeconds(5),
+        () -> {
+          assertFalse(TaskResolutionScope.isResolving(taskId));
+          assertFalse(TaskResolutionScope.deferClose(taskId, () -> {}));
+          refused.set(
+              CompletableFuture.supplyAsync(() -> opensAScope(taskId)).join() == Boolean.FALSE);
+        });
+    assertTrue(refused.get());
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(taskId)) {
+      assertTrue(TaskResolutionScope.isResolving(taskId));
+    }
+  }
+
+  @Test
+  void aSupersedeRunsOnlyAfterTheResolutionInProgressEnds() throws Exception {
+    final UUID taskId = UUID.randomUUID();
+    final AtomicBoolean resolutionEnded = new AtomicBoolean();
+    final AtomicBoolean supersededAfterIt = new AtomicBoolean();
+    final CountDownLatch supersedeWaiting = new CountDownLatch(1);
+    final CompletableFuture<Void> supersede;
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(taskId)) {
+      supersede =
+          CompletableFuture.runAsync(
+              () -> {
+                supersedeWaiting.countDown();
+                TaskResolutionScope.supersede(
+                    taskId,
+                    Duration.ofSeconds(10),
+                    () -> supersededAfterIt.set(resolutionEnded.get()));
+              });
+      assertTrue(supersedeWaiting.await(5, TimeUnit.SECONDS));
+      resolutionEnded.set(true);
+    }
+    supersede.get(10, TimeUnit.SECONDS);
+    assertTrue(supersededAfterIt.get());
+  }
+
+  @Test
+  void aSupersedeGivesUpWhenTheResolutionOutlastsItsWait() {
+    final UUID taskId = UUID.randomUUID();
+    final AtomicInteger supersedes = new AtomicInteger();
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(taskId)) {
+      assertThrows(
+          TaskStateConflictException.class,
+          () -> TaskResolutionScope.supersede(taskId, Duration.ZERO, supersedes::incrementAndGet));
+      assertTrue(TaskResolutionScope.isResolving(taskId));
+    }
+    assertEquals(0, supersedes.get());
+  }
+
+  private static Boolean opensAScope(final UUID taskId) {
+    boolean opened;
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(taskId)) {
+      opened = true;
+    } catch (TaskStateConflictException e) {
+      opened = false;
+    }
+    return opened;
   }
 }

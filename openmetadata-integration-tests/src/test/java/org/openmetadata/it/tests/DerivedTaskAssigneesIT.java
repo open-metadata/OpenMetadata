@@ -70,6 +70,7 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.inheritance.InheritedFields;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
@@ -138,6 +139,66 @@ public class DerivedTaskAssigneesIT {
         .until(() -> readTask(first.getId()).getStatus() != TaskEntityStatus.Open);
     assertEquals(Set.of(shared().USER1.getId()), ids(readTask(first.getId()).getAssignees()));
     assertEquals(EntityStatus.IN_REVIEW, termStatus(term.getId()));
+  }
+
+  @Test
+  void glossaryReviewerChange_leavesAnApprovalBeingResolvedToItsReviewer(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm held = createTerm(glossary, null, "being_resolved", List.of(), List.of());
+    GlossaryTerm control = createTerm(glossary, null, "restarted", List.of(), List.of());
+    Set<UUID> firstReviewer = Set.of(shared().USER1.getId());
+    Task approval = awaitOpenTask(held.getFullyQualifiedName(), firstReviewer);
+    Task controlApproval = awaitOpenTask(control.getFullyQualifiedName(), firstReviewer);
+    Set<UUID> bothReviewers = Set.of(shared().USER1.getId(), shared().USER2.getId());
+
+    // The server runs in this JVM, so holding the scope stands for the reviewer's resolve still in
+    // progress when the parent's change restarts the term's approval.
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(approval.getId())) {
+      replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
+
+      Task restarted = awaitOpenTask(control.getFullyQualifiedName(), bothReviewers);
+      assertNotEquals(controlApproval.getId(), restarted.getId());
+      holdOnlyReviewTask(
+          held.getFullyQualifiedName(), approval.getWorkflowDefinitionId(), approval.getId());
+    }
+
+    ChangeRequestITSupport.resolveAs(
+        SdkClients.user1Client(), approval, "approve", TaskResolutionType.Approved, null);
+    awaitTermStatus(held, EntityStatus.APPROVED);
+    assertEquals(TaskEntityStatus.Approved, readTask(approval.getId()).getStatus());
+    holdNoReviewTask(held.getFullyQualifiedName(), approval.getWorkflowDefinitionId());
+  }
+
+  @Test
+  void termEdit_supersedesAnApprovalOnlyAfterTheResolutionInProgressEnds(TestNamespace ns)
+      throws Exception {
+    Glossary glossary = createGlossary(ns, shared().USER1);
+    GlossaryTerm term = createTerm(glossary, null, "edited_while_resolving", List.of(), List.of());
+    Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+
+    // The server runs in this JVM, so holding the scope stands for a reviewer's resolve still in
+    // progress when the edit starts the term's approval again.
+    Task restarted;
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(approval.getId())) {
+      patch(
+          SdkClients.adminClient(),
+          Entity.GLOSSARY_TERM,
+          term.getId(),
+          "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"edited while resolving\"}]");
+      restarted = awaitNewerOpenTask(term.getFullyQualifiedName(), approval.getId());
+      Awaitility.await("the approval being resolved stays open")
+          .during(HOLD)
+          .atMost(HOLD.plus(POLL.multipliedBy(5)))
+          .pollInterval(POLL)
+          .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Open);
+    }
+
+    Awaitility.await("the newer run supersedes the approval once its resolution ends")
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .until(() -> readTask(approval.getId()).getStatus() == TaskEntityStatus.Cancelled);
+    assertEquals(TaskEntityStatus.Open, readTask(restarted.getId()).getStatus());
   }
 
   @Test
@@ -1246,6 +1307,31 @@ public class DerivedTaskAssigneesIT {
         .until(
             () -> openTaskAbout(filters, aboutFqn),
             task -> task != null && expectedAssignees.equals(ids(task.getAssignees())));
+  }
+
+  private Task awaitNewerOpenTask(String aboutFqn, UUID olderTaskId) {
+    Map<String, String> filters =
+        Map.of(
+            "limit",
+            "100",
+            "status",
+            TaskEntityStatus.Open.value(),
+            "aboutEntity",
+            aboutFqn,
+            "fields",
+            "about");
+    return Awaitility.await("an open task on %s newer than %s".formatted(aboutFqn, olderTaskId))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(
+            () ->
+                SdkClients.adminClient().tasks().listWithFilters(filters).getData().stream()
+                    .filter(task -> aboutFqn.equals(task.getAbout().getFullyQualifiedName()))
+                    .filter(task -> !olderTaskId.equals(task.getId()))
+                    .findFirst()
+                    .orElse(null),
+            task -> task != null);
   }
 
   private Task openTaskAbout(Map<String, String> filters, String aboutFqn) {

@@ -2193,13 +2193,16 @@ public class TaskRepository extends EntityRepository<Task> {
   /**
    * Re-reads the task and closes it only while it is still open, so an outcome recorded since it
    * was looked up is never overwritten. Approved counts as non-terminal for the access-request
-   * lifecycle, so "still open" is the open statuses the close looks the task up by.
+   * lifecycle, so "still open" is the open statuses the close looks the task up by. Returns
+   * whether it closed the task.
    */
-  private void closeIfStillOpen(UUID taskId, String user, String comment) {
+  public boolean closeIfStillOpen(UUID taskId, String user, String comment) {
     Task current = findCommittedTask(taskId);
-    if (current != null && OPEN_TASK_STATUSES.contains(current.getStatus())) {
+    boolean stillOpen = current != null && OPEN_TASK_STATUSES.contains(current.getStatus());
+    if (stillOpen) {
       closeTask(current, user, comment);
     }
+    return stillOpen;
   }
 
   @Override

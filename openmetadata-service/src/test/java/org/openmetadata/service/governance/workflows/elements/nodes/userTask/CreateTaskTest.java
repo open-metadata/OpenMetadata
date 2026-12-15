@@ -28,6 +28,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.openmetadata.service.governance.workflows.Workflow.SUPERSEDED_BY_NEWER_RUN;
 
 import java.time.Instant;
 import java.time.Period;
@@ -38,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.flowable.common.engine.api.FlowableException;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.task.service.delegate.DelegateTask;
@@ -75,6 +77,7 @@ import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.Cyc
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.util.AsyncService;
 
 class CreateTaskTest {
 
@@ -1128,6 +1131,69 @@ class CreateTaskTest {
 
     verify(taskRepository)
         .listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval);
+  }
+
+  @Test
+  void aPriorApprovalAReviewerDecidedSinceItWasListedKeepsItsRun() {
+    UUID workflowDefinitionId = UUID.randomUUID();
+    Task prior = openApprovalOf(workflowDefinitionId);
+    TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
+    when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
+        .thenReturn(List.of(prior));
+    when(taskRepository.closeIfStillOpen(prior.getId(), "karan", SUPERSEDED_BY_NEWER_RUN))
+        .thenReturn(false);
+
+    try (MockedStatic<AsyncService> async = mockStatic(AsyncService.class)) {
+      supersede(taskRepository, workflowDefinitionId);
+
+      async.verify(AsyncService::getInstance, never());
+    }
+  }
+
+  @Test
+  void aPriorApprovalStillOpenIsClosedAndItsRunEnded() {
+    UUID workflowDefinitionId = UUID.randomUUID();
+    Task prior = openApprovalOf(workflowDefinitionId);
+    TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
+    when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
+        .thenReturn(List.of(prior));
+    when(taskRepository.closeIfStillOpen(prior.getId(), "karan", SUPERSEDED_BY_NEWER_RUN))
+        .thenReturn(true);
+    AsyncService asyncService = Mockito.mock(AsyncService.class);
+    when(asyncService.submitDatabaseTask(
+            any(), eq(prior.getWorkflowInstanceId().toString()), any()))
+        .thenReturn(CompletableFuture.completedFuture(null));
+
+    try (MockedStatic<AsyncService> async = mockStatic(AsyncService.class)) {
+      async.when(AsyncService::getInstance).thenReturn(asyncService);
+
+      supersede(taskRepository, workflowDefinitionId);
+
+      verify(asyncService)
+          .submitDatabaseTask(any(), eq(prior.getWorkflowInstanceId().toString()), any());
+    }
+  }
+
+  private static Task openApprovalOf(UUID workflowDefinitionId) {
+    return new Task()
+        .withId(UUID.randomUUID())
+        .withStatus(TaskEntityStatus.Open)
+        .withWorkflowDefinitionId(workflowDefinitionId)
+        .withWorkflowInstanceId(UUID.randomUUID());
+  }
+
+  private static void supersede(TaskRepository taskRepository, UUID workflowDefinitionId) {
+    DelegateTask delegateTask = Mockito.mock(DelegateTask.class);
+    when(delegateTask.getProcessDefinitionId()).thenReturn("GlossaryTermApprovalWorkflow:1:1");
+    new CreateTask()
+        .supersedePriorApprovalTask(
+            delegateTask,
+            taskRepository,
+            new Glossary().withFullyQualifiedName("glossary"),
+            TaskCategory.Approval,
+            workflowDefinitionId,
+            UUID.randomUUID(),
+            "karan");
   }
 
   private static void supersedeFor(DelegateTask delegateTask, TaskRepository taskRepository) {
