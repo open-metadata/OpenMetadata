@@ -3436,8 +3436,9 @@ public class SearchRepository {
 
   /**
    * Sends a domain change past the direct children to the same-type descendants that inherit it
-   * through each other (e.g. nested folders): their documents are re-read and their children get
-   * the entity's domains. Deferred so the re-reads see the committed change.
+   * through each other (e.g. nested folders): they are re-read, and their children get the
+   * entity's domains in their documents and chunks. Deferred so the re-reads see the committed
+   * change.
    */
   private void propagateDomainsToInheritingDescendants(String entityType, UUID id) {
     deferIfFlushScopeActive(
@@ -3452,6 +3453,7 @@ public class SearchRepository {
                 entityType,
                 descendants.stream().map(EntityReference::getId).toList(),
                 listOrEmpty(entity.getDomains()));
+            refreshMovedAssetsChunkAccess(descendants);
           }
         },
         "propagateDomainsToInheritingDescendants",
