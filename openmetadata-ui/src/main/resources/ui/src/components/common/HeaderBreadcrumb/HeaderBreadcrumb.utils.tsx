@@ -19,7 +19,8 @@ import { ROUTES } from '../../../constants/constants';
 /**
  * Icon-only base crumb shared by the Governance-section headers (Glossary,
  * Ontology Explorer, Classification, Metrics, Column Bulk Operations, Workflows).
- * Renders the governance icon and links back to the glossary homepage. Use with
+ * Renders the governance icon as a section marker, not a link: Governance has no page
+ * of its own, so it must not send people to the glossary. Use with
  * `showHome={false}` as the first item. The icon is sized by HeaderBreadcrumb's
  * default (16px).
  */
@@ -29,7 +30,7 @@ export const getGlossaryHomeCrumb = (
   label: null,
   ariaLabel: t('label.glossary'),
   icon: Governance,
-  href: ROUTES.GLOSSARY,
+  isDisabled: true,
 });
 
 /**
