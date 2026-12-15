@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.openmetadata.it.util.RdfGraphAssertions.BASE_URI;
 import static org.openmetadata.it.util.RdfGraphAssertions.awaitCount;
 import static org.openmetadata.it.util.RdfGraphAssertions.awaitPresent;
+import static org.openmetadata.it.util.RdfGraphAssertions.count;
 import static org.openmetadata.it.util.RdfGraphAssertions.iri;
 import static org.openmetadata.it.util.RdfGraphAssertions.om;
 import static org.openmetadata.it.util.RdfGraphAssertions.values;
@@ -26,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -33,24 +35,35 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateTeam.TeamType;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.ApiStatus;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.csv.CsvImportResult;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.security.listaccess.ListAccess;
 
@@ -220,6 +233,76 @@ public class RdfTeamMembershipIT {
   }
 
   /**
+   * A user CSV import rewrites the user's team rows in bulk: it deletes them all, then adds the
+   * row's teams back. The team the user left must lose its edge in the graph too.
+   */
+  @Test
+  void movingAUserToAnotherTeamThroughTheUserCsvImportMovesItsMembership(
+      final TestNamespace namespace) {
+    final User user = UserTestFactory.createUser(namespace, "csvmover");
+    final Team left = groupWith(namespace, "leftByCsv", user);
+    final Team joined = group(namespace, "joinedByCsv");
+    awaitMembers(left, user);
+
+    importIntoTeam(joined, user);
+
+    awaitMembers(joined, user);
+    awaitMembers(left);
+  }
+
+  /**
+   * The batch update of a CSV import ({@code updateManyEntitiesForImport}) clears a user's team
+   * rows with {@code deleteToMany} and stores the row's teams again. The user CSV endpoint writes
+   * each row through {@code createOrUpdate} instead (the case above), so this drives the batch
+   * path directly.
+   */
+  @Test
+  void movingAUserToAnotherTeamThroughTheBatchImportUpdateMovesItsMembership(
+      final TestNamespace namespace) {
+    final User user = UserTestFactory.createUser(namespace, "batchmover");
+    final Team left = groupWith(namespace, "leftByBatch", user);
+    final Team joined = group(namespace, "joinedByBatch");
+    awaitMembers(left, user);
+
+    importUpdate(
+        Entity.USER,
+        user.getId(),
+        (final User moved) ->
+            moved.setTeams(new ArrayList<>(List.of(joined.getEntityReference()))));
+
+    awaitMembers(joined, user);
+    awaitMembers(left);
+  }
+
+  /**
+   * The same batch update clears a table's schema row and stores it again through a bulk insert,
+   * which queues no graph write; the cleared row must stay in the graph when it is stored again.
+   */
+  @Test
+  void aRowTheBatchImportUpdateStoresAgainStaysInTheGraph(final TestNamespace namespace) {
+    final Table table = ShortStackFactory.table(namespace);
+    final String contains =
+        "<"
+            + BASE_URI
+            + "entity/databaseSchema/"
+            + table.getDatabaseSchema().getId()
+            + "> "
+            + om("contains")
+            + " "
+            + iri("table", table);
+    awaitPresent(contains);
+
+    importUpdate(
+        Entity.TABLE,
+        table.getId(),
+        (final Table updated) -> updated.setDescription("updated by an import"));
+
+    final User marker = UserTestFactory.createUser(namespace, "batchmarker");
+    awaitMembers(groupWith(namespace, "afterBatchUpdate", marker), marker);
+    assertEquals(1, count(contains), "the schema row the import stored again");
+  }
+
+  /**
    * Waits until the graph's members of {@code team} are exactly {@code expected}, the team's live
    * users read through the API are the same, and the digest OpenMetadata would send for the team
    * equals the digest of the graph's members, as the Fuseki extension compares them.
@@ -308,6 +391,68 @@ public class RdfTeamMembershipIT {
             "/v1/teams/" + team.getId() + "/users",
             List.of(user.getEntityReference()),
             null);
+  }
+
+  /**
+   * Runs the import batch update in-process on one entity, as an entity CSV import's flush does:
+   * the stored entity as the original, a copy changed by {@code change} as the update.
+   */
+  private static <T extends EntityInterface<?>> void importUpdate(
+      final String entityType, final UUID id, final Consumer<T> change) {
+    @SuppressWarnings("unchecked")
+    final EntityRepository<T> repository =
+        (EntityRepository<T>) Entity.getEntityRepository(entityType);
+    final T original =
+        repository.get(null, id, repository.getFields("*"), Include.NON_DELETED, false);
+    @SuppressWarnings("unchecked")
+    final T updated = JsonUtils.deepCopy(original, (Class<T>) original.getClass());
+    change.accept(updated);
+    repository.prepareInternal(updated, true);
+    assertEquals(
+        1,
+        repository
+            .updateManyEntitiesForImport(List.of(original), List.of(updated), "admin")
+            .size());
+  }
+
+  /** Imports one row for {@code user} into {@code team}, naming only that team. */
+  private void importIntoTeam(final Team team, final User user) {
+    final String header =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/users/export",
+                null,
+                RequestOptions.builder().queryParam("team", team.getName()).build())
+            .lines()
+            .findFirst()
+            .orElseThrow();
+    final Map<String, String> cells =
+        Map.of(
+            "name", user.getName(),
+            "email", user.getEmail(),
+            "teams", team.getName(),
+            "isAdmin", "false");
+    final String row =
+        Arrays.stream(header.split(","))
+            .map(column -> cells.getOrDefault(column.replace("*", "").trim(), ""))
+            .collect(Collectors.joining(","));
+    final CsvImportResult result =
+        JsonUtils.readValue(
+            client
+                .getHttpClient()
+                .executeForString(
+                    HttpMethod.PUT,
+                    "/v1/users/import",
+                    header + "\n" + row + "\n",
+                    RequestOptions.builder()
+                        .header("Content-Type", "text/plain; charset=UTF-8")
+                        .queryParam("team", team.getName())
+                        .queryParam("dryRun", "false")
+                        .build()),
+            CsvImportResult.class);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
   }
 
   private static String has(final Team team, final User user) {

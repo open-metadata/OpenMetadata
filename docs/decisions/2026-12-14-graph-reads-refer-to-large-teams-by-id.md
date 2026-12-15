@@ -57,15 +57,23 @@ allow and under a `NOT` alike.
   membership.
 - The `om:has` edge mirrors the team-to-user relationship rows. In `EntityRepository` the
   single-row `addRelationship` and `deleteRelationship` queue their edge write, and this change makes
-  five bulk methods do the same: `deleteTo`, `deleteFrom`, `bulkAddToRelationship`,
-  `bulkRemoveToRelationship` and `updateToRelationships`. So a membership changed through a user
-  edit, a team edit, `PUT /teams/{id}/users` or `DELETE /teams/{id}/users/{userId}` converges in the
-  graph. Other bulk relationship writes in `EntityRepository` still change the database alone, and
-  their edges reach the graph at the next RDF reindex: `updateFromRelationships` (team parents,
-  reviewers, data products), the batch-create `storeOwners`, `storeDomains`, `storeReviewers` and
-  `storeDataProducts`, the single-entity `storeOwners`, `storeReviewers` and `storeDataProducts`,
-  and the bulk owner removal through `bulkRemoveFromRelationship`. None of them writes a team-to-user
-  `has` row, so the member digest does not depend on them. `om:memberOf` and `om:hasMember` are
+  seven bulk methods do the same: `deleteTo`, `deleteFrom`, `bulkAddToRelationship`,
+  `bulkRemoveToRelationship`, `updateToRelationships`, and `deleteToMany` and `deleteFromMany`, the
+  clears of a CSV import's batch update (`updateManyEntitiesForImport`). The batch update stores
+  rows again partly through bulk inserts that queue nothing, so the two clears queue each live row
+  they delete as a refresh, which the live writer checks against the database after the commit: a
+  row stored again stays in the graph, the others leave it. So a membership changed through a user
+  edit, a team edit, `PUT /teams/{id}/users`, `DELETE /teams/{id}/users/{userId}`, a user CSV
+  import (one PUT per row) or an import batch update converges in the graph. These four deletes
+  read the rows they delete only for a shape the graph mirrors (`RdfUpdater.mirrorsRelationship`).
+  Other bulk relationship writes in `EntityRepository` still change the database alone, and their
+  edges reach the graph at the next RDF reindex: `updateFromRelationships` (team parents, reviewers,
+  data products), the batch `storeOwners`, `storeDomains`, `storeReviewers` and
+  `storeDataProducts` (batch create and import batch update) and `bulkInsertRelationships` of the
+  repositories' batch stores, the single-entity `storeOwners`, `storeReviewers` and
+  `storeDataProducts`, and the bulk owner removal through `bulkRemoveFromRelationship`. None of them
+  writes a team-to-user `has` row (users and teams store theirs through `addRelationship`), so the
+  member digest does not depend on them. `om:memberOf` and `om:hasMember` are
   replaced on each write of their entity, also when the list became empty.
 - On a mismatch Fuseki takes the bound that can only narrow the result: the teams' own rows, or,
   under a `NOT`, every owned row. It warns at most once per team set every five minutes and

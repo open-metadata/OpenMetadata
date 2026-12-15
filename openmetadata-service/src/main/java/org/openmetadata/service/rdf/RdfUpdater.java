@@ -306,6 +306,15 @@ public final class RdfUpdater {
     submitRelationships(relationships, true);
   }
 
+  /**
+   * Relationship rows a bulk SQL delete cleared that the same transaction may store again, as an
+   * import's batch update does through bulk inserts that queue nothing. Each is checked against
+   * the database when applied, so the graph keeps the rows stored again and drops the others.
+   */
+  public static void refreshRelationships(final Collection<EntityRelationship> relationships) {
+    submitRelationships(relationships, false);
+  }
+
   private static void submitRelationship(
       final EntityRelationship relationship, final boolean remove) {
     submitRelationships(List.of(relationship), remove);
@@ -324,14 +333,32 @@ public final class RdfUpdater {
   }
 
   private static boolean shouldIndexRelationship(final EntityRelationship relationship) {
+    return isMirroredShape(
+        relationship.getFromEntity(),
+        relationship.getToEntity(),
+        relationship.getRelationshipType());
+  }
+
+  /**
+   * Whether deleting relationship rows of this shape can change the graph, so a bulk delete reads
+   * the rows it removes only then. A null entity type means any type; it is mirrored unless the
+   * other end rules it out.
+   */
+  public static boolean mirrorsRelationship(
+      final String fromEntity, final String toEntity, final Relationship relationship) {
+    return isEnabled() && isMirroredShape(fromEntity, toEntity, relationship);
+  }
+
+  private static boolean isMirroredShape(
+      final String fromEntity, final String toEntity, final Relationship relationship) {
     // Typed glossary hooks own these edges; the generic hook would leak an extra om:relatedTo.
     final boolean typedGlossaryRelation =
-        Entity.GLOSSARY_TERM.equals(relationship.getFromEntity())
-            && Entity.GLOSSARY_TERM.equals(relationship.getToEntity())
-            && relationship.getRelationshipType() == Relationship.RELATED_TO;
+        Entity.GLOSSARY_TERM.equals(fromEntity)
+            && Entity.GLOSSARY_TERM.equals(toEntity)
+            && relationship == Relationship.RELATED_TO;
     return !typedGlossaryRelation
-        && !RdfExcludedEntities.isExcluded(relationship.getFromEntity())
-        && !RdfExcludedEntities.isExcluded(relationship.getToEntity());
+        && !RdfExcludedEntities.isExcluded(fromEntity)
+        && !RdfExcludedEntities.isExcluded(toEntity);
   }
 
   public static void addGlossaryTermRelation(
