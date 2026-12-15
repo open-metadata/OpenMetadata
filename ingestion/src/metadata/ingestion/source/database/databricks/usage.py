@@ -51,13 +51,13 @@ class DatabricksUsageSource(DatabricksQueryParserSource, UsageSource):
         query = DATABRICKS_TABLE_USAGE.format(start_date=self.start.date(), end_date=self.end.date())
         try:
             for engine in self.get_engine():
-                with engine.connect() as connection:
+                with engine.connect() as connection:  # pyright: ignore[reportOptionalMemberAccess]
                     rows = connection.execute(text(query))
                     for table_full_name, table_rows in groupby(rows, key=lambda row: row.table_full_name):
                         yield from self._publish_table_usage(table_full_name, list(table_rows))
         except Exception as exc:
             logger.debug(traceback.format_exc())
-            yield Either(
+            yield Either(  # pyright: ignore[reportCallIssue]
                 left=StackTraceError(
                     name="Table usage",
                     error=f"Failed to read table usage from system.access.table_lineage: {exc}",
@@ -76,7 +76,7 @@ class DatabricksUsageSource(DatabricksQueryParserSource, UsageSource):
             self.status.scanned(f"Table: {model_str(table.fullyQualifiedName)}")
         except Exception as exc:
             logger.debug(traceback.format_exc())
-            yield Either(
+            yield Either(  # pyright: ignore[reportCallIssue]
                 left=StackTraceError(
                     name=table_full_name,
                     error=f"Failed to publish usage of {table_full_name}: {exc}",
