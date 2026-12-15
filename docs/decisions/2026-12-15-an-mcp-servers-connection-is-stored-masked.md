@@ -31,8 +31,9 @@ by a JSON Patch `copy` into `description`.
 
 Once the migration has run, a copy, a failed patch or any other read of a stored server can only
 return the mask. A row still in plaintext, written by an older server during an upgrade or served
-from the entity cache kept across it (a PUT reads its original through the cache), is masked when
-its next change is recorded too, so neither that change nor the previous version keeps the values.
+from the entity cache kept across it (a PUT reads its original through the cache), is rewritten
+masked on its next save, even one that changes nothing else: the save compares the connection as
+stored, so it records a change, and both that change and the previous version hold only the mask.
 An edit that sends a masked value back stores the mask, which is what is stored already.
 
 The step is one-way. The values it masks, harmless parts such as the package in `args` or the URL's

@@ -34,6 +34,7 @@ import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.secrets.masker.McpServerMasker;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
 class McpServerRepositoryTest {
@@ -312,6 +313,30 @@ class McpServerRepositoryTest {
               .contains("environment-secret"));
       assertMaskedConnection(original.getConnectionConfig());
       assertEquals(connectionWithCredentials().withTimeout(4000), updated.getConnectionConfig());
+    }
+  }
+
+  /** A row still in plaintext, saved again unchanged, is rewritten masked and records only masks. */
+  @Test
+  void testSavingAStillPlaintextRowRecordsAMaskedChange() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      final McpServerRepository repo = createRepo(entityMock);
+      final McpServer original =
+          mcpServerForConsolidation().withConnectionConfig(connectionWithCredentials());
+      final McpServer updated =
+          mcpServerForConsolidation().withConnectionConfig(connectionWithCredentials());
+      McpServerMasker.maskConnectionConfig(updated.getConnectionConfig());
+      final EntityRepository<McpServer>.EntityUpdater updater =
+          repo.getUpdater(original, updated, EntityRepository.Operation.SOFT_DELETE, null);
+
+      updater.changeDescription = new ChangeDescription();
+      updater.entitySpecificUpdate(false);
+
+      final FieldChange change = updater.changeDescription.getFieldsUpdated().getFirst();
+      assertEquals("connectionConfig", change.getName());
+      assertEquals(PASSWORD_MASK, change.getOldValue());
+      assertEquals(PASSWORD_MASK, change.getNewValue());
+      assertMaskedConnection(original.getConnectionConfig());
     }
   }
 

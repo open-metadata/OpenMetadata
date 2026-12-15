@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.services.McpService;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -128,9 +129,15 @@ public class McpServerRepository extends EntityRepository<McpServer> {
     // The stored server can still hold plaintext: a row an older server wrote during an upgrade,
     // or one the entity cache kept across it (a PUT reads the original through the cache).
     // Masking it, change descriptions included, keeps the recorded change and the previous
-    // version masked too. ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
+    // version masked too. The connection as stored is kept for the comparison, so such a row still
+    // differs from its masked save and is rewritten.
+    // ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
+    final McpConnectionConfig stored =
+        original.getConnectionConfig() == null
+            ? null
+            : JsonUtils.deepCopy(original.getConnectionConfig(), McpConnectionConfig.class);
     McpServerMasker.mask(original);
-    return new McpServerUpdater(original, updated, operation);
+    return new McpServerUpdater(original, updated, operation, stored);
   }
 
   @Override
@@ -173,8 +180,19 @@ public class McpServerRepository extends EntityRepository<McpServer> {
   }
 
   public class McpServerUpdater extends EntityUpdater {
+    private final McpConnectionConfig storedConnection;
+
     public McpServerUpdater(McpServer original, McpServer updated, Operation operation) {
+      this(original, updated, operation, original.getConnectionConfig());
+    }
+
+    McpServerUpdater(
+        McpServer original,
+        McpServer updated,
+        Operation operation,
+        McpConnectionConfig storedConnection) {
       super(original, updated, operation);
+      this.storedConnection = storedConnection;
     }
 
     @Override
@@ -185,8 +203,10 @@ public class McpServerRepository extends EntityRepository<McpServer> {
       recordChange(
           "developmentStage", original.getDevelopmentStage(), updated.getDevelopmentStage());
       recordChange("serverInfo", original.getServerInfo(), updated.getServerInfo(), true);
-      recordChange(
-          "connectionConfig", original.getConnectionConfig(), updated.getConnectionConfig(), true);
+      // Compared as stored, so a row still in plaintext records a change and is saved masked; the
+      // change itself is masked before anything keeps it.
+      recordChange("connectionConfig", storedConnection, updated.getConnectionConfig(), true);
+      McpServerMasker.maskChangeDescription(changeDescription);
       recordChange("capabilities", original.getCapabilities(), updated.getCapabilities(), true);
       recordChange("tools", original.getTools(), updated.getTools(), true);
       recordChange("resources", original.getResources(), updated.getResources(), true);
