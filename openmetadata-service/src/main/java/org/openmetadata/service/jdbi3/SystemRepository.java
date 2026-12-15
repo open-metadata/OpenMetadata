@@ -919,7 +919,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
     final String json = storageJsonOf(setting);
     try {
       CollectionDAO.SettingsRowMapper.getSettings(setting.getConfigType(), json);
-    } catch (JsonParsingException ex) {
+    } catch (JsonParsingException | IllegalArgumentException ex) {
       throw new BadRequestException(
           String.format(
               "Invalid %s: %s",

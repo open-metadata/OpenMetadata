@@ -2150,8 +2150,9 @@ public class SystemResourceIT {
   }
 
   /**
-   * An unknown metric is refused with a 400; a row stored before that check no longer hides the
-   * other settings from the list, and a valid value still overwrites it.
+   * An unknown metric, or a setting type the reads cannot map, is refused with a 400; a row stored
+   * before that check no longer hides the other settings from the list, and a valid value still
+   * overwrites it.
    */
   @Test
   void test_profilerConfiguration_refusesUnknownMetricAndRecoversFromAStoredOne() throws Exception {
@@ -2164,6 +2165,18 @@ public class SystemResourceIT {
 
     try {
       assertEquals(400, statusOf(() -> putProfilerConfiguration(client, invalid)));
+      assertEquals(
+          400,
+          statusOf(
+              () ->
+                  client
+                      .getHttpClient()
+                      .executeForString(
+                          HttpMethod.PUT,
+                          "/v1/system/settings",
+                          "{\"config_type\":\"sandboxModeEnabled\",\"config_value\":true}",
+                          RequestOptions.builder().build())),
+          "A setting type the reads cannot map is refused, not stored");
 
       dao.insertSettings(key, invalid);
       JsonNode all =
