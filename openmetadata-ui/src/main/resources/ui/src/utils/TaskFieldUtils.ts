@@ -13,7 +13,6 @@
 import { isEmpty, isEqual, isUndefined } from 'lodash';
 import { FQN_SEPARATOR_CHAR } from '../constants/char.constants';
 import { EntityField } from '../constants/Feeds.constants';
-import { TASK_SANITIZE_VALUE_REGEX } from '../constants/regex.constants';
 import { EntityType, FqnPart } from '../enums/entity.enum';
 import type { APIEndpoint } from '../generated/entity/data/apiEndpoint';
 import type { Chart } from '../generated/entity/data/chart';
@@ -38,6 +37,7 @@ import type {
 import { getEntityName } from './EntityNameUtils';
 import { getPartialNameFromTableFQN } from './FqnUtils';
 import { getOwnHandler } from './RecordUtils';
+import { getTaskFieldNames } from './TaskFieldPathUtils';
 
 type EntityColumns = Column[] | PipelineTask[] | MlFeature[] | Field[];
 
@@ -305,10 +305,12 @@ export const getTaskMessage = ({
   field: string | null;
   startMessage: string;
 }) => {
-  const sanitizeValue = value?.replaceAll(TASK_SANITIZE_VALUE_REGEX, '') ?? '';
+  // The task name must not carry the quotes of a dotted name: the server
+  // rejects a task whose name contains a double quote.
+  const fieldName = getTaskFieldNames(value).join(FQN_SEPARATOR_CHAR);
 
   const entityColumnsName = field
-    ? `${field}/${getEntityTableName(entityType, sanitizeValue, entityData)}`
+    ? `${field}/${getEntityTableName(entityType, fieldName, entityData)}`
     : '';
 
   return `${startMessage} for ${entityType} ${getEntityName(

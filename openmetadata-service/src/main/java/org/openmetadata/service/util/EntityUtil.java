@@ -75,6 +75,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.AccessControlDAOs.UsageDAO;
+import org.openmetadata.service.jdbi3.ColumnUtil;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityVersionPair;
 import org.openmetadata.service.jdbi3.DomainFilterExclusions;
@@ -94,6 +95,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 @Slf4j
 public final class EntityUtil {
   private static final String ALL_ALIAS = "all";
+  private static final int TABLE_FQN_PARTS = 4;
   //
   // Comparators used for sorting list based on the given type
   //
@@ -430,9 +432,40 @@ public final class EntityUtil {
   }
 
   public static EntityReference validateEntityLink(EntityLink entityLink) {
+    rejectColumnInTableFqn(entityLink);
     String entityType = entityLink.getEntityType();
     String fqn = entityLink.getEntityFQN();
     return Entity.getEntityReferenceByName(entityType, fqn, ALL);
+  }
+
+  /**
+   * A table FQN always has exactly four parts (service.database.schema.table), so a table link with
+   * more parts may be a column written in dot notation. When the first four parts name a table that
+   * has that column, reject the link with the column link to use instead of reporting the whole
+   * string as a missing table. Anything else, such as a dotted name left unquoted, falls through to
+   * the normal lookup and its not-found error.
+   */
+  public static void rejectColumnInTableFqn(EntityLink entityLink) {
+    String[] parts =
+        Entity.TABLE.equals(entityLink.getEntityType())
+            ? FullyQualifiedName.split(entityLink.getEntityFQN())
+            : new String[0];
+    if (parts.length > TABLE_FQN_PARTS) {
+      String tableFqn = FullyQualifiedName.build(Arrays.copyOfRange(parts, 0, TABLE_FQN_PARTS));
+      String columnName =
+          FullyQualifiedName.build(Arrays.copyOfRange(parts, TABLE_FQN_PARTS, parts.length));
+      if (tableHasColumn(tableFqn, FullyQualifiedName.build(parts))) {
+        throw new IllegalArgumentException(
+            CatalogExceptionMessage.columnInTableEntityLink(
+                entityLink.getLinkString(), tableFqn, columnName));
+      }
+    }
+  }
+
+  private static boolean tableHasColumn(String tableFqn, String columnFqn) {
+    Table table = Entity.findByNameOrNull(Entity.TABLE, tableFqn, ALL);
+    return table != null
+        && ColumnUtil.findColumn(listOrEmpty(table.getColumns()), columnFqn) != null;
   }
 
   public static String buildEntityLink(String entityType, String fullyQualifiedName) {

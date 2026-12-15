@@ -1829,4 +1829,72 @@ class EntityUtilTest {
     assertEquals(List.of("a_col", "b_col"), fk.getColumns());
     assertEquals(List.of("parent.x", "parent.y", "parent.z"), fk.getReferredColumns());
   }
+
+  private static final String DOTTED_TABLE_FQN = "\"dot.svc\".db.schema.\"orders.v2\"";
+
+  private static Table dottedTable() {
+    Column city =
+        new Column().withName("city").withFullyQualifiedName(DOTTED_TABLE_FQN + ".address.city");
+    return new Table()
+        .withFullyQualifiedName(DOTTED_TABLE_FQN)
+        .withColumns(
+            List.of(
+                new Column()
+                    .withName("order_id")
+                    .withFullyQualifiedName(DOTTED_TABLE_FQN + ".order_id"),
+                new Column()
+                    .withName("order.no")
+                    .withFullyQualifiedName(DOTTED_TABLE_FQN + ".\"order.no\""),
+                new Column()
+                    .withName("address")
+                    .withFullyQualifiedName(DOTTED_TABLE_FQN + ".address")
+                    .withChildren(List.of(city))));
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {"order_id | order_id", "address.city | address.city", "\"order.no\" | \"order.no\""})
+  void dotNotationColumnOfAnExistingTableIsRejectedWithTheColumnLink(
+      String columnPart, String expectedColumn) {
+    MessageParser.EntityLink link =
+        new MessageParser.EntityLink(Entity.TABLE, DOTTED_TABLE_FQN + "." + columnPart);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity
+          .when(() -> Entity.findByNameOrNull(Entity.TABLE, DOTTED_TABLE_FQN, Include.ALL))
+          .thenReturn(dottedTable());
+
+      IllegalArgumentException error =
+          assertThrows(
+              IllegalArgumentException.class, () -> EntityUtil.rejectColumnInTableFqn(link));
+
+      String expectedLink =
+          "<#E::table::%s::columns::%s>".formatted(DOTTED_TABLE_FQN, expectedColumn);
+      assertTrue(error.getMessage().contains(expectedLink), error.getMessage());
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "table | \"dot.svc\".db.schema.\"orders.v2\"",
+        "table | \"dot.svc\".db.schema.\"orders.v2\".no_such_column",
+        "table | dot.svc.db.schema.orders.v2",
+        "table | \"dot.svc\".db.schema.missing_table.order_id",
+        "glossaryTerm | glossary.parent.child.grandchild.leaf"
+      })
+  void linksThatAreNotAColumnOfAnExistingTableFallThroughToTheLookup(
+      String entityType, String fqn) {
+    MessageParser.EntityLink link = new MessageParser.EntityLink(entityType, fqn);
+
+    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
+      entity
+          .when(() -> Entity.findByNameOrNull(Entity.TABLE, DOTTED_TABLE_FQN, Include.ALL))
+          .thenReturn(dottedTable());
+
+      assertDoesNotThrow(() -> EntityUtil.rejectColumnInTableFqn(link));
+    }
+  }
 }

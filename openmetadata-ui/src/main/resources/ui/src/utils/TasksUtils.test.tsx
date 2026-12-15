@@ -184,6 +184,37 @@ describe('Tests for getTaskMessage', () => {
       'Update Description for table raw_product_catalog columns/order_id'
     );
   });
+
+  it('function getTaskMessage should name a dotted or nested column without quotes', () => {
+    // The task page wraps a dotted path in quotes; a column whose own name
+    // has a dot keeps its quotes inside that wrap.
+    const dottedColumnMessage = getTaskMessage({
+      ...taskDescriptionMessage,
+      value: '""order.no""',
+      field: 'columns',
+    });
+    const nestedColumnMessage = getTaskMessage({
+      ...taskDescriptionMessage,
+      value: '"address.city"',
+      field: 'columns',
+    });
+
+    expect(dottedColumnMessage).toEqual(
+      'Request Description for table raw_product_catalog columns/order.no'
+    );
+    const dottedChildMessage = getTaskMessage({
+      ...taskDescriptionMessage,
+      value: '"address."zip.code""',
+      field: 'columns',
+    });
+
+    expect(nestedColumnMessage).toEqual(
+      'Request Description for table raw_product_catalog columns/address.city'
+    );
+    expect(dottedChildMessage).toEqual(
+      'Request Description for table raw_product_catalog columns/address.zip.code'
+    );
+  });
 });
 
 describe('Tests for fetchOptions', () => {

@@ -424,6 +424,29 @@ class ConversationResourceIT {
   }
 
   @Test
+  void testDotNotationColumnLinkIsRejectedWithTheColumnLinkToUse(TestNamespace ns)
+      throws Exception {
+    Table table = createTestTable(ns, "dot-column-link");
+    String tableFqn = table.getFullyQualifiedName();
+    String dotLink = "<#E::table::%s.id>".formatted(tableFqn);
+    String expectedLink = "<#E::table::%s::columns::id>".formatted(tableFqn);
+
+    InvalidRequestException createError =
+        assertThrows(
+            InvalidRequestException.class, () -> createConversation(dotLink, "Dot column link"));
+    assertTrue(createError.getMessage().contains(expectedLink), createError.getMessage());
+
+    InvalidRequestException listError =
+        assertThrows(InvalidRequestException.class, () -> listConversationsWithFields(dotLink));
+    assertTrue(listError.getMessage().contains(expectedLink), listError.getMessage());
+
+    String notAColumnLink = "<#E::table::%s.no_such_column>".formatted(tableFqn);
+    ApiException notFound =
+        assertThrows(ApiException.class, () -> createConversation(notAColumnLink, "Not a column"));
+    assertEquals(404, notFound.getStatusCode(), notFound.getMessage());
+  }
+
+  @Test
   void testOwnerFollowsAndMentionsFilters(TestNamespace ns) throws Exception {
     Table table = createTestTable(ns, "user-filters");
     User admin = SdkClients.adminClient().users().getByName("admin");
