@@ -10394,7 +10394,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   public final void deleteTo(
       UUID toId, String toEntityType, Relationship relationship, String fromEntityType) {
     final List<EntityRelationship> removed =
-        RdfUpdater.isEnabled()
+        RdfUpdater.mirrorsRelationship(fromEntityType, toEntityType, relationship)
             ? liveEdgesTo(toId, toEntityType, relationship, fromEntityType)
             : List.of();
     if (fromEntityType == null) {
@@ -10410,7 +10410,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   public final void deleteFrom(
       UUID fromId, String fromEntityType, Relationship relationship, String toEntityType) {
     final List<EntityRelationship> removed =
-        RdfUpdater.isEnabled()
+        RdfUpdater.mirrorsRelationship(fromEntityType, toEntityType, relationship)
             ? liveEdgesFrom(fromId, fromEntityType, relationship, toEntityType)
             : List.of();
     daoCollection
