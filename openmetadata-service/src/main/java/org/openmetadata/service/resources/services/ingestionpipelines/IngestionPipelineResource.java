@@ -1523,9 +1523,10 @@ public class IngestionPipelineResource
         SettingsCache.getSettingOrDefault(
             SettingsType.PROFILER_CONFIGURATION, null, ProfilerConfiguration.class);
     boolean storeSamples =
-        global != null && global.getSampleDataConfig() != null
-            ? Boolean.TRUE.equals(global.getSampleDataConfig().getStoreSampleData())
-            : Boolean.TRUE.equals(config.getStoreSampleData());
+        Boolean.TRUE.equals(config.getStoreSampleData())
+            && (global == null
+                || global.getSampleDataConfig() == null
+                || Boolean.TRUE.equals(global.getSampleDataConfig().getStoreSampleData()));
     if (storeSamples) {
       authorizeCheckpointTable(context, table, MetadataOperation.EDIT_SAMPLE_DATA);
     }
