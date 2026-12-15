@@ -389,66 +389,67 @@ test.describe(
       }
     );
 
-    test(
-      'User can update connection details of their own service',
-      MOVED_TO,
-      async ({ serviceOwnerPage: page, browser }) => {
-        const { apiContext, afterAction } = await performAdminLogin(browser);
+    // Stays here: no IT covers the server accepting an owner's connection
+    // PATCH, and the browser test's mock accepts every PATCH.
+    test('User can update connection details of their own service', async ({
+      serviceOwnerPage: page,
+      browser,
+    }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
 
-        const userOwnedService = new DatabaseServiceClass(
-          `pw-user-connection-test-${uuid()}`
-        );
-        await userOwnedService.create(apiContext);
+      const userOwnedService = new DatabaseServiceClass(
+        `pw-user-connection-test-${uuid()}`
+      );
+      await userOwnedService.create(apiContext);
 
-        await userOwnedService.patch(apiContext, [
-          {
-            op: 'add',
-            path: '/owners',
-            value: [
-              {
-                id: serviceOwnerUser.responseData.id,
-                type: 'user',
-              },
-            ],
-          },
-        ]);
+      await userOwnedService.patch(apiContext, [
+        {
+          op: 'add',
+          path: '/owners',
+          value: [
+            {
+              id: serviceOwnerUser.responseData.id,
+              type: 'user',
+            },
+          ],
+        },
+      ]);
 
-        await afterAction();
+      await afterAction();
 
-        await redirectToHomePage(page);
-        await visitServiceDetailsPage(
-          page,
-          {
-            name: userOwnedService.entity.name,
-            type: GlobalSettingOptions.DATABASES,
-          },
-          false,
-          false
-        );
+      await redirectToHomePage(page);
+      await visitServiceDetailsPage(
+        page,
+        {
+          name: userOwnedService.entity.name,
+          type: GlobalSettingOptions.DATABASES,
+        },
+        false,
+        false
+      );
 
-        await page.getByRole('tab', { name: 'Connection' }).click();
-        await mockSuccessfulTestConnection(page);
-        await page.getByTestId('edit-connection-button').click();
-        await waitForServiceConnectionForm(page);
+      await page.getByRole('tab', { name: 'Connection' }).click();
+      await mockSuccessfulTestConnection(page);
+      await page.getByTestId('edit-connection-button').click();
+      await waitForServiceConnectionForm(page);
 
-        await page.locator('#root\\/username').clear();
-        await page.locator('#root\\/username').fill('updated_user');
+      await page.locator('#root\\/username').clear();
+      await page.locator('#root\\/username').fill('updated_user');
 
-        const saveResponse = page.waitForResponse((response) =>
-          response.url().includes('/api/v1/services/databaseServices')
-        );
+      const saveResponse = page.waitForResponse((response) =>
+        response.url().includes('/api/v1/services/databaseServices')
+      );
 
-        await testConnectionIfRequired(page);
-        await page.getByTestId('next-button').click();
-        await page.getByRole('button', { name: 'Save' }).click();
-        await saveResponse;
+      await testConnectionIfRequired(page);
+      await page.getByTestId('next-button').click();
+      await page.getByRole('button', { name: 'Save' }).click();
+      await saveResponse;
 
-        const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
-          await performAdminLogin(browser);
-        await userOwnedService.delete(cleanupContext);
-        await cleanupAfterAction();
-      }
-    );
+      const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
+        await performAdminLogin(browser);
+      await userOwnedService.delete(cleanupContext);
+      await cleanupAfterAction();
+    });
 
     test(
       'Different user can view but cannot modify service owned by another user',

@@ -290,80 +290,76 @@ test.describe(
     /**
      * Test that CSV with quoted FQN values can be loaded into the import grid.
      * This is the core test for issue #24401 - verifying that the CSV parsing
-     * doesn't fail when FQN values contain escaped quotes.
+     * doesn't fail when FQN values contain escaped quotes. It stays here: the
+     * browser test builds the CSV itself, and no IT checks that the server's
+     * service-level export escapes the quotes.
      */
-    test(
-      'CSV with quoted FQN loads correctly in import grid',
-      migratedTo.browser(BROWSER_TEST),
-      async ({ browser }) => {
-        test.setTimeout(180_000);
+    test('CSV with quoted FQN loads correctly in import grid', async ({
+      browser,
+    }) => {
+      test.setTimeout(180_000);
 
-        const { page, afterAction } = await createNewPage(browser, {
-          navigate: true,
+      const { page, afterAction } = await createNewPage(browser, {
+        navigate: true,
+      });
+      const { apiContext } = await getApiContext(page);
+
+      const uid = uuid().substring(0, 6);
+      const serviceNameWithDot = `org.project.${uid}`;
+      const service = await createDatabaseServiceWithDot(
+        apiContext,
+        serviceNameWithDot
+      );
+
+      // Create a simple hierarchy
+      const database = await createDatabase(
+        apiContext,
+        `db${uid}`,
+        service.fullyQualifiedName
+      );
+      await createDatabaseSchema(
+        apiContext,
+        `schema${uid}`,
+        database.fullyQualifiedName
+      );
+
+      await redirectToHomePage(page);
+
+      await test.step('Export and verify CSV loads without parsing errors', async () => {
+        await visitServiceDetailsPage(
+          page,
+          { name: serviceNameWithDot, type: SERVICE_TYPE.Database },
+          false
+        );
+        await performBulkDownload(page, serviceNameWithDot);
+
+        // Re-open import dialog
+        await page.click('[data-testid="manage-button"]');
+        await page.getByTestId('manage-dropdown-list-container').waitFor({
+          state: 'visible',
         });
-        const { apiContext } = await getApiContext(page);
+        await page.click('[data-testid="import-button-title"]');
 
-        const uid = uuid().substring(0, 6);
-        const serviceNameWithDot = `org.project.${uid}`;
-        const service = await createDatabaseServiceWithDot(
-          apiContext,
-          serviceNameWithDot
-        );
+        const fileInput = page.getByTestId('upload-file-input');
+        await fileInput?.setInputFiles([`downloads/${serviceNameWithDot}.csv`]);
 
-        // Create a simple hierarchy
-        const database = await createDatabase(
-          apiContext,
-          `db${uid}`,
-          service.fullyQualifiedName
-        );
-        await createDatabaseSchema(
-          apiContext,
-          `schema${uid}`,
-          database.fullyQualifiedName
-        );
+        await startCsvPreviewAndWaitForGrid(page);
 
-        await redirectToHomePage(page);
+        // The main assertion - CSV should load without errors
+        // Before the fix, this would fail with CSV parsing error
+        await expect(page.locator('.rdg-header-row')).toBeVisible();
+        await expect(page.getByTestId('add-row-btn')).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Next' })).toBeVisible();
 
-        await test.step('Export and verify CSV loads without parsing errors', async () => {
-          await visitServiceDetailsPage(
-            page,
-            { name: serviceNameWithDot, type: SERVICE_TYPE.Database },
-            false
-          );
-          await performBulkDownload(page, serviceNameWithDot);
+        // Verify rows are displayed
+        const rowCount = await page.locator('.rdg-row').count();
+        expect(rowCount).toBeGreaterThan(0);
+      });
 
-          // Re-open import dialog
-          await page.click('[data-testid="manage-button"]');
-          await page.getByTestId('manage-dropdown-list-container').waitFor({
-            state: 'visible',
-          });
-          await page.click('[data-testid="import-button-title"]');
-
-          const fileInput = page.getByTestId('upload-file-input');
-          await fileInput?.setInputFiles([
-            `downloads/${serviceNameWithDot}.csv`,
-          ]);
-
-          await startCsvPreviewAndWaitForGrid(page);
-
-          // The main assertion - CSV should load without errors
-          // Before the fix, this would fail with CSV parsing error
-          await expect(page.locator('.rdg-header-row')).toBeVisible();
-          await expect(page.getByTestId('add-row-btn')).toBeVisible();
-          await expect(
-            page.getByRole('button', { name: 'Next' })
-          ).toBeVisible();
-
-          // Verify rows are displayed
-          const rowCount = await page.locator('.rdg-row').count();
-          expect(rowCount).toBeGreaterThan(0);
-        });
-
-        // Cleanup
-        await deleteDatabaseService(apiContext, service.fullyQualifiedName);
-        await afterAction();
-      }
-    );
+      // Cleanup
+      await deleteDatabaseService(apiContext, service.fullyQualifiedName);
+      await afterAction();
+    });
 
     /**
      * Test the full import cycle - export, modify in grid, and reimport.

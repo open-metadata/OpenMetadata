@@ -130,7 +130,12 @@ describe(
       await networkIdle();
 
       if (!canCreate) {
-        expect(page.getByTestId('add-service-button').query()).toBeNull();
+        // The permission provider renders nothing but a loader until the
+        // user's permissions arrive, so the visible container means the
+        // button's permission check has already run.
+        await expect
+          .element(page.getByTestId('add-service-button'))
+          .not.toBeInTheDocument();
 
         return;
       }
@@ -228,11 +233,18 @@ describe(
       await mountEntityPage(serviceOwnedBy([SOMEONE_ELSE]), SERVICE_CREATOR);
       await networkIdle();
 
+      // The page shows a skeleton until the service permission arrives and
+      // builds every tab from it in one render, so once Databases shows, the
+      // permission-gated tabs have already been decided.
       await expect
         .element(page.getByRole('tab', { name: /Databases/ }))
         .toBeVisible();
-      expect(page.getByRole('tab', { name: 'Connection' }).query()).toBeNull();
-      expect(page.getByRole('tab', { name: /Agents/ }).query()).toBeNull();
+      await expect
+        .element(page.getByRole('tab', { name: 'Connection' }))
+        .not.toBeInTheDocument();
+      await expect
+        .element(page.getByRole('tab', { name: /Agents/ }))
+        .not.toBeInTheDocument();
     });
   }
 );
@@ -323,13 +335,17 @@ describe(
         .element(actions().getByTestId('delete-button'))
         .toBeVisible();
 
+      // The menu's items come from the pipeline permission in one render, so
+      // with Delete shown the EditAll items have already been left out.
       for (const hidden of [
         'edit-button',
         're-deploy-button',
         // The agent is enabled, so Pause is the item EditAll would show.
         'pause-button',
       ]) {
-        expect(actions().getByTestId(hidden).query()).toBeNull();
+        await expect
+          .element(actions().getByTestId(hidden))
+          .not.toBeInTheDocument();
       }
 
       await userEvent.keyboard('{Escape}');
@@ -350,7 +366,11 @@ describe(
       await expect
         .element(actions().getByTestId('re-deploy-button'))
         .toBeVisible();
-      expect(agentCard().getByTestId('run-agent-button').query()).toBeNull();
+      // Run and the menu's items come from the same pipeline permission, so
+      // with Edit shown the Run button has already been decided.
+      await expect
+        .element(agentCard().getByTestId('run-agent-button'))
+        .not.toBeInTheDocument();
     });
   }
 );
