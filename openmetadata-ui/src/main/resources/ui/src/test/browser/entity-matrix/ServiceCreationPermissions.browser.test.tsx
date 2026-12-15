@@ -225,6 +225,14 @@ describe(
 
       await userEvent.fill(username, 'updated_user');
       await userEvent.click(page.getByTestId('next-button'));
+
+      // The filters step loads lazily; Save before it mounts submits nothing.
+      await expect
+        .element(page.getByTestId('filters-config-form'), {
+          timeout: scaled(30_000),
+        })
+        .toBeVisible();
+
       await userEvent.click(page.getByRole('button', { name: 'Save' }));
 
       await expect
