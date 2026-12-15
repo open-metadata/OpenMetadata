@@ -201,15 +201,6 @@ const TestCaseIncidentTab = () => {
 
   useLoadMoreWhenInView(taskList, isInView);
 
-  const handleTaskClick = useCallback(
-    (task: Task) => {
-      if (selectedTask?.id !== task?.id) {
-        setActiveTask(task);
-      }
-    },
-    [setActiveTask, selectedTask]
-  );
-
   const loader = useMemo(() => (loading ? <Loader /> : null), [loading]);
 
   const handleUpdateTaskFilter = (filter: TaskFilter) => {
@@ -272,7 +263,7 @@ const TestCaseIncidentTab = () => {
           }
           selectedTask={selectedTask}
           taskList={displayedTasks}
-          onTaskClick={isLoadingLinkedTask ? undefined : handleTaskClick}
+          onTaskClick={isLoadingLinkedTask ? undefined : setActiveTask}
         />
         {!isEmpty(tasks) && loader}
         <div

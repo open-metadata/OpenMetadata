@@ -29,7 +29,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.InstallNativeOntologyPack;
@@ -61,7 +63,8 @@ import org.openmetadata.service.rdf.NativeOntologyRdfImporter;
 import org.openmetadata.service.rdf.RdfSerializationFormat;
 import org.openmetadata.service.rdf.SafeRdfModelParser;
 
-@Execution(ExecutionMode.CONCURRENT)
+@Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(SharedResourceLocks.NATIVE_ONTOLOGY_IMPORTS)
 @ExtendWith(TestNamespaceExtension.class)
 public class NativeOntologyPackInstallJobIT extends BaseOntologyApprovalIT {
   private static final int SYNTHETIC_MEMBERS =
@@ -96,10 +99,10 @@ public class NativeOntologyPackInstallJobIT extends BaseOntologyApprovalIT {
 
     assertEquals(OntologyPackInstallJobStatus.COMPLETED, done.getStatus());
     assertEquals(done.getTotal(), done.getProgress());
-    assertEquals(144, done.getMemberCount());
-    assertEquals(144, done.getMembersApplied());
+    assertEquals(325, done.getMemberCount());
+    assertEquals(325, done.getMembersApplied());
     assertEquals(22, count("/v1/ontologyConcepts?ontology=" + ontology.getFullyQualifiedName()));
-    assertEquals(73, count("/v1/ontologyAxioms?ontologyId=" + ontology.getId()));
+    assertEquals(254, count("/v1/ontologyAxioms?ontologyId=" + ontology.getId()));
     final var installed =
         SdkClients.adminClient().ontologies().get(ontology.getId()).getInstalledPacks();
     assertEquals(1, installed.size());
@@ -176,9 +179,9 @@ public class NativeOntologyPackInstallJobIT extends BaseOntologyApprovalIT {
 
     final OntologyPackInstallJob job = manager().get(resumed);
     assertEquals(OntologyPackInstallJobStatus.COMPLETED, job.getStatus());
-    assertEquals(44, job.getMemberCount());
+    assertEquals(225, job.getMemberCount());
     assertEquals(22, count("/v1/ontologyConcepts?ontology=" + ontology.getFullyQualifiedName()));
-    assertEquals(73, count("/v1/ontologyAxioms?ontologyId=" + ontology.getId()));
+    assertEquals(254, count("/v1/ontologyAxioms?ontologyId=" + ontology.getId()));
     assertEquals(
         1, SdkClients.adminClient().ontologies().get(ontology.getId()).getInstalledPacks().size());
 

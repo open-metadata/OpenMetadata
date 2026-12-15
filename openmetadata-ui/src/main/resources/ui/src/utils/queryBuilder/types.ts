@@ -26,6 +26,8 @@ export const QUERY_BUILDER_SURFACE = {
   PLAIN: 'plain',
   // Tinted — for a card sitting on white.
   SUBTLE: 'subtle',
+  // No card — for a builder that fills a popover or panel: only a divider under the header, and a compact AND/OR.
+  BARE: 'bare',
 } as const;
 
 export type QueryBuilderSurface =
@@ -42,6 +44,10 @@ export const QUERY_BUILDER_SURFACE_CLASS: Record<
   },
   [QUERY_BUILDER_SURFACE.SUBTLE]: {
     card: 'tw:bg-secondary',
+    header: 'tw:border-b tw:border-secondary',
+  },
+  [QUERY_BUILDER_SURFACE.BARE]: {
+    card: '',
     header: 'tw:border-b tw:border-secondary',
   },
 };

@@ -137,13 +137,15 @@ const KnowledgePages: FC = () => {
     permissions,
   } = useGenericContext<{ id: string; deleted?: boolean }>();
   const { permissions: resourcePermissions } = usePermissionProvider();
-  const canLinkArticles = canLinkContextToEntity({
-    entityType,
-    entityPermissions: permissions,
-    contextPermissions: resourcePermissions?.[ResourceEntity.KNOWLEDGE_PAGE],
-    deleted,
-  });
   // No picker over a list that failed to load: diffing against it would relink what is there.
+  const canLinkArticles =
+    !hasLoadError &&
+    canLinkContextToEntity({
+      entityType,
+      entityPermissions: permissions,
+      contextPermissions: resourcePermissions?.[ResourceEntity.KNOWLEDGE_PAGE],
+      deleted,
+    });
   const canLinkDocuments = canLinkDocumentsToEntity({
     entityType,
     entityPermissions: permissions,
@@ -166,10 +168,14 @@ const KnowledgePages: FC = () => {
         }),
       ]);
       // No toast: the widget hides what failed instead of offering links over an unknown list.
-      if (pagesResult.status === 'fulfilled') {
-        setKnowledgePages(pagesResult.value.data);
-        setPaging(pagesResult.value.paging);
-      }
+      setKnowledgePages(
+        pagesResult.status === 'fulfilled' ? pagesResult.value.data : []
+      );
+      setPaging(
+        pagesResult.status === 'fulfilled'
+          ? pagesResult.value.paging
+          : { total: 0 }
+      );
       setHasLoadError(pagesResult.status === 'rejected');
       setDocuments(
         documentsResult.status === 'fulfilled' ? documentsResult.value.data : []
@@ -310,9 +316,8 @@ const KnowledgePages: FC = () => {
     </div>
   );
 
-  const hideWidget =
-    hasLoadError ||
-    (linkedCount === 0 && !canLinkArticles && !canLinkDocuments);
+  // Each list hides on its own when it fails, so the card goes only when nothing is left to show.
+  const hideWidget = linkedCount === 0 && !canLinkArticles && !canLinkDocuments;
 
   useEffect(() => {
     if (!isLoading && hideWidget) {

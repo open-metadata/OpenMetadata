@@ -956,6 +956,45 @@ describe('ContextCenterDocumentsPage — quick filters', () => {
     );
   });
 
+  it('steps back a page after a loaded row may have left the search results', async () => {
+    (searchQuery as jest.Mock).mockImplementation(({ pageNumber, pageSize }) =>
+      Promise.resolve({
+        hits: {
+          total: { value: pageSize * 3 },
+          hits: [{ _source: { id: `file-page-${pageNumber}` } }],
+        },
+      })
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('select-tag-filter-btn'));
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-loading',
+        'false'
+      )
+    );
+
+    // An edit (e.g. a new tier) can take the row out of the filtered results, moving the rest up.
+    fireEvent.click(screen.getByTestId('update-file-btn'));
+    (searchQuery as jest.Mock).mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('scroll-end-btn'));
+    });
+
+    // The row stayed, so the stepped-back page holds nothing new: the same scroll goes on to page 2.
+    await waitFor(() =>
+      expect(screen.getByTestId('documents-view')).toHaveAttribute(
+        'data-file-count',
+        '2'
+      )
+    );
+
+    expect(
+      (searchQuery as jest.Mock).mock.calls.map(([req]) => req.pageNumber)
+    ).toEqual([1, 2]);
+  });
+
   it('asks again for a search page that failed to load instead of skipping it', async () => {
     let failSecondPage = true;
     (searchQuery as jest.Mock).mockImplementation(

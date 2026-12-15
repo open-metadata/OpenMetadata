@@ -785,7 +785,7 @@ test.describe('Learning Resources - Search and Filters', () => {
 
       await test.step('Verify filter chips are gone', async () => {
         await expect(
-          page.locator('.filter-selection-container')
+          page.getByTestId('filter-selection-container')
         ).not.toBeVisible();
       });
     }

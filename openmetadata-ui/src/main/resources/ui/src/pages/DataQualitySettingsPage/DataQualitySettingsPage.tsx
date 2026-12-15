@@ -248,7 +248,7 @@ const DataQualitySettingsPage = () => {
         render: (name: string, record) => (
           <Box align="start" data-testid={`dimension-${name}`} gap={2}>
             <span
-              className="dimension-color-dot"
+              className="dimension-color-dot tw:mt-1.5 tw:inline-block tw:size-2 tw:rounded-full"
               style={{ backgroundColor: record.style?.color ?? DEFAULT_COLOR }}
             />
             <Box direction="col">

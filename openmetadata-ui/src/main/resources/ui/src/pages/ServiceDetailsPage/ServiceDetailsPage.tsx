@@ -1847,8 +1847,9 @@ const ServiceDetailsPage: FunctionComponent = () => {
   }, [serviceDetails, isExtraInfoLoaded]);
 
   const testConnectionTab = useMemo(() => {
+    // Connection configuration and service attributes are separate cards, so the tab is a plain stack.
     return (
-      <div className="connection-tab-content">
+      <div className="connection-tab-content tw:flex tw:flex-col tw:gap-4">
         <AirflowMessageBanner />
 
         <ServiceSectionCard

@@ -26,7 +26,11 @@ import { Conversation } from '../../../generated/entity/feed/conversation';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { Task } from '../../../rest/tasksAPI';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import { ActivityFeedProviderContextType } from './ActivityFeedProviderContext.interface';
+import {
+  ActivityFeedDrawerActions,
+  ActivityFeedProviderContextType,
+  ActivityFeedSelection,
+} from './ActivityFeedProviderContext.interface';
 const ActivityFeedDrawer = withSuspenseFallback(
   lazy(() => import('../ActivityFeedDrawer/ActivityFeedDrawer'))
 );
@@ -38,8 +42,10 @@ interface Props {
   user?: string;
 }
 
-export const ActivityFeedContext = createContext(
-  {} as ActivityFeedProviderContextType
+export const ActivityFeedContext = createContext({} as ActivityFeedSelection);
+
+const ActivityFeedActionsContext = createContext(
+  {} as ActivityFeedDrawerActions
 );
 
 const nextVersion = (version: number) => version + 1;
@@ -106,14 +112,8 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     setIsDrawerOpen(false);
   }, []);
 
-  const activityFeedContextValues = useMemo(
+  const actions = useMemo(
     () => ({
-      selectedThread,
-      selectedTask,
-      selectedActivity,
-      isDrawerOpen,
-      threadVersion,
-      userId,
       showDrawer,
       showTaskDrawer,
       showActivityDrawer,
@@ -126,12 +126,6 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
       updateSelectedActivity: setSelectedActivity,
     }),
     [
-      selectedThread,
-      selectedTask,
-      selectedActivity,
-      isDrawerOpen,
-      threadVersion,
-      userId,
       showDrawer,
       showTaskDrawer,
       showActivityDrawer,
@@ -142,14 +136,42 @@ const ActivityFeedProvider = ({ children, user }: Props) => {
     ]
   );
 
+  const selection = useMemo(
+    () => ({
+      selectedThread,
+      selectedTask,
+      selectedActivity,
+      isDrawerOpen,
+      threadVersion,
+      userId,
+    }),
+    [
+      selectedThread,
+      selectedTask,
+      selectedActivity,
+      isDrawerOpen,
+      threadVersion,
+      userId,
+    ]
+  );
+
   return (
-    <ActivityFeedContext.Provider value={activityFeedContextValues}>
-      {children}
-      {isDrawerOpen && <ActivityFeedDrawer open={isDrawerOpen} />}
-    </ActivityFeedContext.Provider>
+    <ActivityFeedActionsContext.Provider value={actions}>
+      <ActivityFeedContext.Provider value={selection}>
+        {children}
+        {isDrawerOpen && <ActivityFeedDrawer open={isDrawerOpen} />}
+      </ActivityFeedContext.Provider>
+    </ActivityFeedActionsContext.Provider>
   );
 };
 
-export const useActivityFeedProvider = () => useContext(ActivityFeedContext);
+/** The drawer actions alone, for components that must not re-render on a selection. */
+export const useActivityFeedActions = () =>
+  useContext(ActivityFeedActionsContext);
+
+export const useActivityFeedProvider = (): ActivityFeedProviderContextType => ({
+  ...useContext(ActivityFeedContext),
+  ...useActivityFeedActions(),
+});
 
 export default ActivityFeedProvider;

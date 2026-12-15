@@ -253,8 +253,10 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
       </Card>
       {/* The panel body is a scrolling flex column; without this the card shrinks to nothing. */}
       <div className="tw:shrink-0">
+        {/* Keyed by file, as an open form otherwise saves one document's picks onto the next. */}
         <RelatedDataAssets
           hasPermission={canEditAll}
+          key={`related-data-assets-${file.id}`}
           queryFilter={DOCUMENT_LINKABLE_ASSET_QUERY_FILTER}
           relatedDataAssets={file.relatedEntities}
           onRelatedDataAssetsUpdate={handleRelatedEntitiesUpdate}

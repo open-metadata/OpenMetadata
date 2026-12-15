@@ -107,6 +107,11 @@ export const TASK_TYPE_BADGE: Record<
     color: 'warning',
     icon: 'description',
   },
+  [TaskType.ContextHealthFix]: {
+    labelKey: 'label.context-health-fix',
+    color: 'success',
+    icon: 'description',
+  },
   [TaskType.RecognizerFeedbackApproval]: {
     labelKey: 'label.recognizer-feedback',
     color: 'purple',
