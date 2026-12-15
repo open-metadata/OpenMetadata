@@ -140,6 +140,12 @@ describe('CustomPropertiesWidgetSettingsModal', () => {
   it('saves the widget title typed in the form', async () => {
     const { onSave } = renderModal();
 
+    expect(
+      screen.getByTestId('custom-properties-widget-title')
+    ).toHaveAccessibleDescription(
+      'message.custom-properties-widget-title-description'
+    );
+
     await user.type(
       screen.getByTestId('custom-properties-widget-title'),
       'Key Personnel'

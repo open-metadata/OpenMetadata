@@ -86,6 +86,7 @@ export const CustomPropertiesWidgetSettingsForm = ({
     useEntityTypeCustomProperties(entityType);
   const hasStyle = Boolean(style);
   const titleHeadingId = useId();
+  const titleDescriptionId = useId();
 
   const handleStyleChange = (nextStyle: CustomPropertiesWidgetStyle) => {
     onStyleChange(nextStyle);
@@ -139,13 +140,14 @@ export const CustomPropertiesWidgetSettingsForm = ({
               {t('label.new')}
             </Badge>
           </Box>
-          <Typography className="tw:text-tertiary" size="text-sm">
+          <Typography color="secondary" id={titleDescriptionId} size="text-sm">
             {t('message.custom-properties-widget-title-description', {
               entity: t('label.custom-property-plural'),
             })}
           </Typography>
         </Box>
         <Input
+          aria-describedby={titleDescriptionId}
           aria-labelledby={titleHeadingId}
           autoComplete="off"
           className="tw:max-w-md"

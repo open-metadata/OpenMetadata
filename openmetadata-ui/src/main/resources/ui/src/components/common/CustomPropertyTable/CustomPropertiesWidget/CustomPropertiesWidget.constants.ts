@@ -34,6 +34,7 @@ export const DEFAULT_CUSTOM_PROPERTIES_WIDGET_SETTINGS: CustomPropertiesWidgetSe
     title: '',
   };
 
+/** Editor-only cap; ADR:2026-12-15-a-custom-properties-widget-heading-is-its-config-title */
 export const CUSTOM_PROPERTIES_WIDGET_TITLE_MAX_LENGTH = 64;
 
 export const CUSTOM_PROPERTIES_DISPLAY_MODES: CustomPropertiesDisplayMode[] = [
