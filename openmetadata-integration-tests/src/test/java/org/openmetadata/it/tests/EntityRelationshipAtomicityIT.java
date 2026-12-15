@@ -1,0 +1,290 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.it.tests;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.SqlStatements;
+import org.jdbi.v3.core.statement.StatementContext;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.factories.DashboardServiceTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SqlFailureProbe;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.entity.data.Chart;
+import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.ChartRepository;
+
+@ExtendWith(TestNamespaceExtension.class)
+@Isolated("Injects a SQL failure and checks concurrent relationship transactions")
+class EntityRelationshipAtomicityIT {
+  @BeforeAll
+  static void initialize() {
+    SdkClients.adminClient();
+  }
+
+  @Test
+  void failedFollowerInsertRollsBackTheRelationship(TestNamespace ns) {
+    final Chart chart = fixture(ns);
+    final var user = UserTestFactory.createUser(ns, "followerRollback");
+    try (var failure =
+        new SqlFailureProbe(
+            Entity.getJdbi(),
+            "insert into entity_relationship",
+            () -> new IllegalStateException("Fail after the relationship SQL executed"))) {
+      assertThrows(
+          RuntimeException.class,
+          () -> repository().addFollower("admin", chart.getId(), user.getId()));
+      assertTrue(failure.injected());
+    }
+    assertEquals(0, relationships(user.getId(), chart.getId()));
+  }
+
+  @Test
+  void creationFailureRemovesTheEntityAndEarlierRelationships(TestNamespace ns) {
+    final var owner = UserTestFactory.createUser(ns, "ownerRollback");
+    final var service = DashboardServiceTestFactory.createMetabase(ns);
+    final Chart chart =
+        newChart(ns)
+            .withService(service.getEntityReference())
+            .withOwners(List.of(owner.getEntityReference()));
+    final var failing = new FailingChartRepository();
+    final var failure =
+        assertThrows(IllegalStateException.class, () -> failing.createInternal(chart));
+    assertEquals("Failure after owner and service relationships", failure.getMessage());
+    assertNull(stored(chart.getId()));
+    assertEquals(0, relationships(owner.getId(), chart.getId()));
+    assertEquals(0, relationships(service.getId(), chart.getId()));
+  }
+
+  @Test
+  void relationshipCannotBeAddedAfterAnEndpointWasDeleted(TestNamespace ns) {
+    final Chart source = fixture(ns);
+    final Chart target = fixture(ns);
+    repository().deleteInternal("admin", target.getId(), false, true);
+    assertThrows(EntityNotFoundException.class, () -> relate(source, target));
+    assertEquals(0, relationships(source.getId(), target.getId()));
+  }
+
+  @Test
+  void bulkWriteRejectsTheWholeBatchWhenOneTargetIsGone(TestNamespace ns) {
+    final Chart source = fixture(ns);
+    final Chart target = fixture(ns);
+    final UUID missing = UUID.randomUUID();
+    assertThrows(
+        EntityNotFoundException.class,
+        () ->
+            repository()
+                .bulkAddToRelationship(
+                    source.getId(),
+                    List.of(target.getId(), missing),
+                    Entity.CHART,
+                    Entity.CHART,
+                    Relationship.RELATED_TO));
+    assertEquals(0, relationships(source.getId(), target.getId()));
+    assertEquals(0, relationships(source.getId(), missing));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void committedWriterIsCleanedUpByConcurrentDeletion(boolean bulk, TestNamespace ns)
+      throws Exception {
+    final Chart source = fixture(ns);
+    final Chart target = fixture(ns);
+    race(() -> relate(source, target), () -> delete(target, bulk), "FOR UPDATE");
+    assertNull(stored(target.getId()));
+    assertEquals(0, relationships(source.getId(), target.getId()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void writerRejectsAnEndpointDeletedByAnotherTransaction(boolean bulk, TestNamespace ns)
+      throws Exception {
+    final Chart source = fixture(ns);
+    final Chart target = fixture(ns);
+    race(
+        () -> delete(target, bulk),
+        () -> assertThrows(EntityNotFoundException.class, () -> relate(source, target)),
+        "FOR SHARE");
+    assertNull(stored(target.getId()));
+    assertEquals(0, relationships(source.getId(), target.getId()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void followerWaitsForDeletionOfEitherEndpoint(boolean deleteUser, TestNamespace ns)
+      throws Exception {
+    final Chart target = fixture(ns);
+    final var user = UserTestFactory.createUser(ns, "racingFollower");
+    final Runnable deleteEndpoint =
+        deleteUser
+            ? () ->
+                Entity.getEntityRepository(Entity.USER)
+                    .deleteInternal("admin", user.getId(), false, true)
+            : () -> delete(target, false);
+    race(
+        deleteEndpoint,
+        () ->
+            assertThrows(
+                EntityNotFoundException.class,
+                () -> repository().addFollower("admin", target.getId(), user.getId())),
+        deleteUser ? "FROM user_entity " : "FROM chart_entity ");
+    assertEquals(0, relationships(user.getId(), target.getId()));
+  }
+
+  @Test
+  void followerCannotUseSoftDeletedTarget(TestNamespace ns) {
+    final Chart target = fixture(ns);
+    final var user = UserTestFactory.createUser(ns, "softDeleteFollower");
+    repository().deleteInternal("admin", target.getId(), false, false);
+    assertThrows(
+        EntityNotFoundException.class,
+        () -> repository().addFollower("admin", target.getId(), user.getId()));
+    assertEquals(0, relationships(user.getId(), target.getId()));
+  }
+
+  // Hold the first transaction open until the competitor reaches the conflicting SQL.
+  // A task merely starting does not prove that the database operations overlapped.
+  private static void race(Runnable first, Runnable second, String statement) throws Exception {
+    final CountDownLatch attempted = new CountDownLatch(1);
+    try (var executor = Executors.newSingleThreadExecutor()) {
+      final Future<?> contender =
+          repository()
+              .executeInTransaction(
+                  () -> {
+                    first.run();
+                    final Future<?> competingWrite =
+                        executor.submit(() -> runContender(second, statement, attempted));
+                    await(attempted);
+                    assertThrows(
+                        TimeoutException.class,
+                        () -> competingWrite.get(250, TimeUnit.MILLISECONDS));
+                    return competingWrite;
+                  });
+      contender.get(30, TimeUnit.SECONDS);
+    }
+  }
+
+  private static void runContender(Runnable second, String statement, CountDownLatch attempted) {
+    Entity.getJdbi()
+        .useHandle(
+            handle -> {
+              handle
+                  .getConfig(SqlStatements.class)
+                  .setSqlLogger(new LockAttempt(statement, attempted));
+              second.run();
+            });
+  }
+
+  private record LockAttempt(String statement, CountDownLatch attempted) implements SqlLogger {
+    @Override
+    public void logBeforeExecution(StatementContext context) {
+      final String sql = context.getRenderedSql();
+      if (sql.contains(statement) && (sql.contains("FOR SHARE") || sql.contains("FOR UPDATE"))) {
+        attempted.countDown();
+      }
+    }
+  }
+
+  private static void relate(Chart source, Chart target) {
+    repository()
+        .addRelationship(
+            source.getId(), target.getId(), Entity.CHART, Entity.CHART, Relationship.RELATED_TO);
+  }
+
+  private static void delete(Chart chart, boolean bulk) {
+    if (bulk) {
+      repository().bulkHardDeleteSubtree(List.of(chart.getId()), "admin");
+    } else {
+      repository().deleteInternal("admin", chart.getId(), false, true);
+    }
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      assertTrue(latch.await(30, TimeUnit.SECONDS), "Timed out coordinating transactions");
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(interrupted);
+    }
+  }
+
+  private static ChartRepository repository() {
+    return (ChartRepository) Entity.getEntityRepository(Entity.CHART);
+  }
+
+  private static Chart fixture(TestNamespace ns) {
+    final var service = DashboardServiceTestFactory.createMetabase(ns);
+    return repository().createInternal(newChart(ns).withService(service.getEntityReference()));
+  }
+
+  private static Chart newChart(TestNamespace ns) {
+    return new Chart()
+        .withId(UUID.randomUUID())
+        .withName(ns.prefix("relationshipChart"))
+        .withVersion(0.1)
+        .withUpdatedBy("admin")
+        .withUpdatedAt(System.currentTimeMillis());
+  }
+
+  private static String stored(UUID id) {
+    final var dao = Entity.getCollectionDAO().chartDAO();
+    return dao.findById(dao.getTableName(), id, "");
+  }
+
+  private static int relationships(UUID from, UUID to) {
+    return Entity.getJdbi()
+        .withHandle(
+            handle ->
+                handle
+                    .createQuery(
+                        "SELECT COUNT(*) FROM entity_relationship WHERE fromId = :from AND toId = :to")
+                    .bind("from", from.toString())
+                    .bind("to", to.toString())
+                    .mapTo(Integer.class)
+                    .one());
+  }
+
+  private static final class FailingChartRepository extends ChartRepository {
+    private FailingChartRepository() {
+      super(false);
+    }
+
+    @Override
+    public void storeRelationships(Chart chart) {
+      super.storeRelationships(chart);
+      throw new IllegalStateException("Failure after owner and service relationships");
+    }
+  }
+}

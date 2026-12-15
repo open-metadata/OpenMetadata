@@ -607,8 +607,20 @@ public interface EntityDAO<T extends EntityInterface<?>> {
    * hard delete of these rows wait for the writer's commit, so a reference the writer stores can
    * never point at a row that is already gone.
    */
-  @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) FOR SHARE")
+  @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR SHARE")
   List<String> lockExistingIds(@Define("table") String table, @BindList("ids") List<String> ids);
+
+  @SqlQuery("SELECT id FROM <table> WHERE id IN (<ids>) ORDER BY id FOR UPDATE")
+  List<String> lockIdsForDeletion(@Define("table") String table, @BindList("ids") List<String> ids);
+
+  @SqlQuery("SELECT json FROM <table> WHERE id = :id <cond> FOR SHARE")
+  String findByIdForShare(
+      @Define("table") String table, @BindUUID("id") UUID id, @Define("cond") String cond);
+
+  default T lockActiveEntity(UUID id) {
+    return jsonToEntity(
+        findByIdForShare(getTableName(), id, getCondition(Include.NON_DELETED)), id);
+  }
 
   @SqlQuery("SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond>")
   String findByName(

@@ -3452,7 +3452,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               .thenComparing(
                   CollectionDAO.EntityRelationshipObject::getToEntity,
                   Comparator.nullsLast(String::compareTo)));
-      daoCollection.relationshipDAO().bulkInsertTo(orderedRelationships);
+      flushInOneTransaction(
+          () -> {
+            final var endpoints = new EntityRelationshipLocks();
+            for (var edge : orderedRelationships) {
+              endpoints.add(edge.getFromEntity(), edge.getFromId());
+              endpoints.add(edge.getToEntity(), edge.getToId());
+            }
+            endpoints.lockForWrite();
+            daoCollection.relationshipDAO().bulkInsertTo(orderedRelationships);
+          });
     }
   }
 
@@ -4923,18 +4932,23 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // unchanged here, so only its provenance is stale.
   }
 
-  @Transaction
   public final PutResponse<T> addFollower(String updatedBy, UUID entityId, UUID userId) {
-    T entity = find(entityId, NON_DELETED);
+    return executeInTransaction(() -> addFollowerInTransaction(updatedBy, entityId, userId));
+  }
+
+  private PutResponse<T> addFollowerInTransaction(String updatedBy, UUID entityId, UUID userId) {
+    // Locking reads bypass the cache and see a delete that committed while we waited.
+    final T entity = dao.lockActiveEntity(entityId);
 
     // Validate follower
-    User user = daoCollection.userDAO().findEntityById(userId);
+    final User user = daoCollection.userDAO().lockActiveEntity(userId);
     if (Boolean.TRUE.equals(user.getDeleted())) {
       throw new IllegalArgumentException(CatalogExceptionMessage.deletedUser(userId));
     }
 
     // Add relationship
-    addRelationship(userId, entityId, USER, entityType, Relationship.FOLLOWS);
+    insertLockedRelationship(
+        userId, entityId, USER, entityType, Relationship.FOLLOWS, "", null, false);
 
     ChangeDescription change = new ChangeDescription().withPreviousVersion(entity.getVersion());
     fieldAdded(change, FIELD_FOLLOWERS, List.of(user.getEntityReference()));
@@ -4958,7 +4972,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     entity.setChangeDescription(change);
     // Populate followers before postUpdate to ensure propagation to children
     entity.setFollowers(getFollowers(entity));
-    postUpdate(entity, entity);
+    PostCommitActionQueue.runOrDefer(() -> postUpdate(entity, entity));
     return new PutResponse<>(Status.OK, changeEvent, ENTITY_FIELDS_CHANGED);
   }
 
@@ -5440,6 +5454,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   /** Returns the holders whose custom-property values referenced the deleted entity. */
   private Set<UUID> cleanupFlushBody(String deletedBy, T entityInterface) {
+    EntityRelationshipLocks.lockForDeletion(dao, List.of(entityInterface.getId()));
     // Perform Entity Specific Cleanup
     entitySpecificCleanup(deletedBy, entityInterface);
 
@@ -7527,6 +7542,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     AtomicReference<Set<UUID>> holders = new AtomicReference<>(Set.of());
     flushInOneTransaction(
         () -> {
+          EntityRelationshipLocks.lockForDeletion(dao, ids);
           bulkCleanupReferences(entities);
           bulkDeleteEntityRows(entities);
           // After the entity rows' X locks, like the single-entity cleanup.
@@ -7853,6 +7869,26 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       String relationType,
       String json,
       boolean bidirectional) {
+    flushInOneTransaction(
+        () -> {
+          final var endpoints = new EntityRelationshipLocks();
+          endpoints.add(fromEntity, fromId.toString());
+          endpoints.add(toEntity, toId.toString());
+          endpoints.lockForWrite();
+          insertLockedRelationship(
+              fromId, toId, fromEntity, toEntity, relationship, relationType, json, bidirectional);
+        });
+  }
+
+  private void insertLockedRelationship(
+      UUID fromId,
+      UUID toId,
+      String fromEntity,
+      String toEntity,
+      Relationship relationship,
+      String relationType,
+      String json,
+      boolean bidirectional) {
     UUID from = fromId;
     UUID to = toId;
     if (bidirectional && fromId.compareTo(toId) > 0) {
@@ -7903,10 +7939,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   @Transaction
   public final void bulkAddToRelationship(
       UUID fromId, List<UUID> toId, String fromEntity, String toEntity, Relationship relationship) {
-    daoCollection
-        .relationshipDAO()
-        .bulkInsertToRelationship(fromId, toId, fromEntity, toEntity, relationship.ordinal());
-    invalidateForBulkRelationship(fromId, toId, fromEntity, toEntity);
+    if (nullOrEmpty(toId)) {
+      return;
+    }
+    flushInOneTransaction(
+        () -> {
+          final var endpoints = new EntityRelationshipLocks();
+          endpoints.add(fromEntity, fromId.toString());
+          toId.forEach(id -> endpoints.add(toEntity, id.toString()));
+          endpoints.lockForWrite();
+          daoCollection
+              .relationshipDAO()
+              .bulkInsertToRelationship(fromId, toId, fromEntity, toEntity, relationship.ordinal());
+          invalidateForBulkRelationship(fromId, toId, fromEntity, toEntity);
+        });
   }
 
   @Transaction
@@ -10975,10 +11021,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           // For non-bidirectional relationships, just create forward relationships
           List<UUID> addedIds =
               added.stream().map(EntityReference::getId).collect(Collectors.toList());
-          daoCollection
-              .relationshipDAO()
-              .bulkInsertToRelationship(
-                  fromId, addedIds, fromEntityType, toEntityType, relationshipType.ordinal());
+          bulkAddToRelationship(fromId, addedIds, fromEntityType, toEntityType, relationshipType);
         }
       }
       sortEntityReferencesForDeterminism(updatedToRefs);

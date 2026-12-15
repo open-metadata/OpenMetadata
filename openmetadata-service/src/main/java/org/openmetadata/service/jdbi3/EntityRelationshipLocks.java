@@ -1,0 +1,60 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.jdbi3;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.UUID;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.CatalogExceptionMessage;
+import org.openmetadata.service.exception.EntityNotFoundException;
+
+/** Both sides of a relationship must survive until commit. Hard deletes lock before edge cleanup. */
+final class EntityRelationshipLocks {
+  private final Map<String, Set<String>> idsByType = new TreeMap<>();
+
+  void add(String type, String id) {
+    idsByType.computeIfAbsent(type, ignored -> new TreeSet<>()).add(id);
+  }
+
+  void lockForWrite() {
+    idsByType.forEach(EntityRelationshipLocks::lockExisting);
+  }
+
+  private static void lockExisting(String type, Set<String> ids) {
+    // Time-series and synthetic endpoints have no row in an entity table.
+    if (!CustomPropertyReferences.hasEntityTable(type)) {
+      return;
+    }
+    final EntityDAO<?> dao = Entity.getEntityRepository(type).getDao();
+    final Set<String> present =
+        new HashSet<>(
+            EntityDAO.queryInChunks(
+                List.copyOf(ids), chunk -> dao.lockExistingIds(dao.getTableName(), chunk)));
+    for (String id : ids) {
+      if (!present.contains(id)) {
+        throw EntityNotFoundException.byMessage(CatalogExceptionMessage.entityNotFound(type, id));
+      }
+    }
+  }
+
+  static void lockForDeletion(EntityDAO<?> dao, List<UUID> ids) {
+    final List<String> ordered = ids.stream().map(UUID::toString).distinct().sorted().toList();
+    EntityDAO.updateInChunks(ordered, chunk -> dao.lockIdsForDeletion(dao.getTableName(), chunk));
+  }
+}
