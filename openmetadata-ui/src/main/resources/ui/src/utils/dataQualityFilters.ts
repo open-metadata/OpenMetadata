@@ -69,7 +69,10 @@ export const toSearchParams = (
   };
 };
 
-/** Who "mine" and "followed" resolve to, the way the test search resolves them. */
+/**
+ * Who "mine" resolves to, the way the test search resolves it. "Followed" needs
+ * no viewer: the listed tables are the followed ones.
+ */
 export interface DataQualityViewer {
   id: string;
   /** Owned by one of the viewer's teams counts as the viewer's own. */
