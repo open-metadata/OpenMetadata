@@ -37,6 +37,7 @@ _TEST_STEP_IDS = (
     "e2e-v2-dbt-cloud-test",
     "e2e-v2-powerbi-test",
     "e2e-v2-tableau-test",
+    "e2e-v2-quicksight-test",
 )
 _SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
 # The Redshift-backed v2 suites own schemas on the same cluster with the same identity.
@@ -150,6 +151,7 @@ def _run_workflow(tmp_path, connector, command_exit=0, caller="v2", workload="")
         ("v2", "dbt_redshift", 0, "v2", True),
         ("v2", "dbt_cloud", 0, "v2", True),
         ("v2", "hive", 0, "v2", True),
+        ("v2", "quicksight", 0, "v2", True),
     ],
 )
 def test_ci_forwards_caller_inputs_and_command_status(
@@ -242,6 +244,12 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
             "E2E_REDSHIFT_USERNAME": "E2E_REDSHIFT_USERNAME",
             "E2E_REDSHIFT_PASSWORD": "E2E_REDSHIFT_PASSWORD",
         },
+        "e2e-v2-quicksight-test": {
+            "E2E_QUICKSIGHT_AWS_ACCOUNTID": "E2E_QUICKSIGHT_AWS_ACCOUNTID",
+            "E2E_QUICKSIGHT_REGION": "E2E_QUICKSIGHT_REGION",
+            "E2E_QUICKSIGHT_ATHENA_S3STAGINGDIR": "E2E_ATHENA_S3STAGINGDIR",
+            "E2E_QUICKSIGHT_ATHENA_WORKGROUP": "E2E_ATHENA_WORKGROUP",
+        },
     }
     for owner, secrets in secrets_by_step.items():
         for key, secret in secrets.items():
@@ -259,6 +267,8 @@ def test_ci_routes_each_connector_to_one_step_and_limits_its_credentials():
         "E2E_TABLEAU_": {"e2e-v2-tableau-test"},
         "E2E_REDSHIFT_DBT_": set(),
         "E2E_DBT_CLOUD_": {"e2e-v2-dbt-cloud-test"},
+        "E2E_QUICKSIGHT_": {"e2e-v2-quicksight-test"},
+        "E2E_ATHENA_": {"e2e-v2-quicksight-test"},
         "E2E_REDSHIFT_": {*_REDSHIFT_STEPS, "e2e-v2-powerbi-test", "e2e-v2-tableau-test"},
     }
     scopes = [("the job", {key: value for key, value in job.items() if key != "steps"})]

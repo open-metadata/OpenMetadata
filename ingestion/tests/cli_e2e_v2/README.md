@@ -1,7 +1,7 @@
 # CLI E2E v2
 
 Real source → `metadata` subprocess → real OpenMetadata sink/server → persisted SDK observations.
-MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). dbt Cloud builds the same dbt project as dbt on Redshift in owned dbt Cloud jobs and reads the real artifacts back (see [dbt Cloud](#dbt-cloud)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)).
+MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is the first cloud-warehouse migration (see [BigQuery](#bigquery)), Oracle is the first source whose schemas are database users (see [Oracle](#oracle)), Snowflake reads its lagging ACCOUNT_USAGE views through an owned real-time shim (see [Snowflake](#snowflake)), MSSQL owns one database and a least-privilege login inside a disposable SQL Server (see [MSSQL](#mssql)), Redshift owns one schema per test in a shared cluster (see [Redshift](#redshift)), dbt on Redshift renders committed dbt artifacts for that owned schema (see [dbt on Redshift](#dbt-on-redshift)), and Metabase is the first dashboard connector: it owns a whole Metabase per worker and introduced the shared `features/dashboard/` module (see [Metabase](#metabase)). Redash reuses that module and adds dashboard tags to it (see [Redash](#redash)). dbt Cloud builds the same dbt project as dbt on Redshift in owned dbt Cloud jobs and reads the real artifacts back (see [dbt Cloud](#dbt-cloud)). Hive runs a disposable HiveServer2 with no authorization layer, so its owned databases are scoped by filter alone (see [Hive](#hive)). QuickSight owns Glue tables and QuickSight content per test in a real AWS account (see [QuickSight](#quicksight)).
 
 | Connector | Source ownership | v1 path it replaces |
 |---|---|---|
@@ -20,6 +20,7 @@ MySQL is the reference connector. Postgres has a native v2 suite, BigQuery is th
 | `dbt_redshift` | fresh Redshift schema per test, dbt artifacts rendered for it, owned users and tag classification | `cli_e2e/test_cli_dbt_redshift.py` |
 | `dbt_cloud` | owned dbt Cloud project per session, owned jobs per test building into a fresh Redshift schema | none (new coverage) |
 | `hive` | disposable HiveServer2 container (no authorization layer), fresh Hive database per test | `cli_e2e/test_cli_hive.py` |
+| `quicksight` | fresh `cli-e2e-v2-quicksight-<uuid>` Glue tables, Athena data source, datasets and dashboards per test in one real AWS account | `cli_e2e/test_cli_quicksight.py` |
 
 ## Run
 
@@ -89,6 +90,7 @@ cli_e2e_v2/
   dbt_redshift/        owned Redshift schema plus a committed dbt project and its artifact templates
   dbt_cloud/           owned dbt Cloud project and jobs building dbt_redshift's project into an owned schema
   hive/                owned HiveServer2 container and one Hive database per test, same layout as exasol/
+  quicksight/          owned Glue tables and QuickSight content per test, dashboard layout
   meta/                offline runtime and framework behavior tests
   server.py            explicit OM configuration and authentication
   conftest.py          shared fixtures and thin pytest hooks
@@ -1044,3 +1046,49 @@ connector reads, so `fk.relationships`, `procedure.code` and `usage.queries` do 
 `Run CLI E2E v2 tests` step. v1's Hive test is not in `py-cli-e2e-tests-v1.yml`'s default connectors,
 so there is no v1 entry to remove; remove the v1 test after this suite has passed for the agreed
 stability window.
+
+## QuickSight
+
+QuickSight cannot run in a container, so `quicksight/` owns one run per test,
+`cli-e2e-v2-quicksight-<uuid>`: a Glue database with two tables over an empty owned S3 prefix, an
+Athena data source, one `DIRECT_QUERY` dataset per table and two dashboards built from a
+`Definition`. Every ID starts with the run, the dashboards' display names start with it too, and
+every workflow carries a dashboard filter anchored to it, because the account holds dashboards the
+suite does not own. Cleanup is registered before each create and deletes exactly what was created,
+newest first, on success and failure; it refuses any name outside the run.
+
+```bash
+export E2E_QUICKSIGHT_AWS_ACCOUNTID=... E2E_QUICKSIGHT_REGION=...
+export E2E_QUICKSIGHT_ATHENA_S3STAGINGDIR=s3://cli-e2e-v2-.../ E2E_QUICKSIGHT_ATHENA_WORKGROUP=...
+python -m pytest ingestion/tests/cli_e2e_v2/quicksight --e2e-contract-check -v
+```
+
+AWS credentials come from the default chain for the fixtures and the CLI alike. The staging
+directory's bucket also holds the owned table locations, so it must be a `cli-e2e-v2-*` bucket.
+
+**IAM.** The identity needs Glue create/get/delete on `cli-e2e-v2-*` databases and their tables
+(`DeleteDatabase` is also checked against `userDefinedFunction/<database>/*`), Athena query access
+on the workgroup, and QuickSight `CreateDataSource`, `CreateDataSet`, `CreateDashboard`, their
+`Describe*`/`Delete*`, `PassDataSource`, `PassDataSet` on `cli-e2e-v2-*` IDs plus the account-wide
+`List*` calls the connector makes. QuickSight itself must have its service role set up with Athena
+and S3 access to the staging bucket, or every Athena data source fails to create.
+
+v1 → v2 mapping. v1 read whatever dashboards the account held and asserted only count floors:
+
+| v1 behaviour | v2 contract |
+|---|---|
+| vanilla ingestion, ≥ 6 dashboards and charts | `dashboard.metadata` (exact dashboards, sheets as charts, names, descriptions, URLs) |
+| dashboard include `^test$` / exclude | `filter.dashboard.include-one`, `filter.dashboard.exclude-one` |
+| chart include / exclude | `filter.chart.include`, `filter.chart.exclude`, `filter.mix` |
+| re-ingest after patch (count floor) | `ingest.repeat` (IDs kept, a new dashboard picked up) |
+| lineage and data models skipped (0 expected) | `datamodel.metadata`, `datamodel.columns`, `lineage.datamodel` (Athena table → dataset → dashboard) |
+
+Added beyond v1: `deletion.dashboards` (the dashboard and its sheets) and `deletion.datamodels`.
+`deletion.charts` is declared unsupported: removing one sheet needs `UpdateDashboard`, which the E2E
+role does not grant.
+
+**Wired into CI.** `quicksight` is in `ci-nightly.yml`'s default connector list and runs with four
+workers in its own step, which receives only the `E2E_QUICKSIGHT_*` values and the Athena staging
+directory and workgroup; the AWS role comes from the job's existing `configure-aws-credentials`
+step. Remove the v1 QuickSight test and its `py-cli-e2e-tests-v1.yml` entry only after this suite
+has passed for the agreed stability window.
