@@ -20,11 +20,13 @@
  */
 import { http, HttpResponse } from 'msw';
 import { HelmetProvider } from 'react-helmet-async';
-import { Link } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import AuthenticatedAppRouter from '../../../components/AppRouter/AuthenticatedAppRouter';
+import AppSidebar from '../../../components/AppSidebar/AppSidebar.component';
 import { DocumentTitleProvider } from '../../../components/common/DocumentTitle/DocumentTitleProvider';
 import { EntityExportModalProvider } from '../../../components/Entity/EntityExportModalProvider/EntityExportModalProvider.component';
+import { PROGRAMMATIC_ZOOM_SUPPRESSION_MS } from '../../../components/Lineage/LineageMap/LineageMap.component';
 import {
   LineageBand,
   LineageLens,
@@ -35,6 +37,7 @@ import {
 import { LINEAGE_ROOT, serveLineage } from '../fixtures/lineage';
 import { serveSearch } from '../fixtures/search';
 import { worker } from '../msw';
+import { networkIdle } from '../network';
 import { renderApp, RenderAppOptions } from '../renderWithApp';
 import { scaled } from '../timeouts';
 
@@ -260,6 +263,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  document.cookie = 'lineageMapsOnboardingSeen=; path=/; max-age=0';
 });
 
 describe('Platform lineage page', () => {
@@ -321,11 +325,17 @@ describe('Platform lineage page', () => {
       };
       const searches = serveSearch({ dataAsset: [tableDoc, databaseDoc] });
       serveEntityLineage();
+      // Only the exact FQN answers, so a wrong or double encoding of the
+      // slash in the name reaches a 404 instead of the fixture.
+      const byFqn =
+        (entity: { fullyQualifiedName: string }) =>
+        ({ params }: { params: Record<string, unknown> }) =>
+          params.fqn === entity.fullyQualifiedName
+            ? HttpResponse.json(entity)
+            : HttpResponse.json({ code: 404 }, { status: 404 });
       worker.use(
-        http.get('/api/v1/tables/name/:fqn', () => HttpResponse.json(TABLE)),
-        http.get('/api/v1/databases/name/:fqn', () =>
-          HttpResponse.json(DATABASE)
-        )
+        http.get('/api/v1/tables/name/:fqn', byFqn(TABLE)),
+        http.get('/api/v1/databases/name/:fqn', byFqn(DATABASE))
       );
       await openMap();
       const search = page
@@ -346,6 +356,7 @@ describe('Platform lineage page', () => {
         .toHaveTextContent(
           `/lineage/table/${encodeURIComponent(TABLE.fullyQualifiedName)}`
         );
+      await expect.element(page.getByTestId('lineage-details')).toBeVisible();
       await expect.element(node(TABLE.fullyQualifiedName)).toBeVisible();
       expect(asked(scenes, 'focusFqn', TABLE.fullyQualifiedName)).toBe(true);
       await expect
@@ -362,6 +373,7 @@ describe('Platform lineage page', () => {
         .toHaveTextContent(
           `/lineage/database/${encodeURIComponent(DATABASE.fullyQualifiedName)}`
         );
+      await expect.element(page.getByTestId('lineage-details')).toBeVisible();
       await expect.element(node(SCHEMA_FQN)).toBeVisible();
       expect(asked(scenes, 'focusFqn', DATABASE.fullyQualifiedName)).toBe(true);
     },
@@ -535,6 +547,31 @@ describe('Platform lineage page', () => {
   );
 
   test(
+    'a search that matches no entity says so and stays on the platform view',
+    async () => {
+      serveScenes();
+      const searches = serveSearch({ dataAsset: [] });
+      await openMap();
+      const search = page
+        .getByTestId('search-entity-select')
+        .getByRole('combobox');
+      const term = 'invalid_fqn_does_not_exist_12345';
+
+      await userEvent.fill(search, term);
+
+      await expect
+        .poll(() => searches.map((params) => params.get('q')))
+        .toContainEqual(expect.stringContaining(term));
+      // react-aria draws a list's empty state as its one option.
+      await expect
+        .element(page.getByRole('option'))
+        .toHaveTextContent('No data found');
+      await expect.element(location()).toHaveTextContent(/^\/lineage$/);
+    },
+    scaled(90_000)
+  );
+
+  test(
     'the map is view only in every band, and the Data Assets band skips an empty service',
     async () => {
       const EMPTY = 'pw-empty-service';
@@ -562,6 +599,8 @@ describe('Platform lineage page', () => {
       await openMap();
 
       await expect.element(node(EMPTY)).toBeVisible();
+      // The same admin gets this menu on an asset's Lineage tab (see "the
+      // asset Lineage tab offers the node menu…"), so its absence is the map's.
       await expect
         .element(page.getByTestId('lineage-node-menu'))
         .not.toBeInTheDocument();
@@ -593,7 +632,7 @@ describe('Platform lineage page', () => {
 // step past it instead of sleeping; `shouldAdvanceTime` keeps every other
 // timer running in real time.
 const settleFit = async () => {
-  await vi.advanceTimersByTimeAsync(1500);
+  await vi.advanceTimersByTimeAsync(PROGRAMMATIC_ZOOM_SUPPRESSION_MS + 300);
 };
 
 const wheel = (target: Element, deltaY: number) => {
@@ -726,15 +765,14 @@ describe('Platform views on an asset Lineage tab', () => {
       `/table/${LINEAGE_ROOT.fullyQualifiedName}/lineage`,
       undefined,
       {
-        wrap: (app) =>
-          WITH_PROVIDERS.wrap?.(
-            <>
-              <Link data-testid="go-to-lineage" to="/lineage">
-                Lineage
-              </Link>
-              {app}
-            </>
-          ),
+        ...WITH_PROVIDERS,
+        // The app's left sidebar, as AppContainer mounts it beside the routes.
+        router: (
+          <>
+            <AppSidebar />
+            <AuthenticatedAppRouter />
+          </>
+        ),
       }
     );
 
@@ -752,6 +790,24 @@ describe('Platform views on an asset Lineage tab', () => {
 
   const fetchedFor = (calls: URL[], fqn: string) =>
     calls.some((url) => url.searchParams.get('fqn') === fqn);
+
+  // The positive control for the map's view-only checks: here, as the same
+  // admin, the node offers the menu the map never shows.
+  test(
+    'the asset Lineage tab offers the node menu that the map leaves out',
+    async () => {
+      await openTab();
+
+      await expect
+        .element(
+          node(LINEAGE_ROOT.fullyQualifiedName ?? '').getByTestId(
+            'lineage-node-menu'
+          )
+        )
+        .toBeVisible();
+    },
+    scaled(90_000)
+  );
 
   test(
     'the service view draws the service lineage, and picking the domain view replaces it',
@@ -798,23 +854,35 @@ describe('Platform views on an asset Lineage tab', () => {
   test(
     'a quick filter set on the Lineage tab does not reach the map',
     async () => {
-      await openTab({ 'service.displayName.keyword': ['pw_mysql'] });
+      const { canvas } = await openTab({
+        'service.displayName.keyword': ['pw_mysql'],
+      });
       const scenes = serveScenes();
 
       await userEvent.click(page.getByTestId('filters-button'));
       await userEvent.click(page.getByTestId('search-dropdown-Service'));
-      await userEvent.click(
-        page.getByTestId('drop-down-menu').getByTestId('pw_mysql')
-      );
+      // The options arrive from the aggregation after the menu opens.
+      await networkIdle();
+      const option = page.getByTestId('drop-down-menu').getByTestId('pw_mysql');
+
+      await expect.element(option).toBeVisible();
+
+      await userEvent.click(option);
       await userEvent.click(page.getByTestId('update-btn'));
 
       await expect
         .element(page.getByTestId('update-btn'))
         .not.toBeInTheDocument();
+      // The filter took on the tab: its own lineage request carries it.
+      await expect
+        .poll(() => canvas.at(-1)?.searchParams.get('query_filter') ?? '')
+        .toContain('service.displayName.keyword');
 
       // The sidebar's Lineage item: an in-app navigation, so the tab's
       // lineage store survives it.
-      await userEvent.click(page.getByTestId('go-to-lineage'));
+      await userEvent.click(
+        page.getByTestId('left-sidebar').getByTestId('app-bar-item-lineage')
+      );
 
       await expect
         .element(page.getByTestId('lineage-map-canvas'), {
