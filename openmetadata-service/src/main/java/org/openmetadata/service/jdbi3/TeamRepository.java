@@ -1869,7 +1869,7 @@ public class TeamRepository extends EntityRepository<Team> {
 
     /**
      * The external id links a team to an identity provider group, so changing it is recorded like
-     * any other field. A PUT built from CreateTeam never carries it, so a PUT without one keeps
+     * any other field. UI and CSV saves PUT a CreateTeam without it, so a PUT that omits it keeps
      * the stored link instead of unlinking the team; clear it with a PATCH.
      */
     private void updateExternalId() {
