@@ -2,16 +2,11 @@ package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -31,9 +26,8 @@ import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.jdbi.v3.sqlobject.SqlObjects;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.mockito.MockedStatic;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.type.PipelineRuntimeTrend;
@@ -44,92 +38,50 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareAnnotationSqlLocator;
-import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.RestUtil;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers(disabledWithoutDocker = true)
-@Execution(ExecutionMode.SAME_THREAD)
-class PipelineStatusPaginationSqlTest {
-  private static final String DATABASE = "pipeline_history_test";
-  private static final String PASSWORD = "pipeline-history-test";
+@Isolated("replaces the static Entity collection DAO and pipeline repository")
+class PipelineStatusPaginationSqlIT {
   private static final String FQN = "pipeline_service.demo_pipeline";
   private static final String OTHER_FQN = "other_pipeline";
   private static final String TASK_NAME = "target_%!\\'Ö";
+  private String pipelineId;
+  private String otherPipelineId;
 
   @Test
   void filteredPagesOnMysql() {
-    try (GenericContainer<?> database =
-        new GenericContainer<>("mysql:8.4.13")
-            .withEnv("MYSQL_DATABASE", DATABASE)
-            .withEnv("MYSQL_ROOT_PASSWORD", PASSWORD)
-            .withEnv("MYSQL_ROOT_HOST", "%")
-            .withExposedPorts(3306)
-            .waitingFor(
-                Wait.forSuccessfulCommand(
-                    "mysql --protocol=TCP --host=127.0.0.1 --user=root --password="
-                        + PASSWORD
-                        + " --execute='SELECT 1'"))) {
-      database.start();
-      checkPages(
-          "jdbc:mysql://%s:%d/%s?allowPublicKeyRetrieval=true&useSSL=false"
-              .formatted(database.getHost(), database.getMappedPort(3306), DATABASE),
-          true);
-    }
+    assumeTrue(ScratchDatabase.dialect() == ConnectionType.MYSQL, "MySQL only");
+    ScratchDatabase.withJdbi(scratch -> checkPages(scratch, true));
   }
 
   @Test
   void filteredPagesOnPostgres() {
-    try (GenericContainer<?> database =
-        new GenericContainer<>("postgres:15")
-            .withEnv("POSTGRES_DB", DATABASE)
-            .withEnv("POSTGRES_PASSWORD", PASSWORD)
-            .withExposedPorts(5432)
-            .waitingFor(
-                Wait.forLogMessage(".*database system is ready to accept connections.*\\n", 2))) {
-      database.start();
-      checkPages(
-          "jdbc:postgresql://%s:%d/%s"
-              .formatted(database.getHost(), database.getMappedPort(5432), DATABASE),
-          false);
-    }
+    assumeTrue(ScratchDatabase.dialect() == ConnectionType.POSTGRES, "PostgreSQL only");
+    ScratchDatabase.withJdbi(scratch -> checkPages(scratch, false));
   }
 
-  private void checkPages(String url, boolean mysql) {
+  @SuppressWarnings("unchecked")
+  private void checkPages(Jdbi scratch, boolean mysql) {
     AtomicInteger jsonRowsRead = new AtomicInteger();
     Jdbi jdbi =
         Jdbi.create(
-                () ->
-                    trackJsonRows(
-                        Connection.class,
-                        DriverManager.getConnection(url, mysql ? "root" : "postgres", PASSWORD),
-                        jsonRowsRead))
+                () -> trackJsonRows(Connection.class, scratch.open().getConnection(), jsonRowsRead))
             .installPlugin(new SqlObjectPlugin());
     jdbi.getConfig(SqlStatements.class).setUnusedBindingAllowed(true);
     jdbi.getConfig(SqlObjects.class)
-        .setSqlLocator(
-            new ConnectionAwareAnnotationSqlLocator(
-                mysql ? "com.mysql.cj.jdbc.Driver" : "org.postgresql.Driver"));
-    try (Handle handle = jdbi.open();
-        MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+        .setSqlLocator(new ConnectionAwareAnnotationSqlLocator(ScratchDatabase.dialect().label));
+    CollectionDAO originalDao = Entity.getCollectionDAO();
+    EntityRepository<?> originalRepository = Entity.getEntityRepository(Entity.PIPELINE);
+    try (Handle handle = jdbi.open()) {
       seed(handle, mysql);
-      CollectionDAO collection = mock(CollectionDAO.class);
-      when(collection.entityExtensionTimeSeriesDao())
-          .thenReturn(handle.attach(CollectionDAO.EntityExtensionTimeSeriesDAO.class));
-      entities.when(Entity::getCollectionDAO).thenReturn(collection);
-      entities
-          .when(() -> Entity.registerEntity(any(), any(), any(PipelineRepository.class)))
-          .thenAnswer(call -> null);
+      Entity.setCollectionDAO(jdbi.onDemand(CollectionDAO.class));
       PipelineRepository repository = new PipelineRepository();
 
       ResultList<PipelineStatus> first =
           page(repository, 2, null, null, "Failed, Successful", "TARGET", 40L, 50L);
       assertPage(first, List.of(700L, 600L), 3);
-      assertEquals(
-          List.of(TASK_NAME),
-          first.getData().getFirst().getTaskStatus().stream().map(Status::getName).toList());
+      assertEquals(List.of(TASK_NAME), taskNames(first.getData().getFirst()));
       ResultList<PipelineStatus> next =
           page(
               repository,
@@ -154,7 +106,7 @@ class PipelineStatusPaginationSqlTest {
           List.of(700L, 600L),
           3);
       assertPage(
-          page(repository, 1, cursor(100), null, null, "target", 40L, 50L), List.of(700L), 3);
+          page(repository, 1, cursor(100), null, null, "target", 40L, 50L), List.of(300L), 3);
       assertPage(
           page(repository, 2, cursor(600), "invalid-ignored-after", null, "target", 40L, 50L),
           List.of(700L),
@@ -171,16 +123,13 @@ class PipelineStatusPaginationSqlTest {
       assertPage(page(repository, 2, null, null, null, "%!\\'ö", null, null), List.of(700L), 1);
       assertPage(page(repository, 2, null, null, null, " ", null, null), List.of(), 0);
       assertPage(page(repository, 2, null, null, null, "target", 0L, 0L), List.of(100L), 1);
-      assertPage(
-          repository.getPipelineStatuses(FQN, 700L, 700L, 2, null, null, null, null, null, null),
-          List.of(700L),
-          1);
-      assertPage(
-          repository.getPipelineStatuses(FQN, 901L, 1000L, 2, null, null, null, null, null, null),
-          List.of(),
-          0);
+      assertPage(rangePage(repository, 700L, 700L), List.of(700L), 1);
+      assertPage(rangePage(repository, 901L, 1000L), List.of(), 0);
 
       checkFiltersMatchTaskLevelTimings(repository);
+      checkBeforeReturnsThePreviousPage(repository);
+      checkCursorsMarkTheRangeEnds(repository);
+      checkTaskStatusFilter(repository);
       ResultList<PipelineStatus> totalOnly =
           page(repository, 0, null, null, null, null, null, null);
       assertPage(totalOnly, List.of(), 9);
@@ -193,6 +142,10 @@ class PipelineStatusPaginationSqlTest {
       checkLargeHistory(handle, repository, mysql, jsonRowsRead);
       checkStoredStatusLookup(repository, jsonRowsRead);
       checkAverageAndTrendShareOneRuntime(handle, repository, mysql, jsonRowsRead);
+    } finally {
+      Entity.setCollectionDAO(originalDao);
+      Entity.registerEntity(
+          Pipeline.class, Entity.PIPELINE, (EntityRepository<Pipeline>) originalRepository);
     }
   }
 
@@ -236,11 +189,83 @@ class PipelineStatusPaginationSqlTest {
         page(repository, 100, null, null, null, "target", 40L, null), List.of(700L, 600L, 300L), 3);
   }
 
+  /** Going back from the third page lands on the second, not on the newest page. */
+  private void checkBeforeReturnsThePreviousPage(PipelineRepository repository) {
+    ResultList<PipelineStatus> second =
+        page(repository, 2, null, cursor(800), null, null, null, null);
+    assertPage(second, List.of(700L, 600L), 9);
+    ResultList<PipelineStatus> third =
+        page(repository, 2, null, second.getPaging().getAfter(), null, null, null, null);
+    assertPage(third, List.of(500L, 400L), 9);
+    assertPage(
+        page(repository, 2, third.getPaging().getBefore(), null, null, null, null, null),
+        List.of(700L, 600L),
+        9);
+    assertPage(page(repository, 2, cursor(800), null, null, null, null, null), List.of(900L), 9);
+  }
+
+  /** A page carries a cursor only toward statuses that exist, so a list ends where its rows do. */
+  private void checkCursorsMarkTheRangeEnds(PipelineRepository repository) {
+    ResultList<PipelineStatus> newest = page(repository, 2, null, null, null, null, null, null);
+    assertNull(newest.getPaging().getBefore());
+    assertEquals(cursor(800), newest.getPaging().getAfter());
+    ResultList<PipelineStatus> oldest =
+        page(repository, 2, null, cursor(300), null, null, null, null);
+    assertPage(oldest, List.of(200L, 100L), 9);
+    assertEquals(cursor(200), oldest.getPaging().getBefore());
+    assertNull(oldest.getPaging().getAfter());
+    ResultList<PipelineStatus> backToNewest =
+        page(repository, 2, cursor(700), null, null, null, null, null);
+    assertPage(backToNewest, List.of(900L, 800L), 9);
+    assertNull(backToNewest.getPaging().getBefore());
+    assertEquals(cursor(800), backToNewest.getPaging().getAfter());
+  }
+
+  /** A task status keeps a run with a task in that status and narrows its tasks to those. */
+  private void checkTaskStatusFilter(PipelineRepository repository) {
+    ResultList<PipelineStatus> failed = taskStatusPage(repository, "Failed", null);
+    assertPage(failed, List.of(700L), 1);
+    assertEquals(List.of("other"), taskNames(failed.getData().getFirst()));
+    assertPage(taskStatusPage(repository, "Skipped, Failed", null), List.of(700L, 600L), 2);
+    ResultList<PipelineStatus> searched = taskStatusPage(repository, "Successful", "target");
+    assertPage(searched, List.of(700L), 1);
+    assertEquals(List.of(TASK_NAME), taskNames(searched.getData().getFirst()));
+    assertPage(taskStatusPage(repository, "Failed", "target"), List.of(), 0);
+    assertPage(taskStatusPage(repository, "Aborted", null), List.of(), 0);
+  }
+
+  private static ResultList<PipelineStatus> taskStatusPage(
+      PipelineRepository repository, String taskStatus, String search) {
+    return checkedPage(
+        (limit, before, after) ->
+            repository.getPipelineStatuses(
+                FQN,
+                100L,
+                900L,
+                limit,
+                before,
+                after,
+                null,
+                search,
+                taskStatus,
+                null,
+                null,
+                null,
+                null),
+        100,
+        null,
+        null);
+  }
+
+  private static List<String> taskNames(PipelineStatus status) {
+    return status.getTaskStatus().stream().map(Status::getName).toList();
+  }
+
   private void checkStoredStatusLookup(PipelineRepository repository, AtomicInteger jsonRowsRead) {
     jsonRowsRead.set(0);
     Map<Long, PipelineStatus> stored =
         repository.loadStoredStatuses(
-            new Pipeline().withFullyQualifiedName(FQN),
+            new Pipeline().withId(UUID.fromString(pipelineId)).withFullyQualifiedName(FQN),
             List.of(
                 status(2000, StatusType.Failed, null),
                 status(6999, StatusType.Failed, null),
@@ -255,21 +280,6 @@ class PipelineStatusPaginationSqlTest {
    */
   private void checkAverageAndTrendShareOneRuntime(
       Handle handle, PipelineRepository repository, boolean mysql, AtomicInteger jsonRowsRead) {
-    handle.execute(
-        "CREATE TABLE pipeline_entity (id VARCHAR(36), fqnHash VARCHAR(256), deleted BOOLEAN, json "
-            + (mysql ? "JSON" : "JSONB")
-            + ")");
-    for (String fqn : List.of(FQN, OTHER_FQN)) {
-      handle
-          .createUpdate(
-              "INSERT INTO pipeline_entity VALUES (:id, :fqnHash, FALSE, "
-                  + (mysql ? "CAST(:json AS JSON)" : "CAST(:json AS JSONB)")
-                  + ")")
-          .bind("id", UUID.randomUUID().toString())
-          .bind("fqnHash", FullyQualifiedName.buildHash(fqn))
-          .bind("json", "{}")
-          .execute();
-    }
     // Within ten seconds of 12:07:30 UTC two days ago: inside the 30-day window, and on one trend
     // date in any session time zone, since every UTC offset is a whole number of quarter hours.
     long day =
@@ -278,12 +288,10 @@ class PipelineStatusPaginationSqlTest {
             .minus(Duration.ofDays(2))
             .plus(Duration.parse("PT12H7M30S"))
             .toEpochMilli();
-    String extension = PipelineRepository.PIPELINE_STATUS_EXTENSION;
     insert(
         handle,
         mysql,
-        FQN,
-        extension,
+        pipelineId,
         status(
             day,
             StatusType.Successful,
@@ -291,66 +299,52 @@ class PipelineStatusPaginationSqlTest {
     insert(
         handle,
         mysql,
-        FQN,
-        extension,
+        pipelineId,
         status(day + 1000, StatusType.Failed, List.of(task("a", 20L, null), task("b", null, 70L)))
             .withEndTime(day + 1060));
     insert(
         handle,
         mysql,
-        FQN,
-        extension,
+        pipelineId,
         status(day + 2000, StatusType.Successful, null).withEndTime(day + 2040));
     insert(
         handle,
         mysql,
-        FQN,
-        extension,
+        pipelineId,
         status(day + 3000, StatusType.Successful, null).withEndTime(day + 3000));
     insert(
         handle,
         mysql,
-        FQN,
-        extension,
+        pipelineId,
         status(day + 4000, StatusType.Successful, null).withEndTime(day + 3000));
     insert(
         handle,
         mysql,
-        FQN,
-        extension,
+        pipelineId,
         status(day + 5000, StatusType.Failed, List.of(task("a", 100L, 90L)))
             .withEndTime(day + 5500));
     insert(
         handle,
         mysql,
-        FQN,
-        extension,
+        pipelineId,
         status(day + 6000, StatusType.Successful, List.of(task("a", 5L, 5L)))
             .withEndTime(day + 6700));
-    insert(handle, mysql, FQN, extension, status(day + 7000, StatusType.Successful, null));
+    insert(handle, mysql, pipelineId, status(day + 7000, StatusType.Successful, null));
     insert(
         handle,
         mysql,
-        FQN,
-        extension,
+        pipelineId,
         status(day - Duration.ofDays(29).toMillis(), StatusType.Successful, null)
             .withEndTime(day + 100_000));
     insert(
         handle,
         mysql,
-        OTHER_FQN,
-        extension,
+        otherPipelineId,
         status(day + 500, StatusType.Successful, null).withEndTime(day + 100_000));
-    insert(
-        handle,
-        mysql,
-        FQN,
-        "other.extension",
-        status(day + 600, StatusType.Successful, null).withEndTime(day + 100_000));
 
     jsonRowsRead.set(0);
     double average = (100 + 60 + 40) / 3.0;
-    assertEquals(average, repository.calculateAverageRuntime(FQN), 1e-9);
+    assertEquals(average, repository.calculateAverageRuntime(UUID.fromString(pipelineId)), 1e-9);
     PipelineRuntimeTrendList trend =
         repository.getPipelineRuntimeTrend(
             day - 1000, day + 10_000, FQN, null, null, null, null, null, null, null, null);
@@ -362,13 +356,10 @@ class PipelineStatusPaginationSqlTest {
     assertEquals(0, jsonRowsRead.get(), "Runtimes are aggregated in the database");
   }
 
-  private static void insert(
-      Handle handle, boolean mysql, String fqn, String extension, PipelineStatus status) {
+  private static void insert(Handle handle, boolean mysql, String pipeline, PipelineStatus status) {
     handle
         .createUpdate(insertStatusSql(mysql))
-        .bind("fqn", FullyQualifiedName.buildHash(fqn))
-        .bind("extension", extension)
-        .bind("timestamp", status.getTimestamp())
+        .bind("pipelineId", pipeline)
         .bind("json", JsonUtils.pojoToJson(status))
         .execute();
   }
@@ -382,9 +373,7 @@ class PipelineStatusPaginationSqlTest {
     var batch = handle.prepareBatch(insertStatusSql(mysql));
     for (long timestamp = 2000; timestamp < 7000; timestamp++) {
       batch
-          .bind("fqn", FullyQualifiedName.buildHash(FQN))
-          .bind("extension", PipelineRepository.PIPELINE_STATUS_EXTENSION)
-          .bind("timestamp", timestamp)
+          .bind("pipelineId", pipelineId)
           .bind("json", JsonUtils.pojoToJson(status(timestamp, StatusType.Successful, tasks)))
           .add();
     }
@@ -393,12 +382,13 @@ class PipelineStatusPaginationSqlTest {
     int largestPage = PipelineRepository.MAX_PIPELINE_STATUS_PAGE_SIZE;
     ResultList<PipelineStatus> largest =
         repository.getPipelineStatuses(
-            FQN, 2000L, 6999L, largestPage, null, null, null, "target", 40L, 40L);
+            FQN, 2000L, 6999L, largestPage, null, null, null, "target", null, 40L, 40L, null, null);
     assertEquals(
         largestPage, jsonRowsRead.get(), "The largest page must read only its own JSON rows");
     jsonRowsRead.set(0);
     ResultList<PipelineStatus> page =
-        repository.getPipelineStatuses(FQN, 2000L, 6999L, 20, null, null, null, "target", 40L, 40L);
+        repository.getPipelineStatuses(
+            FQN, 2000L, 6999L, 20, null, null, null, "target", null, 40L, 40L, null, null);
     assertEquals(
         20, jsonRowsRead.get(), "Limited requests must consume only the selected JSON rows");
     assertEquals(largestPage, largest.getData().size());
@@ -411,9 +401,8 @@ class PipelineStatusPaginationSqlTest {
   }
 
   private static String insertStatusSql(boolean mysql) {
-    return "INSERT INTO entity_extension_time_series VALUES (:fqn, :extension, :timestamp, "
-        + (mysql ? "CAST(:json AS JSON)" : "CAST(:json AS JSONB)")
-        + ")";
+    return PipelineStatusTables.insertRunSql(
+        mysql ? ConnectionType.MYSQL : ConnectionType.POSTGRES);
   }
 
   private static <T> T trackJsonRows(Class<T> type, T target, AtomicInteger jsonRowsRead) {
@@ -460,10 +449,10 @@ class PipelineStatusPaginationSqlTest {
     // timestamp is unsigned on MySQL, as in production, so arithmetic on it follows MySQL's
     // unsigned
     // rules here too.
-    handle.execute(
-        "CREATE TABLE entity_extension_time_series (entityFQNHash VARCHAR(256), extension VARCHAR(256), timestamp "
-            + (mysql ? "BIGINT UNSIGNED, json JSON" : "BIGINT, json JSONB")
-            + ", PRIMARY KEY(entityFQNHash, extension, timestamp))");
+    ConnectionType dialect = mysql ? ConnectionType.MYSQL : ConnectionType.POSTGRES;
+    PipelineStatusTables.create(handle, dialect);
+    pipelineId = PipelineStatusTables.addPipeline(handle, dialect, FQN);
+    otherPipelineId = PipelineStatusTables.addPipeline(handle, dialect, OTHER_FQN);
     List<PipelineStatus> statuses =
         List.of(
             status(900, StatusType.Failed, List.of(task("target", 10L, 40L))),
@@ -471,8 +460,13 @@ class PipelineStatusPaginationSqlTest {
             status(
                 700,
                 StatusType.Failed,
-                List.of(task("other", 0L, 10000L), task(TASK_NAME, 10L, 50L))),
-            status(600, StatusType.Successful, List.of(task("TARGET", 20L, 70L))),
+                List.of(
+                    task("other", 0L, 10000L).withExecutionStatus(StatusType.Failed),
+                    task(TASK_NAME, 10L, 50L).withExecutionStatus(StatusType.Successful))),
+            status(
+                600,
+                StatusType.Successful,
+                List.of(task("TARGET", 20L, 70L).withExecutionStatus(StatusType.Skipped))),
             status(500, StatusType.Failed, List.of(task("target", 10L, null))).withEndTime(900L),
             status(400, StatusType.Successful, List.of(task("target", 100L, 90L))),
             status(
@@ -481,34 +475,14 @@ class PipelineStatusPaginationSqlTest {
                 List.of(task("target_start", 20L, null), task("target_end", null, 70L))),
             status(200, StatusType.Successful, null),
             status(100, StatusType.Successful, List.of(task("target", 5L, 5L))));
-    String sql = insertStatusSql(mysql);
     for (PipelineStatus status : statuses) {
-      handle
-          .createUpdate(sql)
-          .bind("fqn", FullyQualifiedName.buildHash(FQN))
-          .bind("extension", PipelineRepository.PIPELINE_STATUS_EXTENSION)
-          .bind("timestamp", status.getTimestamp())
-          .bind("json", JsonUtils.pojoToJson(status))
-          .execute();
+      insert(handle, mysql, pipelineId, status);
     }
-    handle
-        .createUpdate(sql)
-        .bind("fqn", FullyQualifiedName.buildHash(OTHER_FQN))
-        .bind("extension", PipelineRepository.PIPELINE_STATUS_EXTENSION)
-        .bind("timestamp", 1000L)
-        .bind(
-            "json",
-            JsonUtils.pojoToJson(status(1000, StatusType.Failed, List.of(task("target", 0L, 40L)))))
-        .execute();
-    handle
-        .createUpdate(sql)
-        .bind("fqn", FullyQualifiedName.buildHash(FQN))
-        .bind("extension", "other.extension")
-        .bind("timestamp", 1100L)
-        .bind(
-            "json",
-            JsonUtils.pojoToJson(status(1100, StatusType.Failed, List.of(task("target", 0L, 40L)))))
-        .execute();
+    insert(
+        handle,
+        mysql,
+        otherPipelineId,
+        status(1000, StatusType.Failed, List.of(task("target", 0L, 40L))));
   }
 
   private static PipelineStatus status(long timestamp, StatusType type, List<Status> tasks) {
@@ -522,8 +496,9 @@ class PipelineStatusPaginationSqlTest {
     return new Status().withName(name).withStartTime(start).withEndTime(end);
   }
 
+  /** These runs carry no start time, so each ranks by its key. */
   private static String cursor(long timestamp) {
-    return RestUtil.encodeCursor(Long.toString(timestamp));
+    return RestUtil.encodeCursor(timestamp + ":" + timestamp);
   }
 
   private static ResultList<PipelineStatus> page(
@@ -535,17 +510,64 @@ class PipelineStatusPaginationSqlTest {
       String search,
       Long min,
       Long max) {
-    return repository.getPipelineStatuses(
-        FQN, 100L, 900L, limit, before, after, status, search, min, max);
+    return checkedPage(
+        (pageLimit, pageBefore, pageAfter) ->
+            repository.getPipelineStatuses(
+                FQN,
+                100L,
+                900L,
+                pageLimit,
+                pageBefore,
+                pageAfter,
+                status,
+                search,
+                null,
+                min,
+                max,
+                null,
+                null),
+        limit,
+        before,
+        after);
+  }
+
+  private static ResultList<PipelineStatus> rangePage(
+      PipelineRepository repository, long startTs, long endTs) {
+    return checkedPage(
+        (limit, before, after) ->
+            repository.getPipelineStatuses(
+                FQN, startTs, endTs, limit, before, after, null, null, null, null, null, null,
+                null),
+        2,
+        null,
+        null);
+  }
+
+  /** A page carries each cursor exactly when a matching status lies past that edge. */
+  private static ResultList<PipelineStatus> checkedPage(
+      PageRead read, int limit, String before, String after) {
+    ResultList<PipelineStatus> page = read.read(limit, before, after);
+    List<Long> matching =
+        timestamps(read.read(PipelineRepository.MAX_PIPELINE_STATUS_PAGE_SIZE, null, null));
+    List<Long> shown = timestamps(page);
+    boolean hasNewer = !shown.isEmpty() && matching.stream().anyMatch(ts -> ts > shown.getFirst());
+    boolean hasOlder = !shown.isEmpty() && matching.stream().anyMatch(ts -> ts < shown.getLast());
+    assertEquals(hasNewer ? cursor(shown.getFirst()) : null, page.getPaging().getBefore());
+    assertEquals(hasOlder ? cursor(shown.getLast()) : null, page.getPaging().getAfter());
+    return page;
+  }
+
+  private static List<Long> timestamps(ResultList<PipelineStatus> page) {
+    return page.getData().stream().map(PipelineStatus::getTimestamp).toList();
+  }
+
+  private interface PageRead {
+    ResultList<PipelineStatus> read(int limit, String before, String after);
   }
 
   private static void assertPage(
       ResultList<PipelineStatus> page, List<Long> timestamps, int total) {
-    assertEquals(timestamps, page.getData().stream().map(PipelineStatus::getTimestamp).toList());
+    assertEquals(timestamps, timestamps(page));
     assertEquals(total, page.getPaging().getTotal());
-    if (!timestamps.isEmpty()) {
-      assertEquals(cursor(timestamps.getFirst()), page.getPaging().getBefore());
-      assertEquals(cursor(timestamps.getLast()), page.getPaging().getAfter());
-    }
   }
 }
