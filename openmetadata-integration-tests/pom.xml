@@ -32,7 +32,7 @@
          a merge; the isolated fork runs only the serial ones. The multi-node and retry-queue
          lanes name their classes in it.test and clear the isolated filter
          (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). -->
-    <integrationTests.parallelExcludedGroups>serial,multi-node,rdf,scale,benchmark,load</integrationTests.parallelExcludedGroups>
+    <integrationTests.parallelExcludedGroups>serial,multi-node,rdf,search-cluster,scale,benchmark,load</integrationTests.parallelExcludedGroups>
     <integrationTests.parallelGroups></integrationTests.parallelGroups>
     <integrationTests.isolatedGroups>serial</integrationTests.isolatedGroups>
     <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT,DomainAuthContextTwoProcessIT</integrationTests.multiNodeTests>
@@ -453,7 +453,7 @@
         <!-- The classes tagged rdf (TestTags.RDF), which start Fuseki-backed RDF on the server. -->
         <it.test>*IT</it.test>
         <integrationTests.parallelGroups>rdf</integrationTests.parallelGroups>
-        <integrationTests.parallelExcludedGroups>serial,multi-node,scale,benchmark,load</integrationTests.parallelExcludedGroups>
+        <integrationTests.parallelExcludedGroups>serial,multi-node,search-cluster,scale,benchmark,load</integrationTests.parallelExcludedGroups>
       </properties>
     </profile>
     <!-- MySQL + Elasticsearch (default) -->
@@ -513,7 +513,6 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/tests/search/*IT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
@@ -618,7 +617,6 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/tests/search/*IT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
@@ -725,7 +723,6 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/tests/search/*IT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
@@ -831,7 +828,6 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/tests/search/*IT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
@@ -936,7 +932,6 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/tests/search/*IT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
@@ -1041,7 +1036,6 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/tests/search/*IT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
@@ -1164,7 +1158,6 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/tests/search/*IT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
@@ -1277,7 +1270,6 @@
                     <include>**/*Test.java</include>
                   </includes>
                   <excludes>
-                    <exclude>**/tests/search/*IT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
                     <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
@@ -1434,10 +1426,11 @@
 
     <!-- Server-global destructive search ITs: full reindex/recreate, alias swaps, ES container
          pause. They mutate cluster-wide state on the shared embedded server, so they must never
-         run alongside the parallel corpus or the other sequential tests (which is why the default
-         profiles exclude **/tests/search/*IT.java). Like scale-it, this profile runs them on their
-         own fork + server, serially, and is invoked on demand / nightly via
-         `mvn verify -P search-it` (pass -DsearchType= / -DdatabaseType= to choose the backend). -->
+         run alongside the parallel corpus or the other sequential tests: they carry
+         TestTags.SEARCH_CLUSTER, which every merge-queue lane excludes and this profile selects.
+         Like scale-it, this profile runs them on their own fork + server, serially, and is invoked
+         on demand / nightly via `mvn verify -P search-it` (pass -DsearchType= / -DdatabaseType= to
+         choose the backend). -->
     <profile>
       <id>search-it</id>
       <build>
@@ -1458,21 +1451,23 @@
                   <reuseForks>true</reuseForks>
                   <argLine>-Xmx4096m -XX:+UseG1GC</argLine>
                   <includes>
-                    <include>**/tests/search/*IT.java</include>
+                    <include>**/*IT.java</include>
                   </includes>
                   <excludes>
                     <exclude>**/tests/search/scale/**</exclude>
                     <exclude>**/tests/security/scale/**</exclude>
-                    <!-- StaticDatasetSeedIT (@Tag("seed")) and ClusterPurgeIT (@Tag("purge")) match
-                         the include glob but must NEVER run in a normal search-it pass — the former
-                         seeds the full bulk cohort, the latter hard-deletes data. Excluded by path
-                         here AND by tag below; run them explicitly via the seed-it / purge-it profiles. -->
+                    <!-- StaticDatasetSeedIT (@Tag("seed")) and ClusterPurgeIT (@Tag("purge")) carry
+                         the search-cluster tag, which keeps them out of the merge queue, but must
+                         NEVER run in a normal search-it pass: the former seeds the full bulk cohort,
+                         the latter hard-deletes data. Excluded by path here AND by tag below; run
+                         them explicitly via the seed-it / purge-it profiles. -->
                     <exclude>**/tests/search/StaticDatasetSeedIT.java</exclude>
                     <exclude>**/tests/search/ClusterPurgeIT.java</exclude>
                   </excludes>
                   <!-- excludedGroups must be a direct <configuration> child: nested inside
                        <systemPropertyVariables> it is a no-op (-DexcludedGroups is never read by the
                        JUnit Platform tag filter). See ui-it profile for the same correct placement. -->
+                  <groups>search-cluster</groups>
                   <excludedGroups>scale,seed,purge</excludedGroups>
                   <systemPropertyVariables>
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>

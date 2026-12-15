@@ -28,11 +28,13 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.utils.JsonUtils;
 
 /**
@@ -53,6 +55,7 @@ import org.openmetadata.schema.utils.JsonUtils;
  *       bug). This is the end-to-end artifact of the bug fix.
  * </ol>
  */
+@Tag(TestTags.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
 class SearchQueryPostIT {
 

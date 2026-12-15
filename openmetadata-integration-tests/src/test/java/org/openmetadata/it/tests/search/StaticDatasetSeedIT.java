@@ -11,6 +11,7 @@ import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.sdk.fluent.Apps;
 import org.slf4j.Logger;
@@ -32,6 +33,7 @@ import org.slf4j.LoggerFactory;
  *
  * Create-only — it does not trigger a reindex, since each consuming test owns its own reindex.
  */
+@Tag(TestTags.SEARCH_CLUSTER)
 @Tag("seed")
 class StaticDatasetSeedIT {
 

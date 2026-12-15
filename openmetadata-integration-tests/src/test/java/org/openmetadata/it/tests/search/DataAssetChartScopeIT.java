@@ -64,8 +64,10 @@ import org.testcontainers.containers.GenericContainer;
  * aggregators end to end through {@link OpenSearchClient#buildDIChart}. The fixture lives on a
  * dedicated OpenSearch node, under the index names the suite's search repository resolves.
  */
-// It touches no shared state, but classes under tests/search run only in the nightly search suite;
-// the serial tag keeps it in the merge queue until it moves out of this package.
+// It touches no shared state. It kept both tags when the search suite moved from its folder to the
+// search-cluster tag, so it still runs in the merge queue (serial) and in the nightly suite; both
+// can go, and it then runs in the concurrent lanes.
+@Tag(TestTags.SEARCH_CLUSTER)
 @Tag(TestTags.SERIAL)
 class DataAssetChartScopeIT {
 

@@ -7,9 +7,9 @@ import java.util.List;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.ReindexHelpers;
@@ -21,6 +21,7 @@ import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestTags;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
@@ -31,10 +32,10 @@ import org.openmetadata.schema.entity.data.Table;
  * is the literal "change search relevancy in the UI, then search" flow, complementing the
  * inline-preview matrix in {@link SearchRelevancyPreviewIT} (which proves the bidirectional flip).
  *
- * <p>Mutates global SearchSettings → {@link Isolated}, and embedded-only: it invalidates the in-JVM
+ * <p>Mutates global SearchSettings, so it needs the search cluster to itself, and embedded-only: it invalidates the in-JVM
  * settings cache, whereas an external cluster would only pick the change up on its cache TTL.
  */
-@Isolated
+@Tag(TestTags.SEARCH_CLUSTER)
 @ExtendWith(TestNamespaceExtension.class)
 class LiveSearchSettingsChangeIT {
 
