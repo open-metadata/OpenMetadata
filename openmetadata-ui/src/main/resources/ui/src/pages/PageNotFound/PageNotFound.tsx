@@ -15,7 +15,7 @@ import { Button } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import notFoundImage from '../../assets/img/404-image.png';
-import notFoundNumber from '../../assets/svg/404-number.svg';
+import notFoundNumber from '../../assets/img/404-number.webp';
 import DocumentTitle from '../../components/common/DocumentTitle/DocumentTitle';
 import { ROUTES } from '../../constants/constants';
 

@@ -15,7 +15,6 @@ export interface UserTags {
   name: string;
   closable?: boolean;
   onRemove?: () => void;
-  bordered?: boolean;
   size?: UserTagSize;
   className?: string;
   isTeam?: boolean;

@@ -59,13 +59,16 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.entity.type.CustomProperty;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
+import org.openmetadata.schema.security.credentials.AWSCredentials;
 import org.openmetadata.schema.services.connections.database.ConnectionArguments;
 import org.openmetadata.schema.services.connections.database.ConnectionOptions;
+import org.openmetadata.schema.services.connections.database.DatalakeConnection;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.services.connections.database.RedshiftConnection;
 import org.openmetadata.schema.services.connections.database.SnowflakeConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
+import org.openmetadata.schema.services.connections.database.datalake.S3Config;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -394,6 +397,48 @@ public class DatabaseServiceResourceIT
             .at(passwordPath)
             .isMissingNode(),
         "Admin GET after remove must not show a mask");
+  }
+
+  /**
+   * The edit-connection form sends an empty string when the CSV escape character is cleared, for
+   * files that use doubled quotes. The server must keep it as "", not drop it back to the schema's
+   * backslash default.
+   */
+  @Test
+  void patch_datalakeCsvEscapeCharToEmpty_keepsTheEmptyString(TestNamespace ns) {
+    DatabaseService service =
+        createEntity(
+            new CreateDatabaseService()
+                .withName(ns.prefix("datalake_csv_escape"))
+                // By value: databaseServiceType's javaEnums lacks Clickzetta, so the generated
+                // constant names after it are shifted by one.
+                .withServiceType(DatabaseServiceType.fromValue("Datalake"))
+                .withConnection(
+                    new DatabaseConnection()
+                        .withConfig(
+                            new DatalakeConnection()
+                                .withType(DatalakeConnection.DatalakeType.DATALAKE)
+                                .withConfigSource(
+                                    new S3Config()
+                                        .withSecurityConfig(
+                                            new AWSCredentials().withAwsRegion("us-east-1")))
+                                .withBucketName("pw-bucket"))));
+    String escapePath = "/connection/config/csvEscapeChar";
+
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "add").put("path", escapePath).put("value", "");
+    SdkClients.adminClient().databaseServices().patch(service.getId().toString(), patch);
+
+    assertEquals("", storedJson(service.getId()).at(escapePath).textValue());
+    assertEquals(
+        "",
+        JsonUtils.valueToTree(
+                SdkClients.adminClient()
+                    .databaseServices()
+                    .getByName(service.getFullyQualifiedName()))
+            .at(escapePath)
+            .textValue(),
+        "GET after the patch must return the empty escape character");
   }
 
   @Test
@@ -1657,12 +1702,13 @@ public class DatabaseServiceResourceIT
                             new Column()
                                 .withName("id")
                                 .withDataType(ColumnDataType.INT)
-                                .withDescription("Original column description"))));
+                                .withDisplayName("Original column name"))));
 
-    // Only the column rows of the foreign table, so the table-level check does not run
+    // Only the column rows of the foreign table, so the table-level check does not run. Edits the
+    // display name, since the default role may edit any description.
     List<String> lines =
         exportCsvRecursive(otherService.getFullyQualifiedName())
-            .replace("Original column description", "Rewritten column")
+            .replace("Original column name", "Rewritten column name")
             .lines()
             .toList();
     String columnRows =
@@ -1670,20 +1716,23 @@ public class DatabaseServiceResourceIT
             + "\n"
             + String.join(
                 "\n",
-                lines.stream().skip(1).filter(line -> line.contains("Rewritten column")).toList());
+                lines.stream()
+                    .skip(1)
+                    .filter(line -> line.contains("Rewritten column name"))
+                    .toList());
     for (boolean dryRun : List.of(true, false)) {
       CsvImportResult result =
           importCsvRecursive(ownedService.getFullyQualifiedName(), columnRows, dryRun, ownerToken);
       assertTrue(result.getNumberOfRowsFailed() > 0, result.getImportResultsCsv());
     }
     assertEquals(
-        "Original column description",
+        "Original column name",
         admin
             .tables()
             .get(table.getId().toString(), "columns")
             .getColumns()
             .getFirst()
-            .getDescription());
+            .getDisplayName());
   }
 
   @Test

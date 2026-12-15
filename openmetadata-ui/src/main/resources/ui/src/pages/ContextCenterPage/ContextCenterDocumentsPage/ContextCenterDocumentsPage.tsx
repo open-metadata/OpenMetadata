@@ -315,10 +315,18 @@ const ContextCenterDocumentsPage: FC = () => {
   >(getDefaultQuickFilters);
   const fetchGenerationRef = useRef(0);
   const searchOffsetRef = useRef(0);
+  // Loaded rows that may have left the search results since (deleted, moved out of the folder, or
+  // edited so they no longer match): each moves the rows after it up one place.
+  const rowsLeftResultsRef = useRef(0);
+  const loadedIdsRef = useRef<Set<string>>(new Set());
   const folderFetchGenerationRef = useRef(0);
   const isLoadingMoreRef = useRef(false);
   const isLoadingMoreFoldersRef = useRef(false);
   const folderViewRef = useRef<DocumentFolderViewHandle>(null);
+
+  useEffect(() => {
+    loadedIdsRef.current = new Set(allDocuments.map((file) => file.id));
+  }, [allDocuments]);
 
   const fetchGlobalFileCount = useCallback(async () => {
     try {
@@ -500,11 +508,15 @@ const ContextCenterDocumentsPage: FC = () => {
 
   // REST pages by `after` cursor, the search path by `searchOffset`; either one set means "load more".
   const fetchDocuments = useCallback(
-    async (after?: string, searchOffset = 0) => {
-      const isLoadMore = Boolean(after) || searchOffset > 0;
+    async (
+      after?: string,
+      searchOffset = 0,
+      isLoadMore = Boolean(after) || searchOffset > 0
+    ) => {
       if (!isLoadMore) {
         fetchGenerationRef.current += 1;
         searchOffsetRef.current = 0;
+        rowsLeftResultsRef.current = 0;
         isLoadingMoreRef.current = false;
         setIsLoadingMore(false);
       }
@@ -519,31 +531,54 @@ const ContextCenterDocumentsPage: FC = () => {
       const isCurrentGeneration = () =>
         generation === fetchGenerationRef.current;
 
-      const runSearchFetch = async () => {
+      const readSearchPage = async (offset: number) => {
         const results = await fetchSearchResults({
           query: debouncedSearchQuery,
-          pageNumber: searchOffset / pageSize + 1,
+          pageNumber: offset / pageSize + 1,
           pageSize,
           searchIndex: SearchIndex.DRIVE_FILE,
           sortField: 'updatedAt',
           sortOrder: 'desc',
           queryFilter: documentsQueryFilter,
         });
+
+        return {
+          hits: results.hits.hits.map(
+            (hit) => hit._source as unknown as ContextFile
+          ),
+          total: results.hits.total?.value ?? results.hits.hits.length,
+        };
+      };
+
+      const holdsOnlyShownRows = (hits: ContextFile[]) =>
+        hits.length > 0 &&
+        hits.every((file) => loadedIdsRef.current.has(file.id));
+
+      const runSearchFetch = async () => {
+        let offset = searchOffset;
+        let page = await readSearchPage(offset);
+        // A stepped-back page can hold only rows already shown, which adds nothing to scroll to: read on.
+        while (
+          isLoadMore &&
+          isCurrentGeneration() &&
+          holdsOnlyShownRows(page.hits) &&
+          offset + pageSize < page.total
+        ) {
+          offset += pageSize;
+          searchOffsetRef.current = offset;
+          page = await readSearchPage(offset);
+        }
         if (!isCurrentGeneration()) {
           return;
         }
-        const hits = results.hits.hits.map(
-          (hit) => hit._source as unknown as ContextFile
-        );
+        const { hits } = page;
         setAllDocuments((prev) =>
-          searchOffset > 0 ? uniqBy([...prev, ...hits], 'id') : hits
+          isLoadMore ? uniqBy([...prev, ...hits], 'id') : hits
         );
         // The header count has to track the result set it sits above. Without
         // this it keeps whatever runPagedFetch last wrote, so a search that
         // matches one file still reads "77 files".
-        setTotalFileCount(
-          results.hits.total?.value ?? results.hits.hits.length
-        );
+        setTotalFileCount(page.total);
       };
 
       const runPagedFetch = async () => {
@@ -576,8 +611,8 @@ const ContextCenterDocumentsPage: FC = () => {
       } catch (err) {
         showErrorToast(err as AxiosError);
         // Step back so the next scroll asks for the page that failed instead of skipping it.
-        if (searchOffset > 0 && isCurrentGeneration()) {
-          searchOffsetRef.current = searchOffset - pageSize;
+        if (isSearchPath && isLoadMore && isCurrentGeneration()) {
+          searchOffsetRef.current -= pageSize;
         }
       } finally {
         if (isCurrentGeneration()) {
@@ -604,11 +639,19 @@ const ContextCenterDocumentsPage: FC = () => {
     if (isDocumentsLoading || isLoadingMoreRef.current) {
       return;
     }
-    const nextSearchOffset = searchOffsetRef.current + pageSize;
+    // Start at the page holding the first row not loaded yet; uniqBy drops the rows read twice.
+    const nextSearchOffset = Math.max(
+      0,
+      Math.floor(
+        (searchOffsetRef.current + pageSize - rowsLeftResultsRef.current) /
+          pageSize
+      ) * pageSize
+    );
     if (isSearchPath && nextSearchOffset < totalFileCount) {
       isLoadingMoreRef.current = true;
       searchOffsetRef.current = nextSearchOffset;
-      fetchDocuments(undefined, nextSearchOffset);
+      rowsLeftResultsRef.current = 0;
+      fetchDocuments(undefined, nextSearchOffset, true);
     } else if (!isSearchPath && paging.after) {
       isLoadingMoreRef.current = true;
       fetchDocuments(paging.after);
@@ -763,6 +806,7 @@ const ContextCenterDocumentsPage: FC = () => {
       setAllDocuments((prev) =>
         prev.filter((document) => document.id !== fileToDelete.id)
       );
+      rowsLeftResultsRef.current += 1;
       setSelectedIds((prev) => {
         const next = new Set(prev);
         next.delete(fileToDelete.id);
@@ -791,6 +835,7 @@ const ContextCenterDocumentsPage: FC = () => {
 
   // A write returns stored fields only; a metadata write leaves what the list read computed as is.
   const handleFileUpdated = useCallback((file: ContextFile) => {
+    rowsLeftResultsRef.current += 1;
     setAllDocuments((prev) =>
       prev.map((d) =>
         d.id === file.id
@@ -830,6 +875,7 @@ const ContextCenterDocumentsPage: FC = () => {
 
   const handleFileMoved = useCallback(
     (file: ContextFile, targetFolderId: string | null) => {
+      rowsLeftResultsRef.current += 1;
       if (targetFolderId === null) {
         setAllDocuments((prev) =>
           prev.map((d) => (d.id === file.id ? { ...d, folder: undefined } : d))
@@ -917,6 +963,7 @@ const ContextCenterDocumentsPage: FC = () => {
         });
       }
       setAllDocuments((prev) => prev.filter((d) => !deletedIds.has(d.id)));
+      rowsLeftResultsRef.current += deletedIds.size;
       setTotalFileCount((prev) => prev - deletedIds.size);
       setGlobalFileCount((prev) => prev - deletedIds.size);
       if (deletedDocuments.length > 0) {
@@ -984,6 +1031,7 @@ const ContextCenterDocumentsPage: FC = () => {
         const failedCount = result.numberOfRowsFailed ?? 0;
         const targetFolder = folders.find((f) => f.id === targetFolderId);
         const movedDocuments = allDocuments.filter((d) => movedIds.has(d.id));
+        rowsLeftResultsRef.current += movedIds.size;
 
         setAllDocuments((prev) =>
           prev.map((d) => {

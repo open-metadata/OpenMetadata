@@ -42,7 +42,7 @@ import {
 } from '../../../rest/conversationsAPI';
 import { addTaskComment, getTaskById, Task } from '../../../rest/tasksAPI';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import { useActivityFeedProvider } from './ActivityFeedProvider';
+import { useActivityFeedActions } from './ActivityFeedProvider';
 import { withReply } from './ActivityFeedProvider.utils';
 import { FeedActions } from './ActivityFeedProviderContext.interface';
 import {
@@ -135,7 +135,7 @@ export const useFeedActions = (): FeedActions => {
   const queryClient = useQueryClient();
   const { currentUser } = useApplicationStore();
   const { updateSelectedThread, updateSelectedTask, updateSelectedActivity } =
-    useActivityFeedProvider();
+    useActivityFeedActions();
   const currentUserId = currentUser?.id;
 
   const updateTask = useCallback(

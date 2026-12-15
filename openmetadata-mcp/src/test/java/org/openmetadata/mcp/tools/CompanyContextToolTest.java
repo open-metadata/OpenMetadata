@@ -37,8 +37,10 @@ import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemorySharedPrincipal;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.ContextMemoryRepository;
@@ -49,8 +51,11 @@ import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.PolicyDeniedException;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.policyevaluator.CompiledRule;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.security.policyevaluator.SubjectContext.PolicyContext;
 
 @ExtendWith(MockitoExtension.class)
 class CompanyContextToolTest {
@@ -157,10 +162,12 @@ class CompanyContextToolTest {
     when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
     CatalogSecurityContext securityContext = mock(CatalogSecurityContext.class);
 
+    SubjectContext admin = mock(SubjectContext.class);
+    when(admin.isAdmin()).thenReturn(true);
     try (MockedStatic<DefaultAuthorizer> authorizerMock = mockStatic(DefaultAuthorizer.class)) {
       authorizerMock
           .when(() -> DefaultAuthorizer.getSubjectContext(securityContext))
-          .thenReturn(mock(SubjectContext.class));
+          .thenReturn(admin);
       when(vectorService.searchFileMemories(any()))
           .thenReturn(new VectorSearchResponse(1L, List.of(hit)));
 
@@ -223,11 +230,74 @@ class CompanyContextToolTest {
     Authorizer authorizer = mock(Authorizer.class);
     doThrow(new AuthorizationException("denied")).when(authorizer).authorize(any(), any(), any());
 
-    assertThrows(
-        AuthorizationException.class,
-        () ->
-            tool.execute(
-                authorizer, mock(CatalogSecurityContext.class), Map.of("query", "refund policy")));
+    try (MockedStatic<DefaultAuthorizer> authorizerMock = subjectWith()) {
+      assertThrows(
+          AuthorizationException.class,
+          () ->
+              tool.execute(
+                  authorizer,
+                  mock(CatalogSecurityContext.class),
+                  Map.of("query", "refund policy")));
+    }
+  }
+
+  @Test
+  void aSearchAdmitsACallerWhoseViewIsConditionedOnThePill() throws Exception {
+    SearchRepository searchRepository = mock(SearchRepository.class);
+    when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
+    entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+    VectorIndexService vectorService = mock(VectorIndexService.class);
+    when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
+    when(vectorService.searchFileMemories(any()))
+        .thenReturn(new VectorSearchResponse(0L, Collections.emptyList()));
+    Authorizer authorizer = mock(Authorizer.class);
+    doThrow(new AuthorizationException("not allowed"))
+        .when(authorizer)
+        .authorize(any(), any(), any());
+
+    try (MockedStatic<DefaultAuthorizer> authorizerMock = subjectWith(ownerView())) {
+      Map<String, Object> result =
+          tool.execute(
+              authorizer, mock(CatalogSecurityContext.class), Map.of("query", "refund policy"));
+
+      assertEquals(0, result.get("returnedCount"), result.toString());
+    }
+  }
+
+  @Test
+  void anUnconditionalDenyRefusesASearchWhateverTheOwnerRule() {
+    Authorizer authorizer = mock(Authorizer.class);
+    doThrow(new PolicyDeniedException("denied")).when(authorizer).authorize(any(), any(), any());
+
+    try (MockedStatic<DefaultAuthorizer> authorizerMock = subjectWith(ownerView())) {
+      assertThrows(
+          PolicyDeniedException.class,
+          () ->
+              tool.execute(
+                  authorizer,
+                  mock(CatalogSecurityContext.class),
+                  Map.of("query", "refund policy")));
+    }
+  }
+
+  private static CompiledRule ownerView() {
+    return new CompiledRule(
+        new Rule()
+            .withName("ownerCanView")
+            .withEffect(Rule.Effect.ALLOW)
+            .withResources(List.of("All"))
+            .withOperations(List.of(MetadataOperation.VIEW_ALL))
+            .withCondition("isOwner()"));
+  }
+
+  private static MockedStatic<DefaultAuthorizer> subjectWith(CompiledRule... rules) {
+    SubjectContext subject = mock(SubjectContext.class);
+    PolicyContext policy = mock(PolicyContext.class);
+    lenient().when(policy.getRules()).thenReturn(List.of(rules));
+    lenient().when(subject.getPolicies(any())).thenAnswer(ignored -> List.of(policy).iterator());
+    MockedStatic<DefaultAuthorizer> subjects = mockStatic(DefaultAuthorizer.class);
+    subjects.when(() -> DefaultAuthorizer.getSubjectContext(any())).thenReturn(subject);
+    return subjects;
   }
 
   @Test

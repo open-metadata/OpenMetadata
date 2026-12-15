@@ -65,13 +65,12 @@ export const AppModeRoutes = () => {
   // register once `/api/v1/apps/installed` resolves. Until then the route table
   // is incomplete, so their paths would hit the catch-all fallback and get
   // redirected to /404 — destroying a deep link or reload. Hold the route table
-  // (chrome stays, content shows a loader) until the apps fetch settles so the
-  // requested URL survives and resolves against the complete table.
-  const {
-    isLoading: isApplicationsLoading,
-    extensionRegistry,
-    contributionsVersion,
-  } = useApplicationsProvider() ?? {};
+  // (chrome stays, content shows a loader) until plugins have contributed
+  // their routes, so the requested URL survives and resolves against the
+  // complete table. The apps fetch settling is not enough: contribution runs
+  // in an effect after it, and Collate's AgentJob route lands only then.
+  const { contributionsReady, extensionRegistry, contributionsVersion } =
+    useApplicationsProvider() ?? {};
 
   // The catch-all page route table. Mirrors how the classic `AppContainer`
   // renders its content: the same `applicationRoutesClass.getRouteElements()`
@@ -111,7 +110,7 @@ export const AppModeRoutes = () => {
       <Route
         element={
           <AppShell>
-            {isApplicationsLoading ? (
+            {contributionsReady === false ? (
               <Loader />
             ) : (
               <KeepAliveRoutes routes={routes}>

@@ -112,8 +112,15 @@ import org.openmetadata.service.util.RestUtil;
 @Slf4j
 public class ContextFileResource extends EntityResource<ContextFile, ContextFileRepository> {
   public static final String COLLECTION_PATH = "v1/contextCenter/drive/files/";
-  public static final String FIELDS =
-      "owners,tags,folder,domains,dataProducts,followers,votes," + FIELD_RELATED_ENTITIES;
+
+  /**
+   * What a folder's contents return of each file: all but its linked assets, which that path does
+   * not filter by the caller's view rights (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+   */
+  public static final String FOLDER_CONTENT_FIELDS =
+      "owners,tags,folder,domains,dataProducts,followers,votes";
+
+  public static final String FIELDS = FOLDER_CONTENT_FIELDS + "," + FIELD_RELATED_ENTITIES;
 
   /**
    * What the Documents list reads of a file, so an Extract response can replace its row; the UI's
