@@ -3,6 +3,8 @@ package org.openmetadata.it.tests.mcp;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -204,7 +206,15 @@ public class McpUserContextIT extends McpTestBase {
         adminUser.getId().toString(),
         JsonNode.class);
 
-    Awaitility.await("followed table should appear in the user context followed summary")
+    // The table's column copies its followers into its own search document. Waiting for that first
+    // makes the summary's leaving the column out a check, not a race with the column's update.
+    Awaitility.await("the followed table's column should carry its follower in search")
+        .atMost(INDEX_WAIT)
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(() -> assertThat(followedColumnHits()).isPositive());
+
+    String columnPrefix = ownedTable.getFullyQualifiedName() + ".";
+    Awaitility.await("followed table, not its columns, should appear in the followed summary")
         .atMost(INDEX_WAIT)
         .pollInterval(Duration.ofSeconds(2))
         .untilAsserted(
@@ -214,7 +224,21 @@ public class McpUserContextIT extends McpTestBase {
               JsonNode followed = payload.get("followed");
               assertThat(followed.get("totalCount").asInt()).isGreaterThan(0);
               assertThat(fqns(followed.get("entities")))
-                  .contains(ownedTable.getFullyQualifiedName());
+                  .contains(ownedTable.getFullyQualifiedName())
+                  .noneMatch(fqn -> fqn.startsWith(columnPrefix));
             });
+  }
+
+  private static int followedColumnHits() throws Exception {
+    String queryFilter =
+        """
+        {"query":{"bool":{"must":[{"term":{"followers":"%s"}},{"term":{"table.id":"%s"}}]}}}"""
+            .formatted(adminUser.getId(), ownedTable.getId());
+    JsonNode hits =
+        get(
+            "search/query?q=*&index=column_search_index&size=10&query_filter="
+                + URLEncoder.encode(queryFilter, StandardCharsets.UTF_8),
+            JsonNode.class);
+    return hits.path("hits").path("hits").size();
   }
 }

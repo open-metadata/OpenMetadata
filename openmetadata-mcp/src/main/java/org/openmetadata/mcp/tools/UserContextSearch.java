@@ -91,8 +91,11 @@ final class UserContextSearch {
   static Map<String, Object> followedSummary(
       SubjectContext subjectContext, String userId, int limit) throws IOException {
     ObjectNode followersClause = flatTerms("followers", List.of(userId));
+    // A column's search document copies its table's followers, but a column cannot be followed on
+    // its own: without the exclusion a followed table brings every one of its columns along.
+    ObjectNode notColumns = mustNot(term("entityType", Entity.TABLE_COLUMN));
     Map<String, Object> raw =
-        runSearch(query(List.of(followersClause)), ALL_INDEX, limit, subjectContext);
+        runSearch(query(List.of(followersClause, notColumns)), ALL_INDEX, limit, subjectContext);
     List<Map<String, Object>> entities = parseHits(raw);
     Map<String, Object> summary = new LinkedHashMap<>();
     summary.put("totalCount", parseTotal(raw));
