@@ -56,9 +56,10 @@ describe('Table aliases widget', suiteTimeout(90_000), () => {
       await expect.element(widget()).toBeVisible();
 
       for (const [index, name] of ALIAS_NAMES.entries()) {
-        await expect
-          .element(widget().getByText(name, { exact: true }))
-          .toHaveAttribute('title', ALIASES[index]);
+        const cell = widget().getByText(name, { exact: true });
+
+        await expect.element(cell).toBeVisible();
+        await expect.element(cell).toHaveAttribute('title', ALIASES[index]);
       }
 
       await expect

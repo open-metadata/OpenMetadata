@@ -302,9 +302,20 @@ describe('Pipeline › Executions views', () => {
         )
         .toEqual([0, TASKS.length]);
 
-      const labels = trees().find((tree) => markersOf(tree) === 0);
+      const treegrids = page.getByRole('treegrid', {
+        name: 'Tasks',
+        exact: true,
+      });
       for (const { name } of TASKS) {
-        expect(labels?.textContent).toContain(name);
+        await expect
+          .element(treegrids.getByText(name, { exact: true }))
+          .toBeVisible();
+      }
+      const markers = trees().flatMap((tree) =>
+        Array.from(tree.querySelectorAll('.execution-node-container'))
+      );
+      for (const marker of markers) {
+        await expect.element(page.elementLocator(marker)).toBeVisible();
       }
     },
     scaled(90_000)
@@ -374,8 +385,15 @@ describe('Pipeline › Executions views', () => {
       await expectFailedOnly();
 
       const before = calls.length;
+      // Read before unmounting: the location probe goes with the app.
+      const url = currentUrl();
+
+      expect(new URLSearchParams(url.split('?')[1]).get('taskStatus')).toBe(
+        'Failed'
+      );
+
       await app.unmount();
-      await renderApp(currentUrl());
+      await renderApp(url);
 
       await expect.poll(() => calls.length).toBeGreaterThan(before);
 

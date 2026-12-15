@@ -124,7 +124,7 @@ const serveMetrics = () => {
     http.get('/api/v1/search/aggregate', ({ request }) => {
       const params = new URL(request.url).searchParams;
       const field = params.get('field') ?? '';
-      // The client wraps the raw text in `.*…*`; the server matches that text
+      // The client wraps the raw text in `.*….*`; the server matches that text
       // literally, so escape it before matching here.
       const text = (params.get('value') ?? '').replace(/^\.\*|\.\*$/g, '');
       const include = new RegExp(`^.*${escapeRegExp(text)}.*$`, 'i');
