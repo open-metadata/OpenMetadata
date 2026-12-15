@@ -59,13 +59,16 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.entity.type.CustomProperty;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
+import org.openmetadata.schema.security.credentials.AWSCredentials;
 import org.openmetadata.schema.services.connections.database.ConnectionArguments;
 import org.openmetadata.schema.services.connections.database.ConnectionOptions;
+import org.openmetadata.schema.services.connections.database.DatalakeConnection;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.services.connections.database.RedshiftConnection;
 import org.openmetadata.schema.services.connections.database.SnowflakeConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
+import org.openmetadata.schema.services.connections.database.datalake.S3Config;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -407,17 +410,19 @@ public class DatabaseServiceResourceIT
         createEntity(
             new CreateDatabaseService()
                 .withName(ns.prefix("datalake_csv_escape"))
-                .withServiceType(DatabaseServiceType.Datalake)
+                // By value: databaseServiceType's javaEnums lacks Clickzetta, so the generated
+                // constant names after it are shifted by one.
+                .withServiceType(DatabaseServiceType.fromValue("Datalake"))
                 .withConnection(
                     new DatabaseConnection()
                         .withConfig(
-                            Map.of(
-                                "type",
-                                "Datalake",
-                                "configSource",
-                                Map.of("securityConfig", Map.of("awsRegion", "us-east-1")),
-                                "bucketName",
-                                "pw-bucket"))));
+                            new DatalakeConnection()
+                                .withType(DatalakeConnection.DatalakeType.DATALAKE)
+                                .withConfigSource(
+                                    new S3Config()
+                                        .withSecurityConfig(
+                                            new AWSCredentials().withAwsRegion("us-east-1")))
+                                .withBucketName("pw-bucket"))));
     String escapePath = "/connection/config/csvEscapeChar";
 
     ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
