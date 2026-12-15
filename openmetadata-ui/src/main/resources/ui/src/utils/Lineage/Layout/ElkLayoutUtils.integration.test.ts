@@ -67,6 +67,9 @@ const columnOrder = (nodes: Node[], memberIds: Set<string>) =>
     .sort((a, b) => a.position.y - b.position.y)
     .map((node) => node.id);
 
+// Real elkjs lays out ~70 nodes; shared CI runners exceed the 5 s default.
+const ELK_LAYOUT_TIMEOUT_MS = 30000;
+
 // #40431: ELK reordered each column freely, so a parent's "Load more" landed
 // anywhere among its children and the children were in no particular order.
 describe('getELKLayoutedElements ordering', () => {
@@ -78,84 +81,98 @@ describe('getELKLayoutedElements ordering', () => {
     jest.useFakeTimers();
   });
 
-  it('draws the children of each parent by name with its "Load more" last in the group', async () => {
-    const pad = (index: number) => String(index).padStart(2, '0');
-    const marts = Array.from({ length: 20 }, (_, i) => `svc.db.mart_${pad(i)}`);
-    const aggs = Array.from({ length: 20 }, (_, i) => `svc.db.agg_${pad(i)}`);
-    const bases = Array.from({ length: 5 }, (_, i) => `svc.db.base_${pad(i)}`);
-    const aggParent = marts[3];
-    const baseParent = marts[12];
+  it(
+    'draws the children of each parent by name with its "Load more" last in the group',
+    async () => {
+      const pad = (index: number) => String(index).padStart(2, '0');
+      const marts = Array.from(
+        { length: 20 },
+        (_, i) => `svc.db.mart_${pad(i)}`
+      );
+      const aggs = Array.from({ length: 20 }, (_, i) => `svc.db.agg_${pad(i)}`);
+      const bases = Array.from(
+        { length: 5 },
+        (_, i) => `svc.db.base_${pad(i)}`
+      );
+      const aggParent = marts[3];
+      const baseParent = marts[12];
 
-    const nodes = [
-      tableNode('svc.db.root', true),
-      ...[...marts, ...aggs, ...bases].map((fqn) => tableNode(fqn)),
-      loadMoreNode('svc.db.root'),
-      loadMoreNode(aggParent),
-      loadMoreNode(baseParent),
-    ];
-    const edges = [
-      ...marts.map((fqn) => edge('svc.db.root', fqn)),
-      edge('svc.db.root', 'loadmore_svc.db.root'),
-      ...aggs.map((fqn) => edge(aggParent, fqn)),
-      edge(aggParent, `loadmore_${aggParent}`),
-      ...bases.map((fqn) => edge(baseParent, fqn)),
-      edge(baseParent, `loadmore_${baseParent}`),
-    ];
+      const nodes = [
+        tableNode('svc.db.root', true),
+        ...[...marts, ...aggs, ...bases].map((fqn) => tableNode(fqn)),
+        loadMoreNode('svc.db.root'),
+        loadMoreNode(aggParent),
+        loadMoreNode(baseParent),
+      ];
+      const edges = [
+        ...marts.map((fqn) => edge('svc.db.root', fqn)),
+        edge('svc.db.root', 'loadmore_svc.db.root'),
+        ...aggs.map((fqn) => edge(aggParent, fqn)),
+        edge(aggParent, `loadmore_${aggParent}`),
+        ...bases.map((fqn) => edge(baseParent, fqn)),
+        edge(baseParent, `loadmore_${baseParent}`),
+      ];
 
-    const { nodes: layouted } = await getELKLayoutedElements(
-      shuffle(nodes),
-      shuffle(edges)
-    );
+      const { nodes: layouted } = await getELKLayoutedElements(
+        shuffle(nodes),
+        shuffle(edges)
+      );
 
-    expect(
-      columnOrder(layouted, new Set([...marts, 'loadmore_svc.db.root']))
-    ).toEqual([...marts, 'loadmore_svc.db.root']);
-    expect(
-      columnOrder(
-        layouted,
-        new Set([
-          ...aggs,
-          ...bases,
-          `loadmore_${aggParent}`,
-          `loadmore_${baseParent}`,
-        ])
-      )
-    ).toEqual([
-      ...aggs,
-      `loadmore_${aggParent}`,
-      ...bases,
-      `loadmore_${baseParent}`,
-    ]);
-  });
+      expect(
+        columnOrder(layouted, new Set([...marts, 'loadmore_svc.db.root']))
+      ).toEqual([...marts, 'loadmore_svc.db.root']);
+      expect(
+        columnOrder(
+          layouted,
+          new Set([
+            ...aggs,
+            ...bases,
+            `loadmore_${aggParent}`,
+            `loadmore_${baseParent}`,
+          ])
+        )
+      ).toEqual([
+        ...aggs,
+        `loadmore_${aggParent}`,
+        ...bases,
+        `loadmore_${baseParent}`,
+      ]);
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
 
-  it('orders children the way the server pages them: code points, then fqnHash', async () => {
-    const root = 'svc.db.root';
-    // Same-named siblings follow fqnHash, not FQN order; "zeta" comes before
-    // "émile" in code-point order, as the server's keyword sort has it.
-    const children = [
-      tableNode('svc.raw.orders', false, 'b1'),
-      tableNode('svc.staging.orders', false, 'a1'),
-      tableNode('svc.db.émile'),
-      tableNode('svc.db.zeta'),
-    ];
-    const nodes = [tableNode(root, true), ...children, loadMoreNode(root)];
-    const edges = [...children, loadMoreNode(root)].map((child) =>
-      edge(root, child.id)
-    );
+  it(
+    'orders children the way the server pages them: code points, then fqnHash',
+    async () => {
+      const root = 'svc.db.root';
+      // Same-named siblings follow fqnHash, not FQN order; "zeta" comes before
+      // "émile" in code-point order, as the server's keyword sort has it.
+      const children = [
+        tableNode('svc.raw.orders', false, 'b1'),
+        tableNode('svc.staging.orders', false, 'a1'),
+        tableNode('svc.db.émile'),
+        tableNode('svc.db.zeta'),
+      ];
+      const nodes = [tableNode(root, true), ...children, loadMoreNode(root)];
+      const edges = [...children, loadMoreNode(root)].map((child) =>
+        edge(root, child.id)
+      );
 
-    const { nodes: layouted } = await getELKLayoutedElements(
-      shuffle(nodes),
-      edges
-    );
+      const { nodes: layouted } = await getELKLayoutedElements(
+        shuffle(nodes),
+        edges
+      );
 
-    expect(
-      columnOrder(layouted, new Set(nodes.slice(1).map((node) => node.id)))
-    ).toEqual([
-      'svc.staging.orders',
-      'svc.raw.orders',
-      'svc.db.zeta',
-      'svc.db.émile',
-      `loadmore_${root}`,
-    ]);
-  });
+      expect(
+        columnOrder(layouted, new Set(nodes.slice(1).map((node) => node.id)))
+      ).toEqual([
+        'svc.staging.orders',
+        'svc.raw.orders',
+        'svc.db.zeta',
+        'svc.db.émile',
+        `loadmore_${root}`,
+      ]);
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
 });
