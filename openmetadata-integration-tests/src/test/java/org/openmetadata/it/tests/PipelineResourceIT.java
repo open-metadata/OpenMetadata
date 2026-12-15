@@ -297,6 +297,20 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
   }
 
   @Test
+  void post_pipelineWithEmptyTaskName_400(TestNamespace ns) {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+
+    CreatePipeline request = new CreatePipeline();
+    request.setName(ns.prefix("pipeline_empty_task_name"));
+    request.setService(service.getFullyQualifiedName());
+    request.setTasks(List.of(new Task().withName("")));
+
+    InvalidRequestException rejected =
+        assertThrows(InvalidRequestException.class, () -> createEntity(request));
+    assertEquals(400, rejected.getStatusCode());
+  }
+
+  @Test
   void post_pipelineWithSourceUrl_200_OK(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     PipelineService service = PipelineServiceTestFactory.createAirflow(ns);

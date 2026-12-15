@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
@@ -38,6 +40,8 @@ import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.LineageDetails;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 
 /**
  * Integration tests for the pipeline-as-annotator lineage scenario.
@@ -202,7 +206,57 @@ public class LineagePipelineAnnotatorIT {
         "MessagingService should still be reachable downstream via the pipeline service");
   }
 
+  /**
+   * The platform lineage service view (the Lineage page's "Service" tab) draws the same routing:
+   * the database service feeds the pipeline service, the pipeline service feeds the messaging
+   * service, and no edge joins the two directly.
+   */
+  @Test
+  void platformServiceView_RoutesThroughPipelineService() {
+    String db = dbService.getId().toString();
+    String pipe = pipelineService.getId().toString();
+    String messaging = messagingService.getId().toString();
+    Awaitility.await("service view routes through the pipeline service")
+        .atMost(Duration.ofSeconds(90))
+        .pollInterval(Duration.ofSeconds(3))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              Set<String> intoPipeline = platformServiceEdgesInto(pipe);
+              Set<String> intoMessaging = platformServiceEdgesInto(messaging);
+              assertTrue(intoPipeline.contains(db + "->" + pipe), intoPipeline.toString());
+              assertTrue(intoMessaging.contains(pipe + "->" + messaging), intoMessaging.toString());
+              assertFalse(intoMessaging.contains(db + "->" + messaging), intoMessaging.toString());
+            });
+  }
+
   // --- Helpers ---
+
+  /** The "fromId->toId" pairs of the service view's edges, filtered to one service node. */
+  private Set<String> platformServiceEdgesInto(String serviceId) throws Exception {
+    String filter =
+        "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"id.keyword\":\"" + serviceId + "\"}}]}}}";
+    RequestOptions options =
+        RequestOptions.builder()
+            .queryParam("view", "service")
+            .queryParam("query_filter", filter)
+            .build();
+    JsonNode result =
+        MAPPER.readTree(
+            client
+                .getHttpClient()
+                .executeForString(HttpMethod.GET, "/v1/lineage/getPlatformLineage", null, options));
+    Set<String> pairs = new HashSet<>();
+    for (String side : List.of("upstreamEdges", "downstreamEdges")) {
+      for (JsonNode edge : result.path(side)) {
+        pairs.add(
+            edge.path("fromEntity").path("id").asText()
+                + "->"
+                + edge.path("toEntity").path("id").asText());
+      }
+    }
+    return pairs;
+  }
 
   private JsonNode searchLineageNodes(String fqn, String type, int upDepth, int downDepth)
       throws Exception {

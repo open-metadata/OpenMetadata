@@ -20,6 +20,8 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
@@ -27,6 +29,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.tests.CreateTestSuite;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -42,6 +45,7 @@ import org.openmetadata.service.Entity;
 public class TestSuiteReindexIT {
 
   private static final String TEST_SUITE_INDEX = "openmetadata_test_suite_search_index";
+  private static final String TABLE_INDEX = "openmetadata_table_search_index";
   private static final Set<String> SUCCESS_STATUSES = Set.of("success", "completed");
 
   private static ServerHandle server;
@@ -63,22 +67,59 @@ public class TestSuiteReindexIT {
             .testSuites()
             .create(new CreateTestSuite().withName(ns.prefix("empty_logical_suite")));
 
-    reindexTestSuites();
+    reindex(Map.of("entities", List.of(Entity.TEST_SUITE)));
 
+    awaitIndexed(TEST_SUITE_INDEX, emptySuite.getId());
+  }
+
+  /**
+   * A run scoped to tables with its own batch size (what the Search Indexing app's "Run now" sends
+   * after the configuration is narrowed to Table) completes and writes the table back to the table
+   * index. Creating the table indexes it live, so its doc is removed first: only the run can bring
+   * it back.
+   */
+  @Test
+  void reindexScopedToTablesWithBatchSizeSucceeds(TestNamespace ns) throws Exception {
+    assumeFalse(
+        TestSuiteBootstrap.isK8sEnabled(), "App trigger not compatible with K8s pipeline backend");
+    assumeFalse(
+        OssTestServer.isExternalMode(),
+        "Reads the table index through the embedded search container, unsupported in external mode");
+    Table table =
+        TableTestFactory.createSimple(
+            ns, DatabaseSchemaTestFactory.createSimple(ns).getFullyQualifiedName());
+    awaitIndexed(TABLE_INDEX, table.getId());
+    removeDoc(TABLE_INDEX, table.getId());
+
+    reindex(Map.of("entities", List.of(Entity.TABLE), "batchSize", 100));
+
+    awaitIndexed(TABLE_INDEX, table.getId());
+  }
+
+  private static void removeDoc(String index, UUID id) throws Exception {
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
-      Awaitility.await("empty logical suite present in the promoted test suite index")
-          .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(2))
-          .ignoreExceptions()
-          .untilAsserted(() -> assertEquals(1, countDocsWithId(searchClient, emptySuite.getId())));
+      Request request = new Request("POST", "/" + index + "/_delete_by_query");
+      request.addParameter("refresh", "true");
+      request.setJsonEntity("{\"query\": {\"term\": {\"_id\": \"%s\"}}}".formatted(id));
+      searchClient.performRequest(request);
+      assertEquals(0, countDocsWithId(searchClient, index, id));
     }
   }
 
-  private static void reindexTestSuites() {
+  private static void awaitIndexed(String index, UUID id) throws Exception {
+    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      Awaitility.await(id + " present in the promoted " + index)
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(2))
+          .ignoreExceptions()
+          .untilAsserted(() -> assertEquals(1, countDocsWithId(searchClient, index, id)));
+    }
+  }
+
+  private static void reindex(Map<String, Object> config) {
     long triggeredAt = System.currentTimeMillis();
-    ReindexHelpers.triggerSearchIndexWithConfigWhenIdle(
-        server, Map.of("entities", List.of(Entity.TEST_SUITE)), Duration.ofMinutes(2));
-    Awaitility.await("test suite reindex completion")
+    ReindexHelpers.triggerSearchIndexWithConfigWhenIdle(server, config, Duration.ofMinutes(2));
+    Awaitility.await(config + " reindex completion")
         .atMost(ReindexHelpers.reindexTimeout())
         .pollInterval(Duration.ofSeconds(5))
         .until(
@@ -86,12 +127,13 @@ public class TestSuiteReindexIT {
                 ReindexHelpers.freshRunIsTerminal(
                     server, ReindexHelpers.SEARCH_INDEX_APP, triggeredAt));
     String status = ReindexHelpers.latestRunStatus(server, ReindexHelpers.SEARCH_INDEX_APP);
-    assertTrue(SUCCESS_STATUSES.contains(status), "test suite reindex ended with " + status);
+    assertTrue(SUCCESS_STATUSES.contains(status), config + " reindex ended with " + status);
   }
 
-  private static int countDocsWithId(Rest5Client searchClient, UUID id) throws Exception {
-    searchClient.performRequest(new Request("POST", "/" + TEST_SUITE_INDEX + "/_refresh"));
-    Request request = new Request("POST", "/" + TEST_SUITE_INDEX + "/_count");
+  private static int countDocsWithId(Rest5Client searchClient, String index, UUID id)
+      throws Exception {
+    searchClient.performRequest(new Request("POST", "/" + index + "/_refresh"));
+    Request request = new Request("POST", "/" + index + "/_count");
     request.setJsonEntity("{\"query\": {\"term\": {\"_id\": \"%s\"}}}".formatted(id));
     String body =
         new String(
