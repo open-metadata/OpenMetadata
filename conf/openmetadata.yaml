@@ -450,6 +450,10 @@ configSource:
   confirmProviderChange: ${SECURITY_CONFIG_SOURCE_CONFIRM_PROVIDER_CHANGE:-false}
   watchIntervalSeconds: ${CONFIG_SOURCE_WATCH_INTERVAL_SECONDS:-10}
 
+mcpConfiguration:
+  # Tool calls one user may make a minute on each server; 0 turns the limit off.
+  toolCallsPerMinute: ${MCP_TOOL_CALLS_PER_MINUTE:-120}
+
 appConfiguration:
   # Tenant default app mode ("ai" or "classic") for users who have not chosen one.
   # Admins change it at runtime; user and persona app mode still win over it.
