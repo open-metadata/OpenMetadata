@@ -1527,6 +1527,47 @@ class DistributedSearchIndexExecutorTest {
         0L);
   }
 
+  /**
+   * An OutOfMemoryError in a partition worker ended its task inside an executor whose Future
+   * nobody read: nothing was logged and the job stayed RUNNING until the sweep called it
+   * abandoned. The first such error fails the job with its cause and stops the run.
+   */
+  @Test
+  void aWorkerKilledByAnErrorFailsTheJobWithItsCause() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    when(partitionDAO.getAggregatedStats(jobId.toString())).thenReturn(null);
+
+    invokePrivate(
+        "onWorkerDied",
+        new Class<?>[] {UUID.class, int.class, Throwable.class},
+        jobId,
+        2,
+        new OutOfMemoryError("Java heap space"));
+    invokePrivate(
+        "onWorkerDied",
+        new Class<?>[] {UUID.class, int.class, Throwable.class},
+        jobId,
+        3,
+        new OutOfMemoryError("Java heap space"));
+
+    verify(jobDAO, times(1))
+        .update(
+            eq(jobId.toString()),
+            eq(IndexJobStatus.FAILED.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            isNull(),
+            isNull(),
+            anyLong(),
+            anyLong(),
+            eq(
+                "Reindex worker died on server "
+                    + SERVER_ID
+                    + ": java.lang.OutOfMemoryError: Java heap space"));
+    assertTrue(executor.isStopped());
+  }
+
   @Test
   void markJobAsFailedDueToLostLockUsesZeroCountsWhenStatsMissing() throws Exception {
     UUID jobId = UUID.randomUUID();

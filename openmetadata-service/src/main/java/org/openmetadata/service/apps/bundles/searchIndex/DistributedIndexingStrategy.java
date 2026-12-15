@@ -47,6 +47,8 @@ public class DistributedIndexingStrategy {
 
   private final CompositeProgressListener listeners = new CompositeProgressListener();
   private final AtomicReference<Stats> currentStats = new AtomicReference<>();
+  // Entities the last promotion sweep left on their pre-reindex index, named in the job's error.
+  private Set<String> unpromotedEntities = Set.of();
 
   private volatile DistributedSearchIndexExecutor distributedExecutor;
   private volatile BulkSink searchIndexSink;
@@ -188,7 +190,8 @@ public class DistributedIndexingStrategy {
 
     // Promotion sweep is done; flip the job from PROMOTING to its terminal status. The job stayed
     // non-terminal until now, so the pod was not torn down mid-promotion.
-    distributedExecutor.markPromotionComplete(distributedJob.getId(), allPromoted);
+    distributedExecutor.markPromotionComplete(
+        distributedJob.getId(), allPromoted, unpromotedEntities);
 
     ExecutionResult.Status resultStatus = determineStatus(stats);
     if (!allPromoted && resultStatus == ExecutionResult.Status.COMPLETED) {
@@ -343,12 +346,17 @@ public class DistributedIndexingStrategy {
 
     double minRatio =
         config != null ? config.minSuccessRatio() : RatioPromotionPolicy.DEFAULT_MIN_SUCCESS_RATIO;
-    return new DistributedReindexFinalizer(
+    DistributedReindexFinalizer finalizer =
+        new DistributedReindexFinalizer(
             indexPromotionHandler,
             stagedIndexContext,
             new RatioPromotionPolicy(minRatio),
-            () -> LocalReindexRegistry.recordProgress(jobId))
-        .finalizeRemainingEntities(getPromotedEntities(), getFinalEntityStats(), finalSuccess);
+            () -> LocalReindexRegistry.recordProgress(jobId));
+    boolean allPromoted =
+        finalizer.finalizeRemainingEntities(
+            getPromotedEntities(), getFinalEntityStats(), finalSuccess);
+    unpromotedEntities = finalizer.unpromotedEntities();
+    return allPromoted;
   }
 
   private StepStats getColumnStats() {

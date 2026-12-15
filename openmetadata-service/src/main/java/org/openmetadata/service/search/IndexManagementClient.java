@@ -163,6 +163,8 @@ public interface IndexManagementClient {
    *     a nested object (NOT dot notation) — the typed {@code IndexSettings._DESERIALIZER}
    *     does not parse {@code "translog.durability"} keys. Implementations bind this to the
    *     search client's {@code IndexSettings} type and submit via {@code PutIndicesSettings}.
+   * @throws IllegalStateException if the settings could not be applied, so a caller that must not
+   *     go on without them (restoring live settings before promotion) can retry or stop
    */
   default void updateIndexSettings(String indexName, String settingsJson) {
     throw new UnsupportedOperationException(

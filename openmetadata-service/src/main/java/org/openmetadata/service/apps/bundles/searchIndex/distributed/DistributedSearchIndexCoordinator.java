@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -1009,23 +1010,59 @@ public class DistributedSearchIndexCoordinator {
    * PROMOTING, so it is idempotent and safe if another server already terminalized the job.
    */
   public void markPromotionComplete(UUID jobId, boolean allPromoted) {
+    markPromotionComplete(jobId, allPromoted, Set.of());
+  }
+
+  /**
+   * Records the run's outcome once promotion is done. Entities whose staged index could not be
+   * promoted are named in the job's error, since they still serve their pre-reindex index.
+   *
+   * <p>Also records the outcome over a FAILED status the orphan sweep wrote while this coordinator
+   * was still promoting: the sweep judged the job by its database heartbeat, which can stall while
+   * this server works, so its "abandoned" was wrong.
+   */
+  public void markPromotionComplete(
+      UUID jobId, boolean allPromoted, Set<String> unpromotedEntities) {
     SearchIndexJobDAO jobDAO = collectionDAO.searchIndexJobDAO();
     SearchIndexJobRecord jobRecord = jobDAO.findById(jobId.toString());
-    if (jobRecord == null || recordToJob(jobRecord).getStatus() != IndexJobStatus.PROMOTING) {
+    if (jobRecord == null) {
+      return;
+    }
+    SearchIndexJob job = recordToJob(jobRecord);
+    boolean wronglyAbandoned =
+        job.getStatus() == IndexJobStatus.FAILED
+            && JobRecoveryManager.isAbandonment(job.getErrorMessage());
+    if (job.getStatus() != IndexJobStatus.PROMOTING && !wronglyAbandoned) {
       return;
     }
 
+    boolean promotedEverything = allPromoted && unpromotedEntities.isEmpty();
     IndexJobStatus finalStatus =
-        allPromoted && !hasFailedOrCancelledPartitions(jobId)
+        promotedEverything && !hasFailedOrCancelledPartitions(jobId)
             ? IndexJobStatus.COMPLETED
             : IndexJobStatus.COMPLETED_WITH_ERRORS;
+    String errorMessage =
+        unpromotedEntities.isEmpty()
+            ? (wronglyAbandoned ? null : job.getErrorMessage())
+            : String.format(
+                "Promotion failed for %s; these entities still serve their pre-reindex index",
+                new TreeSet<>(unpromotedEntities));
 
-    writeJobStatusWithStats(jobDAO, recordToJob(jobRecord), finalStatus, true);
+    writeJobStatusWithStats(
+        jobDAO, job.toBuilder().errorMessage(errorMessage).build(), finalStatus, true);
+    if (wronglyAbandoned) {
+      LOG.warn(
+          "Job {} was marked abandoned while this server was still promoting it; recording its "
+              + "real outcome {}",
+          jobId,
+          finalStatus);
+    }
     LOG.info(
-        "Job {} promotion finished, status -> {} (allPromoted={})",
+        "Job {} promotion finished, status -> {} (allPromoted={}, unpromoted={})",
         jobId,
         finalStatus,
-        allPromoted);
+        allPromoted,
+        unpromotedEntities);
   }
 
   /**

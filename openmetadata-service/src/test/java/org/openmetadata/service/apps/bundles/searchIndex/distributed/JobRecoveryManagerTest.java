@@ -17,9 +17,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -36,6 +39,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -68,7 +72,7 @@ class JobRecoveryManagerTest {
   private ServerIdentityResolver mockServerIdentityResolver;
 
   private static final String TEST_SERVER_ID = "test-server-1";
-  private static final String ABANDONED_JOB_ERROR = "Job abandoned due to server crash or shutdown";
+  private static final String ABANDONED_JOB_PREFIX = "Job abandoned: no heartbeat";
 
   @BeforeEach
   void setUp() {
@@ -180,7 +184,7 @@ class JobRecoveryManagerTest {
                     jobId.toString(), IndexJobStatus.RUNNING.name(), jobRecord.updatedAt())),
             eq(new RecordCounts(5000, 4900, 100)),
             anyLong(),
-            eq(ABANDONED_JOB_ERROR));
+            argThat(message -> message.startsWith(ABANDONED_JOB_PREFIX)));
     verify(partitionDAO).cancelPendingPartitions(jobId.toString());
     verify(lockDAO).releaseLock("SEARCH_REINDEX_LOCK", jobId.toString());
   }
@@ -721,6 +725,121 @@ class JobRecoveryManagerTest {
       assertEquals(1, result.orphanedJobsFound());
       assertEquals(1, result.jobsMarkedFailed());
     }
+  }
+
+  /**
+   * The abandon error is all that is left to explain a failed run: the lock row it describes is
+   * replaced once the sweep takes the lock. It names who last renewed the lock and how far the
+   * partitions got.
+   */
+  @Test
+  void testStartupRecovery_AbandonErrorSaysWhoLastRenewedTheLockAndHowFarPartitionsGot() {
+    UUID jobId = UUID.randomUUID();
+    long now = System.currentTimeMillis();
+    stubStalledLongRunningJob(jobId, now);
+    SearchIndexPartitionRecord completed =
+        createPartitionRecord(jobId, UUID.randomUUID(), PartitionStatus.COMPLETED);
+    SearchIndexPartitionRecord processing =
+        createPartitionRecord(jobId, UUID.randomUUID(), PartitionStatus.PROCESSING);
+    when(partitionDAO.findByJobId(jobId.toString())).thenReturn(List.of(completed, processing));
+
+    recoveryManager.performStartupRecovery();
+
+    ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+    verify(jobDAO).failIfUnchanged(any(), any(), anyLong(), reason.capture());
+    assertTrue(
+        reason.getValue().startsWith(ABANDONED_JOB_PREFIX + " for 11 min"), reason.getValue());
+    assertTrue(
+        reason
+            .getValue()
+            .contains("reindex lock last renewed by " + TEST_SERVER_ID + " 12 min ago"),
+        reason.getValue());
+    assertTrue(
+        reason
+            .getValue()
+            .contains("partitions 1/2 completed, still processing on " + TEST_SERVER_ID),
+        reason.getValue());
+  }
+
+  @Test
+  void aJobThisServerCoordinatesIsFailedWithTheShutdownAsItsReason() {
+    UUID jobId = UUID.randomUUID();
+    SearchIndexJobRecord jobRecord = createJobRecord(jobId, IndexJobStatus.RUNNING);
+    when(jobDAO.findById(jobId.toString())).thenReturn(jobRecord);
+    stubFailIfUnchanged(1);
+
+    assertTrue(recoveryManager.failInterruptedJob(jobId, "Reindex interrupted: server shut down"));
+
+    verify(jobDAO)
+        .failIfUnchanged(any(), any(), anyLong(), eq("Reindex interrupted: server shut down"));
+    verify(lockDAO).releaseLock("SEARCH_REINDEX_LOCK", jobId.toString());
+  }
+
+  @Test
+  void aServerShuttingDownHandsBackOnlyItsOwnPartitionsWithoutSpendingARetry() {
+    UUID jobId = UUID.randomUUID();
+    UUID mine = UUID.randomUUID();
+    SearchIndexPartitionRecord ownPartition =
+        createPartitionRecord(jobId, mine, PartitionStatus.PROCESSING);
+    SearchIndexPartitionRecord peerPartition =
+        new SearchIndexPartitionRecord(
+            UUID.randomUUID().toString(),
+            jobId.toString(),
+            "table",
+            1,
+            5000,
+            10000,
+            5000,
+            7500,
+            50,
+            PartitionStatus.PROCESSING.name(),
+            6000,
+            1000,
+            1000,
+            0,
+            "other-server",
+            1L,
+            1L,
+            null,
+            1L,
+            null,
+            0,
+            0L);
+    when(partitionDAO.findByJobIdAndStatus(jobId.toString(), PartitionStatus.PROCESSING.name()))
+        .thenReturn(List.of(ownPartition, peerPartition));
+
+    assertEquals(1, recoveryManager.releasePartitionsOf(jobId, TEST_SERVER_ID));
+
+    verify(partitionDAO)
+        .update(
+            eq(mine.toString()),
+            eq(PartitionStatus.PENDING.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            isNull(),
+            isNull(),
+            isNull(),
+            isNull(),
+            anyLong(),
+            eq("Released by server " + TEST_SERVER_ID + " on shutdown"),
+            eq(0));
+    verify(partitionDAO, never())
+        .update(
+            eq(peerPartition.id()),
+            anyString(),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            any(),
+            anyInt());
   }
 
   /** A job started six hours ago whose updatedAt is 11 minutes old and whose lock has expired. */

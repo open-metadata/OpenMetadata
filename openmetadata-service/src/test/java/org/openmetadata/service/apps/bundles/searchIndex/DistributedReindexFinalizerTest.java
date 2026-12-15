@@ -24,6 +24,32 @@ class DistributedReindexFinalizerTest {
       RatioPromotionPolicy.withDefaultThreshold();
 
   @Test
+  void entitiesThatCouldNotBePromotedAreNamedAndEveryAttemptCountsAsProgress() {
+    RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
+    org.mockito.Mockito.when(
+            indexPromotionHandler.finalizeReindex(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean()))
+        .thenAnswer(
+            invocation ->
+                !"container"
+                    .equals(((EntityReindexContext) invocation.getArgument(0)).getEntityType()));
+    java.util.concurrent.atomic.AtomicInteger attempts =
+        new java.util.concurrent.atomic.AtomicInteger();
+
+    DistributedReindexFinalizer finalizer =
+        new DistributedReindexFinalizer(
+            indexPromotionHandler,
+            stagedContext("container", "pipeline"),
+            DEFAULT_POLICY,
+            attempts::incrementAndGet);
+    boolean allPromoted = finalizer.finalizeRemainingEntities(Set.of(), Map.of(), true);
+
+    org.junit.jupiter.api.Assertions.assertFalse(allPromoted);
+    assertEquals(Set.of("container"), finalizer.unpromotedEntities());
+    assertEquals(2, attempts.get());
+  }
+
+  @Test
   void finalizeRemainingEntitiesPromotesColumnOnceWhenTableAndColumnRemain() {
     RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
     ReindexContext stagedIndexContext = stagedContext(Entity.TABLE, Entity.TABLE_COLUMN);

@@ -16,6 +16,7 @@ package org.openmetadata.service.apps.bundles.searchIndex;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
@@ -30,6 +31,7 @@ class DistributedReindexFinalizer {
   private final ReindexContext stagedIndexContext;
   private final PromotionPolicy promotionPolicy;
   private final Runnable entityFinalized;
+  private final Set<String> unpromotedEntities = new TreeSet<>();
 
   DistributedReindexFinalizer(
       RecreateIndexHandler indexPromotionHandler,
@@ -51,6 +53,11 @@ class DistributedReindexFinalizer {
     this.stagedIndexContext = stagedIndexContext;
     this.promotionPolicy = promotionPolicy;
     this.entityFinalized = entityFinalized;
+  }
+
+  /** Entities whose staged index this finalizer could not put into service. */
+  Set<String> unpromotedEntities() {
+    return Set.copyOf(unpromotedEntities);
   }
 
   boolean finalizeRemainingEntities(
@@ -125,6 +132,7 @@ class DistributedReindexFinalizer {
         boolean promoted = finalizeEntityReindex(entityType, entitySuccess);
         if (!promoted) {
           allPromoted = false;
+          unpromotedEntities.add(entityType);
           LOG.error(
               "Finalizer could not promote staged index for entity '{}'; it may still be served "
                   + "by the stale pre-reindex index",
@@ -135,6 +143,7 @@ class DistributedReindexFinalizer {
         }
       } catch (Exception ex) {
         allPromoted = false;
+        unpromotedEntities.add(entityType);
         LOG.error("Failed to finalize reindex for entity: {}", entityType, ex);
       } finally {
         entityFinalized.run();
@@ -157,6 +166,9 @@ class DistributedReindexFinalizer {
       LOG.info("Promoted column index (tableSuccess={}, promoted={})", tableSuccess, promoted);
     } catch (Exception ex) {
       LOG.error("Failed to promote column index", ex);
+    }
+    if (!promoted) {
+      unpromotedEntities.add(Entity.TABLE_COLUMN);
     }
     return promoted;
   }

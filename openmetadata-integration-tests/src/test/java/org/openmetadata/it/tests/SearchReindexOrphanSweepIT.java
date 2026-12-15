@@ -97,7 +97,9 @@ public class SearchReindexOrphanSweepIT {
 
     final SearchIndexJobRecord job = job(jobId);
     assertEquals(IndexJobStatus.FAILED.name(), job.status());
-    assertEquals("Job abandoned due to server crash or shutdown", job.errorMessage());
+    assertTrue(
+        job.errorMessage().startsWith("Job abandoned: no heartbeat for 15 min"),
+        job.errorMessage());
   }
 
   /**

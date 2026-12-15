@@ -14,6 +14,7 @@
 package org.openmetadata.service.apps.bundles.searchIndex.distributed;
 
 import io.dropwizard.lifecycle.Managed;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -123,6 +124,8 @@ public class DistributedJobParticipant implements Managed {
   @Override
   public void stop() {
     if (running.compareAndSet(true, false)) {
+      // Read before the participant thread stops and closes its own registration.
+      Map<UUID, LocalReindexRegistry.Role> runningHere = LocalReindexRegistry.runningJobs();
       if (orphanJobMonitor != null) {
         orphanJobMonitor.shutdown();
       }
@@ -139,8 +142,46 @@ public class DistributedJobParticipant implements Managed {
         }
       }
       notifier.stop();
+      handOverOnShutdown(runningHere);
       LOG.info("Stopped distributed job participant on server {}", serverId);
     }
+  }
+
+  /**
+   * On a graceful shutdown, says what happened to the reindex jobs this server was running instead
+   * of leaving the orphan sweep to report "abandoned" ten minutes later. A job this server
+   * coordinates is failed with the shutdown as its reason: nothing else would promote its staged
+   * indexes. Partitions this server was processing for another server's job go back to PENDING
+   * so that server claims them now.
+   */
+  void handOverOnShutdown(Map<UUID, LocalReindexRegistry.Role> runningHere) {
+    if (runningHere.isEmpty()) {
+      return;
+    }
+    JobRecoveryManager recoveryManager = new JobRecoveryManager(collectionDAO);
+    runningHere.forEach(
+        (jobId, role) -> {
+          try {
+            if (role == LocalReindexRegistry.Role.COORDINATOR) {
+              boolean failed =
+                  recoveryManager.failInterruptedJob(
+                      jobId,
+                      "Reindex interrupted: server "
+                          + serverId
+                          + " shut down while coordinating it");
+              LOG.info(
+                  "Shutdown: failed reindex job {} this server coordinated: {}", jobId, failed);
+            } else {
+              int released = recoveryManager.releasePartitionsOf(jobId, serverId);
+              LOG.info(
+                  "Shutdown: released {} partitions of reindex job {} for other servers",
+                  released,
+                  jobId);
+            }
+          } catch (Exception e) {
+            LOG.warn("Shutdown: could not hand over reindex job {}", jobId, e);
+          }
+        });
   }
 
   /**
@@ -228,6 +269,13 @@ public class DistributedJobParticipant implements Managed {
                 () -> {
                   try {
                     processJobPartitions(job);
+                  } catch (Throwable t) {
+                    // An uncaught error on a virtual thread is lost unless it is logged here.
+                    LOG.error(
+                        "Participant thread for job {} on server {} died",
+                        job.getId(),
+                        serverId,
+                        t);
                   } finally {
                     currentJobId = null;
                     if (notifier instanceof PollingJobNotifier pollingNotifier) {

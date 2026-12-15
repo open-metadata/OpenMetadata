@@ -15,7 +15,11 @@ package org.openmetadata.service.apps.bundles.searchIndex.distributed;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.apps.AppRunInterruption;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -70,7 +74,12 @@ public class JobRecoveryManager {
 
   private static final String SEARCH_INDEX_APP_NAME = "SearchIndexingApplication";
 
-  private static final String ABANDONED_JOB_ERROR = "Job abandoned due to server crash or shutdown";
+  /**
+   * Start of the error written on a job the sweep fails for lack of a heartbeat. The rest of the
+   * message records what the sweep saw, because the lock row it describes is replaced once the
+   * sweep takes the lock.
+   */
+  static final String ABANDONED_JOB_PREFIX = "Job abandoned: no heartbeat";
 
   private final CollectionDAO collectionDAO;
   private final DistributedSearchIndexCoordinator coordinator;
@@ -296,6 +305,53 @@ public class JobRecoveryManager {
     return orphaned;
   }
 
+  /** Whether {@code errorMessage} is the one this sweep writes on a job it found abandoned. */
+  public static boolean isAbandonment(String errorMessage) {
+    return errorMessage != null && errorMessage.startsWith(ABANDONED_JOB_PREFIX);
+  }
+
+  /**
+   * The error for a job failed for lack of a heartbeat, with what the sweep saw: who last renewed
+   * the lock and how far the partitions got. Read before the sweep takes the lock over, which
+   * replaces the row naming the server that held it.
+   */
+  private String describeAbandonment(SearchIndexJob job, long now) {
+    StringBuilder reason =
+        new StringBuilder(
+            String.format(
+                "%s for %d min (a server restart, crash, out-of-memory error or stalled database "
+                    + "can stop it)",
+                ABANDONED_JOB_PREFIX, TimeUnit.MILLISECONDS.toMinutes(now - job.getUpdatedAt())));
+    try {
+      SearchReindexLockDAO.LockInfo lock =
+          collectionDAO.searchReindexLockDAO().getLockInfo(REINDEX_LOCK_KEY);
+      if (lock != null && job.getId().toString().equals(lock.jobId())) {
+        reason.append(
+            String.format(
+                "; reindex lock last renewed by %s %d min ago",
+                lock.serverId(), TimeUnit.MILLISECONDS.toMinutes(now - lock.lastHeartbeat())));
+      }
+      List<SearchIndexPartition> partitions = coordinator.getPartitions(job.getId(), null);
+      if (!partitions.isEmpty()) {
+        long completed =
+            partitions.stream().filter(p -> p.getStatus() == PartitionStatus.COMPLETED).count();
+        reason.append(String.format("; partitions %d/%d completed", completed, partitions.size()));
+        Set<String> processingOn =
+            partitions.stream()
+                .filter(p -> p.getStatus() == PartitionStatus.PROCESSING)
+                .map(SearchIndexPartition::getAssignedServer)
+                .filter(server -> server != null)
+                .collect(Collectors.toCollection(TreeSet::new));
+        if (!processingOn.isEmpty()) {
+          reason.append(", still processing on ").append(String.join(", ", processingOn));
+        }
+      }
+    } catch (Exception e) {
+      LOG.debug("Could not read the lock and partitions of abandoned job {}", job.getId(), e);
+    }
+    return reason.toString();
+  }
+
   /**
    * Whether this server is running the job and it is still making progress here. Its database
    * signals can stall behind a saturated connection pool while its workers keep indexing, so the
@@ -377,9 +433,10 @@ public class JobRecoveryManager {
    * ADR:2026-11-18-the-reindex-orphan-sweep-fails-a-job-only-under-its-lock-and-unchanged.
    */
   private void failAbandonedJob(SearchIndexJob job, RecoveryResult.Builder resultBuilder) {
+    String reason = describeAbandonment(job, System.currentTimeMillis());
     if (coordinator.tryAcquireReindexLock(job.getId())) {
       try {
-        if (failJob(job, ABANDONED_JOB_ERROR)) {
+        if (failJob(job, reason)) {
           resultBuilder.incrementFailed();
         }
       } finally {
@@ -527,6 +584,11 @@ public class JobRecoveryManager {
    * @param partition The partition to reset
    */
   private void resetPartitionForRetry(SearchIndexPartition partition) {
+    resetPartition(partition, "Reset for recovery after server crash", true);
+  }
+
+  private void resetPartition(
+      SearchIndexPartition partition, String reason, boolean countsAsRetry) {
     CollectionDAO.SearchIndexPartitionDAO partitionDAO = collectionDAO.searchIndexPartitionDAO();
 
     partitionDAO.update(
@@ -541,10 +603,45 @@ public class JobRecoveryManager {
         null, // Clear started at
         null, // Clear completed at
         System.currentTimeMillis(),
-        "Reset for recovery after server crash",
-        partition.getRetryCount() + 1);
+        reason,
+        countsAsRetry ? partition.getRetryCount() + 1 : partition.getRetryCount());
 
-    LOG.debug("Reset partition {} for retry", partition.getId());
+    LOG.debug("Reset partition {} to PENDING: {}", partition.getId(), reason);
+  }
+
+  /**
+   * Fails a job this server coordinates because the server is shutting down, with that as the
+   * reason, instead of leaving the sweep to report it as abandoned ten minutes later. Frees the
+   * lock so a new run can start at once.
+   */
+  public boolean failInterruptedJob(UUID jobId, String reason) {
+    SearchIndexJob job = coordinator.getJob(jobId).orElse(null);
+    if (job == null || job.isTerminal()) {
+      return false;
+    }
+    boolean failed = failJob(job, reason);
+    if (failed) {
+      collectionDAO.searchReindexLockDAO().releaseLock(REINDEX_LOCK_KEY, jobId.toString());
+    }
+    return failed;
+  }
+
+  /**
+   * Hands the partitions this server is processing for a job back to PENDING, keeping their
+   * cursors, so a server still running the job claims them instead of waiting for them to go
+   * stale. A graceful release does not count against the partition's retries.
+   */
+  public int releasePartitionsOf(UUID jobId, String releasingServerId) {
+    int released = 0;
+    for (SearchIndexPartition partition :
+        coordinator.getPartitions(jobId, PartitionStatus.PROCESSING)) {
+      if (releasingServerId.equals(partition.getAssignedServer())) {
+        resetPartition(
+            partition, "Released by server " + releasingServerId + " on shutdown", false);
+        released++;
+      }
+    }
+    return released;
   }
 
   /**

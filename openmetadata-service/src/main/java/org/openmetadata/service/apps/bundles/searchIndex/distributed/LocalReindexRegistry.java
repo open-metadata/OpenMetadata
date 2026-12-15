@@ -15,6 +15,7 @@ package org.openmetadata.service.apps.bundles.searchIndex.distributed;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -80,6 +81,12 @@ public final class LocalReindexRegistry {
     if (entry != null) {
       Arrays.stream(threads).filter(t -> t != null).forEach(entry.heartbeatThreads::add);
     }
+  }
+
+  /** The jobs this server is running right now, by role; a copy, safe to iterate. */
+  public static Map<UUID, Role> runningJobs() {
+    return RUNNING.entrySet().stream()
+        .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> entry.getValue().role));
   }
 
   public static Optional<Activity> activity(UUID jobId) {

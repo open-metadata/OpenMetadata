@@ -646,8 +646,8 @@ public class ElasticSearchIndexManager implements IndexManagementClient {
   @Override
   public void updateIndexSettings(String indexName, String settingsJson) {
     if (!isClientAvailable) {
-      LOG.error("ElasticSearch client is not available. Cannot update settings for {}.", indexName);
-      return;
+      throw new IllegalStateException(
+          "ElasticSearch client is not available. Cannot update settings for " + indexName);
     }
     if (settingsJson == null || settingsJson.isBlank()) {
       LOG.debug("No settings to apply for index {}, skipping.", indexName);
@@ -668,7 +668,8 @@ public class ElasticSearchIndexManager implements IndexManagementClient {
           response.acknowledged(),
           settingsJson);
     } catch (Exception e) {
-      LOG.error("Failed to update settings on index {}: {}", indexName, e.getMessage(), e);
+      throw new IllegalStateException(
+          "Failed to update settings on index " + indexName + ": " + e.getMessage(), e);
     }
   }
 

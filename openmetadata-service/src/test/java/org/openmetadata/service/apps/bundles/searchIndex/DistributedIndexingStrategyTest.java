@@ -749,7 +749,7 @@ class DistributedIndexingStrategyTest {
       assertTrue(registeredWhilePromoting.get());
       assertTrue(LocalReindexRegistry.activity(jobId).isEmpty());
       InOrder promotionThenRelease = inOrder(constructed);
-      promotionThenRelease.verify(constructed).markPromotionComplete(jobId, true);
+      promotionThenRelease.verify(constructed).markPromotionComplete(jobId, true, Set.of());
       promotionThenRelease.verify(constructed).finishRun();
     }
   }

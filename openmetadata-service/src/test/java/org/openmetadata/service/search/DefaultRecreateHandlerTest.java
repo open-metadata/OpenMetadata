@@ -7,20 +7,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -38,6 +43,18 @@ import org.openmetadata.service.search.vector.VectorIndexService;
 @DisplayName("DefaultRecreateHandler Tests")
 class DefaultRecreateHandlerTest {
   private static final String STAGED_CHUNKS = "data_asset_embeddings_chunks_g1700000000000";
+
+  private AutoCloseable promotionRetry;
+
+  @BeforeEach
+  void retryPromotionStepsWithoutWaiting() {
+    promotionRetry = DefaultRecreateHandler.usePromotionBackoffForTesting(Duration.ofMillis(1));
+  }
+
+  @AfterEach
+  void restorePromotionBackoff() throws Exception {
+    promotionRetry.close();
+  }
 
   @Nested
   @DisplayName("promoteEntityIndex Tests")
@@ -1681,6 +1698,138 @@ class DefaultRecreateHandlerTest {
       org.openmetadata.schema.utils.JsonUtils.readTree(json);
       assertTrue(json.contains("\\\"")); // escaped quote present
       assertTrue(json.contains("\\\\")); // escaped backslash present
+    }
+  }
+
+  /**
+   * A reindex that finished indexing failed to promote because the search cluster was slow when
+   * promotion ran: the settings revert, the index listing and the alias swap each failed once and
+   * the entity kept serving its pre-reindex index. Each step is now retried, and the alias never
+   * moves on the strength of a step that did not complete.
+   */
+  @Nested
+  @DisplayName("Promotion against an unsteady search cluster")
+  class PromotionRetryTests {
+    private static final String STAGED = "table_search_index_rebuild_new";
+    private static final String OLD = "table_search_index_rebuild_old";
+
+    private AliasState aliasState;
+    private SearchClient client;
+
+    @BeforeEach
+    void servingOldIndexWithStagedReady() {
+      aliasState = new AliasState();
+      aliasState.put(OLD, new HashSet<>(Set.of("table", "table_search_index", "all")));
+      aliasState.put(STAGED, new HashSet<>());
+      client = aliasState.toMock();
+    }
+
+    @Test
+    void aListingThatFailsTwiceIsRetriedAndThePromotionGoesThrough() {
+      when(client.listIndicesByPrefix("table_search_index"))
+          .thenThrow(new IllegalStateException("listing timed out"))
+          .thenThrow(new IllegalStateException("listing timed out"))
+          .thenReturn(Set.of(OLD, STAGED));
+
+      assertTrue(promote(new DefaultRecreateHandler()));
+
+      verify(client, times(3)).listIndicesByPrefix("table_search_index");
+      assertTrue(aliasState.deletedIndices.contains(OLD));
+    }
+
+    @Test
+    void anAliasSwapTheClusterRejectsUntilItRecoversStillPromotes() {
+      when(client.swapAliases(anySet(), anyString(), anySet(), anySet()))
+          .thenReturn(false, false, true);
+
+      assertTrue(promote(new DefaultRecreateHandler()));
+
+      verify(client, times(3)).swapAliases(anySet(), eq(STAGED), anySet(), anySet());
+      assertTrue(aliasState.deletedIndices.contains(OLD));
+    }
+
+    @Test
+    void aListingWithoutTheStagedIndexIsNotTrustedSoNoAliasMoves() {
+      when(client.listIndicesByPrefix("table_search_index")).thenReturn(Set.of());
+
+      assertFalse(promote(new DefaultRecreateHandler()));
+
+      verify(client, never()).swapAliases(anySet(), anyString(), anySet(), anySet());
+      assertTrue(aliasState.indexAliases.get(OLD).contains("table"));
+      assertFalse(aliasState.deletedIndices.contains(OLD));
+    }
+
+    @Test
+    void noAliasMovesWhileLiveSettingsCannotBeRestoredOnTheStagedIndex() {
+      doThrow(new IllegalStateException("cluster unavailable"))
+          .when(client)
+          .updateIndexSettings(eq(STAGED), anyString());
+      DefaultRecreateHandler handler =
+          new DefaultRecreateHandler()
+              .withJobData(
+                  new org.openmetadata.schema.system.EventPublisherJob()
+                      .withBulkIndexSettings(
+                          new org.openmetadata.schema.system.BulkIndexOverrides()
+                              .withRefreshInterval("-1")
+                              .withNumberOfReplicas(0)));
+
+      assertFalse(promote(handler));
+
+      verify(client, times(DefaultRecreateHandler.PROMOTION_ATTEMPTS))
+          .updateIndexSettings(eq(STAGED), anyString());
+      verify(client, never()).swapAliases(anySet(), anyString(), anySet(), anySet());
+      assertTrue(aliasState.indexAliases.get(OLD).contains("table"));
+      assertFalse(aliasState.deletedIndices.contains(STAGED));
+    }
+
+    @Test
+    void finalizingAnEntityRetriesTheSameSteps() {
+      when(client.listIndicesByPrefix("table_search_index"))
+          .thenThrow(new IllegalStateException("listing timed out"))
+          .thenReturn(Set.of(OLD, STAGED));
+      SearchRepository repo = repositoryFor(client);
+
+      boolean promoted;
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getSearchRepository).thenReturn(repo);
+        promoted = new DefaultRecreateHandler().finalizeReindex(context(), true);
+      }
+
+      assertTrue(promoted);
+      assertTrue(aliasState.deletedIndices.contains(OLD));
+    }
+
+    private boolean promote(DefaultRecreateHandler handler) {
+      SearchRepository repo = repositoryFor(client);
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getSearchRepository).thenReturn(repo);
+        return handler.promoteEntityIndex(context(), true);
+      }
+    }
+
+    private SearchRepository repositoryFor(SearchClient searchClient) {
+      SearchRepository repo = mock(SearchRepository.class);
+      when(repo.getSearchClient()).thenReturn(searchClient);
+      // Not reached when promotion stops at the settings revert, before aliases are worked out.
+      lenient().when(repo.getClusterAlias()).thenReturn("");
+      lenient()
+          .when(repo.getIndexMapping("table"))
+          .thenReturn(
+              IndexMapping.builder()
+                  .indexName("table_search_index")
+                  .alias("table")
+                  .parentAliases(List.of("all"))
+                  .childAliases(List.of())
+                  .build());
+      return repo;
+    }
+
+    private EntityReindexContext context() {
+      return EntityReindexContext.builder()
+          .entityType("table")
+          .canonicalIndex("table_search_index")
+          .stagedIndex(STAGED)
+          .build();
     }
   }
 }

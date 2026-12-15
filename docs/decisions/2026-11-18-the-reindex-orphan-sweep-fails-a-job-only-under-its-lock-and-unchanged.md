@@ -1,8 +1,9 @@
 # The reindex orphan sweep fails a job only under the reindex lock, and only if the job is unchanged
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-18 (initial); v2 2026-12-14 (a job running on this server is never
-  failed by this server's sweep; the coordinator keeps its lock through promotion)
+- **Revisions:** v1 2026-11-18 (initial); v2 2026-12-15 (a job running on this server is never
+  failed by this server's sweep; the coordinator keeps its lock through promotion; heartbeats on
+  their own pool; abandonment and shutdown say what happened; promotion steps are retried)
 - **Deciders:** Mohit Yadav
 - **Guard:** `DistributedSearchIndexExecutorTest#createJobRenewsTheJobsOwnLockWhileItsPartitionsAreBuilt`,
   `JobRecoveryManagerTest#testStartupRecovery_LeavesOrphanForALaterSweepWhileTheReindexLockIsHeld`,
@@ -14,6 +15,11 @@
   `DistributedSearchIndexExecutorTest#lockRefreshRenewsThroughTheControlPlaneWhileTheRequestPoolIsStuck`,
   `SearchReindexOrphanSweepIT#sweepSparesAJobThisServerIsStillRunningDespiteItsStaleHeartbeat`,
   `SearchReindexOrphanSweepIT#theControlPlanePoolRenewsTheLockAndHeartbeatsTheJob`,
+  `JobRecoveryManagerTest#testStartupRecovery_AbandonErrorSaysWhoLastRenewedTheLockAndHowFarPartitionsGot`,
+  `DistributedSearchIndexCoordinatorTest#markPromotionCompleteRecordsTheRealOutcomeOverAWrongAbandonment`,
+  `DistributedJobParticipantTest#onShutdownAJobThisServerCoordinatesIsFailedWithTheShutdownAsItsReason`,
+  `DistributedSearchIndexExecutorTest#aWorkerKilledByAnErrorFailsTheJobWithItsCause`,
+  `DefaultRecreateHandlerTest.PromotionRetryTests`,
   `SearchReindexOrphanSweepIT`
 - **Related:** open-metadata/OpenMetadata#38016, open-metadata/OpenMetadata#29547
 
@@ -57,6 +63,20 @@ nothing, so it also cancelled partitions and ended the app run of a job that kep
   pool with a 10-second query timeout (`ReindexControlPlane`), not on the request pool the reindex
   reads from. A write that cannot finish fails, is logged with its duration, and is retried on the
   next loop; a write slower than 5 seconds is logged as a sign the database is saturated.
+- (v2) The sweep's error says what it saw, because the lock row it describes is replaced when the
+  sweep takes the lock: "Job abandoned: no heartbeat for N min …", who last renewed the lock and
+  when, and how many partitions completed and which servers were still processing.
+  `markPromotionComplete` records the coordinator's real outcome over a FAILED status that carries
+  this abandonment error, and names the entities whose staged index could not be promoted.
+- (v2) A server shutting down gracefully says what happened instead of leaving the sweep to report
+  an abandonment: a job it coordinates is failed with the shutdown as the reason and its lock is
+  freed, and partitions it was processing for another server's job go back to PENDING without
+  spending a retry. A partition worker killed by an `Error` fails the job with that error instead
+  of disappearing into an unread `Future`.
+- (v2) Promotion retries each step against the search cluster (restoring live settings, listing
+  the entity's indexes, swapping the aliases) up to six times with backoff, and moves no alias on
+  a step that did not complete: a listing that lacks the staged index is not trusted, and an index
+  whose live settings could not be restored is not put into service.
 
 ## Consequences
 A sweep acting on an old read never overwrites a live coordinator or another server's sweep. A job

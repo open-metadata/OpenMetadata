@@ -1241,4 +1241,115 @@ class DistributedJobParticipantTest {
     field.setAccessible(true);
     return ((AtomicBoolean) field.get(notifier)).get();
   }
+
+  @Test
+  void onShutdownAJobThisServerCoordinatesIsFailedWithTheShutdownAsItsReason() {
+    UUID jobId = UUID.randomUUID();
+    stubRecoveryDaos();
+    when(jobDAO.findById(jobId.toString())).thenReturn(runningJobRecord(jobId));
+    when(jobDAO.failIfUnchanged(any(), any(), anyLong(), org.mockito.ArgumentMatchers.anyString()))
+        .thenReturn(1);
+    participant = new DistributedJobParticipant(collectionDAO, searchRepository, "test-server-1");
+
+    participant.handOverOnShutdown(Map.of(jobId, LocalReindexRegistry.Role.COORDINATOR));
+
+    verify(jobDAO)
+        .failIfUnchanged(
+            any(),
+            any(),
+            anyLong(),
+            eq("Reindex interrupted: server test-server-1 shut down while coordinating it"));
+  }
+
+  @Test
+  void onShutdownPartitionsProcessedHereForAnotherServersJobGoBackToPending() {
+    UUID jobId = UUID.randomUUID();
+    UUID partitionId = UUID.randomUUID();
+    CollectionDAO.SearchIndexPartitionDAO partitionDAO = stubRecoveryDaos();
+    when(partitionDAO.findByJobIdAndStatus(jobId.toString(), PartitionStatus.PROCESSING.name()))
+        .thenReturn(List.of(processingPartitionOf(jobId, partitionId, "test-server-1")));
+    participant = new DistributedJobParticipant(collectionDAO, searchRepository, "test-server-1");
+
+    participant.handOverOnShutdown(Map.of(jobId, LocalReindexRegistry.Role.PARTICIPANT));
+
+    verify(partitionDAO)
+        .update(
+            eq(partitionId.toString()),
+            eq(PartitionStatus.PENDING.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            org.mockito.ArgumentMatchers.isNull(),
+            org.mockito.ArgumentMatchers.isNull(),
+            org.mockito.ArgumentMatchers.isNull(),
+            org.mockito.ArgumentMatchers.isNull(),
+            anyLong(),
+            eq("Released by server test-server-1 on shutdown"),
+            eq(0));
+    verify(jobDAO, never())
+        .failIfUnchanged(any(), any(), anyLong(), org.mockito.ArgumentMatchers.anyString());
+  }
+
+  private CollectionDAO.SearchIndexPartitionDAO stubRecoveryDaos() {
+    CollectionDAO.SearchIndexPartitionDAO partitionDAO =
+        mock(CollectionDAO.SearchIndexPartitionDAO.class);
+    when(collectionDAO.searchIndexPartitionDAO()).thenReturn(partitionDAO);
+    when(collectionDAO.searchReindexLockDAO())
+        .thenReturn(mock(CollectionDAO.SearchReindexLockDAO.class));
+    when(collectionDAO.appExtensionTimeSeriesDao())
+        .thenReturn(mock(CollectionDAO.AppExtensionTimeSeries.class));
+    return partitionDAO;
+  }
+
+  private static CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord runningJobRecord(UUID jobId) {
+    long now = System.currentTimeMillis();
+    return new CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord(
+        jobId.toString(),
+        IndexJobStatus.RUNNING.name(),
+        "{}",
+        "staged_",
+        null,
+        10,
+        0,
+        0,
+        0,
+        "{}",
+        "admin",
+        now,
+        now,
+        null,
+        now,
+        null,
+        null,
+        1);
+  }
+
+  private static CollectionDAO.SearchIndexPartitionDAO.SearchIndexPartitionRecord
+      processingPartitionOf(UUID jobId, UUID partitionId, String server) {
+    long now = System.currentTimeMillis();
+    return new CollectionDAO.SearchIndexPartitionDAO.SearchIndexPartitionRecord(
+        partitionId.toString(),
+        jobId.toString(),
+        "table",
+        0,
+        0,
+        10,
+        10,
+        10,
+        50,
+        PartitionStatus.PROCESSING.name(),
+        5,
+        5,
+        5,
+        0,
+        server,
+        now,
+        now,
+        null,
+        now,
+        null,
+        0,
+        0L);
+  }
 }

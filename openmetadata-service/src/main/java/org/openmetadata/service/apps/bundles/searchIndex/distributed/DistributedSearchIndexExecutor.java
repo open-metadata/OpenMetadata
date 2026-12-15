@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.system.EventPublisherJob;
@@ -139,6 +140,8 @@ public class DistributedSearchIndexExecutor {
   private volatile Thread lockRefreshThread;
   // Set when execute() takes over the job; finishRun() releases the lock exactly once.
   private final AtomicBoolean runHoldsLock = new AtomicBoolean(false);
+  // The first error that killed a worker; only it fails the job.
+  private final AtomicReference<Throwable> workerDeath = new AtomicReference<>();
   private volatile Thread partitionHeartbeatThread;
   private Thread staleReclaimerThread;
 
@@ -569,6 +572,8 @@ public class DistributedSearchIndexExecutor {
                   totalSuccess,
                   totalFailed,
                   reindexConfig);
+            } catch (Throwable t) {
+              onWorkerDied(jobId, workerId, t);
             } finally {
               workerLatch.countDown();
             }
@@ -1073,6 +1078,9 @@ public class DistributedSearchIndexExecutor {
             System.currentTimeMillis() - started,
             lockRefreshIntervalMs,
             e);
+      } catch (Error e) {
+        LOG.error("Reindex lock refresh for job {} stopped by an error", jobId, e);
+        throw e;
       }
     }
   }
@@ -1131,6 +1139,9 @@ public class DistributedSearchIndexExecutor {
         break;
       } catch (Exception e) {
         LOG.error("Error updating partition heartbeats", e);
+      } catch (Error e) {
+        LOG.error("Partition heartbeats stopped by an error", e);
+        throw e;
       }
     }
   }
@@ -1232,34 +1243,25 @@ public class DistributedSearchIndexExecutor {
    *
    * @param jobId The job ID
    */
-  private void markJobAsFailedDueToLostLock(UUID jobId) {
-    try {
-      CollectionDAO.SearchIndexJobDAO jobDAO = collectionDAO.searchIndexJobDAO();
-      CollectionDAO.SearchIndexPartitionDAO partitionDAO = collectionDAO.searchIndexPartitionDAO();
-
-      CollectionDAO.SearchIndexPartitionDAO.AggregatedStatsRecord stats =
-          partitionDAO.getAggregatedStats(jobId.toString());
-
-      long now = System.currentTimeMillis();
-
-      jobDAO.update(
-          jobId.toString(),
-          IndexJobStatus.FAILED.name(),
-          stats != null ? stats.processedRecords() : 0,
-          stats != null ? stats.successRecords() : 0,
-          stats != null ? stats.failedRecords() : 0,
-          null,
-          null,
-          now,
-          now,
-          "Lost distributed lock - another server may have taken over or lock expired");
-
-      partitionDAO.cancelPendingPartitions(jobId.toString());
-
-      LOG.error("Job {} marked as FAILED due to lost distributed lock", jobId);
-    } catch (Exception e) {
-      LOG.error("Error marking job {} as failed", jobId, e);
+  /**
+   * A worker loop ended on something its own handling does not catch, such as an
+   * OutOfMemoryError. The task runs inside an executor whose Future nobody reads, so without this
+   * the error vanished and the job sat RUNNING until the sweep called it abandoned. Fail the job
+   * with the cause and stop the run.
+   */
+  private void onWorkerDied(UUID jobId, int workerId, Throwable cause) {
+    LOG.error("Reindex worker {} for job {} died", workerId, jobId, cause);
+    if (workerDeath.compareAndSet(null, cause)) {
+      markJobAsFailed(
+          jobId,
+          String.format("Reindex worker died on server %s: %s", serverId, String.valueOf(cause)));
+      stop();
     }
+  }
+
+  private void markJobAsFailedDueToLostLock(UUID jobId) {
+    markJobAsFailed(
+        jobId, "Lost distributed lock - another server may have taken over or lock expired");
   }
 
   private static final long THREAD_JOIN_TIMEOUT_MS = 5000;
@@ -1365,6 +1367,12 @@ public class DistributedSearchIndexExecutor {
    */
   public void markPromotionComplete(UUID jobId, boolean allPromoted) {
     coordinator.markPromotionComplete(jobId, allPromoted);
+  }
+
+  /** As {@link #markPromotionComplete(UUID, boolean)}, naming the entities left unpromoted. */
+  public void markPromotionComplete(
+      UUID jobId, boolean allPromoted, Set<String> unpromotedEntities) {
+    coordinator.markPromotionComplete(jobId, allPromoted, unpromotedEntities);
   }
 
   /**

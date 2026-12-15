@@ -1511,6 +1511,106 @@ class DistributedSearchIndexCoordinatorTest {
   }
 
   @Test
+  void markPromotionCompleteNamesTheEntitiesLeftOnTheirPreReindexIndex() {
+    UUID jobId = UUID.randomUUID();
+    when(jobDAO.findById(jobId.toString()))
+        .thenReturn(createJobRecord(jobId, IndexJobStatus.PROMOTING, null, "{}"));
+    when(partitionDAO.findByJobIdAndStatus(eq(jobId.toString()), anyString()))
+        .thenReturn(List.of());
+
+    coordinator.markPromotionComplete(jobId, false, Set.of("tableColumn", "container"));
+
+    verify(jobDAO)
+        .update(
+            eq(jobId.toString()),
+            eq(IndexJobStatus.COMPLETED_WITH_ERRORS.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            eq(
+                "Promotion failed for [container, tableColumn]; these entities still serve their "
+                    + "pre-reindex index"));
+  }
+
+  /**
+   * A peer's orphan sweep can fail a job as abandoned while its coordinator is still promoting,
+   * because the coordinator's database heartbeat stalled. The coordinator then knows better.
+   */
+  @Test
+  void markPromotionCompleteRecordsTheRealOutcomeOverAWrongAbandonment() {
+    UUID jobId = UUID.randomUUID();
+    when(jobDAO.findById(jobId.toString()))
+        .thenReturn(
+            failedJobRecord(jobId, "Job abandoned: no heartbeat for 11 min (a server restart)"));
+    when(partitionDAO.findByJobIdAndStatus(eq(jobId.toString()), anyString()))
+        .thenReturn(List.of());
+
+    coordinator.markPromotionComplete(jobId, true, Set.of());
+
+    verify(jobDAO)
+        .update(
+            eq(jobId.toString()),
+            eq(IndexJobStatus.COMPLETED.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            isNull());
+  }
+
+  @Test
+  void markPromotionCompleteLeavesAJobFailedForAnotherReason() {
+    UUID jobId = UUID.randomUUID();
+    when(jobDAO.findById(jobId.toString()))
+        .thenReturn(failedJobRecord(jobId, "Lost distributed lock - another server took over"));
+
+    coordinator.markPromotionComplete(jobId, true, Set.of());
+
+    verify(jobDAO, never())
+        .update(
+            anyString(),
+            anyString(),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            any());
+  }
+
+  private SearchIndexJobRecord failedJobRecord(UUID jobId, String errorMessage) {
+    long now = System.currentTimeMillis();
+    return new SearchIndexJobRecord(
+        jobId.toString(),
+        IndexJobStatus.FAILED.name(),
+        JsonUtils.pojoToJson(new EventPublisherJob().withEntities(Set.of("table"))),
+        "staged_123_",
+        null,
+        10000,
+        10000,
+        10000,
+        0,
+        "{}",
+        "admin",
+        now - 60000,
+        now - 50000,
+        now,
+        now,
+        errorMessage,
+        now - 55000,
+        1);
+  }
+
+  @Test
   void testMarkPromotionComplete_NoOpWhenNotPromoting() {
     UUID jobId = UUID.randomUUID();
     when(jobDAO.findById(jobId.toString()))
