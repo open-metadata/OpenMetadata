@@ -17,9 +17,15 @@ could not avoid the per-row calls on its own.
 ## Decision
 - List views read health from `GET /api/v1/metrics/observability/summary?ids=<id>,<id>,...`.
   It returns `[{ metric, health, score, reasonCode, rollupReason, evaluatedAt }]`, computed live
-  with the same rules as the single-metric rollup. Two queries cover every requested metric: which
-  ones have linked assets, and which linked tables each reads from (APPLIED_TO and UPSTREAM).
-  Downstream assets are never loaded, so a metric used by many dashboards still gets a health.
+  with the same rules as the single-metric rollup. One query finds, for every requested metric,
+  the linked tables it reads from (APPLIED_TO and UPSTREAM, deleted tables skipped). Downstream
+  assets are never loaded, so a metric used by many dashboards still gets a health.
+- A metric with no upstream table needs one more answer, whether it has linked assets at all, to
+  tell `NoLinkedAssets` from `NoUpstreamTables`. A metric has linked assets when at least one
+  non-deleted asset is linked to it (soft-deleting an asset leaves its relationship row). Links
+  are read 100 per metric per round, for all such metrics in one query, and a metric stops being
+  read at its first live asset. After 10 rounds (the detail rollup's 1,000-link limit) a metric
+  still unresolved counts as linked; its health is `Unknown` either way.
   Test data for the union of those tables is loaded in chunks of at most 1,000 tables, so one
   request never binds more parameters than one metric's rollup does. A summary
   carries no detail rows, so its reason code is never `PartialDetails`.

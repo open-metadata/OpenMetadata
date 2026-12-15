@@ -54,6 +54,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -1332,6 +1333,29 @@ class MetricRepositoryTest {
 
       assertEquals(Set.of(deletedFirstPage, liveFirst), linked);
       verify(fixture.metricDAO(), times(2))
+          .findLinkedAssetsPage(anyList(), anyInt(), anyInt(), anyInt());
+    }
+  }
+
+  @Test
+  void metricIdsWithLinkedAssetsStopsAfterTheRoundCapAndCountsTheMetricAsLinked() {
+    UUID manyDeleted = UUID.randomUUID();
+    EntityRelationshipRepository relationships = mock(EntityRelationshipRepository.class);
+    when(relationships.getEntityReferences(anyList(), eq(NON_DELETED))).thenReturn(List.of());
+    try (RepositoryFixture fixture = repositoryFixture();
+        MockedStatic<Entity> entity = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entity.when(Entity::getEntityRelationshipRepository).thenReturn(relationships);
+      when(fixture.metricDAO().findLinkedAssetsPage(anyList(), anyInt(), anyInt(), anyInt()))
+          .thenAnswer(
+              invocation ->
+                  IntStream.range(0, MetricRepository.LINKED_ASSET_PAGE_SIZE)
+                      .mapToObj(index -> link(manyDeleted, UUID.randomUUID()))
+                      .toList());
+
+      Set<UUID> linked = fixture.repository().getMetricIdsWithLinkedAssets(List.of(manyDeleted));
+
+      assertEquals(Set.of(manyDeleted), linked);
+      verify(fixture.metricDAO(), times(MetricRepository.MAX_LINKED_ASSET_PAGES))
           .findLinkedAssetsPage(anyList(), anyInt(), anyInt(), anyInt());
     }
   }

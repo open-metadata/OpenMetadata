@@ -130,6 +130,10 @@ public class MetricRepository extends EntityRepository<Metric> {
   private static final int HIERARCHY_SCAN_BATCH_SIZE = 200;
   static final int MAX_OBSERVABILITY_ASSET_DETAILS = 1_000;
   static final int LINKED_ASSET_PAGE_SIZE = 100;
+  // Each page re-ranks all of a metric's links, so rounds are capped at the detail rollup's
+  // linked-asset limit. ponytail: offset paging, switch to keyset per metric if 10 rounds is slow.
+  static final int MAX_LINKED_ASSET_PAGES =
+      MAX_OBSERVABILITY_ASSET_DETAILS / LINKED_ASSET_PAGE_SIZE;
   // Fields every hierarchy row carries (tree roots, group members, detail context), so the list
   // renders the same columns whichever endpoint a row came from.
   static final String HIERARCHY_FIELDS =
@@ -1277,13 +1281,15 @@ public class MetricRepository extends EntityRepository<Metric> {
    * Metrics with at least one non-deleted linked asset. Soft-deleting an asset leaves its
    * relationship row in place, so assets are resolved the way the detail rollup resolves them.
    * Links are read a page per metric at a time, and a metric stops being read at its first live
-   * asset, so a metric linked to thousands of assets usually costs one page.
+   * asset, so a metric linked to thousands of assets usually costs one page. A metric still
+   * unresolved after {@link #MAX_LINKED_ASSET_PAGES} pages counts as linked: its health is Unknown
+   * either way, only the reason differs.
    */
   Set<UUID> getMetricIdsWithLinkedAssets(List<UUID> metricIds) {
     Set<UUID> withLinkedAssets = new HashSet<>();
     List<UUID> pending = metricIds;
     int offset = 0;
-    while (!pending.isEmpty()) {
+    while (!pending.isEmpty() && offset < MAX_LINKED_ASSET_PAGES * LINKED_ASSET_PAGE_SIZE) {
       List<EntityDataDAOs.MetricLinkedAsset> page =
           daoCollection
               .metricDAO()
@@ -1299,6 +1305,7 @@ public class MetricRepository extends EntityRepository<Metric> {
       pending = metricsWithMoreLinks(page, withLinkedAssets);
       offset += LINKED_ASSET_PAGE_SIZE;
     }
+    withLinkedAssets.addAll(pending);
     return withLinkedAssets;
   }
 
