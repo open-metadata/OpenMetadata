@@ -3021,9 +3021,9 @@ class PowerBIUnitTest(TestCase):
         warehouse_cards = Table(
             id=uuid.uuid4(),
             name="dim_card",
-            fullyQualifiedName="warehouse.db.cds.dim_card",
+            fullyQualifiedName="warehouse.db.sales.dim_card",
             columns=[
-                Column(name=name, dataType=DataType.STRING, fullyQualifiedName=f"warehouse.db.cds.dim_card.{name}")
+                Column(name=name, dataType=DataType.STRING, fullyQualifiedName=f"warehouse.db.sales.dim_card.{name}")
                 for name in warehouse_columns
             ],
         )
@@ -3051,9 +3051,9 @@ class PowerBIUnitTest(TestCase):
         lineage = result.right.edge.lineageDetails.columnsLineage
         # 'Card Id' matches both card_id and cardid, so it gets no edge rather than a guessed one
         assert [(model_str(item.fromColumns[0]), model_str(item.toColumn)) for item in lineage] == [
-            ("warehouse.db.cds.dim_card.card_number", "model.Card.Card Number"),
-            ("warehouse.db.cds.dim_card.amount_eur", "model.Card.Amount (EUR)"),
-            ("warehouse.db.cds.dim_card.STATUS", "model.Card.Status"),
+            ("warehouse.db.sales.dim_card.card_number", "model.Card.Card Number"),
+            ("warehouse.db.sales.dim_card.amount_eur", "model.Card.Amount (EUR)"),
+            ("warehouse.db.sales.dim_card.STATUS", "model.Card.Status"),
         ]
 
     @pytest.mark.order(62)
