@@ -396,6 +396,46 @@ public class DatabaseServiceResourceIT
         "Admin GET after remove must not show a mask");
   }
 
+  /**
+   * The edit-connection form sends an empty string when the CSV escape character is cleared, for
+   * files that use doubled quotes. The server must keep it as "", not drop it back to the schema's
+   * backslash default.
+   */
+  @Test
+  void patch_datalakeCsvEscapeCharToEmpty_keepsTheEmptyString(TestNamespace ns) {
+    DatabaseService service =
+        createEntity(
+            new CreateDatabaseService()
+                .withName(ns.prefix("datalake_csv_escape"))
+                .withServiceType(DatabaseServiceType.Datalake)
+                .withConnection(
+                    new DatabaseConnection()
+                        .withConfig(
+                            Map.of(
+                                "type",
+                                "Datalake",
+                                "configSource",
+                                Map.of("securityConfig", Map.of("awsRegion", "us-east-1")),
+                                "bucketName",
+                                "pw-bucket"))));
+    String escapePath = "/connection/config/csvEscapeChar";
+
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", "add").put("path", escapePath).put("value", "");
+    SdkClients.adminClient().databaseServices().patch(service.getId().toString(), patch);
+
+    assertEquals("", storedJson(service.getId()).at(escapePath).textValue());
+    assertEquals(
+        "",
+        JsonUtils.valueToTree(
+                SdkClients.adminClient()
+                    .databaseServices()
+                    .getByName(service.getFullyQualifiedName()))
+            .at(escapePath)
+            .textValue(),
+        "GET after the patch must return the empty escape character");
+  }
+
   @Test
   void serviceWithNoStoredConnectionAcceptsOnlySecretsAsTyped(TestNamespace ns) {
     DatabaseService source = createEntity(mysqlService(ns.prefix("cipher_origin"), "origin-pw"));

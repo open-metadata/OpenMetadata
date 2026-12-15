@@ -455,7 +455,10 @@ test.describe(
 
       test(
         'should persist empty schemaRegistryTopicSuffixName when the field is cleared',
-        BROWSER_TEST,
+        migratedTo.split(
+          'src/test/browser/service-connection/ServiceForm.browser.test.tsx',
+          'MessagingServiceResourceIT#patch_kafkaTopicSuffixToEmpty_keepsTheEmptyString'
+        ),
         async ({ page }) => {
           await visitServiceDetailsPage(
             page,
@@ -623,7 +626,10 @@ test.describe(
 
       test(
         'should persist an empty csvEscapeChar when the field is cleared',
-        BROWSER_TEST,
+        migratedTo.split(
+          'src/test/browser/service-connection/ServiceForm.browser.test.tsx',
+          'DatabaseServiceResourceIT#patch_datalakeCsvEscapeCharToEmpty_keepsTheEmptyString'
+        ),
         async ({ browser, page }) => {
           await visitServiceDetailsPage(
             page,

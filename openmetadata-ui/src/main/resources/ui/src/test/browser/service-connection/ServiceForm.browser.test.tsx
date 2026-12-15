@@ -296,10 +296,22 @@ describe('Service form', suiteTimeout(180_000), () => {
       'counts the name among the missing required fields',
       async () => {
         await openMysql();
+        // "Fill N more required field(s) ..."; none left hides the count.
+        const missing = () =>
+          Number(
+            /Fill (\d+) more required field/.exec(
+              page.getByTestId('message-container').element().textContent ?? ''
+            )?.[1] ?? 0
+          );
 
         await expect
           .element(page.getByTestId('message-container'))
           .toHaveTextContent(/more required field/);
+
+        const before = missing();
+        await userEvent.fill(page.getByTestId('service-name'), 'pw_named');
+
+        await expect.poll(missing).toBe(before - 1);
       },
       scaled(120_000)
     );
@@ -399,12 +411,13 @@ describe('Service form', suiteTimeout(180_000), () => {
 
         await expect.poll(() => server.patches.length).toBe(1);
 
-        expect(server.patches[0]).toContainEqual(
-          expect.objectContaining({
-            path: '/connection/config/csvEscapeChar',
-            value: '',
-          })
-        );
+        // The stored config has no csvEscapeChar (the form shows the schema
+        // default), so clearing it adds an empty string.
+        expect(server.patches[0]).toContainEqual({
+          op: 'add',
+          path: '/connection/config/csvEscapeChar',
+          value: '',
+        });
 
         await reopenEditConnection();
         await userEvent.click(page.getByTestId('connection-section-scope'));
