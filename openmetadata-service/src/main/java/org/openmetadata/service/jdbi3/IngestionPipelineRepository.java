@@ -1388,7 +1388,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       List<String> keys = entityIds.stream().map(this::checkpointKey).toList();
       for (ExtensionRecord row :
           daoCollection.entityExtensionDAO().getExtensionsByKeys(pipeline.getId(), keys)) {
-        IngestionPipelineCheckpoint checkpoint = readCheckpoint(pipeline, row);
+        IngestionPipelineCheckpoint checkpoint = readCheckpoint(row);
         if (runId.equals(checkpoint.getRunId())) {
           validateCheckpoint(pipeline, runId, checkpoint);
           result.put(checkpointEntityId(row), checkpoint);
@@ -1406,9 +1406,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     return id;
   }
 
-  private IngestionPipelineCheckpoint readCheckpoint(
-      IngestionPipeline pipeline, ExtensionRecord row) {
-    checkpointEntityId(row);
+  private IngestionPipelineCheckpoint readCheckpoint(ExtensionRecord row) {
     IngestionPipelineCheckpoint checkpoint =
         parseCheckpoint(JsonUtils.readTree(row.extensionJson()));
     return checkpoint;
@@ -1426,7 +1424,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
               .entityExtensionDAO()
               .getExtensionsWithOffset(pipeline.getId(), CHECKPOINT_PREFIX, 100, offset);
       for (ExtensionRecord row : page) {
-        IngestionPipelineCheckpoint checkpoint = readCheckpoint(pipeline, row);
+        IngestionPipelineCheckpoint checkpoint = readCheckpoint(row);
         if (runId.equals(checkpoint.getRunId())) {
           validateCheckpoint(pipeline, runId, checkpoint);
           addCheckpointToSummary(pipeline, row, checkpoint, summary, canView);
