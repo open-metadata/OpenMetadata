@@ -12,15 +12,29 @@
  */
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.openmetadata.it.util.RdfGraphAssertions.BASE_URI;
 import static org.openmetadata.it.util.RdfGraphAssertions.awaitCount;
 import static org.openmetadata.it.util.RdfGraphAssertions.awaitPresent;
 import static org.openmetadata.it.util.RdfGraphAssertions.iri;
 import static org.openmetadata.it.util.RdfGraphAssertions.om;
+import static org.openmetadata.it.util.RdfGraphAssertions.values;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,16 +52,22 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.rdf.RdfUpdater;
+import org.openmetadata.service.security.listaccess.ListAccess;
 
 /**
- * The graph's team membership ({@code <team> om:has <user>}) follows the database through every
- * API that changes it. The Fuseki extension reads members from that edge to check the digest
+ * The graph's team membership ({@code <team> om:has <user>}) follows the database through the APIs
+ * below that change it. The Fuseki extension reads members from that edge to check the digest
  * OpenMetadata sends for a team referred to by id
- * (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id), so an edge left behind hides
- * member-owned rows from every member until the next reindex.
+ * (ADR:2026-12-14-graph-reads-refer-to-large-teams-by-id), so an edge left behind, or one missing,
+ * hides member-owned rows from the team's members until the next reindex. Where a test checks
+ * {@link #awaitMembers}, the graph's members, the team's live users and the two digests must all
+ * agree.
  */
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfTeamMembershipIT {
+  private static final Duration CONVERGENCE_WAIT = Duration.ofSeconds(90);
+  private static final String USER_IRI_PREFIX = BASE_URI + "entity/user/";
+
   private final OpenMetadataClient client = SdkClients.adminClient();
 
   @BeforeAll
@@ -82,6 +102,8 @@ public class RdfTeamMembershipIT {
 
     awaitPresent(has(joined, user));
     awaitCount(has(left, user), 0);
+    awaitMembers(joined, user);
+    awaitMembers(left);
   }
 
   @Test
@@ -104,6 +126,7 @@ public class RdfTeamMembershipIT {
 
     awaitCount(has(team, leaves), 0);
     awaitPresent(has(team, stays));
+    awaitMembers(team, stays);
   }
 
   /** A team's own {@code om:hasMember} list is replaced on its write even when it becomes empty. */
@@ -127,6 +150,7 @@ public class RdfTeamMembershipIT {
 
     awaitCount(iri("team", team) + " " + om("has") + " ?member", 0);
     awaitCount(iri("team", team) + " " + om("hasMember") + " ?member", 0);
+    awaitMembers(team);
   }
 
   @Test
@@ -141,6 +165,133 @@ public class RdfTeamMembershipIT {
     putUsers(team, second);
     awaitPresent(has(team, second));
     awaitCount(has(team, first), 0);
+    awaitMembers(team, second);
+  }
+
+  /**
+   * A soft delete removes every edge of the user and OpenMetadata stops counting it as a live
+   * member; a restore puts the edge back and counts it again.
+   */
+  @Test
+  void softDeletingAndRestoringAMemberRemovesAndRestoresItsMembership(
+      final TestNamespace namespace) {
+    final User stays = UserTestFactory.createUser(namespace, "softStays");
+    final User member = UserTestFactory.createUser(namespace, "softDeleted");
+    final Team team = groupWith(namespace, "softDeleteMember", stays, member);
+    awaitMembers(team, stays, member);
+
+    client.users().delete(member.getId().toString());
+    awaitMembers(team, stays);
+
+    client.users().restore(member.getId().toString());
+    awaitMembers(team, stays, member);
+  }
+
+  @Test
+  void hardDeletingAMemberRemovesItsMembership(final TestNamespace namespace) {
+    final User stays = UserTestFactory.createUser(namespace, "hardStays");
+    final User member = UserTestFactory.createUser(namespace, "hardDeleted");
+    final Team team = groupWith(namespace, "hardDeleteMember", stays, member);
+    awaitMembers(team, stays, member);
+
+    client
+        .users()
+        .delete(member.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+
+    awaitMembers(team, stays);
+  }
+
+  @Test
+  void removingOneUserFromATeamRemovesItsMembership(final TestNamespace namespace) {
+    final User stays = UserTestFactory.createUser(namespace, "removedStays");
+    final User member = UserTestFactory.createUser(namespace, "removedOne");
+    final Team team = groupWith(namespace, "removeOneUser", stays, member);
+    awaitMembers(team, stays, member);
+
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.DELETE,
+            "/v1/teams/" + team.getId() + "/users/" + member.getId(),
+            null,
+            null);
+
+    awaitMembers(team, stays);
+  }
+
+  /**
+   * Waits until the graph's members of {@code team} are exactly {@code expected}, the team's live
+   * users read through the API are the same, and the digest OpenMetadata would send for the team
+   * equals the digest of the graph's members, as the Fuseki extension compares them.
+   */
+  private void awaitMembers(final Team team, final User... expected) {
+    final Set<String> expectedIds =
+        Arrays.stream(expected).map(user -> canonical(user.getId())).collect(Collectors.toSet());
+    Awaitility.await("members of " + team.getName())
+        .atMost(CONVERGENCE_WAIT)
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              final Set<String> inGraph = graphMembers(team);
+              assertEquals(expectedIds, inGraph, "the graph's members");
+              assertEquals(expectedIds, liveUsers(team), "the team's live users");
+              assertEquals(digestOf(inGraph), openMetadataDigest(team), "the member digests");
+            });
+  }
+
+  private Set<String> graphMembers(final Team team) {
+    return values(iri("team", team) + " " + om("has") + " ?value").stream()
+        .filter(member -> member.startsWith(USER_IRI_PREFIX))
+        .map(member -> member.substring(USER_IRI_PREFIX.length()).toLowerCase(Locale.ROOT))
+        .collect(Collectors.toSet());
+  }
+
+  private Set<String> liveUsers(final Team team) {
+    return client.teams().get(team.getId().toString(), "users").getUsers().stream()
+        .map(user -> canonical(user.getId()))
+        .collect(Collectors.toSet());
+  }
+
+  /** The digest the version 2 Fuseki renderer puts in the team's {@code OWNER_IN_TEAM} leaf. */
+  private static String openMetadataDigest(final Team team) {
+    return ListAccess.currentTeamTree()
+        .withMemberDigests()
+        .membersOf(Set.of(team.getId()))
+        .digest();
+  }
+
+  /**
+   * The Fuseki extension's digest: SHA-256 of the distinct, lowercased, sorted ids joined by a
+   * newline. Written out here rather than shared, so it checks OpenMetadata's side independently.
+   */
+  private static String digestOf(final Set<String> userIds) {
+    final String joined =
+        userIds.stream()
+            .map(id -> id.toLowerCase(Locale.ROOT))
+            .distinct()
+            .sorted()
+            .collect(Collectors.joining("\n"));
+    try {
+      return HexFormat.of()
+          .formatHex(
+              MessageDigest.getInstance("SHA-256").digest(joined.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is required by every Java platform", e);
+    }
+  }
+
+  private static String canonical(final UUID id) {
+    return id.toString().toLowerCase(Locale.ROOT);
+  }
+
+  private Team groupWith(final TestNamespace namespace, final String name, final User... users) {
+    return client
+        .teams()
+        .create(
+            new CreateTeam()
+                .withName(namespace.prefix(name))
+                .withTeamType(TeamType.GROUP)
+                .withUsers(Arrays.stream(users).map(User::getId).toList()));
   }
 
   private Team group(final TestNamespace namespace, final String name) {
