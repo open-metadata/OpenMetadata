@@ -22,11 +22,9 @@ import '@react-awesome-query-builder/ui/css/styles.css';
 import { isEmpty, isEqual, isNil } from 'lodash';
 import Qs from 'qs';
 import {
-  createContext,
   lazy,
   Suspense,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -52,6 +50,7 @@ import {
 import {
   getEmptyJsonTree,
   loadExploreQueryFilter,
+  sanitizeQueryBuilderTree,
 } from '../../../utils/queryBuilder/tree';
 import { elasticSearchFormat } from '../../../utils/QueryBuilderElasticsearchFormatUtils';
 import searchClassBase from '../../../utils/SearchClassBase';
@@ -60,19 +59,15 @@ import { useRequiredParams } from '../../../utils/useRequiredParams';
 import Loader from '../../common/Loader/Loader';
 import { UrlParams } from '../ExplorePage.interface';
 import {
-  AdvanceSearchContext,
   AdvanceSearchProviderProps,
   SearchOutputType,
 } from './AdvanceSearchProvider.interface';
+import { AdvancedSearchContext } from './useAdvanceSearch';
 
 const AdvancedSearchModal = lazy(() =>
   import('../AdvanceSearchModal.component').then((m) => ({
     default: m.AdvancedSearchModal,
   }))
-);
-
-const AdvancedSearchContext = createContext<AdvanceSearchContext>(
-  {} as AdvanceSearchContext
 );
 
 const getSearchIndexFromTabInfo = (
@@ -94,6 +89,7 @@ export const AdvanceSearchProvider = ({
   isExplorePage = true,
   modalProps,
   updateURL = true,
+  loadingFallback = <Loader />,
   fieldOverrides = [],
   searchOutputType = SearchOutputType.ElasticSearch,
   entityType,
@@ -217,7 +213,7 @@ export const AdvanceSearchProvider = ({
 
   const handleReset = useCallback(() => {
     setTreeInternal(
-      QbUtils.checkTree(QbUtils.loadTree(getEmptyJsonTree()), config)
+      sanitizeQueryBuilderTree(QbUtils.loadTree(getEmptyJsonTree()), config)
     );
 
     setQueryFilter(undefined);
@@ -302,7 +298,10 @@ export const AdvanceSearchProvider = ({
   const loadTree = useCallback(
     async (treeObj: OldJsonTree) => {
       const updatedConfig = config;
-      const tree = QbUtils.checkTree(QbUtils.loadTree(treeObj), updatedConfig);
+      const tree = sanitizeQueryBuilderTree(
+        QbUtils.loadTree(treeObj),
+        updatedConfig
+      );
 
       setTreeInternal(tree);
       const qFilter = {
@@ -423,7 +422,7 @@ export const AdvanceSearchProvider = ({
 
   return (
     <AdvancedSearchContext.Provider value={contextValues}>
-      {loading ? <Loader /> : children}
+      {loading ? loadingFallback : children}
       {showModal && (
         <Suspense fallback={null}>
           <AdvancedSearchModal
@@ -437,4 +436,4 @@ export const AdvanceSearchProvider = ({
   );
 };
 
-export const useAdvanceSearch = () => useContext(AdvancedSearchContext);
+export { useAdvanceSearch } from './useAdvanceSearch';

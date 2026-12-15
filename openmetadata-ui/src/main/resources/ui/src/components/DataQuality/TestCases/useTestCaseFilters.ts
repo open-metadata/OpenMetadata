@@ -10,15 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  entries,
-  isEmpty,
-  isEqual,
-  isUndefined,
-  sortBy,
-  uniq,
-  values,
-} from 'lodash';
+import { entries, isEmpty, isEqual, sortBy, uniq, values } from 'lodash';
 import QueryString from 'qs';
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -167,13 +159,6 @@ export const useTestCaseFilters = ({
     [navigate, params]
   );
 
-  const handleFilterChange = (value?: TestCaseSearchParams) => {
-    if (!isUndefined(value)) {
-      const [data] = Object.entries(value);
-      handleSearchParam(data[0] as keyof TestCaseSearchParams, data[1]);
-    }
-  };
-
   const handleMenuClick = ({ key }: { key: string }) => {
     setSelectedFilter((prevSelected) => {
       if (prevSelected.includes(key)) {
@@ -269,7 +254,6 @@ export const useTestCaseFilters = ({
     setSelectedFilter,
     handleMenuClick,
     handleSearchParam,
-    handleFilterChange,
     filterMenu,
     filters,
     hasActiveFilters,

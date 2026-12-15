@@ -41,6 +41,7 @@ import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.type.OntologyBindingAssetType;
 import org.openmetadata.schema.type.OntologyHydratedAssetBinding;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.StoredBinding;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
 
@@ -145,7 +146,7 @@ class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
       } while (pageAfter != null);
       assertEquals(List.of(visible.getLast()), pageRemaining);
       assertEquals(10, emptyPagePages);
-      assertEquals(List.of(500L, 500L, 500L, 500L, 500L, 500L, 18L), observed.bindingRows());
+      assertEquals(List.of(500L, 500L, 500L, 500L, 500L, 500L, 18L, 0L), observed.bindingRows());
       assertEquals(500, observed.largestInList());
       observed.assertBounded();
     } finally {
@@ -189,11 +190,15 @@ class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
         Entity.getCollectionDAO()
             .ontologyConceptBindingDAO()
             .upsert(
-                concept.getId(),
-                topic.getId(),
-                OntologyBindingAssetType.TOPIC.value(),
-                FullyQualifiedName.buildHash(topic.getFullyQualifiedName()),
-                "[]");
+                new StoredBinding(
+                    concept.getId().toString(),
+                    topic.getId().toString(),
+                    OntologyBindingAssetType.TOPIC.value(),
+                    FullyQualifiedName.buildHash(topic.getFullyQualifiedName()),
+                    "[]",
+                    null,
+                    null,
+                    null));
       }
       final var observed = new ScanObservation();
       final var graph = observed.watch(() -> graph(admin(), ontology, ""));
@@ -205,7 +210,7 @@ class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
         assertEquals(topic.getId(), cluster.getAssets().getFirst().getAsset().getId());
         assertNull(cluster.getAfter());
       }
-      assertEquals(List.of(500L, 1L), observed.bindingRows());
+      assertEquals(List.of(500L, 1L, 0L), observed.bindingRows());
       observed.assertBounded();
     } finally {
       concepts.forEach(

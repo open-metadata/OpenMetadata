@@ -465,7 +465,7 @@ const flatItems = <T extends { children?: T[]; dataType: string }>(
 ) => columns.flatMap((column) => flattenColumn(column as T, 0));
 
 const getTableFlattenChildren = (entity: EntityReference): EntityChildren =>
-  flatItems((entity as unknown as Table).columns);
+  flatItems((entity as unknown as Table).columns ?? []);
 
 const getContainerFlattenChildren = (entity: EntityReference): EntityChildren =>
   flatItems((entity as unknown as Container).dataModel?.columns ?? []);
@@ -531,6 +531,9 @@ export const getNodeLineageData = (node: EntityReference) => {
       'databaseSchema',
       'service',
       'lineageSqlQueries',
+      // Architecture layers can be assigned by tag.
+      // ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag
+      'tags',
     ]) as unknown as LineageEntityReference),
     flattenChildren: getFlattenChildrenFromEntity(node),
   };

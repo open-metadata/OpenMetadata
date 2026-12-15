@@ -26,7 +26,7 @@ AND TABLE_NAME = :table_name
 
 STARROCKS_SHOW_FULL_COLUMNS = textwrap.dedent(
     """
-SHOW FULL COLUMNS FROM `{}`.`{}`
+SHOW FULL COLUMNS FROM {}.{}
     """
 )
 
@@ -55,7 +55,7 @@ AND TABLE_NAME = :table_name
 
 STARROCKS_PARTITION_DETAILS = textwrap.dedent(
     """
-SHOW PARTITIONS FROM `{}`.`{}`
+SHOW PARTITIONS FROM {}.{}
     """
 )
 

@@ -76,5 +76,7 @@ def db_service(metadata, localstack_container):
         ),
     )
     service_entity = metadata.create_or_update(data=service)
+    # The server returns the secret masked to a non-bot token; keep the real one for workflow configs.
+    service_entity.connection = service.connection
     yield service_entity
     metadata.delete(DatabaseService, service_entity.id, recursive=True, hard_delete=True)

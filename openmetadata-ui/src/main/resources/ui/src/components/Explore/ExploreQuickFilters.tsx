@@ -13,6 +13,7 @@
 
 import { FilterSelect } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
+import classNames from 'classnames';
 import { debounce, isEmpty, isEqual, uniqWith } from 'lodash';
 import type { Bucket } from 'Models';
 import Qs from 'qs';
@@ -39,7 +40,8 @@ import {
   getQuickFilterWithDeletedFlag,
 } from '../../utils/ExplorePage/ExplorePageUtils';
 import {
-  getAggregationOptions,
+  getAggregationOptions as getDefaultAggregationOptions,
+  getAggregationOptionsWith,
   getCanonicalEntityType,
   getExploreQueryFilterMust,
 } from '../../utils/ExploreUtils';
@@ -47,7 +49,7 @@ import { translateWithNestedKeys } from '../../utils/i18next/LocalUtil';
 import searchClassBase from '../../utils/SearchClassBase';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { SearchDropdownOption } from '../SearchDropdown/SearchDropdown.interface';
-import { useAdvanceSearch } from './AdvanceSearchProvider/AdvanceSearchProvider.component';
+import { useAdvanceSearch } from './AdvanceSearchProvider/useAdvanceSearch';
 import { ExploreQuickFiltersProps } from './ExploreQuickFilters.interface';
 
 const ENTITY_TYPE_FILTER_KEYS: ReadonlySet<string> = new Set([
@@ -117,11 +119,15 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   fieldsWithNullValues = [],
   defaultQueryFilter,
   optionPageSize,
+  postAggregation,
   additionalActions,
   immediateApply = false,
   helperText,
   untitledDropdown = false,
   bordered = false,
+  searchText: searchTextOverride,
+  ignoreHostSearchState = false,
+  singleLine = false,
 }) => {
   const location = useCustomLocation();
   const [options, setOptions] = useState<SearchDropdownOption[]>();
@@ -136,7 +142,8 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   const isLatestOptionsRequest = (requestId: number) =>
     requestId === optionsRequestIdRef.current;
   const { queryFilter } = useAdvanceSearch();
-  const { isNLPActive } = useSearchStore();
+  const { isNLPActive: isPageNLPActive } = useSearchStore();
+  const isNLPActive = !ignoreHostSearchState && isPageNLPActive;
   const getStaticOptions = useCallback(
     (key: string) => fields.find((item) => item.key === key)?.options,
     [fields]
@@ -150,10 +157,10 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
     );
 
     return {
-      showDeleted: parsed.showDeleted === 'true',
-      searchText: (parsed.search as string) ?? '',
+      showDeleted: !ignoreHostSearchState && parsed.showDeleted === 'true',
+      searchText: searchTextOverride ?? (parsed.search as string) ?? '',
     };
-  }, [location.search]);
+  }, [location.search, searchTextOverride, ignoreHostSearchState]);
 
   const hasSelectedFieldValues = useMemo(
     () => fields.some((field) => !isEmpty(field.value)),
@@ -197,10 +204,23 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   // aggregation per open. A context change (another selected value, deleted
   // toggle, index, browse path) changes the key, so stale entries are simply
   // never read again; the cap keeps abandoned contexts from accumulating.
+  // Hosts that fetch options elsewhere (the lineage graph) pass postAggregation.
+  const getAggregationOptions = useMemo(
+    () =>
+      postAggregation
+        ? getAggregationOptionsWith(postAggregation)
+        : getDefaultAggregationOptions,
+    [postAggregation]
+  );
   const initialOptionsCacheRef = useRef(
     new Map<string, SearchDropdownOption[]>()
   );
   const INITIAL_OPTIONS_CACHE_MAX = 50;
+  // The key cannot see what a host's postAggregation scopes to (the lineage
+  // graph's root, depth and time window), so a new poster drops the cache.
+  useEffect(() => {
+    initialOptionsCacheRef.current.clear();
+  }, [postAggregation]);
   const getInitialOptionsCacheKey = (key: string) =>
     [
       key,
@@ -493,7 +513,14 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
     return () => {
       isCurrent = false;
     };
-  }, [hasStatusField, index, statusFacetQuery, independent, showDeleted]);
+  }, [
+    hasStatusField,
+    index,
+    statusFacetQuery,
+    independent,
+    showDeleted,
+    getAggregationOptions,
+  ]);
 
   const visibleFields = useMemo(
     () =>
@@ -538,7 +565,11 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   useEffect(() => () => debouncedSearch.cancel(), [debouncedSearch]);
 
   return (
-    <div className="explore-quick-filters-container tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:mt-1">
+    <div
+      className={classNames(
+        'explore-quick-filters-container tw:flex tw:items-center tw:gap-2 tw:mt-1',
+        singleLine ? 'tw:flex-nowrap' : 'tw:flex-wrap'
+      )}>
       {visibleFields.map((field) => {
         const hasNullOption = fieldsWithNullValues.includes(
           field.key as EntityFields
@@ -588,6 +619,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
         return (
           <FilterSelect
             bordered={bordered}
+            className={singleLine ? 'tw:shrink-0' : undefined}
             commitMode={immediateApply ? 'immediate' : 'staged'}
             data-testid={`search-dropdown-${field.key}`}
             // Keep the legacy empty-state copy: specs and users know this

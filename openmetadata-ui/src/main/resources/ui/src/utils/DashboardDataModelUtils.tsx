@@ -130,8 +130,6 @@ export const getDashboardDataModelDetailPageTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.DASHBOARD_DATA_MODEL}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

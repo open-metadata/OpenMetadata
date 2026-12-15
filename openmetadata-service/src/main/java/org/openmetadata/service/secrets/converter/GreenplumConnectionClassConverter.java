@@ -38,10 +38,10 @@ public class GreenplumConnectionClassConverter extends ClassConverter {
     GreenplumConnection greenplumConnection =
         (GreenplumConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(greenplumConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
+    tryToConvert("authType", greenplumConnection.getAuthType(), CONFIG_SOURCE_CLASSES)
         .ifPresent(greenplumConnection::setAuthType);
 
-    tryToConvert(greenplumConnection.getSslConfig(), SSL_SOURCE_CLASS)
+    tryToConvert("sslConfig", greenplumConnection.getSslConfig(), SSL_SOURCE_CLASS)
         .ifPresent(greenplumConnection::setSslConfig);
 
     return greenplumConnection;

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { Task as TaskIcon } from '@openmetadata/ui-core-components/icons';
 import { isEmpty } from 'lodash';
 import {
   MutableRefObject,
@@ -20,7 +21,6 @@ import {
   useMemo,
   useRef,
 } from 'react';
-import { ReactComponent as FeedEmptyIcon } from '../../../assets/svg/ic-task-empty.svg';
 import { getTaskById, Task } from '../../../rest/tasksAPI';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
@@ -176,7 +176,7 @@ const TaskListV1 = ({
           <NoDataPlaceholder
             data-testid="no-data-placeholder"
             description={emptyPlaceholderDescription}
-            icon={<FeedEmptyIcon height={140} width={140} />}
+            icon={<TaskIcon />}
             title={emptyPlaceholderText}
           />
         </div>

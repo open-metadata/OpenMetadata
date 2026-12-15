@@ -307,9 +307,12 @@ class DatabaseFetcherStrategy(FetcherStrategy):
     def _seed_table_total(self, database: Database, db_fqn: str) -> None:
         """Seed this database's server-side-filtered table count so % and ETA
         have an immediate denominator. A failure only skips the seed — the
-        scope still reconciles to the observed count."""
+        scope still reconciles to the observed count. The optional estimate opts
+        out of GET-only gateway retries to avoid delaying discovery."""
         try:
-            total = self.metadata.list_entities(entity=Table, params=self._build_table_params(database), limit=1).total
+            total = self.metadata.list_entities(
+                entity=Table, params=self._build_table_params(database), limit=1, retry_safe_get=False
+            ).total
         except Exception as exc:
             logger.debug(f"Could not seed table total for `{db_fqn}`: {exc}")
             total = None
@@ -337,6 +340,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
         except Exception:
             # Tables listed before a paging failure are still profiled, as when they
             # were handed over one at a time.
+            self.progress.mark_inventory_incomplete(Table.__name__)
             if batch:
                 yield batch
             raise
@@ -349,6 +353,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
             db_fqn = getattr(database.fullyQualifiedName, "root", None) or str(database.name.root)
             self._seed_table_total(database, db_fqn)
             observed = 0
+            listing_started = False
             try:
                 profiler_source = profiler_source_factory.create(
                     self.config.source.type.lower(),
@@ -358,6 +363,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     self.global_profiler_config,
                 )
 
+                listing_started = True
                 for batch in self._batched(self._get_table_entities(database)):
                     registered_batch = TABLE_BATCH_WINDOW.register(
                         [table.fullyQualifiedName.root for table in batch if table.fullyQualifiedName]
@@ -376,10 +382,17 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     finally:
                         TABLE_BATCH_WINDOW.discard(registered_batch)
             except Exception as exc:
+                if listing_started:
+                    self.progress.mark_inventory_incomplete(Table.__name__)
+                    error = (
+                        f"Incomplete table discovery for database `{db_fqn}` after emitting {observed} tables: [{exc}]"
+                    )
+                else:
+                    error = f"Error listing source and entities for database due to [{exc}]"
                 yield Either(
                     left=StackTraceError(
                         name=db_fqn,
-                        error=f"Error listing source and entities for database due to [{exc}]",
+                        error=error,
                         stackTrace=traceback.format_exc(),
                     ),
                     right=None,

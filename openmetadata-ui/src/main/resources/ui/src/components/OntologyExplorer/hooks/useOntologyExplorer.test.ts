@@ -16,6 +16,7 @@ import { StrictMode } from 'react';
 import { Glossary } from '../../../generated/entity/data/glossary';
 import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
 import { Paging } from '../../../generated/type/paging';
+import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
 import {
   getGlossariesList,
   getGlossaryTermAssets,
@@ -220,6 +221,59 @@ describe('useOntologyExplorer', () => {
       expect(result.current.filteredGraphData?.nodes).toEqual([
         expect.objectContaining({ id: filteredTerm.id }),
       ])
+    );
+  });
+
+  it('projects metrics onto terms loaded by a glossary filter', async () => {
+    const metricId = '00000000-0000-0000-0000-000000000009';
+    mockGetMetrics.mockResolvedValue({
+      data: [
+        {
+          id: metricId,
+          name: 'revenue',
+          fullyQualifiedName: 'revenue',
+          tags: [
+            {
+              tagFQN: filteredTerm.fullyQualifiedName,
+              source: TagSource.Glossary,
+              labelType: LabelType.Manual,
+              state: State.Confirmed,
+            },
+          ],
+        },
+      ],
+      paging: { total: 1 },
+    });
+    mockGetGlossaryTerms.mockImplementation(({ glossary }) =>
+      Promise.resolve({
+        data:
+          glossary === loadedGlossary.id ? createLoadedTerms() : [filteredTerm],
+        paging: { total: 300 },
+      })
+    );
+    const { result } = renderHook(() =>
+      useOntologyExplorer({ scope: 'global' })
+    );
+
+    await waitFor(() =>
+      expect(result.current.filteredGraphData).not.toBeNull()
+    );
+
+    expect(
+      result.current.filteredGraphData?.nodes.some((n) => n.id === metricId)
+    ).toBe(false);
+
+    act(() => {
+      result.current.setFilters((previous) => ({
+        ...previous,
+        glossaryIds: [filteredGlossary.id],
+      }));
+    });
+
+    await waitFor(() =>
+      expect(result.current.filteredGraphData?.edges).toContainEqual(
+        expect.objectContaining({ from: metricId, to: filteredTerm.id })
+      )
     );
   });
 

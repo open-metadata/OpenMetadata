@@ -119,8 +119,6 @@ export const getMlModelDetailsPageTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.MLMODEL}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

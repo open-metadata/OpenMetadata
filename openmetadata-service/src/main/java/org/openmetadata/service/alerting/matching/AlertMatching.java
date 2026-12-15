@@ -17,6 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.Entity.CONVERSATION;
 import static org.openmetadata.service.security.policyevaluator.CompiledRule.parseExpression;
+import static org.openmetadata.service.util.PipelineStatusUtils.effectiveExecutionTime;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -29,7 +30,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
-import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.data.PipelineStatus;
@@ -43,7 +44,6 @@ import org.openmetadata.schema.entity.feed.Conversation;
 import org.openmetadata.schema.entity.feed.Thread;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.FieldChange;
-import org.openmetadata.schema.type.Status;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
@@ -225,12 +225,10 @@ public final class AlertMatching {
       Map<ChangeEvent, Set<UUID>> events,
       Long startingTimestamp,
       BiConsumer<ChangeEvent, Exception> onEvaluationError) {
-    Long watermark = alertingWatermark(eventSubscription, startingTimestamp);
-    FilteringRules filteringRules = eventSubscription.getFilteringRules();
+    Predicate<ChangeEvent> sent =
+        alertFilter(eventSubscription, startingTimestamp, onEvaluationError);
     return events.entrySet().stream()
-        .filter(
-            entry ->
-                isChangeEventAllowed(entry.getKey(), filteringRules, watermark, onEvaluationError))
+        .filter(entry -> sent.test(entry.getKey()))
         .collect(
             Collectors.toMap(
                 Map.Entry::getKey,
@@ -277,14 +275,84 @@ public final class AlertMatching {
   }
 
   /**
-   * Only notification and observability subscriptions suppress historical executions. Custom and
-   * governance-workflow consumers drive integrations that may legitimately need the full stream.
+   * Whether an alert sends an event: delivery and diagnostics both use it, so they agree. An alert
+   * first drops what it must not notify about (a pipeline run with no new outcome, a run that
+   * executed before it started alerting), then applies its rules.
    */
-  public static Long alertingWatermark(
-      EventSubscription eventSubscription, Long startingTimestamp) {
+  public static Predicate<ChangeEvent> alertFilter(
+      EventSubscription eventSubscription,
+      Long startingTimestamp,
+      BiConsumer<ChangeEvent, Exception> onEvaluationError) {
+    boolean alerting = isAlerting(eventSubscription);
+    Long watermark = alerting ? startingTimestamp : null;
+    FilteringRules filteringRules = eventSubscription.getFilteringRules();
+    return event ->
+        !(alerting && isRepeatedPipelineOutcome(event))
+            && isChangeEventAllowed(event, filteringRules, watermark, onEvaluationError);
+  }
+
+  /**
+   * Only notification and observability subscriptions suppress historical executions and repeated
+   * outcomes. Custom and governance-workflow consumers drive integrations that may legitimately
+   * need the full stream.
+   */
+  private static boolean isAlerting(EventSubscription eventSubscription) {
     AlertType alertType = eventSubscription.getAlertType();
-    boolean alerting = alertType == AlertType.NOTIFICATION || alertType == AlertType.OBSERVABILITY;
-    return alerting ? startingTimestamp : null;
+    return alertType == AlertType.NOTIFICATION || alertType == AlertType.OBSERVABILITY;
+  }
+
+  /**
+   * True when a pipeline run event brings no outcome an alert has not had yet: the same run, in the
+   * same status, that did not start again after it ended. Connectors re-send their latest runs on
+   * every ingestion and fill in details, such as start and end times, as they learn them. Those
+   * writes are real changes, but not a new failure to notify about
+   * (ADR:2026-12-14-pipeline-alerts-notify-on-a-run-outcome-not-on-every-write). An event that
+   * cannot be read is delivered: a suppression rule that cannot decide must not suppress.
+   */
+  public static boolean isRepeatedPipelineOutcome(ChangeEvent event) {
+    FieldChange change = pipelineStatusChange(event);
+    boolean repeated = false;
+    if (change != null && change.getOldValue() != null && change.getNewValue() != null) {
+      try {
+        repeated = sameOutcome(readStatus(change.getOldValue()), readStatus(change.getNewValue()));
+      } catch (Exception ex) {
+        LOG.warn("Could not read pipelineStatus to compare run outcomes, delivering", ex);
+      }
+    }
+    return repeated;
+  }
+
+  private static FieldChange pipelineStatusChange(ChangeEvent event) {
+    boolean pipelineEvent =
+        event != null
+            && Entity.PIPELINE.equals(event.getEntityType())
+            && event.getChangeDescription() != null;
+    return pipelineEvent
+        ? listOrEmpty(event.getChangeDescription().getFieldsUpdated()).stream()
+            .filter(change -> FIELD_PIPELINE_STATUS.equals(change.getName()))
+            .findFirst()
+            .orElse(null)
+        : null;
+  }
+
+  private static boolean sameOutcome(PipelineStatus before, PipelineStatus after) {
+    return Objects.equals(before.getTimestamp(), after.getTimestamp())
+        && before.getExecutionStatus() == after.getExecutionStatus()
+        && !startedAgain(before, after);
+  }
+
+  /** A rerun under the same key, such as an Airflow clear: the run started again after it ended. */
+  private static boolean startedAgain(PipelineStatus before, PipelineStatus after) {
+    OptionalLong lastEnded = effectiveExecutionTime(before);
+    Long start = after.getStartTime();
+    return lastEnded.isPresent() && start != null && start > lastEnded.getAsLong();
+  }
+
+  // Events read back from the store can carry a field value as JSON text.
+  private static PipelineStatus readStatus(Object value) {
+    return value instanceof String json
+        ? JsonUtils.readValue(json, PipelineStatus.class)
+        : JsonUtils.convertValue(value, PipelineStatus.class);
   }
 
   public static boolean checkIfChangeEventIsAllowed(
@@ -329,27 +397,6 @@ public final class AlertMatching {
       return executedAt.isPresent() && executedAt.getAsLong() < startingTimestamp;
     }
     return false;
-  }
-
-  /**
-   * Wall-clock time the execution finished. {@code PipelineStatus.timestamp} is deliberately not a
-   * fallback: it is the per-execution unique key, and connectors fill it with anything stable, from
-   * Airflow's logical date to the ingestion clock.
-   */
-  static OptionalLong effectiveExecutionTime(PipelineStatus status) {
-    if (status.getEndTime() != null) {
-      return OptionalLong.of(status.getEndTime());
-    }
-    OptionalLong taskEnd = maxTaskTime(status, Status::getEndTime);
-    return taskEnd.isPresent() ? taskEnd : maxTaskTime(status, Status::getStartTime);
-  }
-
-  private static OptionalLong maxTaskTime(PipelineStatus status, Function<Status, Long> extractor) {
-    return listOrEmpty(status.getTaskStatus()).stream()
-        .map(extractor)
-        .filter(Objects::nonNull)
-        .mapToLong(Long::longValue)
-        .max();
   }
 
   private AlertMatching() {}

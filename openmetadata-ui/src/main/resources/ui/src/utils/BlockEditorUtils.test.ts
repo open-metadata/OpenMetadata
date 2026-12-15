@@ -564,7 +564,6 @@ describe('transformImgTagsToFileAttachment', () => {
     it('should validate base64 image detection', () => {
       const base64Examples = [
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-        // eslint-disable-next-line max-len
         'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAv/xAAhEAACAQMDBQAAAAAAAAAAAAABAgMABAUGIWGRwfDx/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAhEQACAQIHAQAAAAAAAAAAAAABAgADBAUREiExQVFhkf/aAAwDAQACEQMRAD8A0s91CKWOBIgECogDALzEb3PttHb0zKO8B6sSMEckE5hPBhHQ96L6Cxl5o8XPGJ6lF68VVc2ZJNTXVr0sE09+bAE4I4gg4POD1O9fTpZ1rPtXJm9xCx02HXIkE9Dm1yCXQ0PdnX1rnLqrPUNYSWcmIqCpR5YogBGNOv8Ao',
       ];
 
@@ -905,6 +904,7 @@ describe('isDescriptionContentEmpty', () => {
     '<P class="empty"> </P>',
     '<p/>',
     '<p>',
+    '<block-math-equation math_equation=""></block-math-equation>',
   ])('recognizes layout-only content as empty: %s', (content) => {
     expect(isDescriptionContentEmpty(content)).toBe(true);
   });
@@ -927,6 +927,7 @@ describe('isDescriptionContentEmpty', () => {
     '<hr>',
     '<div data-type="file-attachment" data-url="file.pdf"></div>',
     '<a data-type="mention" data-fqn="alice"></a>',
+    '<block-math-equation math_equation="$$x^2$$" isediting="false"></block-math-equation><p></p>',
   ])('preserves text, mentions and media as content: %s', (content) => {
     expect(isDescriptionContentEmpty(content)).toBe(false);
   });

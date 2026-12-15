@@ -186,6 +186,7 @@ class OmniSource(DashboardServiceSource):
         keys = {canonical_ref(topic.name)}
         if topic.base_schema:
             keys.add(canonical_ref(f"{topic.base_schema}.{topic.name}"))
+        keys.update(canonical_ref(alias) for alias in topic.aliases)
         return keys
 
     @classmethod
@@ -242,6 +243,11 @@ class OmniSource(DashboardServiceSource):
             if len(matches) == 1:
                 return matches[0]
             if len(matches) > 1:
+                # Only a name-index hit names a topic; an alias hit names a shared
+                # base view, so a topic spelled like its leaf must not win the tie.
+                exact = self._exact_name_match(table_ref, matches) if index is self._topic_name_index else None
+                if exact:
+                    return exact
                 logger.warning(
                     "Ambiguous tile reference %r matches data models %s; skipping lineage",
                     table_ref,
@@ -249,6 +255,15 @@ class OmniSource(DashboardServiceSource):
                 )
                 return None
         return None
+
+    @staticmethod
+    def _exact_name_match(table_ref: str, matches: list[OmniTopic]) -> OmniTopic | None:
+        """Pick the one same-model match whose name is spelled exactly as the reference's leaf."""
+        if len({topic.model_id for topic in matches}) != 1:
+            return None
+        leaf = table_ref.replace("__", ".").replace("/", ".").rpartition(".")[-1]
+        exact = [topic for topic in matches if topic.name == leaf]
+        return exact[0] if len(exact) == 1 else None
 
     def _get_columns(self, fields: list[OmniField]) -> list[Column]:
         columns: list[Column] = []
@@ -333,7 +348,7 @@ class OmniSource(DashboardServiceSource):
     def get_dashboards_list(self) -> list[OmniDocument] | None:
         dashboards = []
         for doc in self.client.get_documents() or []:
-            if not doc.hasDashboard or doc.deleted:
+            if not (doc.hasDashboard or doc.hasApp) or doc.deleted:
                 continue
             if filter_by_dashboard(self.source_config.dashboardFilterPattern, doc.name or doc.identifier):
                 self.status.filter(doc.name or doc.identifier, "Dashboard Pattern not allowed")
@@ -465,7 +480,7 @@ class OmniSource(DashboardServiceSource):
         try:
             fqn_search_string = build_es_fqn_search_string(
                 service_name=prefix_service_name or "*",
-                database_name=prefix_database_name,
+                database_name=prefix_database_name or topic.base_database,
                 schema_name=prefix_schema_name or topic.base_schema,
                 table_name=prefix_table_name or topic.base_table,
             )

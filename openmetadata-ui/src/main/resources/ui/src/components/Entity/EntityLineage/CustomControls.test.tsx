@@ -19,11 +19,13 @@ import { LineageBand } from '../../../generated/api/lineage/lineageScene';
 import { LineagePlatformView } from '../../../hooks/lineage/types';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
 import { useLineageStore } from '../../../hooks/useLineageStore';
+import { postLineageAggregateFieldOptions } from '../../../rest/lineageAPI';
 import ExploreQuickFilters from '../../Explore/ExploreQuickFilters';
 import { useLineageHandlers } from '../../Lineage/Lineage/LineageHandlersContext';
 import { EImpactLevel } from '../../LineageTable/LineageTable.interface';
 import CustomControlsComponent from './CustomControls.component';
 import LineageConfigModal from './LineageConfigModal';
+import LineageTimeFilter from './LineageTimeFilter.component';
 
 const mockOnExportClick = jest.fn();
 const mockOnLineageConfigUpdate = jest.fn();
@@ -50,17 +52,18 @@ const defaultProps = {
 // Default `useLineageStore` state, merged for both the single-object call
 // (`useLineageStore()`) and the `useShallow` multi-field selector call the
 // component makes. Individual tests override via `mockStoreImplementation`.
+const mockSetTimeFilter = jest.fn();
 const mockDefaultStoreState = {
   isDQEnabled: false,
   setLineageConfig: mockOnLineageConfigUpdate,
-  lineageConfig: {},
+  lineageConfig: {} as { upstreamDepth?: number; downstreamDepth?: number },
   platformView: LineagePlatformView.None,
   sceneBand: undefined as LineageBand | undefined,
   nodes: [] as unknown[],
   selectedQuickFilters: [] as { key: string; value?: unknown[] }[],
   setSelectedQuickFilters: mockSetSelectedQuickFilters,
   timeFilter: undefined as { startTime?: number; endTime?: number } | undefined,
-  setTimeFilter: jest.fn(),
+  setTimeFilter: mockSetTimeFilter,
 };
 
 const mockStoreImplementation =
@@ -160,6 +163,10 @@ jest.mock('../../Explore/ExploreQuickFilters', () =>
     )
 );
 
+jest.mock('./LineageTimeFilter.component', () =>
+  jest.fn(() => <div data-testid="lineage-time-filter" />)
+);
+
 jest.mock('./LineageConfigModal', () =>
   jest.fn(({ visible, onCancel, onSave }) =>
     visible ? (
@@ -201,6 +208,7 @@ jest.mock('../../../utils/useRequiredParams', () => ({
 
 jest.mock('../../../rest/lineageAPI', () => ({
   exportLineageByEntityCountAsync: jest.fn(),
+  postLineageAggregateFieldOptions: jest.fn(),
 }));
 
 jest.mock('../../../hooks/useCustomLocation/useCustomLocation', () => {
@@ -651,6 +659,7 @@ describe('CustomControls', () => {
             },
           },
         },
+        postAggregation: undefined,
       }),
       expect.anything()
     );
@@ -658,59 +667,37 @@ describe('CustomControls', () => {
     expect(screen.getByTestId('explore-quick-filters')).toBeInTheDocument();
   });
 
-  it('should not constrain quick-filter options when provider nodes are unavailable', () => {
-    (useLineageStore as unknown as jest.Mock).mockImplementation(
-      mockStoreImplementation({ nodes: [] })
-    );
-
-    render(<CustomControlsComponent {...defaultProps} />, {
-      wrapper: Wrapper,
-    });
-
-    fireEvent.click(screen.getByLabelText('label.filter-plural'));
-
-    expect(ExploreQuickFilters).toHaveBeenCalledWith(
-      expect.objectContaining({ defaultQueryFilter: undefined }),
-      expect.anything()
-    );
-  });
-
-  it('should pass entity ids to ExploreQuickFilters from provider when ids not passed through props', () => {
+  it('asks the server for graph filter options over the whole lineage, not the loaded nodes', () => {
     (useLineageStore as unknown as jest.Mock).mockImplementation(
       mockStoreImplementation({
-        nodes: [
-          {
-            data: {
-              node: { id: 'table:node1', name: 'Node 1' },
-              sceneNode: { sourceEntity: { id: 'node1' } },
-            },
-          },
-          { data: { node: { id: 'node2', name: 'Node 2' } } },
-        ],
+        nodes: [{ data: { node: { id: 'node1', name: 'Node 1' } } }],
+        lineageConfig: { upstreamDepth: 2, downstreamDepth: 3 },
+        timeFilter: { startTime: 100, endTime: 200 },
       })
     );
 
     render(<CustomControlsComponent {...defaultProps} />, {
       wrapper: Wrapper,
     });
+    fireEvent.click(screen.getByLabelText('label.filter-plural'));
 
-    const filterButton = screen.getByLabelText('label.filter-plural');
-    fireEvent.click(filterButton);
+    const calls = (ExploreQuickFilters as jest.Mock).mock.calls;
+    const props = calls[calls.length - 1][0];
+    const aggregation = { fieldName: 'serviceType', fieldValue: 'look' };
+    props.postAggregation(aggregation);
 
-    expect(ExploreQuickFilters).toHaveBeenCalledWith(
-      expect.objectContaining({
-        defaultQueryFilter: {
-          query: {
-            bool: {
-              must: { terms: { 'id.keyword': ['node1', 'node2'] } },
-            },
-          },
-        },
-      }),
-      expect.anything()
+    expect(props.defaultQueryFilter).toBeUndefined();
+    expect(postLineageAggregateFieldOptions).toHaveBeenCalledWith(
+      {
+        fqn: 'test.table',
+        type: EntityType.TABLE,
+        upstreamDepth: 2,
+        downstreamDepth: 3,
+        startTime: 100,
+        endTime: 200,
+      },
+      aggregation
     );
-
-    expect(screen.getByTestId('explore-quick-filters')).toBeInTheDocument();
   });
 
   describe('onPageReset - quick filter pagination reset', () => {
@@ -769,6 +756,24 @@ describe('CustomControls', () => {
       // set is fetched from page 1.
       expect(mockOnPageReset).toHaveBeenCalledTimes(1);
       expect(mockSetSelectedQuickFilters).toHaveBeenCalled();
+    });
+
+    it('calls onPageReset and stores the range when the time filter changes', () => {
+      render(
+        <CustomControlsComponent
+          {...defaultProps}
+          impactLevel={EImpactLevel.TableLevel}
+          onPageReset={mockOnPageReset}
+        />,
+        { wrapper: Wrapper }
+      );
+
+      const timeFilterCalls = (LineageTimeFilter as jest.Mock).mock.calls;
+      const range = { startTime: 100, endTime: 200 };
+      timeFilterCalls[timeFilterCalls.length - 1][0].onChange(range);
+
+      expect(mockOnPageReset).toHaveBeenCalledTimes(1);
+      expect(mockSetTimeFilter).toHaveBeenCalledWith(range);
     });
 
     it('does not call onPageReset on tab change', () => {

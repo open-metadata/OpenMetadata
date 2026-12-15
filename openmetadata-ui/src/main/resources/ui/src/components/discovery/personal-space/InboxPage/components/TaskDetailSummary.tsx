@@ -50,6 +50,7 @@ import TaskDetailListValue from './TaskDetailListValue';
 export interface TaskDetailSummaryProps {
   rows: TaskDetailRow[];
   change?: ActivityChange;
+  proposedChanges?: ActivityChange[];
   callout?: TaskDetailCallout;
 }
 
@@ -171,6 +172,7 @@ const RowValue: React.FC<{ value: TaskDetailRowValue; label: string }> = ({
 const TaskDetailSummary: React.FC<TaskDetailSummaryProps> = ({
   rows,
   change,
+  proposedChanges,
   callout,
 }) => (
   <Box data-testid="task-detail-summary" direction="col" gap={5}>
@@ -212,6 +214,10 @@ const TaskDetailSummary: React.FC<TaskDetailSummaryProps> = ({
     )}
 
     {change && <ActivityChangePanel change={change} />}
+
+    {proposedChanges?.map((proposed) => (
+      <ActivityChangePanel change={proposed} key={proposed.label} />
+    ))}
 
     {callout && (
       // A surface of its own, not a layout Box. In dark the pane behind is

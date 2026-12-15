@@ -17,7 +17,8 @@ import {
   render,
   screen,
 } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 import { useAuthProvider } from '../../components/Auth/AuthProviders/AuthProvider';
 import { CarouselLayout } from '../../components/Layout/CarouselLayout/CarouselLayout';
@@ -169,6 +170,31 @@ describe('Test SignInPage Component', () => {
     const emailInput = await findByTestId(container, 'email');
 
     expect(emailInput).toBeInTheDocument();
+  });
+
+  it('Forgot password opens the forgot-password page', async () => {
+    mockuseApplicationStore.mockReturnValue({
+      isAuthDisabled: false,
+      authConfig: { provider: 'basic' },
+      onLoginHandler: jest.fn(),
+      onLogoutHandler: jest.fn(),
+      getOidcToken: jest.fn(),
+    });
+    render(
+      <MemoryRouter initialEntries={['/signin']}>
+        <Routes>
+          <Route element={<SignInPage />} path="/signin" />
+          <Route
+            element={<div>forgot-password-page</div>}
+            path="/forgot-password"
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await userEvent.click(await screen.findByTestId('forgot-password'));
+
+    expect(await screen.findByText('forgot-password-page')).toBeInTheDocument();
   });
 
   it('Custom OIDC provider should show sign-in button by default', async () => {

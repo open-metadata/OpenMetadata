@@ -114,3 +114,123 @@ def test_retry_report_filters_and_combines_all_retry_passes(tmp_path):
     [warning] = [line for line in result.stdout.splitlines() if line.startswith("::warning")]
     message = warning.split("::", 2)[2].replace("%0A", "\n").replace("%25", "%")
     assert sorted(line.split(" › ")[1] for line in message.splitlines()) == sorted(titles)
+
+
+def detect_changes_step(name):
+    steps = workflow("reusable-playwright-e2e.yml")["jobs"]["detect-changes"]["steps"]
+    return next(step for step in steps if step["name"] == name)
+
+
+def test_the_selection_mode_comes_from_the_repository_variable_and_defaults_to_shadow():
+    caller = workflow("playwright-postgresql-e2e.yml")["jobs"]["playwright"]["with"]
+    assert caller["selection_mode"] == "${{ vars.PLAYWRIGHT_SELECTION || 'shadow' }}"
+    # yaml.safe_load reads the `on:` key as True.
+    reusable_inputs = workflow("reusable-playwright-e2e.yml")[True]["workflow_call"][
+        "inputs"
+    ]
+    assert reusable_inputs["selection_mode"]["default"] == "shadow"
+    select = detect_changes_step("Select Playwright coverage")
+    assert select["env"]["SELECTION_MODE"] == "${{ inputs.selection_mode }}"
+    assert '--selection-mode "$SELECTION_MODE"' in select["run"]
+
+
+def test_merge_group_plans_from_the_candidate_diff_with_a_generated_map():
+    changed = detect_changes_step("Get all changed files")
+    assert "merge_group" in changed["if"]
+    assert changed["with"]["base_sha"] == "${{ github.event.merge_group.base_sha }}"
+    select = detect_changes_step("Select Playwright coverage")["run"]
+    assert "generate_playwright_impact_map.py" in select
+    assert '--generated-impact-map "$out/impact-map.generated.json"' in select
+    assert '--plan-output "$out/plan.json"' in select
+    upload = detect_changes_step("Upload Playwright selection")
+    assert upload["with"]["name"] == "playwright-selection"
+    for name in ("selection.json", "plan.json", "impact-map.generated.json"):
+        assert name in upload["with"]["path"]
+
+
+def test_the_queue_summary_records_escapes_from_the_plan():
+    step = summary_step("Record selection escapes")
+    assert "merge_group" in step["if"]
+    assert step["continue-on-error"] is True
+    assert step["env"]["SELECTION_MODE"] == "${{ vars.PLAYWRIGHT_SELECTION || 'shadow' }}"
+    assert "playwright_selection_escapes.py" in step["run"]
+    assert "playwright-selection/plan.json" in step["run"]
+
+
+RECORDING_EVENTS = "contains(fromJSON('[\"merge_group\", \"push\"]'), github.event_name)"
+
+
+def test_main_pushes_run_the_suite_and_record_selection_escapes(tmp_path):
+    caller = workflow("playwright-postgresql-e2e.yml")
+    # yaml.safe_load reads the `on:` key as True.
+    assert caller[True]["push"] == {"branches": ["main"]}
+    for name in (
+        "Download failed merge-queue shard results",
+        "Download the Playwright selection",
+        "Record selection escapes",
+    ):
+        assert RECORDING_EVENTS in summary_step(name)["if"], name
+
+    selection = tmp_path / "playwright-selection"
+    selection.mkdir()
+    (selection / "plan.json").write_text(
+        json.dumps(
+            {
+                "mode": "targeted",
+                "reason": "targeted",
+                "selectors": [{"spec": "playwright/e2e/Pages/Glossary.spec.ts"}],
+                "delegatedSpecs": [],
+            }
+        )
+    )
+    results = tmp_path / "queue-results/shard-1"
+    results.mkdir(parents=True)
+    (results / "results.json").write_text(
+        json.dumps(
+            {
+                "suites": [
+                    {"file": "Pages/Glossary.spec.ts", "tests": [{"status": "expected"}]},
+                    {"file": "Pages/Lineage.spec.ts", "tests": [{"status": "unexpected"}]},
+                ]
+            }
+        )
+    )
+    summary = tmp_path / "summary.md"
+    step = summary_step("Record selection escapes")
+    subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=WORKFLOWS.parents[1],
+        env={
+            **os.environ,
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "SELECTION_MODE": "shadow",
+        },
+        check=True,
+    )
+    assert 'escapes: ["playwright/e2e/Pages/Lineage.spec.ts"]' in summary.read_text()
+
+
+def test_push_plans_its_range_but_always_runs_the_full_suite():
+    select = detect_changes_step("Select Playwright coverage")
+    assert select["env"]["PUSH_BEFORE"] == "${{ github.event.before }}"
+    assert select["env"]["FULL_SUITE"] == (
+        "${{ github.event_name == 'push' || inputs.full_suite }}"
+    )
+    assert '--push-before "$PUSH_BEFORE"' in select["run"]
+    assert '--full-suite "$FULL_SUITE"' in select["run"]
+
+
+def test_the_pr_plan_job_runs_no_specs_and_holds_no_write_token_or_secrets():
+    caller = workflow("playwright-postgresql-e2e.yml")
+    job = caller["jobs"]["playwright-plan"]
+    assert job["if"] == "${{ github.event_name == 'pull_request' }}"
+    assert job["permissions"] == {"contents": "read"}
+    assert "uses" not in job and "secrets" not in job and "environment" not in job
+    text = json.dumps(job)
+    assert "secrets." not in text
+    assert "playwright test" not in text
+    assert "select_playwright_tests.py" in text
+    assert "GITHUB_STEP_SUMMARY" in text
+    # The test jobs still skip pull requests.
+    assert caller["jobs"]["playwright"]["if"] == "${{ github.event_name != 'pull_request' }}"

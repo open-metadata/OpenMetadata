@@ -26,7 +26,7 @@ import {
   AlignLeft,
   Calendar,
   Clock,
-  Database01,
+  Database,
   PlayFilled,
   Terminal,
 } from '@openmetadata/ui-core-components/icons';
@@ -76,7 +76,7 @@ interface AgentIdentityProps {
 const AgentIdentity: FC<AgentIdentityProps> = ({ agent, isRunning }) => {
   const { t } = useTranslation();
   const { descriptionFirstPart, descriptionSecondPart } =
-    useScheduleDescriptionTexts(agent.schedule);
+    useScheduleDescriptionTexts(agent.schedule, agent.scheduleTimezone);
   const scheduleText = [descriptionFirstPart, descriptionSecondPart]
     .filter(Boolean)
     .join(', ');
@@ -127,7 +127,7 @@ const AgentIdentity: FC<AgentIdentityProps> = ({ agent, isRunning }) => {
 
 /** Queries icon for query-count agents, asset icon otherwise. */
 const getUnitIcon = (unit: string): ReactNode =>
-  unit === 'queries' ? <Terminal size={15} /> : <Database01 size={15} />;
+  unit === 'queries' ? <Terminal size={15} /> : <Database size={15} />;
 
 interface QueuedStartInfoProps {
   after: string | undefined;

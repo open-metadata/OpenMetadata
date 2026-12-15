@@ -29,6 +29,7 @@ import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.CheckEntityAttributesImpl;
 import org.openmetadata.service.governance.workflows.elements.triggers.impl.TriggerEntityFilter;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * The active governance workflows that own an entity type's lifecycle stage. A workflow owns the
@@ -51,8 +52,8 @@ public final class EntityStatusWorkflows implements StageOwnership {
   private static final String FIELD_NAME_CONFIG = "fieldName";
   private static final String UNPROCESSED = "Unprocessed";
 
-  // The active workflows that own a stage. A workflow change on this server invalidates it at
-  // once; the expiry bounds how long another server acts on a stale copy.
+  // The active workflows that own a stage. A workflow change on this server invalidates it once
+  // the change commits; the expiry bounds how long another server acts on a stale copy.
   private static final InvalidatingCache<List<WorkflowDefinition>> ACTIVE_STAGE_WORKFLOWS =
       new InvalidatingCache<>(
           Duration.ofSeconds(30), EntityStatusWorkflows::loadActiveStageWorkflows);
@@ -194,8 +195,10 @@ public final class EntityStatusWorkflows implements StageOwnership {
         || GOVERNANCE_BOT.equals(entity.getImpersonatedBy());
   }
 
+  // A restore runs the workflow hooks inside its transaction, so the cache is cleared only once
+  // the change commits. Outside a transaction it clears at once.
   public static void invalidate() {
-    ACTIVE_STAGE_WORKFLOWS.invalidate();
+    PostCommitActionQueue.runOrDefer(ACTIVE_STAGE_WORKFLOWS::invalidate);
   }
 
   /**
@@ -232,7 +235,7 @@ public final class EntityStatusWorkflows implements StageOwnership {
    * Enforce workflow's approval publishes the held change it reviewed, so only a node of its own
    * that writes the stage makes it an owner.
    */
-  static boolean ownsStage(WorkflowDefinition workflow) {
+  public static boolean ownsStage(WorkflowDefinition workflow) {
     final boolean setsStage =
         GovernanceApprovalRegistry.holdsChanges(workflow)
             ? writesStageInANode(workflow)

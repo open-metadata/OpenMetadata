@@ -35,6 +35,7 @@ import {
 } from '../../utils/common';
 import {
   BulkOperationResult,
+  clearDocumentSearch,
   ContextCenterDocument,
   ContextCenterFolder,
   createMemoryViaApi,
@@ -367,7 +368,7 @@ test.describe('Context Center - Documents Page', () => {
         `folder-files-toggle-${paginationFolder.id}`
       );
       await expect(toggleButton).toBeVisible();
-      await expect(toggleButton).toHaveText('View more');
+      await expect(toggleButton).toHaveText('Show more');
 
       const folderFileRows = tree.getByRole('row', {
         name: /^pagination-doc-/,
@@ -385,12 +386,12 @@ test.describe('Context Center - Documents Page', () => {
       expect(viewMoreRes.status()).toBe(200);
 
       await expect(folderFileRows).toHaveCount(20);
-      await expect(toggleButton).toHaveText('Show Less');
+      await expect(toggleButton).toHaveText('Show less');
 
       await toggleButton.click();
 
       await expect(folderFileRows).toHaveCount(10);
-      await expect(toggleButton).toHaveText('View more');
+      await expect(toggleButton).toHaveText('Show more');
     });
   });
 
@@ -504,7 +505,10 @@ test.describe('Context Center - Documents Page', () => {
       documentSession,
       page,
     }) => {
-      const fileName = `folder-pagination-bulk-move-${uuid()}.txt`;
+      // Selecting searches for this name, and the folder tree loads further folder pages until every
+      // match is shown. Sharing a word with the file the submenu test moved into the page-2 folder
+      // would load that folder before any scroll, so the name shares none.
+      const fileName = `bulkpaging-${uuid()}.txt`;
       const { apiContext } = documentSession;
       const document = await uploadDocument(
         apiContext,
@@ -1676,6 +1680,7 @@ test.describe('Context Center - Documents Page', () => {
     expect(moveRes.status()).toBe(200);
 
     await page.getByTestId('move-btn').waitFor({ state: 'detached' });
+    await clearDocumentSearch(page);
 
     const tree = page.getByRole('treegrid', { name: 'Folders' });
     const folderRow = await revealFolderRow(page, folderName);
@@ -1926,7 +1931,10 @@ test.describe('Context Center - Documents Page', () => {
     ).not.toBeVisible();
     contextFileIdsToCleanup.delete(uploadedDocId);
 
-    const deleteFolderBBtn = page.getByTestId(
+    // Folder B no longer matches the search, so the filtered tree hides it.
+    await clearDocumentSearch(page);
+    const folderBRow = await revealFolderRow(page, folderBName);
+    const deleteFolderBBtn = folderBRow.getByTestId(
       `delete-folder-btn-${folderB.id}`
     );
     await deleteFolderBBtn.scrollIntoViewIfNeeded();

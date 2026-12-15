@@ -216,6 +216,37 @@ describe('Test CustomProperty Table Component', () => {
     expect(screen.queryByTestId('edit-icon')).not.toBeInTheDocument();
   });
 
+  it('Should render the version view when the added extension diff is malformed JSON', async () => {
+    (useGenericContext as jest.Mock).mockReturnValue({
+      data: {
+        extension: { xName: 'Data Platform' },
+        changeDescription: {
+          fieldsAdded: [{ name: 'extension', newValue: '{invalid' }],
+          fieldsUpdated: [],
+          fieldsDeleted: [],
+        },
+      },
+      onUpdate: jest.fn(),
+      filterWidgets: jest.fn(),
+    });
+
+    await act(async () => {
+      renderWithQueryClient(
+        <CustomPropertyTable
+          {...mockProp}
+          isVersionView
+          entityType={EntityType.TABLE}
+        />
+      );
+    });
+
+    const row = await screen.findByTestId('custom-property-xName-row');
+
+    expect(within(row).getByTestId('property-value')).toHaveTextContent(
+      'Data Platform'
+    );
+  });
+
   it('Should save an edited value as the merged entity extension', async () => {
     const onUpdate = jest.fn().mockResolvedValue(undefined);
     (useGenericContext as jest.Mock).mockReturnValue({

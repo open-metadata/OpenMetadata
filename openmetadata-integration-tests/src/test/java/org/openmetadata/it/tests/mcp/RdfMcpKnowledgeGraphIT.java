@@ -34,10 +34,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFDataMgr;
+import org.apache.jena.riot.RDFParser;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -51,14 +53,20 @@ import org.openmetadata.it.bootstrap.FusekiTestImage;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.RbacPreferencesFixture;
+import org.openmetadata.it.util.RbacPreferencesFixture.Surface;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.classification.CreateClassification;
+import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.lineage.AddLineage;
 import org.openmetadata.schema.entity.app.AppRunRecord;
+import org.openmetadata.schema.entity.classification.Classification;
+import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -108,6 +116,7 @@ public class RdfMcpKnowledgeGraphIT extends McpTestBase {
   private static final int TOO_MANY_REQUESTS_STATUS = 429;
   private static final int BAD_REQUEST_STATUS = 400;
   private static final String FIXTURE_PREFIX = "rdfmcp";
+  private static final Map<String, String> RECURSIVE = Map.of("recursive", "true");
   private static final String GRANTED_USER = "granted";
   private static final Set<AppRunRecord.Status> FAILED_RUN_STATUSES =
       EnumSet.of(AppRunRecord.Status.FAILED, AppRunRecord.Status.ACTIVE_ERROR);
@@ -195,6 +204,181 @@ public class RdfMcpKnowledgeGraphIT extends McpTestBase {
   @Test
   void aBotWithoutTheGrantIsForbidden() throws Exception {
     access.withoutDefaultSparqlGrant(() -> assertSparqlToolsForbidden(ungrantedBotToken));
+  }
+
+  @Test
+  void graphToolsApplyFusekiPolicyForUsersAndBots() throws Exception {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    try (var callers = new RdfAccessFixtures(FIXTURE_PREFIX + "policy")) {
+      callers.markProjectionReady();
+      final Classification classification =
+          admin
+              .classifications()
+              .create(
+                  new CreateClassification()
+                      .withName("GraphTest" + callers.suffix())
+                      .withDescription("Tags for the graph tool policy test"));
+      try {
+        assertToolsFollowTheCallersPolicy(admin, callers, classification);
+      } finally {
+        admin.classifications().delete(classification.getId().toString(), RECURSIVE);
+      }
+    }
+  }
+
+  private static void assertToolsFollowTheCallersPolicy(
+      final OpenMetadataClient admin,
+      final RdfAccessFixtures callers,
+      final Classification classification)
+      throws Exception {
+    final Tag shared = createTag(admin, classification, "Shared");
+    final Tag restricted = createTag(admin, classification, "Restricted");
+    final PolicyAssets assets = PolicyAssets.create(shared, restricted);
+    final var grant = callers.allowRole(MetadataOperation.EXECUTE_SPARQL_QUERY, Entity.RDF);
+    final var view = callers.allowRole(MetadataOperation.VIEW_BASIC, "All");
+    final var deny =
+        callers.denyRole(
+            MetadataOperation.VIEW_BASIC,
+            Entity.TABLE,
+            "matchAnyTag('%s')".formatted(assets.restrictedTagFqn()));
+    final List<UUID> roles = List.of(grant.getId(), view.getId(), deny.getId());
+    final String userToken = "Bearer " + callers.userToken("reader", roles);
+    final String botToken = "Bearer " + callers.botToken("readerbot", roles);
+    final String adminBotToken = "Bearer " + callers.botToken("adminbot", roles, true);
+    try {
+      adminUpdate("INSERT DATA " + assets.graphData());
+      final Runnable restore =
+          RbacPreferencesFixture.enforceUntilRestored(admin, Surface.KNOWLEDGE_GRAPH);
+      try {
+        assertGraphToolVisibility(userToken, assets, false);
+        assertGraphToolVisibility(botToken, assets, false);
+        assertGraphToolVisibility(adminBotToken, assets, true);
+      } finally {
+        restore.run();
+      }
+    } finally {
+      adminUpdate("DELETE DATA " + assets.graphData());
+    }
+  }
+
+  private static Tag createTag(
+      final OpenMetadataClient admin, final Classification classification, final String name) {
+    return admin
+        .tags()
+        .create(
+            new CreateTag()
+                .withName(name)
+                .withClassification(classification.getName())
+                .withDescription("Graph tool policy test tag"));
+  }
+
+  private static void assertGraphToolVisibility(
+      final String token, final PolicyAssets assets, final boolean seesRestrictedAsset)
+      throws Exception {
+    final JsonNode neighborhood =
+        successfulPayload(
+            call(
+                token,
+                "entity_neighborhood",
+                Map.of(
+                    "entityId",
+                    assets.visibleId().toString(),
+                    "entityType",
+                    Entity.TABLE,
+                    "depth",
+                    1,
+                    "limit",
+                    30)));
+    assertRdfVisibility(neighborhood.path("triples").asText(), assets, seesRestrictedAsset);
+    final List<String> neighbors = fieldValues(neighborhood.path("edges"), "neighbor");
+    assertThat(neighbors).contains(assets.tagIri());
+    assertThat(neighbors.contains(assets.restrictedIri())).isEqualTo(seesRestrictedAsset);
+
+    final JsonNode tags =
+        successfulPayload(call(token, "find_by_tag", Map.of("tagFqn", assets.tagFqn())));
+    assertThat(fieldValues(tags.path("results"), "entity"))
+        .containsExactlyInAnyOrderElementsOf(
+            seesRestrictedAsset
+                ? List.of(assets.visibleIri(), assets.restrictedIri())
+                : List.of(assets.visibleIri()));
+
+    final String visibleDescription = describe(token, assets.visibleIri());
+    assertRdfVisibility(visibleDescription, assets, seesRestrictedAsset);
+    final var restrictedDescription =
+        RDFParser.fromString(describe(token, assets.restrictedIri()), Lang.TURTLE).toModel();
+    assertThat(
+            restrictedDescription.containsResource(
+                restrictedDescription.createResource(assets.restrictedIri())))
+        .isEqualTo(seesRestrictedAsset);
+  }
+
+  private static void assertRdfVisibility(
+      final String turtle, final PolicyAssets assets, final boolean seesRestrictedAsset) {
+    final var model = RDFParser.fromString(turtle, Lang.TURTLE).toModel();
+    assertThat(model.containsResource(model.createResource(assets.visibleIri()))).isTrue();
+    assertThat(model.containsResource(model.createResource(assets.restrictedIri())))
+        .isEqualTo(seesRestrictedAsset);
+  }
+
+  private static List<String> fieldValues(final JsonNode rows, final String field) {
+    assertThat(rows.isArray()).isTrue();
+    final List<String> values = new ArrayList<>();
+    rows.forEach(row -> values.add(row.path(field).asText()));
+    return values;
+  }
+
+  private static String describe(final String token, final String resource) throws Exception {
+    return successfulPayload(
+            call(token, "ontology_describe", Map.of("resource", resource, "format", "turtle")))
+        .path("body")
+        .asText();
+  }
+
+  private static JsonNode successfulPayload(final ToolOutcome outcome) {
+    assertThat(outcome.error()).as("%s", outcome.payload()).isFalse();
+    return outcome.payload();
+  }
+
+  private record PolicyAssets(
+      UUID visibleId, UUID restrictedId, UUID tagId, String tagFqn, String restrictedTagFqn) {
+    static PolicyAssets create(final Tag shared, final Tag restricted) {
+      return new PolicyAssets(
+          UUID.randomUUID(),
+          UUID.randomUUID(),
+          shared.getId(),
+          shared.getFullyQualifiedName(),
+          restricted.getFullyQualifiedName());
+    }
+
+    String visibleIri() {
+      return BASE_URI + "entity/table/" + visibleId;
+    }
+
+    String restrictedIri() {
+      return BASE_URI + "entity/table/" + restrictedId;
+    }
+
+    String tagIri() {
+      return BASE_URI + "entity/tag/" + tagId;
+    }
+
+    String graphData() {
+      return """
+          { GRAPH <%1$sgraph/knowledge> {
+            <%2$s> a <%1$sontology/Table> ;
+              <%1$sontology/hasTag> <%4$s> ;
+              <%1$sontology/policyTagFQN> "%5$s" ;
+              <%1$sontology/relatedTo> <%3$s> .
+            <%3$s> a <%1$sontology/Table> ;
+              <%1$sontology/hasTag> <%4$s> ;
+              <%1$sontology/policyTagFQN> "%5$s", "%6$s" .
+            <%4$s> a <%1$sontology/Tag> ;
+              <%1$sontology/tagFQN> "%5$s" .
+          } }
+          """
+          .formatted(
+              BASE_URI, visibleIri(), restrictedIri(), tagIri(), tagFqn(), restrictedTagFqn());
+    }
   }
 
   @Test

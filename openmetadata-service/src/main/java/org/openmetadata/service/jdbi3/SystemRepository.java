@@ -132,6 +132,8 @@ import org.openmetadata.service.search.IndexMappingVersionTracker.MappingDriftSt
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
+import org.openmetadata.service.search.vector.client.OpenAIEmbeddingClient;
+import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.AuthenticationCodeFlowHandler;
 import org.openmetadata.service.security.Authorizer;
@@ -158,6 +160,7 @@ import org.openmetadata.service.seeding.EssentialSeeds;
 import org.openmetadata.service.seeding.EssentialSeedsStatus;
 import org.openmetadata.service.seeding.RequiredSeedRows;
 import org.openmetadata.service.seeding.RequiredSeedRows.SeedTable;
+import org.openmetadata.service.util.DomainLineageRecovery;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.GlossaryTermRelationSettingsUtil;
 import org.openmetadata.service.util.LdapUtil;
@@ -179,11 +182,17 @@ public class SystemRepository implements DeploymentSettingPreparer {
   private static final String REINDEX_STATUS_VALIDATION_KEY = "Search Reindex Status";
   private static final String SYSTEM_BOTS_VALIDATION_KEY = "System Bots";
   private static final String LLM_PROVIDER_VALIDATION_KEY = "LLM Provider";
+  private static final String DOMAIN_LINEAGE_VALIDATION_KEY = "Domain Lineage";
+  private static final String DOMAIN_LINEAGE_DESCRIPTION =
+      "Domain lineage edges count the lineage between the assets of each pair of domains";
   private static final String LLM_PROVIDER_DESCRIPTION =
       "LLM Provider is used to power Context Center memory extraction and Ontology AI";
   private static final Set<String> SYSTEM_BOT_TYPES = Set.of(Entity.BOT, Entity.USER);
   private static final String UNUSABLE_TOKEN_LINE = "Token not usable: bot %s (%s)";
   private static final String LDAP_VALIDATION_KEY = "LDAP";
+  private static final String ENCRYPTION_KEY_VALIDATION_KEY = "Encryption Key";
+  private static final String OWN_ENCRYPTION_KEY_MESSAGE =
+      "Stored secrets are encrypted with a Fernet key of this deployment's own.";
   private static final String PUBLIC_KEY_URLS_PATH = "/publicKeyUrls";
   private static final String PATCH_OPERATION = "op";
   private static final String PATCH_PATH = "path";
@@ -213,6 +222,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     JWT_TOKEN("Validate that the ingestion-bot JWT token can be properly decoded."),
     MIGRATION("Validate that all the necessary migrations have been properly executed."),
     LDAP("Validate that the login LDAP directory is reachable and accepts the lookup account."),
+    ENCRYPTION_KEY(
+        "Validate that stored secrets are encrypted with a key of this deployment's own, not the"
+            + " default shipped with OpenMetadata."),
     SEARCH_REINDEX(
         "Validate that every deployed search index was built from the current index mapping "
             + "(i.e. no reindex is pending)."),
@@ -1165,12 +1177,34 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
     validation.setAdditionalProperty(
         "Object Storage", getObjectStorageValidation(applicationConfig));
+    addEncryptionKeyValidation(validation);
     validation.setAdditionalProperty(REINDEX_STATUS_VALIDATION_KEY, getReindexStatusValidation());
     validation.setAdditionalProperty(
         SYSTEM_BOTS_VALIDATION_KEY, getSystemBotsValidation(applicationConfig, jwtFilter));
+    validation.setAdditionalProperty(DOMAIN_LINEAGE_VALIDATION_KEY, getDomainLineageValidation());
 
     addExtraValidations(applicationConfig, validation);
 
+    return validation;
+  }
+
+  /**
+   * Fails while a domain write left domain lineage rollups for the rebuild, or the domain view has
+   * not been reindexed since the rebuild, with the commands that clear it.
+   */
+  static StepValidation getDomainLineageValidation() {
+    StepValidation validation = new StepValidation().withDescription(DOMAIN_LINEAGE_DESCRIPTION);
+    try {
+      DomainLineageRecovery.State state = DomainLineageRecovery.read();
+      validation
+          .withPassed(state.status() == DomainLineageRecovery.Status.HEALTHY)
+          .withMessage(DomainLineageRecovery.describe(state));
+    } catch (RuntimeException e) {
+      LOG.warn("Could not read the domain lineage rebuild state", e);
+      validation
+          .withPassed(false)
+          .withMessage("Could not read the domain lineage rebuild state: " + e.getMessage());
+    }
     return validation;
   }
 
@@ -1336,6 +1370,18 @@ public class SystemRepository implements DeploymentSettingPreparer {
   public void addExtraValidations(
       OpenMetadataApplicationConfig applicationConfig, ValidationResponse validation) {}
 
+  @VisibleForTesting
+  static void addEncryptionKeyValidation(ValidationResponse validation) {
+    StepValidation step =
+        new StepValidation().withDescription(ValidationStepDescription.ENCRYPTION_KEY.key);
+    validation.setAdditionalProperty(
+        ENCRYPTION_KEY_VALIDATION_KEY,
+        Fernet.getInstance()
+            .getKeyWarning()
+            .map(warning -> step.withPassed(false).withMessage(warning))
+            .orElseGet(() -> step.withPassed(true).withMessage(OWN_ENCRYPTION_KEY_MESSAGE)));
+  }
+
   /** Only an LDAP login depends on the directory, so only then does the status report on it. */
   @VisibleForTesting
   static void addLdapValidation(
@@ -1375,8 +1421,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
         return embeddingResult;
       }
 
-      return validateHybridSearchPipeline(
-          searchRepository, embeddingResult, description, configMessage);
+      return embeddingsWorking(embeddingResult, description, configMessage);
     } catch (Exception e) {
       LOG.error("Error during embedding generation validation", e);
       return embeddingsValidation
@@ -1404,8 +1449,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
         if (Boolean.FALSE.equals(embeddingResult.getPassed())) {
           return embeddingResult;
         }
-        return validateHybridSearchPipeline(
-            searchRepository, embeddingResult, description, configMessage);
+        return embeddingsWorking(embeddingResult, description, configMessage);
       } catch (Exception e) {
         LOG.error("Error during embedding generation validation after retry", e);
         return embeddingsValidation
@@ -1439,36 +1483,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
         .withPassed(false);
   }
 
-  private StepValidation validateHybridSearchPipeline(
-      SearchRepository searchRepository,
-      StepValidation embeddingsValidation,
-      String description,
-      String configMessage) {
-    boolean usesPipeline = searchRepository.usesHybridSearchPipeline();
-    Optional<String> pipelineError =
-        usesPipeline ? searchRepository.checkHybridSearchPipeline() : Optional.empty();
-    String message =
-        pipelineError
-            .map(
-                error ->
-                    "Embeddings are working but the hybrid search pipeline check failed: "
-                        + error
-                        + " "
-                        + configMessage)
-            .orElseGet(() -> workingMessage(usesPipeline, configMessage));
+  private static StepValidation embeddingsWorking(
+      StepValidation embeddingsValidation, String description, String configMessage) {
     return embeddingsValidation
         .withDescription(description)
-        .withMessage(message)
-        .withPassed(pipelineError.isEmpty());
-  }
-
-  /** An engine without the hybrid RRF pipeline has nothing to say about one. */
-  private static String workingMessage(boolean usesPipeline, String configMessage) {
-    String working =
-        usesPipeline
-            ? "Embeddings and hybrid search pipeline are working correctly. %s"
-            : "Embeddings are working correctly. %s";
-    return String.format(working, configMessage);
+        .withMessage("Embeddings are working correctly. " + configMessage)
+        .withPassed(true);
   }
 
   private StepValidation validateEmbeddingGeneration(
@@ -1576,21 +1596,25 @@ public class SystemRepository implements DeploymentSettingPreparer {
     String message = "OpenAI provider selected but openai configuration block is missing";
     if (embeddings.getOpenai() != null) {
       LLMOpenAIConfig openaiCreds = llmConfig.getOpenai();
-      String openaiEndpoint =
-          openaiCreds == null || nullOrEmpty(openaiCreds.getEndpoint())
-              ? "api.openai.com"
-              : openaiCreds.getEndpoint();
-      String deploymentInfo =
-          openaiCreds == null || nullOrEmpty(openaiCreds.getDeploymentName())
-              ? ""
-              : String.format(", deploymentName: %s", openaiCreds.getDeploymentName());
-      message =
-          String.format(
-              "OpenAI configuration: endpoint: %s, embeddingModelId: %s, embeddingDimension: %s%s",
-              openaiEndpoint,
-              embeddings.getOpenai().getEmbeddingModelId(),
-              embeddings.getOpenai().getEmbeddingDimension(),
-              deploymentInfo);
+      try {
+        String deploymentName =
+            OpenAIEmbeddingClient.azureDeploymentName(openaiCreds, embeddings.getOpenai());
+        String openaiEndpoint =
+            openaiCreds == null || nullOrEmpty(openaiCreds.getEndpoint())
+                ? "api.openai.com"
+                : openaiCreds.getEndpoint();
+        String deploymentInfo =
+            deploymentName == null ? "" : String.format(", deploymentName: %s", deploymentName);
+        message =
+            String.format(
+                "OpenAI configuration: endpoint: %s, embeddingModelId: %s, embeddingDimension: %s%s",
+                openaiEndpoint,
+                embeddings.getOpenai().getEmbeddingModelId(),
+                embeddings.getOpenai().getEmbeddingDimension(),
+                deploymentInfo);
+      } catch (IllegalArgumentException invalidConfiguration) {
+        message = invalidConfiguration.getMessage();
+      }
     }
     return message;
   }
@@ -1599,15 +1623,24 @@ public class SystemRepository implements DeploymentSettingPreparer {
       LLMConfiguration llmConfig, LLMEmbeddingsConfig embeddings) {
     String message = "Google provider selected but google configuration block is missing";
     if (embeddings.getGoogle() != null) {
-      LLMGoogleConfig googleCreds = llmConfig.getGoogle();
-      String googleEndpoint =
-          googleCreds == null || nullOrEmpty(googleCreds.getEndpoint())
-              ? "generativelanguage.googleapis.com"
-              : googleCreds.getEndpoint();
+      LLMGoogleConfig google = llmConfig.getGoogle();
+      String destination;
+      if (VertexAIEmbeddingClient.isVertexConfigured(google)) {
+        destination =
+            String.format(
+                "Vertex AI project: %s, location: %s (Application Default Credentials)",
+                google.getVertexProject(), google.getVertexLocation());
+      } else {
+        String endpoint =
+            google == null || nullOrEmpty(google.getEndpoint())
+                ? "generativelanguage.googleapis.com"
+                : google.getEndpoint();
+        destination = "endpoint: " + endpoint;
+      }
       message =
           String.format(
-              "Google configuration: endpoint: %s, embeddingModelId: %s, embeddingDimension: %s",
-              googleEndpoint,
+              "Google configuration: %s, embeddingModelId: %s, embeddingDimension: %s",
+              destination,
               embeddings.getGoogle().getEmbeddingModelId(),
               embeddings.getGoogle().getEmbeddingDimension());
     }
@@ -2102,7 +2135,10 @@ public class SystemRepository implements DeploymentSettingPreparer {
     FieldError error = null;
     if (provider == AuthProvider.SAML && authConfig.getSamlConfiguration() != null) {
       error = SamlValidator.validateSecurityConfiguration(authConfig.getSamlConfiguration());
-    } else if (provider != null && authConfig.getClientType() == ClientType.CONFIDENTIAL) {
+    } else if (SecurityConfigurationManager.isOidcProvider(provider)
+        && authConfig.getClientType() == ClientType.CONFIDENTIAL) {
+      // Only an OIDC provider uses the OIDC block: one left over from an earlier setup is not
+      // shown on the LDAP or Basic page, so it must not block their saves.
       error =
           AuthenticationCodeFlowHandler.unusableClientAuthentication(
                   authConfig.getOidcConfiguration())

@@ -120,6 +120,8 @@ jest.mock('@openmetadata/ui-core-components', () => {
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
   Search: () => <span data-testid="search-icon">search</span>,
+  Suggestions02: () => <span data-testid="suggestions-icon">suggestions</span>,
+  SuggestionsActive: () => <span data-testid="suggestions-active-icon" />,
 }));
 
 const mockDataProducts = [

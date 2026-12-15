@@ -38,10 +38,10 @@ import org.openmetadata.schema.type.ResourcePermission;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
-import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 
 /**
@@ -147,13 +147,10 @@ public class RdfPolicyRevocationIT extends McpTestBase {
     int ruleCount = policy.getRules().size();
     policy.getRules().add(duplicateOf(policy.getRules().getFirst()));
 
-    OpenMetadataException failure =
+    InvalidRequestException failure =
         assertThrows(
-            OpenMetadataException.class, () -> admin.policies().update(policy.getId(), policy));
-    assertThat(failure.getCause())
-        .isInstanceOfSatisfying(
-            InvalidRequestException.class,
-            invalid -> assertThat(invalid.getStatusCode()).isEqualTo(400));
+            InvalidRequestException.class, () -> admin.policies().update(policy.getId(), policy));
+    assertThat(failure.getStatusCode()).isEqualTo(400);
 
     assertThat(admin.policies().getByName(DATA_CONSUMER_POLICY, RULES_FIELD).getRules())
         .hasSize(ruleCount);
@@ -307,6 +304,7 @@ public class RdfPolicyRevocationIT extends McpTestBase {
             .withAppId(appId)
             .withAppName(RDF_INDEX_APP)
             .withStatus(AppRunRecord.Status.SUCCESS)
+            .withSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true))
             .withTimestamp(now)
             .withStartTime(now)
             .withExtension(STATUS);

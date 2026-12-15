@@ -708,6 +708,7 @@ export enum DataType {
  */
 export enum Constraint {
     NotNull = "NOT_NULL",
+    NotNullUnique = "NOT_NULL_UNIQUE",
     Null = "NULL",
     PrimaryKey = "PRIMARY_KEY",
     Unique = "UNIQUE",
@@ -904,6 +905,10 @@ export interface ColumnProfile {
      * No.of null values in a column.
      */
     nullCount?: number;
+    /**
+     * No. of null and empty string values in a column.
+     */
+    nullMissingCount?: number;
     /**
      * No.of null value proportion in columns.
      */
@@ -1297,6 +1302,7 @@ export enum PipelineServiceType {
     GluePipeline = "GluePipeline",
     KafkaConnect = "KafkaConnect",
     KinesisFirehose = "KinesisFirehose",
+    Lobster = "Lobster",
     Matillion = "Matillion",
     MicrosoftFabricPipeline = "MicrosoftFabricPipeline",
     Mulesoft = "Mulesoft",
@@ -1403,6 +1409,7 @@ export enum DatabaseServiceType {
     Doris = "Doris",
     Dremio = "Dremio",
     Druid = "Druid",
+    DuckDB = "DuckDB",
     DynamoDB = "DynamoDB",
     Epic = "Epic",
     Exasol = "Exasol",

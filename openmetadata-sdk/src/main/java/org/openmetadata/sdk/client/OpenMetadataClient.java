@@ -51,12 +51,12 @@ import org.openmetadata.sdk.services.importexport.ImportExportAPI;
 import org.openmetadata.sdk.services.ingestion.IngestionPipelineService;
 import org.openmetadata.sdk.services.knowledge.PageService;
 import org.openmetadata.sdk.services.lineage.LineageAPI;
-import org.openmetadata.sdk.services.ontology.InferenceRuleService;
 import org.openmetadata.sdk.services.ontology.OntologyAiService;
 import org.openmetadata.sdk.services.ontology.OntologyAxiomService;
 import org.openmetadata.sdk.services.ontology.OntologyBulkService;
 import org.openmetadata.sdk.services.ontology.OntologyChangeSetService;
 import org.openmetadata.sdk.services.ontology.OntologyConceptService;
+import org.openmetadata.sdk.services.ontology.OntologyDeclinedDefinitionService;
 import org.openmetadata.sdk.services.ontology.OntologyEditLockService;
 import org.openmetadata.sdk.services.ontology.OntologyImpactService;
 import org.openmetadata.sdk.services.ontology.OntologyPackService;
@@ -65,6 +65,7 @@ import org.openmetadata.sdk.services.ontology.OntologyPropertyService;
 import org.openmetadata.sdk.services.ontology.OntologyReasoningService;
 import org.openmetadata.sdk.services.ontology.OntologyReleaseService;
 import org.openmetadata.sdk.services.ontology.OntologyService;
+import org.openmetadata.sdk.services.ontology.OntologyShapeService;
 import org.openmetadata.sdk.services.ontology.RelationshipTypeService;
 import org.openmetadata.sdk.services.policies.PolicyService;
 import org.openmetadata.sdk.services.search.SearchAPI;
@@ -146,6 +147,7 @@ public class OpenMetadataClient {
   // Ontology
   private final RelationshipTypeService relationshipTypes;
   private final OntologyAxiomService ontologyAxioms;
+  private final OntologyShapeService ontologyShapes;
   private final OntologyService ontologies;
   private final OntologyConceptService ontologyConcepts;
   private final OntologyPropertyService ontologyProperties;
@@ -153,9 +155,9 @@ public class OpenMetadataClient {
   private final OntologyAiService ontologyAi;
   private final OntologyBulkService ontologyBulk;
   private final OntologyChangeSetService ontologyChangeSets;
+  private final OntologyDeclinedDefinitionService ontologyDeclinedDefinitions;
   private final OntologyEditLockService ontologyEditLocks;
   private final OntologyImpactService ontologyImpacts;
-  private final InferenceRuleService inferenceRules;
   private final OntologyPackService ontologyPacks;
   private final OntologyPatternService ontologyPatterns;
   private final OntologyReasoningService ontologyReasoning;
@@ -291,6 +293,7 @@ public class OpenMetadataClient {
     // Initialize Ontology services
     this.relationshipTypes = new RelationshipTypeService(httpClient);
     this.ontologyAxioms = new OntologyAxiomService(httpClient);
+    this.ontologyShapes = new OntologyShapeService(httpClient);
     this.ontologies = new OntologyService(httpClient);
     this.ontologyConcepts = new OntologyConceptService(httpClient);
     this.ontologyProperties = new OntologyPropertyService(httpClient);
@@ -298,9 +301,9 @@ public class OpenMetadataClient {
     this.ontologyAi = new OntologyAiService(httpClient);
     this.ontologyBulk = new OntologyBulkService(httpClient);
     this.ontologyChangeSets = new OntologyChangeSetService(httpClient);
+    this.ontologyDeclinedDefinitions = new OntologyDeclinedDefinitionService(httpClient);
     this.ontologyEditLocks = new OntologyEditLockService(httpClient);
     this.ontologyImpacts = new OntologyImpactService(httpClient);
-    this.inferenceRules = new InferenceRuleService(httpClient);
     this.ontologyPacks = new OntologyPackService(httpClient);
     this.ontologyPatterns = new OntologyPatternService(httpClient);
     this.ontologyReasoning = new OntologyReasoningService(httpClient);
@@ -512,6 +515,10 @@ public class OpenMetadataClient {
     return ontologyAxioms;
   }
 
+  public OntologyShapeService ontologyShapes() {
+    return ontologyShapes;
+  }
+
   public OntologyService ontologies() {
     return ontologies;
   }
@@ -540,16 +547,16 @@ public class OpenMetadataClient {
     return ontologyChangeSets;
   }
 
+  public OntologyDeclinedDefinitionService ontologyDeclinedDefinitions() {
+    return ontologyDeclinedDefinitions;
+  }
+
   public OntologyEditLockService ontologyEditLocks() {
     return ontologyEditLocks;
   }
 
   public OntologyImpactService ontologyImpacts() {
     return ontologyImpacts;
-  }
-
-  public InferenceRuleService inferenceRules() {
-    return inferenceRules;
   }
 
   public OntologyPackService ontologyPacks() {

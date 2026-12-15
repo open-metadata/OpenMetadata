@@ -68,7 +68,6 @@ jest.mock('../RichTextEditor/RichTextEditorPreviewerV1', () =>
     ({ markdown, className }: { markdown: string; className?: string }) => (
       <div
         className={className ?? 'service-doc-content'}
-        // eslint-disable-next-line react/no-danger -- test mock rendering controlled markdown fixture
         dangerouslySetInnerHTML={{ __html: markdown }}
       />
     )
@@ -1117,6 +1116,27 @@ describe('ServiceDocPanel Component', () => {
       ).toBeUndefined();
     });
 
+    it('should highlight without scrolling while a field listbox is open', async () => {
+      mockFetchMarkdownFile.mockResolvedValue(
+        '<section data-id="host"></section><section data-id="name"></section>'
+      );
+
+      const { container } = render(
+        <>
+          <button aria-expanded="true" aria-haspopup="listbox" type="button">
+            Language
+          </button>
+          <ServiceDocPanel {...defaultProps} activeField="root/database/name" />
+        </>
+      );
+
+      await waitFor(() => {
+        expect(getSection(container, 'name')?.dataset.highlighted).toBe('true');
+      });
+
+      expect(mockScrollIntoView).not.toHaveBeenCalled();
+    });
+
     it('should align the selected entity summary to the top of the panel', async () => {
       const { container } = render(
         <ServiceDocPanel
@@ -1262,6 +1282,23 @@ describe('ServiceDocPanel Component', () => {
       await waitFor(() => {
         expect(screen.getByTestId('entity-summary-panel')).toBeInTheDocument();
       });
+    });
+
+    it('omits the entity summary block when showEntitySummary is false', async () => {
+      const { container } = render(
+        <ServiceDocPanel
+          {...defaultProps}
+          selectedEntity={mockSelectedEntity}
+          showEntitySummary={false}
+        />
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('.service-doc-content')).not.toBeNull();
+      });
+
+      expect(screen.queryByTestId('entity-summary-panel')).toBeNull();
+      expect(container.querySelector('.entity-summary-in-docs')).toBeNull();
     });
 
     it('should handle complete integration with entity and highlighting', async () => {

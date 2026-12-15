@@ -70,6 +70,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.ActionType;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver.TaskExecutionAction;
 import org.openmetadata.service.util.EntityUtil;
@@ -149,6 +150,93 @@ class TaskWorkflowHandlerTest {
                           task, "reject", TaskResolutionType.Rejected, null, null, null, "alice"));
 
       assertSame(refreshedTask, result);
+    }
+  }
+
+  @Test
+  void anApprovalPostsItsCommentAndThenResolvesTheTask() {
+    Task task = standaloneDescriptionTask();
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    when(taskRepository.resolveTask(any(), any(TaskResolution.class), any(), anyString(), any()))
+        .thenReturn(task);
+
+    resolveStandalone(task, taskRepository, TaskResolutionType.Approved, "An edited description");
+
+    ArgumentCaptor<TaskComment> posted = ArgumentCaptor.forClass(TaskComment.class);
+    var order = Mockito.inOrder(taskRepository);
+    order.verify(taskRepository).addComment(eq(task), posted.capture());
+    order
+        .verify(taskRepository)
+        .resolveTask(eq(task), any(TaskResolution.class), any(), eq("alice"), any());
+    assertEquals(
+        "Resolved with description: An edited description", posted.getValue().getMessage());
+  }
+
+  @Test
+  void aRejectionPostsNoCommentEvenWhenItCarriesAValue() {
+    Task task = standaloneDescriptionTask();
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    when(taskRepository.resolveTask(any(), any(TaskResolution.class), any(), anyString(), any()))
+        .thenReturn(task);
+
+    resolveStandalone(
+        task, taskRepository, TaskResolutionType.Rejected, "An edited description", "Not right");
+
+    verify(taskRepository, never()).addComment(any(), any());
+    verify(taskRepository)
+        .resolveTask(eq(task), any(TaskResolution.class), any(), eq("alice"), any());
+  }
+
+  @Test
+  void theCommentIsAlreadyPostedWhenTheResolutionThrows() {
+    Task task = standaloneDescriptionTask();
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    when(taskRepository.resolveTask(any(), any(TaskResolution.class), any(), anyString(), any()))
+        .thenThrow(new IllegalStateException("the task could not be saved"));
+
+    IllegalStateException thrown =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                resolveStandalone(
+                    task, taskRepository, TaskResolutionType.Approved, "An edited description"));
+
+    assertEquals("the task could not be saved", thrown.getMessage());
+    ArgumentCaptor<TaskComment> posted = ArgumentCaptor.forClass(TaskComment.class);
+    verify(taskRepository).addComment(eq(task), posted.capture());
+    assertEquals(
+        "Resolved with description: An edited description", posted.getValue().getMessage());
+  }
+
+  private static Task standaloneDescriptionTask() {
+    return new Task()
+        .withId(UUID.randomUUID())
+        .withStatus(TaskEntityStatus.Open)
+        .withType(TaskEntityType.DescriptionUpdate);
+  }
+
+  private static void resolveStandalone(
+      Task task, TaskRepository taskRepository, TaskResolutionType type, String newValue) {
+    resolveStandalone(task, taskRepository, type, newValue, null);
+  }
+
+  private static void resolveStandalone(
+      Task task,
+      TaskRepository taskRepository,
+      TaskResolutionType type,
+      String newValue,
+      String comment) {
+    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
+    EntityUtil.Fields fields = new EntityUtil.Fields(Set.of("about"));
+    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
+        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+      when(workflowHandler.hasActiveRuntimeTask(task.getId())).thenReturn(false);
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
+      when(taskRepository.getFields(anyString())).thenReturn(fields);
+
+      TaskWorkflowHandler.getInstance()
+          .resolveTask(task, null, type, newValue, null, comment, "alice");
     }
   }
 
@@ -1096,6 +1184,31 @@ class TaskWorkflowHandlerTest {
     }
   }
 
+  // The change is applied and recorded for the request that resolved the task, bot included.
+  @Test
+  void anApprovedChangeNamesTheBotOfTheResolvingRequest() throws Exception {
+    Table table = new Table().withId(UUID.randomUUID()).withName("orders").withDescription("old");
+    String before = JsonUtils.pojoToJson(table);
+    table.setDescription("approved");
+    EntityRepository<?> repository = repositoryAnswering(table, EventType.ENTITY_UPDATED);
+    CollectionDAO.ChangeEventDAO changeEventDAO = mock(CollectionDAO.ChangeEventDAO.class);
+    CollectionDAO collectionDAO = collectionDAOWith(changeEventDAO);
+
+    ImpersonationContext.setImpersonatedBy("caip-bot");
+    try (MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+      saveChange(table, repository, "steward", before);
+
+      ArgumentCaptor<String> inserted = ArgumentCaptor.forClass(String.class);
+      verify(changeEventDAO).insert(inserted.capture());
+      ChangeEvent event = JsonUtils.readValue(inserted.getValue(), ChangeEvent.class);
+      assertEquals("steward", event.getUserName());
+      assertEquals("caip-bot", event.getImpersonatedBy());
+    } finally {
+      ImpersonationContext.clear();
+    }
+  }
+
   // A write that changed nothing, or that is held until someone approves it, records no event.
   @Test
   void aWriteThatChangedNothingRecordsNoEvent() throws Exception {
@@ -1128,7 +1241,7 @@ class TaskWorkflowHandlerTest {
     EntityRepository<?> repository = mock(EntityRepository.class);
     Mockito.doReturn(new PatchResponse<>(Response.Status.OK, patched, changeType))
         .when(repository)
-        .patch(any(), any(UUID.class), anyString(), any(JsonPatch.class), any(), any());
+        .patch(any(), any(UUID.class), anyString(), any(JsonPatch.class), any());
     return repository;
   }
 

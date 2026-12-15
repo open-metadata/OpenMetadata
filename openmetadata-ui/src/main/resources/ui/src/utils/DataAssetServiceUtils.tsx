@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { startCase } from 'lodash';
-import defaultServiceIconUrl from '../assets/svg/default-service-icon.svg';
+import defaultServiceLogo from '../assets/img/service-icon-default.webp';
 import { ExplorePageTabs } from '../enums/Explore.enum';
 import { APIServiceType } from '../generated/entity/services/apiService';
 import { DashboardServiceType } from '../generated/entity/services/dashboardService';
@@ -204,7 +204,7 @@ export const DataAssetServiceLogo = ({
       SERVICE_ICON_ALIASES[normalizedServiceType] ?? normalizedServiceType
     ) ??
     getServiceIcon(DEFAULT_ICON_KEYS[category]) ??
-    defaultServiceIconUrl;
+    defaultServiceLogo;
 
   return <img alt="" className={className} src={logo} />;
 };

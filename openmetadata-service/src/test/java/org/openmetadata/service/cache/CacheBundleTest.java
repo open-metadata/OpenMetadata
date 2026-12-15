@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.cache;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
@@ -104,6 +105,26 @@ class CacheBundleTest {
     CacheBundle.invalidateEntity(Entity.USER, UUID.randomUUID(), USER_NAME.toLowerCase());
 
     assertSame(warm, SubjectCache.getUserContext(USER_NAME));
+  }
+
+  @Test
+  void teamMembershipSignalBumpsGenerationWithoutEvictingUserContextOrThrashingOnUserWrites() {
+    runBundleWith(null);
+    User warm = SubjectCache.getUserContext(USER_NAME);
+    long beforeGen = SubjectCache.membershipGeneration();
+
+    // Ordinary user write (e.g. login/profile update) refreshes the user without bumping global
+    // team membership generation.
+    CacheBundle.invalidateEntity(Entity.USER, UUID.randomUUID(), USER_NAME.toLowerCase());
+    assertEquals(beforeGen, SubjectCache.membershipGeneration());
+
+    // Dedicated team-membership signal bumps membership generation without evicting unrelated user
+    // contexts.
+    User refreshed = SubjectCache.getUserContext(USER_NAME);
+    CacheBundle.invalidateEntity(CacheInvalidationPubSub.TYPE_TEAM_MEMBERSHIP, null, null);
+    assertEquals(beforeGen + 1, SubjectCache.membershipGeneration());
+    assertSame(refreshed, SubjectCache.getUserContext(USER_NAME));
+    assertNotEquals(warm.getDisplayName(), refreshed.getDisplayName());
   }
 
   private void assertWriteDropsCachedUserContext() {

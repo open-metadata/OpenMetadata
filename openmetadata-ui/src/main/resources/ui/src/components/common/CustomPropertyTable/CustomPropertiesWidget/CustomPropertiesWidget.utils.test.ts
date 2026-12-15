@@ -48,6 +48,14 @@ describe('getCustomPropertiesWidgetSettings', () => {
       'small'
     );
   });
+
+  it('reads a trimmed title and falls back to blank', () => {
+    expect(
+      getCustomPropertiesWidgetSettings({ title: '  Key Personnel ' }).title
+    ).toBe('Key Personnel');
+    expect(getCustomPropertiesWidgetSettings({ title: 42 }).title).toBe('');
+    expect(getCustomPropertiesWidgetSettings(undefined).title).toBe('');
+  });
 });
 
 describe('parsePropertyLayout', () => {

@@ -36,6 +36,10 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from metadata.generated.schema.api.classification.createClassification import (
+    CreateClassificationRequest,
+)
+from metadata.generated.schema.api.classification.createTag import CreateTagRequest
 from metadata.generated.schema.api.createBot import CreateBot
 from metadata.generated.schema.api.services.ingestionPipelines.createIngestionPipeline import (
     CreateIngestionPipelineRequest,
@@ -55,6 +59,7 @@ from metadata.ingestion.models.custom_pydantic import BaseModel
 from metadata.ingestion.models.topology import get_entity_hierarchy_depth
 from metadata.ingestion.ometa.auth_provider import OpenMetadataAuthenticationProvider
 from metadata.ingestion.ometa.client import REST, APIError, ClientConfig
+from metadata.ingestion.ometa.http_adapter import sent_once
 from metadata.ingestion.ometa.mixins.announcement_mixin import OMetaAnnouncementMixin
 from metadata.ingestion.ometa.mixins.container_mixin import OMetaContainerMixin
 from metadata.ingestion.ometa.mixins.conversation_mixin import OMetaConversationMixin
@@ -98,11 +103,18 @@ from metadata.ingestion.ometa.utils import (
     model_str,
     quote,
 )
+from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.logger import ometa_logger
 from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
 from metadata.utils.ssl_registry import get_verify_ssl_fn
 
 logger = ometa_logger()
+
+# Parallel workers can PUT the same new classification or tag at once: the server creates it for one
+# of them and answers the others 409. The entity exists by then, so the same PUT once more updates it.
+# (ADR:2026-12-07-ingestion-retries-a-classification-or-tag-put-once-after-a-create-race)
+CREATE_RACE_RETRIED_REQUESTS = (CreateClassificationRequest, CreateTagRequest)
+HTTP_CONFLICT = 409
 
 # The naming convention is T for Entity Types and C for Create Types
 T = TypeVar("T", bound=BaseModel)
@@ -336,7 +348,7 @@ class OpenMetadata(
             # The OpenMetadata API never answers HTML, so a page here means the
             # request reached the UI or a proxy instead of the API.
             raise_on_html=True,
-            **(additional_client_config_arguments or {}),
+            **{"get_retry_codes": [502], **(additional_client_config_arguments or {})},
         )
 
         self.client = REST(client_config)
@@ -518,7 +530,16 @@ class OpenMetadata(
         Returns:
             Updated or created entity
         """
-        return self._create(data=data, method="put")
+        try:
+            entity = self._create(data=data, method="put")
+        except APIError as err:
+            if err.status_code != HTTP_CONFLICT or not isinstance(data, CREATE_RACE_RETRIED_REQUESTS):
+                raise
+            logger.debug(
+                "Retrying the PUT of %s [%s] after a concurrent create", type(data).__name__, model_str(data.name)
+            )
+            entity = self._create(data=data, method="put")
+        return entity
 
     def create(self, data: C) -> T:
         """Run a POST requesting via create request C"""
@@ -658,9 +679,14 @@ class OpenMetadata(
         skip_on_failure: bool = False,
         include: str | None = None,
         on_skip: Callable[[dict[str, Any], Exception], None] | None = None,
+        *,
+        retry_safe_get: bool = True,
     ) -> EntityList[T]:
         """
         Helps us paginate over the collection
+
+        Best-effort callers can disable GET-only status retries with
+        ``retry_safe_get=False``; shared response and transport retries remain.
         """
 
         suffix = self.get_suffix(entity)
@@ -669,10 +695,12 @@ class OpenMetadata(
         url_before = f"&before={before}" if before else ""
         url_fields = f"&fields={','.join(fields)}" if fields else ""
         url_include = f"&include={include}" if include else ""
-        resp = self.client.get(
-            path=f"{suffix}{url_limit}{url_after}{url_before}{url_fields}{url_include}",
-            data=params,
-        )
+        with stage(AutoClassificationStage.CATALOG_LIST):
+            resp = self.client.get(
+                path=f"{suffix}{url_limit}{url_after}{url_before}{url_fields}{url_include}",
+                data=params,
+                retry_safe_get=retry_safe_get,
+            )
 
         if self._use_raw_data:
             return resp
@@ -761,7 +789,7 @@ class OpenMetadata(
         Service listing does not implement paging
         """
 
-        resp = self.client.get(self.get_suffix(entity))
+        resp = self.client.get(self.get_suffix(entity), retry_safe_get=True)
         if self._use_raw_data:
             return resp
 
@@ -833,7 +861,11 @@ class OpenMetadata(
             request["allowEmptySeenFqns"] = True
         url = f"{self.get_suffix(entity)}/deleteStale"
         try:
-            resp = self.client.delete(url, json=request)
+            # Sent once: the server keeps deleting after a gateway answers 504 or the connection
+            # drops, and the next run resumes whatever a failed call left.
+            # ADR:2026-11-30-a-write-whose-response-timed-out-is-not-resent
+            with sent_once():
+                resp = self.client.delete(url, json=request, retries=0)
         except APIError as err:
             # A server without the endpoint routes DELETE /<collection>/deleteStale to
             # `deleteById`, whose UUID path param rejects "deleteStale" with a 404.
@@ -844,7 +876,11 @@ class OpenMetadata(
                 )
                 return None
             raise
-        return BulkOperationResult.model_validate(resp) if resp else None
+        if not resp:
+            # Only a 404 means an older server; falling back here would delete client-side while
+            # the server may still be deleting the same rows.
+            raise RuntimeError(f"No result from {url}; the server may still be deleting")
+        return BulkOperationResult.model_validate(resp)
 
     def delete_async(
         self,
