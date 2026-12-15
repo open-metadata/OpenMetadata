@@ -1272,13 +1272,44 @@ public class MetricRepository extends EntityRepository<Metric> {
     return observabilityBuilder.build(metricId, linkedAssets, visibleAssetIds, testVisibleAssetIds);
   }
 
+  /**
+   * Metrics with at least one non-deleted linked asset. Soft-deleting an asset leaves its
+   * relationship row in place, so assets are resolved the way the detail rollup resolves them.
+   */
   Set<UUID> getMetricIdsWithLinkedAssets(List<UUID> metricIds) {
-    return toIds(
-        daoCollection
-            .metricDAO()
-            .findMetricIdsWithLinkedAssets(
-                metricIds.stream().map(UUID::toString).toList(),
-                Relationship.APPLIED_TO.ordinal()));
+    Set<UUID> withLinkedAssets = new HashSet<>();
+    if (!metricIds.isEmpty()) {
+      List<EntityDataDAOs.MetricLinkedAsset> links =
+          daoCollection
+              .metricDAO()
+              .findLinkedAssets(
+                  metricIds.stream().map(UUID::toString).toList(),
+                  Relationship.APPLIED_TO.ordinal());
+      Set<UUID> liveAssetIds = liveAssetIds(links);
+      links.stream()
+          .filter(link -> liveAssetIds.contains(link.assetId()))
+          .forEach(link -> withLinkedAssets.add(link.metricId()));
+    }
+    return withLinkedAssets;
+  }
+
+  private Set<UUID> liveAssetIds(List<EntityDataDAOs.MetricLinkedAsset> links) {
+    Map<UUID, String> typeByAssetId = new HashMap<>();
+    links.forEach(link -> typeByAssetId.put(link.assetId(), link.assetType()));
+    List<CollectionDAO.EntityRelationshipRecord> records =
+        typeByAssetId.entrySet().stream()
+            .map(
+                asset ->
+                    CollectionDAO.EntityRelationshipRecord.builder()
+                        .id(asset.getKey())
+                        .type(asset.getValue())
+                        .build())
+            .toList();
+    return Entity.getEntityRelationshipRepository()
+        .getEntityReferences(records, NON_DELETED)
+        .stream()
+        .map(EntityReference::getId)
+        .collect(Collectors.toSet());
   }
 
   /** Linked tables each metric reads from, for every metric in one query. */

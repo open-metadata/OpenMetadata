@@ -3484,6 +3484,8 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     Metric bare = createEntity(createRequest(ns.prefix("obs_summary_bare"), ns));
     Metric linkedOnly = createEntity(createRequest(ns.prefix("obs_summary_linked"), ns));
     Metric lineageOnly = createEntity(createRequest(ns.prefix("obs_summary_lineage"), ns));
+    Metric deletedLink = createEntity(createRequest(ns.prefix("obs_summary_deleted"), ns));
+    Table deletedTable = ShortStackFactory.table(ns);
     linkUpstreamTable(client, first, table);
     linkUpstreamTable(client, second, table);
     client
@@ -3501,6 +3503,15 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                     new EntitiesEdge()
                         .withFromEntity(table.getEntityReference())
                         .withToEntity(lineageOnly.getEntityReference())));
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics/" + deletedLink.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets()
+                .withAssets(List.of(deletedTable.getEntityReference().withType("table"))),
+            BulkOperationResult.class);
+    client.tables().delete(deletedTable.getId().toString(), Map.of());
     TestCase passing =
         TestCaseBuilder.create(client)
             .name(ns.uniqueShortId() + "_pass")
@@ -3535,13 +3546,14 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                             bare.getId().toString(),
                             linkedOnly.getId().toString(),
                             lineageOnly.getId().toString(),
+                            deletedLink.getId().toString(),
                             UUID.randomUUID().toString()),
                     null,
                     Object.class));
 
     Map<String, JsonNode> byId = new HashMap<>();
     summaries.forEach(summary -> byId.put(summary.get("metric").get("id").asText(), summary));
-    assertEquals(5, byId.size());
+    assertEquals(6, byId.size());
     for (Metric scored : List.of(first, second)) {
       JsonNode summary = byId.get(scored.getId().toString());
       assertEquals("Degraded", summary.get("health").asText());
@@ -3554,6 +3566,8 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
         "NoUpstreamTables", byId.get(linkedOnly.getId().toString()).get("reasonCode").asText());
     assertEquals(
         "NoLinkedAssets", byId.get(lineageOnly.getId().toString()).get("reasonCode").asText());
+    assertEquals(
+        "NoLinkedAssets", byId.get(deletedLink.getId().toString()).get("reasonCode").asText());
     assertApiStatus(
         400,
         () ->

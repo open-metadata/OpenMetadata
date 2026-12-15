@@ -179,9 +179,14 @@ public class MetricObservabilityBuilder {
 
   private List<MetricObservability> computeSummaries(List<EntityReference> metrics) {
     List<UUID> metricIds = metrics.stream().map(EntityReference::getId).toList();
-    Set<UUID> withLinkedAssets = metricRepository.getMetricIdsWithLinkedAssets(metricIds);
-    Map<UUID, List<UUID>> upstreamByMetric =
-        withinTableBudget(metricIds, metricRepository.getUpstreamTableIds(metricIds));
+    Map<UUID, List<UUID>> allUpstream = metricRepository.getUpstreamTableIds(metricIds);
+    Set<UUID> withLinkedAssets = new HashSet<>(allUpstream.keySet());
+    // A metric with an upstream table is linked by definition; only the rest need the lookup
+    // that separates NoLinkedAssets from NoUpstreamTables.
+    withLinkedAssets.addAll(
+        metricRepository.getMetricIdsWithLinkedAssets(
+            metricIds.stream().filter(id -> !allUpstream.containsKey(id)).toList()));
+    Map<UUID, List<UUID>> upstreamByMetric = withinTableBudget(metricIds, allUpstream);
     Map<UUID, List<Observation>> observationsByTable = observationsFor(upstreamByMetric);
     long evaluatedAt = System.currentTimeMillis();
     return metrics.stream()

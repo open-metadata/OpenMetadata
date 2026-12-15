@@ -429,6 +429,8 @@ public interface EntityDataDAOs {
 
   record MetricUpstreamTable(UUID metricId, UUID tableId) {}
 
+  record MetricLinkedAsset(UUID metricId, UUID assetId, String assetType) {}
+
   interface MetricDAO extends EntityDAO<Metric> {
     String HIERARCHY_CTE =
         "WITH RECURSIVE metric_tree(root_id, member_id) AS ("
@@ -687,9 +689,11 @@ public interface EntityDataDAOs {
         @BindList("ids") List<String> ids, @Bind("limit") int limit, @Bind("offset") int offset);
 
     @SqlQuery(
-        "SELECT DISTINCT fromId FROM entity_relationship WHERE fromId IN (<metricIds>) "
+        "SELECT fromId AS metricId, toId AS assetId, toEntity AS assetType "
+            + "FROM entity_relationship WHERE fromId IN (<metricIds>) "
             + "AND fromEntity = 'metric' AND relation = :appliedTo AND deleted = FALSE")
-    List<String> findMetricIdsWithLinkedAssets(
+    @RegisterConstructorMapper(MetricLinkedAsset.class)
+    List<MetricLinkedAsset> findLinkedAssets(
         @BindList("metricIds") List<String> metricIds, @Bind("appliedTo") int appliedTo);
 
     /** Tables each metric is linked to (APPLIED_TO) and reads from (UPSTREAM), for all metrics. */

@@ -30,8 +30,14 @@ could not avoid the per-row calls on its own.
 - Ids that are missing, deleted or not visible to the caller (`VIEW_BASIC`) are omitted, so the
   response can be shorter than the input. One request loads test data for at most **5,000**
   upstream tables; metrics are admitted in request order while their tables fit, and a metric
-  that does not fit comes back `Unavailable` (the detail page still computes it). Any other
-  failure is a 5xx, so the list shows Retry instead of a page of `Unknown`.
+  that does not fit comes back `Unavailable`. Any other failure is a 5xx, so the list shows Retry
+  instead of a page of `Unknown`.
+- The list has no per-metric linked-asset limit. The detail rollup keeps its 1,000-linked-asset
+  limit, because it loads every linked asset with its details. So a metric with more than 1,000
+  linked assets (typically many downstream dashboards) has a health in the list and is
+  `Unavailable` on the detail page. The score itself never differs: both count the same upstream
+  tests. Showing `Unknown` in the list for those metrics would hide a health the server can
+  compute cheaply.
 - The detail page keeps `GET /metrics/{id}/observability` for the full rollup.
 
 ## Consequences
