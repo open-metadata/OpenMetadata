@@ -713,7 +713,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
 
         referred_schema = column.get("referred_schema") or schema_name
         referred_table_name = column.get("referred_table")
-        schema_fqn = f"{self.context.get().database_service}.{database_name}.{referred_schema}"
+        schema_fqn = f"{self.context.get().database_service}.{database_name}.{referred_schema}"  # pyright: ignore[reportAttributeAccessIssue]
         referred_table_fqn = f"{schema_fqn}.{referred_table_name}"
         referred_table = self.metadata.get_by_name(entity=Table, fqn=referred_table_fqn)
         if referred_table is None and not add_to_global and referred_table_name:
