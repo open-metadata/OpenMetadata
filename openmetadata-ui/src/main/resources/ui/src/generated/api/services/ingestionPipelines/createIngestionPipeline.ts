@@ -701,6 +701,11 @@ export interface Pipeline {
      */
     useStatistics?: boolean;
     /**
+     * Maximum tables to sample, classify and write concurrently. Choose a value from one to
+     * five based on the runner and source capacity. Use one for serial execution.
+     */
+    maxParallelTables?: number;
+    /**
      * Optional configuration to turn off fetching lineage from pipelines.
      */
     includeLineage?: boolean;

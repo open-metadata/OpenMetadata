@@ -73,13 +73,18 @@ class SamplerProcessor(Processor):
         config: OpenMetadataWorkflowConfig,
         metadata: OpenMetadata,
         profiler_config_class: Inject[type[ProfilerProcessorConfig]] = None,
+        max_shared_connections: int | None = None,
     ):
         if profiler_config_class is None:
             raise DependencyNotFoundError(
                 "ProfilerProcessorConfig class not found. Please ensure the ProfilerProcessorConfig is properly registered."
             )
 
+        max_shared_connections = MAX_SHARED_CONNECTIONS if max_shared_connections is None else max_shared_connections
+        if max_shared_connections < 1:
+            raise ValueError("max_shared_connections must be positive")
         super().__init__()
+        self._max_shared_connections = max_shared_connections
 
         self.config = config
         self.metadata = metadata
@@ -228,7 +233,7 @@ class SamplerProcessor(Processor):
         if connection is None:
             return sampler_kwargs
         self._connections[key] = connection
-        if len(self._connections) > MAX_SHARED_CONNECTIONS:
+        if len(self._connections) > self._max_shared_connections:
             self._connections.popitem(last=False)[1].dispose()
         return {**sampler_kwargs, "connection": connection}
 

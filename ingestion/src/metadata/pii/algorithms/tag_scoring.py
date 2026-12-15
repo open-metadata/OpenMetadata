@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -162,11 +162,13 @@ class ScoreTagsForColumnService:
         self,
         nlp_engine: Optional["NlpEngine"] = None,
         language: ClassificationLanguage = ClassificationLanguage.en,
+        load_language_engine: Callable[[ClassificationLanguage], "NlpEngine"] | None = None,
     ):
         if nlp_engine is None:
-            nlp_engine = load_nlp_engine()
+            nlp_engine = load_language_engine(language) if load_language_engine is not None else load_nlp_engine()
         self._nlp_engine = nlp_engine
         self._language = language
+        self._load_language_engine = load_language_engine
 
     def __call__(self, column: Column, data: Sequence[Any], tags_to_analyze: list[Tag]) -> list[ScoredTag]:
         nlp_artifacts_memo: dict[tuple[str, str], NlpArtifacts] = {}
@@ -177,6 +179,7 @@ class ScoreTagsForColumnService:
                 nlp_engine=self._nlp_engine,
                 language=self._language,
                 nlp_artifacts_memo=nlp_artifacts_memo,
+                load_language_engine=self._load_language_engine,
             )
             for tag in tags_to_analyze
         )

@@ -80,6 +80,14 @@
       "default": true,
       "title": "Enable Auto Classification"
     },
+    "maxParallelTables": {
+      "description": "Maximum tables to sample, classify and write concurrently. Choose a value from one to five based on the runner and source capacity. Use one for serial execution.",
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 5,
+      "title": "Maximum Parallel Tables"
+    },
     "confidence": {
       "description": "Set the Confidence value for which you want the column to be tagged as PII. Confidence value ranges from 0 to 100. A higher number will yield less false positives but more false negatives. A lower number will yield more false positives but less false negatives.",
       "type": "number",

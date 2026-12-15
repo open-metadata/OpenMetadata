@@ -45,6 +45,11 @@ export interface DatabaseServiceAutoClassificationPipeline {
      */
     includeViews?: boolean;
     /**
+     * Maximum tables to sample, classify and write concurrently. Choose a value from one to
+     * five based on the runner and source capacity. Use one for serial execution.
+     */
+    maxParallelTables?: number;
+    /**
      * Number of sample rows to ingest when 'Generate Sample Data' is enabled
      */
     sampleDataCount?: number;

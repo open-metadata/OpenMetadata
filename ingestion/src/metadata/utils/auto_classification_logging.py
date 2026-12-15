@@ -24,9 +24,10 @@ from enum import Enum
 from time import monotonic_ns
 from uuid import uuid4
 
-from metadata.utils.logger import diag_logger
+from metadata.utils.logger import Loggers, diag_logger
 
 logger = diag_logger()
+_worker: ContextVar[int | None] = ContextVar("auto_classification_worker", default=None)
 _enabled: ContextVar[bool] = ContextVar("auto_classification_stage_logging", default=False)
 
 
@@ -85,3 +86,36 @@ def stage(name: AutoClassificationStage) -> Iterator[None]:
                 )
         return
     yield
+
+
+class _WorkerLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        worker = _worker.get()
+        if worker is not None and not hasattr(record, "classification_worker"):
+            record.classification_worker = worker
+            record.msg = f"worker={worker} {record.msg}"
+        return True
+
+
+@contextmanager
+def classification_worker_logs() -> Iterator[None]:
+    """Label records before the existing console and stream handlers format them."""
+    worker_filter = _WorkerLogFilter()
+    loggers = [logging.getLogger(name.value) for name in Loggers]
+    for target in loggers:
+        target.addFilter(worker_filter)
+    try:
+        yield
+    finally:
+        for target in loggers:
+            target.removeFilter(worker_filter)
+
+
+@contextmanager
+def classification_worker(worker_id: int) -> Iterator[None]:
+    token = _worker.set(worker_id)
+    try:
+        with auto_classification_logging():
+            yield
+    finally:
+        _worker.reset(token)

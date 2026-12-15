@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from sqlalchemy import Column as SqaColumn
-from sqlalchemy import Integer, create_engine, event
+from sqlalchemy import Integer, create_engine, event, text
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.pool import Pool, QueuePool
 
@@ -479,7 +479,7 @@ def make_processor(monkeypatch, workflow_config):
     sample query. Returns the processor and `sample(table_name)`, which runs it on that table
     and returns the sampled ids, or None when sampling failed."""
 
-    def make(sampler_class, config_for, orm_for, sample_query_for=lambda _: None):
+    def make(sampler_class, config_for, orm_for, sample_query_for=lambda _: None, *, max_shared_connections=None):
         adapter = MagicMock()
         adapter.build_sampler_kwargs.side_effect = lambda _config, metadata, entity, *_: {
             "service_connection_config": config_for(entity.name.root).model_copy(deep=True),
@@ -493,7 +493,10 @@ def make_processor(monkeypatch, workflow_config):
         metadata = MagicMock()
         metadata.get_profiler_config_settings.return_value = None
         processor = SamplerProcessor(
-            config=workflow_config, metadata=metadata, profiler_config_class=ProfilerProcessorConfig
+            config=workflow_config,
+            metadata=metadata,
+            profiler_config_class=ProfilerProcessorConfig,
+            max_shared_connections=max_shared_connections,
         )
 
         def sample(table_name: str) -> list[int] | None:
@@ -639,3 +642,58 @@ def test_databricks_sampler_sets_the_catalog_once_per_connection(monkeypatch, tw
 
     assert sampled == [[1, 2], [1, 2]]
     assert use_catalog_statements == ["USE CATALOG sales"]
+
+
+def test_two_processor_pools_remain_independent_after_a_failure(two_table_db, pool_events, make_processor):
+    path, orm_tables = two_table_db
+    opened, closed = pool_events
+    config = SQLiteConnection(scheme=SQLiteScheme.sqlite_pysqlite, databaseMode=f"{path}?check_same_thread=False")
+    missing = type(
+        "missing", (declarative_base(),), {"__tablename__": "missing", "id": SqaColumn(Integer, primary_key=True)}
+    )
+    lookup = {**orm_tables, "missing": missing}.__getitem__
+    first, sample_first = make_processor(SQASampler, lambda _: config, lookup, max_shared_connections=1)
+    second, sample_second = make_processor(SQASampler, lambda _: config, lookup, max_shared_connections=1)
+    try:
+        assert sample_first("first_table") == [1, 2]
+        assert sample_second("first_table") == [1, 2]
+        first_connection, second_connection = opened
+        with next(iter(second._connections.values())).connect() as checked_out:
+            assert sample_first("missing") is None
+            assert closed == [first_connection]
+            assert checked_out.execute(text("SELECT 1")).scalar() == 1
+            assert sample_second("second_table") == [1, 2]
+            assert len(opened) == 3
+            assert second_connection not in closed
+        assert sample_first("second_table") == [1, 2]
+        assert second_connection not in closed
+    finally:
+        first.close()
+        second.close()
+    assert sorted(map(id, opened)) == sorted(map(id, closed))
+
+
+def test_eviction_in_one_processor_keeps_another_checked_out_pool_alive(tmp_path, pool_events, make_processor):
+    orm = type(
+        "sampled", (declarative_base(),), {"__tablename__": "sampled", "id": SqaColumn(Integer, primary_key=True)}
+    )
+    configs = {name: _seed_sqlite(tmp_path / f"{name}.db", [orm], [number]) for number, name in enumerate("ab", 1)}
+    opened, closed = pool_events
+    opened.clear()
+    closed.clear()
+    first, sample_first = make_processor(SQASampler, configs.__getitem__, lambda _: orm, max_shared_connections=1)
+    second, sample_second = make_processor(SQASampler, configs.__getitem__, lambda _: orm, max_shared_connections=1)
+    try:
+        assert sample_first("a") == [1]
+        assert sample_second("a") == [1]
+        first_connection, second_connection = opened
+        with next(iter(second._connections.values())).connect() as checked_out:
+            assert sample_first("b") == [2]
+            assert closed == [first_connection]
+            assert checked_out.execute(text("SELECT id FROM sampled")).scalar() == 1
+        assert sample_second("a") == [1]
+        assert second_connection not in closed
+    finally:
+        first.close()
+        second.close()
+    assert sorted(map(id, opened)) == sorted(map(id, closed))

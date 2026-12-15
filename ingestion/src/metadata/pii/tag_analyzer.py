@@ -1,5 +1,5 @@
 import copy
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import groupby
 from typing import final
@@ -148,11 +148,13 @@ class TagAnalyzer:
         nlp_engine: NlpEngine,
         language: ClassificationLanguage = ClassificationLanguage.en,
         nlp_artifacts_memo: dict[tuple[str, str], NlpArtifacts] | None = None,
+        load_language_engine: Callable[[ClassificationLanguage], NlpEngine] | None = None,
     ):
         self.tag = tag
         self._column = column
         self._nlp_engine = nlp_engine
         self._language = language
+        self._load_language_engine = load_language_engine
         # spaCy parsing dominates classification CPU and does not depend on the tag, so the
         # analyzers of one column share a memo instead of re-parsing every sample value per tag.
         self._nlp_artifacts_memo = {} if nlp_artifacts_memo is None else nlp_artifacts_memo
@@ -274,12 +276,15 @@ class TagAnalyzer:
         sorted_recs = sorted(recognizers, key=lambda r: r.supported_language)
         for lang, group in groupby(sorted_recs, key=lambda r: r.supported_language):
             lang_recognizers = list(group)
-            if lang == ClassificationLanguage.any.value:
-                effective_lang = ClassificationLanguage.en.value
-                effective_nlp = load_nlp_engine(classification_language=ClassificationLanguage.en)
-            else:
-                effective_lang = lang
-                effective_nlp = load_nlp_engine(classification_language=ClassificationLanguage(lang))
+            effective_language = (
+                ClassificationLanguage.en if lang == ClassificationLanguage.any.value else ClassificationLanguage(lang)
+            )
+            effective_lang = effective_language.value
+            effective_nlp = (
+                self._load_language_engine(effective_language)
+                if self._load_language_engine is not None
+                else load_nlp_engine(classification_language=effective_language)
+            )
 
             analyzer = self.build_analyzer_with(
                 lang_recognizers,

@@ -22,7 +22,8 @@ from copy import copy
 from datetime import date, datetime
 from functools import lru_cache, wraps
 from itertools import groupby
-from typing import ClassVar, cast
+from threading import Lock
+from typing import TYPE_CHECKING, ClassVar, cast
 from urllib.parse import SplitResult, urlsplit
 
 import spacy
@@ -78,6 +79,9 @@ from metadata.pii.model_loading import ClassificationModelLoadError
 from metadata.pii.model_registry import example_language_for_model, get_model_for_language
 from metadata.utils.dispatch import class_register
 from metadata.utils.logger import pii_logger
+
+if TYPE_CHECKING:
+    from spacy.language import Language
 
 logger = pii_logger()
 
@@ -165,6 +169,30 @@ def load_nlp_engine(
     return nlp_engine
 
 
+class SharedClassificationModels:
+    """Keep one model per configured package for the lifetime of a parallel run."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        # The fixed language keys are checked before adding a package, bounding the model cache.
+        self._models: dict[str, Language] = {}
+        self._engines: dict[ClassificationLanguage, SpacyNlpEngine | None] = dict.fromkeys(ClassificationLanguage)
+
+    def load(self, language: ClassificationLanguage) -> SpacyNlpEngine:
+        with self._lock:
+            engine = self._engines[language]
+            if engine is None:
+                model_name = get_model_for_language(language)
+                nlp = self._models.get(model_name)
+                if nlp is None:
+                    nlp = _load_spacy_model(model_name, language)
+                    self._models[model_name] = nlp
+                engine = SpacyNlpEngine(models=[{"lang_code": language.value, "model_name": model_name}])
+                engine.nlp = {language.value: nlp}
+                self._engines[language] = engine
+        return engine
+
+
 def build_analyzer_engine(
     language: ClassificationLanguage = ClassificationLanguage.en,
 ) -> AnalyzerEngine:
@@ -202,7 +230,7 @@ def set_presidio_logger_level(log_level: int | str = logging.ERROR) -> None:
 def _load_spacy_model(
     model_name: str,
     classification_language: ClassificationLanguage | None = None,
-) -> None:
+) -> "Language":
     """
     Load the spaCy model for the given language.
     If the model is not found locally, it will be downloaded.
@@ -211,7 +239,7 @@ def _load_spacy_model(
     requested_language = classification_language.value if classification_language else None
     language = requested_language or example_language_for_model(model_name)
     try:
-        _ = spacy.load(model_name)
+        nlp = spacy.load(model_name)
     except MemoryError:
         raise
     except OSError:
@@ -219,14 +247,15 @@ def _load_spacy_model(
     except Exception as exc:
         raise ClassificationModelLoadError(model_name, requested_language, language, "local_load") from exc
     else:
-        return
+        return nlp
 
     try:
-        _ = spacy.load(model_name)
+        nlp = spacy.load(model_name)
     except MemoryError:
         raise
     except Exception as exc:
         raise ClassificationModelLoadError(model_name, requested_language, language, "reload") from exc
+    return nlp
 
 
 def _download_spacy_model(model_name: str, requested_language: str | None, language: str | None) -> None:

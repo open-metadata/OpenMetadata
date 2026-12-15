@@ -127,12 +127,13 @@ def test_successful_downloader_exit_still_verifies_the_model(monkeypatch):
 @pytest.mark.parametrize("download_error", [None, SystemExit(0)])
 def test_missing_model_is_loaded_downloaded_then_verified(monkeypatch, download_error):
     operations = []
+    loaded_model = object()
 
     def load(model_name):
         operations.append(("load", model_name))
         if len(operations) == 1:
             raise OSError("missing")
-        return object()
+        return loaded_model
 
     def download(model_name):
         operations.append(("download", model_name))
@@ -142,7 +143,7 @@ def test_missing_model_is_loaded_downloaded_then_verified(monkeypatch, download_
     monkeypatch.setattr(presidio_utils.spacy, "load", load)
     monkeypatch.setattr(presidio_utils, "download", download)
 
-    assert presidio_utils._load_spacy_model("en_core_web_md") is None
+    assert presidio_utils._load_spacy_model("en_core_web_md") is loaded_model
     assert operations == [
         ("load", "en_core_web_md"),
         ("download", "en_core_web_md"),
