@@ -190,6 +190,7 @@ import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
@@ -202,6 +203,7 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import org.openmetadata.service.search.vector.client.GoogleEmbeddingClient;
 import org.openmetadata.service.search.vector.client.OpenAIEmbeddingClient;
 import org.openmetadata.service.search.vector.client.VertexAIEmbeddingClient;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -226,6 +228,10 @@ public class SearchRepository {
   // Reads each background inherited-field propagation's status through whichever client is current.
   private final InheritedFieldPropagationCheck propagationCheck =
       new InheritedFieldPropagationCheck(taskId -> searchClient.childUpdateStatus(taskId));
+  // Vector chunks keep their own copy of the access fields, which the update-by-query above does
+  // not reach; the children's chunks are rewritten from the entities instead.
+  private final ChildChunkAccessRefresh childChunkAccess =
+      ChildChunkAccessRefresh.forServer(this::vectorServiceForChunkRefresh);
   private final Cache<String, Boolean> mappedFieldCache =
       Caffeine.newBuilder()
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
@@ -577,6 +583,19 @@ public class SearchRepository {
           "queryUsedIn",
           "votes",
           "pipelineStatus");
+
+  /**
+   * A follow or unfollow changes the document's follower set, not its list: a repeated follow adds
+   * nothing, and follows by different users commute, because each write applies only its own
+   * follower to the document as it stands when the write lands. Writing the entity's whole list
+   * instead would let two concurrent follows, each reading only its own uncommitted row, drop one
+   * another's follower.
+   */
+  private static final String FOLLOWERS_UPDATE_SCRIPT =
+      "if (ctx._source.followers == null) { ctx._source.followers = []; }"
+          + "ctx._source.followers.removeAll(params.removedFollowers);"
+          + "for (def follower : params.addedFollowers) {"
+          + " if (!ctx._source.followers.contains(follower)) { ctx._source.followers.add(follower); } }";
 
   private static final String TESTS = "tests";
   private static final String TEST_SUITES_REVISION = "testSuitesRevision";
@@ -3367,6 +3386,7 @@ public class SearchRepository {
         if (hasScript(updates)) {
           propagateToDomainChildren(entityId, indexMapping, updates);
         }
+        refreshChildChunkAccess(entity, changeDescription, domainChildren(entityId, indexMapping));
       } else {
         propagateToEntityChildren(entityType, entityId, changeDescription, indexMapping, entity);
       }
@@ -3406,6 +3426,52 @@ public class SearchRepository {
     if (hasScript(updates)) {
       propagateTagChangesToTimeSeriesChildren(indexMapping, parentMatch, updates);
     }
+    refreshChildChunkAccess(
+        entity, changeDescription, embeddedChildrenOf(entityType, entityId, indexMapping));
+  }
+
+  private void refreshChildChunkAccess(
+      EntityInterface<?> parent,
+      ChangeDescription changeDescription,
+      List<ChildChunkAccessRefresh.Children> children) {
+    List<ChildChunkAccessRefresh.Children> withIndices =
+        children.stream().filter(child -> !child.indices().isEmpty()).toList();
+    if (ChildChunkAccessRefresh.changesChunkAccess(changeDescription)) {
+      childChunkAccess.schedule(
+          ChildChunkAccessRefresh.Refresh.ofChildren(
+              withIndices,
+              () ->
+                  SearchIndexRetryQueue.enqueueWithPropagation(
+                      parent, changeDescription, ChildChunkAccessRefresh.REQUEUE_REASON)));
+    }
+  }
+
+  // The children whose documents carry chunks: the data-asset types that are embedded.
+  private List<String> embeddedChildAliases(IndexMapping indexMapping) {
+    return childAliasesWithCapability(
+            indexMapping, capability -> capability == null || !capability.isTimeSeries())
+        .stream()
+        .filter(EmbeddedEntityTypes::isDataAsset)
+        .toList();
+  }
+
+  private List<ChildChunkAccessRefresh.Children> domainChildren(
+      String domainId, IndexMapping indexMapping) {
+    return List.of(
+        new ChildChunkAccessRefresh.Children(
+            List.of(indexMapping.getIndexName(clusterAlias)),
+            List.of(Entity.DOMAIN),
+            PARENT_ID,
+            domainId),
+        new ChildChunkAccessRefresh.Children(
+            List.of(entityIndexMap.get(Entity.DATA_PRODUCT).getIndexName(clusterAlias)),
+            List.of(Entity.DATA_PRODUCT),
+            DOMAINS_ID,
+            domainId));
+  }
+
+  private VectorIndexService vectorServiceForChunkRefresh() {
+    return isVectorEmbeddingEnabled() ? vectorIndexService : null;
   }
 
   // Each propagated field adds a separator, so a change whose fields produced no statement leaves a
@@ -3612,7 +3678,67 @@ public class SearchRepository {
       assetIdsByType.forEach(
           (entityType, assetIds) ->
               propagateInheritedDomainsForType(entityType, assetIds, newDomains));
+      refreshMovedAssetsChunkAccess(assets);
     }
+  }
+
+  /**
+   * The moved assets' chunks, and those of their children that inherit the domain, keep their own
+   * copy of it. The move runs inside the data product's update transaction, and the refresh reads
+   * the assets from the database on another thread, so it is scheduled after the commit, as the
+   * sibling writes are, and dropped with a rollback. A refresh that cannot run replays each asset's
+   * domain change, whose propagation schedules the refresh of its children again and whose retry
+   * rewrites its own chunks.
+   */
+  private void refreshMovedAssetsChunkAccess(List<EntityReference> assets) {
+    List<ChildChunkAccessRefresh.Children> children =
+        assets.stream()
+            .flatMap(
+                asset ->
+                    embeddedChildrenOf(
+                        asset.getType(),
+                        asset.getId().toString(),
+                        entityIndexMap.get(asset.getType()))
+                        .stream())
+            .toList();
+    ChangeDescription domainsMoved =
+        new ChangeDescription()
+            .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
+    ChildChunkAccessRefresh.Refresh refresh =
+        new ChildChunkAccessRefresh.Refresh(
+            List.copyOf(assets),
+            children,
+            () ->
+                assets.forEach(
+                    asset ->
+                        SearchIndexRetryQueue.enqueueWithPropagation(
+                            asset, domainsMoved, ChildChunkAccessRefresh.REQUEUE_REASON)));
+    deferIfFlushScopeActive(
+        () -> childChunkAccess.schedule(refresh),
+        "refreshMovedAssetsChunkAccess",
+        null,
+        null,
+        assets.getFirst().getType());
+  }
+
+  /**
+   * Stops the refresh of children's chunks at a server stop; the changes it had not carried go to
+   * the search retry queue.
+   */
+  public void closeChildChunkAccessRefresh() {
+    childChunkAccess.close();
+  }
+
+  // The children of one entity whose documents carry chunks, matched on the parent field the
+  // update-by-query uses; none when its type has no embedded children.
+  private List<ChildChunkAccessRefresh.Children> embeddedChildrenOf(
+      String entityType, String entityId, IndexMapping indexMapping) {
+    List<String> types = indexMapping == null ? List.of() : embeddedChildAliases(indexMapping);
+    return types.isEmpty()
+        ? List.of()
+        : List.of(
+            new ChildChunkAccessRefresh.Children(
+                withClusterAlias(types), types, resolveParentFieldName(entityType), entityId));
   }
 
   private void propagateInheritedDomainsForType(
@@ -4852,17 +4978,15 @@ public class SearchRepository {
     StringBuilder scriptTxt = new StringBuilder();
     fieldAddParams.put("updatedAt", entity.getUpdatedAt());
     scriptTxt.append("ctx._source.updatedAt=params.updatedAt;");
+    if (getChangedFieldNames(changeDescription).contains(FIELD_FOLLOWERS)) {
+      fieldAddParams.put(
+          "addedFollowers", changedFollowerIds(fieldsAdded, FieldChange::getNewValue));
+      fieldAddParams.put(
+          "removedFollowers",
+          changedFollowerIds(changeDescription.getFieldsDeleted(), FieldChange::getOldValue));
+      scriptTxt.append(FOLLOWERS_UPDATE_SCRIPT);
+    }
     for (FieldChange fieldChange : fieldsAdded) {
-      if (fieldChange.getName().equalsIgnoreCase(FIELD_FOLLOWERS)) {
-        @SuppressWarnings("unchecked")
-        List<EntityReference> entityReferences = (List<EntityReference>) fieldChange.getNewValue();
-        List<String> newFollowers = new ArrayList<>();
-        for (EntityReference follower : entityReferences) {
-          newFollowers.add(follower.getId().toString());
-        }
-        fieldAddParams.put(fieldChange.getName(), newFollowers);
-        scriptTxt.append("ctx._source.followers.addAll(params.followers);");
-      }
       if (fieldChange.getName().equalsIgnoreCase("extension")) {
         String entityType = entity.getEntityReference().getType();
         List<Map<String, Object>> customPropertiesTyped =
@@ -4879,15 +5003,6 @@ public class SearchRepository {
     }
 
     for (FieldChange fieldChange : changeDescription.getFieldsDeleted()) {
-      if (fieldChange.getName().equalsIgnoreCase(FIELD_FOLLOWERS)) {
-        @SuppressWarnings("unchecked")
-        List<EntityReference> entityReferences = (List<EntityReference>) fieldChange.getOldValue();
-        for (EntityReference follower : entityReferences) {
-          fieldAddParams.put(fieldChange.getName(), follower.getId().toString());
-        }
-        scriptTxt.append(
-            "ctx._source.followers.removeAll(Collections.singleton(params.followers));");
-      }
       if (fieldChange.getName().equalsIgnoreCase(FIELD_DESCRIPTION)) {
         scriptTxt.append("ctx._source.description = null;");
       }
@@ -4944,6 +5059,17 @@ public class SearchRepository {
       }
     }
     return scriptTxt.toString();
+  }
+
+  private static List<String> changedFollowerIds(
+      List<FieldChange> changes, Function<FieldChange, Object> value) {
+    return listOrEmpty(changes).stream()
+        .filter(change -> FIELD_FOLLOWERS.equals(change.getName()))
+        .flatMap(
+            change ->
+                JsonUtils.readOrConvertValues(value.apply(change), EntityReference.class).stream())
+        .map(follower -> follower.getId().toString())
+        .toList();
   }
 
   public ScriptedPartialUpdate buildBulkScriptedPartialUpdate(EntityInterface<?> entity) {

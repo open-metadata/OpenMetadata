@@ -399,6 +399,10 @@ const ConnectionServiceDetailsPage: React.FC = () => {
     () => serviceDetails.deleted ?? false,
     [serviceDetails.deleted]
   );
+  // As classic: a deleted service takes no followers, and a metadata service,
+  // whose index is in no alias the Following tab searches, offers no follow.
+  const isFollowable =
+    !isServiceDeleted && serviceCategory !== ServiceCategory.METADATA_SERVICES;
 
   // A soft-deleted service's children are soft-deleted with it, so asking for live ones would
   // return nothing and the tab would read as empty rather than as deleted.
@@ -638,9 +642,6 @@ const ConnectionServiceDetailsPage: React.FC = () => {
     () => getEntityTypeFromServiceCategory(serviceCategory as ServiceCategory),
     [serviceCategory]
   );
-
-  const isDatabaseService =
-    serviceCategory === ServiceCategory.DATABASE_SERVICES;
 
   const { announcements, refetch: refetchAnnouncements } =
     useActiveAnnouncements(
@@ -970,10 +971,10 @@ const ConnectionServiceDetailsPage: React.FC = () => {
       <PageLayout.PageHeader
         actions={
           <>
-            {/* As classic: only database services take followers, and a deleted one none. */}
-            {isDatabaseService && !isServiceDeleted && serviceDetails.id ? (
+            {serviceCategory && isFollowable && serviceDetails.id ? (
               <ServiceFollowButton
                 followers={serviceDetails.followers ?? []}
+                serviceCategory={serviceCategory}
                 serviceId={serviceDetails.id}
                 serviceName={getEntityName(serviceDetails)}
                 onFollowersChange={handleFollowersChange}

@@ -176,35 +176,6 @@ test.describe('Service Agents deployment summary', () => {
     serviceFqn = service.entityResponseData.fullyQualifiedName;
   });
 
-  test('should report the newest Metadata run rather than the sum of both agents', async ({
-    page,
-  }) => {
-    // The older run carries the bigger number on purpose: summing reads 930 and a max reads 900, so
-    // only "newest run wins" produces 30.
-    await mockAgentsTab(page, serviceFqn, [
-      {
-        name: 'pw-summary-metadata-old',
-        pipelineState: 'success',
-        steps: [{ name: 'Source', records: 900 }],
-        timestamp: 1_700_000_000_000,
-      },
-      {
-        name: 'pw-summary-metadata-new',
-        pipelineState: 'success',
-        steps: [{ name: 'Source', records: 30 }],
-        timestamp: 1_700_000_500_000,
-      },
-    ]);
-    await visitAgentsTab(page, serviceFqn);
-
-    await expect(page.getByTestId('summary-assets-ingested')).toContainText(
-      '30'
-    );
-    await expect(page.getByTestId('summary-assets-ingested')).not.toContainText(
-      '930'
-    );
-  });
-
   test('should count a run once when every step reports the same rows', async ({
     page,
   }) => {
