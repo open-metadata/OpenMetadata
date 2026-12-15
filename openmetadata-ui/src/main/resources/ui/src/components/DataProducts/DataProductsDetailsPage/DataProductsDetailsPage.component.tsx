@@ -45,6 +45,7 @@ import {
   ChangeDescription,
   DataProduct,
 } from '../../../generated/entity/domains/dataProduct';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { PageType } from '../../../generated/system/ui/page';
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
 import { Style } from '../../../generated/type/tagLabel';
@@ -56,7 +57,10 @@ import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { useFqn } from '../../../hooks/useFqn';
-import { useLifecycleRequests } from '../../../hooks/useLifecycleRequests';
+import {
+  hasLifecycleRequests,
+  useLifecycleRequests,
+} from '../../../hooks/useLifecycleRequests';
 import { useMarketplaceStore } from '../../../hooks/useMarketplaceStore';
 import {
   QueryVote,
@@ -477,6 +481,7 @@ const DataProductsDetailsPage = ({
   const {
     permissions: dataProductPermission,
     error: dataProductPermissionError,
+    can,
     canEditAll,
     canEditDisplayName,
     canCreate,
@@ -700,7 +705,7 @@ const DataProductsDetailsPage = ({
     entityId: dataProduct.id,
     entityFqn: dataProduct.fullyQualifiedName,
     entityStatus: dataProduct.entityStatus,
-    canRequest: editAllPermission,
+    canRequest: can(Operation.CreateTask),
   });
 
   const manageButtonContent: ManageMenuItem[] = getManageButtonContent({
@@ -922,9 +927,9 @@ const DataProductsDetailsPage = ({
   }, [dataContract, dataProductFqn, dataProduct.version, isVersionsView]);
 
   const statusBadge = useMemo(() => {
-    const shouldShowStatus = entityUtilClassBase.shouldShowEntityStatus(
-      EntityType.DATA_PRODUCT
-    );
+    const shouldShowStatus =
+      entityUtilClassBase.shouldShowEntityStatus(EntityType.DATA_PRODUCT) ||
+      hasLifecycleRequests(lifecycleRequests);
     const entityStatus =
       'entityStatus' in dataProduct
         ? dataProduct.entityStatus

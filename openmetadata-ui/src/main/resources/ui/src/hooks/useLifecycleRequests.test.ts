@@ -15,7 +15,10 @@ import { EntityStatus } from '../generated/entity/data/glossaryTerm';
 import { getRequestableStages } from '../rest/metadataTypeAPI';
 import { closeTask, createTask, listTasks } from '../rest/tasksAPI';
 import { showErrorToast } from '../utils/ToastUtils';
-import { useLifecycleRequests } from './useLifecycleRequests';
+import {
+  hasLifecycleRequests,
+  useLifecycleRequests,
+} from './useLifecycleRequests';
 
 const mockCurrentUser = { name: 'requester', isAdmin: false };
 
@@ -193,5 +196,29 @@ describe('useLifecycleRequests', () => {
     await waitFor(() => expect(result.current.pending).toBeDefined());
 
     expect(result.current.withdraw).toBeUndefined();
+  });
+});
+
+describe('hasLifecycleRequests', () => {
+  const request = jest.fn();
+
+  it('is false when the lifecycle offers nothing and nothing is pending', () => {
+    expect(hasLifecycleRequests({ stages: [], request })).toBe(false);
+  });
+
+  it('is true when the lifecycle offers a stage', () => {
+    expect(
+      hasLifecycleRequests({ stages: [EntityStatus.Deprecated], request })
+    ).toBe(true);
+  });
+
+  it('is true while a request is pending', () => {
+    expect(
+      hasLifecycleRequests({
+        stages: [],
+        pending: { stage: EntityStatus.Archived, taskId: 'task-1' },
+        request,
+      })
+    ).toBe(true);
   });
 });

@@ -32,7 +32,7 @@ interface LifecycleRequestsOptions {
   entityFqn?: string;
   /** The asset's stage; a move re-reads what its lifecycle offers. */
   entityStatus?: EntityStatus;
-  /** Whether the user may write the asset; a request is a write its approvers then decide. */
+  /** Whether the user may raise a task on the asset, as the server checks before taking a request. */
   canRequest: boolean;
 }
 
@@ -52,6 +52,10 @@ export interface LifecycleRequests {
   /** Withdraws the pending request; set for the user who raised it and for admins. */
   withdraw?: () => Promise<void>;
 }
+
+/** Whether the asset's lifecycle takes requests on it now, or one is waiting. */
+export const hasLifecycleRequests = ({ stages, pending }: LifecycleRequests) =>
+  stages.length > 0 || pending !== undefined;
 
 // The about filter also matches the assets under this one, such as subdomains or glossary terms,
 // so the asset's own request is picked from a page of them.

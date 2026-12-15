@@ -575,7 +575,7 @@ const GlossaryHeader = ({
     () => getDerivedPermissionFlags(permissions),
     [permissions]
   );
-  const { canCreateProperty, canEditPropertyValues } = useMemo(
+  const { can, canCreateProperty, canEditPropertyValues } = useMemo(
     () => getDerivedPermissionFlags(permissions, selectedData.deleted),
     [permissions, selectedData.deleted]
   );
@@ -715,7 +715,8 @@ const GlossaryHeader = ({
     entityId: selectedData.id,
     entityFqn: selectedData.fullyQualifiedName,
     entityStatus: selectedData.entityStatus,
-    canRequest: canEditAll && !isVersionView && !selectedData.deleted,
+    canRequest:
+      can(Operation.CreateTask) && !isVersionView && !selectedData.deleted,
   });
   const lifecycleMenu = useLifecycleManageMenu(
     selectedData.entityStatus,

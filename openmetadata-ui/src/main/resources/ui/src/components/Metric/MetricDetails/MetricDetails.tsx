@@ -29,6 +29,7 @@ import { AssetsOfEntity } from '../../../enums/Assets.enum';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
 import { Metric } from '../../../generated/entity/data/metric';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { PageType } from '../../../generated/system/ui/page';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
@@ -243,7 +244,7 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
     entityId: metricDetails.id,
     entityFqn: metricDetails.fullyQualifiedName,
     entityStatus: metricDetails.entityStatus,
-    canRequest: editAllPermission,
+    canRequest: flags.can(Operation.CreateTask) && !deleted,
   });
 
   const openAssetModal = useCallback(() => setIsAssetModalOpen(true), []);

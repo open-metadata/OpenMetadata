@@ -15,8 +15,10 @@ package org.openmetadata.service.governance.workflows;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
+import com.google.common.util.concurrent.Striped;
 import jakarta.ws.rs.BadRequestException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,9 +26,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.locks.Lock;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.LifecycleApproverGroup;
 import org.openmetadata.schema.governance.workflows.LifecycleTransition;
@@ -58,7 +63,33 @@ public final class StatusUpdateTasks {
   private static final LifecycleTransitionApproval OWNERS_APPROVE =
       new LifecycleTransitionApproval().withAssignees(Set.of(LifecycleApproverGroup.OWNERS));
 
+  // ponytail: per-JVM lock; a multi-server deployment can still race two requests raised on
+  // different servers in the same instant — move to a DB uniqueness constraint if that shows up.
+  private static final Striped<Lock> RAISING = Striped.lock(64);
+
   private StatusUpdateTasks() {}
+
+  /**
+   * Creates the task while holding the asset's lock when it is a status request, so two requests
+   * raised at once cannot both pass the one-open-request check before either is stored.
+   */
+  public static <T> T raising(Task task, Supplier<T> create) {
+    final boolean isRequest =
+        task.getType() == TaskEntityType.StatusUpdate && task.getAbout() != null;
+    final T created;
+    if (isRequest) {
+      final Lock raising = RAISING.get(task.getAbout().getId());
+      raising.lock();
+      try {
+        created = create.get();
+      } finally {
+        raising.unlock();
+      }
+    } else {
+      created = create.get();
+    }
+    return created;
+  }
 
   /** Checks a new request against the asset's lifecycle and assigns it to the exit's approvers. */
   public static void prepare(Task task, boolean update) {
@@ -266,16 +297,32 @@ public final class StatusUpdateTasks {
     return stage == null ? null : stage.toString();
   }
 
+  // A team counts only while someone other than the requester is in it: a team whose only member
+  // is the requester would leave the request with no one able to decide it.
   private static List<EntityReference> withoutRequester(
       List<EntityReference> approvers, String requester) {
     return approvers.stream()
-        .filter(
-            approver ->
-                !(Entity.USER.equals(approver.getType())
-                    && requester != null
-                    && requester.equals(approver.getName())))
+        .filter(approver -> hasApproverOtherThan(approver, requester, new HashSet<>()))
         .distinct()
         .toList();
+  }
+
+  private static boolean hasApproverOtherThan(
+      EntityReference approver, String requester, Set<UUID> visitedTeams) {
+    final boolean isTeam = Entity.TEAM.equals(approver.getType());
+    return isTeam
+        ? visitedTeams.add(approver.getId())
+            && teamHasMemberOtherThan(approver, requester, visitedTeams)
+        : requester == null || !requester.equals(approver.getName());
+  }
+
+  private static boolean teamHasMemberOtherThan(
+      EntityReference team, String requester, Set<UUID> visitedTeams) {
+    final Team loaded = Entity.getEntity(team, "users,children", Include.NON_DELETED);
+    return listOrEmpty(loaded.getUsers()).stream()
+            .anyMatch(user -> hasApproverOtherThan(user, requester, visitedTeams))
+        || listOrEmpty(loaded.getChildren()).stream()
+            .anyMatch(child -> hasApproverOtherThan(child, requester, visitedTeams));
   }
 
   private static List<EntityReference> admins() {

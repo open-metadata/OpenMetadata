@@ -18,18 +18,31 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mockStatic;
 
 import jakarta.ws.rs.BadRequestException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.governance.workflows.LifecycleApproverGroup;
 import org.openmetadata.schema.governance.workflows.LifecycleTransitionApproval;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.service.Entity;
 
@@ -45,6 +58,22 @@ class StatusUpdateTasksTest {
 
   private static final GlossaryTerm TERM =
       new GlossaryTerm().withOwners(List.of(ANA, FINANCE_TEAM)).withReviewers(List.of(BEN));
+
+  private MockedStatic<Entity> entity;
+  private List<EntityReference> financeMembers = List.of(user("dan"));
+
+  @BeforeEach
+  void loadTeamsFromTheirMembers() {
+    entity = mockStatic(Entity.class);
+    entity
+        .when(() -> Entity.getEntity(any(EntityReference.class), anyString(), any(Include.class)))
+        .thenAnswer(invocation -> new Team().withUsers(financeMembers));
+  }
+
+  @AfterEach
+  void closeEntity() {
+    entity.close();
+  }
 
   @Test
   void ownersApproveByDefaultWithoutTheRequester() {
@@ -88,6 +117,18 @@ class StatusUpdateTasksTest {
   }
 
   @Test
+  void aTeamWhoseOnlyMemberIsTheRequesterDoesNotApprove() {
+    financeMembers = List.of(user("ana"));
+    GlossaryTerm ownedByTeam = new GlossaryTerm().withOwners(List.of(FINANCE_TEAM));
+
+    List<EntityReference> approvers =
+        StatusUpdateTasks.selectApprovers(
+            approval(LifecycleApproverGroup.OWNERS), ownedByTeam, "ana");
+
+    assertTrue(approvers.isEmpty());
+  }
+
+  @Test
   void theRequesterAsSoleOwnerLeavesNoApprover() {
     GlossaryTerm ownedByAna = new GlossaryTerm().withOwners(List.of(ANA));
 
@@ -104,6 +145,37 @@ class StatusUpdateTasksTest {
         new LifecycleTransitionApproval().withCandidates(List.of(CARA));
 
     assertEquals(List.of(CARA), StatusUpdateTasks.selectApprovers(approval, TERM, "ana"));
+  }
+
+  @Test
+  void requestsOnOneAssetAreRaisedOneAtATime() {
+    Task requestOnTerm = request("Deprecated").withAbout(TERM_REF);
+    AtomicInteger inside = new AtomicInteger();
+    AtomicInteger mostInside = new AtomicInteger();
+    ExecutorService pool = Executors.newFixedThreadPool(8);
+    try {
+      CompletableFuture.allOf(
+              IntStream.range(0, 8)
+                  .mapToObj(
+                      i ->
+                          CompletableFuture.runAsync(
+                              () ->
+                                  StatusUpdateTasks.raising(
+                                      requestOnTerm,
+                                      () -> {
+                                        mostInside.accumulateAndGet(
+                                            inside.incrementAndGet(), Math::max);
+                                        Thread.onSpinWait();
+                                        return inside.decrementAndGet();
+                                      }),
+                              pool))
+                  .toArray(CompletableFuture[]::new))
+          .join();
+    } finally {
+      pool.shutdown();
+    }
+
+    assertEquals(1, mostInside.get());
   }
 
   @Test
