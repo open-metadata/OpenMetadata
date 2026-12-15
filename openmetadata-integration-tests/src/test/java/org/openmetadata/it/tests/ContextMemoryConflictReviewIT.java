@@ -669,6 +669,10 @@ public class ContextMemoryConflictReviewIT {
     Task rejected = resolve(SdkClients.user2Client(), task, "reject", TaskResolutionType.Rejected);
 
     assertEquals(TaskEntityStatus.Rejected, rejected.getStatus());
+    assertFalse(
+        openTasksAssignedTo(SdkClients.user2Client(), TaskEntityType.MemoryConflictReview)
+            .containsKey(task.getId().toString()),
+        "a resolved review leaves the owner's open reviews");
     assertEquals(
         ContextMemoryStatus.REJECTED, admin().get(idOf(conflict.reviewed())).getEntityStatus());
     assertEquals(

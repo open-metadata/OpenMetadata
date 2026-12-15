@@ -740,7 +740,12 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
         .pollInterval(Duration.ofSeconds(2))
         .atMost(Duration.ofSeconds(180))
         .ignoreExceptions()
-        .untilAsserted(() -> assertEquals(expected, mostUsedOrderOf(expected)));
+        .untilAsserted(
+            () -> {
+              List<ContextMemory> listed = mostUsedListingOf(expected);
+              assertEquals(expected, listed.stream().map(m -> m.getId().toString()).toList());
+              assertEquals(2, listed.getFirst().getOutcomes().getAppliedCount());
+            });
   }
 
   private void recordOutcomes(ContextMemory memory, int applied) {
@@ -775,14 +780,17 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
   }
 
   private List<String> mostUsedOrderOf(List<String> ids) {
+    return mostUsedListingOf(ids).stream().map(memory -> memory.getId().toString()).toList();
+  }
+
+  private List<ContextMemory> mostUsedListingOf(List<String> ids) {
     ListParams params = new ListParams().addFilter("sortBy", "appliedCount");
     params.addFilter("sortOrder", "desc");
     params.setLimit(1000);
     params.setOffset(0);
     return new ContextMemoryService(SdkClients.adminClient().getHttpClient())
         .list(params).getData().stream()
-            .map(memory -> memory.getId().toString())
-            .filter(ids::contains)
+            .filter(memory -> ids.contains(memory.getId().toString()))
             .toList();
   }
 

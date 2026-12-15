@@ -98,28 +98,51 @@ const PENDING_STATUSES: Set<string> = new Set([
   ContextMemoryStatus.Draft,
 ]);
 
+// ContextMemoryResource#hasSearchBackedListParams, plus `statuses` itself.
+const SEARCH_BACKED_PARAMS = [
+  'statuses',
+  'q',
+  'assets',
+  'author',
+  'pinned',
+  'sortBy',
+  'offset',
+];
+
+const listedStatuses = (params: URLSearchParams) => {
+  if (params.has('statuses')) {
+    return params.get('statuses')?.split(',');
+  }
+
+  return SEARCH_BACKED_PARAMS.some((param) => params.has(param))
+    ? [ContextMemoryStatus.Approved]
+    : undefined;
+};
+
 const isListedFor = (
   memory: ContextMemory,
-  statuses: string[],
+  statuses: string[] | undefined,
   { user }: Persona
 ) => {
   const status = memory.entityStatus ?? ContextMemoryStatus.Approved;
+  const isOwnerOrAdmin =
+    Boolean(user.isAdmin) ||
+    Boolean(memory.owners?.some((owner) => owner.id === user.id));
 
   return (
-    statuses.includes(status) &&
-    (!PENDING_STATUSES.has(status) ||
-      Boolean(user.isAdmin) ||
-      Boolean(memory.owners?.some((owner) => owner.id === user.id)))
+    (!statuses || statuses.includes(status)) &&
+    (!PENDING_STATUSES.has(status) || isOwnerOrAdmin)
   );
 };
 
 /**
  * What ContextMemoryResource#list answers: `q` over title, question, answer
  * and summary, `author` by owner id or name, `assets` by the primary entity,
- * `statuses` as a comma list (absent means Approved only; Unprocessed and
- * Draft memories only for their owners and admins), `pinned`, the sort, then
- * offset paging. `limit=0` requests only read the total for the count cards
- * and are not recorded as page requests.
+ * `statuses` as a comma list (absent means Approved only on the search
+ * path, every status on the plain one; Unprocessed and Draft memories only for
+ * their owners and admins either way), `pinned`, the sort, then offset
+ * paging. `limit=0` requests only read the total for the count cards and are
+ * not recorded as page requests.
  */
 const listMemories = (
   memories: ContextMemory[],
@@ -129,10 +152,7 @@ const listMemories = (
   const params = url.searchParams;
   const author = params.get('author');
   const asset = params.get('assets');
-  const requested = (params.get('statuses') ?? '').split(',').filter(Boolean);
-  const statuses = requested.length
-    ? requested
-    : [ContextMemoryStatus.Approved];
+  const statuses = listedStatuses(params);
   const sortBy = params.get('sortBy') ?? 'updatedAt';
   const direction = params.get('sortOrder') === 'asc' ? 1 : -1;
   const keys = SORT_KEYS[sortBy] ?? SORT_KEYS.updatedAt;
