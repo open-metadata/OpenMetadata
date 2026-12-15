@@ -2178,7 +2178,6 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   // TODO: Migrate put_tableInvalidTableProfileData_4xx - Requires SDK profile validation
   // TODO: Migrate put_tableQueries_200 - Requires SDK query association support
   // TODO: Migrate put_tableDataModel - Requires SDK data model support
-  // TODO: Migrate createUpdateDelete_tableCustomMetrics_200 - Requires SDK custom metrics
   // TODO: Migrate patch_tableColumnsTags_200_ok - Requires SDK column tag updates
   // TODO: Migrate patch_withChangeSource - Requires SDK change source support
   // TODO: Migrate patch_usingFqn_tableAttributes_200_ok - Requires SDK FQN patch
@@ -3555,50 +3554,6 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   // ===================================================================
 
   @Test
-  void createUpdateDelete_tableCustomMetrics_200(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    CreateTable createRequest = createRequest(ns.prefix("metrics_table"), ns);
-    Table table = createEntity(createRequest);
-
-    // Get first column name
-    String columnName = table.getColumns().get(0).getName();
-
-    // Create custom metric
-    CustomMetric createMetric =
-        new CustomMetric()
-            .withName("custom_metric1")
-            .withColumnName(columnName)
-            .withExpression("SELECT SUM(value) FROM table");
-
-    Table updated = client.tables().updateCustomMetric(table.getId(), createMetric);
-    assertNotNull(updated);
-
-    // Update custom metric (same name updates the metric)
-    CustomMetric updatedMetric =
-        new CustomMetric()
-            .withName("custom_metric1")
-            .withColumnName(columnName)
-            .withExpression("SELECT AVG(value) FROM table");
-
-    updated = client.tables().updateCustomMetric(table.getId(), updatedMetric);
-    assertNotNull(updated);
-
-    // Add another custom metric
-    CustomMetric createMetric2 =
-        new CustomMetric()
-            .withName("custom_metric2")
-            .withColumnName(columnName)
-            .withExpression("SELECT COUNT(*) FROM table");
-
-    updated = client.tables().updateCustomMetric(table.getId(), createMetric2);
-    assertNotNull(updated);
-
-    // Delete custom metric - should succeed without error
-    SdkClients.adminClient().tables().deleteCustomMetric(table.getId(), "custom_metric1");
-  }
-
-  @Test
   void putDelete_tableCustomMetricIsStoredUpdatedAndRemoved_200(TestNamespace ns) {
     final OpenMetadataClient client = SdkClients.adminClient();
     final Table table = createEntity(createRequest(ns.prefix("table_metric_table"), ns));
@@ -3645,6 +3600,16 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                 .withExpression(updatedExpression));
     assertEquals(List.of(updatedExpression), columnMetricExpressions(client, table));
 
+    final CustomMetric second =
+        new CustomMetric()
+            .withName("value_count")
+            .withColumnName(columnName)
+            .withExpression("SELECT COUNT(value) FROM t");
+    client.tables().updateCustomMetric(table.getId(), second);
+    assertEquals(
+        Set.of(updatedExpression, second.getExpression()),
+        Set.copyOf(columnMetricExpressions(client, table)));
+
     client
         .getHttpClient()
         .execute(
@@ -3652,15 +3617,18 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
             "/v1/tables/" + table.getId() + "/customMetric/" + columnName + "/" + metric.getName(),
             null,
             Void.class);
-    assertEquals(List.of(), columnMetricExpressions(client, table));
+    assertEquals(
+        List.of(second.getExpression()),
+        columnMetricExpressions(client, table),
+        "Deleting one column metric must leave the other");
   }
 
-  private List<String> tableMetricExpressions(OpenMetadataClient client, Table table) {
+  private static List<String> tableMetricExpressions(OpenMetadataClient client, Table table) {
     final Table stored = client.tables().get(table.getId().toString(), "customMetrics");
     return metricExpressions(stored.getCustomMetrics());
   }
 
-  private List<String> columnMetricExpressions(OpenMetadataClient client, Table table) {
+  private static List<String> columnMetricExpressions(OpenMetadataClient client, Table table) {
     final Table stored = client.tables().get(table.getId().toString(), "columns,customMetrics");
     return metricExpressions(stored.getColumns().getFirst().getCustomMetrics());
   }
