@@ -14,14 +14,15 @@
  * Explore's export: the scope modal, the count each scope exports and the
  * request the page sends for it, and the background job it starts.
  * Replaces the browser half of playwright/e2e/Features/SearchExport.spec.ts;
- * that the server writes that many rows is SearchResourceIT's job, and the
- * job lifecycle is CsvAsyncJobResourceIT's.
+ * that the job's CSV holds exactly the rows the scope asks for, and the job
+ * lifecycle, are CsvAsyncJobResourceIT's.
  */
 import { isEqual } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { CsvJobsTrayContainer } from '../../../components/common/EntityImport/CsvJobsTray/CsvJobsTrayContainer.component';
+import { CsvAsyncJob } from '../../../rest/csvAPI';
 import {
   openExplore,
   queryFilterOf,
@@ -356,23 +357,18 @@ describe('Explore export', suiteTimeout(180_000), () => {
     async () => {
       const { exports } = serveExport();
       const results: string[] = [];
+      const job: CsvAsyncJob = {
+        jobId: JOB_ID,
+        operation: 'EXPORT',
+        entityType: 'search',
+        createdBy: 'admin',
+        status: 'COMPLETED',
+        progress: 5,
+        total: 5,
+      };
       worker.use(
         http.get('/api/v1/csvAsyncJobs', () =>
-          HttpResponse.json(
-            exports.length
-              ? [
-                  {
-                    jobId: JOB_ID,
-                    operation: 'EXPORT',
-                    entityType: 'search',
-                    createdBy: 'admin',
-                    status: 'COMPLETED',
-                    progress: 5,
-                    total: 5,
-                  },
-                ]
-              : []
-          )
+          HttpResponse.json(exports.length ? [job] : [])
         ),
         http.get('/api/v1/csvAsyncJobs/:jobId/result', ({ params }) => {
           results.push(String(params.jobId));
@@ -410,6 +406,10 @@ describe('Explore export', suiteTimeout(180_000), () => {
       const row = page.getByTestId(`csv-job-${JOB_ID}`);
 
       await expect.element(row).toBeVisible();
+      await expect.element(row).toHaveTextContent('Exported search');
+      await expect
+        .element(row)
+        .toHaveTextContent(`Completed · ${job.total} processed`);
 
       await userEvent.click(row.getByRole('button', { name: 'Download' }));
 

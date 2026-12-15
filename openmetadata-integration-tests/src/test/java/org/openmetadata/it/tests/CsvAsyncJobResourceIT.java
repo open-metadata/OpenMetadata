@@ -26,6 +26,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -406,7 +407,10 @@ public class CsvAsyncJobResourceIT {
     assertEquals(List.of(names.get(1)), exportedNames(names, names, "&from=1&size=1"));
   }
 
-  /** The metric names, in name order, of a search export filtered to {@code filtered}. */
+  /**
+   * The names from {@code all} that a search export filtered to {@code filtered} writes, in the
+   * order the CSV lists them.
+   */
   private List<String> exportedNames(List<String> all, List<String> filtered, String paging)
       throws Exception {
     String jobId =
@@ -420,7 +424,10 @@ public class CsvAsyncJobResourceIT {
             adminToken());
     awaitJobStatus(jobId, "COMPLETED");
     String csv = request("GET", "/v1/csvAsyncJobs/" + jobId + "/result", null, adminToken()).body();
-    return all.stream().filter(csv::contains).toList();
+    return all.stream()
+        .filter(csv::contains)
+        .sorted(Comparator.comparingInt(csv::indexOf))
+        .toList();
   }
 
   private String nameFilter(List<String> names) {
