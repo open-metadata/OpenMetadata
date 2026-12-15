@@ -818,6 +818,10 @@ asyncOperations:
   maxConcurrentRdfWrites: ${ASYNC_MAX_CONCURRENT_RDF_WRITES:-8}
   dataInsightsMaxConcurrentDbTasks: ${DATA_INSIGHTS_MAX_CONCURRENT_DB_TASKS:-16}
 
+mcpConfiguration:
+  # Tool calls one user may make a minute on each server; 0 turns the limit off.
+  toolCallsPerMinute: ${MCP_TOOL_CALLS_PER_MINUTE:-120}
+
 web:
   uriPath: ${WEB_CONF_URI_PATH:-"/api"}
   hsts:

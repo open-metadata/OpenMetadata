@@ -1,5 +1,6 @@
 package org.openmetadata.mcp.server.transport;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.socket.SocketAddressFilter.validatePrefixedTokenRequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,6 +42,7 @@ import org.openmetadata.mcp.server.auth.util.UriUtils;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration.TokenValidationAlgorithm;
 import org.openmetadata.schema.services.connections.metadata.AuthProvider;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.security.JwtFilter;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 
@@ -84,6 +86,14 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
   private volatile String contextPath;
 
   static final String BEARER_PREFIX = "Bearer ";
+  private static final String ORIGIN_HEADER = "Origin";
+  private static final String ANY_ORIGIN = "*";
+  private static final String HTTP = "http";
+  private static final String HTTPS = "https";
+  private static final int HTTP_PORT = 80;
+  private static final int HTTPS_PORT = 443;
+  // JSON-RPC "Invalid Request".
+  private static final int INVALID_REQUEST = -32600;
 
   // Headers a browser-based MCP client sends on its POST. Any header missing from this list makes
   // the CORS preflight fail, and the user just sees a network error.
@@ -171,6 +181,8 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     metadata.setTokenEndpointAuthMethodsSupported(
         List.of("client_secret_basic", "client_secret_post", "none"));
     metadata.setCodeChallengeMethodsSupported(List.of("S256"));
+    // UriUtils.constructAuthorizationResponseUri adds "iss" to every success and error response.
+    metadata.setAuthorizationResponseIssParameterSupported(true);
     metadata.setRevocationEndpoint(URI.create(baseUrl + mcpEndpoint + "/revoke"));
     metadata.setRevocationEndpointAuthMethodsSupported(
         List.of("client_secret_basic", "client_secret_post"));
@@ -280,6 +292,8 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
     newMetadata.setTokenEndpointAuthMethodsSupported(
         List.of("client_secret_basic", "client_secret_post", "none"));
     newMetadata.setCodeChallengeMethodsSupported(List.of("S256"));
+    // UriUtils.constructAuthorizationResponseUri adds "iss" to every success and error response.
+    newMetadata.setAuthorizationResponseIssParameterSupported(true);
     newMetadata.setRevocationEndpoint(URI.create(baseUrl + mcpEndpoint + "/revoke"));
     newMetadata.setRevocationEndpointAuthMethodsSupported(
         List.of("client_secret_basic", "client_secret_post"));
@@ -381,7 +395,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
   /** Split out from {@link #setCorsHeaders} so the header emission can be unit tested. */
   static void applyCorsHeaders(
       HttpServletRequest request, HttpServletResponse response, List<String> allowedOrigins) {
-    String origin = request.getHeader("Origin");
+    String origin = request.getHeader(ORIGIN_HEADER);
 
     if (origin != null && allowedOrigins.contains(origin)) {
       response.setHeader("Access-Control-Allow-Origin", origin);
@@ -389,7 +403,7 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
       response.setHeader("Access-Control-Allow-Headers", CORS_ALLOWED_HEADERS);
       response.setHeader("Access-Control-Expose-Headers", CORS_EXPOSED_HEADERS);
       response.setHeader("Access-Control-Max-Age", "3600");
-      response.setHeader("Vary", "Origin");
+      response.setHeader("Vary", ORIGIN_HEADER);
       LOG.debug("CORS headers set for allowed origin: {}", origin);
     } else {
       // Log rejected origin attempts
@@ -638,14 +652,69 @@ public class OAuthHttpStatelessServerTransportProvider extends HttpServletStatel
         && authProvider instanceof UserSSOOAuthProvider ssoProvider) {
       handleConsentRequest(ssoProvider, request, response);
     } else {
-      // The MCP message endpoint. Everything below this line is written by the base transport,
-      // which knows nothing about CORS: the 401 challenge, the JSON-RPC response, the SSE stream.
-      // The headers have to go on here, before the response is committed, or a browser client
-      // gets a CORS failure instead of the response - including the 401 that carries the
-      // WWW-Authenticate challenge it needs to start the OAuth flow.
+      handleMcpMessage(request, response);
+    }
+  }
+
+  /**
+   * The MCP message endpoint. A page on an origin we do not trust is refused before any work, as
+   * the transport spec requires, so a browser cannot be turned against this server (DNS
+   * rebinding). ADR:2026-12-15-mcp-refuses-requests-from-unlisted-origins
+   *
+   * <p>Everything else is written by the base transport, which knows nothing about CORS: the 401
+   * challenge, the JSON-RPC response, the SSE stream. The headers have to go on here, before the
+   * response is committed, or a browser client gets a CORS failure instead of the response -
+   * including the 401 that carries the WWW-Authenticate challenge it needs to start the OAuth flow.
+   */
+  private void handleMcpMessage(HttpServletRequest request, HttpServletResponse response)
+      throws ServletException, IOException {
+    String origin = request.getHeader(ORIGIN_HEADER);
+    if (isAllowedOrigin(origin, allowedOrigins, authProvider.getIssuer())) {
       setCorsHeaders(request, response);
       super.doPost(request, response);
+    } else {
+      LOG.warn("Refused an MCP request from origin {}: it is not in allowedOrigins", origin);
+      // SDK 1.x keeps its JSON-RPC error writer private, so the error is written here.
+      response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+      response.setContentType("application/json");
+      response.setCharacterEncoding("UTF-8");
+      response
+          .getWriter()
+          .write(
+              JsonUtils.pojoToJson(
+                  Map.of(
+                      "jsonrpc",
+                      "2.0",
+                      "error",
+                      Map.of(
+                          "code",
+                          INVALID_REQUEST,
+                          "message",
+                          "Origin " + origin + " is not allowed"))));
+      response.getWriter().flush();
     }
+  }
+
+  /**
+   * A request without Origin does not come from a browser page and passes. A browser request must
+   * come from a listed origin or from this server's own; "*" in the list lets any origin through.
+   */
+  static boolean isAllowedOrigin(String origin, List<String> allowedOrigins, String issuer) {
+    List<String> allowed = listOrEmpty(allowedOrigins);
+    return origin == null
+        || allowed.contains(ANY_ORIGIN)
+        || allowed.contains(origin)
+        || (issuer != null && origin.equalsIgnoreCase(originOf(URI.create(issuer))));
+  }
+
+  /** The origin a browser sends for a page at {@code uri}: the default port is left out. */
+  static String originOf(URI uri) {
+    int port = uri.getPort();
+    boolean defaultPort =
+        port == -1
+            || (port == HTTPS_PORT && HTTPS.equalsIgnoreCase(uri.getScheme()))
+            || (port == HTTP_PORT && HTTP.equalsIgnoreCase(uri.getScheme()));
+    return uri.getScheme() + "://" + uri.getHost() + (defaultPort ? "" : ":" + port);
   }
 
   public void handleMetadata(HttpServletRequest request, HttpServletResponse response)
