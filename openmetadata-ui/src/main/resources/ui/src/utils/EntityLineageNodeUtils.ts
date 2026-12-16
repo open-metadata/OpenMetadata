@@ -543,12 +543,18 @@ export const getNodeLineageData = (node: EntityReference) => {
 const compareCodePoints = (a: string, b: string) =>
   a < b ? -1 : Number(a > b);
 
+const isLoadMoreNode = (node: LineageNodeType) =>
+  node.type === EntityLineageNodeType.LOAD_MORE;
+
 /**
- * The order the server pages a node's children in (lower-cased name), so ELK
- * draws a next page below the children already shown
+ * ELK keeps this order wherever crossings tie (`PREFER_NODES`), so it is the
+ * drawn order of a parent's children: "Load more" last, the rest in the order
+ * the server pages them (lower-cased name), so a next page lands below the
+ * children already shown
  * (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
  */
 const compareByServerPageOrder = (a: LineageNodeType, b: LineageNodeType) =>
+  Number(isLoadMoreNode(a)) - Number(isLoadMoreNode(b)) ||
   compareCodePoints(
     (a.name ?? '').toLowerCase(),
     (b.name ?? '').toLowerCase()

@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { EntityLineageNodeType } from '../enums/entity.enum';
 import type { EntityReference } from '../generated/type/entityReference';
 import type {
   EdgeDetails,
@@ -167,7 +168,7 @@ describe('getUpstreamDownstreamNodesEdges', () => {
 });
 
 describe('createNodes', () => {
-  it('orders nodes the way the server pages them: lower-cased name by code point, then FQN', () => {
+  it('orders nodes the way the server pages them, with "Load more" last: lower-cased name by code point, then FQN', () => {
     const lineageNode = (fqn: string, displayName?: string) =>
       ({
         id: fqn,
@@ -181,6 +182,10 @@ describe('createNodes', () => {
         lineageNode('svc.db.émile'),
         lineageNode('svc.db.Zeta', 'A display name'),
         lineageNode('svc.staging.orders'),
+        {
+          ...lineageNode('load_more_node1_svc.db.root'),
+          type: EntityLineageNodeType.LOAD_MORE,
+        },
         lineageNode('svc.db.alpha'),
         lineageNode('svc.raw.orders'),
       ],
@@ -196,6 +201,7 @@ describe('createNodes', () => {
       'svc.staging.orders',
       'svc.db.Zeta',
       'svc.db.émile',
+      'load_more_node1_svc.db.root',
     ]);
   });
 });

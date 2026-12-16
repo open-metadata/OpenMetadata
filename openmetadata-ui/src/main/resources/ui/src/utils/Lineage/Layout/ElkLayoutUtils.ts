@@ -12,10 +12,8 @@
  */
 
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk.bundled.js';
-import { Edge, getIncomers, getOutgoers, Node } from 'reactflow';
+import type { Edge, Node } from 'reactflow';
 import { NODE_WIDTH } from '../../../constants/Lineage.constants';
-import { EntityLineageNodeType } from '../../../enums/entity.enum';
-import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { getNodeHeight } from '../../CanvasUtils';
 
@@ -31,109 +29,69 @@ import { getNodeHeight } from '../../CanvasUtils';
  */
 const loadElkLayout = async () => (await import('./ELKUtil/ELKUtil')).default;
 
-// Mirror ELK's layered spacing, so a "Load more" placed after the layout sits
-// where ELK would have put a node of the next layer.
-const LAYER_GAP = 280;
-const LOAD_MORE_GAP = 24;
-
-type Box = { x: number; y: number; height: number };
-
-const isLoadMoreNode = (node: Node) =>
-  node.type === EntityLineageNodeType.LOAD_MORE;
-
-/**
- * The x of the column next to `x` on one side. ELK widens a layer gap when it
- * needs room for edges, so a fixed offset is used only when no column exists.
- */
-const getNextColumnX = (
-  x: number,
-  isDownstream: boolean,
-  boxes: Map<string, Box>
+const addParent = (
+  parentsByChild: Map<string, Set<string>>,
+  child: string,
+  parent: string
 ) => {
-  const nextX = [...boxes.values()].reduce<number | undefined>(
-    (nearest, { x: boxX }) => {
-      const isOnSide = isDownstream ? boxX > x : boxX < x;
-      const isNearer =
-        nearest === undefined ||
-        (isDownstream ? boxX < nearest : boxX > nearest);
-
-      return isOnSide && isNearer ? boxX : nearest;
-    },
-    undefined
+  parentsByChild.set(
+    child,
+    (parentsByChild.get(child) ?? new Set()).add(parent)
   );
-  const offset = NODE_WIDTH + LAYER_GAP;
-
-  return nextX ?? x + (isDownstream ? offset : -offset);
 };
 
 /**
- * Where a "Load more" goes: below the lowest of its parent's drawn children,
- * in the child column nearest the parent, or one layer beside the parent when
- * none of its children are drawn yet.
+ * Ranks nodes walking out from the root, one layer at a time and each direction
+ * on its own: a layer is ordered by the mean rank of its parents, so siblings
+ * stay together under their parent, and ties keep the input (`createNodes`)
+ * order: name, then "Load more" last. Nodes the walk does not reach follow in
+ * input order.
  */
-const getLoadMoreBox = (
-  loadMore: Node,
-  height: number,
-  nodes: Node[],
-  edges: Edge[],
-  boxes: Map<string, Box>
-): Box | undefined => {
-  const { pagination_data, direction } = loadMore.data.node;
-  const parentNode = nodes.find(
-    (node) => node.id === pagination_data?.parentId
-  );
-  const parent = parentNode ? boxes.get(parentNode.id) : undefined;
-  if (!parentNode || !parent) {
-    return undefined;
+const getLayoutRanks = (nodes: Node[], edges: Edge[]) => {
+  const inputIndex = new Map(nodes.map((node, index) => [node.id, index]));
+  const downstreamParents = new Map<string, Set<string>>();
+  const upstreamParents = new Map<string, Set<string>>();
+  edges.forEach(({ source, target }) => {
+    addParent(downstreamParents, target, source);
+    addParent(upstreamParents, source, target);
+  });
+
+  const ranks = new Map<string, number>();
+  const root = nodes.find((node) => node.data?.isRootNode);
+  if (root) {
+    ranks.set(root.id, 0);
   }
 
-  const isDownstream = direction === LineageDirection.Downstream;
-  const children = (isDownstream ? getOutgoers : getIncomers)(
-    parentNode,
-    nodes,
-    edges
-  ).reduce<Box[]>((drawn, child) => {
-    const box = boxes.get(child.id);
-    if (box) {
-      drawn.push(box);
+  [downstreamParents, upstreamParents].forEach((parentsByChild) => {
+    let layer = root ? [root.id] : [];
+    while (layer.length > 0) {
+      const current = new Set(layer);
+      const next: { id: string; parentRank: number; index: number }[] = [];
+      parentsByChild.forEach((parents, child) => {
+        const placed = [...parents].filter((parent) => current.has(parent));
+        if (!ranks.has(child) && placed.length > 0) {
+          const total = placed.reduce((sum, p) => sum + (ranks.get(p) ?? 0), 0);
+          next.push({
+            id: child,
+            parentRank: total / placed.length,
+            index: inputIndex.get(child) ?? 0,
+          });
+        }
+      });
+      layer = next
+        .sort((a, b) => a.parentRank - b.parentRank || a.index - b.index)
+        .map(({ id }) => id);
+      layer.forEach((id) => ranks.set(id, ranks.size));
     }
-
-    return drawn;
-  }, []);
-  if (children.length === 0) {
-    return {
-      x: getNextColumnX(parent.x, isDownstream, boxes),
-      y: parent.y,
-      height,
-    };
-  }
-
-  const columnX = children.reduce(
-    (x, child) => (isDownstream ? Math.min(x, child.x) : Math.max(x, child.x)),
-    children[0].x
-  );
-  const bottom = children.reduce(
-    (lowest, child) =>
-      child.x === columnX ? Math.max(lowest, child.y + child.height) : lowest,
-    -Infinity
-  );
-
-  return { x: columnX, y: bottom + LOAD_MORE_GAP, height };
-};
-
-/** Pushes nodes down in each column so an added "Load more" overlaps none. */
-const resolveColumnOverlaps = (boxes: Map<string, Box>) => {
-  const columns = new Map<number, Box[]>();
-  boxes.forEach((box) => {
-    columns.set(box.x, [...(columns.get(box.x) ?? []), box]);
   });
-  columns.forEach((column) => {
-    column.sort((a, b) => a.y - b.y);
-    column.slice(1).forEach((box, index) => {
-      const above = column[index];
-      box.y = Math.max(box.y, above.y + above.height + LOAD_MORE_GAP);
-    });
+
+  nodes.forEach((node) => {
+    if (!ranks.has(node.id)) {
+      ranks.set(node.id, ranks.size);
+    }
   });
+
+  return ranks;
 };
 
 export const getELKLayoutedElements = async (
@@ -142,60 +100,43 @@ export const getELKLayoutedElements = async (
   columnsHavingLineage: Map<string, Set<string>> = new Map()
 ) => {
   const { nodeFilterState, isColumnLevelLineage } = useLineageStore.getState();
-  const heightOf = (node: Node) =>
-    getNodeHeight(
-      node,
-      (isColumnLevelLineage || nodeFilterState.get(node.id)) ?? false,
-      columnsHavingLineage.get(node.id)?.size ?? 0
-    );
-  const loadMoreIds = new Set(nodes.filter(isLoadMoreNode).map((n) => n.id));
+  const ranks = getLayoutRanks(nodes, edges);
+  const elkNodes: ElkNode[] = nodes.map((node) => {
+    const isColumnOnlyFilterActive =
+      (isColumnLevelLineage || nodeFilterState.get(node.id)) ?? false;
+    const columns = columnsHavingLineage.get(node.id)?.size ?? 0;
 
-  // "Load more" nodes are placed after the layout, so ELK cannot move them
-  // into the middle of their parent's children (#40431).
-  const elkNodes = nodes.reduce<ElkNode[]>((laidOut, node) => {
-    if (!loadMoreIds.has(node.id)) {
-      laidOut.push({ id: node.id, width: NODE_WIDTH, height: heightOf(node) });
-    }
+    const nodeHeight = getNodeHeight(node, isColumnOnlyFilterActive, columns);
 
-    return laidOut;
-  }, []);
+    return {
+      id: node.id,
+      width: NODE_WIDTH,
+      height: nodeHeight,
+      // semiInteractive crossing minimisation keeps each layer in this order
+      // (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+      layoutOptions: { 'elk.position': `(0, ${ranks.get(node.id) ?? 0})` },
+    };
+  });
 
-  const elkEdges = edges.reduce<ElkExtendedEdge[]>((laidOut, edge) => {
-    if (!loadMoreIds.has(edge.source) && !loadMoreIds.has(edge.target)) {
-      laidOut.push({
-        id: edge.id,
-        sources: [edge.source],
-        targets: [edge.target],
-      });
-    }
-
-    return laidOut;
-  }, []);
+  const elkEdges: ElkExtendedEdge[] = edges.map((edge) => ({
+    id: edge.id,
+    sources: [edge.source],
+    targets: [edge.target],
+  }));
 
   try {
     const ELKLayout = await loadElkLayout();
     const layoutedGraph = await ELKLayout.layoutGraph(elkNodes, elkEdges);
-    const boxes = new Map<string, Box>(
-      (layoutedGraph?.children ?? []).map((n) => [
-        n.id,
-        { x: n.x ?? 0, y: n.y ?? 0, height: n.height ?? 0 },
-      ])
+    const layoutedMap = new Map(
+      (layoutedGraph?.children ?? []).map((n) => [n.id, n])
     );
-    nodes.filter(isLoadMoreNode).forEach((node) => {
-      const box = getLoadMoreBox(node, heightOf(node), nodes, edges, boxes);
-      if (box) {
-        boxes.set(node.id, box);
-      }
-    });
-    resolveColumnOverlaps(boxes);
-
     const updatedNodes: Node[] = nodes.map((node) => {
-      const box = boxes.get(node.id);
+      const layoutedNode = layoutedMap.get(node.id);
 
       return {
         ...node,
-        position: { x: box?.x ?? 0, y: box?.y ?? 0 },
-        height: box?.height ?? node.height,
+        position: { x: layoutedNode?.x ?? 0, y: layoutedNode?.y ?? 0 },
+        height: layoutedNode?.height ?? node.height,
         hidden: false,
       };
     });
