@@ -62,6 +62,7 @@ import org.openmetadata.schema.tests.type.TestCaseResolutionStatusTypes;
 import org.openmetadata.schema.tests.type.TestCaseStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TestDefinitionEntityType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -90,6 +91,7 @@ public class DataQualityTimeSeriesDomainScopeIT {
       "/v1/dataQuality/testCases/testCaseResults/search/latest";
   private static final String INCIDENT_LIST_PATH =
       "/v1/dataQuality/testCases/testCaseIncidentStatus";
+  private static final String INCIDENT_GROUPS_PATH = INCIDENT_LIST_PATH + "/incidentGroups";
   private static final Column ID_COLUMN =
       new Column().withName("id").withDataType(ColumnDataType.INT);
   private static final Duration SEARCH_TIMEOUT = Duration.ofSeconds(120);
@@ -230,6 +232,77 @@ public class DataQualityTimeSeriesDomainScopeIT {
     } finally {
       drain(cleanup);
     }
+  }
+
+  /**
+   * The Incident Manager's groups count incidents in SQL, so the count is scoped there to what the
+   * member may read (#40786): the definition both test cases share counts only the member's
+   * incident, which is what its drill-down lists, and the other domain's table makes no group.
+   */
+  @Test
+  void incidentGroupsCountOnlyIncidentsTheMemberMayRead(final TestNamespace ns) {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      final Fixture fixture = createFixture(admin, ns.shortPrefix(), cleanup);
+      final EntityReference definition = fixture.own().testCase().getTestDefinition();
+      final Map<String, String> definitionGroup =
+          Map.of("groupBy", "testDefinition", "group", definition.getId().toString());
+      final JsonNode adminGroup = soleGroup(readGroups(admin, definitionGroup));
+      final JsonNode memberGroup = soleGroup(readGroups(fixture.member(), definitionGroup));
+      final JsonNode drillDown =
+          listIncidents(
+              fixture.member(),
+              fixture,
+              Map.of("testDefinition", definition.getFullyQualifiedName()),
+              true);
+      final JsonNode foreignTable =
+          readGroups(
+              fixture.member(),
+              Map.of(
+                  "groupBy", "table", "group", fixture.foreign().table().getFullyQualifiedName()));
+      final JsonNode foreignDomain =
+          readGroups(
+              fixture.member(),
+              Map.of(
+                  "groupBy",
+                  "table",
+                  "domain",
+                  fixture.foreign().domain().getFullyQualifiedName()));
+      final JsonNode trend = memberGroup.path("trend");
+      assertAll(
+          "Incident groups count only the member's incidents",
+          () -> assertEquals(2, adminGroup.path("incidentCount").asInt()),
+          () -> assertEquals(1, memberGroup.path("incidentCount").asInt()),
+          () -> assertEquals(total(drillDown), memberGroup.path("incidentCount").asInt()),
+          () ->
+              assertEquals(
+                  Set.of(fixture.own().table().getFullyQualifiedName()),
+                  referenceFqns(memberGroup.path("tables"))),
+          () -> assertEquals(1, trend.path(trend.size() - 1).asInt()),
+          () -> assertTrue(foreignTable.path("data").isEmpty()),
+          () -> assertEquals(0, total(foreignTable)),
+          () -> assertTrue(foreignDomain.path("data").isEmpty()));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  private JsonNode readGroups(final OpenMetadataClient client, final Map<String, String> scope) {
+    return readPage(client, INCIDENT_GROUPS_PATH, scope, PAGE_SIZE);
+  }
+
+  private static JsonNode soleGroup(final JsonNode page) {
+    assertEquals(1, page.path("data").size(), "one group: " + page.path("data"));
+    return page.path("data").get(0);
+  }
+
+  private static Set<String> referenceFqns(final JsonNode references) {
+    final Set<String> fqns = new HashSet<>();
+    for (final JsonNode reference : references) {
+      fqns.add(reference.path("fullyQualifiedName").asText());
+    }
+    return fqns;
   }
 
   private Fixture acknowledgeIncidents(final OpenMetadataClient admin, final Fixture fixture) {

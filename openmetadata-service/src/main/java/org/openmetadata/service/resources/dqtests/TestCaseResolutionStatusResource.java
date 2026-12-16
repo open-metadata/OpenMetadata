@@ -347,7 +347,9 @@ public class TestCaseResolutionStatusResource
               + "Resolved incidents are never included. Optionally filter by open statuses, current "
               + "assignee, test case, domain, and a date range applied to the incident's `createdAt` "
               + "or `updatedAt` timestamp. Use `limit` and the `paging.before`/`paging.after` cursors "
-              + "as the `offset` query param to paginate the groups.",
+              + "as the `offset` query param to paginate the groups. For a caller with "
+              + "`DomainOnlyAccessRole`, the groups count only incidents on tables in the caller's "
+              + "domains and their sub-domains, or in no domain.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -489,6 +491,8 @@ public class TestCaseResolutionStatusResource
     filter.addQueryParam("incidentSeverity", parseIncidentSeverities(severities));
     filter.addQueryParam("entityFQNHash", FullyQualifiedName.buildHash(testCaseFQN));
     filter.addQueryParam("incidentDomainId", resolveDomainFilterIds(domain));
+    filter.addQueryParam(
+        "incidentAccessDomainId", EntityUtil.domainOnlyAccessDomainIds(securityContext));
     filter.addQueryParam("incidentDateField", dateField.value());
     if (startTs != null) {
       filter.addQueryParam("incidentStartTs", String.valueOf(startTs));
