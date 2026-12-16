@@ -87,6 +87,26 @@ class ApprovalGateImportChangeTest {
   }
 
   @Test
+  void anImportedScalarIsRecordedAsAddedDeletedOrNotAtAll() {
+    GlossaryTerm blank = term("Revenue", List.of());
+    GlossaryTerm filled = term("Revenue", List.of()).withDisplayName("Net revenue");
+    GlossaryTerm blankCell = term("Revenue", List.of()).withDisplayName("");
+
+    ChangeDescription added = ApprovalGate.importChangeDescription(blank, filled);
+    ChangeDescription deleted = ApprovalGate.importChangeDescription(filled, blankCell);
+    ChangeDescription none = ApprovalGate.importChangeDescription(blank, blankCell);
+
+    assertEquals("Net revenue", named(added.getFieldsAdded(), "displayName").getNewValue());
+    assertEquals("Net revenue", named(deleted.getFieldsDeleted(), "displayName").getOldValue());
+    assertTrue(added.getFieldsUpdated().isEmpty() && deleted.getFieldsUpdated().isEmpty());
+    assertTrue(
+        none.getFieldsAdded().isEmpty()
+            && none.getFieldsUpdated().isEmpty()
+            && none.getFieldsDeleted().isEmpty(),
+        JsonUtils.pojoToJson(none));
+  }
+
+  @Test
   void recordingTheImportLeavesTheImportedEntityAsTheRowBuiltIt() {
     GlossaryTerm original = term("Revenue", List.of());
     GlossaryTerm imported = term("Revenue", List.of()).withEntityStatus(null);

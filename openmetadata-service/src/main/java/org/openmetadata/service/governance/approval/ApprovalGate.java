@@ -24,6 +24,7 @@ import io.micrometer.core.instrument.Timer;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -34,6 +35,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.OntologyDefinition;
@@ -232,23 +234,35 @@ public final class ApprovalGate {
     ChangeDescription planned =
         MutationOps.toChangeDescription(
             previewOps(original, imported, Edit.importRow()), original.getVersion());
-    return planned
-        .withFieldsAdded(asRecorded(planned.getFieldsAdded()))
-        .withFieldsDeleted(asRecorded(planned.getFieldsDeleted()))
-        .withFieldsUpdated(asRecorded(planned.getFieldsUpdated()));
+    ChangeDescription recorded =
+        new ChangeDescription().withPreviousVersion(planned.getPreviousVersion());
+    Stream.of(planned.getFieldsAdded(), planned.getFieldsUpdated(), planned.getFieldsDeleted())
+        .flatMap(List::stream)
+        .forEach(change -> record(recorded, change));
+    return recorded;
   }
 
   // An entity update stores a list or object change as its JSON text, which the version history
-  // and the change event consumers parse; a scalar is stored as it is.
-  private static List<FieldChange> asRecorded(List<FieldChange> changes) {
-    return listOrEmpty(changes).stream()
-        .map(
-            change ->
-                new FieldChange()
-                    .withName(change.getName())
-                    .withOldValue(recordedValue(change.getOldValue()))
-                    .withNewValue(recordedValue(change.getNewValue())))
-        .toList();
+  // and the change event consumers parse; a scalar is stored as it is. A value that was blank is
+  // added, one that becomes blank is deleted, and a blank cell for a blank value is no change.
+  private static void record(ChangeDescription recorded, FieldChange change) {
+    boolean hadValue = !isBlank(change.getOldValue());
+    boolean hasValue = !isBlank(change.getNewValue());
+    Object oldValue = recordedValue(change.getOldValue());
+    Object newValue = recordedValue(change.getNewValue());
+    if (hadValue && hasValue) {
+      EntityUtil.fieldUpdated(recorded, change.getName(), oldValue, newValue);
+    } else if (hasValue) {
+      EntityUtil.fieldAdded(recorded, change.getName(), newValue);
+    } else if (hadValue) {
+      EntityUtil.fieldDeleted(recorded, change.getName(), oldValue);
+    }
+  }
+
+  private static boolean isBlank(Object value) {
+    return value == null
+        || "".equals(value)
+        || (value instanceof Collection<?> items && items.isEmpty());
   }
 
   private static Object recordedValue(Object value) {
