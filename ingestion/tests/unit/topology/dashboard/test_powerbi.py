@@ -2031,6 +2031,9 @@ class PowerBIUnitTest(TestCase):
     def test_parse_sql_source_native_query_inline_connector_uses_its_own_database(self):
         for connector_args, expected_database in (
             ('"h", "dbB"', "dbB"),
+            ('"h", "dbB" ', "dbB"),
+            ('\n    "h",\n    "dbB"\n  ', "dbB"),
+            ('"h", "dbB", [CommandTimeout=#duration(0,0,10,0)]', "dbB"),
             ("ServerParam, DatabaseParam", None),
         ):
             block = (
@@ -2047,6 +2050,27 @@ class PowerBIUnitTest(TestCase):
             assert result[0]["table"] == "accounts"
             if expected_database is None:
                 assert result[0]["unique_match"] is True
+
+    def test_parse_sql_source_native_query_computed_server_keeps_lineage(self):
+        # A computed server cannot be resolved, but the SQL still runs
+        # against that call: keep its tables, with the connection
+        # unknown, rather than dropping the lineage or borrowing the
+        # first connector call's database.
+        for connector_args in ('"pg-" & Environment, "dw"', '"h", "dw" & Suffix'):
+            block = (
+                "Accounts = let\n"
+                '  A = PostgreSQL.Database("h", "dbA"),\n'
+                f"  B = Value.NativeQuery(PostgreSQL.Database({connector_args}), "
+                '"SELECT * FROM public.accounts")\n'
+                "in\n"
+                "  B;\r\n"
+            )
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"] is None
+            assert result[0]["schema"] == "public"
+            assert result[0]["table"] == "accounts"
+            assert result[0]["unique_match"] is True
 
     def test_parse_sql_source_postgresql_inline_query(self):
         result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_INLINE_QUERY_BLOCK)

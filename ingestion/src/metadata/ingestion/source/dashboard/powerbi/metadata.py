@@ -2310,9 +2310,16 @@ class PowerbiSource(DashboardServiceSource):
             native_query_match = re.search(
                 rf'Value\.NativeQuery\(\s*(?:\w+|#"(?:[^"]|"")*"'
                 rf"|(?P<native_call>(?<![\w.]){connector_pattern}\("
-                rf'\s*(?:"(?P<native_server>[^"]+)"|#?"[^"]+"|\w+)'
+                # Resolvable server/database literals or parameters,
+                # then any options record...
+                rf'(?:\s*(?:"(?P<native_server>[^"]+)"|#?"[^"]+"|\w+)'
                 rf'\s*,\s*(?:"(?P<native_database>[^"]+)"|#?"[^"]+"|\w+)'
-                rf"(?:[^()]|\([^()]*\))*\)))"
+                rf"(?:\s*,(?:[^()]|\([^()]*\))*)?\s*"
+                # ...or a computed argument, e.g. "pg-" & Environment:
+                # match the whole call and leave the connection
+                # unknown rather than losing the SQL's lineage
+                rf"|(?:[^()]|\([^()]*\))*)"
+                rf"\)))"
                 rf'\s*,\s*"(?P<native_sql>(?:[^"]|"")*)"',
                 m_expression,
                 re.DOTALL,
