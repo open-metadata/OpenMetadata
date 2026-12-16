@@ -202,9 +202,11 @@ class TestStatus(TestCase):
 def test_prior_counts_merge_without_changing_serialized_status():
     status = Status(records=["retry"], record_count=3)
     original = status.model_dump()
-    status.set_prior_counts({"records": 97, "errors": 26, "warnings": 2})
+    status.add_prior_counts({"records": 70, "errors": 20})
+    status.add_prior_counts({"records": 27, "errors": 6, "warnings": 2})
     assert status.counts()["records"] == 100
     assert status.counts()["errors"] == 26
+    assert status.counts()["warnings"] == 2
     assert status.calculate_success() == 79.37
     assert status.counts()["records"] == 100
     assert status.model_dump() == original

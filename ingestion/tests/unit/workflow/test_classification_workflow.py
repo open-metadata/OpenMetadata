@@ -345,12 +345,12 @@ def checkpoint_workflow(catalog, tables, run_id, failed=(), classification=False
     workflow._run_id = str(run_id)
     workflow.metadata = catalog
     workflow.source = CheckpointSource(tables)
-    workflow.steps = (
-        CheckpointSampler(),
-        *([CheckpointClassifier()] if classification else []),
-        CheckpointSink(failed),
-    )
-    workflow._recovery = ClassificationRecovery(workflow)
+    steps = {"sampler": CheckpointSampler()}
+    if classification:
+        steps["classifier"] = CheckpointClassifier()
+    steps["sink"] = CheckpointSink(failed)
+    workflow.steps = tuple(steps.values())
+    workflow._recovery = ClassificationRecovery(workflow, {"source": workflow.source, **steps})
     workflow.source.checkpoint_batch = workflow._recovery.batch
     with patch.object(workflow, "set_ingestion_pipeline_status"):
         workflow._recovery.restore()
@@ -468,3 +468,70 @@ def test_restored_status_snapshot_separates_distinct_assets_from_emissions():
     assert snapshot[0].progress["Table"].processed == 1
     assert snapshot[0].progress["Table"].total is None
     assert snapshot[1].errors == 1
+
+
+@pytest.mark.parametrize("failed_attempts,saved_indices", [({1, 3}, [1, 3, 4]), ({1, 2}, [])])
+def test_checkpoint_writes_stop_after_consecutive_failures(failed_attempts, saved_indices):
+    tables = [sample_record().entity for _ in range(5)]
+    catalog = CheckpointCatalog()
+    attempts = []
+    save = catalog.put_checkpoint
+
+    def intermittent_write(*args):
+        attempts.append(args[3])
+        if len(attempts) in failed_attempts:
+            raise TimeoutError("checkpoint write timed out")
+        return save(*args)
+
+    with patch.object(catalog, "put_checkpoint", side_effect=intermittent_write):
+        workflow = checkpoint_workflow(catalog, tables, uuid4())
+        workflow.execute_internal()
+
+    assert set(catalog.rows) == {tables[index].id.root for index in saved_indices}
+    assert len(attempts) == (5 if saved_indices else 2)
+    assert workflow.source.progress_tracking.registry.assets_ingested() == 5
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 405])
+def test_permanent_checkpoint_error_stops_writes_but_preserves_processing(status):
+    from requests import HTTPError, Response
+
+    from metadata.ingestion.ometa.client import APIError
+
+    tables = [sample_record().entity for _ in range(3)]
+    catalog = CheckpointCatalog()
+    response = Response()
+    response.status_code = status
+    error = APIError({"message": "checkpoint unavailable"}, HTTPError(response=response))
+    with patch.object(catalog, "put_checkpoint", side_effect=error) as save:
+        workflow = checkpoint_workflow(catalog, tables, uuid4())
+        workflow.execute_internal()
+
+    assert catalog.rows == {}
+    assert save.call_count == 1
+    assert len(workflow.steps[0].received) == 3
+    assert workflow.source.progress_tracking.registry.assets_ingested() == 3
+
+
+def test_checkpoint_lookup_chunks_large_discovery_batch():
+    tables = [sample_record().entity for _ in range(205)]
+    catalog = CheckpointCatalog()
+    run_id = uuid4()
+    checkpoint_workflow(catalog, tables, run_id).execute_internal()
+    lookup = catalog.lookup_checkpoints
+    batch_sizes = []
+
+    def bounded_lookup(fqn, run_id, entity_type, ids):
+        if len(ids) > 100:
+            raise ValueError("lookup exceeds API limit")
+        batch_sizes.append(len(ids))
+        return lookup(fqn, run_id, entity_type, ids)
+
+    with patch.object(catalog, "lookup_checkpoints", side_effect=bounded_lookup):
+        replacement = checkpoint_workflow(catalog, tables, run_id)
+        replacement.execute_internal()
+
+    assert batch_sizes == [100, 100, 5]
+    assert replacement.steps[0].received == []
+    assert replacement.source.status.counts()["records"] == 205
+    assert replacement.source.progress_tracking.registry.assets_ingested() == 205

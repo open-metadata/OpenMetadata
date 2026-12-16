@@ -1371,17 +1371,3 @@ def test_checkpoint_batch_skips_before_emission_but_counts_inventory():
     assert batches == [[TABLE]]
     assert registry.global_counters() == [("Table", 0, 1)]
     assert registry.assets_ingested() == 0
-
-
-def test_checkpoint_lookup_chunks_large_discovery_batch():
-    from metadata.workflow.classification import ClassificationRecovery
-
-    calls = []
-    from metadata.generated.schema.type.basic import Uuid
-
-    tables = [TABLE.model_copy(update={"id": Uuid(uuid.uuid4())}) for _ in range(205)]
-    recovery = ClassificationRecovery.__new__(ClassificationRecovery)
-    recovery.summary_loaded = True
-    recovery.call = lambda operation, entity_type, ids: calls.append(ids) or {}
-    assert recovery.batch(tables) == tables
-    assert [len(ids) for ids in calls] == [100, 100, 5]

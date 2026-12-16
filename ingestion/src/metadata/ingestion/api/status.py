@@ -159,8 +159,9 @@ class Status(BaseModel):
 
     _prior_counts: dict[str, int] = PrivateAttr(default_factory=dict)
 
-    def set_prior_counts(self, counts: dict[str, int]) -> None:
-        self._prior_counts = dict(counts)
+    def add_prior_counts(self, counts: dict[str, int]) -> None:
+        for key, value in counts.items():
+            self._prior_counts[key] = self._prior_counts.get(key, 0) + (value or 0)
 
     def counts(self) -> StatusCounts:
         return {
