@@ -107,7 +107,7 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
       data-testid="versions-list-container"
       role="dialog">
       {/* versions-list-header is a hook Collate's AskCollate spec still
-          targets; drop it with the LESS file (collate#9695). */}
+          targets; drop it with the LESS file (collate issue 9695). */}
       <header className="versions-list-header tw:border-b tw:border-secondary tw:px-4 tw:py-3">
         <Box align="center" justify="between">
           <Typography size="text-md" weight="semibold">
