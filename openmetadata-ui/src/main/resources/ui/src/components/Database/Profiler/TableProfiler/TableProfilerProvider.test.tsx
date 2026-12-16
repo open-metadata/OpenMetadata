@@ -465,7 +465,7 @@ describe('TableProfilerProvider', () => {
         expect(screen.getByTestId('size')).toHaveTextContent('2.00 KB')
       );
 
-      expect(screen.getByTestId('row-count')).toHaveTextContent('0');
+      expect(screen.getByTestId('row-count')).toHaveTextContent(/^0$/);
     });
 
     it('shows the placeholder for size when the profile has no sizeInByte', async () => {
