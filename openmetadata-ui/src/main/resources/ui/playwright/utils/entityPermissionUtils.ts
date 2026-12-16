@@ -438,15 +438,8 @@ export const testTableSpecificOperations = async (
     effect,
     "You don't have necessary permissions. Please check with the admin to get the View Data Observability permission."
   );
-
-  // A table's usage is the query usage strip, which also collapses when the
-  // table has no usage recorded, as here; so only its absence without
-  // ViewUsage is checkable. Jest covers the strip for an allowed viewer.
-  if (effect === 'deny') {
-    await expect(
-      testUserPage.getByTestId('table-usage-strip')
-    ).not.toBeAttached();
-  }
+  // A table's usage strip is gated in DataAssetsHeader.test.tsx: these test
+  // tables record no usage, so the strip is absent here for every viewer.
 };
 
 export const testTopicSpecificOperations = async (
