@@ -380,11 +380,7 @@ public class DerivedTaskAssigneesIT {
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
     GlossaryTerm term = createTerm(glossary, null, "two_again", List.of(), List.of());
     WorkflowDefinition review = deployTwoApprovalReview(ns, term.getFullyQualifiedName());
-    patch(
-        SdkClients.adminClient(),
-        Entity.GLOSSARY_TERM,
-        term.getId(),
-        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"held until two approve\"}]");
+    submitDescriptionEdit(term, "held until two approve");
     Task task =
         awaitReviewTask(
             term.getFullyQualifiedName(),
@@ -426,11 +422,7 @@ public class DerivedTaskAssigneesIT {
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
     GlossaryTerm term = createTerm(glossary, null, "rejected_once", List.of(), List.of());
     WorkflowDefinition review = deployTwoApprovalReview(ns, term.getFullyQualifiedName());
-    patch(
-        SdkClients.adminClient(),
-        Entity.GLOSSARY_TERM,
-        term.getId(),
-        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"held after a rejection\"}]");
+    submitDescriptionEdit(term, "held after a rejection");
     Task task =
         awaitReviewTask(
             term.getFullyQualifiedName(),
@@ -469,11 +461,7 @@ public class DerivedTaskAssigneesIT {
     replaceReviewers(Entity.GLOSSARY, glossary.getId(), List.of(shared().USER1, shared().USER2));
     GlossaryTerm term = createTerm(glossary, null, "two_approvals", List.of(), List.of());
     WorkflowDefinition review = deployTwoApprovalReview(ns, term.getFullyQualifiedName());
-    patch(
-        SdkClients.adminClient(),
-        Entity.GLOSSARY_TERM,
-        term.getId(),
-        "[{\"op\":\"add\",\"path\":\"/description\",\"value\":\"held for two approvals\"}]");
+    submitDescriptionEdit(term, "held for two approvals");
     Task task =
         awaitReviewTask(
             term.getFullyQualifiedName(),
@@ -1214,7 +1202,12 @@ public class DerivedTaskAssigneesIT {
     String fqn = term.getFullyQualifiedName();
     WorkflowDefinition review = deployReview(ns, Entity.GLOSSARY_TERM, fqn, REVIEWERS_RULE, 1);
     String description = "held edit of " + term.getName();
-    // The seeded approval may still be writing the new term's status; its 409 asks to retry.
+    submitDescriptionEdit(term, description);
+    return new HeldEdit(review, awaitReviewTask(fqn, review.getId(), expected), fqn, description);
+  }
+
+  // The seeded approval may still be writing the new term's status; its 409 asks to retry.
+  private void submitDescriptionEdit(GlossaryTerm term, String description) {
     Awaitility.await("the description edit of %s is submitted".formatted(term.getName()))
         .atMost(TIMEOUT)
         .pollInterval(POLL)
@@ -1229,7 +1222,6 @@ public class DerivedTaskAssigneesIT {
                       .formatted(description));
               return true;
             });
-    return new HeldEdit(review, awaitReviewTask(fqn, review.getId(), expected), fqn, description);
   }
 
   private void awaitDescription(GlossaryTerm term, String description) {
