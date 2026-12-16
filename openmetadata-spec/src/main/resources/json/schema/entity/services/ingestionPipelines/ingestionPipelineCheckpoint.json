@@ -2,16 +2,13 @@
   "$id": "https://open-metadata.org/schema/entity/services/ingestionPipelines/ingestionPipelineCheckpoint.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "IngestionPipelineCheckpoint",
-  "description": "IngestionPipelineCheckpoint for database Auto Classification restart recovery.",
+  "description": "Completed database Auto Classification table and warnings for restart recovery.",
   "type": "object",
   "javaType": "org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint",
   "definitions": {
-    "stepCounts": {
-      "$ref": "checkpointStepCounts.json"
-    },
-    "steps": {
+    "warnings": {
       "type": "object",
-      "existingJavaType": "java.util.Map<String, org.openmetadata.schema.entity.services.ingestionPipelines.CheckpointStepCounts>",
+      "existingJavaType": "java.util.Map<String, Long>",
       "propertyNames": {
         "enum": [
           "source",
@@ -21,7 +18,10 @@
         ]
       },
       "additionalProperties": {
-        "$ref": "#/definitions/stepCounts"
+        "type": "integer",
+        "existingJavaType": "java.lang.Long",
+        "minimum": 0,
+        "maximum": 9223372036854775807
       }
     }
   },
@@ -29,17 +29,13 @@
     "runId": {
       "$ref": "../../../type/basic.json#/definitions/uuid"
     },
-    "completed": {
-      "type": "boolean"
-    },
-    "steps": {
-      "$ref": "#/definitions/steps"
+    "warnings": {
+      "$ref": "#/definitions/warnings"
     }
   },
   "required": [
     "runId",
-    "completed",
-    "steps"
+    "warnings"
   ],
   "additionalProperties": false
 }
