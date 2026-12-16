@@ -13,6 +13,7 @@ Unit tests for PII classifiers
 """
 
 from collections import Counter
+from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 import pytest
@@ -48,13 +49,39 @@ from metadata.pii.models import ScoredTag
 from metadata.pii.tag_analyzer import TagAnalysis, TagAnalyzer
 
 
+@contextmanager
+def record_parses(engine):
+    parsed = []
+    engine_class = type(engine)
+    process_text = engine_class.process_text
+    process_batch = engine_class.process_batch
+
+    def single(self, text, language):
+        parsed.append(text)
+        return process_text(self, text, language)
+
+    def batch(self, texts, language, **kwargs):
+        parsed.extend(texts)
+        yield from process_batch(self, texts, language, **kwargs)
+
+    with (
+        patch.object(engine_class, "process_text", single),
+        patch.object(engine_class, "process_batch", batch),
+    ):
+        yield parsed
+
+
 class TestTagScorer:
     """Test the TagClassifier with TagAnalyzers"""
 
     @pytest.fixture
     def nlp_engine(self):
         """Create NLP engine for testing"""
-        return Mock(spec=NlpEngine)
+        engine = Mock(spec=NlpEngine)
+        engine.process_batch.side_effect = lambda texts, language, **kwargs: (
+            (text, engine.process_text(text, language)) for text in texts
+        )
+        return engine
 
     @pytest.fixture
     def column_to_ignore(self) -> Column:
@@ -328,33 +355,27 @@ class TestTagScorer:
     @pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any])
     def test_sample_values_are_parsed_once_across_tags(self, email_tag, phone_tag, column_to_analyze, language):
         nlp_engine = load_nlp_engine()
-        engine_class = type(nlp_engine)
         sample_data = ["john@example.com", "555-123-4567", "john@example.com", "plain text"]
 
-        # Patched on the class: the "any" path loads its per-language engines itself.
-        with patch.object(
-            engine_class, "process_text", autospec=True, side_effect=engine_class.process_text
-        ) as process_text:
+        with record_parses(nlp_engine) as parsed_texts:
             scored = ScoreTagsForColumnService(nlp_engine=nlp_engine, language=language)(
                 column_to_analyze, sample_data, [email_tag, phone_tag]
             )
 
         assert {s.tag.name.root for s in scored} == {"EmailTag", "PhoneTag"}
-        parsed_texts = sorted(call.args[1] for call in process_text.call_args_list)
-        assert parsed_texts == sorted({*sample_data, column_to_analyze.name.root})
+        assert sorted(parsed_texts) == sorted({*sample_data, column_to_analyze.name.root})
 
     def test_list_valued_samples_are_parsed_once_per_element(self, email_tag, phone_tag, column_to_analyze):
         nlp_engine = load_nlp_engine()
         sample_data = [["john@example.com", "555-123-4567"], ["john@example.com"], None]
 
-        with patch.object(nlp_engine, "process_text", wraps=nlp_engine.process_text) as process_text:
+        with record_parses(nlp_engine) as parsed_texts:
             scored = ScoreTagsForColumnService(nlp_engine=nlp_engine)(
                 column_to_analyze, sample_data, [email_tag, phone_tag]
             )
 
         assert {s.tag.name.root for s in scored} == {"EmailTag", "PhoneTag"}
-        parsed_texts = sorted(call.args[0] for call in process_text.call_args_list)
-        assert parsed_texts == sorted({"john@example.com", "555-123-4567", column_to_analyze.name.root})
+        assert sorted(parsed_texts) == sorted({"john@example.com", "555-123-4567", column_to_analyze.name.root})
 
     def test_values_beyond_the_memo_cap_are_parsed_per_tag(self, email_tag, phone_tag, column_to_analyze):
         nlp_engine = load_nlp_engine()
@@ -362,12 +383,37 @@ class TestTagScorer:
 
         with (
             patch("metadata.pii.tag_analyzer.NLP_ARTIFACTS_MEMO_MAX_SIZE", 2),
-            patch.object(nlp_engine, "process_text", wraps=nlp_engine.process_text) as process_text,
+            record_parses(nlp_engine) as parsed_texts,
         ):
             ScoreTagsForColumnService(nlp_engine=nlp_engine)(column_to_analyze, sample_data, [email_tag, phone_tag])
 
-        parse_counts = Counter(call.args[0] for call in process_text.call_args_list)
+        parse_counts = Counter(parsed_texts)
         assert [parse_counts[value] for value in sample_data] == [1, 1, 2]
+
+    @pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any])
+    def test_batching_preserves_real_scores_and_metadata(self, email_tag, phone_tag, column_to_analyze, language):
+        engine = load_nlp_engine()
+        service = ScoreTagsForColumnService(nlp_engine=engine, language=language)
+        values = ["john@example.com", "555-123-4567", "john@example.com", "plain text"]
+        with patch.object(
+            TagAnalyzer,
+            "_nlp_artifacts_for_values",
+            side_effect=lambda values, lang, nlp: ((value, nlp.process_text(value, lang)) for value in values),
+        ):
+            serial = service(column_to_analyze, values, [email_tag, phone_tag])
+        batched = service(column_to_analyze, values, [email_tag, phone_tag])
+        assert batched == serial
+
+    def test_batches_bound_distinct_parses_and_keep_duplicate_evidence(self, email_tag, column_to_analyze):
+        engine = load_nlp_engine()
+        analyzer = TagAnalyzer(tag=email_tag, column=column_to_analyze, nlp_engine=engine)
+        values = [f"user{i}@example.com" for i in range(120)]
+        values.insert(1, values[0])
+        with patch.object(engine, "process_batch", wraps=engine.process_batch) as batch:
+            evidence = analyzer._analyze_with(values, analyzer.content_recognizers)
+        assert [item.value for item in evidence] == values
+        assert [len(call.args[0]) for call in batch.call_args_list] == [49, 50, 21]
+        assert len(analyzer._nlp_artifacts_memo) == 120
 
 
 class TestTagAnalyzer:
@@ -376,7 +422,11 @@ class TestTagAnalyzer:
     @pytest.fixture
     def nlp_engine(self):
         """Create NLP engine for testing"""
-        return Mock(spec=NlpEngine)
+        engine = Mock(spec=NlpEngine)
+        engine.process_batch.side_effect = lambda texts, language, **kwargs: (
+            (text, engine.process_text(text, language)) for text in texts
+        )
+        return engine
 
     @pytest.fixture
     def column(self) -> Column:
@@ -665,15 +715,29 @@ class TestTagAnalyzer:
 
         assert [call.args[0] for call in nlp_engine.process_text.call_args_list] == statuses
 
+    def test_batched_names_preserve_real_scores_and_metadata(self, person_tag: Tag, column: Column):
+        engine = load_nlp_engine()
+        service = ScoreTagsForColumnService(nlp_engine=engine)
+        values = ["SERGE DUPONT", "GENEVIÈVE DURAND", "Céline Fournier", "Nathalie Mercier", "SERGE DUPONT"]
+        with patch.object(
+            TagAnalyzer,
+            "_nlp_artifacts_for_values",
+            side_effect=lambda values, lang, nlp: ((value, nlp.process_text(value, lang)) for value in values),
+        ):
+            serial = service(column, values, [person_tag])
+        batched = service(column, values, [person_tag])
+        assert serial
+        assert batched == serial
+
     def test_analyze_content_reanalyzes_only_upper_cased_values(self, person_tag: Tag, column: Column):
         nlp_engine = load_nlp_engine()
         analyzer = TagAnalyzer(tag=person_tag, column=column, nlp_engine=nlp_engine)
         names = ["SERGE DUPONT", "GENEVIÈVE DURAND", "Céline Fournier", "Nathalie Mercier"]
 
-        with patch.object(nlp_engine, "process_text", wraps=nlp_engine.process_text) as process_text:
+        with record_parses(nlp_engine) as parsed_texts:
             analysis = analyzer.analyze(str_values=names)
 
-        assert [call.args[0] for call in process_text.call_args_list] == names + ["Serge Dupont", "Geneviève Durand"]
+        assert parsed_texts == names + ["Serge Dupont", "Geneviève Durand"]
         assert {result.entity_type for result in analysis.recognizer_results} == {PIIEntity.PERSON.value}
 
     def test_analyze_content_corroborates_each_spacy_entity_type_independently(self, column: Column):

@@ -12,6 +12,12 @@
 Workflow definition for the profiler
 """
 
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack
+from contextvars import copy_context
+from logging import LogRecord
+from threading import get_ident
+
 from metadata.generated.schema.entity.services.ingestionPipelines.status import StackTraceError
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,
@@ -26,12 +32,14 @@ from metadata.generated.schema.metadataIngestion.workflow import OpenMetadataWor
 from metadata.generated.schema.type.classificationLanguages import (
     ClassificationLanguage,
 )
+from metadata.ingestion.api.models import Entity
 from metadata.ingestion.api.parser import (
     SPACY_MODEL_ANY_LANGUAGE_ERROR,
     InvalidWorkflowException,
 )
 from metadata.ingestion.api.step import Step
-from metadata.ingestion.api.steps import Processor
+from metadata.ingestion.api.steps import Processor, Sink
+from metadata.ingestion.ometa.client_utils import create_ometa_client
 from metadata.pii.base_processor import AutoClassificationProcessor
 from metadata.pii.constants import PII
 from metadata.pii.processor_factory import create_pii_processor
@@ -109,7 +117,79 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
 
     @auto_classification_logging()
     def execute_internal(self) -> None:
-        return super().execute_internal()
+        source_config = self.config.source.sourceConfig.config
+        if (
+            isinstance(source_config, DatabaseServiceAutoClassificationPipeline)
+            and source_config.enableAutoClassification
+            and self.steps
+            and isinstance(self.steps[0], SamplerProcessor)
+            and all(isinstance(step, (Processor, Sink)) for step in self.steps[1:])
+        ):
+            self._execute_with_sampling_prefetch(self.steps[0])
+        else:
+            super().execute_internal()
+
+    def _execute_with_sampling_prefetch(self, sampler: SamplerProcessor) -> None:
+        original_metadata = sampler.metadata
+        with ExitStack() as cleanup:
+            sampling_metadata = create_ometa_client(
+                self.workflow_config.openMetadataServerConfig, user_agent=self._build_user_agent()
+            )
+            cleanup.callback(sampling_metadata.close)
+            sampler.metadata = sampling_metadata
+            cleanup.callback(setattr, sampler, "metadata", original_metadata)
+            main_thread = get_ident()
+
+            def main_thread_only(record: LogRecord) -> bool:
+                return record.thread == main_thread
+
+            for step in [self.source, *self.steps[1:]]:
+                step._warning_handler.addFilter(main_thread_only)
+                cleanup.callback(step._warning_handler.removeFilter, main_thread_only)
+            records = iter(self.source.run())
+            if close := getattr(records, "close", None):
+                cleanup.callback(close)
+            pending = None
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="classification-sampler") as executor:
+
+                def submit_next() -> Future[Entity | None] | None:
+                    try:
+                        record = next(records)
+                    except StopIteration:
+                        return None
+                    return executor.submit(copy_context().run, self._sample_record, sampler, record)
+
+                try:
+                    pending = submit_next()
+                    while pending is not None:
+                        processed_record = pending.result()
+                        discovery_error = None
+                        try:
+                            pending = submit_next()
+                        except Exception as exc:
+                            pending = None
+                            discovery_error = exc
+                        for step in self.steps[1:]:
+                            if processed_record is not None and isinstance(step, (Processor, Sink)):
+                                processed_record = step.run(processed_record)
+                        if discovery_error is not None:
+                            raise discovery_error
+                finally:
+                    if pending is not None:
+                        pending.cancel()
+
+    @staticmethod
+    def _sample_record(sampler: SamplerProcessor, record: Entity | None) -> Entity | None:
+        worker_thread = get_ident()
+
+        def worker_thread_only(log_record: LogRecord) -> bool:
+            return log_record.thread == worker_thread
+
+        sampler._warning_handler.addFilter(worker_thread_only)
+        try:
+            return sampler.run(record) if record is not None else None
+        finally:
+            sampler._warning_handler.removeFilter(worker_thread_only)
 
     def _get_pii_processor(self) -> Processor:
         return create_pii_processor(self.metadata, self.config, classification_filter=[PII])

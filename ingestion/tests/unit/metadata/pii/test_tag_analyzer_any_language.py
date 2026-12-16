@@ -384,6 +384,9 @@ def _make_presidio_nlp_mock_for(language: str):
     nlp = MagicMock()
     nlp.is_loaded.return_value = True
     nlp.get_supported_languages.return_value = [language]
+    nlp.process_batch.side_effect = lambda texts, lang, **kwargs: (
+        (text, nlp.process_text(text, lang)) for text in texts
+    )
     return nlp
 
 
