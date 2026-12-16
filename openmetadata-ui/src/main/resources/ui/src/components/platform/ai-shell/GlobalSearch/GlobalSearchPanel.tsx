@@ -155,7 +155,10 @@ const GlobalSearchPanel = () => {
   const [sortOrder, setSortOrder] = useState<SORT_ORDER>(SORT_ORDER.DESC);
   const [taskStatus, setTaskStatus] = useState<TaskStatus>();
   const [taskType, setTaskType] = useState<TaskType>();
-  const [activeIndex, setActiveIndex] = useState(0);
+  // A row index (0 = first result, -1 = the query action) until the user picks a
+  // row, then that row's key: sections land one at a time and sort by count, so
+  // an index would drift onto another row.
+  const [highlight, setHighlight] = useState<number | string>(0);
   const [previewId, setPreviewId] = useState<string>();
   const [retryKey, setRetryKey] = useState(0);
 
@@ -227,7 +230,7 @@ const GlobalSearchPanel = () => {
     setTaskType(undefined);
     setSort(DEFAULT_ASSET_SORT);
     setSortOrder(SORT_ORDER.DESC);
-    setActiveIndex(0);
+    setHighlight(0);
     setPreviewId(undefined);
     // Pressing a tab focuses it after this runs; hand focus back to the input
     // on the next frame so typing and arrow keys keep working.
@@ -236,7 +239,7 @@ const GlobalSearchPanel = () => {
 
   const changeQuery = useCallback((value: string) => {
     setQuery(value);
-    setActiveIndex(0);
+    setHighlight(0);
     setPreviewId(undefined);
   }, []);
 
@@ -250,19 +253,19 @@ const GlobalSearchPanel = () => {
     setTaskStatus(undefined);
     setTaskType(undefined);
     setPreviewId(undefined);
-    setActiveIndex(0);
+    setHighlight(0);
     inputRef.current?.focus();
   }, [entry]);
 
   const changeFacet = useCallback((field: ExploreQuickFilterField) => {
     setFacets((previous) => ({ ...previous, [field.key]: field.value ?? [] }));
-    setActiveIndex(0);
+    setHighlight(0);
   }, []);
 
   const changeSort = useCallback((field: string, order: SORT_ORDER) => {
     setSort(field);
     setSortOrder(order);
-    setActiveIndex(0);
+    setHighlight(0);
   }, []);
 
   const sortFields = useMemo(
@@ -359,6 +362,7 @@ const GlobalSearchPanel = () => {
     isPreviewOpen: Boolean(previewRow),
     order,
   });
+  const navigableRows = getNavigableRows(rows, isListLoading, isCounting);
   const {
     index: active,
     count: optionCount,
@@ -367,10 +371,17 @@ const GlobalSearchPanel = () => {
     row: activeRow,
     optionId: activeOptionId,
   } = getActiveOption(
-    getNavigableRows(rows, isListLoading, isCounting),
-    activeIndex,
+    navigableRows,
+    typeof highlight === 'string'
+      ? Math.max(
+          0,
+          navigableRows.findIndex((item) => item.key === highlight)
+        )
+      : highlight,
     view.showQueryAction
   );
+  const highlightOption = (index: number) =>
+    setHighlight(navigableRows[index]?.key ?? index);
 
   useEffect(() => {
     if (activeOptionId) {
@@ -382,9 +393,9 @@ const GlobalSearchPanel = () => {
 
   const keyActions: Record<GlobalSearchKeyAction, () => void> = {
     next: () =>
-      setActiveIndex(clampIndex(active + 1, optionCount) - actionOffset),
+      highlightOption(clampIndex(active + 1, optionCount) - actionOffset),
     previous: () =>
-      setActiveIndex(clampIndex(active - 1, optionCount) - actionOffset),
+      highlightOption(clampIndex(active - 1, optionCount) - actionOffset),
     'run-action': runQueryAction,
     select: () => activeRow?.onSelect(),
     'next-tab': () =>
@@ -502,7 +513,7 @@ const GlobalSearchPanel = () => {
             id={QUERY_ACTION_OPTION_ID}
             isActive={isActionActive}
             query={trimmed}
-            onHover={() => setActiveIndex(-1)}
+            onHover={() => setHighlight(-1)}
             onSelect={runQueryAction}
           />
         </Box>
@@ -531,9 +542,7 @@ const GlobalSearchPanel = () => {
                   onChange={changeSort}
                 />
               }
-              onHover={(key) =>
-                setActiveIndex(rows.findIndex((item) => item.key === key))
-              }
+              onHover={setHighlight}
               onRetry={() => setRetryKey((key) => key + 1)}
               onSearchEverywhere={searchEverything}
             />
