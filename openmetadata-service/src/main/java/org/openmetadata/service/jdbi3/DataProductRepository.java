@@ -1778,7 +1778,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     for (List<EntityReference> assets : assetsByType.values()) {
       for (List<EntityReference> chunk : Lists.partition(assets, RECONCILE_CHUNK_SIZE)) {
         List<EntityInterface<?>> snapshots =
-            Entity.getEntities(chunk, FIELD_DATA_PRODUCTS, NON_DELETED);
+            Entity.getEntities(chunk, FIELD_DATA_PRODUCTS + "," + FIELD_DOMAINS, NON_DELETED);
         List<String> events =
             snapshots.stream()
                 .map(

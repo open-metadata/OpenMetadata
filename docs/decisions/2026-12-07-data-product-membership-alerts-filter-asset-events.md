@@ -1,8 +1,9 @@
 # Webhooks for assets added to or removed from data products
 
 - **Status:** Proposed
-- **Revisions:** v1 2026-12-07 (initial)
-- **Guard:** `DataProductMembershipChangesTest`, `EventSubscriptionResourceIT.test_dataProductMembershipWebhooks`
+- **Revisions:** v1 2026-12-07 (initial); v2 2026-12-16 (domain-driven removals)
+- **Guard:** `DataProductMembershipChangesTest`, `EventSubscriptionResourceIT.test_dataProductMembershipWebhooks`,
+  `AlertDeliveryIT.domainMoveNotifiesOnlyTheProductThatLostTheSharedAsset`
 
 ## Context
 
@@ -26,10 +27,18 @@ The delivery remains the original asset `ChangeEvent`, including its change desc
 selected-products filter decides whether to deliver the event; it does not strip unrelated
 product references or split the event into one delivery per product.
 
+When domain reconciliation detaches an asset from one or more data products after a
+product moves domains or a domain is deleted, it records one asset `entityUpdated` event
+listing the removed product references in the `dataProducts` entry in `fieldsDeleted`. The event records
+the actor of the domain write and the asset's post-detachment domain for the activity feed.
+It does not change the asset's stored change description or create an asset version:
+`previousVersion` and `currentVersion` are equal. The event, not the version endpoint, carries
+the detachment delta.
+
 ## Limits
 
 Product creation, metadata edits, and product deletion use the existing **Data Product** source
-and can be sent to the same webhook. These filters do not create extra events for asset creation or deletion, or for changes that
-never emit an asset update. Receivers that manage access should treat delivery as a refresh
+and can be sent to the same webhook. The filters themselves do not create events. Asset
+creation or deletion does not match these filters. Receivers that manage access should treat delivery as a refresh
 signal: fetch the product’s current asset list and reconcile periodically rather than granting
 or revoking access directly from the webhook.

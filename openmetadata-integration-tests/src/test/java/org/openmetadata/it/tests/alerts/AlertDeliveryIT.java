@@ -10,6 +10,7 @@ import static org.openmetadata.schema.entity.events.SubscriptionDestination.Subs
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,6 +39,7 @@ import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.feed.Conversation;
+import org.openmetadata.schema.type.ActivityEventType;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
@@ -47,8 +49,10 @@ import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpClient;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.sdk.services.events.EventSubscriptionService;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.alerting.channel.feed.ActivityStreamPublisher;
 import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
 
 /** Isolated for the same reason as the dispatch scenarios: it drives a tick over inserted events. */
@@ -184,7 +188,37 @@ class AlertDeliveryIT {
       var refs = oldValue.isTextual() ? JsonUtils.readTree(oldValue.asText()) : oldValue;
       assertEquals(1, refs.size());
       assertEquals(staying.getId().toString(), refs.get(0).path("id").asText());
+      assertVisibleInDomainActivity(
+          lost, JsonUtils.readValue(request.body(), ChangeEvent.class), hr);
     }
+  }
+
+  private static void assertVisibleInDomainActivity(
+      EventSubscription alert, ChangeEvent event, Domain domain) throws Exception {
+    // Drive the real publisher without waiting for the background activity-feed subscription.
+    new ActivityStreamPublisher(
+            alert,
+            new SubscriptionDestination()
+                .withType(SubscriptionDestination.SubscriptionType.ACTIVITY_FEED))
+        .sendMessage(event, Set.of());
+    var options =
+        RequestOptions.builder()
+            .queryParam("domains", domain.getId().toString())
+            .queryParam("entityType", event.getEntityType())
+            .queryParam("entityId", event.getEntityId().toString())
+            .build();
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, "/v1/activity", null, options);
+    var events = JsonUtils.readTree(response).path("data");
+    boolean found = false;
+    for (var entry : events) {
+      found |=
+          entry.path("timestamp").asLong() == event.getTimestamp()
+              && ActivityEventType.ENTITY_UPDATED.value().equals(entry.path("eventType").asText());
+    }
+    assertTrue(found, "the removal activity must be visible in the asset's new domain");
   }
 
   private static Domain createDomain(TestNamespace ns, String name) {

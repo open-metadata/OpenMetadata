@@ -66,13 +66,17 @@ final class DataProductMembershipChanges {
       }
       if (list != null && list.isArray()) {
         for (JsonNode ref : list) {
-          JsonNode id = ref.path("id");
-          if (id.isTextual() && !id.textValue().isBlank()) {
-            ids.add(id.textValue());
-          }
+          addProductId(ids, ref);
         }
       }
     }
     return ids;
+  }
+
+  private static void addProductId(Set<String> ids, JsonNode reference) {
+    JsonNode id = reference.path("id");
+    if (id.isTextual() && !id.textValue().isBlank()) {
+      ids.add(id.textValue());
+    }
   }
 }
