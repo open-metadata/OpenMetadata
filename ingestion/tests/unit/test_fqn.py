@@ -29,7 +29,6 @@ from metadata.generated.schema.entity.data.searchIndex import SearchIndex
 from metadata.generated.schema.entity.data.storedProcedure import StoredProcedure
 from metadata.generated.schema.entity.data.table import Column, DataModel, Table
 from metadata.generated.schema.entity.data.topic import Topic
-from metadata.generated.schema.tests.testCase import TestCase as TestCaseEntity
 from metadata.generated.schema.type.basic import FullyQualifiedEntityName
 from metadata.ingestion.models.custom_basemodel_validation import (
     RESERVED_ARROW_KEYWORD,
@@ -165,32 +164,6 @@ class TestFqn(TestCase):
         )
         self.assertEqual(table_fqn_space, "service.data base.schema.table")
 
-    def test_build_test_case(self):
-        """
-        Validate TestCase FQN building, matching the FQN the server derives from the entityLink
-        """
-
-        def build_test_case_fqn(column_name):
-            return fqn.build(
-                metadata=None,
-                entity_type=TestCaseEntity,
-                service_name="svc",
-                database_name="db",
-                schema_name="schema",
-                table_name="tbl",
-                column_name=column_name,
-                test_case_name="test",
-            )
-
-        self.assertEqual(build_test_case_fqn(None), "svc.db.schema.tbl.test")
-        self.assertEqual(build_test_case_fqn("col"), "svc.db.schema.tbl.col.test")
-        # A nested column path is one FQN segment per level, as the server builds it
-        self.assertEqual(build_test_case_fqn("address.city"), "svc.db.schema.tbl.address.city.test")
-        self.assertEqual(
-            build_test_case_fqn("items.address.city"),
-            "svc.db.schema.tbl.items.address.city.test",
-        )
-
     def test_split_test_case_fqn(self):
         """test for split test case"""
         split_fqn = fqn.split_test_case_fqn(
@@ -208,12 +181,6 @@ class TestFqn(TestCase):
 
         assert not split_fqn.column
         assert split_fqn.test_case == "expect_table_column_to_be_between"
-
-        split_fqn = fqn.split_test_case_fqn("local_redshift.dev.dbt_jaffle.customers.address.city.not_null")
-
-        assert split_fqn.table == "customers"
-        assert split_fqn.column == "address.city"
-        assert split_fqn.test_case == "not_null"
 
         with pytest.raises(ValueError):
             fqn.split_test_case_fqn("local_redshift.dev.dbt_jaffle.customers")

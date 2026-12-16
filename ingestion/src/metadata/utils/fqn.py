@@ -600,16 +600,13 @@ def _(
     column_name: str | None,
     test_case_name: str,
 ) -> str:
-    # The server derives a test case FQN from its entityLink as `<table fqn>.<column path>`,
-    # so a nested column path such as `address.city` contributes one FQN segment per level.
-    # Splitting it here keeps the client FQN in sync; quoting it whole would never match.
     if column_name:
         return _build(
             service_name,
             database_name,
             schema_name,
             table_name,
-            *split_raw_name(column_name),
+            column_name,
             test_case_name,
         )
     return _build(
@@ -750,9 +747,6 @@ def split_test_case_fqn(test_case_fqn: str) -> SplitTestCaseFqn:
     details = split(test_case_fqn)
     if len(details) < 5:
         raise ValueError(f"{test_case_fqn} does not appear to be a valid test_case fqn ")
-    if len(details) > 6:
-        # Nested column path, e.g. service.db.schema.table.address.city.test_case
-        details = [*details[:4], FQN_SEPARATOR.join(details[4:-1]), details[-1]]
     if len(details) != 6:
         details.insert(4, None)  # type: ignore
 
