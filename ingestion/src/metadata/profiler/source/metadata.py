@@ -59,7 +59,8 @@ class OpenMetadataSource(Source):
     We do this here as well.
     """
 
-    checkpoint_batch: Callable[[list[Table]], list[Table]] | None = None
+    table_batch_filter: Callable[[list[Table]], list[Table]] | None = None
+    track_progress_on_yield: bool = True
 
     progress_mode: ClassVar[ProgressMode] = ProgressMode.MANUAL
 
@@ -129,9 +130,15 @@ class OpenMetadataSource(Source):
             global_profiler_config,
             self.status,
             self.progress_tracking.manual,
-            checkpoint_batch=self.checkpoint_batch,
+            table_batch_filter=self.table_batch_filter,
+            track_progress_on_yield=self.track_progress_on_yield,
         )
-        yield from entity_fetcher.fetch()
+        try:
+            yield from entity_fetcher.fetch()
+        except Exception:
+            if not self.track_progress_on_yield:
+                self.progress_tracking.manual.mark_inventory_incomplete(Table.__name__)
+            raise
 
     @classmethod
     def create(

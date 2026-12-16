@@ -118,7 +118,9 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
         self._recovery = None
         if self._checkpoint_configured and isinstance(sink, MetadataRestSink):
             self._recovery = ClassificationRecovery(self, {"source": self.source, **steps})
-            cast("OpenMetadataSource", self.source).checkpoint_batch = self._recovery.batch
+            source = cast("OpenMetadataSource", self.source)
+            source.table_batch_filter = self._recovery.batch
+            source.track_progress_on_yield = False
 
     def _process_record(self, record: Entity | None) -> Entity | None:
         recovery = self._recovery
@@ -152,7 +154,9 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
 
     @auto_classification_logging()
     def execute_internal(self) -> None:
-        return super().execute_internal()
+        super().execute_internal()
+        if self._recovery is not None:
+            self._recovery.progress.set_total("Table", self._recovery.inventory)
 
     def _get_pii_processor(self) -> Processor:
         return create_pii_processor(self.metadata, self.config, classification_filter=[PII])
@@ -179,6 +183,7 @@ class ClassificationRecovery:
     def __init__(self, workflow: AutoClassificationWorkflow, steps: dict[str, Step]) -> None:
         self.workflow = workflow
         self.steps = steps
+        self.inventory = 0
         self.progress = cast("OpenMetadataSource", workflow.source).progress_tracking.manual
         self.progress.set_total("Table", None)
 
@@ -190,6 +195,8 @@ class ClassificationRecovery:
             return None
 
     def batch(self, tables: list[Table]) -> list[Table]:
+        tables = list({table.id.root: table for table in tables}.values())
+        self.inventory += len(tables)
         completed: set[UUID] = set()
         for offset in range(0, len(tables), 100):
             rows = self.call(

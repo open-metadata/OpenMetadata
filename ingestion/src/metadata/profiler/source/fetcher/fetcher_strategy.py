@@ -145,7 +145,8 @@ class FetcherStrategy(ABC):
 class DatabaseFetcherStrategy(FetcherStrategy):
     """Database fetcher strategy"""
 
-    checkpoint_batch: Callable[[list[Table]], list[Table]] | None = None
+    table_batch_filter: Callable[[list[Table]], list[Table]] | None = None
+    track_progress_on_yield: bool = True
 
     def __init__(
         self,
@@ -363,12 +364,11 @@ class DatabaseFetcherStrategy(FetcherStrategy):
 
     def fetch(self) -> Iterator[Either[ProfilerSourceAndEntity]]:
         """Fetch database entity"""
-        checkpoint_batch = self.checkpoint_batch
-        inventory = 0
-        single_database = checkpoint_batch is None or self._single_database_inventory()
+        table_batch_filter = self.table_batch_filter
+        seed_scope_totals = self.track_progress_on_yield or self._single_database_inventory()
         for database in self._get_database_entities():
             db_fqn = getattr(database.fullyQualifiedName, "root", None) or str(database.name.root)
-            if single_database:
+            if seed_scope_totals:
                 self._seed_table_total(database, db_fqn)
             else:
                 self.progress.mark_reconcilable(Table.__name__)
@@ -385,18 +385,14 @@ class DatabaseFetcherStrategy(FetcherStrategy):
 
                 listing_started = True
                 for discovered_batch in self._batched(self._get_table_entities(database)):
-                    batch = discovered_batch
-                    if checkpoint_batch is not None:
-                        batch = list({table.id.root: table for table in batch}.values())
-                        observed += len(batch)
-                        batch = checkpoint_batch(batch)
+                    batch = table_batch_filter(discovered_batch) if table_batch_filter is not None else discovered_batch
                     registered_batch = TABLE_BATCH_WINDOW.register(
                         [table.fullyQualifiedName.root for table in batch if table.fullyQualifiedName]
                     )
                     try:
                         for table in batch:
-                            if checkpoint_batch is None:
-                                observed += 1
+                            observed += 1
+                            if self.track_progress_on_yield:
                                 self.progress.track_asset(Table.__name__)
                             yield Either(
                                 left=None,
@@ -424,12 +420,8 @@ class DatabaseFetcherStrategy(FetcherStrategy):
                     right=None,
                 )
             finally:
-                if checkpoint_batch is None:
+                if self.track_progress_on_yield:
                     self.progress.reconcile_scope_total(Table.__name__, db_fqn, observed)
-                else:
-                    inventory += observed
-        if checkpoint_batch is not None:
-            self.progress.set_total(Table.__name__, inventory)
 
 
 class StorageFetcherStrategy(FetcherStrategy):

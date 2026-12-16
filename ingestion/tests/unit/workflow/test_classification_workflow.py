@@ -262,9 +262,8 @@ class CheckpointSource(SampleSource):
     def _iter(self):
         from metadata.profiler.source.model import ProfilerSourceAndEntity
 
-        for table in self.checkpoint_batch(self.tables):
+        for table in self.table_batch_filter(self.tables):
             yield Either(right=ProfilerSourceAndEntity.model_construct(entity=table))
-        self.progress_tracking.manual.set_total("Table", len(self.tables))
 
 
 class CheckpointSampler(RecordingSink):
@@ -334,7 +333,7 @@ def checkpoint_workflow(catalog, tables, run_id, classification=False):
     steps["sink"] = CheckpointSink()
     workflow.steps = tuple(steps.values())
     workflow._recovery = ClassificationRecovery(workflow, {"source": workflow.source, **steps})
-    workflow.source.checkpoint_batch = workflow._recovery.batch
+    workflow.source.table_batch_filter = workflow._recovery.batch
     return workflow
 
 
@@ -476,7 +475,7 @@ def test_restored_status_snapshot_separates_distinct_assets_from_emissions():
     first.steps[0].failed = {tables[0].id.root}
     first.execute_internal()
     replacement = checkpoint_workflow(catalog, tables, run_id)
-    replacement.source.checkpoint_batch(tables)
+    replacement.source.table_batch_filter(tables)
     snapshot = replacement.build_ingestion_status().root
     assert snapshot[0].records == 1
     assert snapshot[0].progress["Table"].processed == 1
@@ -628,3 +627,18 @@ def test_running_end_date_workaround_stays_scoped_to_checkpoint_classification(
     assert sent.pipelineState is state
     assert (sent.endDate is not None) is expect_end_date
     assert sent.startDate.root == 100
+
+
+def test_recovery_deduplicates_batch_before_counting_inventory_and_restored_tables():
+    tables = [sample_record().entity for _ in range(2)]
+    catalog = CheckpointCatalog()
+    run_id = uuid4()
+    first = checkpoint_workflow(catalog, tables[:1], run_id)
+    first.execute_internal()
+    replacement = checkpoint_workflow(catalog, [tables[0], tables[0], tables[1], tables[1]], run_id)
+    replacement.execute_internal()
+    assert replacement._recovery.inventory == 2
+    assert replacement.source.status.counts()["records"] == 2
+    assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 2, 2)]
+    assert replacement.source.progress_tracking.registry.restored_counts() == {"Table": 1}
+    assert len(replacement.steps[0].received) == 1
