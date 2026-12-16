@@ -30,6 +30,7 @@ import org.apache.jena.vocabulary.OWL2;
 import org.openmetadata.schema.api.data.OntologyProfileReport;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.type.OntologyExpression;
 import org.openmetadata.schema.type.OntologyLiteral;
 import org.openmetadata.schema.type.OntologyProfileViolation;
@@ -38,6 +39,8 @@ import org.openmetadata.schema.type.OntologyProfileViolationSeverity;
 import org.openmetadata.schema.type.OntologyPropertyKind;
 import org.openmetadata.schema.type.RelationshipCharacteristic;
 import org.openmetadata.service.rdf.OwlEntityDeclarations;
+import org.openmetadata.service.rdf.OwlSyntaxDocumentReader;
+import org.semanticweb.owlapi.model.OWLAnnotationAssertionAxiom;
 
 public final class OwlProfileGuard {
   private static final int MAX_EXPRESSION_DEPTH = 64;
@@ -71,7 +74,13 @@ public final class OwlProfileGuard {
     validateAbsoluteIri(axiom.getPropertyIri(), "/propertyIri", violations);
     validateAbsoluteIri(axiom.getTargetIri(), "/targetIri", violations);
     validateLiteral(axiom.getLiteral(), "/literal", violations);
-    validateReservedSubject(axiom, violations);
+    if (axiom.getFunctionalSyntax() != null
+        && axiom.getAxiomType() != OntologyAxiomType.OWL_AXIOM) {
+      invalidAxiom(violations, "/functionalSyntax", "Functional syntax requires an OWL axiom");
+    }
+    if (axiom.getAxiomType() != OntologyAxiomType.OWL_AXIOM) {
+      validateReservedSubject(axiom, violations);
+    }
     validateAxiomShape(axiom, violations);
     final boolean isValid =
         violations.stream()
@@ -106,10 +115,64 @@ public final class OwlProfileGuard {
       final OntologyAxiom axiom, final List<OntologyProfileViolation> violations) {
     switch (axiom.getAxiomType()) {
       case SUBCLASS_OF, EQUIVALENT_CLASS, DISJOINT_WITH -> validateClassAxiom(axiom, violations);
+      case OWL_AXIOM -> validateFunctionalAxiom(axiom, violations);
       case CLASS_ASSERTION -> validateClassAssertion(axiom, violations);
       case OBJECT_PROPERTY_ASSERTION -> validateObjectAssertion(axiom, violations);
       case DATA_PROPERTY_ASSERTION -> validateDataAssertion(axiom, violations);
       case null -> invalidAxiom(violations, "/axiomType", "An axiom type is required");
+    }
+  }
+
+  private void validateFunctionalAxiom(
+      final OntologyAxiom axiom, final List<OntologyProfileViolation> violations) {
+    rejectAssertionFields(axiom, violations);
+    if (!nullOrEmpty(axiom.getExpressions())) {
+      invalidAxiom(violations, "/expressions", "A functional axiom supplies its own operands");
+    }
+    try {
+      final var parsed = OwlSyntaxDocumentReader.singleAxiom(axiom.getFunctionalSyntax());
+      // Some editors emit explicit declarations for the standard datatypes they use.
+      if (!(parsed instanceof org.semanticweb.owlapi.model.OWLDeclarationAxiom declaration
+          && declaration.getEntity().isOWLDatatype()
+          && declaration.getEntity().isBuiltIn())) {
+        validateReservedSubject(axiom, violations);
+      }
+      if (!OwlSyntaxDocumentReader.validProfile(parsed, nonSimple)) {
+        invalidAxiom(violations, "/functionalSyntax", "The axiom violates the OWL 2 DL profile");
+      }
+      parsed
+          .objectPropertiesInSignature()
+          .forEach(
+              entity ->
+                  validatePropertyKind(
+                      entity.getIRI().toURI(),
+                      OntologyPropertyKind.OBJECT,
+                      "/functionalSyntax",
+                      violations));
+      parsed
+          .dataPropertiesInSignature()
+          .forEach(
+              entity ->
+                  validatePropertyKind(
+                      entity.getIRI().toURI(),
+                      OntologyPropertyKind.DATA,
+                      "/functionalSyntax",
+                      violations));
+      final boolean annotationSubject =
+          parsed instanceof OWLAnnotationAssertionAxiom annotation
+              && annotation
+                  .getSubject()
+                  .asIRI()
+                  .map(iri -> iri.toURI().equals(axiom.getSubjectIri()))
+                  .orElse(false);
+      if (!annotationSubject
+          && parsed
+              .signature()
+              .noneMatch(entity -> entity.getIRI().toURI().equals(axiom.getSubjectIri()))) {
+        invalidAxiom(violations, "/subjectIri", "The subject must occur in the OWL axiom");
+      }
+    } catch (org.openmetadata.service.exception.BadRequestException invalid) {
+      invalidAxiom(violations, "/functionalSyntax", invalid.getMessage());
     }
   }
 
@@ -240,7 +303,7 @@ public final class OwlProfileGuard {
           switch (value.getKind()) {
             case NAMED_CLASS -> OwlDatatypeSupport.isSupported(value.getClassIri());
             case UNION, INTERSECTION -> true;
-            case ONE_OF, RESTRICTION -> false;
+            case COMPLEMENT, ONE_OF, RESTRICTION -> false;
           };
       if (!valid) {
         invalidExpression(
@@ -264,6 +327,12 @@ public final class OwlProfileGuard {
       switch (expression.getKind()) {
         case NAMED_CLASS -> validateNamedClass(expression, path, violations);
         case INTERSECTION, UNION -> validateOperands(expression, path, violations);
+        case COMPLEMENT -> {
+          if (listOrEmpty(expression.getOperands()).size() != 1) {
+            invalidExpression(
+                violations, path + "/operands", "Complement requires exactly one operand");
+          }
+        }
         case ONE_OF -> validateEnumeration(expression, path, violations);
         case RESTRICTION -> validateRestriction(expression, path, violations);
       }

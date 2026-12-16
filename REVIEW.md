@@ -140,6 +140,14 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   - both halves of a paired operation (follower add **and** remove);
   - totals: compute `total` after RBAC filtering, or it reveals how many hits were hidden;
   - background jobs: `ImpersonationContext` is a thread-local and is not copied into jobs.
+- **A returned document is decided by what it names, not only by whether it may be returned.** A
+  search hit, lineage node or other stored document can carry other assets inside it: an
+  `upstreamLineage` entry's upstream asset, an embedded pipeline or stored procedure, the column
+  mappings of an edge, and its SQL, which may be stored apart from the entry (`lineageSqlQueries`). When the caller's reads are filtered, each such reference the caller
+  may not view goes with everything that describes it. Decide them through the shared rule
+  (`UpstreamLineageEntries` via `SearchLineagePermissionFilter`), in one batch per response, not per
+  hit and not in a new copy of the rule
+  (ADR:2026-12-11-search-hits-name-only-the-lineage-the-caller-can-view).
 - **Guards fail closed.** A guard rejects, or treats the caller as unprivileged, when its key input
   is absent:
   - an optional `type` parameter;
@@ -149,6 +157,17 @@ self-review. They answer "is the change worth it?", which the per-finding list d
 
   An empty Elasticsearch `bool` is `match_all`, so "no domains" must emit `match_none`. A Deny rule
   whose attribute is missing must not quietly stop applying.
+- **A check with no entity cannot decide a rule that reads one.** An `authorize` on a type alone
+  sees no owners, domains or tags, so `isOwner()` is false there and `!isOwner()` denies. A search
+  or listing that checks each result on its own entity must not refuse up front on such a check: a
+  conditional allow admits the request and the per-result checks decide
+  (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
+- **Vector reads check current Context Memory visibility.** Check the memory row before assembling
+  parent passages or filling a vector results page.
+- **A listing that drops rows after its query answers only from the rows it returns.** When rows
+  are dropped after the query, the page, `hasMore` and every cursor returned depend only on rows the
+  caller may read, from any starting cursor, and a total that counts other rows is left out
+  (ADR:2026-12-10-ai-context-search-admits-callers-whose-view-is-conditioned-on-the-item).
 - **The server stamps trust fields.** Provenance and server-owned fields (`sourceType`, `provider`,
   `triggeredBy`, detection timestamps) are set or clamped on the server, never taken from the
   client body. A server-owned task type guards every mutation: PATCH, `/close`, bulk cancel and
@@ -332,6 +351,15 @@ Run `python3 .github/scripts/check_pr_workflow_security.py` after workflow chang
   - Nested `children` mapped `enabled: false` cannot be queried; select the holder documents by
     `_id`.
   - Compare ids case-insensitively: legacy documents may hold uppercase UUIDs.
+  - An update- or delete-by-query with `conflicts=proceed` whose outcome matters treats
+    `version_conflicts` and a cancelled task as incomplete, and retries or reports it: a skipped
+    document may have kept its old value. Treating only `failures` or a task error as a failure
+    leaves it stale.
+  - A retry of such a write is built from the source entity as it is when the retry is sent, not
+    from the value queued with the failure, and checks afterwards that the source did not change
+    meanwhile; otherwise it can write an older value over a newer one.
+  - Two update-by-queries over the same documents submitted together conflict with each other;
+    send one, or let a script leave a document it would not change as a `noop`.
 - **Field changes need an upgrade-window plan.**
   - Documents written before the upgrade must still deserialize until the reindex finishes
     (`SEARCH_FIELDS_EXCLUDE`).

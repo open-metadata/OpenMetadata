@@ -12,6 +12,7 @@
  */
 import { expect, Page, test } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { SearchIndexClass } from '../../support/entity/SearchIndexClass';
 import { TopicClass } from '../../support/entity/TopicClass';
 import { performAdminLogin } from '../../utils/admin';
@@ -98,64 +99,80 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('Topic config tab shows formatted config with its line count', async ({
-      page,
-    }) => {
-      await topicWithConfig.visitEntityPage(page);
-      const panel = await openTab(page, 'config', 'Config');
+    test(
+      'Topic config tab shows formatted config with its line count',
+      migratedTo.browser(
+        'src/test/browser/entity-features/EntityConfigTabs.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await topicWithConfig.visitEntityPage(page);
+        const panel = await openTab(page, 'config', 'Config');
 
-      await expect(panel.getByTestId('query-line')).toHaveText(
-        `${formattedLineCount(TOPIC_CONFIG)} Lines`
-      );
-      await expect(panel.getByTestId('code-mirror-container')).toContainText(
-        '"cleanup.policy": "delete"'
-      );
-      await expect(panel.getByText('Config', { exact: true })).toHaveCount(0);
-    });
+        await expect(panel.getByTestId('query-line')).toHaveText(
+          `${formattedLineCount(TOPIC_CONFIG)} Lines`
+        );
+        await expect(panel.getByTestId('code-mirror-container')).toContainText(
+          '"cleanup.policy": "delete"'
+        );
+        await expect(panel.getByText('Config', { exact: true })).toHaveCount(0);
+      }
+    );
 
-    test('Topic config tab shows a placeholder when the topic config is empty', async ({
-      page,
-    }) => {
-      await topicWithEmptyConfig.visitEntityPage(page);
-      const panel = await openTab(page, 'config', 'Config');
+    test(
+      'Topic config tab shows a placeholder when the topic config is empty',
+      migratedTo.browser(
+        'src/test/browser/entity-features/EntityConfigTabs.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await topicWithEmptyConfig.visitEntityPage(page);
+        const panel = await openTab(page, 'config', 'Config');
 
-      await expect(panel.getByTestId('no-data-placeholder')).toBeVisible();
-      await expect(panel.getByTestId('query-line')).toHaveCount(0);
-    });
+        await expect(panel.getByTestId('no-data-placeholder')).toBeVisible();
+        await expect(panel.getByTestId('query-line')).toHaveCount(0);
+      }
+    );
 
-    test('Search index settings tab shows formatted settings with its line count', async ({
-      page,
-    }) => {
-      await searchIndexWithSettings.visitEntityPage(page);
-      const panel = await openTab(
-        page,
-        'search-index-settings',
-        'Search Index Settings'
-      );
+    test(
+      'Search index settings tab shows formatted settings with its line count',
+      migratedTo.browser(
+        'src/test/browser/entity-features/EntityConfigTabs.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await searchIndexWithSettings.visitEntityPage(page);
+        const panel = await openTab(
+          page,
+          'search-index-settings',
+          'Search Index Settings'
+        );
 
-      await expect(panel.getByTestId('query-line')).toHaveText(
-        `${formattedLineCount(SEARCH_INDEX_SETTINGS)} Lines`
-      );
-      await expect(panel.getByTestId('code-mirror-container')).toContainText(
-        '"tokenizer": "letter"'
-      );
-      await expect(
-        panel.getByText('Search Index Settings', { exact: true })
-      ).toHaveCount(0);
-    });
+        await expect(panel.getByTestId('query-line')).toHaveText(
+          `${formattedLineCount(SEARCH_INDEX_SETTINGS)} Lines`
+        );
+        await expect(panel.getByTestId('code-mirror-container')).toContainText(
+          '"tokenizer": "letter"'
+        );
+        await expect(
+          panel.getByText('Search Index Settings', { exact: true })
+        ).toHaveCount(0);
+      }
+    );
 
-    test('Search index settings tab shows a placeholder when the index has no settings', async ({
-      page,
-    }) => {
-      await searchIndexWithoutSettings.visitEntityPage(page);
-      const panel = await openTab(
-        page,
-        'search-index-settings',
-        'Search Index Settings'
-      );
+    test(
+      'Search index settings tab shows a placeholder when the index has no settings',
+      migratedTo.browser(
+        'src/test/browser/entity-features/EntityConfigTabs.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await searchIndexWithoutSettings.visitEntityPage(page);
+        const panel = await openTab(
+          page,
+          'search-index-settings',
+          'Search Index Settings'
+        );
 
-      await expect(panel.getByTestId('no-data-placeholder')).toBeVisible();
-      await expect(panel.getByTestId('query-line')).toHaveCount(0);
-    });
+        await expect(panel.getByTestId('no-data-placeholder')).toBeVisible();
+        await expect(panel.getByTestId('query-line')).toHaveCount(0);
+      }
+    );
   }
 );

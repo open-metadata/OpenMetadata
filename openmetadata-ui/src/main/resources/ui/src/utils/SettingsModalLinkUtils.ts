@@ -75,7 +75,7 @@ const {
   EDIT_NOTIFICATION,
   SEARCH_SETTINGS,
 } = GlobalSettingOptions;
-const MEMBER_LISTS: string[] = [USERS, ADMINS, ONLINE_USERS];
+const MEMBER_LISTS: Set<string> = new Set([USERS, ADMINS, ONLINE_USERS]);
 
 // Classic preferences option → platform-settings page id.
 const PREFERENCE_PAGES: Record<string, string> = {
@@ -150,7 +150,7 @@ const mapMembers: HashMapper = ([option, fqn], query) => {
     return name ? withActiveTab(hash, query.get('activeTab')) : hash;
   }
 
-  return MEMBER_LISTS.includes(option) ? `members/${option}` : undefined;
+  return MEMBER_LISTS.has(option) ? `members/${option}` : undefined;
 };
 
 // Sub-paths parsed by the Access Control panel's `hashSubPathToView`.
