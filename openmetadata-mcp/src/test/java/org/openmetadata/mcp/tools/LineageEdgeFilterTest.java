@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,8 @@ class LineageEdgeFilterTest {
       new Asset(Entity.TABLE, "bigquery_prod.rpt.ext.extract");
   private static final Asset TOPIC = new Asset(Entity.TOPIC, "kafka_prod.orders_events");
   private static final Asset RAW_TABLE = new Asset(Entity.TABLE, "snowflake_prod.raw.s.orders_raw");
+
+  private static final Set<String> KNOWN_TYPES = Set.of(Entity.TABLE, Entity.DASHBOARD);
 
   /** An unterminated quote: the FQN grammar bails on it. */
   private static final String MALFORMED_FQN = "\"unterminated.quote";
@@ -244,10 +247,26 @@ class LineageEdgeFilterTest {
                 "services",
                 "Prod, EU",
                 "owners",
-                "Finance, EMEA"));
+                "Finance, EMEA"),
+            KNOWN_TYPES);
 
     assertEquals(Set.of(Entity.TABLE, Entity.DASHBOARD), parsed.entityTypes());
     assertEquals(Set.of("prod, eu"), parsed.services());
     assertEquals(Set.of("finance, emea"), parsed.owners());
+  }
+
+  /** A mistyped type would exclude nothing, or keep nothing, without saying so: it is an error. */
+  @Test
+  void anUnknownEntityTypeIsRejectedByName() {
+    IllegalArgumentException error =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                LineageEdgeFilter.fromParams(
+                    Map.of("excludeEntityTypes", List.of("dashboards")), KNOWN_TYPES));
+
+    assertTrue(error.getMessage().contains("dashboards"));
+    assertDoesNotThrow(
+        () -> LineageEdgeFilter.fromParams(Map.of("entityTypes", List.of("Table")), KNOWN_TYPES));
   }
 }

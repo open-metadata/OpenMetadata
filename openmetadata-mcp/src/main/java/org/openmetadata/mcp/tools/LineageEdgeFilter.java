@@ -53,12 +53,34 @@ record LineageEdgeFilter(
     owners = normalized(owners);
   }
 
-  static LineageEdgeFilter fromParams(final Map<String, Object> params) {
-    return new LineageEdgeFilter(
-        Set.copyOf(McpParams.getStringList(params, PARAM_ENTITY_TYPES)),
-        Set.copyOf(McpParams.getStringList(params, PARAM_EXCLUDE_ENTITY_TYPES)),
-        namesOf(params, PARAM_SERVICES),
-        namesOf(params, PARAM_OWNERS));
+  /**
+   * @param knownTypes every entity type the server registers; a requested type outside it is an
+   *     error, since it would otherwise filter nothing, or everything, without saying so
+   */
+  static LineageEdgeFilter fromParams(
+      final Map<String, Object> params, final Set<String> knownTypes) {
+    final LineageEdgeFilter filter =
+        new LineageEdgeFilter(
+            Set.copyOf(McpParams.getStringList(params, PARAM_ENTITY_TYPES)),
+            Set.copyOf(McpParams.getStringList(params, PARAM_EXCLUDE_ENTITY_TYPES)),
+            namesOf(params, PARAM_SERVICES),
+            namesOf(params, PARAM_OWNERS));
+    requireKnownTypes(filter.entityTypes(), knownTypes);
+    requireKnownTypes(filter.excludedEntityTypes(), knownTypes);
+    return filter;
+  }
+
+  private static void requireKnownTypes(final Set<String> types, final Set<String> knownTypes) {
+    final Set<String> known = normalized(knownTypes);
+    final List<String> unknown =
+        types.stream().filter(type -> !known.contains(type)).sorted().toList();
+    if (!unknown.isEmpty()) {
+      throw new IllegalArgumentException(
+          String.format(
+              "Unknown entity type(s) %s in entityTypes or excludeEntityTypes; use types such as"
+                  + " 'table', 'dashboard' or 'pipeline'",
+              unknown));
+    }
   }
 
   /** A name may contain a comma, so a lone string is one name, not a comma-separated list. */

@@ -126,7 +126,7 @@ public class GetLineageTool implements McpTool {
         new EdgeOptions(
             column != null || McpParams.getBoolean(params, PARAM_INCLUDE_COLUMN_LINEAGE, false),
             McpParams.getBoolean(params, PARAM_INCLUDE_SQL, false));
-    LineageEdgeFilter edgeFilter = LineageEdgeFilter.fromParams(params);
+    LineageEdgeFilter edgeFilter = LineageEdgeFilter.fromParams(params, Entity.getEntityList());
     LOG.info(
         "Getting lineage for entity type: {}, FQN: {}, upstreamDepth: {}, downstreamDepth: {}, "
             + "includeColumnLineage: {}, column: {}",

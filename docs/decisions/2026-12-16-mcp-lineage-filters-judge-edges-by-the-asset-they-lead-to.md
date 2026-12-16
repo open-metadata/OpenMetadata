@@ -21,7 +21,8 @@ to: the target of a downstream edge, the source of an upstream one. The asset an
 is not checked, so excluding a hop keeps the edges past it. Types and names match regardless of
 case; a service is the first FQN segment; an owner is any user or team in the asset's owners as
 get_entity_details returns them, inherited owners included, with no team-membership expansion,
-matched by type and FQN since an FQN repeats across types (a Superset chart and dashboard).
+matched by its name; the owned asset is matched by type and FQN, since an FQN repeats across types
+(a Superset chart and dashboard). An unknown entity type is an error naming it.
 Only the type lists are split on commas; a service or team name may contain one, so a lone string
 is one name. With `column`,
 `columnUnmappedEdges` is counted before the filters, and a filtered call says so: judging unmapped

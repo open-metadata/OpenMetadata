@@ -829,6 +829,24 @@ public class McpIntegrationIT extends McpTestBase {
     assertThat(allTables.get("filteredEdges").asInt()).isZero();
   }
 
+  /** A mistyped entity type is an error naming it, not a filter that silently does nothing. */
+  @Test
+  void lineageFilterRejectsAnUnknownEntityType() throws Exception {
+    Table root =
+        createServiceDatabaseSchemaTable(
+            "mcp_filter_typo_" + UUID.randomUUID().toString().substring(0, 8));
+
+    String response =
+        executeMcpRequest(
+                McpTestUtils.createGetLineageToolCall(
+                    Entity.TABLE,
+                    root.getFullyQualifiedName(),
+                    Map.of("excludeEntityTypes", List.of("dashboards"))))
+            .toString();
+
+    assertThat(response).contains("Unknown entity type").contains("dashboards");
+  }
+
   /**
    * The unmapped count is taken before the edge filters, so it is the same whatever they name and
    * cannot reveal an asset the caller cannot view; a filtered call says so.
