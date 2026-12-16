@@ -180,7 +180,8 @@ public class GetLineageTool implements McpTool {
    * Set even at 0 whenever a filter is: a mistyped type or service name empties the graph, and
    * without the count that reads as "this asset has no lineage".
    */
-  private static void annotateFilteredEdges(Map<String, Object> result, int filteredEdges) {
+  private static void annotateFilteredEdges(
+      final Map<String, Object> result, final int filteredEdges) {
     result.put(FILTERED_EDGES_KEY, filteredEdges);
     if (filteredEdges > 0) {
       appendMessage(
@@ -201,7 +202,7 @@ public class GetLineageTool implements McpTool {
    * assets the caller cannot view, so a filtered call says the count may include edges it drops.
    */
   private static void annotateUnmappedEdges(
-      Map<String, Object> result, int unmappedEdges, boolean filtered) {
+      final Map<String, Object> result, final int unmappedEdges, final boolean filtered) {
     result.put(COLUMN_UNMAPPED_EDGES_KEY, unmappedEdges);
     if (unmappedEdges > 0) {
       appendMessage(

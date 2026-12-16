@@ -13,18 +13,20 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.mcp.tools.GetLineageTool.SlimEdge;
 import org.openmetadata.mcp.tools.GetLineageTool.SlimLineage;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 class LineageEdgeFilterTest {
 
   private record Asset(String type, String fqn) {}
 
-  private static final Asset ROOT = new Asset("table", "snowflake_prod.analytics.core.orders");
-  private static final Asset TABLE = new Asset("table", "snowflake_prod.analytics.mart.daily");
-  private static final Asset DASHBOARD = new Asset("dashboard", "looker.orders_dashboard");
-  private static final Asset PAST_DASHBOARD = new Asset("table", "bigquery_prod.rpt.ext.extract");
-  private static final Asset TOPIC = new Asset("topic", "kafka_prod.orders_events");
-  private static final Asset RAW_TABLE = new Asset("table", "snowflake_prod.raw.s.orders_raw");
+  private static final Asset ROOT = new Asset(Entity.TABLE, "snowflake_prod.analytics.core.orders");
+  private static final Asset TABLE = new Asset(Entity.TABLE, "snowflake_prod.analytics.mart.daily");
+  private static final Asset DASHBOARD = new Asset(Entity.DASHBOARD, "looker.orders_dashboard");
+  private static final Asset PAST_DASHBOARD =
+      new Asset(Entity.TABLE, "bigquery_prod.rpt.ext.extract");
+  private static final Asset TOPIC = new Asset(Entity.TOPIC, "kafka_prod.orders_events");
+  private static final Asset RAW_TABLE = new Asset(Entity.TABLE, "snowflake_prod.raw.s.orders_raw");
 
   /** An unterminated quote: the FQN grammar bails on it. */
   private static final String MALFORMED_FQN = "\"unterminated.quote";
@@ -123,7 +125,7 @@ class LineageEdgeFilterTest {
   @Test
   void entityTypesKeepOnlyEdgesLeadingToThoseTypes() {
     LineageEdgeFilter.Result result =
-        filter(Set.of("table"), Set.of(), Set.of()).apply(graph(), Set.of());
+        filter(Set.of(Entity.TABLE), Set.of(), Set.of()).apply(graph(), Set.of());
 
     assertEquals(
         List.of(RAW_TABLE.fqn(), TABLE.fqn(), PAST_DASHBOARD.fqn()), farEnds(result.lineage()));
@@ -136,9 +138,9 @@ class LineageEdgeFilterTest {
    */
   @Test
   void servicesMatchTheFirstFqnSegmentByPlainName() {
-    Asset dotted = new Asset("table", "\"prod.snowflake\".analytics.mart.daily");
-    Asset metric = new Asset("metric", "prod");
-    Asset malformed = new Asset("table", MALFORMED_FQN);
+    Asset dotted = new Asset(Entity.TABLE, "\"prod.snowflake\".analytics.mart.daily");
+    Asset metric = new Asset(Entity.METRIC, "prod");
+    Asset malformed = new Asset(Entity.TABLE, MALFORMED_FQN);
     SlimLineage graph = downstream(dotted, TABLE, metric, malformed);
 
     LineageEdgeFilter.Result result =
@@ -153,11 +155,11 @@ class LineageEdgeFilterTest {
   @Test
   void aMalformedFqnDoesNotFailATypeFilter() {
     assertThrows(IllegalArgumentException.class, () -> FullyQualifiedName.getRoot(MALFORMED_FQN));
-    SlimLineage graph = downstream(new Asset("table", MALFORMED_FQN));
+    SlimLineage graph = downstream(new Asset(Entity.TABLE, MALFORMED_FQN));
 
     LineageEdgeFilter.Result result =
         assertDoesNotThrow(
-            () -> filter(Set.of("table"), Set.of(), Set.of()).apply(graph, Set.of()));
+            () -> filter(Set.of(Entity.TABLE), Set.of(), Set.of()).apply(graph, Set.of()));
 
     assertEquals(0, result.removedEdges());
   }
@@ -166,7 +168,7 @@ class LineageEdgeFilterTest {
   @Test
   void typesAreSplitOnCommasTrimmedAndBlanksAreNoFilter() {
     assertEquals(
-        Set.of("table", "dashboard"),
+        Set.of(Entity.TABLE, Entity.DASHBOARD),
         filter(Set.of("Table, dashboard", " "), Set.of(), Set.of()).entityTypes());
     assertFalse(filter(Set.of(""), Set.of(" "), Set.of()).isActive());
   }
@@ -212,8 +214,8 @@ class LineageEdgeFilterTest {
   /** A Superset chart and dashboard can share an FQN; owning one says nothing of the other. */
   @Test
   void anOwnedAssetIsMatchedByTypeAndFqn() {
-    Asset dashboard = new Asset("dashboard", "superset.5");
-    Asset chart = new Asset("chart", "superset.5");
+    Asset dashboard = new Asset(Entity.DASHBOARD, "superset.5");
+    Asset chart = new Asset(Entity.CHART, "superset.5");
     SlimLineage graph =
         new SlimLineage(
             ROOT.fqn(),
@@ -227,7 +229,7 @@ class LineageEdgeFilterTest {
     LineageEdgeFilter.Result result = byOwner.apply(graph, Set.of(owned(dashboard)));
 
     assertEquals(1, result.lineage().downstream().size());
-    assertEquals("dashboard", result.lineage().downstream().getFirst().toType());
+    assertEquals(Entity.DASHBOARD, result.lineage().downstream().getFirst().toType());
     assertEquals(1, result.removedEdges());
   }
 
@@ -244,7 +246,7 @@ class LineageEdgeFilterTest {
                 "owners",
                 "Finance, EMEA"));
 
-    assertEquals(Set.of("table", "dashboard"), parsed.entityTypes());
+    assertEquals(Set.of(Entity.TABLE, Entity.DASHBOARD), parsed.entityTypes());
     assertEquals(Set.of("prod, eu"), parsed.services());
     assertEquals(Set.of("finance, emea"), parsed.owners());
   }

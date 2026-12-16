@@ -33,14 +33,15 @@ final class LineageAssetOwners {
   private LineageAssetOwners() {}
 
   /** The graph's nodes owned by any of {@code ownerNames}, which are lower-cased. */
-  static Set<Asset> ownedBy(Set<String> ownerNames, EntityLineage lineage) {
+  static Set<Asset> ownedBy(final Set<String> ownerNames, final EntityLineage lineage) {
     return ownerNames.isEmpty() || nullOrEmpty(lineage.getNodes())
         ? Set.of()
         : lookUp(ownerNames, lineage.getNodes());
   }
 
-  private static Set<Asset> lookUp(Set<String> ownerNames, List<EntityReference> nodes) {
-    Map<String, List<UUID>> idsByType =
+  private static Set<Asset> lookUp(
+      final Set<String> ownerNames, final List<EntityReference> nodes) {
+    final Map<String, List<UUID>> idsByType =
         nodes.stream()
             .filter(node -> hasOwners(node.getType()))
             .collect(
@@ -56,21 +57,23 @@ final class LineageAssetOwners {
   }
 
   /** Soft-deleted endpoints stay in the lineage graph, so they are read too. */
-  private static List<Asset> ownedIn(String type, List<UUID> ids, Set<String> ownerNames) {
-    EntityRepository<?> repository = Entity.getEntityRepository(type);
+  private static List<Asset> ownedIn(
+      final String type, final List<UUID> ids, final Set<String> ownerNames) {
+    final EntityRepository<?> repository = Entity.getEntityRepository(type);
     return repository.get(null, ids, repository.getFields(FIELD_OWNERS), Include.ALL).stream()
         .filter(entity -> isOwnedByAny(entity, ownerNames))
         .map(entity -> new Asset(type, entity.getFullyQualifiedName()))
         .toList();
   }
 
-  private static boolean isOwnedByAny(EntityInterface<?> entity, Set<String> ownerNames) {
+  private static boolean isOwnedByAny(
+      final EntityInterface<?> entity, final Set<String> ownerNames) {
     return listOrEmpty(entity.getOwners()).stream()
         .anyMatch(owner -> ownerNames.contains(owner.getName().toLowerCase(Locale.ROOT)));
   }
 
   /** A type with no owners field, or no repository, owns nothing. */
-  private static boolean hasOwners(String type) {
+  private static boolean hasOwners(final String type) {
     return Entity.hasEntityRepository(type)
         && !Entity.isTimeSeriesEntity(type)
         && Entity.entityHasField(type, FIELD_OWNERS);

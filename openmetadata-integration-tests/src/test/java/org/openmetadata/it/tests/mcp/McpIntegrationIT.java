@@ -731,14 +731,10 @@ public class McpIntegrationIT extends McpTestBase {
         .containsExactlyInAnyOrderElementsOf(expected);
   }
 
-  /**
-   * An edge is judged by the asset it leads to, before paging and after the permission filter: a
-   * services or owners filter keeps the edge into the wanted asset even though it drops the hop
-   * before it, for a non-admin too, and filteredEdges is always reported, so an emptied graph does
-   * not read as "no lineage".
-   */
-  @Test
-  void lineageFiltersEdgesByTheAssetTheyLeadTo() throws Exception {
+  /** root -> mid -> far and root -> other, each table in its own service. */
+  private record FilterGraph(String suffix, Table root, Table mid, Table far, Table other) {}
+
+  private FilterGraph createFilterGraph() throws Exception {
     String suffix = UUID.randomUUID().toString().substring(0, 8);
     Table root = createServiceDatabaseSchemaTable("mcp_filter_root_" + suffix);
     Table mid = createServiceDatabaseSchemaTable("mcp_filter_mid_" + suffix);
@@ -747,62 +743,90 @@ public class McpIntegrationIT extends McpTestBase {
     addLineageEdge(root, mid);
     addLineageEdge(mid, far);
     addLineageEdge(root, other);
+    return new FilterGraph(suffix, root, mid, far, other);
+  }
+
+  /**
+   * An edge is judged by the asset it leads to, before paging: the edge into the wanted service
+   * is kept although the hop before it is dropped, and totalEdges counts only what was kept.
+   */
+  @Test
+  void lineageServicesFilterKeepsTheEdgeIntoTheServicePastADroppedHop() throws Exception {
+    FilterGraph graph = createFilterGraph();
 
     JsonNode byService =
-        filteredDownstream(root, Map.of("services", List.of(far.getService().getName())));
+        filteredDownstream(
+            graph.root(), Map.of("services", List.of(graph.far().getService().getName())));
+
     JsonNode kept = byService.get("downstream");
-    assertThat(kept.size()).as("only the edge into the far table's service").isEqualTo(1);
-    assertThat(kept.get(0).get("fromFQN").asText()).isEqualTo(mid.getFullyQualifiedName());
-    assertThat(kept.get(0).get("toFQN").asText()).isEqualTo(far.getFullyQualifiedName());
+    assertThat(kept.size()).isEqualTo(1);
+    assertThat(kept.get(0).get("fromFQN").asText()).isEqualTo(graph.mid().getFullyQualifiedName());
+    assertThat(kept.get(0).get("toFQN").asText()).isEqualTo(graph.far().getFullyQualifiedName());
     assertThat(byService.get("filteredEdges").asInt()).isEqualTo(2);
     assertThat(byService.get("totalEdges").asInt()).as("filtered before paging").isEqualTo(1);
+  }
 
-    // The permission filter keeps only what stays connected to the root, and it skips admins.
-    String tagFqn = createRestrictedTag(suffix);
-    for (Table table : List.of(root, mid, far, other)) {
+  /**
+   * The permission filter keeps only what stays connected to the root and skips admins, so only a
+   * non-admin shows the edge filter runs after it.
+   */
+  @Test
+  void lineageFilterKeepsTheEdgePastADroppedHopForANonAdmin() throws Exception {
+    FilterGraph graph = createFilterGraph();
+    String tagFqn = createRestrictedTag(graph.suffix());
+    for (Table table : List.of(graph.root(), graph.mid(), graph.far(), graph.other())) {
       tagTable(table.getId().toString(), tagFqn);
     }
-    String token = createUserDeniedByCondition(suffix, String.format("!matchAnyTag('%s')", tagFqn));
-    JsonNode asNonAdmin =
-        filteredDownstream(root, Map.of("services", List.of(far.getService().getName())), token);
-    assertThat(asNonAdmin.get("downstream").size())
-        .as("a non-admin keeps the edge past the dropped hop too")
-        .isEqualTo(1);
+    String token =
+        createUserDeniedByCondition(graph.suffix(), String.format("!matchAnyTag('%s')", tagFqn));
 
-    // Mixed case, matched against the lower-cased request.
+    JsonNode asNonAdmin =
+        filteredDownstream(
+            graph.root(), Map.of("services", List.of(graph.far().getService().getName())), token);
+
+    assertThat(asNonAdmin.get("downstream").size()).isEqualTo(1);
+  }
+
+  /** An owner set on the schema reaches its tables, and names match regardless of case. */
+  @Test
+  void lineageOwnersFilterMatchesAnOwnerInheritedFromTheSchema() throws Exception {
+    FilterGraph graph = createFilterGraph();
     JsonNode team =
         post(
             "teams",
-            Map.of("name", "MCP_Filter_Owner_" + suffix, "teamType", "Group"),
+            Map.of("name", "MCP_Filter_Owner_" + graph.suffix(), "teamType", "Group"),
             JsonNode.class);
-    // On the schema, not the table: the far table's owner is inherited, as get_entity_details
-    // shows.
     patch(
-        "databaseSchemas/" + far.getDatabaseSchema().getId(),
+        "databaseSchemas/" + graph.far().getDatabaseSchema().getId(),
         String.format(
             "[{\"op\":\"add\",\"path\":\"/owners\",\"value\":[{\"id\":\"%s\",\"type\":\"team\"}]}]",
             team.get("id").asText()));
+
     JsonNode byOwner =
         filteredDownstream(
-            root, Map.of("owners", List.of(team.get("name").asText().toLowerCase(Locale.ROOT))));
-    assertThat(byOwner.get("downstream").size())
-        .as("only the edge into the table that inherits the team as owner")
-        .isEqualTo(1);
+            graph.root(),
+            Map.of("owners", List.of(team.get("name").asText().toLowerCase(Locale.ROOT))));
+
+    assertThat(byOwner.get("downstream").size()).isEqualTo(1);
     assertThat(byOwner.get("downstream").get(0).get("toFQN").asText())
-        .isEqualTo(far.getFullyQualifiedName());
+        .isEqualTo(graph.far().getFullyQualifiedName());
     assertThat(byOwner.get("filteredEdges").asInt()).isEqualTo(2);
+  }
 
-    JsonNode noTables = filteredDownstream(root, Map.of("excludeEntityTypes", List.of("table")));
+  /** filteredEdges is always reported, so an emptied graph does not read as "no lineage". */
+  @Test
+  void lineageFilterReportsFilteredEdgesWhetherItRemovesAllOrNone() throws Exception {
+    FilterGraph graph = createFilterGraph();
+
+    JsonNode noTables =
+        filteredDownstream(graph.root(), Map.of("excludeEntityTypes", List.of(Entity.TABLE)));
+    JsonNode allTables =
+        filteredDownstream(graph.root(), Map.of("entityTypes", List.of(Entity.TABLE)));
+
     assertThat(noTables.get("downstream").size()).isZero();
-    assertThat(noTables.get("filteredEdges").asInt())
-        .as("an emptied graph says how many edges the filter removed")
-        .isEqualTo(3);
-
-    JsonNode allTables = filteredDownstream(root, Map.of("entityTypes", List.of("table")));
+    assertThat(noTables.get("filteredEdges").asInt()).isEqualTo(3);
     assertThat(allTables.get("downstream").size()).isEqualTo(3);
-    assertThat(allTables.get("filteredEdges").asInt())
-        .as("reported even when the filter removed nothing")
-        .isZero();
+    assertThat(allTables.get("filteredEdges").asInt()).isZero();
   }
 
   /**

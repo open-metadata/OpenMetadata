@@ -53,7 +53,7 @@ record LineageEdgeFilter(
     owners = normalized(owners);
   }
 
-  static LineageEdgeFilter fromParams(Map<String, Object> params) {
+  static LineageEdgeFilter fromParams(final Map<String, Object> params) {
     return new LineageEdgeFilter(
         Set.copyOf(McpParams.getStringList(params, PARAM_ENTITY_TYPES)),
         Set.copyOf(McpParams.getStringList(params, PARAM_EXCLUDE_ENTITY_TYPES)),
@@ -62,8 +62,8 @@ record LineageEdgeFilter(
   }
 
   /** A name may contain a comma, so a lone string is one name, not a comma-separated list. */
-  private static Set<String> namesOf(Map<String, Object> params, String key) {
-    Object value = params == null ? null : params.get(key);
+  private static Set<String> namesOf(final Map<String, Object> params, final String key) {
+    final Object value = params == null ? null : params.get(key);
     return value instanceof String name
         ? Set.of(name)
         : Set.copyOf(McpParams.getStringList(params, key));
@@ -81,44 +81,45 @@ record LineageEdgeFilter(
    *     included, as {@link LineageAssetOwners#ownedBy} reads them; ignored when no owner is asked
    *     for
    */
-  Result apply(SlimLineage slim, Set<Asset> ownedAssets) {
+  Result apply(final SlimLineage slim, final Set<Asset> ownedAssets) {
     return isActive() ? filter(slim, ownedAssets) : new Result(slim, 0);
   }
 
-  private Result filter(SlimLineage slim, Set<Asset> ownedAssets) {
-    List<SlimEdge> upstream =
+  private Result filter(final SlimLineage slim, final Set<Asset> ownedAssets) {
+    final List<SlimEdge> upstream =
         keep(
             slim.upstream(),
             edge -> leadsToWantedAsset(edge.fromType(), edge.fromFQN(), ownedAssets));
-    List<SlimEdge> downstream =
+    final List<SlimEdge> downstream =
         keep(
             slim.downstream(),
             edge -> leadsToWantedAsset(edge.toType(), edge.toFQN(), ownedAssets));
-    int found = listOrEmpty(slim.upstream()).size() + listOrEmpty(slim.downstream()).size();
+    final int found = listOrEmpty(slim.upstream()).size() + listOrEmpty(slim.downstream()).size();
     return new Result(
         new SlimLineage(slim.root(), slim.rootId(), slim.rootType(), upstream, downstream),
         found - upstream.size() - downstream.size());
   }
 
-  private static List<SlimEdge> keep(List<SlimEdge> edges, Predicate<SlimEdge> wanted) {
+  private static List<SlimEdge> keep(final List<SlimEdge> edges, final Predicate<SlimEdge> wanted) {
     return listOrEmpty(edges).stream().filter(wanted).toList();
   }
 
   /** The FQN is parsed only for a services filter, so a bad one cannot fail any other filter. */
-  private boolean leadsToWantedAsset(String type, String fqn, Set<Asset> ownedAssets) {
+  private boolean leadsToWantedAsset(
+      final String type, final String fqn, final Set<Asset> ownedAssets) {
     return isWantedType(lowerCased(type))
         && (services.isEmpty() || isInWantedService(fqn))
         && (owners.isEmpty() || ownedAssets.contains(new Asset(type, fqn)));
   }
 
-  private boolean isWantedType(String type) {
+  private boolean isWantedType(final String type) {
     boolean included = entityTypes.isEmpty() || (type != null && entityTypes.contains(type));
     boolean excluded = type != null && excludedEntityTypes.contains(type);
     return included && !excluded;
   }
 
-  private boolean isInWantedService(String fqn) {
-    String service = serviceOf(fqn);
+  private boolean isInWantedService(final String fqn) {
+    final String service = serviceOf(fqn);
     return service != null && services.contains(service);
   }
 
@@ -126,22 +127,22 @@ record LineageEdgeFilter(
    * An asset's FQN starts with its service, quoted when the name has dots. A one-segment FQN,
    * like a metric's, names no service, and neither does one that does not parse.
    */
-  private static String serviceOf(String fqn) {
+  private static String serviceOf(final String fqn) {
     String service = null;
     try {
-      String root = fqn == null ? null : FullyQualifiedName.getRoot(fqn);
+      final String root = fqn == null ? null : FullyQualifiedName.getRoot(fqn);
       service = root == null ? null : lowerCased(FullyQualifiedName.unquoteName(root));
-    } catch (IllegalArgumentException e) {
+    } catch (final IllegalArgumentException e) {
       LOG.debug("Lineage asset FQN '{}' does not parse; it matches no service", fqn, e);
     }
     return service;
   }
 
-  private static String lowerCased(String value) {
+  private static String lowerCased(final String value) {
     return value == null ? null : value.toLowerCase(Locale.ROOT);
   }
 
-  private static Set<String> splitOnCommas(Set<String> values) {
+  private static Set<String> splitOnCommas(final Set<String> values) {
     return values == null
         ? Set.of()
         : values.stream()
@@ -149,7 +150,7 @@ record LineageEdgeFilter(
             .collect(Collectors.toSet());
   }
 
-  private static Set<String> normalized(Set<String> values) {
+  private static Set<String> normalized(final Set<String> values) {
     return values == null
         ? Set.of()
         : values.stream()
