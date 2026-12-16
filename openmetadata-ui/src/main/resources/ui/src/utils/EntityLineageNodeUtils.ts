@@ -512,7 +512,6 @@ export const getNodeLineageData = (node: EntityReference) => {
       'type',
       'columns',
       'fullyQualifiedName',
-      'fqnHash',
       'name',
       'displayName',
       'upstreamLineage',
