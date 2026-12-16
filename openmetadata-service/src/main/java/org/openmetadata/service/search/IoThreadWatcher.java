@@ -20,7 +20,7 @@ public final class IoThreadWatcher {
   private final AtomicInteger threadCount = new AtomicInteger();
   private final AtomicBoolean hasDeadThread = new AtomicBoolean();
 
-  public IoThreadWatcher(String threadNamePrefix) {
+  public IoThreadWatcher(final String threadNamePrefix) {
     this.threadNamePrefix = threadNamePrefix;
   }
 
@@ -32,13 +32,13 @@ public final class IoThreadWatcher {
     return hasDeadThread.get();
   }
 
-  private Thread newDaemonThread(Runnable task) {
+  private Thread newDaemonThread(final Runnable task) {
     final Thread thread = new Thread(task, threadNamePrefix + "-" + threadCount.incrementAndGet());
     thread.setDaemon(true);
     return thread;
   }
 
-  private Runnable reportingDeath(Runnable task) {
+  private Runnable reportingDeath(final Runnable task) {
     return () -> {
       try {
         task.run();
@@ -49,7 +49,7 @@ public final class IoThreadWatcher {
     };
   }
 
-  private void recordDeath(Throwable failure) {
+  private void recordDeath(final Throwable failure) {
     // Set before logging: logging allocates and can fail again while the heap is exhausted.
     hasDeadThread.set(true);
     LOG.error(

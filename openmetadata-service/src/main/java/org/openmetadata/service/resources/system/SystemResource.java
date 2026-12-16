@@ -1135,9 +1135,9 @@ public class SystemResource {
       operationId = "healthCheck",
       summary = "Health check endpoint",
       description =
-          "Liveness probe — returns 200 OK while the server process can do its work. Returns"
-              + " 503 only when the search client's I/O thread has died, which no request can"
-              + " recover from and a restart does. Intentionally does NOT probe the"
+          "Liveness probe — returns 200 OK as long as the JVM can run this handler and Jetty"
+              + " can serve a response, except that it returns 503 once a search client I/O"
+              + " thread has died, which only a restart repairs. Intentionally does NOT probe the"
               + " database, search backend, cache, or any other downstream system. Coupling"
               + " the liveness probe to downstream latency creates restart loops: a slow"
               + " (but otherwise healthy) database trips the probe, kubelet kills the pod,"

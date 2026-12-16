@@ -40,7 +40,7 @@ class OpenMetadataServerHealthCheckTest {
 
   @Test
   void unhealthyOnceASearchClientIoThreadHasDied() {
-    Result result = checkWith(true);
+    final Result result = checkWith(true);
 
     assertFalse(result.isHealthy());
     assertEquals(OpenMetadataServerHealthCheck.SEARCH_CLIENT_DEAD, result.getMessage());
@@ -48,8 +48,8 @@ class OpenMetadataServerHealthCheckTest {
 
   @Test
   void neverAsksTheSearchClusterWhetherItIsReachable() {
-    SearchClient searchClient = mock(SearchClient.class);
-    SearchRepository searchRepository = mock(SearchRepository.class);
+    final SearchClient searchClient = mock(SearchClient.class);
+    final SearchRepository searchRepository = mock(SearchRepository.class);
     when(searchRepository.getSearchClient()).thenReturn(searchClient);
 
     new OpenMetadataServerHealthCheck(() -> searchRepository).check();
@@ -57,10 +57,10 @@ class OpenMetadataServerHealthCheckTest {
     verify(searchClient, never()).isClientAvailable();
   }
 
-  private static Result checkWith(boolean hasDeadIoThread) {
-    SearchClient searchClient = mock(SearchClient.class);
+  private static Result checkWith(final boolean hasDeadIoThread) {
+    final SearchClient searchClient = mock(SearchClient.class);
     when(searchClient.hasDeadIoThread()).thenReturn(hasDeadIoThread);
-    SearchRepository searchRepository = mock(SearchRepository.class);
+    final SearchRepository searchRepository = mock(SearchRepository.class);
     when(searchRepository.getSearchClient()).thenReturn(searchClient);
     return new OpenMetadataServerHealthCheck(() -> searchRepository).check();
   }

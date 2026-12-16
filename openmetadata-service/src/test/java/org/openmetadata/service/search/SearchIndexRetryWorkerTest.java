@@ -219,15 +219,15 @@ class SearchIndexRetryWorkerTest {
 
   @Test
   void aWorkerKeepsPollingAfterAnOutOfMemoryError() throws InterruptedException {
-    CollectionDAO collectionDAO = mock(CollectionDAO.class);
-    SearchIndexRetryQueueDAO retryQueueDAO = mock(SearchIndexRetryQueueDAO.class);
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO retryQueueDAO = mock(SearchIndexRetryQueueDAO.class);
     when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(retryQueueDAO);
-    SearchRepository searchRepository = mock(SearchRepository.class);
-    SearchClient searchClient = mock(SearchClient.class);
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    final SearchClient searchClient = mock(SearchClient.class);
     when(searchRepository.getSearchClient()).thenReturn(searchClient);
     when(searchClient.isClientAvailable()).thenReturn(true);
-    AtomicReference<Thread> failedThread = new AtomicReference<>();
-    CountDownLatch polledAgain = new CountDownLatch(1);
+    final AtomicReference<Thread> failedThread = new AtomicReference<>();
+    final CountDownLatch polledAgain = new CountDownLatch(1);
     when(retryQueueDAO.claimPending(anyInt(), anyInt(), anyInt()))
         .thenAnswer(
             ignored -> {
@@ -239,7 +239,7 @@ class SearchIndexRetryWorkerTest {
               }
               return List.of();
             });
-    SearchIndexRetryWorker retryWorker =
+    final SearchIndexRetryWorker retryWorker =
         new SearchIndexRetryWorker(collectionDAO, searchRepository);
 
     retryWorker.start();

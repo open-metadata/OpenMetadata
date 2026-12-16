@@ -64,7 +64,7 @@ public class OpenMetadataServerHealthCheck extends HealthCheck {
     this(Entity::getSearchRepository);
   }
 
-  OpenMetadataServerHealthCheck(Supplier<SearchRepository> searchRepositorySupplier) {
+  OpenMetadataServerHealthCheck(final Supplier<SearchRepository> searchRepositorySupplier) {
     this.searchRepositorySupplier = searchRepositorySupplier;
   }
 

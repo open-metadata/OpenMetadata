@@ -44,7 +44,7 @@ class IoThreadWatcherTest {
     server.createContext(
         "/",
         exchange -> {
-          byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
+          final byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
           exchange.sendResponseHeaders(200, body.length);
           exchange.getResponseBody().write(body);
           exchange.close();
@@ -60,7 +60,7 @@ class IoThreadWatcherTest {
 
   @Test
   void reportsTheIoThreadAnOutOfMemoryErrorKilled() throws Exception {
-    IoThreadWatcher watcher = new IoThreadWatcher("test-dispatch");
+    final IoThreadWatcher watcher = new IoThreadWatcher("test-dispatch");
     try (CloseableHttpAsyncClient client = singleIoThreadClient(watcher)) {
       client.start();
       assertEquals(200, get(client).getCode());
@@ -73,7 +73,7 @@ class IoThreadWatcherTest {
           .until(watcher::hasDeadThread);
       // The client's own status changes only once a new connection reaches the dead thread.
       assertEquals(IOReactorStatus.ACTIVE, client.getStatus());
-      ExecutionException failure = assertThrows(ExecutionException.class, () -> get(client));
+      final ExecutionException failure = assertThrows(ExecutionException.class, () -> get(client));
       assertInstanceOf(IOReactorShutdownException.class, failure.getCause());
       assertNotEquals(IOReactorStatus.ACTIVE, client.getStatus());
     }
@@ -81,8 +81,8 @@ class IoThreadWatcherTest {
 
   @Test
   void closingTheClientIsNotADeath() throws Exception {
-    IoThreadWatcher watcher = new IoThreadWatcher("test-dispatch");
-    CloseableHttpAsyncClient client = singleIoThreadClient(watcher);
+    final IoThreadWatcher watcher = new IoThreadWatcher("test-dispatch");
+    final CloseableHttpAsyncClient client = singleIoThreadClient(watcher);
     client.start();
     assertEquals(200, get(client).getCode());
 
@@ -94,7 +94,7 @@ class IoThreadWatcherTest {
 
   @Test
   void createsNamedDaemonThreads() {
-    Thread thread = new IoThreadWatcher("test-dispatch").threadFactory().newThread(() -> {});
+    final Thread thread = new IoThreadWatcher("test-dispatch").threadFactory().newThread(() -> {});
 
     assertTrue(thread.isDaemon());
     assertEquals("test-dispatch-1", thread.getName());
@@ -102,34 +102,36 @@ class IoThreadWatcherTest {
 
   // The error the test throws must end on the client's thread: a default handler (Awaitility sets
   // one while waiting) would hand an OutOfMemoryError to JUnit, which aborts the whole test run.
-  private static CloseableHttpAsyncClient singleIoThreadClient(IoThreadWatcher watcher) {
+  private static CloseableHttpAsyncClient singleIoThreadClient(final IoThreadWatcher watcher) {
     return HttpAsyncClients.custom()
         .setIOReactorConfig(IOReactorConfig.custom().setIoThreadCount(1).build())
         .setThreadFactory(task -> swallowingUncaught(watcher.threadFactory().newThread(task)))
         .build();
   }
 
-  private static Thread swallowingUncaught(Thread thread) {
+  private static Thread swallowingUncaught(final Thread thread) {
     thread.setUncaughtExceptionHandler((ignoredThread, ignoredError) -> {});
     return thread;
   }
 
-  private SimpleHttpResponse get(CloseableHttpAsyncClient client) throws Exception {
+  private SimpleHttpResponse get(final CloseableHttpAsyncClient client) throws Exception {
     return client.execute(SimpleHttpRequest.create("GET", url), null).get(5, TimeUnit.SECONDS);
   }
 
   // Throws on the client's I/O thread, outside any guard in the response path.
-  private void sendRequestWhoseResponseThrows(CloseableHttpAsyncClient client, Error error) {
+  private void sendRequestWhoseResponseThrows(
+      final CloseableHttpAsyncClient client, final Error error) {
     client.execute(
         SimpleRequestProducer.create(SimpleHttpRequest.create("GET", url)),
         new AbstractAsyncResponseConsumer<Void, byte[]>(new BasicAsyncEntityConsumer()) {
           @Override
-          protected Void buildResult(HttpResponse response, byte[] entity, ContentType type) {
+          protected Void buildResult(
+              final HttpResponse response, final byte[] entity, final ContentType type) {
             throw error;
           }
 
           @Override
-          public void informationResponse(HttpResponse response, HttpContext context) {
+          public void informationResponse(final HttpResponse response, final HttpContext context) {
             // No interim responses in this test.
           }
         },

@@ -166,7 +166,7 @@ public class GenericBackgroundWorker implements Managed {
     LOG.info("Background job worker terminated successfully.");
   }
 
-  private void backOff(int seconds) {
+  private void backOff(final int seconds) {
     try {
       sleep(seconds);
     } catch (InterruptedException interruptedException) {
@@ -175,7 +175,7 @@ public class GenericBackgroundWorker implements Managed {
     }
   }
 
-  private static void logSurvivedFailure(String message, Throwable failure) {
+  private static void logSurvivedFailure(final String message, final Throwable failure) {
     try {
       LOG.error("{}: {}", message, failure.getMessage(), failure);
     } catch (Throwable loggingFailure) {
@@ -216,7 +216,7 @@ public class GenericBackgroundWorker implements Managed {
 
   // Counts a memory job before submitting so the next poll sees it, and takes the count back if
   // the hand-off fails; the poller survives that failure and a stuck count would block memory jobs.
-  private void handOff(BackgroundJob job) {
+  private void handOff(final BackgroundJob job) {
     final boolean memoryJob = isMemoryJob(job);
     if (memoryJob) {
       memoryJobsInFlight.incrementAndGet();

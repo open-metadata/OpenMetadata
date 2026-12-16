@@ -177,7 +177,7 @@ public class SearchIndexRetryWorker implements Managed {
     }
   }
 
-  private static void logLoopFailure(int workerId, Throwable failure) {
+  private static void logLoopFailure(final int workerId, final Throwable failure) {
     try {
       LOG.error("Unexpected error in search index retry worker {}", workerId, failure);
     } catch (Throwable loggingFailure) {
