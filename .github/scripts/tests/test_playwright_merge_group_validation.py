@@ -238,3 +238,8 @@ def test_the_pr_plan_job_runs_no_specs_and_holds_no_write_token_or_secrets():
     assert "GITHUB_STEP_SUMMARY" in text
     # The test jobs still skip pull requests.
     assert caller["jobs"]["playwright"]["if"] == "${{ github.event_name != 'pull_request' }}"
+
+
+def test_cache_warmer_and_full_push_run_do_not_share_a_concurrency_group():
+    group = workflow("reusable-playwright-e2e.yml")["concurrency"]["group"]
+    assert "inputs.warm_caches_only && 'warm' || 'ci'" in group

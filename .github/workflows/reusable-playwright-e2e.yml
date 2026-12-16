@@ -168,7 +168,9 @@ concurrency:
   # Include event_name AND database in the group so a postgres run and a mysql
   # run for the same ref don't fight — the caller workflows drive different
   # events/schedules and share this reusable.
-  group: playwright-ci-${{ inputs.database }}-${{ github.event_name }}-${{ github.ref_name }}
+  # The cache warmer gets its own group: it also runs on every push to main, and
+  # sharing one would make it and the full run on that push cancel each other.
+  group: playwright-${{ inputs.warm_caches_only && 'warm' || 'ci' }}-${{ inputs.database }}-${{ github.event_name }}-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
