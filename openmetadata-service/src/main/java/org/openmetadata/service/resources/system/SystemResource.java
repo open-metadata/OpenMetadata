@@ -66,6 +66,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.openmetadata.common.utils.CommonUtil;
@@ -129,6 +130,7 @@ import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.ontology.LegacyRelationshipTypeMapper;
 import org.openmetadata.service.ontology.LegacyRelationshipTypeSynchronizer;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.mcp.McpConfigurationAudit;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.rules.LogicOps;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
@@ -788,7 +790,10 @@ public class SystemResource {
     authorizer.authorizeAdmin(securityContext);
     SettingsType settingsType = SettingsType.fromValue(configType);
     SettingsSourceService service = settingsSourceService();
-    service.adopt(settingsType, request == null ? null : request.getPaths());
+    auditingMcpConfiguration(
+        securityContext,
+        configType,
+        () -> service.adopt(settingsType, request == null ? null : request.getPaths()));
     return service
         .status(settingsType)
         .orElseThrow(() -> new NotFoundException(configType + " has no deployment configuration"));
@@ -797,6 +802,22 @@ public class SystemResource {
   private SettingsSourceService settingsSourceService() {
     return new SettingsSourceService(
         Entity.getCollectionDAO().systemDAO(), systemRepository, new LocalSettingsRefresher());
+  }
+
+  /**
+   * Runs {@code write} and, when it saves {@code mcpConfiguration}, records what changed in Audit
+   * Logs. ADR:2026-12-10-mcp-configuration-changes-are-audit-logged
+   */
+  private <T> T auditingMcpConfiguration(
+      final SecurityContext securityContext, final String configType, final Supplier<T> write) {
+    return MCP_CONFIGURATION.value().equalsIgnoreCase(configType)
+        ? mcpConfigurationAudit().recordChange(securityContext.getUserPrincipal().getName(), write)
+        : write.get();
+  }
+
+  private McpConfigurationAudit mcpConfigurationAudit() {
+    return new McpConfigurationAudit(
+        Entity.getCollectionDAO().systemDAO(), Entity.getAuditLogRepository());
   }
 
   @PUT
@@ -857,7 +878,11 @@ public class SystemResource {
       validateSparqlQuerySettings(querySettings);
       settingName.setConfigValue(querySettings);
     }
-    Response response = systemRepository.createOrUpdate(settingName);
+    Response response =
+        auditingMcpConfiguration(
+            securityContext,
+            settingName.getConfigType().value(),
+            () -> systemRepository.createOrUpdate(settingName));
     SettingsCache.invalidateSettings(settingName.getConfigType().value());
     synchronizeRelationshipTypes(
         relationshipTypeUpdate, uriInfo, securityContext, response.getStatusInfo().getFamily());
@@ -1021,7 +1046,9 @@ public class SystemResource {
     authorizer.authorizeAdmin(securityContext);
     GlossaryTermRelationSettings previous =
         isRelationshipTypeSetting(settingName) ? previousRelationshipTypeSettings() : null;
-    Response response = patchSetting(settingName, patch);
+    Response response =
+        auditingMcpConfiguration(
+            securityContext, settingName, () -> patchSetting(settingName, patch));
     LegacyRelationshipTypeUpdate relationshipTypeUpdate =
         patchedRelationshipTypeUpdate(previous, response);
     synchronizeRelationshipTypes(
@@ -1760,7 +1787,10 @@ public class SystemResource {
       Settings mcpSettings =
           new Settings().withConfigType(MCP_CONFIGURATION).withConfigValue(mcpConfig);
 
-      systemRepository.createOrUpdate(mcpSettings);
+      auditingMcpConfiguration(
+          securityContext,
+          MCP_CONFIGURATION.value(),
+          () -> systemRepository.createOrUpdate(mcpSettings));
 
       SettingsCache.invalidateSettings(MCP_CONFIGURATION.toString());
 

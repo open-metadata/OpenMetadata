@@ -29,6 +29,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -81,6 +82,8 @@ public class ConfigSourceIT {
   private static final String SECURITY_CONFIG_PATH = "/v1/system/security/config";
   private static final String SECURITY_VALIDATE_PATH = "/v1/system/security/validate";
   private static final String MCP_CONFIG_PATH = "/v1/system/mcp/config";
+  private static final String MCP_AUDIT_PATH =
+      "/v1/audit/logs?entityType=mcpConfiguration&entityFQN=mcpConfiguration&limit=50";
   private static final String SETTINGS_PATH = "/v1/system/settings";
   private static final String SETTINGS_SOURCE_PATH = SETTINGS_PATH + "/source";
   private static final String AUTH = AUTHENTICATION_CONFIGURATION.value();
@@ -496,6 +499,53 @@ public class ConfigSourceIT {
       assertEquals(409, rejected.getStatusCode());
     }
     assertEquals(storedMcp, dao.getConfigJsonWithKey(MCP_CONFIGURATION.value()));
+  }
+
+  /** ADR:2026-12-10-mcp-configuration-changes-are-audit-logged */
+  @Test
+  void adoptingTheMcpDeploymentValueIsAuditLogged() throws Exception {
+    String storedMcp = dao.getConfigJsonWithKey(MCP_CONFIGURATION.value());
+    ObjectNode uiValue =
+        storedMcp == null ? MAPPER.createObjectNode() : (ObjectNode) MAPPER.readTree(storedMcp);
+    execute(HttpMethod.PUT, MCP_CONFIG_PATH, uiValue.toString());
+    int deploymentTimeout = uiValue.path("connectTimeout").asInt(30) + 23;
+    installMcpDeployment(uiValue.deepCopy().put("connectTimeout", deploymentTimeout).toString());
+    long lastEntryBeforeAdopt = latestMcpAuditId();
+    try {
+      execute(
+          HttpMethod.POST, SETTINGS_SOURCE_PATH + "/" + MCP_CONFIGURATION.value() + "/adopt", "{}");
+
+      List<JsonNode> entries = mcpAuditEntriesAfter(lastEntryBeforeAdopt);
+      assertEquals(1, entries.size(), entries.toString());
+      JsonNode updated = entries.getFirst().at("/changeEvent/changeDescription/fieldsUpdated");
+      assertEquals(1, updated.size(), updated.toString());
+      assertEquals("connectTimeout", updated.get(0).path("name").asText());
+      assertEquals(deploymentTimeout, updated.get(0).path("newValue").asInt());
+    } finally {
+      execute(HttpMethod.PUT, MCP_CONFIG_PATH, uiValue.toString());
+    }
+  }
+
+  private static long latestMcpAuditId() throws Exception {
+    long latest = 0;
+    for (JsonNode entry : recentMcpAuditEntries()) {
+      latest = Math.max(latest, entry.path("id").asLong());
+    }
+    return latest;
+  }
+
+  private static List<JsonNode> mcpAuditEntriesAfter(long entryId) throws Exception {
+    List<JsonNode> entries = new ArrayList<>();
+    for (JsonNode entry : recentMcpAuditEntries()) {
+      if (entry.path("id").asLong() > entryId) {
+        entries.add(entry);
+      }
+    }
+    return entries;
+  }
+
+  private static JsonNode recentMcpAuditEntries() throws Exception {
+    return MAPPER.readTree(execute(HttpMethod.GET, MCP_AUDIT_PATH, null)).path("data");
   }
 
   private static void installAuthorizerDeployment(JsonNode deploymentValue) {
