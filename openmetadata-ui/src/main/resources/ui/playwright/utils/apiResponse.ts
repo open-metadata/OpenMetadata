@@ -109,13 +109,36 @@ const archiveInsteadOfPurge = async (
   return apiContext.delete(`${path}?${params}`, options);
 };
 
+const isDroppedSocket = (error: unknown) =>
+  error instanceof Error && /ECONNRESET|socket hang up/.test(error.message);
+
+/**
+ * Teardowns fire many deletes at once and the server can reset one socket;
+ * DELETE is idempotent (a 404 on the retry is tolerated), so retry it once.
+ */
+const deleteRetryingDroppedSocket = async (
+  apiContext: APIRequestContext,
+  url: string,
+  options?: Parameters<APIRequestContext['delete']>[1]
+): Promise<APIResponse> => {
+  try {
+    return await apiContext.delete(url, options);
+  } catch (error) {
+    if (!isDroppedSocket(error)) {
+      throw error;
+    }
+
+    return apiContext.delete(url, options);
+  }
+};
+
 /** Cleanup is idempotent, but a real HTTP error must not silently leak a fixture. */
 export const deleteFixtureEntity = async (
   apiContext: APIRequestContext,
   url: string,
   options?: Parameters<APIRequestContext['delete']>[1]
 ): Promise<APIResponse> => {
-  const attempt = await apiContext.delete(url, options);
+  const attempt = await deleteRetryingDroppedSocket(apiContext, url, options);
   const response = await archiveInsteadOfPurge(
     apiContext,
     url,
