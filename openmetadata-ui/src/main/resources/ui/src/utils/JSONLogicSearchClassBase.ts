@@ -19,7 +19,7 @@ import {
   Operators,
   SelectFieldSettings,
 } from '@react-awesome-query-builder/ui';
-import { get, omit, sortBy } from 'lodash';
+import { get, sortBy } from 'lodash';
 import {
   LIST_VALUE_OPERATORS,
   MULTISELECT_FIELD_OPERATORS,
@@ -36,7 +36,6 @@ import {
   GLOSSARY_ENTITY_FIELDS_KEYS,
   KNOWLEDGE_PAGE_ENTITY_FIELDS_KEYS,
   TABLE_ENTITY_FIELDS_KEYS,
-  TAG_PARENT_FIELDS_HIDDEN_FOR,
 } from '../constants/JSONLogicSearch.constants';
 import {
   EntityFields,
@@ -55,6 +54,7 @@ import { OMConfig } from './QueryBuilderOMConfig';
 import { getFieldsByKeys } from './QueryBuilderPureUtils';
 import { withGlossaryTermField } from './queryBuilderWidgets/glossaryTermQueryField';
 import { matchesTagSelectOption, toTagSelectOptions } from './SearchPureUtils';
+import { escapeESReservedCharacters, getEncodedFqn } from './StringUtils';
 
 const TAG_PARENT_FETCH_LIMIT = 1000;
 const TAG_PARENT_OPERATORS = ['select_any_in', 'select_not_any_in'];
@@ -722,8 +722,12 @@ class JSONLogicSearchClassBase {
     queryFilter,
   }) => {
     return (search, offset = 0) => {
+      const text = Array.isArray(search) ? search.join(',') : search ?? '';
+
       return searchQuery({
-        query: Array.isArray(search) ? search.join(',') : search ?? '',
+        // The text lands in the URL unencoded, so a name with "#" or "&" was cut short ("Cost#Center" searched
+        // "Cost") and the exact tag could fall off the page. Escaped and encoded as the tag picker does.
+        query: getEncodedFqn(escapeESReservedCharacters(text)),
         pageNumber: Math.floor(offset / PAGE_SIZE_BASE) + 1,
         pageSize: PAGE_SIZE_BASE,
         queryFilter,
@@ -834,15 +838,7 @@ class JSONLogicSearchClassBase {
   public getCommonConfig = (
     entitySearchIndex: SearchIndex[] = [SearchIndex.TABLE]
   ): Fields => {
-    const hiddenTagParentFields = Object.entries(TAG_PARENT_FIELDS_HIDDEN_FOR)
-      .filter(([, indices]) =>
-        indices?.some((index) => entitySearchIndex.includes(index))
-      )
-      .map(([field]) => field);
-    const common: Fields = omit(
-      getFieldsByKeys(COMMON_ENTITY_FIELDS_KEYS, this.mapFields),
-      hiddenTagParentFields
-    );
+    const common = getFieldsByKeys(COMMON_ENTITY_FIELDS_KEYS, this.mapFields);
 
     return {
       ...common,

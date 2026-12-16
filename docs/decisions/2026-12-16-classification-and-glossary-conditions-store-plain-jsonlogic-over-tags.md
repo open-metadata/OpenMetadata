@@ -36,9 +36,10 @@ other shape stays a plain rule.
 - The trailing `.` keeps `PII` from matching `PIIExtended.Email`, and covers nested tags and terms.
 - `<parent>` is the parent's fully qualified name as stored, so quoted dotted names
   (`"pii.v2"`) match their tags' FQNs.
-- Both fields check the entity's own tags, so they are not offered where the entity sits in that
-  hierarchy: no "Glossary" on glossary or glossary-term rules, no "Classification" on tag rules
-  (`TAG_PARENT_FIELDS_HIDDEN_FOR`). There they would read as "belongs to X".
+- Both fields are offered on every entity type, including glossary, glossary-term and tag rules,
+  where they still check the entity's own tags. The workflow builder derives its fields from the
+  first selected entity type, and a saved rule whose field that type lacks is dropped on load, so
+  hiding a field there loses the condition on the next save.
 
 ## Consequences
 

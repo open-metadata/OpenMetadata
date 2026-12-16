@@ -293,6 +293,30 @@ describe('Classification and Glossary through the workflow builder pipeline', ()
       EntityReferenceFields.TAG
     );
   });
+
+  // The workflow builder derives its fields from the first selected entity type, so a rule saved while that was a
+  // table must still load once a glossary term or tag comes first; a field missing there is dropped on load.
+  it.each([
+    [EntityReferenceFields.TERM_GLOSSARY, SearchIndex.GLOSSARY_TERM],
+    [EntityReferenceFields.TERM_GLOSSARY, SearchIndex.GLOSSARY],
+    [EntityReferenceFields.TAG_CLASSIFICATION, SearchIndex.TAG],
+  ])(
+    'keeps a %s rule saved on a table rule when it reloads on %s',
+    (field, index) => {
+      const saved = save(field, 'select_any_in');
+      const otherConfig = new JSONLogicSearchClassBase().getQbConfigs([index]);
+      const loaded = loadQueryBuilderTree({
+        config: otherConfig,
+        value: saved,
+        outputType: SearchOutputType.JSONLogic,
+      });
+
+      expect(
+        formatQuery(loaded as never, otherConfig, SearchOutputType.JSONLogic)
+          .value
+      ).toBe(saved);
+    }
+  );
 });
 
 // RAQB types `asyncFetch` with its config as `this`; these fetchers never read it.

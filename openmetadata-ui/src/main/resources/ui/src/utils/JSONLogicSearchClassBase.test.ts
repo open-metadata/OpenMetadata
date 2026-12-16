@@ -507,41 +507,19 @@ describe('JSONLogicSearchClassBase', () => {
     });
   });
 
-  describe('Classification and Glossary fields on rules about the hierarchy itself', () => {
-    const fieldKeys = (indices: SearchIndex[]) =>
-      Object.keys(
-        jsonLogicSearchClassBase.getQueryBuilderFields({
-          entitySearchIndex: indices,
-        })
-      );
-
-    it.each([
-      [SearchIndex.GLOSSARY_TERM],
-      [SearchIndex.GLOSSARY],
-      [SearchIndex.TABLE, SearchIndex.GLOSSARY_TERM],
-    ])(
-      'does not offer Glossary on %s, where it would read as the parent glossary',
-      (...indices) => {
-        const keys = fieldKeys(indices);
-
-        expect(keys).not.toContain(EntityReferenceFields.TERM_GLOSSARY);
-        expect(keys).toContain(EntityReferenceFields.TAG_CLASSIFICATION);
-      }
-    );
-
-    it('does not offer Classification on a tag rule, where it would read as the parent classification', () => {
-      const keys = fieldKeys([SearchIndex.TAG]);
-
-      expect(keys).not.toContain(EntityReferenceFields.TAG_CLASSIFICATION);
-      expect(keys).toContain(EntityReferenceFields.TERM_GLOSSARY);
-    });
-
+  describe('Classification and Glossary fields on every entity type', () => {
     it.each([
       [SearchIndex.TABLE],
       [SearchIndex.DASHBOARD],
-      [SearchIndex.TOPIC],
+      [SearchIndex.GLOSSARY],
+      [SearchIndex.GLOSSARY_TERM],
+      [SearchIndex.TAG],
     ])('offers both on %s', (index) => {
-      const keys = fieldKeys([index]);
+      const keys = Object.keys(
+        jsonLogicSearchClassBase.getQueryBuilderFields({
+          entitySearchIndex: [index],
+        })
+      );
 
       expect(keys).toContain(EntityReferenceFields.TAG_CLASSIFICATION);
       expect(keys).toContain(EntityReferenceFields.TERM_GLOSSARY);
@@ -937,6 +915,23 @@ describe('searchAutocomplete paging', () => {
       hasMore: false,
     });
   });
+
+  it.each([
+    ['Cost#Center', 'Cost%23Center'],
+    ['R&D', 'R%5C%26D'],
+    ['Customer Email', 'Customer%20Email'],
+  ])(
+    'sends %s whole, escaped and encoded, so the exact name is found',
+    async (search, query) => {
+      mockSearchQuery.mockResolvedValue(responseWith([], 0));
+
+      await createAutocomplete()(search);
+
+      expect(mockSearchQuery).toHaveBeenCalledWith(
+        expect.objectContaining({ query })
+      );
+    }
+  );
 });
 
 describe('provider field for glossary terms', () => {
