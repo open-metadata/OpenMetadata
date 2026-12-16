@@ -117,12 +117,6 @@ on:
       check_changes_result:
         description: Aggregate result of check-changes.
         value: ${{ jobs.check-changes.result }}
-      check_changes_e2e:
-        description: dorny/paths-filter e2e flag.
-        value: ${{ jobs.check-changes.outputs.e2e }}
-      check_changes_docker_compose:
-        description: dorny/paths-filter docker-compose flag.
-        value: ${{ jobs.check-changes.outputs.docker-compose }}
       cache_keys_result:
         description: Aggregate result of cache-keys.
         value: ${{ jobs.cache-keys.result }}
@@ -170,12 +164,11 @@ env:
   PLAYWRIGHT_DATABASE: ${{ inputs.database }}
 
 concurrency:
-  # PR and manual runs for the same branch supersede stale commits. This also
-  # lets a manually dispatched full-suite run replace the automatic PR subset.
+  # Pushes and manual runs for the same branch supersede stale commits.
   # Include event_name AND database in the group so a postgres run and a mysql
   # run for the same ref don't fight — the caller workflows drive different
   # events/schedules and share this reusable.
-  group: playwright-ci-${{ inputs.database }}-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  group: playwright-ci-${{ inputs.database }}-${{ github.event_name }}-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -185,8 +178,6 @@ jobs:
     if: ${{ contains(fromJSON('["merge_group", "schedule", "workflow_dispatch", "push"]'), github.event_name) }}
     runs-on: ubuntu-latest
     outputs:
-      e2e: ${{ steps.filter.outputs.e2e }}
-      docker-compose: ${{ steps.filter.outputs.docker-compose }}
       # The RDF lane runs a whole project, switched on by its filter rather
       # than by spec impact; manual and nightly runs always take it. It does
       # not run on h2: it starts a plain-HTTP Docker server.
@@ -206,66 +197,10 @@ jobs:
           persist-credentials: false
       - uses: dorny/paths-filter@v4
         id: filter
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        if: ${{ github.event_name == 'merge_group' }}
         with:
-          base: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
+          base: ${{ github.event.merge_group.base_sha }}
           filters: |
-            e2e:
-              - 'openmetadata-service/**'
-              - 'openmetadata-ui/**'
-              - 'openmetadata-spec/**'
-              - 'openmetadata-integration-tests/**'
-              - 'openmetadata-dist/**'
-              - 'ingestion/**'
-              - 'bootstrap/**'
-              - 'conf/**'
-              - 'docker/development/**'
-              - 'docker/run_local_docker.sh'
-              - 'docker/run_local_docker_common.sh'
-              - 'openmetadata-clients/**'
-              - 'openmetadata-airflow-apis/**'
-              - 'openmetadata-mcp/**'
-              - 'openmetadata-sdk/**'
-              - 'openmetadata-shaded-deps/**'
-              - 'openmetadata-ui-core-components/**'
-              - 'openmetadata-k8s-operator/**'
-              - 'common/**'
-              - 'openspec/**'
-              - 'pom.xml'
-              - 'Makefile'
-              - '.github/actions/setup-openmetadata-test-environment/**'
-              - '.github/playwright/**'
-              - '.github/scripts/build_playwright_shards.py'
-              - '.github/scripts/capture_playwright_server_output.py'
-              - '.github/scripts/classify_playwright_outcome.py'
-              - '.github/scripts/create_playwright_fixture.sh'
-              - '.github/scripts/playwright_cache_fingerprint.py'
-              - '.github/scripts/playwright_fixture_profile.sh'
-              - '.github/scripts/pull_playwright_fixture_images.sh'
-              - '.github/scripts/pack_playwright_ingestion_image.sh'
-              - '.github/scripts/playwright_distribution_cache.sh'
-              - '.github/scripts/rotate_playwright_auth_state.py'
-              - '.github/scripts/serve_playwright_ui.cjs'
-              - '.github/scripts/evaluate_playwright_performance.py'
-              - '.github/scripts/import_playwright_json_timings.py'
-              - '.github/scripts/merge_playwright_timings.py'
-              - '.github/scripts/render_playwright_summary.cjs'
-              - '.github/scripts/select_playwright_tests.py'
-              - '.github/scripts/start_playwright_fast_environment.sh'
-              - '.github/scripts/stop_playwright_fast_environment.sh'
-              - '.github/scripts/summarize_playwright_requests.py'
-              - '.github/scripts/validate_playwright_fixture.sh'
-              - '.github/scripts/validate_playwright_ingestion_image.sh'
-              - '.github/scripts/tests/test_playwright_ci_planning.py'
-              - '.github/scripts/tests/test_playwright_cache_assets.py'
-              - '.github/scripts/verify_playwright_coverage.py'
-              - '.github/workflows/reusable-playwright-e2e.yml'
-              - '.github/workflows/playwright-postgresql-e2e.yml'
-              - '.github/workflows/playwright-postgresql-nightly.yml'
-              - '.github/workflows/playwright-mysql-nightly.yml'
-            docker-compose:
-              - 'docker/development/docker-compose.yml'
-              - 'docker/development/docker-compose-postgres.yml'
             visual:
               - 'openmetadata-ui/pom.xml'
               - 'openmetadata-ui/src/main/resources/ui/src/**'
@@ -330,7 +265,6 @@ jobs:
   cache-keys:
     needs: check-changes
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
     outputs:
       bundle_mode: ${{ steps.fingerprints.outputs.bundle_mode }}
       distribution: ${{ steps.fingerprints.outputs.distribution }}
@@ -370,7 +304,6 @@ jobs:
   build:
     needs: [check-changes, cache-keys]
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
     env:
       DISTRIBUTION_FINGERPRINT: ${{ needs.cache-keys.outputs.distribution }}
       BUNDLE_MODE: ${{ needs.cache-keys.outputs.bundle_mode }}
@@ -523,8 +456,7 @@ jobs:
     runs-on: ubuntu-latest
     if: |
       needs.check-changes.outputs.visual == 'true' &&
-      !inputs.warm_caches_only &&
-      !github.event.pull_request.draft
+      !inputs.warm_caches_only
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -578,10 +510,8 @@ jobs:
   detect-changes:
     needs: check-changes
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
     outputs:
       mode: ${{ steps.select.outputs.mode }}
-      selected_count: ${{ steps.select.outputs.selected_count }}
       direct_changed_specs: ${{ steps.select.outputs.direct_changed_specs }}
       entity_matrix: ${{ steps.select.outputs.entity_matrix }}
     steps:
@@ -595,7 +525,7 @@ jobs:
 
       - name: Get all changed files
         id: all-changes
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        if: ${{ github.event_name == 'merge_group' }}
         uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
         with:
           # merge_group plans from the candidate diff, base_sha..head.
@@ -653,7 +583,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-      shard_count: ${{ steps.plan.outputs.shard_count }}
       requires_airflow: ${{ steps.plan.outputs.requires_airflow }}
     steps:
       - name: Checkout
@@ -1939,8 +1868,7 @@ jobs:
           # 3.1x tail, so only a genuinely wedged process reaches it.
           #
           # Slow shards are not silent: exceeding the 1500 s budget already
-          # annotates the run and upserts the tracked issue "Playwright CI
-          # over time budget" via the `Signal Playwright budget breaches`
+          # annotates the run via the `Signal Playwright budget breaches`
           # step. Alert there, do not kill here.
           set +e
           runner=(npx)
