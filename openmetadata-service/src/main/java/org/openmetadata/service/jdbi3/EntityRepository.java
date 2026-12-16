@@ -4456,6 +4456,7 @@ public abstract class EntityRepository<T extends EntityInterface> {
   private PutResponse<T> putRestoringIfCurrent(
       final UriInfo uriInfo, final T original, final T updated) {
     return computeInWriteTransaction(
+        false,
         () -> {
           lockAndValidateRestoreVersion(original);
           try (var ignored = FreshReadScope.enter()) {
@@ -4484,12 +4485,14 @@ public abstract class EntityRepository<T extends EntityInterface> {
       final T updated,
       final boolean requireCurrentVersion) {
     final T stored = restoreBeforePut(original, updated, requireCurrentVersion);
+    final boolean restoredBeforeUpdate = stored != original;
 
     // Update the attributes and relationships of an entity
     EntityUpdater entityUpdater =
         requireCurrentVersion
             ? getUpdater(stored, updated, Operation.PUT, null, true)
             : getUpdater(stored, updated, Operation.PUT, null);
+    entityUpdater.deferRestoreSideEffects = restoredBeforeUpdate;
     try (var ignored = phase("putEntityUpdate")) {
       if (requireCurrentVersion) {
         entityUpdater.updateWithOptimisticLocking();
@@ -4498,7 +4501,7 @@ public abstract class EntityRepository<T extends EntityInterface> {
       }
     }
     EventType change = entityUpdater.getChangeType();
-    if (stored != original && change == ENTITY_NO_CHANGE) {
+    if (restoredBeforeUpdate && change == ENTITY_NO_CHANGE) {
       change = ENTITY_RESTORED;
     }
     try (var ignored = phase("putSetInheritedFields")) {
@@ -4515,7 +4518,8 @@ public abstract class EntityRepository<T extends EntityInterface> {
     T stored = original;
     if (Boolean.TRUE.equals(original.getDeleted())) {
       try (var ignored = phase("putRestoreEntity")) {
-        final PutResponse<T> restored = restoreEntity(updated.getUpdatedBy(), original.getId());
+        final PutResponse<T> restored =
+            restoreEntity(updated.getUpdatedBy(), original.getId(), requireCurrentVersion);
         if (requireCurrentVersion) {
           stored = snapshotRestoredVersion(restored);
           updated.setUpdatedAt(Math.max(updated.getUpdatedAt(), stored.getUpdatedAt()));
@@ -4535,6 +4539,14 @@ public abstract class EntityRepository<T extends EntityInterface> {
     final T stored = JsonUtils.deepCopy(response.getEntity(), entityClass);
     setFieldsInternal(stored, putFields);
     return stored;
+  }
+
+  private static void runAfterUpdate(final boolean deferAfterCommit, final Runnable action) {
+    if (deferAfterCommit) {
+      PostCommitActionQueue.runOrDefer(action);
+    } else {
+      action.run();
+    }
   }
 
   public final PutResponse<T> updateForImport(
@@ -5556,12 +5568,9 @@ public abstract class EntityRepository<T extends EntityInterface> {
    * description for the follow-up to remove it along with {@code ownsRdf}/{@code rdfCheckpoint}.
    */
   private <R> R runInTransactionWithRetry(final Supplier<R> work) {
-    return TransactionRollbackTracker.isActive()
-        ? work.get()
-        : DeadlockRetry.execute(
-            () ->
-                Entity.getJdbi()
-                    .inTransaction(handle -> TransactionRollbackTracker.runAttempt(work)));
+    return DeadlockRetry.execute(
+        () ->
+            Entity.getJdbi().inTransaction(handle -> TransactionRollbackTracker.runAttempt(work)));
   }
 
   protected T createNewEntity(T entity) {
@@ -5708,23 +5717,29 @@ public abstract class EntityRepository<T extends EntityInterface> {
    * The collectors are (re-)opened inside the transactional runnable so each replay starts empty.
    */
   protected void flushInOneTransaction(Runnable flushBody) {
+    flushInOneTransaction(false, flushBody);
+  }
+
+  private void flushInOneTransaction(final boolean joinRestoreTransaction, final Runnable body) {
     computeInWriteTransaction(
+        joinRestoreTransaction,
         () -> {
-          flushBody.run();
+          body.run();
           return null;
         });
   }
 
-  private <R> R computeInWriteTransaction(final Supplier<R> work) {
+  private <R> R computeInWriteTransaction(
+      final boolean joinRestoreTransaction, final Supplier<R> work) {
     final DeferralScope scope = new DeferralScope();
     boolean committed = false;
     try {
-      final R result =
-          runInTransactionWithRetry(
-              () -> {
-                scope.reopenForAttempt();
-                return work.get();
-              });
+      final Supplier<R> attempt =
+          () -> {
+            scope.reopenForAttempt();
+            return work.get();
+          };
+      final R result = joinRestoreTransaction ? attempt.get() : runInTransactionWithRetry(attempt);
       committed = true;
       return result;
     } finally {
@@ -7018,6 +7033,11 @@ public abstract class EntityRepository<T extends EntityInterface> {
 
   @Transaction
   public final PutResponse<T> restoreEntity(String updatedBy, UUID id) {
+    return restoreEntity(updatedBy, id, false);
+  }
+
+  private PutResponse<T> restoreEntity(
+      final String updatedBy, final UUID id, final boolean deferRestoreSideEffects) {
     // Confirm the entity exists at all (in any state). If the row is truly gone
     // (e.g., hard-deleted), propagate EntityNotFoundException so the caller surfaces
     // a clean 404 instead of running children / hooks against a non-existent id and
@@ -7048,9 +7068,10 @@ public abstract class EntityRepository<T extends EntityInterface> {
       updated.setUpdatedBy(updatedBy);
       updated.setUpdatedAt(System.currentTimeMillis());
       EntityUpdater updater = getUpdater(original, updated, Operation.PUT, null);
+      updater.deferRestoreSideEffects = deferRestoreSideEffects;
       updater.update();
       // Restore moves the row from deleted=true to deleted=false, changing the listing total.
-      PostCommitActionQueue.runOrDefer(() -> ListCountCache.invalidate(entityType));
+      runAfterUpdate(deferRestoreSideEffects, () -> ListCountCache.invalidate(entityType));
       response = new PutResponse<>(Status.OK, updated, ENTITY_RESTORED);
       postRestore(updated);
     } catch (EntityNotFoundException e) {
@@ -9344,6 +9365,7 @@ public abstract class EntityRepository<T extends EntityInterface> {
 
     private final ChangeSource changeSource;
     @Setter private boolean useOptimisticLocking;
+    private boolean deferRestoreSideEffects;
     @Setter private Set<String> patchedFields;
 
     // When set (bulk path with overrideMetadata=true), bot updates are allowed to overwrite
@@ -9550,6 +9572,7 @@ public abstract class EntityRepository<T extends EntityInterface> {
       String writer = updated.getUpdatedBy();
       UpdaterSnapshot snapshot = snapshotUpdaterState();
       flushInOneTransaction(
+          deferRestoreSideEffects,
           () -> {
             restoreUpdaterState(snapshot);
             flushUpdateBody(useOptimisticStore, importMode);
@@ -9557,9 +9580,9 @@ public abstract class EntityRepository<T extends EntityInterface> {
           });
       if (entityStored) {
         try (var ignored = phase("entityUpdateCacheWriteThrough")) {
-          // A nested write may be followed by another update in the same transaction.
-          final boolean populateCache = !TransactionRollbackTracker.isActive();
-          PostCommitActionQueue.runOrDefer(() -> invalidateCachesAfterStore(populateCache));
+          // Both writes in the restoring PUT evict without caching an intermediate version.
+          runAfterUpdate(
+              deferRestoreSideEffects, () -> invalidateCachesAfterStore(!deferRestoreSideEffects));
         }
       }
     }
@@ -9751,7 +9774,7 @@ public abstract class EntityRepository<T extends EntityInterface> {
       // the search index. The incremental description captures the per-request change that
       // needs to be reconciled in ES even when the consolidated version doesn't change.
       if (versionChanged || entityChanged || incrementalFieldsChanged()) {
-        PostCommitActionQueue.runOrDefer(this::runUpdateReactions);
+        runAfterUpdate(deferRestoreSideEffects, this::runUpdateReactions);
       }
     }
 

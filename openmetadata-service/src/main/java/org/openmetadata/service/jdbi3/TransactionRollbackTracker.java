@@ -31,10 +31,6 @@ public final class TransactionRollbackTracker {
 
   private TransactionRollbackTracker() {}
 
-  static boolean isActive() {
-    return CURRENT.get() != null;
-  }
-
   /** Called by the SQL logger when a statement's error rolled back the whole transaction. */
   public static void recordRollback(final SQLException rollback) {
     final Attempt attempt = CURRENT.get();
