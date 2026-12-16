@@ -1058,27 +1058,38 @@ public class CreateTask implements TaskListener {
     }
   }
 
-  // The run's tasks still open in parallel branches are held across the delete, so a reviewer
-  // resolving one finishes first and the decision stands; the run then ends with the rest.
+  // The run's tasks still open in other branches are held across the delete, read again once held,
+  // so a reviewer resolving one finishes first and its decision stands, and a task that resolution
+  // opened is held too. The tasks still open are closed with the run.
   private static void endSupersededRun(
       TaskRepository taskRepository, Task prior, String mainWorkflowName) {
-    List<UUID> otherOpenTaskIds =
-        taskRepository.listOtherOpenTasksOfRun(taskRepository.hydrateStoredTask(prior)).stream()
-            .map(Task::getId)
-            .toList();
-    boolean held =
-        TaskResolutionScope.holdAllExclusively(
-            otherOpenTaskIds,
+    Task hydratedPrior = taskRepository.hydrateStoredTask(prior);
+    TaskResolutionScope.HeldTasks held =
+        TaskResolutionScope.holdAllAsReadAgain(
             () ->
-                WorkflowHandler.getInstance()
-                    .terminateWorkflowInstance(
-                        prior.getWorkflowInstanceId(), mainWorkflowName, SUPERSEDED_BY_NEWER_RUN));
-    if (!held) {
+                taskRepository.listOtherOpenTasksOfRun(hydratedPrior).stream()
+                    .map(Task::getId)
+                    .toList(),
+            otherOpenTaskIds ->
+                endRunAndCloseItsTasks(taskRepository, prior, mainWorkflowName, otherOpenTaskIds));
+    if (!held.isHeld()) {
       LOG.warn(
-          "[CreateTask] Superseded run '{}' keeps running: another server still resolves one of its tasks {}",
-          prior.getWorkflowInstanceId(),
-          otherOpenTaskIds);
+          "[CreateTask] Superseded run '{}' keeps running: another server still resolves one of its tasks",
+          prior.getWorkflowInstanceId());
     }
+  }
+
+  private static boolean endRunAndCloseItsTasks(
+      TaskRepository taskRepository,
+      Task prior,
+      String mainWorkflowName,
+      List<UUID> otherOpenTaskIds) {
+    WorkflowHandler.getInstance()
+        .terminateWorkflowInstance(
+            prior.getWorkflowInstanceId(), mainWorkflowName, SUPERSEDED_BY_NEWER_RUN);
+    otherOpenTaskIds.forEach(
+        taskId -> taskRepository.closeIfStillOpen(taskId, GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN));
+    return true;
   }
 
   /**

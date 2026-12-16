@@ -12,10 +12,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
-import java.util.function.Predicate;
-import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.FlowableObjectNotFoundException;
@@ -78,9 +75,6 @@ public class WorkflowInstanceTerminator {
 
   /** Maximum row-lock wait per statement while deleting a process. */
   public static final int DELETE_LOCK_WAIT_SECONDS = 5;
-
-  /** How often a delete takes the hold again when the open tasks change while it waits for it. */
-  static final int OPEN_TASK_HOLD_ATTEMPTS = 3;
 
   /** Postgres {@code lock_not_available}, raised when a lock_timeout expires. */
   static final String POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
@@ -241,8 +235,8 @@ public class WorkflowInstanceTerminator {
    * resolutions across the delete; one a reviewer is resolving keeps the process running.
    */
   private boolean deleteTaskProcess(TaskCloseRequest request, ClosedTaskProcess closed) {
-    HeldOpenTasks held =
-        holdOpenTasks(
+    TaskResolutionScope.HeldTasks held =
+        TaskResolutionScope.holdAllAsReadAgain(
             () ->
                 otherOpenTaskIds(
                     request,
@@ -306,8 +300,8 @@ public class WorkflowInstanceTerminator {
    */
   private boolean deleteProcessTree(
       TerminationRequest request, List<String> rootIds, List<String> processTreeIds) {
-    HeldOpenTasks held =
-        holdOpenTasks(
+    TaskResolutionScope.HeldTasks held =
+        TaskResolutionScope.holdAllAsReadAgain(
             () ->
                 taskCloser.findTaskIds(
                     collectProcessTree(rootIds, this::findChildProcessInstanceIds)),
@@ -317,42 +311,6 @@ public class WorkflowInstanceTerminator {
           TASK_RESOLVING_MESSAGE.formatted(request.workflowInstanceId()));
     }
     return held.isDone();
-  }
-
-  /** Whether the open tasks were held, and what the work done holding them returned. */
-  private record HeldOpenTasks(boolean isHeld, boolean isDone) {}
-
-  /**
-   * Holds the open tasks a process tree has, then reads them again: completing a task the hold
-   * waited for can open the next task of the run, which the work must hold and close too. When the
-   * tasks changed, the hold is let go and taken again, {@link #OPEN_TASK_HOLD_ATTEMPTS} times at
-   * most; tasks that still change after that are left as if one of them were being resolved.
-   */
-  private HeldOpenTasks holdOpenTasks(
-      Supplier<List<UUID>> readOpenTaskIds, Predicate<List<UUID>> work) {
-    HeldOpenTasks held = new HeldOpenTasks(false, false);
-    boolean isSettled = false;
-    for (int attempt = 0; attempt < OPEN_TASK_HOLD_ATTEMPTS && !isSettled; attempt++) {
-      List<UUID> heldTaskIds = readOpenTaskIds.get();
-      AtomicReference<Boolean> isDone = new AtomicReference<>();
-      boolean isHeld =
-          TaskResolutionScope.holdAllExclusively(
-              heldTaskIds, () -> runIfStillOpen(readOpenTaskIds, heldTaskIds, work, isDone));
-      isSettled = !isHeld || isDone.get() != null;
-      held = new HeldOpenTasks(isHeld && isDone.get() != null, Boolean.TRUE.equals(isDone.get()));
-    }
-    return held;
-  }
-
-  private static void runIfStillOpen(
-      Supplier<List<UUID>> readOpenTaskIds,
-      List<UUID> heldTaskIds,
-      Predicate<List<UUID>> work,
-      AtomicReference<Boolean> isDone) {
-    List<UUID> openTaskIds = readOpenTaskIds.get();
-    if (heldTaskIds.containsAll(openTaskIds)) {
-      isDone.set(work.test(openTaskIds));
-    }
   }
 
   private boolean deleteThenCloseTasks(

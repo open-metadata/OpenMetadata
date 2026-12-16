@@ -15,6 +15,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.exception.TaskStateConflictException;
 
@@ -135,6 +137,46 @@ public final class TaskResolutionScope implements AutoCloseable {
     final List<UUID> toHold =
         taskIds.stream().distinct().filter(id -> !isHeldByThisThread(id)).sorted().toList();
     return claimInOrder(toHold, 0, System.nanoTime() + wait.toNanos(), action);
+  }
+
+  /** How often {@link #holdAllAsReadAgain} takes the hold again when the tasks change meanwhile. */
+  static final int HOLD_AS_READ_ATTEMPTS = 3;
+
+  /** Whether the tasks were held, and what the work done holding them returned. */
+  public record HeldTasks(boolean isHeld, boolean isDone) {}
+
+  /**
+   * Holds the tasks {@code readTaskIds} returns, as {@link #holdAllExclusively} does, then reads
+   * them again and runs {@code work} with them: completing a task the hold waited for can open the
+   * next task of its run, which the work must hold too. When they changed, the hold is let go and
+   * taken again, {@link #HOLD_AS_READ_ATTEMPTS} times at most; tasks that still change after that
+   * are left as if one of them were being resolved.
+   */
+  public static HeldTasks holdAllAsReadAgain(
+      final Supplier<List<UUID>> readTaskIds, final Predicate<List<UUID>> work) {
+    HeldTasks held = new HeldTasks(false, false);
+    boolean isSettled = false;
+    for (int attempt = 0; attempt < HOLD_AS_READ_ATTEMPTS && !isSettled; attempt++) {
+      final List<UUID> heldTaskIds = readTaskIds.get();
+      final AtomicReference<Boolean> isDone = new AtomicReference<>();
+      final boolean isHeld =
+          holdAllExclusively(
+              heldTaskIds, () -> runIfUnchanged(readTaskIds, heldTaskIds, work, isDone));
+      isSettled = !isHeld || isDone.get() != null;
+      held = new HeldTasks(isHeld && isDone.get() != null, Boolean.TRUE.equals(isDone.get()));
+    }
+    return held;
+  }
+
+  private static void runIfUnchanged(
+      final Supplier<List<UUID>> readTaskIds,
+      final List<UUID> heldTaskIds,
+      final Predicate<List<UUID>> work,
+      final AtomicReference<Boolean> isDone) {
+    final List<UUID> taskIds = readTaskIds.get();
+    if (heldTaskIds.containsAll(taskIds)) {
+      isDone.set(work.test(taskIds));
+    }
   }
 
   /**

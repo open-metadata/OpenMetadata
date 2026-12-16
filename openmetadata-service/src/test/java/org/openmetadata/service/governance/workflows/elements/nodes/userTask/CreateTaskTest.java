@@ -31,6 +31,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.governance.workflows.Workflow.SUPERSEDED_BY_NEWER_RUN;
+import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -1195,9 +1196,11 @@ class CreateTaskTest {
           return Optional.of(() -> {});
         });
     try {
-      WorkflowHandler workflows = runSupersededRunTermination(List.of(sibling));
+      SupersededRun run = runSupersededRunTermination(List.of(sibling));
 
-      verify(workflows).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
+      verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
+      verify(run.tasks())
+          .closeIfStillOpen(sibling.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
       assertTrue(locked.contains(sibling.getId()), locked.toString());
     } finally {
       TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
@@ -1211,9 +1214,9 @@ class CreateTaskTest {
         (taskId, wait) ->
             taskId.equals(sibling.getId()) ? Optional.empty() : Optional.of(() -> {}));
     try {
-      WorkflowHandler workflows = runSupersededRunTermination(List.of(sibling));
+      SupersededRun run = runSupersededRunTermination(List.of(sibling));
 
-      verify(workflows, never()).terminateWorkflowInstance(any(), any(), any());
+      verify(run.workflows(), never()).terminateWorkflowInstance(any(), any(), any());
     } finally {
       TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
     }
@@ -1221,15 +1224,41 @@ class CreateTaskTest {
 
   @Test
   void aSupersededRunWithNoOtherOpenTaskIsEnded() throws Exception {
-    WorkflowHandler workflows = runSupersededRunTermination(List.of());
+    SupersededRun run = runSupersededRunTermination(List.of());
 
-    verify(workflows).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
+    verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
   }
+
+  @Test
+  void aTaskTheOtherBranchOpensWhileTheSupersedeWaitsIsHeldAndClosedWithTheRun() throws Exception {
+    Task resolvedMeanwhile = openApprovalOf(UUID.randomUUID());
+    Task openedMeanwhile = openApprovalOf(UUID.randomUUID());
+    List<UUID> locked = new CopyOnWriteArrayList<>();
+    TaskResolutionScope.useTaskLocks(
+        (taskId, wait) -> {
+          locked.add(taskId);
+          return Optional.of(() -> {});
+        });
+    try {
+      SupersededRun run =
+          runSupersededRunTermination(List.of(resolvedMeanwhile), List.of(openedMeanwhile));
+
+      verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
+      verify(run.tasks())
+          .closeIfStillOpen(openedMeanwhile.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
+      assertTrue(locked.contains(openedMeanwhile.getId()), locked.toString());
+    } finally {
+      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
+    }
+  }
+
+  private record SupersededRun(WorkflowHandler workflows, TaskRepository tasks) {}
 
   // Supersedes an open prior, then runs the async termination the supersede dispatches, with the
   // prior Cancelled and its run still holding otherOpenTasks.
-  private static WorkflowHandler runSupersededRunTermination(List<Task> otherOpenTasks)
-      throws Exception {
+  @SafeVarargs
+  private static SupersededRun runSupersededRunTermination(
+      List<Task> otherOpenTasks, List<Task>... laterReads) throws Exception {
     UUID workflowDefinitionId = UUID.randomUUID();
     Task prior = openApprovalOf(workflowDefinitionId);
     Task cancelled = openApprovalOf(workflowDefinitionId).withId(prior.getId());
@@ -1241,7 +1270,7 @@ class CreateTaskTest {
         .thenReturn(true);
     when(taskRepository.findCommittedTask(prior.getId())).thenReturn(cancelled);
     when(taskRepository.hydrateStoredTask(cancelled)).thenReturn(cancelled);
-    when(taskRepository.listOtherOpenTasksOfRun(cancelled)).thenReturn(otherOpenTasks);
+    when(taskRepository.listOtherOpenTasksOfRun(cancelled)).thenReturn(otherOpenTasks, laterReads);
     AsyncService asyncService = Mockito.mock(AsyncService.class);
     List<Callable<?>> dispatched = new ArrayList<>();
     when(asyncService.submitDatabaseTask(any(), anyString(), any()))
@@ -1264,7 +1293,7 @@ class CreateTaskTest {
       }
     }
     assertEquals(1, dispatched.size());
-    return workflows;
+    return new SupersededRun(workflows, taskRepository);
   }
 
   @Test
