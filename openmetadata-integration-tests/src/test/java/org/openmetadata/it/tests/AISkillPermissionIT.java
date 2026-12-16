@@ -123,6 +123,66 @@ class AISkillPermissionIT extends McpTestBase {
   }
 
   @Test
+  void skillAuditUsesCurrentPackagePermissionForRecordedChanges(TestNamespace ns) throws Exception {
+    final String reader =
+        bot(
+            ns,
+            List.of(
+                grant("discover", Entity.AI_SKILL, MetadataOperation.VIEW_BASIC),
+                grant("detail", Entity.AI_SKILL, MetadataOperation.VIEW_ALL)
+                    .withCondition("matchAnyTag('PII.Sensitive')")));
+    final CreateAISkill request = definition(ns);
+    final AISkill skill = ns.trackRoot(Entity.AI_SKILL, post(SKILLS, request, AISkill.class));
+    final String audit = "audit/logs?entityType=aiSkill&entityFQN=" + skill.getFullyQualifiedName();
+    final String original = skill.getInstructions();
+    final String revision = ns.shortPrefix("revised_body");
+    final String file = skill.getFiles().getFirst().getContent();
+    final String description = ns.shortPrefix("audit_description");
+    put(SKILLS, request.withDescription(description).withInstructions(revision), AISkill.class);
+
+    await()
+        .atMost(Duration.ofSeconds(45))
+        .untilAsserted(
+            () ->
+                assertThat(read(audit, authToken).path("data").toString())
+                    .contains(description, original, revision, file));
+    final JsonNode entries = read(audit, reader).path("data");
+    assertThat(entries.toString()).contains(description).doesNotContain(original, revision, file);
+    assertThat(entries.findValuesAsText("rawEventJson")).anyMatch(raw -> raw.contains(description));
+    assertThat(entries.findValuesAsText("summary"))
+        .anyMatch(summary -> summary.contains(description));
+
+    patch(
+        SKILLS + "/" + skill.getId(),
+        """
+        [{"op":"add","path":"/tags","value":[{"tagFQN":"PII.Sensitive"}]}]
+        """);
+    assertThat(read(audit, reader).path("data").toString())
+        .contains(description, original, revision, file);
+
+    assertThat(deleteResponse(SKILLS + "/" + skill.getId() + "?hardDelete=true").statusCode())
+        .isBetween(200, 299);
+    final AISkill replacement =
+        ns.trackRoot(
+            Entity.AI_SKILL,
+            post(
+                SKILLS,
+                definition(ns)
+                    .withName(skill.getName())
+                    .withInstructions(ns.shortPrefix("replacement"))
+                    .withFiles(List.of())
+                    .withTags(List.of(new TagLabel().withTagFQN("PII.Sensitive"))),
+                AISkill.class));
+    await()
+        .atMost(Duration.ofSeconds(45))
+        .untilAsserted(
+            () ->
+                assertThat(read(audit, reader).path("data").toString())
+                    .contains(replacement.getInstructions())
+                    .doesNotContain(original, revision, file));
+  }
+
+  @Test
   void metadataPutPreservesMaskedInstructionsAndFiles(TestNamespace ns) throws Exception {
     final String editor =
         bot(
@@ -295,6 +355,23 @@ class AISkillPermissionIT extends McpTestBase {
     assertThat(read(version, editor).toString())
         .contains(skill.getName())
         .doesNotContain(agentId, assetId);
+
+    final String audit = "audit/logs?entityType=aiSkill&entityFQN=" + skill.getFullyQualifiedName();
+    final String visibleId = visible.getId().toString();
+    await()
+        .atMost(Duration.ofSeconds(45))
+        .untilAsserted(
+            () ->
+                assertThat(read(audit, authToken).path("data").toString())
+                    .contains(agentId, assetId, visibleId));
+    assertThat(read(audit, editor).path("data").toString())
+        .contains(skill.getInstructions(), visibleId)
+        .doesNotContain(agentId, assetId);
+    assertThat(deleteResponse("tables/" + visibleId + "?hardDelete=true").statusCode())
+        .isBetween(200, 299);
+    assertThat(read(audit, editor).path("data").toString())
+        .contains(skill.getInstructions())
+        .doesNotContain(agentId, assetId, visibleId);
   }
 
   @Test
