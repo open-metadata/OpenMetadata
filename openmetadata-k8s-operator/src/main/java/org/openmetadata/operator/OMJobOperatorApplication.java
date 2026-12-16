@@ -66,15 +66,18 @@ public class OMJobOperatorApplication {
   /**
    * Parses {@code WATCH_NAMESPACES}: a comma-separated list of namespaces, or {@code ALL}. Returns
    * an empty set when every namespace should be watched (unset, blank, or {@code ALL}).
+   *
+   * <p>{@code ALL} is case-sensitive because the Helm chart's RBAC template compares it the same
+   * way: for {@code all} the chart grants access only in a namespace named {@code all}, so
+   * watching every namespace would leave the operator without permission to start.
    */
-  static Set<String> parseWatchNamespaces(String raw) {
-    if (raw == null || raw.isBlank() || ALL_NAMESPACES.equalsIgnoreCase(raw.trim())) {
-      return Set.of();
-    }
-    Set<String> namespaces = new LinkedHashSet<>();
-    for (String namespace : raw.split(",")) {
-      if (!namespace.isBlank()) {
-        namespaces.add(namespace.trim());
+  static Set<String> parseWatchNamespaces(final String raw) {
+    final Set<String> namespaces = new LinkedHashSet<>();
+    if (raw != null && !ALL_NAMESPACES.equals(raw.trim())) {
+      for (final String namespace : raw.split(",")) {
+        if (!namespace.isBlank()) {
+          namespaces.add(namespace.trim());
+        }
       }
     }
     return Collections.unmodifiableSet(namespaces);
@@ -82,8 +85,10 @@ public class OMJobOperatorApplication {
 
   @SafeVarargs
   static void registerReconcilers(
-      Operator operator, Set<String> namespaces, Reconciler<? extends HasMetadata>... reconcilers) {
-    for (Reconciler<? extends HasMetadata> reconciler : reconcilers) {
+      final Operator operator,
+      final Set<String> namespaces,
+      final Reconciler<? extends HasMetadata>... reconcilers) {
+    for (final Reconciler<? extends HasMetadata> reconciler : reconcilers) {
       if (namespaces.isEmpty()) {
         operator.register(reconciler);
       } else {
@@ -110,9 +115,9 @@ public class OMJobOperatorApplication {
       ApiClient client = Config.defaultClient();
       Configuration.setDefaultApiClient(client);
 
-      String watchNamespacesEnv = System.getenv("WATCH_NAMESPACES");
+      final String watchNamespacesEnv = System.getenv("WATCH_NAMESPACES");
       LOG.info("WATCH_NAMESPACES environment variable: {}", watchNamespacesEnv);
-      Set<String> watchNamespaces = parseWatchNamespaces(watchNamespacesEnv);
+      final Set<String> watchNamespaces = parseWatchNamespaces(watchNamespacesEnv);
 
       ConfigurationService configuration =
           ConfigurationService.newOverriddenConfigurationService(

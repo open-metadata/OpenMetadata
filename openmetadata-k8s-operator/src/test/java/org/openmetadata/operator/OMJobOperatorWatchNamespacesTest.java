@@ -13,18 +13,18 @@
 
 package org.openmetadata.operator;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.operator.OMJobOperatorApplication.parseWatchNamespaces;
 import static org.openmetadata.operator.OMJobOperatorApplication.registerReconcilers;
 import static org.openmetadata.operator.fixtures.ServerShapedOMJobs.serverShapedOMJob;
 
+import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.javaoperatorsdk.operator.Operator;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,11 +32,21 @@ import org.openmetadata.operator.config.OperatorConfig;
 import org.openmetadata.operator.controller.CronOMJobReconciler;
 import org.openmetadata.operator.controller.OMJobReconciler;
 import org.openmetadata.operator.fixtures.InMemoryKubernetes;
+import org.openmetadata.operator.model.CronOMJobResource;
+import org.openmetadata.operator.model.CronOMJobSpec;
 import org.openmetadata.operator.model.OMJobResource;
 
 class OMJobOperatorWatchNamespacesTest {
 
+  private static final String FIRST_LISTED = "team-a";
+  private static final String SECOND_LISTED = "team-b";
+  private static final String UNLISTED = "team-c";
+  private static final String WATCHED = FIRST_LISTED + "," + SECOND_LISTED;
+  private static final String EVERY_MINUTE = "* * * * *";
   private static final Duration REACT_TIMEOUT = Duration.ofSeconds(15);
+  // The unlisted namespace's resource is created first, so a watch on it would already have
+  // acted by the time both listed namespaces have.
+  private static final Duration QUIET_PERIOD = Duration.ofSeconds(2);
 
   private InMemoryKubernetes kubernetes;
   private Operator operator;
@@ -64,55 +74,73 @@ class OMJobOperatorWatchNamespacesTest {
     assertEquals(Set.of(), parseWatchNamespaces(""));
     assertEquals(Set.of(), parseWatchNamespaces("  "));
     assertEquals(Set.of(), parseWatchNamespaces("ALL"));
-    assertEquals(Set.of(), parseWatchNamespaces(" all "));
+    assertEquals(Set.of(), parseWatchNamespaces(" ALL "));
+  }
+
+  @Test
+  void parseReadsLowercaseAllAsANamespaceLikeTheHelmChart() {
+    assertEquals(Set.of("all"), parseWatchNamespaces("all"));
   }
 
   @Test
   void parseKeepsEveryListedNamespace() {
-    assertEquals(List.of("team-a"), List.copyOf(parseWatchNamespaces("team-a")));
+    assertEquals(List.of(FIRST_LISTED), List.copyOf(parseWatchNamespaces(FIRST_LISTED)));
     assertEquals(
-        List.of("team-a", "team-b", "team-c"),
-        List.copyOf(parseWatchNamespaces(" team-a, team-b ,,team-c,team-a ")));
+        List.of(FIRST_LISTED, SECOND_LISTED, UNLISTED),
+        List.copyOf(
+            parseWatchNamespaces(
+                " "
+                    + FIRST_LISTED
+                    + ", "
+                    + SECOND_LISTED
+                    + " ,,"
+                    + UNLISTED
+                    + ","
+                    + FIRST_LISTED)));
   }
 
   @Test
-  void reconcilesOMJobsInEveryListedNamespaceAndNoOthers() throws InterruptedException {
-    OperatorConfig config = new OperatorConfig();
+  void reconcilesOMJobsInEveryListedNamespaceAndNoOthers() {
     registerReconcilers(
-        operator,
-        parseWatchNamespaces("team-a,team-b"),
-        new OMJobReconciler(config),
-        new CronOMJobReconciler(config));
+        operator, parseWatchNamespaces(WATCHED), new OMJobReconciler(new OperatorConfig()));
     operator.start();
 
-    createOMJob("unwatched", "team-c");
-    createOMJob("second-listed", "team-b");
-    createOMJob("first-listed", "team-a");
+    createOMJob("unlisted", UNLISTED);
+    createOMJob("second-listed", SECOND_LISTED);
+    createOMJob("first-listed", FIRST_LISTED);
 
-    assertTrue(
-        awaitPods("team-a", REACT_TIMEOUT),
-        "OMJob in the first listed namespace was not reconciled");
-    assertTrue(
-        awaitPods("team-b", REACT_TIMEOUT),
-        "OMJob in the second listed namespace was not reconciled");
-    // team-c was created first, so by now a watch on it would already have produced a pod.
-    assertFalse(
-        awaitPods("team-c", Duration.ofSeconds(2)),
-        "OMJob outside the watched namespaces was reconciled");
+    awaitNonEmpty(() -> kubernetes.podNames(FIRST_LISTED));
+    awaitNonEmpty(() -> kubernetes.podNames(SECOND_LISTED));
+    awaitStaysEmpty(() -> kubernetes.podNames(UNLISTED));
   }
 
   @Test
-  void emptyNamespaceSetWatchesAllNamespaces() throws InterruptedException {
+  void schedulesCronOMJobsInEveryListedNamespaceAndNoOthers() {
+    registerReconcilers(
+        operator, parseWatchNamespaces(WATCHED), new CronOMJobReconciler(new OperatorConfig()));
+    operator.start();
+
+    createCronOMJob("unlisted", UNLISTED);
+    createCronOMJob("second-listed", SECOND_LISTED);
+    createCronOMJob("first-listed", FIRST_LISTED);
+
+    awaitNonEmpty(() -> omJobNames(FIRST_LISTED));
+    awaitNonEmpty(() -> omJobNames(SECOND_LISTED));
+    awaitStaysEmpty(() -> omJobNames(UNLISTED));
+  }
+
+  @Test
+  void emptyNamespaceSetWatchesAllNamespaces() {
     registerReconcilers(operator, Set.of(), new OMJobReconciler(new OperatorConfig()));
     operator.start();
 
-    createOMJob("anywhere", "team-z");
+    createOMJob("anywhere", UNLISTED);
 
-    assertTrue(awaitPods("team-z", REACT_TIMEOUT));
+    awaitNonEmpty(() -> kubernetes.podNames(UNLISTED));
   }
 
-  private void createOMJob(String name, String namespace) {
-    OMJobResource omJob = serverShapedOMJob(name);
+  private void createOMJob(final String name, final String namespace) {
+    final OMJobResource omJob = serverShapedOMJob(name);
     omJob.getMetadata().setNamespace(namespace);
     omJob.getMetadata().setUid(null);
     omJob.setStatus(null);
@@ -124,14 +152,41 @@ class OMJobOperatorWatchNamespacesTest {
         .create();
   }
 
-  private boolean awaitPods(String namespace, Duration timeout) throws InterruptedException {
-    Instant deadline = Instant.now().plus(timeout);
-    while (Instant.now().isBefore(deadline)) {
-      if (!kubernetes.podNames(namespace).isEmpty()) {
-        return true;
-      }
-      Thread.sleep(100);
-    }
-    return false;
+  private void createCronOMJob(final String name, final String namespace) {
+    final CronOMJobSpec spec = new CronOMJobSpec();
+    spec.setSchedule(EVERY_MINUTE);
+    spec.setOmJobSpec(serverShapedOMJob(name).getSpec());
+    final CronOMJobResource cronOMJob = new CronOMJobResource();
+    cronOMJob.setMetadata(new ObjectMetaBuilder().withName(name).withNamespace(namespace).build());
+    cronOMJob.setSpec(spec);
+    kubernetes
+        .client()
+        .resources(CronOMJobResource.class)
+        .inNamespace(namespace)
+        .resource(cronOMJob)
+        .create();
+  }
+
+  private List<String> omJobNames(final String namespace) {
+    return kubernetes
+        .client()
+        .resources(OMJobResource.class)
+        .inNamespace(namespace)
+        .list()
+        .getItems()
+        .stream()
+        .map(omJob -> omJob.getMetadata().getName())
+        .toList();
+  }
+
+  private static void awaitNonEmpty(final Callable<List<String>> names) {
+    await().atMost(REACT_TIMEOUT).until(() -> !names.call().isEmpty());
+  }
+
+  private static void awaitStaysEmpty(final Callable<List<String>> names) {
+    await()
+        .during(QUIET_PERIOD)
+        .atMost(QUIET_PERIOD.plusSeconds(1))
+        .until(() -> names.call().isEmpty());
   }
 }
