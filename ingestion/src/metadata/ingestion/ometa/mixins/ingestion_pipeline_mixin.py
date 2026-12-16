@@ -27,9 +27,6 @@ from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipel
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpoint import (
     IngestionPipelineCheckpoint,
 )
-from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpointSummary import (
-    IngestionPipelineCheckpointSummary,
-)
 from metadata.generated.schema.entity.services.ingestionPipelines.pipelineServiceClientResponse import (
     PipelineServiceClientResponse,
 )
@@ -185,10 +182,6 @@ class OMetaIngestionPipelineMixin:
         if not isinstance(response, dict):
             raise TypeError("Checkpoint response must be an object")
         return response
-
-    def get_checkpoint_summary(self, fqn: str, run_id: str) -> IngestionPipelineCheckpointSummary:
-        response = self._checkpoint_request("GET", fqn, run_id, "summary", timeout=(3, 60))
-        return IngestionPipelineCheckpointSummary.model_validate(response)
 
     def lookup_checkpoints(
         self, fqn: str, run_id: str, entity_type: str, entity_ids: list[str]

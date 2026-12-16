@@ -296,18 +296,6 @@ class CheckpointCatalog:
     def __init__(self):
         self.rows = {}
 
-    def get_checkpoint_summary(self, fqn, run_id):
-        from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpointSummary import (
-            IngestionPipelineCheckpointSummary,
-        )
-
-        warnings = {}
-        rows = [row for row in self.rows.values() if str(row.runId.root) == run_id]
-        for row in rows:
-            for name, count in row.warnings.model_dump().items():
-                warnings[name] = warnings.get(name, 0) + count
-        return IngestionPipelineCheckpointSummary.model_validate({"completedCount": len(rows), "warnings": warnings})
-
     def lookup_checkpoints(self, fqn, run_id, entity_type, ids):
         from uuid import UUID
 
@@ -343,8 +331,6 @@ def checkpoint_workflow(catalog, tables, run_id, classification=False):
     workflow.steps = tuple(steps.values())
     workflow._recovery = ClassificationRecovery(workflow, {"source": workflow.source, **steps})
     workflow.source.checkpoint_batch = workflow._recovery.batch
-    with patch.object(workflow, "set_ingestion_pipeline_status"):
-        workflow._recovery.restore()
     return workflow
 
 
@@ -358,8 +344,8 @@ def test_restart_retries_returned_sink_failure_and_restores_completed_outcomes()
     first.execute_internal()
     assert set(catalog.rows) == {tables[0].id.root, tables[2].id.root}
     replacement = checkpoint_workflow(catalog, list(reversed(tables)), run_id)
-    assert replacement.source.status.counts()["records"] == 2
-    assert replacement.source.progress_tracking.registry.assets_ingested() == 2
+    assert replacement.source.status.counts()["records"] == 0
+    assert replacement.source.progress_tracking.registry.assets_ingested() == 0
     replacement.execute_internal()
     assert replacement.steps[0].received == [tables[1].id.root]
     assert len(catalog.rows) == 3
@@ -389,23 +375,22 @@ def test_missing_result_without_errors_is_retried():
     assert retry.steps[0].received == [tables[0].id.root]
 
 
-def test_failed_summary_falls_back_to_batches_without_double_counting():
+def test_batch_lookup_restores_warnings_and_counts_once():
     tables = [sample_record().entity for _ in range(2)]
     catalog = CheckpointCatalog()
     run_id = uuid4()
     first = checkpoint_workflow(catalog, tables, run_id)
     first.steps[-1].warned = {tables[0].id.root}
     first.execute_internal()
-    with patch.object(catalog, "get_checkpoint_summary", side_effect=TimeoutError):
-        retry = checkpoint_workflow(catalog, tables, run_id)
-        retry.execute_internal()
+    retry = checkpoint_workflow(catalog, tables, run_id)
+    retry.execute_internal()
     assert retry.steps[0].received == []
     assert retry.source.status.counts()["records"] == 2
     assert retry.steps[-1].status.counts()["warnings"] == 1
     assert retry.source.progress_tracking.registry.assets_ingested() == 2
 
 
-def test_failed_lookup_still_saves_replayed_tables_without_crediting_again():
+def test_failed_lookup_counts_and_saves_replayed_tables_once():
     tables = [sample_record().entity for _ in range(2)]
     catalog = CheckpointCatalog()
     run_id = uuid4()
@@ -416,8 +401,8 @@ def test_failed_lookup_still_saves_replayed_tables_without_crediting_again():
         retry = checkpoint_workflow(catalog, tables, run_id)
         retry.execute_internal()
     assert retry.steps[0].received == [table.id.root for table in tables]
-    assert retry.source.progress_tracking.registry.assets_ingested() == 1
-    assert retry.source.progress_tracking.registry.global_counters() == [("Table", 1, None)]
+    assert retry.source.progress_tracking.registry.assets_ingested() == 2
+    assert retry.source.progress_tracking.registry.global_counters() == [("Table", 2, 2)]
     assert set(catalog.rows) == {table.id.root for table in tables}
     assert all(row.warnings.model_dump() == {} for row in catalog.rows.values())
 
@@ -466,7 +451,6 @@ def test_checkpoint_outage_does_not_hide_locally_completed_assets():
     tables = [sample_record().entity for _ in range(3)]
     catalog = CheckpointCatalog()
     with (
-        patch.object(catalog, "get_checkpoint_summary", side_effect=TimeoutError),
         patch.object(
             catalog,
             "lookup_checkpoints",
@@ -488,6 +472,7 @@ def test_restored_status_snapshot_separates_distinct_assets_from_emissions():
     first.steps[0].failed = {tables[0].id.root}
     first.execute_internal()
     replacement = checkpoint_workflow(catalog, tables, run_id)
+    replacement.source.checkpoint_batch(tables)
     snapshot = replacement.build_ingestion_status().root
     assert snapshot[0].records == 1
     assert snapshot[0].progress["Table"].processed == 1
@@ -585,3 +570,23 @@ def test_checkpoint_lookups_continue_after_consecutive_failures():
 
     assert attempts == 3
     assert replacement.steps[0].received == [table.id.root for table in tables[:200]]
+
+
+def test_failed_lookup_does_not_inflate_success_from_previous_markers():
+    tables = [sample_record().entity for _ in range(100)]
+    catalog = CheckpointCatalog()
+    run_id = uuid4()
+    failures = {table.id.root for table in tables[:25]}
+    first = checkpoint_workflow(catalog, tables, run_id)
+    first.steps[0].failed = failures
+    first.execute_internal()
+    assert len(catalog.rows) == 75
+    with patch.object(catalog, "lookup_checkpoints", side_effect=TimeoutError):
+        replacement = checkpoint_workflow(catalog, tables, run_id)
+        replacement.steps[0].failed = failures
+        replacement.execute_internal()
+    assert replacement.steps[0].status.counts()["records"] == 75
+    assert replacement.steps[0].status.calculate_success() == 75
+    assert not replacement._step_meets_success_threshold(replacement.steps[0])
+    assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 75, 100)]
+    assert len(catalog.rows) == 75

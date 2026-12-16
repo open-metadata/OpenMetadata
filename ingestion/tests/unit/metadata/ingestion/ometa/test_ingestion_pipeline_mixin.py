@@ -133,12 +133,6 @@ def test_checkpoint_models_parse_server_scalar_counts():
     checkpoint = client.lookup_checkpoints("svc.pipe", RUN_ID, "table", [PIPELINE_ID])
     assert checkpoint[next(iter(checkpoint))].warnings.root["sampler"] == 2
 
-    client.client._request.return_value = {"completedCount": "98", "warnings": {"sampler": "2"}}
-    summary = client.get_checkpoint_summary("svc.pipe", RUN_ID)
-    assert summary.completedCount == 98
-    assert summary.warnings.root["sampler"] == 2
-    assert client.client._request.call_args.kwargs["timeout"] == (3, 60)
-
 
 def test_checkpoint_lookup_rejects_oversized_requests_before_http():
     import pytest

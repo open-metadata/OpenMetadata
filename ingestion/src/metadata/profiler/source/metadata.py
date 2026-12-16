@@ -129,7 +129,7 @@ class OpenMetadataSource(Source):
             global_profiler_config,
             self.status,
             self.progress_tracking.manual,
-            checkpoint_batch=getattr(self, "checkpoint_batch", None),
+            checkpoint_batch=self.checkpoint_batch,
         )
         yield from entity_fetcher.fetch()
 

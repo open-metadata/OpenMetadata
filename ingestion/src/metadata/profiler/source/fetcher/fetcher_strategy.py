@@ -363,7 +363,7 @@ class DatabaseFetcherStrategy(FetcherStrategy):
 
     def fetch(self) -> Iterator[Either[ProfilerSourceAndEntity]]:
         """Fetch database entity"""
-        checkpoint_batch = getattr(self, "checkpoint_batch", None)
+        checkpoint_batch = self.checkpoint_batch
         inventory = 0
         single_database = checkpoint_batch is None or self._single_database_inventory()
         for database in self._get_database_entities():

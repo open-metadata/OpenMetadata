@@ -219,6 +219,11 @@ class ProgressRegistry:
                 counters.append((type_, counter.done, total))
             return counters
 
+    def restored_counts(self) -> dict[str, int]:
+        """Recovered subsets for live progress reporting, keyed by entity type."""
+        with self._lock:
+            return {type_: counter.restored for type_, counter in self._global.items() if counter.restored}
+
     def eta_seconds(self) -> int | None:
         """Overall run ETA in seconds from the driver counter's cumulative rate:
         ``elapsed * (total - done) / done``. ``None`` during warm-up (``done ==

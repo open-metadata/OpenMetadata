@@ -265,6 +265,7 @@ class WorkflowStatusMixin:
             ):
                 registry = self._find_progress_registry()
                 progress_data = registry.sse_payload() if registry is not None else None
+                restored = registry.restored_counts() if registry is not None else {}
                 counters = registry.global_counters() if registry is not None else []
                 eta_seconds = registry.eta_seconds() if registry is not None else None
                 total_assets = registry.assets_ingested() if registry is not None else None
@@ -275,7 +276,13 @@ class WorkflowStatusMixin:
                     updateType=update_type,
                     progress=progress_data if progress_data else None,  # pyright: ignore[reportArgumentType]
                     globalCounters=[  # pyright: ignore[reportArgumentType]
-                        {"entityType": type_, "done": done, "total": total} for type_, done, total in counters
+                        {
+                            "entityType": type_,
+                            "done": done,
+                            "total": total,
+                            **({"restored": restored[type_]} if type_ in restored else {}),
+                        }
+                        for type_, done, total in counters
                     ],
                     estimatedSecondsRemaining=eta_seconds,
                     totalAssetsIngested=total_assets,

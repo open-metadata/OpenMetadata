@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from metadata.generated.schema.entity.data.table import Table
-from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import PipelineState
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpoint import (
     IngestionPipelineCheckpoint,
 )
@@ -59,6 +58,8 @@ _Response = TypeVar("_Response")
 class AutoClassificationWorkflow(ProfilerWorkflow):
     """Auto Classification workflow implementation. Based on the Profiler logic with different steps"""
 
+    _recovery: "ClassificationRecovery | None" = None
+
     @property
     def _checkpoint_configured(self) -> bool:
         return bool(
@@ -69,7 +70,7 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
 
     @property
     def preserve_running_status(self) -> bool:
-        # Checkpoint restoration republishes running status, which would otherwise set an end date.
+        # The initial running update on a replacement runner would otherwise set an end date.
         # Remove this opt-in once WorkflowStatusMixin clears endDate on all running updates.
         return bool(self._checkpoint_configured and self.config.sink and self.config.sink.type == "metadata-rest")
 
@@ -111,10 +112,9 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
         if self._checkpoint_configured and isinstance(sink, MetadataRestSink):
             self._recovery = ClassificationRecovery(self, {"source": self.source, **steps})
             cast("OpenMetadataSource", self.source).checkpoint_batch = self._recovery.batch
-            self._recovery.restore()
 
     def _process_record(self, record: Entity | None) -> Entity | None:
-        recovery = getattr(self, "_recovery", None)
+        recovery = self._recovery
         if recovery is None:
             return super()._process_record(record)
         if record is None:
@@ -135,7 +135,7 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
 
     def build_ingestion_status(self) -> IngestionStatus:
         status = super().build_ingestion_status()
-        if getattr(self, "_recovery", None) is not None and status.root:
+        if self._recovery is not None and status.root:
             for name, done, total in cast(
                 "OpenMetadataSource", self.source
             ).progress_tracking.registry.global_counters():
@@ -172,8 +172,6 @@ class ClassificationRecovery:
     def __init__(self, workflow: AutoClassificationWorkflow, steps: dict[str, Step]) -> None:
         self.workflow = workflow
         self.steps = steps
-        self.summary_loaded = False
-        self.restored_completed = 0
         self.progress = cast("OpenMetadataSource", workflow.source).progress_tracking.manual
         self.progress.set_total("Table", None)
 
@@ -184,22 +182,8 @@ class ClassificationRecovery:
             logger.info("Checkpoint %s unavailable; recovery coverage is reduced: %s", operation, exc)
             return None
 
-    def add_counts(self, completed: int, warnings: dict[str, int]) -> None:
-        for name, step in self.steps.items():
-            step.status.add_prior_counts(completed, warnings.get(name, 0))
-
-    def restore(self) -> None:
-        summary = self.call("summary", self.workflow.metadata.get_checkpoint_summary)
-        if summary is not None:
-            self.summary_loaded = True
-            self.restored_completed = summary.completedCount
-            self.add_counts(summary.completedCount, summary.warnings.model_dump())
-            self.progress.track_asset("Table", summary.completedCount, restored=True)
-            self.workflow.set_ingestion_pipeline_status(PipelineState.running, self.workflow.build_ingestion_status())
-
     def batch(self, tables: list[Table]) -> list[Table]:
-        completed = {}
-        self.lookup_available = True
+        completed: set[UUID] = set()
         for offset in range(0, len(tables), 100):
             rows = self.call(
                 "lookup",
@@ -207,21 +191,17 @@ class ClassificationRecovery:
                 "table",
                 [model_str(table.id) for table in tables[offset : offset + 100]],
             )
-            if rows is None:
-                self.lookup_available = False
-            else:
-                completed.update(rows)
-        if not self.summary_loaded:
-            for previous in completed.values():
-                self.add_counts(1, previous.warnings.model_dump())
-                self.progress.track_asset("Table", restored=True)
+            if rows is not None:
+                for entity_id, previous in rows.items():
+                    completed.add(entity_id)
+                    warnings = previous.warnings.model_dump()
+                    for name, step in self.steps.items():
+                        step.status.add_prior_counts(1, warnings.get(name, 0))
+                    self.progress.track_asset("Table", restored=True)
         return [table for table in tables if table.id.root not in completed]
 
     def finish(self, entity_id: UUID, warnings: dict[str, int]) -> None:
-        if self.lookup_available or self.restored_completed == 0:
-            self.progress.track_asset("Table")
-        else:
-            self.progress.mark_inventory_incomplete("Table")
+        self.progress.track_asset("Table")
         try:
             checkpoint = IngestionPipelineCheckpoint.model_validate(
                 {

@@ -331,9 +331,11 @@ def test_restart_uses_persisted_table_outcomes(
         workflows.append(first)
         process_record = first._process_record
         processed = 0
+        table_ids = []
 
         def interrupt_after_tables(record):
             nonlocal processed
+            table_ids.append(str(record.entity.id.root))
             result = process_record(record)
             processed += 1
             if processed == 2:
@@ -347,8 +349,11 @@ def test_restart_uses_persisted_table_outcomes(
         ):
             first.execute_internal()
         assert failed_id is not None
-        summary = bot_metadata.get_checkpoint_summary(pipeline.fullyQualifiedName.root, config["pipelineRunId"])
-        assert summary.completedCount == 1
+        markers = bot_metadata.lookup_checkpoints(
+            pipeline.fullyQualifiedName.root, config["pipelineRunId"], "table", table_ids
+        )
+        assert len(markers) == 1
+        assert failed_id not in markers
 
         retry = AutoClassificationWorkflow.create(deepcopy(config))
         workflows.append(retry)
@@ -356,8 +361,10 @@ def test_restart_uses_persisted_table_outcomes(
         assert len(retry.steps[0].status.records) == 1
         assert retry.steps[0].status.counts()["records"] == 2
         assert retry.calculate_success() == 100
-        summary = bot_metadata.get_checkpoint_summary(pipeline.fullyQualifiedName.root, config["pipelineRunId"])
-        assert summary.completedCount == 2
+        markers = bot_metadata.lookup_checkpoints(
+            pipeline.fullyQualifiedName.root, config["pipelineRunId"], "table", table_ids
+        )
+        assert len(markers) == 2
         table = bot_metadata.get_by_id(entity=Table, entity_id=failed_id, fields=["columns", "tags"])
         assert any(column.tags for column in table.columns)
         sample = bot_metadata.get_sample_data(table)
