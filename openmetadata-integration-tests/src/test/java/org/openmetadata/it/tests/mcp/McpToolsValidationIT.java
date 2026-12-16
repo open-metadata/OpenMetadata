@@ -60,6 +60,7 @@ import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.exceptions.ApiException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -606,7 +607,8 @@ public class McpToolsValidationIT extends McpTestBase {
     final String testCaseFqn = FullyQualifiedName.add(tableFqn, name);
     final String id = testCases.getByName(testCaseFqn).getId().toString();
     testCases.delete(id);
-    assertThat(testCases.get(id, null, "deleted").getDeleted()).isTrue();
+    final TestCase deleted = testCases.get(id, null, "deleted");
+    assertThat(deleted.getDeleted()).isTrue();
 
     arguments.put("description", "Updated check after soft deletion");
     arguments.put("parameterValues", List.of(Map.of("name", "value", "value", "101")));
@@ -620,6 +622,47 @@ public class McpToolsValidationIT extends McpTestBase {
     assertThat(stored.getDeleted()).isFalse();
     assertThat(stored.getDescription()).isEqualTo("Updated check after soft deletion");
     assertThat(stored.getParameterValues().getFirst().getValue()).isEqualTo("101");
+
+    final TestCase restoreVersion =
+        testCases.getVersion(id, EntityUtil.nextVersion(deleted.getVersion()));
+    assertThat(stored.getUpdatedAt()).isGreaterThanOrEqualTo(restoreVersion.getUpdatedAt());
+    assertThat(restoreVersion.getChangeDescription().getFieldsUpdated())
+        .anySatisfy(
+            change -> {
+              assertThat(change.getName()).isEqualTo(Entity.FIELD_DELETED);
+              assertThat(change.getOldValue()).isEqualTo(true);
+              assertThat(change.getNewValue()).isEqualTo(false);
+            });
+  }
+
+  @Test
+  void testFailedTestCaseOverwriteRollsBackRestore(TestNamespace ns) throws Exception {
+    final String name = ns.prefix("reject_restore");
+    final String tableFqn = testTable.getFullyQualifiedName();
+    final Map<String, Object> arguments = rowCountTestCaseArguments(name, tableFqn);
+    arguments.put("tags", List.of("Tier.Tier1"));
+    final JsonNode created =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(created.path("isError").asBoolean()).as(created.toString()).isFalse();
+
+    final var testCases = SdkClients.adminClient().testCases();
+    final String testCaseFqn = FullyQualifiedName.add(tableFqn, name);
+    final String id = testCases.getByName(testCaseFqn).getId().toString();
+    testCases.delete(id);
+    final TestCase deleted = testCases.get(id, null, "deleted");
+    arguments.put("tags", List.of("Tier.Tier2"));
+    final JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isTrue();
+    assertThat(result.path("structuredContent").path("error").asText())
+        .contains("mutually exclusive");
+    assertNotFound(
+        () -> testCases.getByName(testCaseFqn),
+        "The failed overwrite must not restore the test case");
+
+    final TestCase stored = testCases.get(id, "tags", "deleted");
+    assertThat(stored.getVersion()).isEqualTo(deleted.getVersion());
+    assertThat(stored.getTags()).extracting(TagLabel::getTagFQN).containsExactly("Tier.Tier1");
   }
 
   @Test
