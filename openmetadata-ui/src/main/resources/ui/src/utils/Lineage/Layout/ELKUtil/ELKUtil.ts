@@ -31,6 +31,20 @@ const collapseParallelEdges = (edges: ElkExtendedEdge[]) => {
   });
 };
 
+// ELK's model-order pass grows about cubically with the nodes in a layer and
+// elk.bundled.js runs on the main thread: PREFER_NODES takes 0.65 s at 241
+// nodes, 38 s at 931 and minutes at 2,551, freezing the tab. Above this size the
+// name order of ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order
+// is dropped.
+// ponytail: big graphs lose name order; sort siblings after layout, or run ELK
+// in a worker, if that matters.
+export const MAX_NODES_FOR_MODEL_ORDER = 250;
+
+const LARGE_GRAPH_LAYOUT_OPTIONS: LayoutOptions = {
+  'elk.layered.considerModelOrder.strategy': 'NONE',
+  'elk.layered.crossingMinimization.semiInteractive': 'true',
+};
+
 class ELKLayout {
   static elk: ELK;
   static layoutOptions: LayoutOptions = {
@@ -77,11 +91,18 @@ class ELKLayout {
     edges: ElkExtendedEdge[],
     layoutOptions?: LayoutOptions
   ) {
+    const sizeOptions =
+      nodes.length > MAX_NODES_FOR_MODEL_ORDER
+        ? LARGE_GRAPH_LAYOUT_OPTIONS
+        : {};
+
     return ELKLayout.getElk().layout({
       id: 'root',
-      layoutOptions: layoutOptions
-        ? { ...this.layoutOptions, ...layoutOptions }
-        : this.layoutOptions,
+      layoutOptions: {
+        ...this.layoutOptions,
+        ...layoutOptions,
+        ...sizeOptions,
+      },
       children: nodes,
       edges: collapseParallelEdges(edges),
     });

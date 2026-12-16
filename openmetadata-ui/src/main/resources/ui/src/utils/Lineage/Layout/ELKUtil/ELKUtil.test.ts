@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk.bundled.js';
-import ELKLayout from './ELKUtil';
+import ELKLayout, { MAX_NODES_FOR_MODEL_ORDER } from './ELKUtil';
 
 const mockElkLayout = jest.fn();
 
@@ -110,6 +110,21 @@ describe('ELKLayout', () => {
       },
       children: nodes,
       edges: edges,
+    });
+  });
+
+  it('drops model order above MAX_NODES_FOR_MODEL_ORDER nodes', async () => {
+    const nodes: ElkNode[] = Array.from(
+      { length: MAX_NODES_FOR_MODEL_ORDER + 1 },
+      (_, i) => ({ id: `node${i}`, width: 100, height: 50 })
+    );
+    mockElkLayout.mockResolvedValue({ id: 'root', children: nodes });
+
+    await ELKLayout.layoutGraph(nodes, []);
+
+    expect(mockElkLayout.mock.calls[0][0].layoutOptions).toMatchObject({
+      'elk.layered.considerModelOrder.strategy': 'NONE',
+      'elk.layered.crossingMinimization.semiInteractive': 'true',
     });
   });
 

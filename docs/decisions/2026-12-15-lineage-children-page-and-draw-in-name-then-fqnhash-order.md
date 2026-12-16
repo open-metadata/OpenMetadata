@@ -1,7 +1,7 @@
 # A lineage node's children page and draw in lower-cased name, then fqnHash, order
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-15 (initial)
+- **Revisions:** v1 2026-12-15 (initial); v2 2026-12-16 (no model order above 250 nodes)
 - **Deciders:** Rohit0301
 - **Guard:** `EsUtilsTest` / `OsUtilsTest` (sort fields), `AbstractLineageGraphBuilderTest` (upstream order and tie-break), `FilteredLineagePageTest` (filtered order), `ElkLayoutUtils.integration.test.ts` (drawn order), `LineageResourceIT#testDirectionalLineagePagesChildrenByName`
 - **Related:** #40431
@@ -31,7 +31,10 @@ downstream search, the in-memory upstream slice, the filtered page, and the UI l
 ## Consequences
 A next page continues below the children already shown and each parent's "Load more" ends its
 group. Changing the key in one place requires changing all four. On graphs where a child has
-several parents, crossing minimisation still wins, so the order there is best effort.
+several parents, crossing minimisation still wins, so the order there is best effort. Above
+`MAX_NODES_FOR_MODEL_ORDER` (250) nodes, `ELKLayout.layoutGraph` turns model order off and uses
+`semiInteractive` crossing minimisation: model order grows about cubically and froze the tab on a
+2,551-node graph.
 
 Known gaps, accepted as rare: `name.keyword` has `ignore_above: 256`, so the search sorts a longer
 name last while the client sides sort it by name; Java and JS compare UTF-16 code units while the

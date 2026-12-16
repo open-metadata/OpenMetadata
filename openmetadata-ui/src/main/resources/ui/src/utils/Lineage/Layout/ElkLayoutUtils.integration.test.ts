@@ -175,4 +175,27 @@ describe('getELKLayoutedElements ordering', () => {
     },
     ELK_LAYOUT_TIMEOUT_MS
   );
+
+  it(
+    'lays out a 2,551-node fan-in within seconds',
+    async () => {
+      const nodes = [tableNode('svc.db.root', true)];
+      const edges: Edge[] = [];
+      for (let i = 0; i < 50; i++) {
+        const first = `svc.db.u${i}`;
+        nodes.push(tableNode(first));
+        edges.push(edge(first, 'svc.db.root'));
+        for (let j = 0; j < 50; j++) {
+          const second = `${first}_${j}`;
+          nodes.push(tableNode(second));
+          edges.push(edge(second, first));
+        }
+      }
+
+      const { nodes: layouted } = await getELKLayoutedElements(nodes, edges);
+
+      expect(layouted).toHaveLength(nodes.length);
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
 });
