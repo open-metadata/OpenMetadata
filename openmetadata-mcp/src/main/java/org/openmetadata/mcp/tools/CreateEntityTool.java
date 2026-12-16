@@ -457,7 +457,7 @@ public class CreateEntityTool implements McpTool {
     return attributes;
   }
 
-  private static EntityReference resolveDataProduct(Object product) {
+  private static EntityReference resolveDataProduct(final Object product) {
     final EntityReference reference =
         product instanceof String name
             ? new EntityReference().withFullyQualifiedName(name)
@@ -470,7 +470,7 @@ public class CreateEntityTool implements McpTool {
   }
 
   private static void normalizeSpreadsheetParent(
-      EntityCreationSpec type, Map<String, Object> attributes) {
+      final EntityCreationSpec type, final Map<String, Object> attributes) {
     if (Entity.SPREADSHEET.equals(type.entityType()) && attributes.containsKey("parent")) {
       if (attributes.containsKey("directory")) {
         throw new IllegalArgumentException(

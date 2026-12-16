@@ -117,10 +117,10 @@ record EntityCreationSpec(
     return (EntityRepository<EntityInterface>) repository;
   }
 
-  boolean hasMcpDefault(String field) {
+  boolean hasMcpDefault(final String field) {
     return (Domain.class.equals(entityClass) && "domainType".equals(field))
         || (Tag.class.equals(entityClass) && "classification".equals(field))
-        || (DERIVE_SERVICE_FROM_PARENT.contains(entityType) && "service".equals(field));
+        || (DERIVE_SERVICE_FROM_PARENT.contains(entityType) && Entity.FIELD_SERVICE.equals(field));
   }
 
   boolean requiresCreateField(final String field) {
