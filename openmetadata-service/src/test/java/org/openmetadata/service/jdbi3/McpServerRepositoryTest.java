@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -34,6 +35,7 @@ import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.secrets.masker.McpServerMasker;
 import org.openmetadata.service.util.EntityUtil.Fields;
 
 class McpServerRepositoryTest {
@@ -144,16 +146,16 @@ class McpServerRepositoryTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void testPreparePreservesConnectionConfig(boolean update) {
+  void testPrepareMasksConnectionConfig(boolean update) {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       final McpServerRepository repo = createRepo(entityMock);
       final McpServer server =
           new McpServer().withName("credentials").withConnectionConfig(connectionWithCredentials());
 
       repo.prepare(server, update);
-      assertEquals(connectionWithCredentials(), server.getConnectionConfig());
+      assertMaskedConnection(server.getConnectionConfig());
       repo.prepare(server, update);
-      assertEquals(connectionWithCredentials(), server.getConnectionConfig());
+      assertMaskedConnection(server.getConnectionConfig());
     }
   }
 
@@ -287,7 +289,7 @@ class McpServerRepositoryTest {
   }
 
   @Test
-  void testGetUpdaterPreservesConnectionsWhenRecordingChanges() {
+  void testGetUpdaterMasksTheStoredConnectionBeforeRecordingChanges() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       final McpServerRepository repo = createRepo(entityMock);
       final McpServer original =
@@ -297,11 +299,8 @@ class McpServerRepositoryTest {
               .withConnectionConfig(connectionWithCredentials().withTimeout(4000));
       final EntityRepository<McpServer>.EntityUpdater updater =
           repo.getUpdater(original, updated, EntityRepository.Operation.SOFT_DELETE, null);
-      assertEquals(connectionWithCredentials(), original.getConnectionConfig());
-      assertEquals(
-          original.getConnectionConfig().getArgs(), updated.getConnectionConfig().getArgs());
-      assertEquals(original.getConnectionConfig().getEnv(), updated.getConnectionConfig().getEnv());
-      assertEquals(connectionWithCredentials().getUrl(), updated.getConnectionConfig().getUrl());
+      assertMaskedConnection(original.getConnectionConfig());
+      assertEquals(PASSWORD_MASK, updated.getConnectionConfig().getUrl());
       assertEquals(4000, updated.getConnectionConfig().getTimeout());
 
       updater.changeDescription = new ChangeDescription();
@@ -309,8 +308,107 @@ class McpServerRepositoryTest {
 
       assertEquals(
           "connectionConfig", updater.changeDescription.getFieldsUpdated().getFirst().getName());
-      assertEquals(connectionWithCredentials(), original.getConnectionConfig());
-      assertEquals(connectionWithCredentials().withTimeout(4000), updated.getConnectionConfig());
+      assertFalse(
+          JsonUtils.pojoToJson(
+                  updater.changeDescription.getFieldsUpdated().getFirst().getOldValue())
+              .contains("environment-secret"));
+      assertMaskedConnection(original.getConnectionConfig());
+    }
+  }
+
+  /** A row still in plaintext, saved again unchanged, is rewritten masked and records only masks. */
+  @Test
+  void testSavingAStillPlaintextRowRecordsAMaskedChange() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      final McpServerRepository repo = createRepo(entityMock);
+      final McpServer original =
+          mcpServerForConsolidation().withConnectionConfig(connectionWithCredentials());
+      final McpServer updated =
+          mcpServerForConsolidation().withConnectionConfig(connectionWithCredentials());
+      McpServerMasker.maskConnectionConfig(updated.getConnectionConfig());
+      final EntityRepository<McpServer>.EntityUpdater updater =
+          repo.getUpdater(original, updated, EntityRepository.Operation.SOFT_DELETE, null);
+
+      updater.changeDescription = new ChangeDescription();
+      updater.entitySpecificUpdate(false);
+
+      final FieldChange change = updater.changeDescription.getFieldsUpdated().getFirst();
+      assertEquals("connectionConfig", change.getName());
+      assertEquals(PASSWORD_MASK, change.getOldValue());
+      assertEquals(PASSWORD_MASK, change.getNewValue());
+      assertMaskedConnection(original.getConnectionConfig());
+    }
+  }
+
+  /** A patch of another field still compares the connection, so a plaintext row is rewritten. */
+  @Test
+  void testPatchOfAnotherFieldComparesTheConnection() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      final McpServerRepository repo = createRepo(entityMock);
+      final McpServer original =
+          mcpServerForConsolidation().withConnectionConfig(connectionWithCredentials());
+      final McpServer updated =
+          mcpServerForConsolidation().withConnectionConfig(connectionWithCredentials());
+      final EntityRepository<McpServer>.EntityUpdater updater =
+          repo.getUpdater(original, updated, EntityRepository.Operation.PATCH, null);
+      updater.setPatchedFields(Set.of("description"));
+
+      updater.changeDescription = new ChangeDescription();
+      updater.entitySpecificUpdate(false);
+
+      assertEquals(
+          "connectionConfig", updater.changeDescription.getFieldsUpdated().getFirst().getName());
+    }
+  }
+
+  /** A connection changed earlier in the session stays in the consolidated version's change. */
+  @Test
+  void testConsolidatedChangeStartsFromThePreSessionConnection() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      final McpServerRepository repo = createRepo(entityMock);
+      final McpServer original =
+          mcpServerForConsolidation()
+              .withConnectionConfig(connectionWithCredentials().withCommand("uvx"));
+      McpServerMasker.maskConnectionConfig(original.getConnectionConfig());
+      final McpServer updated =
+          mcpServerForConsolidation()
+              .withConnectionConfig(connectionWithCredentials().withCommand("uvx"));
+      final EntityRepository<McpServer>.EntityUpdater updater =
+          repo.getUpdater(original, updated, EntityRepository.Operation.SOFT_DELETE, null);
+      // What a session consolidation leaves: original rebased onto the pre-session version.
+      updater.previous =
+          mcpServerForConsolidation().withConnectionConfig(connectionWithCredentials());
+      updater.original = updater.previous;
+
+      updater.changeDescription = new ChangeDescription();
+      updater.entitySpecificUpdate(false);
+
+      assertEquals(
+          "connectionConfig", updater.changeDescription.getFieldsUpdated().getFirst().getName());
+    }
+  }
+
+  /** A version still in plaintext, loaded by a consolidation, is masked before it is saved back. */
+  @Test
+  void testPreviousVersionIsMasked() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      final McpServerRepository repo = createRepo(entityMock);
+      final McpServer original =
+          mcpServerForConsolidation()
+              .withChangeDescription(new ChangeDescription().withPreviousVersion(1.0));
+      final McpServer legacy =
+          mcpServerForConsolidation()
+              .withVersion(1.0)
+              .withConnectionConfig(connectionWithCredentials());
+      final CoreRelationshipDAOs.EntityExtensionDAO extensionDAO =
+          mock(CoreRelationshipDAOs.EntityExtensionDAO.class);
+      when(Entity.getCollectionDAO().entityExtensionDAO()).thenReturn(extensionDAO);
+      when(extensionDAO.getExtension(original.getId(), "mcpServer.version.1.0"))
+          .thenReturn(JsonUtils.pojoToJson(legacy));
+      final McpServerRepository.McpServerUpdater updater =
+          repo.new McpServerUpdater(original, original, EntityRepository.Operation.PATCH);
+
+      assertMaskedConnection(updater.getPreviousVersion(original).getConnectionConfig());
     }
   }
 
