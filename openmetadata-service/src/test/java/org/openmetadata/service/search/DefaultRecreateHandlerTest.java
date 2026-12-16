@@ -956,7 +956,10 @@ class DefaultRecreateHandlerTest {
       lenient()
           .when(client.getIndexedDocumentCount("table_search_index_rebuild_new"))
           .thenReturn(12L);
-      when(client.getDocumentCount("table_search_index_rebuild_old")).thenReturn(500L);
+      when(client.getDocumentCount(anyString()))
+          .thenAnswer(
+              invocation ->
+                  "table_search_index_rebuild_old".equals(invocation.getArgument(0)) ? 500L : 0L);
 
       SearchRepository repo = mock(SearchRepository.class);
       when(repo.getSearchClient()).thenReturn(client);
@@ -975,6 +978,53 @@ class DefaultRecreateHandlerTest {
                 .build();
 
         finalized = new DefaultRecreateHandler().finalizeReindex(context, false);
+      }
+
+      assertTrue(finalized, "keeping the live index is a decision, not a failed promotion");
+      assertTrue(aliasState.deletedIndices.contains("table_search_index_rebuild_new"));
+      assertFalse(aliasState.deletedIndices.contains("table_search_index_rebuild_old"));
+      assertTrue(aliasState.indexAliases.get("table_search_index_rebuild_old").contains("table"));
+      verify(repo).unregisterStagedIndex("table", "table_search_index_rebuild_new");
+    }
+
+    @Test
+    @DisplayName("A write block keeps the live index even when the counts look successful")
+    void aRunStoppedByAWriteBlockKeepsTheLiveIndexEvenWhenItsCountsLookSuccessful() {
+      AliasState aliasState = new AliasState();
+      // The shape after a first promotion: the canonical name is an alias, and it is what the
+      // reindex recorded as the entity's original index.
+      aliasState.put(
+          "table_search_index_rebuild_old",
+          new HashSet<>(Set.of("table", "all", "table_search_index")));
+      aliasState.put("table_search_index_rebuild_new", new HashSet<>());
+
+      SearchClient client = aliasState.toMock();
+      // The staged index has documents, so only the write-block rule can be what discards it.
+      lenient()
+          .when(client.getIndexedDocumentCount("table_search_index_rebuild_new"))
+          .thenReturn(12L);
+      when(client.getDocumentCount(anyString()))
+          .thenAnswer(
+              invocation ->
+                  "table_search_index_rebuild_old".equals(invocation.getArgument(0)) ? 500L : 0L);
+
+      SearchRepository repo = mock(SearchRepository.class);
+      when(repo.getSearchClient()).thenReturn(client);
+
+      boolean finalized;
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getSearchRepository).thenReturn(repo);
+
+        EntityReindexContext context =
+            EntityReindexContext.builder()
+                .entityType("table")
+                .canonicalIndex("table_search_index")
+                .originalIndex("table_search_index")
+                .stagedIndex("table_search_index_rebuild_new")
+                .stoppedByWriteBlock(true)
+                .build();
+
+        finalized = new DefaultRecreateHandler().finalizeReindex(context, true);
       }
 
       assertTrue(finalized, "keeping the live index is a decision, not a failed promotion");

@@ -236,7 +236,10 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
    *
    * <p>A run the search cluster stopped by refusing writes is the exception: its staged index is
    * incomplete by construction and the cluster is short of disk, so a live index that still serves
-   * documents is kept and the staged copy dropped, which also gives its disk back.
+   * documents is kept and the staged copy dropped, which also gives its disk back. This holds even
+   * when the entity's counts look successful: an entity that finished before the block was promoted
+   * as it finished, so any entity still waiting when the run stopped did not get all its documents
+   * written.
    * ADR:2026-12-16-a-reindex-stops-on-a-cluster-write-block-and-keeps-its-live-indexes
    *
    * @return {@code true} to promote (success, received documents, or count indeterminate);
@@ -248,9 +251,8 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
     String stagedIndex = context.getStagedIndex();
     String entityType = context.getEntityType();
     boolean shouldPromote = reindexSuccess;
-    if (!reindexSuccess
-        && context.isStoppedByWriteBlock()
-        && liveIndexServes(searchClient, context)) {
+    if (context.isStoppedByWriteBlock() && liveIndexServes(searchClient, context)) {
+      shouldPromote = false;
       LOG.warn(
           "Reindex of '{}' was stopped by a search cluster write block; keeping live index '{}' "
               + "and dropping the incomplete staged index '{}'",
@@ -286,14 +288,21 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
   }
 
   /**
-   * True when the index the entity was served from before the run has documents, or its count
-   * cannot be read; an unknown live index is not replaced by one known to be incomplete.
+   * True when an index the entity was served from before the run has documents, or a count cannot
+   * be read; an unknown live index is not replaced by one known to be incomplete. The recorded
+   * original index is often the canonical name, which after the first promotion is an alias, so
+   * both names are resolved to the indexes behind them before counting.
    */
   private static boolean liveIndexServes(SearchClient searchClient, EntityReindexContext context) {
-    String liveIndex = context.getOriginalIndex();
-    return liveIndex != null
-        && !liveIndex.equals(context.getStagedIndex())
-        && searchClient.getDocumentCount(liveIndex) != 0;
+    Set<String> liveIndexes = new HashSet<>();
+    for (String name : new String[] {context.getOriginalIndex(), context.getCanonicalIndex()}) {
+      if (name != null) {
+        Set<String> targets = searchClient.getIndicesByAlias(name);
+        liveIndexes.addAll(targets == null || targets.isEmpty() ? Set.of(name) : targets);
+      }
+    }
+    liveIndexes.remove(context.getStagedIndex());
+    return liveIndexes.stream().anyMatch(index -> searchClient.getDocumentCount(index) != 0);
   }
 
   /**

@@ -168,15 +168,12 @@ public class ReindexClusterBlockIT {
         .collect(Collectors.toSet());
   }
 
-  @SuppressWarnings("unchecked")
   private static String failureMessage(AppRunRecord run) {
-    if (run.getFailureContext() == null) {
+    if (run.getFailureContext() == null || run.getFailureContext().getFailure() == null) {
       return "";
     }
-    Object failure = run.getFailureContext().getAdditionalProperties().get("failure");
-    Map<String, Object> error = JsonUtils.convertValue(failure, Map.class);
-    Object message = error == null ? null : error.get("message");
-    return message == null ? "" : message.toString();
+    String message = run.getFailureContext().getFailure().getMessage();
+    return message == null ? "" : message;
   }
 
   private static void triggerTableReindex(HttpClient httpClient) {
