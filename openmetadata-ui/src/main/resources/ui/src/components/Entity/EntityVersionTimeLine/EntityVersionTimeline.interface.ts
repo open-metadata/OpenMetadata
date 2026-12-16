@@ -21,6 +21,8 @@ export type EntityVersionTimelineProps = {
   versionHandler: (v: string) => void;
   onBack: () => void;
   entityType?: EntityType;
+  /** Render as right-panel content instead of the fixed overlay. */
+  inline?: boolean;
 };
 
 export type EntityVersionButtonProps = {
@@ -35,6 +37,24 @@ export type EntityVersionButtonProps = {
   onVersionSelect: (v: string) => void;
   selected: boolean;
   isMajorVersion: boolean;
+  className?: string;
+  summary?: ReactNode;
+};
+
+export type VersionButtonProps = {
+  version: Pick<
+    EntityVersionButtonProps['version'],
+    'updatedBy' | 'impersonatedBy' | 'version' | 'updatedAt'
+  >;
+  /** Omit for a read-only row. */
+  onVersionSelect?: (v: string) => void;
+  selected?: boolean;
+  isMajorVersion?: boolean;
+  isCurrent?: boolean;
+  /** Keep the connector on the last row of its list because more rows follow elsewhere. */
+  hasNext?: boolean;
+  /** Rendered at the end of the title row, e.g. a Restore button. */
+  action?: ReactNode;
   className?: string;
   summary?: ReactNode;
 };

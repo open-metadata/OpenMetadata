@@ -352,7 +352,13 @@ describe('Persona AI context settings', suiteTimeout(300_000), () => {
     const history = page.getByTestId('persona-context-version-history');
 
     await expect.element(history.getByText('Current')).toBeVisible();
-    await expect.element(page.getByTestId('version-dot-0.2')).toBeVisible();
+    // The page narrows beside the fixed history overlay instead of running under it.
+    await expect
+      .element(page.getByTestId('context-center-ai-context-detail-page'))
+      .toHaveClass('version-data');
+    await expect
+      .element(page.getByTestId('version-selector-v0.2'))
+      .toBeVisible();
     await expect
       .element(history.getByText("Rule 'Version history probe rule' added"))
       .toBeVisible();

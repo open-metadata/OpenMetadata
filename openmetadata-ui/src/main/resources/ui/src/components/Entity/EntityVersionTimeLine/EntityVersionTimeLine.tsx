@@ -32,6 +32,7 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
   versionHandler,
   onBack,
   entityType,
+  inline = false,
 }) => {
   const { t } = useTranslation();
 
@@ -46,50 +47,40 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
 
   const versions = useMemo(() => {
     const maxAllowed = maxVersions ?? -1;
-    let versions = versionList.versions ?? [];
-
-    let hiddenVersions = [];
-
-    if (maxAllowed > 0) {
-      versions = versionList.versions?.slice(0, maxAllowed) ?? [];
-      hiddenVersions = versionList.versions?.slice(maxAllowed) ?? [];
-    }
+    const all = versionList.versions ?? [];
+    const visible = maxAllowed > 0 ? all.slice(0, maxAllowed) : all;
+    const hidden = maxAllowed > 0 ? all.slice(maxAllowed) : [];
+    // The history API lists versions newest first.
+    const renderRow = (v: string, index: number, isVisible: boolean) =>
+      renderVersionButton(v, currentVersion, versionHandler, undefined, {
+        isCurrent: isVisible && index === 0,
+        // The blurred hidden rows continue the line below the last visible one.
+        hasNext: isVisible && index === visible.length - 1 && hidden.length > 0,
+      });
 
     return (
-      <div className="relative h-full">
-        {versions.length ? (
-          <div className="timeline-content cursor-pointer">
-            <div className="timeline-wrapper">
-              <span className="timeline-line-se" />
-            </div>
-          </div>
-        ) : null}
-
-        {versions?.map((v) => {
-          return renderVersionButton(v, currentVersion, versionHandler);
-        })}
-        {hiddenVersions?.length > 0 ? (
+      <div className="tw:relative tw:h-full">
+        <div>{visible.map((v, i) => renderRow(v, i, true))}</div>
+        {hidden.length > 0 ? (
           <>
             <Tooltip
               excludeTriggerFromTabOrder
-              title={`+${hiddenVersions.length} more versions`}
+              title={`+${hidden.length} more versions`}
               triggerClassName="tw:block">
               <div className="version-hidden tw:pointer-events-none tw:blur-[2px] tw:select-none tw:[mask-image:linear-gradient(to_bottom,rgb(0_0_0/0.9),rgb(0_0_0/0))]">
-                {hiddenVersions.map((v) =>
-                  renderVersionButton(v, currentVersion, versionHandler)
-                )}
+                {hidden.map((v, i) => renderRow(v, i, false))}
               </div>
             </Tooltip>
             <div className="version-pricing-reached tw:absolute tw:bottom-0 tw:box-border tw:rounded-xl tw:border tw:border-utility-blue-500 tw:bg-utility-blue-dark-50 tw:p-4 tw:text-center">
-              <Typography as="h4" className="font-medium">
+              <Typography as="h4" weight="medium">
                 {t('message.unlock-all-version-history')}
               </Typography>
-              <Typography className="font-normal" color="secondary">
+              <Typography color="secondary">
                 {t('message.upgrade-to-paid-plan-for-version-history')}
               </Typography>
 
               <Button
-                className="m-t-lg tw:w-full"
+                className="tw:mt-4 tw:w-full"
                 color="primary"
                 href={getSettingsLink('/settings/billing/plans')}>
                 {t('label.see-upgrade-option-plural')}
@@ -99,29 +90,42 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
         ) : null}
       </div>
     );
-  }, [versionList, currentVersion, versionHandler]);
+  }, [versionList, currentVersion, versionHandler, maxVersions, t]);
 
   return (
-    <aside
+    // Default: the legacy overlay fixed to the viewport edge (LESS `versions-list-container`),
+    // with the page reserving room via `version-data`. `inline` renders panel content for a
+    // layout's right panel.
+    <section
       aria-label={t('label.version-plural-history')}
-      className="versions-list-container"
+      className={
+        inline
+          ? 'tw:flex tw:h-full tw:min-h-0 tw:flex-col tw:border-l tw:border-secondary'
+          : 'versions-list-container'
+      }
       data-testid="versions-list-container"
-      role="dialog">
-      <div className="versions-list-header">
-        <Box align="center" className="p-b-xss" justify="between">
-          <Typography className="font-medium tw:text-primary">
-            {t('label.version-plural-history')}
-          </Typography>
-          <ButtonUtility
-            icon={XClose}
-            size="lg"
-            tooltip={t('label.close')}
-            onClick={onBack}
-          />
-        </Box>
+      role={inline ? undefined : 'dialog'}>
+      {/* versions-list-header is a hook Collate's AskCollate spec still
+          targets; drop it with the LESS file (collate#9695). */}
+      <Box
+        align="center"
+        className="versions-list-header tw:border-b tw:border-secondary tw:px-4 tw:py-3"
+        justify="between">
+        <Typography size="text-md" weight="semibold">
+          {t('label.version-plural-history')}
+        </Typography>
+        <ButtonUtility
+          data-testid="version-history-close"
+          icon={XClose}
+          size="lg"
+          tooltip={t('label.close')}
+          onClick={onBack}
+        />
+      </Box>
+      <div className="versions-list-body tw:min-h-0 tw:flex-1 tw:overflow-auto tw:p-4">
+        {versions}
       </div>
-      <div className="versions-list-body">{versions}</div>
-    </aside>
+    </section>
   );
 };
 
