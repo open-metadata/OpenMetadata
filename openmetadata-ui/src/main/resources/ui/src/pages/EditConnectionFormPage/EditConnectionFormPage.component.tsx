@@ -41,6 +41,7 @@ import { NavigationBlocker } from '../../components/common/NavigationBlocker/Nav
 import { NavigationGuardModal } from '../../components/common/NavigationGuardModal/NavigationGuardModal';
 import ResizablePanels from '../../components/common/ResizablePanels/ResizablePanels';
 import ServiceFlowStepper from '../../components/Settings/Services/AddService/ServiceFlowStepper/ServiceFlowStepper';
+import ApplyFiltersToPipelines from '../../components/Settings/Services/ServiceConfig/ApplyFiltersToPipelines';
 import { ConnectionConfigFormHandle } from '../../components/Settings/Services/ServiceConfig/ConnectionConfigForm.interface';
 import { FiltersConfigFormHandle } from '../../components/Settings/Services/ServiceConfig/FiltersConfigForm.interface';
 import {
@@ -49,16 +50,29 @@ import {
 } from '../../constants/Services.constant';
 import { TabSpecificField } from '../../enums/entity.enum';
 import { ServiceCategory } from '../../enums/service.enum';
+import { IngestionPipeline } from '../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { withPageLayout } from '../../hoc/withPageLayout';
 import { useFieldFocusManagement } from '../../hooks/useFieldFocusManagement';
 import { useFqn } from '../../hooks/useFqn';
 import { ConfigData, ServicesType } from '../../interface/service.interface';
+import {
+  getAllIngestionPipelines,
+  updateIngestionPipeline,
+} from '../../rest/ingestionPipelineAPI';
 import { getServiceByFQN, patchService } from '../../rest/serviceAPI';
 import connectionsRouterClassBase from '../../utils/ConnectionsRouterClassBase';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getServiceLogo } from '../../utils/EntityDisplayUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
 import { translateWithNestedKeys } from '../../utils/i18next/LocalUtil';
+import {
+  getPipelineFilterPatternPatch,
+  hasPipelineFilterPatterns,
+} from '../../utils/IngestionConfigUtils';
+import {
+  getFilteredSchema,
+  loadConnectionSchema,
+} from '../../utils/ServiceConnectionUtils';
 import {
   getServiceCategoryLabel,
   getServiceType,
@@ -113,6 +127,14 @@ function EditConnectionFormPage() {
     useFieldFocusManagement();
   const [serviceConfig, setServiceConfig] = useState<ServicesType>();
   const [showBackStepConfirm, setShowBackStepConfirm] = useState(false);
+  // Pipelines whose own filters the user may opt in to replacing on save:
+  // ingestion reads a pipeline's filters, never the connection's.
+  const [filterPipelines, setFilterPipelines] = useState<IngestionPipeline[]>(
+    []
+  );
+  const [isApplyFiltersToPipelines, setIsApplyFiltersToPipelines] =
+    useState(false);
+  const [selectedPipelineIds, setSelectedPipelineIds] = useState<string[]>([]);
 
   const translatedSteps = useMemo(
     () =>
@@ -131,6 +153,50 @@ function EditConnectionFormPage() {
 
     setServiceConfig(configData);
     setActiveServiceStep(2);
+  };
+
+  const applyFiltersToSelectedPipelines = async (
+    connectionConfig: Record<string, unknown>
+  ) => {
+    const connectionSchema = await loadConnectionSchema(
+      serviceCategory,
+      serviceDetails?.serviceType ?? ''
+    );
+    const connectionFilterFields = Object.keys(
+      getFilteredSchema(
+        (connectionSchema.schema.properties ?? {}) as Record<string, unknown>,
+        false
+      )
+    );
+    const selectedPipelines = filterPipelines.filter((pipeline) =>
+      selectedPipelineIds.includes(pipeline.id ?? '')
+    );
+    // No bulk endpoint patches pipelines; the user picks a handful at most.
+    const results = await Promise.allSettled(
+      selectedPipelines.map((pipeline) => {
+        const patch = getPipelineFilterPatternPatch({
+          pipeline,
+          connectionConfig,
+          connectionFilterFields,
+          serviceCategory,
+        });
+
+        return isEmpty(patch)
+          ? Promise.resolve(pipeline)
+          : updateIngestionPipeline(pipeline.id ?? '', patch);
+      })
+    );
+
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        showErrorToast(
+          result.reason as AxiosError,
+          t('server.entity-updating-error', {
+            entity: getEntityName(selectedPipelines[index]),
+          })
+        );
+      }
+    });
   };
 
   const handleFiltersSave = async (updatedData: ConfigData) => {
@@ -155,9 +221,11 @@ function EditConnectionFormPage() {
     };
 
     const jsonPatch = compare(serviceDetails, configData);
+    const shouldApplyToPipelines =
+      isApplyFiltersToPipelines && !isEmpty(selectedPipelineIds);
 
     // Nothing to persist, but the form still has to close.
-    if (isEmpty(jsonPatch)) {
+    if (isEmpty(jsonPatch) && !shouldApplyToPipelines) {
       setIsLeaving(true);
 
       return;
@@ -165,15 +233,22 @@ function EditConnectionFormPage() {
 
     try {
       setSaveServiceState('waiting');
-      const response = await patchService(
-        serviceCategory,
-        serviceDetails.id,
-        jsonPatch
-      );
-      setServiceConfig({
-        ...response,
-        owners: response?.owners ?? serviceDetails?.owners,
-      });
+      if (!isEmpty(jsonPatch)) {
+        const response = await patchService(
+          serviceCategory,
+          serviceDetails.id,
+          jsonPatch
+        );
+        setServiceConfig({
+          ...response,
+          owners: response?.owners ?? serviceDetails?.owners,
+        });
+      }
+      if (shouldApplyToPipelines) {
+        await applyFiltersToSelectedPipelines(
+          configData.connection?.config as Record<string, unknown>
+        );
+      }
 
       navigate(
         connectionsRouterClassBase.getPathByServiceFQN(
@@ -263,8 +338,27 @@ function EditConnectionFormPage() {
     [navigate, serviceCategory, serviceFQN]
   );
 
+  const fetchFilterPipelines = async () => {
+    try {
+      const pipelines = await getAllIngestionPipelines({
+        arrQueryFields: [],
+        serviceFilter: serviceFQN,
+      });
+      setFilterPipelines(
+        pipelines.filter((pipeline) =>
+          hasPipelineFilterPatterns(pipeline, serviceCategory)
+        )
+      );
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    }
+  };
+
   useEffect(() => {
     fetchServiceDetail();
+    if (!isOpenMetadataService) {
+      fetchFilterPipelines();
+    }
   }, [serviceFQN, serviceCategory]);
 
   useEffect(() => {
@@ -380,19 +474,28 @@ function EditConnectionFormPage() {
               )}
 
               {activeServiceStep === 2 && (
-                <FiltersConfigForm
-                  hideFooter
-                  data={serviceDetails}
-                  ref={filtersFormRef}
-                  serviceCategory={serviceCategory}
-                  serviceType={resolvedServiceType}
-                  showConnectedMessage={isConnectionVerified}
-                  status={saveServiceState}
-                  onFocus={handleFieldFocus}
-                  onSave={async (e) => {
-                    e.formData && handleFiltersSave(e.formData);
-                  }}
-                />
+                <>
+                  <FiltersConfigForm
+                    hideFooter
+                    data={serviceDetails}
+                    ref={filtersFormRef}
+                    serviceCategory={serviceCategory}
+                    serviceType={resolvedServiceType}
+                    showConnectedMessage={isConnectionVerified}
+                    status={saveServiceState}
+                    onFocus={handleFieldFocus}
+                    onSave={async (e) => {
+                      e.formData && handleFiltersSave(e.formData);
+                    }}
+                  />
+                  <ApplyFiltersToPipelines
+                    isEnabled={isApplyFiltersToPipelines}
+                    pipelines={filterPipelines}
+                    selectedPipelineIds={selectedPipelineIds}
+                    onEnabledChange={setIsApplyFiltersToPipelines}
+                    onSelectedPipelineIdsChange={setSelectedPipelineIds}
+                  />
+                </>
               )}
             </div>
           </Suspense>
