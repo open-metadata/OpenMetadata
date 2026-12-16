@@ -376,7 +376,7 @@ $$section
 - **Note:**
   - **TrustAll:** Accept all certificates (unsafe for production)
   - **JVMDefault:** Use Java's default certificate store
-  - **HostName:** Verify hostname matching
+  - **HostName:** Use Java's default certificate store, and accept only the listed host names
   - **CustomTrustStore:** Use custom certificate store
 
 ### Trust Store Types:
@@ -392,8 +392,9 @@ $$
 $$section
 #### Hostname Verification $(id="hostNameConfig")
 
-- **Definition:** Hostname verification settings for SSL connections.
-- **Use case:** When certificate hostname doesn't match LDAP server hostname.
+- **Definition:** Accepts a certificate issued by a CA in Java's default trust store for one of the listed host names.
+- **Use case:** When the certificate's host name differs from the LDAP server host name, for example behind a load balancer.
+- **Note:** For self-signed or internal CA certificates, use Custom Trust Manager.
 $$
 
 $$section
