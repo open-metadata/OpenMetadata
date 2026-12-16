@@ -1442,7 +1442,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // Set FQN first so findMatchForImport can search by FQN
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
-      flushQueuedRowOf(entity);
+      flushQueuedRowOf(entity.getFullyQualifiedName());
       T original = repository.findMatchForImport(entity);
       authorizeRow(original, entity);
       boolean isUpdate = original != null;
@@ -1561,7 +1561,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // Set FQN first so findMatchForImport can search by FQN
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
-      flushQueuedRowOf(entity);
+      flushQueuedRowOf(entity.getFullyQualifiedName());
       T original = (T) repository.findMatchForImport(entity);
       authorizeRow(original, (T) entity);
       boolean isUpdate = original != null;
@@ -1638,11 +1638,12 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   }
 
   /**
-   * Writes the queue when it already holds an earlier row of {@code entity}, so a repeated row is
-   * compared with what that earlier row stored and the last row in the file wins.
+   * Writes the queue when it already holds an earlier row of the entity {@code fqn}, so a repeated
+   * row is compared with what that earlier row stored and the last row in the file wins. A row that
+   * copies stored values into its blank cells calls this before it reads them.
    */
-  private void flushQueuedRowOf(EntityInterface<?> entity) {
-    if (pendingEntityFQNs.contains(entity.getFullyQualifiedName())) {
+  protected final void flushQueuedRowOf(final String fqn) {
+    if (pendingEntityFQNs.contains(fqn)) {
       flushPendingEntityOperations();
     }
   }

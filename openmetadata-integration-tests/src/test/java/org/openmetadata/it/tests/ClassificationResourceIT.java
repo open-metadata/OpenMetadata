@@ -27,6 +27,7 @@ import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.type.Style;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
@@ -1125,6 +1126,40 @@ public class ClassificationResourceIT extends BaseEntityIT<Classification, Creat
     assertEquals(
         "#123456", updated.getStyle().getColor(), "Empty style must preserve the existing value");
     assertEquals("updated desc", updated.getDescription());
+  }
+
+  @Test
+  void test_importClassificationCsv_repeatedRowKeepsWhatTheEarlierRowSet(final TestNamespace ns)
+      throws Exception {
+    final Classification classification = createEntity(createMinimalRequest(ns));
+    final String tagName = ns.prefix("repeated");
+    final CreateTag request =
+        new CreateTag()
+            .withName(tagName)
+            .withDescription("stored")
+            .withClassification(classification.getFullyQualifiedName())
+            .withStyle(new Style().withColor("#111111"));
+    final Tag tag = SdkClients.adminClient().tags().create(request);
+    final String csv =
+        """
+        parent,name*,displayName,description,reviewers,owner,tagStatus,color,iconURL,domains,mutuallyExclusive
+        ,%1$s,,first,,,,#222222,,,
+        ,%1$s,,second,,,,,,,
+        """
+            .formatted(tagName);
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/classifications/name/"
+                + classification.getFullyQualifiedName()
+                + "/import?dryRun=false",
+            csv);
+
+    final Tag updated = SdkClients.adminClient().tags().getByName(tag.getFullyQualifiedName());
+    assertEquals("second", updated.getDescription());
+    assertEquals("#222222", updated.getStyle().getColor());
   }
 
   /**
