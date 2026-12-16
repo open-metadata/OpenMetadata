@@ -25,7 +25,8 @@ on them.
 
 ## Consequences
 
-A directory with a self-signed or internal CA certificate needs `CustomTrustStore` with that CA. The
-deployment settings reconciliation applies a changed file default to installs that never set the
-value, so these defaults reach existing installs on upgrade, and the release that ships them carries
-an upgrade note. Revisit only if a type gains its own way to establish trust.
+A directory with a self-signed or internal CA certificate needs `CustomTrustStore` with that CA. In
+the default `AUTO` config source mode, the deployment settings reconciliation applies a changed file
+default to an install that never set the value and whose stored login provider matches the
+deployment's, so these defaults reach such installs on upgrade, and the release that ships them
+carries an upgrade note. `DB` mode keeps the stored values. Revisit only if a type gains its own way to establish trust.
