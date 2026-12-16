@@ -199,11 +199,6 @@ const GlobalSearchPanel = () => {
     retryKey,
   });
 
-  const toggleNlq = useCallback(() => {
-    toggleNlqStore();
-    inputRef.current?.focus();
-  }, [toggleNlqStore]);
-
   const labelFor = useCallback(
     (key: GlobalSearchCategory) => {
       const labelKey = sourceFor(key)?.labelKey ?? BUILT_IN_LABEL_KEY[key];
@@ -272,9 +267,8 @@ const GlobalSearchPanel = () => {
     [changeQuery]
   );
 
-  /** Clear starts the search over: text, tab, filters, sort and preview. */
-  const resetSearch = useCallback(() => {
-    setQuery('');
+  /** Back to the tab search opened on, with no filters, sort or preview. */
+  const resetNarrowing = useCallback(() => {
     setFilter(entry);
     setFacets({});
     setCustomPropertyFilter('');
@@ -284,8 +278,22 @@ const GlobalSearchPanel = () => {
     setTaskType(undefined);
     setPreviewId(undefined);
     setActiveIndex(0);
-    inputRef.current?.focus();
   }, [entry]);
+
+  /** Clear starts the search over: text, tab, filters, sort and preview. */
+  const resetSearch = useCallback(() => {
+    setQuery('');
+    resetNarrowing();
+    inputRef.current?.focus();
+  }, [resetNarrowing]);
+
+  // NLQ hides the tabs and filters; anything they narrowed would otherwise
+  // ride along, unseen, into Explore.
+  const toggleNlq = useCallback(() => {
+    toggleNlqStore();
+    resetNarrowing();
+    inputRef.current?.focus();
+  }, [toggleNlqStore, resetNarrowing]);
 
   const changeFacet = useCallback((field: ExploreQuickFilterField) => {
     setFacets((previous) => ({ ...previous, [field.key]: field.value ?? [] }));

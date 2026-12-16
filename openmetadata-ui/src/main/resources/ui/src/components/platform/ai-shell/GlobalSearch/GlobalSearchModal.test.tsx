@@ -668,6 +668,25 @@ describe('GlobalSearchModal', () => {
       expect(mockNavigate).not.toHaveBeenCalled();
     });
 
+    it('drops the filters of a tab it hides when turned on', async () => {
+      useSearchStore.setState({ isNLPActive: false });
+      renderModal();
+      await type('customer');
+      press('Tab');
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+      });
+      fireEvent.click(screen.getByTestId('explore-quick-filters'));
+      fireEvent.click(screen.getByTestId('global-search-nlp-toggle'));
+      await type('tables owned by marketing');
+      press('Enter');
+
+      const url = decodeURIComponent(mockNavigate.mock.calls[0][0]);
+
+      expect(url).toContain('search=tables owned by marketing');
+      expect(url).not.toContain('owners.displayName');
+    });
+
     it('does nothing on Enter with an empty query', async () => {
       renderModal();
       press('Enter');

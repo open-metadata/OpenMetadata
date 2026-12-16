@@ -10,43 +10,18 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { useCallback, useEffect } from 'react';
-import { useCurrentUserPreferences } from '../../../../hooks/currentUserStore/useCurrentUserStore';
-import { useSearchStore } from '../../../../hooks/useSearchStore';
+import { useNlqSearchToggle } from '../../../../hooks/useNlqSearchToggle';
 
 /**
  * Natural-language search in the AI-mode search panel. Its queries are
  * answered by Explore's NLQ search, too expensive to run per keystroke, so the
  * panel searches nothing while it is on and Enter hands the query to Explore.
  * Scoped search (e.g. chats) has no NLQ.
+ * ADR:2026-12-16-ai-mode-nlq-search-hands-off-to-explore-on-enter
  */
 export const useGlobalSearchNlq = (isScoped: boolean) => {
-  const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();
-  const {
-    preferences: { isNLPActive: persistedNLPActive },
-    setPreference,
-  } = useCurrentUserPreferences();
+  const { isEnabled, isActive, toggle } = useNlqSearchToggle();
+  const isAvailable = isEnabled && !isScoped;
 
-  // Explore applies the same persisted choice on mount, so the toggle here
-  // and the one there always agree.
-  useEffect(() => {
-    initNLP();
-    if (persistedNLPActive !== undefined) {
-      setNLPActive(persistedNLPActive);
-    }
-  }, [initNLP, persistedNLPActive, setNLPActive]);
-
-  const toggle = useCallback(() => {
-    setNLPActive(!isNLPActive);
-    setPreference({ isNLPActive: !isNLPActive });
-  }, [isNLPActive, setNLPActive, setPreference]);
-
-  const isAvailable = isNLPEnabled && !isScoped;
-
-  return {
-    isAvailable,
-    isActive: isNLPActive,
-    isNlq: isAvailable && isNLPActive,
-    toggle,
-  };
+  return { isAvailable, isActive, isNlq: isAvailable && isActive, toggle };
 };
