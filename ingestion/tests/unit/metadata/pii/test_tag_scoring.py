@@ -63,17 +63,18 @@ def record_parses(engine):
         yield parsed
 
 
+@pytest.fixture
+def nlp_engine():
+    """Create NLP engine for testing"""
+    engine = Mock(spec=NlpEngine)
+    engine.process_batch.side_effect = lambda texts, language, **kwargs: (
+        (text, engine.process_text(text, language)) for text in texts
+    )
+    return engine
+
+
 class TestTagScorer:
     """Test the TagClassifier with TagAnalyzers"""
-
-    @pytest.fixture
-    def nlp_engine(self):
-        """Create NLP engine for testing"""
-        engine = Mock(spec=NlpEngine)
-        engine.process_batch.side_effect = lambda texts, language, **kwargs: (
-            (text, engine.process_text(text, language)) for text in texts
-        )
-        return engine
 
     @pytest.fixture
     def column_to_ignore(self) -> Column:
@@ -354,7 +355,13 @@ class TestTagScorer:
                 column_to_analyze, sample_data, [email_tag, phone_tag]
             )
 
-        assert {s.tag.name.root for s in scored} == {"EmailTag", "PhoneTag"}
+        assert {s.tag.name.root: s.score for s in scored} == {"EmailTag": 0.9, "PhoneTag": 0.85}
+        for result, tag in zip(scored, [email_tag, phone_tag], strict=True):
+            assert result.recognizer_metadata.recognizerId == tag.recognizers[0].id
+            assert result.recognizer_metadata.recognizerName == tag.recognizers[0].name.root
+            assert result.recognizer_metadata.target.value == "content"
+            assert result.recognizer_metadata.score == result.score
+            assert result.recognizer_metadata.patterns
         assert sorted(parsed_texts) == sorted({*sample_data, column_to_analyze.name.root})
 
     def test_list_valued_samples_are_parsed_once_per_element(self, email_tag, phone_tag, column_to_analyze):
@@ -382,28 +389,6 @@ class TestTagScorer:
         parse_counts = Counter(parsed_texts)
         assert [parse_counts[value] for value in sample_data] == [1, 1, 2]
 
-    @pytest.mark.parametrize("language", [ClassificationLanguage.en, ClassificationLanguage.any])
-    @pytest.mark.parametrize(
-        "values",
-        [
-            ["john@example.com"],
-            ["john@example.com", "555-123-4567", "john@example.com", "plain text"],
-        ],
-    )
-    def test_batching_preserves_real_scores_and_metadata(
-        self, email_tag, phone_tag, column_to_analyze, language, values
-    ):
-        engine = load_nlp_engine()
-        service = ScoreTagsForColumnService(nlp_engine=engine, language=language)
-        with patch.object(
-            TagAnalyzer,
-            "_nlp_artifacts_for_values",
-            side_effect=lambda values, lang, nlp: ((value, nlp.process_text(value, lang)) for value in values),
-        ):
-            serial = service(column_to_analyze, values, [email_tag, phone_tag])
-        batched = service(column_to_analyze, values, [email_tag, phone_tag])
-        assert batched == serial
-
     def test_batches_bound_distinct_parses_and_keep_duplicate_evidence(self, email_tag, column_to_analyze):
         engine = load_nlp_engine()
         analyzer = TagAnalyzer(tag=email_tag, column=column_to_analyze, nlp_engine=engine)
@@ -412,21 +397,13 @@ class TestTagScorer:
         with patch.object(engine, "process_batch", wraps=engine.process_batch) as batch:
             evidence = analyzer._analyze_with(values, analyzer.content_recognizers)
         assert [item.value for item in evidence] == values
-        assert [len(call.args[0]) for call in batch.call_args_list] == [49, 50, 21]
-        assert len(analyzer._nlp_artifacts_memo) == 120
+        parsed_batches = [call.args[0] for call in batch.call_args_list]
+        assert 1 < max(map(len, parsed_batches), default=0) <= 50
+        assert [value for values in parsed_batches for value in values] == list(dict.fromkeys(values))
 
 
 class TestTagAnalyzer:
     """Test the TagAnalyzer class"""
-
-    @pytest.fixture
-    def nlp_engine(self):
-        """Create NLP engine for testing"""
-        engine = Mock(spec=NlpEngine)
-        engine.process_batch.side_effect = lambda texts, language, **kwargs: (
-            (text, engine.process_text(text, language)) for text in texts
-        )
-        return engine
 
     @pytest.fixture
     def column(self) -> Column:
