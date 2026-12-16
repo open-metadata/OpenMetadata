@@ -18,7 +18,7 @@ without needing a running OpenMetadata server.
 """
 
 import datetime
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import pandas as pd
 import pytest
@@ -240,7 +240,7 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_paths("bucket", entry)
+        result = list(source._get_sample_file_paths("bucket", entry))
 
         assert sorted(result) == ["data/file1.parquet", "data/file2.parquet"]
 
@@ -254,7 +254,7 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_paths("bucket", entry)
+        result = list(source._get_sample_file_paths("bucket", entry))
 
         assert result == ["data/file.parquet"]
 
@@ -268,7 +268,7 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_paths("bucket", entry)
+        result = list(source._get_sample_file_paths("bucket", entry))
 
         assert result == ["data/file.parquet"]
 
@@ -282,7 +282,7 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_paths("bucket", entry)
+        result = list(source._get_sample_file_paths("bucket", entry))
 
         assert result == ["data/file.parquet"]
 
@@ -291,20 +291,20 @@ class TestGetSampleFilePath:
         source.s3_client.list_objects_v2.return_value = {"Contents": [{"Key": "data/"}]}
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        assert source._get_sample_file_paths("bucket", entry) == []
+        assert list(source._get_sample_file_paths("bucket", entry)) == []
 
     def test_returns_none_for_unstructured_entry(self):
         source = _make_s3_source()
         entry = MetadataEntry(dataPath="images")
 
-        assert source._get_sample_file_paths("bucket", entry) == []
+        assert list(source._get_sample_file_paths("bucket", entry)) == []
 
     def test_returns_none_on_s3_error(self):
         source = _make_s3_source()
         source.s3_client.list_objects_v2.side_effect = Exception("Access Denied")
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        assert source._get_sample_file_paths("bucket", entry) == []
+        assert list(source._get_sample_file_paths("bucket", entry)) == []
 
     def test_skips_empty_files(self):
         source = _make_s3_source()
@@ -316,7 +316,7 @@ class TestGetSampleFilePath:
         }
         entry = MetadataEntry(dataPath="data", structureFormat="json")
 
-        assert source._get_sample_file_paths("bucket", entry) == ["data/full.json.gz"]
+        assert list(source._get_sample_file_paths("bucket", entry)) == ["data/full.json.gz"]
 
     def test_caps_the_number_of_samples(self):
         source = _make_s3_source()
@@ -324,7 +324,7 @@ class TestGetSampleFilePath:
         source.s3_client.list_objects_v2.return_value = {"Contents": [{"Key": key, "Size": 10} for key in keys]}
         entry = MetadataEntry(dataPath="data", structureFormat="parquet")
 
-        result = source._get_sample_file_paths("bucket", entry)
+        result = list(source._get_sample_file_paths("bucket", entry))
 
         assert len(result) == MAX_SAMPLE_FILES
         assert set(result) <= set(keys)
@@ -334,8 +334,8 @@ class TestGetColumnsFromSamples:
     """StorageServiceSource._get_columns_from_samples — reads the first sample that yields columns."""
 
     @staticmethod
-    def _columns(sample_keys, readable_keys):
-        source = _make_s3_source()
+    def _columns(sample_keys, readable_keys, source=None):
+        source = source if source is not None else _make_s3_source()
         source.status = Status()
         source.inference_limits = NO_LIMITS
         source._get_columns_from_samples = S3Source._get_columns_from_samples.__get__(source)
@@ -366,6 +366,63 @@ class TestGetColumnsFromSamples:
 
         assert [column.name.root for column in columns] == ["id", "name"]
         assert status.warnings == []
+
+    def test_reads_later_page_when_first_samples_decompress_to_empty(self):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="dim_branch", structureFormat="json")
+        full = "dim_branch/year=2026/full.json.gz"
+        source.s3_client.list_objects_v2.side_effect = [
+            {
+                "Contents": [{"Key": f"dim_branch/year=2021/empty-{i}.json.gz", "Size": 20} for i in range(1000)],
+                "IsTruncated": True,
+                "NextContinuationToken": "page-two",
+            },
+            {"Contents": [{"Key": full, "Size": 75}]},
+        ]
+
+        columns, status = self._columns(source._get_sample_file_paths("bucket", entry), {full}, source)
+
+        assert [column.name.root for column in columns] == ["id", "name"]
+        assert status.warnings == []
+        assert source.s3_client.list_objects_v2.call_args_list == [
+            call(Bucket="bucket", Prefix="dim_branch/"),
+            call(Bucket="bucket", Prefix="dim_branch/", ContinuationToken="page-two"),
+        ]
+
+    def test_does_not_list_further_if_first_page_yields_columns(self):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="dim_branch", structureFormat="json")
+        full = "dim_branch/full.json.gz"
+        source.s3_client.list_objects_v2.return_value = {
+            "Contents": [{"Key": full, "Size": 75}],
+            "IsTruncated": True,
+            "NextContinuationToken": "unneeded",
+        }
+
+        columns, status = self._columns(source._get_sample_file_paths("bucket", entry), {full}, source)
+
+        assert [column.name.root for column in columns] == ["id", "name"]
+        assert status.warnings == []
+        source.s3_client.list_objects_v2.assert_called_once_with(Bucket="bucket", Prefix="dim_branch/")
+
+    def test_bounded_listing_warns_if_all_samples_are_empty(self):
+        source = _make_s3_source()
+        entry = MetadataEntry(dataPath="dim_branch", structureFormat="json")
+        source.s3_client.list_objects_v2.side_effect = [
+            {
+                "Contents": [{"Key": f"dim_branch/empty-{page}.json.gz", "Size": 20}],
+                "IsTruncated": True,
+                "NextContinuationToken": str(page),
+            }
+            for page in range(1, 5)
+        ]
+
+        columns, status = self._columns(source._get_sample_file_paths("bucket", entry), set(), source)
+
+        assert columns == []
+        assert list(status.warnings[0]) == ["bucket/dim_branch"]
+        assert source.s3_client.list_objects_v2.call_count == 3
+        assert source._listing_incomplete is True
 
     def test_warns_when_no_sample_yields_columns(self):
         columns, status = self._columns(["dim_branch/a.json", "dim_branch/b.json"], set())
@@ -645,6 +702,35 @@ class TestGenerateContainerDetails:
 
         assert result is None
         source.status.failed.assert_called_once()
+
+    @patch("metadata.ingestion.source.storage.s3.metadata.S3Config")
+    def test_reports_only_samples_consumed_before_extraction_fails(self, _):
+        source = self._bind()
+        first = "data/older/first.parquet"
+        second = "data/newer/second.parquet"
+
+        def sample_keys():
+            yield first
+            yield second
+            pytest.fail("diagnostics must not exhaust the remaining samples")
+
+        def fail_after_two_samples(*, sample_keys, **_):
+            assert next(sample_keys) == first
+            assert next(sample_keys) == second
+            raise ValueError("Parse error")
+
+        source._get_sample_file_paths.return_value = sample_keys()
+        source._get_columns_from_samples.side_effect = fail_after_two_samples
+        entry = MetadataEntry(dataPath="data", structureFormat="parquet")
+        bucket = S3BucketResponse(Name="bucket")
+
+        assert source._generate_container_details(bucket, entry) is None
+
+        source.status.failed.assert_called_once()
+        error = source.status.failed.call_args.kwargs["error"]
+        assert error.name == "bucket/data"
+        assert f"files {[first, second]}" in error.error
+        assert "Parse error" in error.error
 
     @patch("metadata.ingestion.source.storage.s3.metadata.S3Config")
     def test_returns_none_when_no_columns(self, _):
