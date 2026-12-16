@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -128,6 +129,47 @@ public final class AISkillVisibility {
     }
   }
 
+  /** Applies the version-history policy to the snapshots and changes on a page of skill events. */
+  public static void redactAuditEvents(
+      List<ChangeEvent> events, ViewPermissionFilter permissions, SecurityContext caller) {
+    final List<AISkill> snapshots = new ArrayList<>();
+    final List<ChangeEvent> encoded = new ArrayList<>();
+    for (final ChangeEvent event : events) {
+      // The event can carry changes even when it has no entity snapshot.
+      snapshots.add(
+          new AISkill()
+              .withId(event.getEntityId())
+              .withChangeDescription(event.getChangeDescription())
+              .withIncrementalChangeDescription(event.getIncrementalChangeDescription()));
+      if (event.getEntity() != null && !(event.getEntity() instanceof EntityReference)) {
+        final AISkill skill = auditSnapshot(event);
+        if (skill != null && event.getEntity() instanceof String) {
+          encoded.add(event);
+        }
+        if (skill != null) {
+          snapshots.add(skill);
+        }
+        event.setEntity(skill);
+      }
+    }
+    redact(snapshots, permissions, caller, REFERENCE_FIELDS);
+    encoded.forEach(event -> event.setEntity(JsonUtils.pojoToJson(event.getEntity())));
+  }
+
+  private static AISkill auditSnapshot(ChangeEvent event) {
+    AISkill snapshot = null;
+    try {
+      final AISkill parsed = JsonUtils.readOrConvertValueLenient(event.getEntity(), AISkill.class);
+      if (parsed != null
+          && (parsed.getId() == null || Objects.equals(parsed.getId(), event.getEntityId()))) {
+        snapshot = parsed.withId(event.getEntityId());
+      }
+    } catch (JsonParsingException | IllegalArgumentException e) {
+      LOG.debug("Withholding an unreadable skill audit snapshot for event {}", event.getId());
+    }
+    return snapshot;
+  }
+
   private static void redact(
       List<AISkill> skills,
       ViewPermissionFilter permissions,
@@ -139,10 +181,15 @@ public final class AISkillVisibility {
         permissions.viewableIds(
             caller,
             MetadataOperation.VIEW_ALL,
-            skills.stream().map(AISkill::getEntityReference).toList());
+            skills.stream()
+                .map(AISkill::getId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .map(id -> new EntityReference().withType(Entity.AI_SKILL).withId(id))
+                .toList());
     final List<ReferenceValues> lists = new ArrayList<>();
     for (AISkill skill : skills) {
-      final boolean showBody = canReadBody.contains(skill.getId());
+      final boolean showBody = skill.getId() != null && canReadBody.contains(skill.getId());
       if (!showBody) {
         // The response schema requires nonempty instructions even for metadata-only discovery.
         skill.setInstructions(MASKED_VALUE);

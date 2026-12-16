@@ -49,6 +49,7 @@ import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
@@ -160,9 +161,10 @@ public class AuditLogResource {
             after,
             readsUserEmails(securityContext),
             changeSetId);
-    // View access to a term opens its entries, not the entities its property values name. Whoever
-    // holds the audit-log permission reads every event as it was recorded.
+    // Entity-scoped evidence follows the reader's field and reference permissions.
     if (!holdsAuditLogPermission(securityContext)) {
+      repository.showSkillEvents(
+          entries.getData(), new ViewPermissionFilter(authorizer), securityContext);
       GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext)
           .ifPresent(
               redaction ->

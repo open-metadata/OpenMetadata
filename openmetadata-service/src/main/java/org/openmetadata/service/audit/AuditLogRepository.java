@@ -6,13 +6,17 @@ import static org.openmetadata.service.audit.AuditFieldValues.getFieldValue;
 
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
+import jakarta.ws.rs.core.SecurityContext;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
@@ -30,7 +34,9 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.AuditLogger;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.resources.ai.AISkillVisibility;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.mask.PIIMasker;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
@@ -736,10 +742,39 @@ public class AuditLogRepository {
     final ChangeEvent stored = entry.getChangeEvent();
     final ChangeEvent shown = stored == null ? null : view.apply(stored);
     if (shown != stored) {
-      entry.setChangeEvent(shown);
-      entry.setSummary(computeSummary(shown, null));
-      entry.setRawEventJson(maskedEventJson(shown));
+      showEvent(entry, shown);
     }
+  }
+
+  /** Projects skill evidence from its recorded ID, including rows whose raw event no longer parses. */
+  public void showSkillEvents(
+      List<AuditLogEntry> entries, ViewPermissionFilter permissions, SecurityContext caller) {
+    final Map<AuditLogEntry, ChangeEvent> skills = new LinkedHashMap<>();
+    for (final AuditLogEntry entry : entries) {
+      if (Entity.AI_SKILL.equals(entry.getEntityType())) {
+        skills.put(entry, recordedSkillEvent(entry));
+      }
+    }
+    if (!skills.isEmpty()) {
+      final List<ChangeEvent> events = skills.values().stream().filter(Objects::nonNull).toList();
+      AISkillVisibility.redactAuditEvents(events, permissions, caller);
+      skills.forEach(this::showEvent);
+    }
+  }
+
+  private static ChangeEvent recordedSkillEvent(AuditLogEntry entry) {
+    final ChangeEvent event = entry.getChangeEvent();
+    return event != null
+            && Entity.AI_SKILL.equals(event.getEntityType())
+            && Objects.equals(entry.getEntityId(), event.getEntityId())
+        ? event
+        : null;
+  }
+
+  private void showEvent(AuditLogEntry entry, ChangeEvent event) {
+    entry.setChangeEvent(event);
+    entry.setRawEventJson(maskedEventJson(event));
+    entry.setSummary(event == null ? entry.getEventType() : computeSummary(event, null));
   }
 
   // A raw event that did not parse is withheld rather than returned unmasked.
