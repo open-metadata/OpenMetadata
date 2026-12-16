@@ -17,6 +17,7 @@
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { PAGE_SIZE_BASE } from '../../../../constants/constants';
 import {
   Column,
   ColumnProfile,
@@ -268,14 +269,16 @@ describe('Profiler › single column view', suiteTimeout(150_000), () => {
 
     await expect.poll(() => profileReads).toContain(offPage.fullyQualifiedName);
 
-    // Column 60 must sit outside the page the table loaded.
+    // The table loaded its first page only, which ends before column 60.
     await expect.poll(() => columnLists.length).toBeGreaterThan(0);
 
     const [firstList] = columnLists;
 
+    expect(firstList.get('offset')).toBe('0');
+    expect(firstList.get('limit')).toBe(String(PAGE_SIZE_BASE));
     expect(
       Number(firstList.get('offset')) + Number(firstList.get('limit'))
-    ).toBeLessThan(60);
+    ).toBeLessThanOrEqual(59);
   });
 });
 
