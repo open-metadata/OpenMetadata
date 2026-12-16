@@ -1,7 +1,7 @@
 # MCP registration is operator-controlled and administrators can revoke a whole client
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-12 (error callbacks and proxy attribution) · v3 2026-11-12 (administrator controls) · v4 2026-11-13 (token inventory and revocation) · v5 2026-12-16 (connections view and per-user revocation)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-12 (error callbacks and proxy attribution) · v3 2026-11-12 (administrator controls) · v4 2026-11-13 (token inventory and revocation) · v5 2026-12-16 (connections view, per-user revocation and the clients list count)
 - **Deciders:** Mohit Yadav
 - **Guard:** `McpClientPolicyTest`, `McpOAuthClientResourceTest`, `McpGrantRevocationSqlIT`, `McpOAuthClientIT`, `AuthorizationHandlerTest`, `UserSSOOAuthProviderTest`, `OAuthHttpStatelessServerTransportProviderTest`, `McpConnectionServiceTest`, `McpConnectionResourceTest`, `McpGrantRevocationSqlIT`, `McpConnectionIT`, `AppRepositoryWindowedExtensionTest`
 - **Related:** ADR:2026-10-23-mcp-sso-asks-consent-after-the-idp-round-trip, ADR:2026-10-29-mcp-access-tokens-are-stored-so-revoke-reaches-every-server
@@ -29,7 +29,9 @@ registrant; neither is an attestation of trust. A registration is not evidence t
   untrusted prefixes never select a quota. Invalid values fall back to the peer.
 - Admin-only `GET /api/v1/mcp/clients` returns credential-free inventory, registration time and
   callbacks, ordered by client ID. `after` is the last client ID in the previous page; `limit` is
-  1–1000 (default 100) to bound memory and response size.
+  1–1000 (default 100) to bound memory and response size. Since v5 the response is
+  `{data, paging}`: `paging.total` counts every client and `paging.after` is the plain client ID
+  to pass back, set only when another page follows.
 - Admin-only `DELETE /api/v1/mcp/clients/{clientId}` deletes the client and pending logins in one
   transaction. Existing foreign-key cascades delete authorization codes, access tokens and refresh
   tokens. The database-backed access-token check makes revocation effective across nodes.

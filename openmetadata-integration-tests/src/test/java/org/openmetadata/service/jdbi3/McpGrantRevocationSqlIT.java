@@ -375,6 +375,7 @@ class McpGrantRevocationSqlIT {
     OAuthDAOs.OAuthClientDAO clients = jdbi.onDemand(OAuthDAOs.OAuthClientDAO.class);
     clients.insert("unrelated", null, "Unaffected", "[]", "[]", "none", "[]");
     assertEquals(2, clients.listClients("", 100).size());
+    assertEquals(2, clients.countClients());
     assertEquals("unrelated", clients.listClients(CLIENT, 100).getFirst().getClientId());
     assertTrue(clients.listClients("", 100).getFirst().getIssuedAt() > 0);
     assertEquals(1, clients.deleteWithGrants(CLIENT));

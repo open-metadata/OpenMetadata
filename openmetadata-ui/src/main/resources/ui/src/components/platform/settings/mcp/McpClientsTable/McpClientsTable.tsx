@@ -25,7 +25,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NO_DATA_PLACEHOLDER } from '../../../../../constants/constants';
+import {
+  NO_DATA_PLACEHOLDER,
+  PAGE_SIZE_MEDIUM,
+} from '../../../../../constants/constants';
+import { CursorType } from '../../../../../enums/pagination.enum';
 import { OauthClient } from '../../../../../generated/api/mcp/oauthClient';
 import {
   getMcpClients,
@@ -38,10 +42,12 @@ import {
   showSuccessToast,
 } from '../../../../../utils/ToastUtils';
 import Loader from '../../../../common/Loader/Loader';
+import NextPrevious from '../../../../common/NextPrevious/NextPrevious';
 import {
   McpTableVariant,
   MCP_TABLE_CARD_CLASS_NAME,
 } from '../mcpTables.constants';
+import { withPreviousPage } from './McpClientsTable.utils';
 
 interface McpClientsTableProps {
   variant?: McpTableVariant;
@@ -50,21 +56,27 @@ interface McpClientsTableProps {
 const McpClientsTable = ({ variant = 'outlined' }: McpClientsTableProps) => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  // Kept here, not in usePaging: the Connections tab already owns this screen's URL or hash page.
   const [cursors, setCursors] = useState<string[]>(['']);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_MEDIUM);
   const [pendingClient, setPendingClient] = useState<OauthClient>();
   const [revokeTokensOnly, setRevokeTokensOnly] = useState(false);
   const after = cursors[cursors.length - 1];
-  const {
-    data: clients = [],
-    isLoading,
-    isFetching,
-    isError,
-    refetch,
-  } = useQuery({
-    queryKey: ['mcp-clients', after],
-    queryFn: () => getMcpClients(after),
+  const { data, isLoading, isFetching, isError, refetch } = useQuery({
+    queryKey: ['mcp-clients', after, pageSize],
+    queryFn: () => getMcpClients(after, pageSize),
     retry: false,
   });
+  const clients = data?.data ?? [];
+  const listPaging = withPreviousPage(data?.paging, cursors.length);
+  const handlePaging = ({ cursorType }: { cursorType?: CursorType }) => {
+    const next = listPaging?.after;
+    if (cursorType === CursorType.AFTER && next) {
+      setCursors((previous) => [...previous, next]);
+    } else if (cursorType === CursorType.BEFORE) {
+      setCursors((previous) => previous.slice(0, -1));
+    }
+  };
   const revoke = useMutation({
     mutationFn: (clientId: string) =>
       revokeTokensOnly
@@ -213,27 +225,21 @@ const McpClientsTable = ({ variant = 'outlined' }: McpClientsTableProps) => {
           </Table>
         )}
       </Card.Content>
-      <Card.Footer>
-        <Box gap={3}>
-          <Button
-            color="secondary"
-            isDisabled={cursors.length === 1 || isFetching}
-            onClick={() => setCursors((previous) => previous.slice(0, -1))}>
-            {t('label.previous')}
-          </Button>
-          <Button
-            color="secondary"
-            isDisabled={clients.length < 25 || isFetching || isError}
-            onClick={() => {
-              const cursor = clients.at(-1)?.clientId;
-              if (cursor) {
-                setCursors((previous) => [...previous, cursor]);
-              }
-            }}>
-            {t('label.next')}
-          </Button>
-        </Box>
-      </Card.Footer>
+      {listPaging?.total ? (
+        <Card.Footer>
+          <NextPrevious
+            currentPage={cursors.length}
+            isLoading={isFetching}
+            pageSize={pageSize}
+            paging={listPaging}
+            pagingHandler={handlePaging}
+            onShowSizeChange={(size) => {
+              setPageSize(size);
+              setCursors(['']);
+            }}
+          />
+        </Card.Footer>
+      ) : null}
       <ModalOverlay
         isDismissable={!revoke.isPending}
         isOpen={Boolean(pendingClient)}

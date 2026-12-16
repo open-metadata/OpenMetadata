@@ -31,6 +31,8 @@ import jakarta.ws.rs.core.SecurityContext;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.mcp.OAuthClient;
+import org.openmetadata.schema.type.Paging;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OAuthDAOs;
 import org.openmetadata.service.resources.Collection;
@@ -58,7 +60,7 @@ public class McpOAuthClientResource {
   @Operation(
       operationId = "listMcpOAuthClients",
       summary = "List MCP clients without credentials (admin only)")
-  public List<OAuthClient> list(
+  public OAuthClientList list(
       @Context final SecurityContext context,
       @QueryParam("after") @DefaultValue("") final String after,
       @QueryParam("limit") @DefaultValue("100") final int limit) {
@@ -66,7 +68,25 @@ public class McpOAuthClientResource {
     if (limit < 1 || limit > 1000 || after == null || after.length() > 255) {
       throw new BadRequestException("limit must be 1–1000 and after must be a client ID");
     }
-    return clients.listClients(after, limit);
+    // One extra row says whether another page follows, so the last page offers no Next.
+    final List<OAuthClient> rows = clients.listClients(after, limit + 1);
+    final boolean hasMore = rows.size() > limit;
+    final List<OAuthClient> page = hasMore ? rows.subList(0, limit) : rows;
+    return new OAuthClientList(
+        page, hasMore ? page.getLast().getClientId() : null, clients.countClients());
+  }
+
+  /**
+   * A page of clients and the count of all of them. {@code paging.after} is the plain client ID
+   * to pass back as {@code after}, set only when another page follows.
+   */
+  public static class OAuthClientList extends ResultList<OAuthClient> {
+    public OAuthClientList() {}
+
+    OAuthClientList(final List<OAuthClient> data, final String after, final int total) {
+      super(data);
+      setPaging(new Paging().withAfter(after).withTotal(total));
+    }
   }
 
   @DELETE

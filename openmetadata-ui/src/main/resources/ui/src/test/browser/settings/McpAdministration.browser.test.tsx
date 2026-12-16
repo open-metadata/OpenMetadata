@@ -84,7 +84,8 @@ const client = (i: number): OauthClient => ({
 
 /**
  * `/mcp/clients` keyset-paged by `after` (the last client id of the previous
- * page), and the two DELETEs, recording each `after` and each deleted path.
+ * page) with the total count, and the two DELETEs, recording each `after` and
+ * each deleted path.
  */
 const serveClients = (count: number) => {
   let clients = Array.from({ length: count }, (_, i) => client(i + 1));
@@ -99,7 +100,16 @@ const serveClients = (count: number) => {
         ? clients.findIndex(({ clientId }) => clientId === after) + 1
         : 0;
 
-      return HttpResponse.json(clients.slice(start, start + limit));
+      const data = clients.slice(start, start + limit);
+      const hasMore = start + limit < clients.length;
+
+      return HttpResponse.json({
+        data,
+        paging: {
+          after: hasMore ? data.at(-1)?.clientId : undefined,
+          total: clients.length,
+        },
+      });
     }),
     http.delete('/api/v1/mcp/clients/:id/tokens', ({ request, params }) => {
       state.deletes.push(new URL(request.url).pathname);
@@ -413,6 +423,9 @@ describe('MCP administration', suiteTimeout(180_000), () => {
     await expect
       .element(table.getByText('MCP client 1', { exact: true }))
       .toBeVisible();
+    await expect
+      .element(page.getByTestId('page-indicator'))
+      .toHaveTextContent('Page 1 of 2');
 
     expect(row.query()).toBeNull();
 

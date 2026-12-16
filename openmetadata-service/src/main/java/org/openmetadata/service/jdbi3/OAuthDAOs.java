@@ -90,6 +90,9 @@ public interface OAuthDAOs {
       return listClients(after, limit, System.currentTimeMillis());
     }
 
+    @SqlQuery("SELECT COUNT(*) FROM oauth_clients")
+    int countClients();
+
     @SqlUpdate("DELETE FROM oauth_refresh_tokens WHERE client_id = :clientId")
     void deleteRefreshTokens(@Bind("clientId") String clientId);
 

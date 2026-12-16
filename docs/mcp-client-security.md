@@ -74,10 +74,11 @@ ID**. To see or end one user's access, use the connections endpoints below.
 
 Use an authenticated OpenMetadata administrator credential with:
 
-- `GET /api/v1/mcp/clients?limit=100`: client IDs, client names, redirect URIs and `issuedAt`
-  (epoch milliseconds), plus `activeAccessTokens` and `activeRefreshTokens` counts at query time.
-  No client secrets, encrypted secrets, token values or token hashes are returned.
-- For subsequent pages, pass the last returned `clientId` as `after`. Continue until a page is empty.
+- `GET /api/v1/mcp/clients?limit=100`: `data` holds client IDs, client names, redirect URIs and
+  `issuedAt` (epoch milliseconds), plus `activeAccessTokens` and `activeRefreshTokens` counts at
+  query time; `paging.total` counts every client. No client secrets, encrypted secrets, token
+  values or token hashes are returned.
+- For subsequent pages, pass `paging.after` as `after`. It is absent on the last page.
 - `DELETE /api/v1/mcp/clients/{clientId}/tokens`: remove all access tokens, refresh tokens,
   authorization codes and pending sign-ins while retaining the registration. Returns 204 even
   when the registered client has no grants; an unknown client returns 404. Other clients are
