@@ -442,6 +442,7 @@ const APIEndpointSchema: FC<APIEndpointSchemaProps> = ({
       {
         title: t('label.type'),
         dataIndex: TABLE_COLUMNS_KEYS.DATA_TYPE,
+        sorter: getColumnSorter<Field, 'dataType'>('dataType'),
         key: TABLE_COLUMNS_KEYS.DATA_TYPE,
         ellipsis: true,
         width: 220,

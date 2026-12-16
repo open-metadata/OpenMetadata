@@ -41,6 +41,7 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../../utils/EntitySearchUtils';
+import { getColumnSorter } from '../../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { columnFilterIcon } from '../../../../utils/TableColumn.util';
 import {
@@ -160,6 +161,7 @@ function FileColumnsTable() {
       {
         title: t('label.name'),
         dataIndex: TABLE_COLUMNS_KEYS.NAME,
+        sorter: getColumnSorter<Column, 'name'>('name'),
         key: TABLE_COLUMNS_KEYS.NAME,
         fixed: 'left',
         width: 300,
@@ -199,6 +201,7 @@ function FileColumnsTable() {
       {
         title: t('label.type'),
         dataIndex: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
+        sorter: getColumnSorter<Column, 'dataTypeDisplay'>('dataTypeDisplay'),
         key: TABLE_COLUMNS_KEYS.DATA_TYPE_DISPLAY,
         ellipsis: true,
         width: 220,

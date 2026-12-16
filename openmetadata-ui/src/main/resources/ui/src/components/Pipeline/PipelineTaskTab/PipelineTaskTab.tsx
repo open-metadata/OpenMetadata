@@ -357,6 +357,7 @@ export const PipelineTaskTab = () => {
       {
         key: TABLE_COLUMNS_KEYS.TASK_TYPE,
         dataIndex: TABLE_COLUMNS_KEYS.TASK_TYPE,
+        sorter: getColumnSorter<Task, 'taskType'>('taskType'),
         width: 180,
         title: t('label.type'),
         render: (text) => (

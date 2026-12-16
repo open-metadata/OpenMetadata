@@ -331,6 +331,7 @@ export const DashboardChartTable = ({
           entity: t('label.type'),
         }),
         dataIndex: TABLE_COLUMNS_KEYS.CHART_TYPE,
+        sorter: getColumnSorter<ChartType, 'chartType'>('chartType'),
         key: TABLE_COLUMNS_KEYS.CHART_TYPE,
         width: 120,
       },

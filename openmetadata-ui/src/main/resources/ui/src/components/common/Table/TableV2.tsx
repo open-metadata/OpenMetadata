@@ -41,6 +41,7 @@
  */
 
 import {
+  Button,
   ButtonUtility,
   MUTED_TABLE_SURFACE_CLASSES,
   PaginationCardWithControls,
@@ -53,6 +54,7 @@ import {
   Search,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
+import type { TFunction } from 'i18next';
 import { isEmpty, isEqual, noop } from 'lodash';
 import type { ComponentProps, MouseEvent } from 'react';
 import React, {
@@ -359,13 +361,21 @@ const renderColumnHeaderTitle = <T,>(
     resolveColumnTitle(col, propsColumns)
   );
 
+/** Names the column in its filter button when the column title is plain text. */
+const getFilterLabel = <T,>(col: ColumnType<T>, t: TFunction): string =>
+  typeof col.title === 'string' && col.title
+    ? t('label.filter-entity', { entity: col.title })
+    : t('label.filter');
+
 const HeaderFilterTrigger = ({
   icon,
+  label,
   isOpen,
   onOpenChange,
   children,
 }: {
   icon: ReactNode;
+  label: string;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
@@ -381,7 +391,7 @@ const HeaderFilterTrigger = ({
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}>
       <ButtonUtility
-        aria-label="filter"
+        aria-label={label}
         className="tw:ml-1"
         data-testid="filter-trigger"
         icon={icon}
@@ -391,7 +401,7 @@ const HeaderFilterTrigger = ({
       />
       {/* offset 8 is react-aria's default, which the filter opened at before core. */}
       <Popover
-        aria-label="filter"
+        aria-label={label}
         isOpen={isOpen}
         offset={8}
         placement="bottom right"
@@ -618,6 +628,7 @@ const recordMatchesActiveFilters = <T,>(
   });
 
 interface TableToolbarProps {
+  clearFilters?: ReactNode;
   columnCustomize: ReactNode;
   extraTableFilters?: ReactNode;
   extraTableFiltersClassName?: string;
@@ -627,6 +638,7 @@ interface TableToolbarProps {
 
 /** Search box and extra/customize-column filters row above the table. */
 const TableToolbar = ({
+  clearFilters,
   columnCustomize,
   extraTableFilters,
   extraTableFiltersClassName,
@@ -649,7 +661,7 @@ const TableToolbar = ({
           />
         </div>
       )}
-      {(extraTableFilters || columnCustomize) && (
+      {(clearFilters || extraTableFilters || columnCustomize) && (
         <div
           className={classNames(
             // min-w-0: else the row takes min-content width and overflows the clip.
@@ -657,6 +669,7 @@ const TableToolbar = ({
             extraTableFiltersClassName
           )}
           style={{ flex: 1 }}>
+          {clearFilters}
           {extraTableFilters}
           {columnCustomize}
         </div>
@@ -685,6 +698,7 @@ const TableToolbarSection = ({
     <div
       className={classNames('p-x-md', {
         'p-y-md':
+          toolbarProps.clearFilters ||
           toolbarProps.searchProps ||
           toolbarProps.extraTableFilters ||
           toolbarProps.columnCustomize,
@@ -1225,7 +1239,7 @@ const TableV2 = <T extends object>(
     [sortedDataSource, propsColumns, columnKeys]
   );
 
-  const filteredDataSource = useMemo((): T[] => {
+  const appliedFilterState = useMemo((): Record<string, React.Key[]> => {
     // Controlled columns override the draft — `filteredValue` is the state of
     // record wherever a call site provides it.
     const merged: Record<string, React.Key[]> = { ...filterState };
@@ -1235,32 +1249,63 @@ const TableV2 = <T extends object>(
       }
     });
 
-    return applyColumnFilters(merged);
-  }, [applyColumnFilters, filterState, controlledFilterState]);
+    return merged;
+  }, [filterState, controlledFilterState]);
+
+  const filteredDataSource = useMemo(
+    (): T[] => applyColumnFilters(appliedFilterState),
+    [applyColumnFilters, appliedFilterState]
+  );
+
+  const filterableColumnKeys = useMemo(
+    () =>
+      (rest.columns ?? []).flatMap((col, idx) => {
+        const c = col as ColumnType<T>;
+
+        return c.filters || c.filterDropdown
+          ? [String(c.key ?? c.dataIndex ?? idx)]
+          : [];
+      }),
+    [rest.columns]
+  );
 
   // AntD's `onChange` filter map: every filterable column keyed by
   // `key ?? dataIndex`, active columns carrying their keys and inactive ones
   // null — the filteredValue call sites read the next state off this argument.
+  // A controlled column the user never opened has no draft entry; its
+  // filteredValue must still be reported, or a parent syncing from this map
+  // clears the untouched filter.
+  const toFilterMap = useCallback(
+    (state: Record<string, React.Key[]>) => {
+      const filters: Record<string, FilterValue | null> = {};
+      const effective: Record<string, React.Key[]> = {};
+      filterableColumnKeys.forEach((key) => {
+        const keys = state[key] ?? controlledFilterState[key] ?? [];
+        effective[key] = keys;
+        filters[key] = keys.length ? (keys as FilterValue) : null;
+      });
+
+      return { filters, effective };
+    },
+    [filterableColumnKeys, controlledFilterState]
+  );
+
+  const currentFilters = useMemo(
+    () => toFilterMap(appliedFilterState).filters,
+    [toFilterMap, appliedFilterState]
+  );
+
+  const hasActiveFilters = useMemo(
+    () => Object.values(currentFilters).some(Boolean),
+    [currentFilters]
+  );
+
   const reportFilterChange = useCallback(
     (nextState: Record<string, React.Key[]>) => {
       if (!onTableChange) {
         return;
       }
-      const filters: Record<string, FilterValue | null> = {};
-      const effectiveNext: Record<string, React.Key[]> = {};
-      (rest.columns ?? []).forEach((col, idx) => {
-        const c = col as ColumnType<T>;
-        if (!c.filters && !c.filterDropdown) {
-          return;
-        }
-        const key = String(c.key ?? c.dataIndex ?? idx);
-        // A controlled column the user never opened has no draft entry — its
-        // filteredValue must still be reported, or a parent syncing from this
-        // map clears the untouched filter.
-        const keys = nextState[key] ?? controlledFilterState[key] ?? [];
-        effectiveNext[key] = keys;
-        filters[key] = keys.length ? (keys as FilterValue) : null;
-      });
+      const { filters, effective: effectiveNext } = toFilterMap(nextState);
       onTableChange(
         {} as TablePaginationConfig,
         filters,
@@ -1274,8 +1319,17 @@ const TableV2 = <T extends object>(
         } as TableCurrentDataSource<T>
       );
     },
-    [onTableChange, rest.columns, controlledFilterState, applyColumnFilters]
+    [onTableChange, toFilterMap, applyColumnFilters]
   );
+
+  const handleClearAllFilters = useCallback(() => {
+    const cleared = Object.fromEntries(
+      filterableColumnKeys.map((key) => [key, [] as React.Key[]])
+    );
+    filterDraftRef.current = cleared;
+    setFilterState({});
+    reportFilterChange(cleared);
+  }, [filterableColumnKeys, reportFilterChange]);
 
   const currentPage =
     clientPagination?.controlledCurrent ?? internalCurrentPage;
@@ -1294,7 +1348,7 @@ const TableV2 = <T extends object>(
           pageSize: clientPagination?.pageSize ?? DEFAULT_PAGE_SIZE,
           total: clientPagination?.serverTotal ?? filteredDataSource.length,
         } as TablePaginationConfig,
-        {} as Record<string, FilterValue | null>,
+        currentFilters,
         {} as SorterResult<T>,
         {
           currentDataSource: filteredDataSource,
@@ -1302,7 +1356,7 @@ const TableV2 = <T extends object>(
         } as TableCurrentDataSource<T>
       );
     },
-    [onTableChange, clientPagination, filteredDataSource]
+    [onTableChange, clientPagination, filteredDataSource, currentFilters]
   );
 
   /**
@@ -1324,7 +1378,7 @@ const TableV2 = <T extends object>(
           pageSize: size,
           total: clientPagination?.serverTotal ?? filteredDataSource.length,
         } as TablePaginationConfig,
-        {} as Record<string, FilterValue | null>,
+        currentFilters,
         {} as SorterResult<T>,
         {
           currentDataSource: filteredDataSource,
@@ -1332,7 +1386,7 @@ const TableV2 = <T extends object>(
         } as TableCurrentDataSource<T>
       );
     },
-    [clientPagination, onTableChange, filteredDataSource]
+    [clientPagination, onTableChange, filteredDataSource, currentFilters]
   );
 
   const pagedDataSource = useMemo((): T[] => {
@@ -1611,7 +1665,7 @@ const TableV2 = <T extends object>(
           pageSize: clientPagination?.pageSize ?? 10,
           total: filteredDataSource.length,
         } as TablePaginationConfig,
-        {} as Record<string, FilterValue | null>,
+        currentFilters,
         {
           column: clickedColumn,
           columnKey: reportedKey,
@@ -1634,6 +1688,7 @@ const TableV2 = <T extends object>(
       effectiveSort,
       columnIds,
       columnKeys,
+      currentFilters,
     ]
   );
 
@@ -1784,6 +1839,17 @@ const TableV2 = <T extends object>(
       )}
       ref={ref}>
       <TableToolbarSection
+        clearFilters={
+          hasActiveFilters ? (
+            <Button
+              color="link-gray"
+              data-testid="clear-all-filters"
+              size="sm"
+              onPress={handleClearAllFilters}>
+              {t('label.clear-filter-plural')}
+            </Button>
+          ) : null
+        }
         columnCustomize={
           isCustomizeColumnEnable ? (
             <ColumnCustomizeDropdown
@@ -1981,6 +2047,7 @@ const TableV2 = <T extends object>(
                                 : colType.filterIcon ?? null
                             }
                             isOpen={openFilterKey === colKey}
+                            label={getFilterLabel(colType, t)}
                             onOpenChange={(isOpen) =>
                               setOpenFilterKey(isOpen ? colKey : null)
                             }>
