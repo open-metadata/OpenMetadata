@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
@@ -4756,11 +4757,13 @@ class SearchRepositoryBehaviorTest {
     SearchRepository spyRepository = spy(openSearchRepository);
     OpenSearchClient openSearchClient = mock(OpenSearchClient.class);
     os.org.opensearch.client.opensearch.OpenSearchClient rawClient =
-        mock(os.org.opensearch.client.opensearch.OpenSearchClient.class);
+        mock(os.org.opensearch.client.opensearch.OpenSearchClient.class, RETURNS_DEEP_STUBS);
     EmbeddingClient embeddingClient = mock(EmbeddingClient.class);
     OpenSearchVectorService vectorService = mock(OpenSearchVectorService.class);
 
     when(openSearchClient.getNewClient()).thenReturn(rawClient);
+    when(rawClient._transport().options())
+        .thenThrow(new IllegalStateException("inspection unavailable"));
     lenient()
         .when(openSearchClient.getBulkConnectionBudget())
         .thenReturn(BulkConnectionBudget.forPoolCapacity(1_000));
@@ -4787,6 +4790,28 @@ class SearchRepositoryBehaviorTest {
     assertSame(embeddingClient, spyRepository.getEmbeddingClient());
     assertSame(vectorService, spyRepository.getVectorIndexService());
     assertNotNull(spyRepository.getVectorEmbeddingHandler());
+  }
+
+  @Test
+  void registerStagedIndexStillRoutesWritesWhenTheEmbeddingMappingCheckFails() throws Exception {
+    SearchRepository repository =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING),
+            "cluster",
+            ElasticSearchConfiguration.SearchType.OPENSEARCH,
+            new NaturalLanguageSearchConfiguration());
+    OpenSearchClient openSearchClient = mock(OpenSearchClient.class);
+    when(openSearchClient.getNewClient()).thenThrow(new IllegalStateException("no client"));
+    EmbeddingClient embeddingClient = mock(EmbeddingClient.class);
+    when(embeddingClient.getDimension()).thenReturn(384);
+    setPrivateField(repository, "searchClient", openSearchClient);
+    setPrivateField(repository, "embeddingClient", embeddingClient);
+
+    repository.registerStagedIndex(Entity.TABLE, "table_search_index_rebuild_1");
+
+    assertEquals(
+        "table_search_index_rebuild_1",
+        repository.routeToStagedIfActive(TABLE_MAPPING.getIndexName("cluster")));
   }
 
   @Test
@@ -4843,6 +4868,7 @@ class SearchRepositoryBehaviorTest {
 
     assertSame(embeddingClient, spyRepository.getEmbeddingClient());
     assertSame(vectorService, spyRepository.getVectorIndexService());
+    assertTrue(spyRepository.reconcileEmbeddingMappings().isEmpty());
     assertNotNull(spyRepository.getVectorEmbeddingHandler());
   }
 
