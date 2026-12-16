@@ -54,12 +54,14 @@
       ]
     },
     "connectTimeout": {
-      "description": "HTTP connection timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms (30 seconds)",
+      "description": "[DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 500 ms to connect and 5000 ms to read.",
+      "$comment": "ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts",
       "type": "integer",
       "default": 30000
     },
     "readTimeout": {
-      "description": "HTTP read timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms (30 seconds)",
+      "description": "[DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 500 ms to connect and 5000 ms to read.",
+      "$comment": "ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts",
       "type": "integer",
       "default": 30000
     },

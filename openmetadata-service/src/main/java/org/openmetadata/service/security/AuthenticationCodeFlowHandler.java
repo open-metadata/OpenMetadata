@@ -83,7 +83,6 @@ import lombok.Getter;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
-import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -98,7 +97,6 @@ import org.openmetadata.service.audit.AuditLogRepository;
 import org.openmetadata.service.auth.JwtResponse;
 import org.openmetadata.service.exception.AuthenticationException;
 import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
 import org.openmetadata.service.security.session.SessionRefreshInProgressException;
@@ -458,21 +456,6 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
 
       // Disable PKCE
       configuration.setDisablePkce(clientConfig.getDisablePkce());
-
-      try {
-        MCPConfiguration mcpConfig = SecurityConfigurationManager.getCurrentMcpConfig();
-        if (mcpConfig != null) {
-          if (mcpConfig.getConnectTimeout() != null) {
-            configuration.setConnectTimeout(mcpConfig.getConnectTimeout());
-          }
-          if (mcpConfig.getReadTimeout() != null) {
-            configuration.setReadTimeout(mcpConfig.getReadTimeout());
-          }
-        }
-      } catch (Exception e) {
-        LOG.warn(
-            "Failed to configure OIDC client HTTP timeouts from MCP config: {}", e.getMessage());
-      }
 
       // Add Custom Params
       if (clientConfig.getCustomParams() != null) {

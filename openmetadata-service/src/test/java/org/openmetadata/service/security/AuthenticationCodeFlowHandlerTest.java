@@ -75,6 +75,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.TokenInterface;
+import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.auth.RefreshToken;
@@ -95,11 +96,13 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TokenRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
+import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.session.SessionService;
 import org.openmetadata.service.security.session.SessionStatus;
 import org.openmetadata.service.security.session.UserSession;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.RestUtil.PutResponse;
+import org.pac4j.core.context.HttpConstants;
 import org.pac4j.core.exception.TechnicalException;
 import org.pac4j.oidc.client.OidcClient;
 import org.pac4j.oidc.config.OidcConfiguration;
@@ -1718,6 +1721,29 @@ class AuthenticationCodeFlowHandlerTest {
                 .withId(configured.getId())
                 .withDiscoveryUri("https://another-idp.test/.well-known/openid-configuration")));
     assertFalse(handler.servesClient(null));
+  }
+
+  /** UI sign-in must not wait as long as the MCP settings say: they are not about sign-in. */
+  @Test
+  void buildOidcClient_keepsDefaultProviderTimeoutsWhateverMcpSays() {
+    SecurityConfigurationManager manager = SecurityConfigurationManager.getInstance();
+    MCPConfiguration previous = SecurityConfigurationManager.getCurrentMcpConfig();
+    manager.setCurrentMcpConfig(
+        new MCPConfiguration().withConnectTimeout(30000).withReadTimeout(30000));
+    try {
+      OidcConfiguration configuration =
+          AuthenticationCodeFlowHandler.buildOidcClient(
+                  new OidcClientConfig()
+                      .withId("om-client")
+                      .withSecret("om-secret")
+                      .withDiscoveryUri("https://idp.test/disc"))
+              .getConfiguration();
+
+      assertEquals(HttpConstants.DEFAULT_CONNECT_TIMEOUT, configuration.getConnectTimeout());
+      assertEquals(HttpConstants.DEFAULT_READ_TIMEOUT, configuration.getReadTimeout());
+    } finally {
+      manager.setCurrentMcpConfig(previous);
+    }
   }
 
   private static OidcClientConfig fileDiscoveredClient(Path directory) throws IOException {

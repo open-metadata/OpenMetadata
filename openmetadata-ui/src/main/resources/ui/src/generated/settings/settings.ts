@@ -717,8 +717,8 @@ export interface PipelineServiceClientConfiguration {
      */
     baseUrl?: string;
     /**
-     * HTTP connection timeout in milliseconds for SSO provider metadata fetching. Default:
-     * 30000ms (30 seconds)
+     * [DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 500 ms to
+     * connect and 5000 ms to read.
      */
     connectTimeout?: number;
     /**
@@ -779,8 +779,8 @@ export interface PipelineServiceClientConfiguration {
      */
     readOnly?: boolean;
     /**
-     * HTTP read timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms
-     * (30 seconds)
+     * [DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 500 ms to
+     * connect and 5000 ms to read.
      */
     readTimeout?: number;
     /**
