@@ -160,7 +160,7 @@ public class TestCaseCreateOrUpdateAuthorizationIT extends McpTestBase {
                 "testDefinitionName",
                 "tableRowCountToEqual",
                 "parameterValues",
-                List.of(Map.of("name", "value", "100")),
+                List.of(Map.of("name", "value", "value", "100")),
                 "description",
                 "Allowed description update"));
     try {
