@@ -160,6 +160,61 @@ public class DatabaseHierarchyCsvImportIT {
   }
 
   @Test
+  void test_reimportSavesEveryEditToATableCustomProperty(final TestNamespace ns)
+      throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final String id = ns.uniqueShortId();
+    final String keyed = "keyedTable" + id;
+    final String tagged = "taggedTable" + id;
+    try {
+      CustomPropertyTestSupport.registerProperty(
+          client, "database", keyed, "table-cp", Map.of("columns", List.of("id", "type", "value")));
+      CustomPropertyTestSupport.registerProperty(
+          client, "database", tagged, "table-cp", Map.of("columns", List.of("tagFQN", "value")));
+      final DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+      final String name = ns.prefix("custom_property_db");
+      final String fqn = service.getFullyQualifiedName() + "." + name;
+      final String extension = "\"" + keyed + ":1,x,%1$s\";\"" + tagged + ":a.b,%1$s\"";
+
+      for (final String value : List.of("old", "new")) {
+        final Map<String, String> cells =
+            Map.of(
+                NAME,
+                name,
+                ENTITY_TYPE,
+                "database",
+                FQN,
+                fqn,
+                "extension",
+                extension.formatted(value));
+        final String csv = csvOf(RECURSIVE_HEADER, List.of(rowOf(RECURSIVE_HEADER, cells)));
+        final CsvImportResult result =
+            importInto(client.databaseServices(), service.getFullyQualifiedName(), csv, false);
+
+        assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+        final Object stored = client.databases().getByName(fqn, "extension").getExtension();
+        assertEquals(
+            Map.of(
+                "columns",
+                List.of("id", "type", "value"),
+                "rows",
+                List.of(Map.of("id", "1", "type", "x", "value", value))),
+            CustomPropertyTestSupport.extensionValue(stored, keyed));
+        assertEquals(
+            Map.of(
+                "columns",
+                List.of("tagFQN", "value"),
+                "rows",
+                List.of(Map.of("tagFQN", "a.b", "value", value))),
+            CustomPropertyTestSupport.extensionValue(stored, tagged));
+      }
+    } finally {
+      CustomPropertyTestSupport.removeProperty(client, "database", keyed);
+      CustomPropertyTestSupport.removeProperty(client, "database", tagged);
+    }
+  }
+
+  @Test
   void test_databaseImportAddsSchemasTableAndColumnToItsExport(final TestNamespace ns)
       throws IOException {
     final OpenMetadataClient client = SdkClients.adminClient();
