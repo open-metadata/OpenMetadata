@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -50,5 +51,34 @@ class LineageToolTest {
     String message = rejects(Map.of("lineageDetail", Map.of("sqlQuery", "SELECT 1"))).getMessage();
 
     assertTrue(message.contains("lineageDetail"), message);
+  }
+
+  @Test
+  void rejectsLineageAttributionSuppliedByTheCaller() {
+    String message =
+        rejects(Map.of("lineageDetails", Map.of("createdBy", "another_user"))).getMessage();
+
+    assertTrue(message.contains("createdBy"), message);
+  }
+
+  @Test
+  void rejectsAnExplicitNullLineageSource() {
+    Map<String, Object> details = new HashMap<>();
+    details.put("source", null);
+    String message = rejects(Map.of("lineageDetails", details)).getMessage();
+
+    assertTrue(message.contains("lineageDetails.source"), message);
+  }
+
+  @Test
+  void rejectsAColumnMappingWithoutADestination() {
+    String message =
+        rejects(
+                Map.of(
+                    "lineageDetails",
+                    Map.of("columnsLineage", List.of(Map.of("fromColumns", List.of("source.id"))))))
+            .getMessage();
+
+    assertTrue(message.contains("toColumn"), message);
   }
 }

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** @pmbrull
-- **Guard:** `McpSdkUpgradeTest.createTestCaseAdvertisesEveryRestCreateFieldOrItsMcpEquivalent`, `McpSdkUpgradeTest.createLineageAdvertisesEveryRestLineageDetail`, `McpToolsValidationIT`, `LineageEdgePipelineAuthorizationIT`
+- **Guard:** `McpSdkUpgradeTest.createTestCaseAdvertisesEveryRestCreateFieldOrItsMcpEquivalent`, `McpSdkUpgradeTest.createLineageAdvertisesCallerOwnedRestLineageDetails`, `McpToolsValidationIT`, `LineageEdgePipelineAuthorizationIT`
 - **Related:** ADR:2026-12-16-mcp-test-case-creation-accepts-rest-tag-labels, ADR:2026-10-30-a-test-case-write-is-authorized-as-a-create-or-an-update
 
 ## Context
@@ -18,12 +18,14 @@ ignoring unknown top-level arguments.
   test definition parameters mapped to the corresponding REST fields. An overwrite checks the
   same owner and tag operations as REST against the stored version it updates. MCP requires create
   access as well.
-- `create_lineage` accepts REST `lineageDetails`. The top-level `description` is an alias for the
-  stored `lineageDetails.description`. Both REST and MCP check visibility of a newly linked
-  pipeline while the repository locks the edge.
+- `create_lineage` accepts the caller-owned REST `lineageDetails`. The repository supplies audit
+  fields and rollup counts. The top-level `description` is an alias for the stored
+  `lineageDetails.description`. Both REST and MCP check visibility of a newly linked pipeline
+  while the repository locks the edge.
 - `create_entity` keeps entity-specific fields in `attributes`. Owners, reviewers, and tags accept
   REST objects alongside their existing shorthand. Data products accept REST FQNs, and a
-  spreadsheet's REST `parent` maps to `directory`.
+  spreadsheet's REST `parent` maps to `directory`. Database schemas, API endpoints, and worksheets
+  can omit the service that their repositories derive from the parent.
 - All three tools reject unknown top-level arguments before writing.
 
 ## Consequences

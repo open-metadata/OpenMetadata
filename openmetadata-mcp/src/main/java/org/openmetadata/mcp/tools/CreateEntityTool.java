@@ -94,7 +94,9 @@ public class CreateEntityTool implements McpTool {
 
     applyRepositoryDefaults(entity);
     authorizeCreate(authorizer, limits, securityContext, entityType, entity);
-    RuleEngine.getInstance().evaluate(entity);
+    if (!RuleEngine.dependsOnInheritedDomains(entity)) {
+      RuleEngine.getInstance().evaluate(entity);
+    }
     RestUtil.PutResponse<EntityInterface<?>> response = persist(type, entity, userName);
 
     Map<String, Object> result =

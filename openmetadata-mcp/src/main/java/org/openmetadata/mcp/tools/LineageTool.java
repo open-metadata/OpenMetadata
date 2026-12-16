@@ -1,5 +1,7 @@
 package org.openmetadata.mcp.tools;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.util.HashMap;
@@ -7,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.lineage.AddLineage;
+import org.openmetadata.schema.type.ColumnLineage;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -31,6 +34,8 @@ public class LineageTool implements McpTool {
   private static final String DESCRIPTION = "description";
   private static final Set<String> SUPPORTED_PARAMETERS =
       Set.of(FROM_ENTITY, TO_ENTITY, LINEAGE_DETAILS, DESCRIPTION);
+  private static final Set<String> SUPPORTED_DETAILS =
+      Set.of(DESCRIPTION, COLUMNS_LINEAGE, "sqlQuery", "pipeline", "source", "tempLineageTables");
 
   @Override
   public Map<String, Object> execute(
@@ -83,13 +88,25 @@ public class LineageTool implements McpTool {
     if (fields != null && !fields.isNull() && !fields.isObject()) {
       throw new IllegalArgumentException("Parameter 'lineageDetails' must be an object");
     }
+    if (fields != null && fields.isObject()) {
+      CommonUtils.rejectUnsupportedParameters(JsonUtils.getMap(fields), SUPPORTED_DETAILS);
+    }
     final LineageDetails details =
         fields == null || fields.isNull()
             ? new LineageDetails()
             : JsonUtils.convertValue(fields, LineageDetails.class);
+    if (details.getSource() == null) {
+      throw new IllegalArgumentException(
+          "Parameter 'lineageDetails.source' must be a lineage source");
+    }
     // The repository retains existing mappings when columnsLineage is null and clears them for [].
     if (fields == null || !fields.has(COLUMNS_LINEAGE)) {
       details.setColumnsLineage(null);
+    }
+    if (!nullOrEmpty(details.getColumnsLineage())
+        && details.getColumnsLineage().stream().anyMatch(LineageTool::invalidColumnMapping)) {
+      throw new IllegalArgumentException(
+          "Each columnsLineage entry needs fromColumns and toColumn");
     }
     final String description = CommonUtils.optString(params, DESCRIPTION);
     if (description != null) {
@@ -100,6 +117,15 @@ public class LineageTool implements McpTool {
       details.setDescription(description);
     }
     return details;
+  }
+
+  private static boolean invalidColumnMapping(ColumnLineage mapping) {
+    return mapping == null
+        || nullOrEmpty(mapping.getToColumn())
+        || mapping.getToColumn().isBlank()
+        || nullOrEmpty(mapping.getFromColumns())
+        || mapping.getFromColumns().stream()
+            .anyMatch(column -> nullOrEmpty(column) || column.isBlank());
   }
 
   /**

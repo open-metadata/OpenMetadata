@@ -20,6 +20,7 @@ import io.modelcontextprotocol.spec.McpStatelessServerTransport;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
@@ -282,16 +283,20 @@ public class McpSdkUpgradeTest {
   }
 
   @Test
-  void createLineageAdvertisesEveryRestLineageDetail() {
+  void createLineageAdvertisesCallerOwnedRestLineageDetails() {
     JsonNode properties =
         inputSchemaFor("create_lineage").at("/properties/lineageDetails/properties");
     JsonNode rest =
         JsonUtils.readTree(McpUtils.getJsonFromFile("json/schema/type/entityLineage.json"));
+    Set<String> serverOwned =
+        Set.of("createdAt", "createdBy", "updatedAt", "updatedBy", "assetEdges");
     rest.at("/definitions/lineageDetails/properties")
         .fieldNames()
         .forEachRemaining(
             field ->
-                assertThat(properties.has(field)).as("REST lineage detail %s", field).isTrue());
+                assertThat(properties.has(field))
+                    .as("REST lineage detail %s", field)
+                    .isEqualTo(!serverOwned.contains(field)));
   }
 
   private static JsonNode inputSchemaFor(String name) {

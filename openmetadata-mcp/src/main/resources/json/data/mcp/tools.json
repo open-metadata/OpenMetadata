@@ -1707,7 +1707,7 @@
             "description": "Description stored on the lineage edge. Use the same value if also setting lineageDetails.description."
           },
           "lineageDetails": {
-            "description": "REST LineageDetails for the edge, including SQL, column mappings, and an optional pipeline or stored procedure.",
+            "description": "Caller-supplied REST lineage details, including SQL, column mappings, and an optional pipeline or stored procedure.",
             "type": "object",
             "properties": {
               "sqlQuery": {
@@ -1787,28 +1787,6 @@
                 ],
                 "default": "Manual"
               },
-              "createdAt": {
-                "description": "Last update time corresponding to the new version of the entity in Unix epoch time milliseconds.",
-                "type": "integer",
-                "format": "utc-millisec"
-              },
-              "createdBy": {
-                "description": "User who created the node.",
-                "type": "string"
-              },
-              "updatedAt": {
-                "description": "Last update time corresponding to the new version of the entity in Unix epoch time milliseconds.",
-                "type": "integer",
-                "format": "utc-millisec"
-              },
-              "updatedBy": {
-                "description": "User who made the update.",
-                "type": "string"
-              },
-              "assetEdges": {
-                "description": "Asset count in case of child assets lineage.",
-                "type": "integer"
-              },
               "tempLineageTables": {
                 "description": "Lineage path through temporary/intermediate tables. Each element represents a hop with fromEntity and toEntity fields.",
                 "type": "array",
@@ -1831,7 +1809,8 @@
                   ]
                 }
               }
-            }
+            },
+            "additionalProperties": false
           }
         },
         "required": [

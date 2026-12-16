@@ -655,6 +655,29 @@ public class McpToolsValidationIT extends McpTestBase {
   }
 
   @Test
+  void testCreateDatabaseSchemaDerivesServiceFromTheParent(TestNamespace ns) throws Exception {
+    String name = ns.shortPrefix("schema_with_derived_service");
+    EntityReference database = testSchema.getDatabase();
+    Map<String, Object> arguments =
+        Map.of(
+            "entityType",
+            "databaseSchema",
+            "name",
+            name,
+            "attributes",
+            Map.of("database", database));
+
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest("create_entity", arguments));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isFalse();
+    DatabaseSchema saved =
+        SdkClients.adminClient()
+            .databaseSchemas()
+            .getByName(FullyQualifiedName.add(database.getFullyQualifiedName(), name));
+    assertThat(saved.getService().getId()).isEqualTo(testSchema.getService().getId());
+  }
+
+  @Test
   void testCreateTestCaseRejectsUnknownArgument(TestNamespace ns) throws Exception {
     String testCaseName = ns.prefix("invalid_row_count_check");
     String tableFqn = testTable.getFullyQualifiedName();
