@@ -547,10 +547,11 @@ const isLoadMoreNode = (node: LineageNodeType) =>
   node.type === EntityLineageNodeType.LOAD_MORE;
 
 /**
- * ELK keeps this order wherever crossings tie (`PREFER_NODES`), so it is the
- * drawn order of a parent's children: "Load more" last, the rest in the order
- * the server pages them (lower-cased name), so a next page lands below the
- * children already shown
+ * The drawn order of a parent's children: "Load more" last, the rest in the
+ * order the server pages them (lower-cased name), so a next page lands below
+ * the children already shown. `getELKLayoutedElements` breaks rank ties by
+ * this order and passes it to ELK as `elk.position`, which semiInteractive
+ * crossing minimisation keeps
  * (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
  */
 const compareByServerPageOrder = (a: LineageNodeType, b: LineageNodeType) =>
