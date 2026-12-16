@@ -16,13 +16,18 @@ import { LineageSettings } from '../generated/configuration/lineageSettings';
 import { SettingType } from '../generated/settings/settings';
 import { getLimitConfig } from '../rest/limitsAPI';
 import { getSettingsByType } from '../rest/settingConfigAPI';
+import { useCurrentUserPreferences } from './currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from './useApplicationStore';
 import { useLineageStore } from './useLineageStore';
+import { useSearchStore } from './useSearchStore';
 
 /**
- * Loads the app-wide configuration (limits and lineage settings) once the
- * user is known. Both the classic `AppContainer` and the app-mode `AppShell`
- * call it, because app-mode routes render outside `AppContainer`.
+ * Loads the app-wide configuration (limits, lineage settings and whether the
+ * server offers natural-language search) once the user is known, and applies
+ * the user's saved NLQ choice, so every search reads both from the start
+ * instead of fetching them when it mounts. Both the classic `AppContainer` and
+ * the app-mode `AppShell` call it, because app-mode routes render outside
+ * `AppContainer`.
  */
 export const useAppConfigurations = () => {
   const currentUserId = useApplicationStore((state) => state.currentUser?.id);
@@ -31,6 +36,23 @@ export const useAppConfigurations = () => {
   );
   const { setConfig } = useLimitStore();
   const { setSavedLineageConfig } = useLineageStore();
+  const initNLP = useSearchStore((state) => state.initNLP);
+  const setNLPActive = useSearchStore((state) => state.setNLPActive);
+  const {
+    preferences: { isNLPActive: savedNLPActive },
+  } = useCurrentUserPreferences();
+
+  useEffect(() => {
+    if (currentUserId) {
+      initNLP();
+    }
+  }, [currentUserId, initNLP]);
+
+  useEffect(() => {
+    if (savedNLPActive !== undefined) {
+      setNLPActive(savedNLPActive);
+    }
+  }, [savedNLPActive, setNLPActive]);
 
   useEffect(() => {
     if (!currentUserId) {

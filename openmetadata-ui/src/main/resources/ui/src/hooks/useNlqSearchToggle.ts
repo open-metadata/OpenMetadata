@@ -10,27 +10,18 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { useCallback, useEffect } from 'react';
+import { useCallback } from 'react';
 import { useCurrentUserPreferences } from './currentUserStore/useCurrentUserStore';
 import { useSearchStore } from './useSearchStore';
 
 /**
- * Natural-language search on/off as the user's persisted preference, applied
- * on mount, so Explore's search card and the AI-mode search modal agree on it.
+ * Natural-language search on/off, saved as the user's preference. The app
+ * loads the server's NLQ status and applies the saved choice at start
+ * (`useAppConfigurations`); this only reads and flips it.
  */
 export const useNlqSearchToggle = () => {
-  const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();
-  const {
-    preferences: { isNLPActive: persistedNLPActive },
-    setPreference,
-  } = useCurrentUserPreferences();
-
-  useEffect(() => {
-    initNLP();
-    if (persistedNLPActive !== undefined) {
-      setNLPActive(persistedNLPActive);
-    }
-  }, [initNLP, persistedNLPActive, setNLPActive]);
+  const { isNLPEnabled, isNLPActive, setNLPActive } = useSearchStore();
+  const { setPreference } = useCurrentUserPreferences();
 
   /** Flips the choice and returns the new value. */
   const toggle = useCallback(() => {

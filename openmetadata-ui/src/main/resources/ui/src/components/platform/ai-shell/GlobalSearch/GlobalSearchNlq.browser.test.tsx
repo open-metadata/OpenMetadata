@@ -17,10 +17,9 @@
  * focus stay put, so it cannot show where typing after a suggestion lands.
  * Real modal and panel; only the network is mocked.
  */
-import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { worker } from '../../../../test/browser/msw';
+import { useSearchStore } from '../../../../hooks/useSearchStore';
 import { renderApp } from '../../../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../../../test/browser/timeouts';
 import GlobalSearchModal from './GlobalSearchModal';
@@ -28,9 +27,9 @@ import { useGlobalSearchStore } from './useGlobalSearchStore';
 
 describe('AI-mode natural-language search', suiteTimeout(90_000), () => {
   test('a picked suggestion can be refined from the end of the query', async () => {
-    worker.use(
-      http.get('/api/v1/system/search/nlq', () => HttpResponse.json(true))
-    );
+    // The app shell loads the server's NLQ status at start; this renders only
+    // the modal, so it starts from a server that offers NLQ.
+    useSearchStore.setState({ isNLPEnabled: true, isNLPActive: false });
     await renderApp('/', undefined, { router: <GlobalSearchModal /> });
     useGlobalSearchStore.getState().openSearch('all');
     const toggle = page.getByTestId('global-search-nlp-toggle');

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** Chirag Madlani
-- **Guard:** `GlobalSearchModal.test.tsx` › "natural-language search"; `GlobalSearch.utils.test.ts` › `getKeyAction` NLQ rows; `GlobalSearchNlq.browser.test.tsx`
+- **Guard:** `GlobalSearchModal.test.tsx` › "natural-language search"; `GlobalSearch.utils.test.ts` › `getKeyAction` NLQ rows; `GlobalSearchNlq.browser.test.tsx`; `useAppConfigurations.test.ts` › natural-language search
 - **Related:** ADR:2026-11-24-global-search-sources-and-query-action-extension-points
 
 ## Context
@@ -23,6 +23,9 @@ Explore also reads), the modal, outside a scoped source search:
   keyboard rows of its own;
 - on a plain Enter with a non-empty query, closes and opens Explore with `search=<query>`,
   where Explore runs the NLQ search. Enter on an empty query does nothing.
+- reads the NLQ status the app loaded at start (`useAppConfigurations`, alongside the other
+  app-wide settings, with the saved choice applied), so the toggle and suggestions are there on
+  the first open and opening the modal sends no status request;
 - keeps the query action a plugin contributes, unchanged: its row shows once the user types and
   ⌘/Ctrl+Enter runs it (ADR:2026-11-24-global-search-sources-and-query-action-extension-points).
 

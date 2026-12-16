@@ -297,7 +297,6 @@ describe('ExploreSearchCard', () => {
     expect(
       screen.queryByTestId('explore-search-card-subtitle')
     ).not.toBeInTheDocument();
-    expect(mockInitNLP).toHaveBeenCalled();
   });
 
   it('removes the core input outline from the embedded search field', () => {
@@ -622,14 +621,6 @@ describe('ExploreSearchCard', () => {
 
     expect(mockSetNLPActive).toHaveBeenCalledWith(true);
     expect(mockSetPreference).toHaveBeenCalledWith({ isNLPActive: true });
-  });
-
-  it('restores the persisted NLP search preference on refresh', () => {
-    mockPersistedNLPActive = true;
-
-    render(<ExploreSearchCard />);
-
-    expect(mockSetNLPActive).toHaveBeenCalledWith(true);
   });
 
   it('persists NLP search being explicitly disabled', () => {
