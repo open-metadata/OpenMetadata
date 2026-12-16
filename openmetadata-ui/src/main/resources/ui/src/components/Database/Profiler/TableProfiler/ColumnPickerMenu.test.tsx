@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Column, DataType } from '../../../../generated/entity/data/container';
 import ColumnPickerMenu from './ColumnPickerMenu';
 
@@ -51,5 +51,23 @@ describe('ColumnPickerMenu', () => {
     expect(screen.getByTestId('column-picker-menu-button')).toHaveTextContent(
       label
     );
+  });
+
+  it('passes the picked column FQN to handleChange', async () => {
+    const handleChange = jest.fn();
+    render(
+      <ColumnPickerMenu
+        activeColumnFqn="svc.db.schema.tbl.address.city"
+        columns={columns}
+        handleChange={handleChange}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('column-picker-menu-button'));
+    fireEvent.click(
+      await screen.findByTestId('column-picker-menu-item-svc.db.schema.tbl.c01')
+    );
+
+    expect(handleChange).toHaveBeenCalledWith('svc.db.schema.tbl.c01');
   });
 });
