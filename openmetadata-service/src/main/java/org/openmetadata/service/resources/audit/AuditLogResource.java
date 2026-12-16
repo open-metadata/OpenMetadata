@@ -37,6 +37,8 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.audit.AuditLogEntry;
 import org.openmetadata.service.audit.AuditLogRepository;
+import org.openmetadata.service.audit.AuditLogRepository.AuditLogFilter;
+import org.openmetadata.service.audit.AuditLogRepository.PageRequest;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobArgs;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
@@ -140,8 +142,8 @@ public class AuditLogResource {
           Long endTs,
       @Parameter(
               description =
-                  "Search term to filter audit logs (searches across user_name, entity_fqn, "
-                      + "service_name, entity_type)",
+                  "Search the actor, entity, service, event type and changed fields. When access is "
+                      + "granted by skill permissions, every query word must occur in visible audit evidence.",
               schema = @Schema(type = "string"))
           @QueryParam("q")
           String searchTerm) {
@@ -149,8 +151,9 @@ public class AuditLogResource {
     // Authorization: service-level, entity-level, or global based on filters provided
     UUID changeSetId = authorizeAuditLogAccess(securityContext, serviceName, entityType, entityFqn);
 
-    ResultList<AuditLogEntry> entries =
-        repository.list(
+    final boolean globalAudit = holdsAuditLogPermission(securityContext);
+    final AuditLogFilter filters =
+        new AuditLogFilter(
             userName,
             actorType,
             serviceName,
@@ -159,16 +162,14 @@ public class AuditLogResource {
             eventType,
             startTs,
             endTs,
-            searchTerm,
-            limit,
-            before,
-            after,
-            readsUserEmails(securityContext),
             changeSetId);
-    // Entity-scoped evidence follows the reader's field and reference permissions.
-    if (!holdsAuditLogPermission(securityContext)) {
-      repository.showSkillEvents(
-          entries.getData(), new ViewPermissionFilter(authorizer), securityContext);
+    final PageRequest page = new PageRequest(limit, before, after);
+    final ResultList<AuditLogEntry> entries =
+        !globalAudit && Entity.AI_SKILL.equalsIgnoreCase(entityType)
+            ? repository.listSkillEvents(
+                filters, page, searchTerm, new ViewPermissionFilter(authorizer), securityContext)
+            : repository.list(filters, page, searchTerm, readsUserEmails(securityContext));
+    if (!globalAudit) {
       GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext)
           .ifPresent(
               redaction ->
