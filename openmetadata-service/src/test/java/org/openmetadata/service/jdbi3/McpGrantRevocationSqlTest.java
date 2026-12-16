@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -60,6 +61,7 @@ class McpGrantRevocationSqlTest {
   private static final String DATABASE = "mcp_grants";
   private static final String PASSWORD = "mcp-grants-test";
   private static final String MYSQL = "mysql";
+  private static final String MYSQL_PRODUCT = "MySQL";
   private static final List<String> MIGRATIONS = List.of("1.12.4", "1.13.0", "2.0.7", "2.1.0");
   private static final String CLIENT = "client-1";
   // Grants written before they used the account's own name may hold the provider's spelling.
@@ -351,16 +353,21 @@ class McpGrantRevocationSqlTest {
         .delete("signin-" + FIRST_SIGN_IN_USER);
   }
 
-  /** Lock waits in this scratch database only: other databases share the server. */
-  private static int countLockWaits(final Jdbi jdbi) {
-    final String query =
-        ScratchDatabase.dialect() == ConnectionType.MYSQL
-            ? "SELECT COUNT(*) FROM information_schema.innodb_trx t"
-                + " JOIN information_schema.processlist p ON p.id = t.trx_mysql_thread_id"
-                + " WHERE t.trx_state = 'LOCK WAIT' AND p.db = DATABASE()"
-            : "SELECT COUNT(*) FROM pg_stat_activity"
-                + " WHERE datname = current_database() AND wait_event_type = 'Lock'";
-    return jdbi.withHandle(handle -> handle.createQuery(query).mapTo(Integer.class).one());
+  /** Lock waits in this test's database only. Each test runs on its own MySQL or Postgres. */
+  private static int countLockWaits(final Jdbi jdbi) throws SQLException {
+    return jdbi.withHandle(
+        handle -> {
+          final boolean isMySql =
+              MYSQL_PRODUCT.equals(handle.getConnection().getMetaData().getDatabaseProductName());
+          final String query =
+              isMySql
+                  ? "SELECT COUNT(*) FROM information_schema.innodb_trx t"
+                      + " JOIN information_schema.processlist p ON p.id = t.trx_mysql_thread_id"
+                      + " WHERE t.trx_state = 'LOCK WAIT' AND p.db = DATABASE()"
+                  : "SELECT COUNT(*) FROM pg_stat_activity"
+                      + " WHERE datname = current_database() AND wait_event_type = 'Lock'";
+          return handle.createQuery(query).mapTo(Integer.class).one();
+        });
   }
 
   /**
