@@ -6937,6 +6937,13 @@ public class WorkflowDefinitionResourceIT {
         .atMost(Duration.ofMinutes(1))
         .until(() -> flowableTaskCount(approval) == tables.size());
 
+    // Both children share this catalog approval. A sibling on the same run and asset
+    // cannot identify which child, if any, is waiting on an overwritten ID.
+    String runId = approval.getWorkflowInstanceId().toString();
+    List<String> processes = processInstanceIdsForBusinessKey(runId);
+    closeThroughApi(client, approvalWithoutRuntimeLink(approval, approval.getAbout()));
+    assertEquals(processes, processInstanceIdsForBusinessKey(runId));
+    assertEquals(tables.size(), flowableTaskCount(approval));
     closeThroughApi(client, approval);
 
     assertEquals(0, flowableTaskCount(approval), "No process is left waiting on the closed task");
@@ -7022,13 +7029,27 @@ public class WorkflowDefinitionResourceIT {
                 new CreateClassification()
                     .withName(ns.shortPrefix("parallel"))
                     .withDescription("Classification for parallel approvals"));
-    List<Task> controls = createTagWithParallelApprovals(client, classification, "otherTag");
+    Classification otherClassification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.shortPrefix("control"))
+                    .withDescription("Second classification for approvals of same-named tags"));
+    List<Task> controls =
+        createTagWithParallelApprovals(client, otherClassification, "parallelApprovalTag");
     List<Task> approvals =
         createTagWithParallelApprovals(client, classification, "parallelApprovalTag");
     String workflowInstanceId = approvals.getFirst().getWorkflowInstanceId().toString();
     await("both approval branches committed")
         .atMost(Duration.ofSeconds(30))
         .until(() -> approvals.stream().anyMatch(task -> flowableTaskCount(task) == 2));
+
+    // The run matches, but the same-named tag belongs to a different classification.
+    List<String> processes = processInstanceIdsForBusinessKey(workflowInstanceId);
+    closeThroughApi(
+        client, approvalWithoutRuntimeLink(approvals.getFirst(), controls.getFirst().getAbout()));
+    assertEquals(processes, processInstanceIdsForBusinessKey(workflowInstanceId));
 
     Task closing =
         approvals.stream()
@@ -7117,6 +7138,28 @@ public class WorkflowDefinitionResourceIT {
         .until(
             () -> listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData(),
             tasks -> tasks.size() == 2);
+  }
+
+  private Task approvalWithoutRuntimeLink(Task source, EntityReference about) {
+    TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    final long now = System.currentTimeMillis();
+    Task unlinked =
+        tasks.create(
+            null,
+            new Task()
+                .withId(UUID.randomUUID())
+                .withCategory(TaskCategory.Approval)
+                .withType(source.getType())
+                .withCreatedAt(now)
+                .withCreatedBy(SharedEntities.get().USER1_REF)
+                .withAbout(about)
+                .withAssignees(source.getAssignees())
+                .withWorkflowDefinitionId(source.getWorkflowDefinitionId())
+                .withWorkflowInstanceId(source.getWorkflowInstanceId())
+                .withUpdatedBy("admin")
+                .withUpdatedAt(now));
+    assertEquals(0, flowableTaskCount(unlinked));
+    return unlinked;
   }
 
   private Task closeThroughApi(OpenMetadataClient client, Task task) throws IOException {
