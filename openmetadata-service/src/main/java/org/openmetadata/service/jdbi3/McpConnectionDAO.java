@@ -57,6 +57,9 @@ public interface McpConnectionDAO {
       long lastCall,
       int calls) {}
 
+  /** A registered client's name, for OAuth rows whose grant has ended. */
+  record ClientName(String clientId, String clientName) {}
+
   /** What the view shows about a user: bot or person, the bot owning it, and token holding. */
   record UserFacts(
       String userName, boolean isBot, String botName, boolean holdsPersonalAccessTokens) {}
@@ -132,6 +135,12 @@ public interface McpConnectionDAO {
       @Bind("extension") String extension,
       @Bind("startTs") long startTs,
       @Bind("endTs") long endTs);
+
+  @SqlQuery("SELECT client_id, client_name FROM oauth_clients WHERE client_id IN (<clientIds>)")
+  @RegisterRowMapper(ClientNameMapper.class)
+  List<ClientName> listClientNames(
+      @BindList(value = "clientIds", onEmpty = BindList.EmptyHandling.NULL_STRING)
+          List<String> clientIds);
 
   /**
    * For the given users: whether each is a bot, the bot owning it (a bot's name need not match its
@@ -274,6 +283,14 @@ public interface McpConnectionDAO {
           result.getLong("first_call"),
           result.getLong("last_call"),
           result.getInt("calls"));
+    }
+  }
+
+  class ClientNameMapper implements RowMapper<ClientName> {
+    @Override
+    public ClientName map(final ResultSet result, final StatementContext context)
+        throws SQLException {
+      return new ClientName(result.getString("client_id"), result.getString("client_name"));
     }
   }
 

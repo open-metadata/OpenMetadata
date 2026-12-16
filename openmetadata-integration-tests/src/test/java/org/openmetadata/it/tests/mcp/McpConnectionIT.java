@@ -107,6 +107,7 @@ class McpConnectionIT extends McpTestBase {
               find(listConnections(), person, OAUTH, fixture.first().id()).orElseThrow();
           assertThat(ended.get("calls").asInt()).isEqualTo(1);
           assertThat(ended.has("lastRefreshedAt")).isFalse();
+          assertThat(ended.get("clientName").asText()).isEqualTo(fixture.first().name());
           assertThat(revoke(person + "/clients/missing-" + fixture.suffix()).statusCode())
               .isEqualTo(404);
         });

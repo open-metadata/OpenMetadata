@@ -37,13 +37,15 @@ import org.openmetadata.service.apps.bundles.mcp.McpAppConstants;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.McpConnectionDAO;
 import org.openmetadata.service.jdbi3.McpConnectionDAO.CallGroup;
+import org.openmetadata.service.jdbi3.McpConnectionDAO.ClientName;
 import org.openmetadata.service.jdbi3.McpConnectionDAO.LiveGrant;
 import org.openmetadata.service.jdbi3.McpConnectionDAO.UserFacts;
 import org.openmetadata.service.jdbi3.McpGrantTransaction;
 
 /**
  * Who reaches MCP, and ending their MCP OAuth grants. OAuth rows come from live grants with the
- * calls they made; other rows from calls grouped by user, client label and credential.
+ * calls they made, and from calls of grants that have ended; other rows from calls grouped by
+ * user, client label and credential.
  * ADR:2026-11-12-mcp-registration-policy-and-admin-revocation
  */
 public class McpConnectionService {
@@ -88,6 +90,7 @@ public class McpConnectionService {
             limit,
             offset);
     describeCallers(page.getData(), connections);
+    nameEndedGrants(page.getData(), connections);
     return page;
   }
 
@@ -219,6 +222,25 @@ public class McpConnectionService {
         rows.stream().filter(row -> row.getKind() != ConnectionKind.O_AUTH).toList();
     final Map<String, UserFacts> facts = factsByName(callers, connections);
     callers.forEach(row -> describe(row, facts.get(normalized(describedUser(row)))));
+  }
+
+  /**
+   * An ended grant's row has only its calls' client label, so it takes the client's registered
+   * name while the client is still registered.
+   */
+  private static void nameEndedGrants(
+      final List<McpConnection> rows, final McpConnectionDAO connections) {
+    final List<McpConnection> ended =
+        rows.stream()
+            .filter(row -> row.getKind() == ConnectionKind.O_AUTH && !isLiveGrant(row))
+            .toList();
+    final Map<String, String> names =
+        connections
+            .listClientNames(ended.stream().map(McpConnection::getClientId).distinct().toList())
+            .stream()
+            .collect(Collectors.toMap(ClientName::clientId, ClientName::clientName, (a, b) -> a));
+    ended.forEach(
+        row -> row.setClientName(names.getOrDefault(row.getClientId(), row.getClientName())));
   }
 
   /** A bot's calls as a user are described by the bot's own user. */

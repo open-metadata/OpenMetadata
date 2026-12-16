@@ -95,7 +95,7 @@ possible while DCR is open, so restrict registration first when containing a sus
 
 - `GET /api/v1/mcp/connections?limit=25&offset=0`: over the last 30 days (`startTs`/`endTs` change
   the window), live OAuth sign-ins with their sign-in, last refresh and the calls made through
-  them, and other tool calls per user, client label and credential (personal access token, bot,
+  them, sign-ins that have ended with their calls and no revoke, and other tool calls per user, client label and credential (personal access token, bot,
   or a bot calling as the user) with first and last use and call counts. No tokens. Older calls
   that do not name their credential stay `Unknown`.
 - `DELETE /api/v1/mcp/connections/{userName}/clients/{clientId}`: end that user's grant on one

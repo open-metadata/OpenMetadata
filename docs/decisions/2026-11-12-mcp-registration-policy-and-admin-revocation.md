@@ -132,8 +132,9 @@ acted as. The kind comes from the verified token's claims: a user token that nam
 
 The connections view groups calls by those fields too. An OAuth call joins the row of its live
 grant, which then shows calls and last use. Calls through a grant that has ended, revoked or
-expired, stay as an OAuth row with no last refresh and no revoke until they leave the window, so an
-administrator can still see what a client did after it was cut off. Personal access token calls get their own row with the token
+expired, stay as an OAuth row with no last refresh and no revoke, under the client's registered
+name while it exists, until they leave the window, so an administrator can still see what a client
+did after it was cut off. Personal access token calls get their own row with the token
 revoke. A bot's calls as a user are a `Bot` row on that user, linked to the bot that owns the bot
 user. Rows recorded before this release, and `Other` tokens, keep the v5 grouping as `Unknown`, so
 for one window after upgrading a user may show an `Unknown` row next to a `PersonalAccessToken` row

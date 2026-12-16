@@ -30,6 +30,7 @@ import org.openmetadata.schema.api.mcp.McpConnectionList;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.McpConnectionDAO;
 import org.openmetadata.service.jdbi3.McpConnectionDAO.CallGroup;
+import org.openmetadata.service.jdbi3.McpConnectionDAO.ClientName;
 import org.openmetadata.service.jdbi3.McpConnectionDAO.LiveGrant;
 import org.openmetadata.service.jdbi3.McpConnectionDAO.UserFacts;
 import org.openmetadata.service.jdbi3.McpGrantTransaction;
@@ -61,6 +62,29 @@ class McpConnectionServiceTest {
             tuple("client-ended", 100L, null, 9_500L, 6),
             tuple("client-1", 1_000L, 5_000L, 9_000L, 4));
     assertThat(rows).extracting(McpConnection::getKind).containsOnly(ConnectionKind.O_AUTH);
+  }
+
+  @Test
+  void anEndedGrantKeepsItsClientsRegisteredNameWhileTheClientExists() {
+    final McpConnectionDAO connections = mock(McpConnectionDAO.class);
+    when(connections.listCallGroups(anyString(), anyString(), anyLong(), anyLong()))
+        .thenReturn(
+            List.of(
+                new CallGroup("alice", "Claude Desktop", "OAuth", "client-1", null, 1L, 30L, 2),
+                new CallGroup("alice", "Cursor", "OAuth", "client-gone", null, 1L, 20L, 1)));
+    when(connections.listClientNames(anyList()))
+        .thenReturn(List.of(new ClientName("client-1", "Claude")));
+    final CollectionDAO collections = mock(CollectionDAO.class);
+    when(collections.mcpConnectionDAO()).thenReturn(connections);
+
+    final List<McpConnection> rows =
+        new McpConnectionService(collections, mock(McpGrantTransaction.class))
+            .list(0L, 100L, 25, 0)
+            .getData();
+
+    assertThat(rows)
+        .extracting(McpConnection::getClientId, McpConnection::getClientName)
+        .containsExactly(tuple("client-1", "Claude"), tuple("client-gone", "Cursor"));
   }
 
   @Test
