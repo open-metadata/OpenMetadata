@@ -20,8 +20,8 @@ import {
 import { useContext } from 'react';
 import { useParams } from 'react-router-dom';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
-import { MOCK_TABLE } from '../../../../mocks/TableData.mock';
 import { useFqn } from '../../../../hooks/useFqn';
+import { MOCK_TABLE } from '../../../../mocks/TableData.mock';
 import { getLatestTableProfileByFqn } from '../../../../rest/tableAPI';
 import { getListTestCaseBySearch } from '../../../../rest/testAPI';
 import {
