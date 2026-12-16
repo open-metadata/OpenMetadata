@@ -68,10 +68,18 @@ describe('canLinkDocumentsToEntity', () => {
     hasLoadError: false,
   };
 
-  it('links documents only to the data assets the server accepts', () => {
-    expect(
-      canLinkDocumentsToEntity({ ...linkable, entityType: EntityType.TABLE })
-    ).toBe(true);
+  it.each([
+    EntityType.TABLE,
+    EntityType.AI_APPLICATION,
+    EntityType.AI_SKILL,
+    EntityType.LLM_MODEL,
+    EntityType.MCP_SERVER,
+    EntityType.PROMPT_TEMPLATE,
+  ])('allows a document to be linked to a %s', (entityType) => {
+    expect(canLinkDocumentsToEntity({ ...linkable, entityType })).toBe(true);
+  });
+
+  it('excludes glossary terms from document links', () => {
     expect(
       canLinkDocumentsToEntity({
         ...linkable,
