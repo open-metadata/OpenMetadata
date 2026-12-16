@@ -60,6 +60,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -259,8 +260,15 @@ public class McpServerResourceIT {
   @Test
   void testConsolidatedPatchesKeepTheConnectionChange(TestNamespace ns) throws Exception {
     final McpServer server = createMcpServer(serverWithCredentials(ns));
-    patchMcpServer(server, "replace", "/connectionConfig/command", "uvx");
-    patchMcpServer(server, "add", "/description", "Consolidated metadata");
+    final String path = "/v1/mcpServers/" + server.getId();
+    patch(
+        SdkClients.adminClient(),
+        path,
+        "[{\"op\": \"replace\", \"path\": \"/connectionConfig/command\", \"value\": \"uvx\"}]");
+    patch(
+        SdkClients.adminClient(),
+        path,
+        "[{\"op\": \"add\", \"path\": \"/description\", \"value\": \"Consolidated metadata\"}]");
 
     final McpServer stored =
         Entity.getCollectionDAO().mcpServerDAO().findEntityById(server.getId());
@@ -272,15 +280,51 @@ public class McpServerResourceIT {
         "The consolidated version must keep the connection change");
   }
 
-  private static void patchMcpServer(McpServer server, String op, String path, String value)
-      throws Exception {
+  /** A patch that changes nothing still rewrites a row saved before 2.2.0 masked. */
+  @Test
+  void testUnchangedPatchMasksALegacyRow(TestNamespace ns) throws Exception {
+    final McpServer server = createMcpServer(serverWithCredentials(ns));
+    storePlaintextConnection(server);
+
+    patch(
+        SdkClients.adminClient(),
+        "/v1/mcpServers/" + server.getId(),
+        "[{\"op\": \"replace\", \"path\": \"/serverType\", \"value\": \"Database\"}]");
+
+    assertStoredConnectionMasked(server);
+  }
+
+  /** Soft delete and restore save a copy of the stored row, so a row saved before 2.2.0 is masked. */
+  @Test
+  void testSoftDeleteAndRestoreMaskALegacyRow(TestNamespace ns) throws Exception {
+    final McpServer server = createMcpServer(serverWithCredentials(ns));
+    final RequestOptions options = RequestOptions.builder().build();
+    storePlaintextConnection(server);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.DELETE, "/v1/mcpServers/" + server.getId(), null, options);
+    assertStoredConnectionMasked(server);
+
+    storePlaintextConnection(server);
     SdkClients.adminClient()
         .getHttpClient()
         .executeForString(
-            HttpMethod.PATCH,
-            "/v1/mcpServers/" + server.getId(),
-            MAPPER.valueToTree(List.of(Map.of("op", op, "path", path, "value", value))),
-            RequestOptions.builder().build());
+            HttpMethod.PUT,
+            "/v1/mcpServers/restore",
+            "{\"id\": \"" + server.getId() + "\"}",
+            options);
+    assertStoredConnectionMasked(server);
+  }
+
+  /** Writes the connection into the stored row in plaintext, as a server before 2.2.0 saved it. */
+  private static void storePlaintextConnection(McpServer server) {
+    final McpServer stored =
+        Entity.getCollectionDAO().mcpServerDAO().findEntityById(server.getId(), Include.ALL);
+    Entity.getCollectionDAO()
+        .mcpServerDAO()
+        .update(stored.withConnectionConfig(connectionWithCredentials()));
+    EntityRepository.invalidateCacheForEntity(
+        Entity.MCP_SERVER, server.getId(), server.getFullyQualifiedName());
   }
 
   @ParameterizedTest
@@ -344,7 +388,7 @@ public class McpServerResourceIT {
     assertMaskedConnection(
         Entity.getCollectionDAO()
             .mcpServerDAO()
-            .findEntityById(server.getId())
+            .findEntityById(server.getId(), Include.ALL)
             .getConnectionConfig());
   }
 

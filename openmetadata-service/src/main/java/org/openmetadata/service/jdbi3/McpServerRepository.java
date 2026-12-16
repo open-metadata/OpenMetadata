@@ -40,6 +40,7 @@ public class McpServerRepository extends EntityRepository<McpServer> {
       "tools,resources,prompts,governanceMetadata,reviewers";
   private static final String SERVER_PATCH_FIELDS =
       "tools,resources,prompts,governanceMetadata,reviewers";
+  private static final String CONNECTION_CONFIG = "connectionConfig";
 
   public McpServerRepository() {
     super(
@@ -130,13 +131,15 @@ public class McpServerRepository extends EntityRepository<McpServer> {
     // or one the entity cache kept across it (a PUT reads the original through the cache).
     // Masking it, change descriptions included, keeps the recorded change and the previous
     // version masked too. The connection as stored is kept for the comparison, so such a row still
-    // differs from its masked save and is rewritten.
+    // differs from its masked save and is rewritten. Soft delete and restore save a copy of the
+    // stored server that skipped prepare, so the server being saved is masked here too.
     // ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
     final McpConnectionConfig stored =
         original.getConnectionConfig() == null
             ? null
             : JsonUtils.deepCopy(original.getConnectionConfig(), McpConnectionConfig.class);
     McpServerMasker.mask(original);
+    McpServerMasker.mask(updated);
     return new McpServerUpdater(original, updated, operation, stored);
   }
 
@@ -205,7 +208,7 @@ public class McpServerRepository extends EntityRepository<McpServer> {
       recordChange("serverInfo", original.getServerInfo(), updated.getServerInfo(), true);
       // Compared as stored, so a row still in plaintext records a change and is saved masked; the
       // change itself is masked before anything keeps it.
-      recordChange("connectionConfig", connectionBefore(), updated.getConnectionConfig(), true);
+      recordChange(CONNECTION_CONFIG, connectionBefore(), updated.getConnectionConfig(), true);
       McpServerMasker.maskChangeDescription(changeDescription);
       recordChange("capabilities", original.getCapabilities(), updated.getCapabilities(), true);
       recordChange("tools", original.getTools(), updated.getTools(), true);
@@ -232,6 +235,15 @@ public class McpServerRepository extends EntityRepository<McpServer> {
       recordChange("sourceCode", original.getSourceCode(), updated.getSourceCode());
       recordChange("deploymentUrl", original.getDeploymentUrl(), updated.getDeploymentUrl());
       recordChange("documentation", original.getDocumentation(), updated.getDocumentation());
+    }
+
+    /**
+     * A patch of another field compares the connection too, so a row still in plaintext differs
+     * from its masked save and is rewritten even when the patch changes nothing.
+     */
+    @Override
+    protected boolean shouldCompare(final String fieldName) {
+      return CONNECTION_CONFIG.equals(fieldName) || super.shouldCompare(fieldName);
     }
 
     /**

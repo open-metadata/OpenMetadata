@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -299,7 +300,7 @@ class McpServerRepositoryTest {
       final EntityRepository<McpServer>.EntityUpdater updater =
           repo.getUpdater(original, updated, EntityRepository.Operation.SOFT_DELETE, null);
       assertMaskedConnection(original.getConnectionConfig());
-      assertEquals(connectionWithCredentials().getUrl(), updated.getConnectionConfig().getUrl());
+      assertEquals(PASSWORD_MASK, updated.getConnectionConfig().getUrl());
       assertEquals(4000, updated.getConnectionConfig().getTimeout());
 
       updater.changeDescription = new ChangeDescription();
@@ -312,7 +313,6 @@ class McpServerRepositoryTest {
                   updater.changeDescription.getFieldsUpdated().getFirst().getOldValue())
               .contains("environment-secret"));
       assertMaskedConnection(original.getConnectionConfig());
-      assertEquals(connectionWithCredentials().withTimeout(4000), updated.getConnectionConfig());
     }
   }
 
@@ -340,6 +340,27 @@ class McpServerRepositoryTest {
     }
   }
 
+  /** A patch of another field still compares the connection, so a plaintext row is rewritten. */
+  @Test
+  void testPatchOfAnotherFieldComparesTheConnection() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      final McpServerRepository repo = createRepo(entityMock);
+      final McpServer original =
+          mcpServerForConsolidation().withConnectionConfig(connectionWithCredentials());
+      final McpServer updated =
+          mcpServerForConsolidation().withConnectionConfig(connectionWithCredentials());
+      final EntityRepository<McpServer>.EntityUpdater updater =
+          repo.getUpdater(original, updated, EntityRepository.Operation.PATCH, null);
+      updater.setPatchedFields(Set.of("description"));
+
+      updater.changeDescription = new ChangeDescription();
+      updater.entitySpecificUpdate(false);
+
+      assertEquals(
+          "connectionConfig", updater.changeDescription.getFieldsUpdated().getFirst().getName());
+    }
+  }
+
   /** A connection changed earlier in the session stays in the consolidated version's change. */
   @Test
   void testConsolidatedChangeStartsFromThePreSessionConnection() {
@@ -348,6 +369,7 @@ class McpServerRepositoryTest {
       final McpServer original =
           mcpServerForConsolidation()
               .withConnectionConfig(connectionWithCredentials().withCommand("uvx"));
+      McpServerMasker.maskConnectionConfig(original.getConnectionConfig());
       final McpServer updated =
           mcpServerForConsolidation()
               .withConnectionConfig(connectionWithCredentials().withCommand("uvx"));

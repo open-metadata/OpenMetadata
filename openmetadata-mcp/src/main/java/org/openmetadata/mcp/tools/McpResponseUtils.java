@@ -146,7 +146,7 @@ public final class McpResponseUtils {
    * found. ADR:2026-10-20-mcp-responses-mask-stored-credentials (v3)
    */
   static EntityInterface<?> withStoredSecretsMasked(EntityInterface<?> entity) {
-    JsonNode tree = JsonUtils.valueToTree(entity);
+    final JsonNode tree = JsonUtils.valueToTree(entity);
     return maskStoredSecrets(tree) ? JsonUtils.treeToValue(tree, entity.getClass()) : entity;
   }
 
