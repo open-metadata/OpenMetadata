@@ -186,9 +186,8 @@ public final class ApprovalCycleHistory {
         reached && (previous <= FIRST_VERSION_BASE || predecessor.isPresent()));
   }
 
-  // A CSV import row stores its version without naming the fields it set
-  // (EntityRepository#updateManyEntitiesForImport), so the cycle reads that version's change
-  // against the version before it, as an entity update records it. The stored row is unchanged.
+  // A version a CSV import stored before imports named the fields they set reads its change against
+  // the version before it, as an entity update records it. The stored row is unchanged.
   private static List<EntityInterface<?>> withImportedChanges(
       List<EntityInterface<?>> newestFirst, Optional<EntityInterface<?>> oldestPredecessor) {
     List<EntityInterface<?>> read = new ArrayList<>(newestFirst.size());

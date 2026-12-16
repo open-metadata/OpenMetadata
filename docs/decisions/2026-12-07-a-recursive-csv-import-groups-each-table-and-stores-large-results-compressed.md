@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial) · v2 2026-12-10 (test case import visibility) ·
-  v3 2026-12-16 (what counts as an unchanged row)
+  v3 2026-12-16 (what counts as an unchanged row) ·
+  v4 2026-12-16 (an import names what it changed)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `CsvRecordOrdererTest`, `CsvBatchBoundaryTest`, `CsvImportPerformanceTest` (one patch per
   edited table, original row order in the results), `EntityCsvImportLoopTest` (cancel after the
@@ -98,3 +99,13 @@ server logs the failure and returns the row results for the edits already commit
   repeated row ends that write batch early.
   A blank cell that keeps the stored value (a tag's style, a term's properties) keeps what the
   earlier row stored.
+
+### v4 2026-12-16 — an import names what it changed
+
+- **Change description.** An imported update records the fields its row changed, as an API edit
+  does (`ApprovalGate.importChangeDescription`). The search update hands a parent's change down to
+  its children only when the change description names the field, and the skip of unchanged rows
+  means no later write refreshes those children. Version history and change events show the fields
+  too. Versions imported before this stay without them.
+- **Indexed fields.** The search write loads the fields a reindex reads and keeps the ones the
+  import already loaded, which that load would clear.
