@@ -7,6 +7,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -379,12 +380,10 @@ public class VectorDocBuilder {
       EntityInterface<?> entity, String entityType) {
     Map<String, Object> fields = new HashMap<>();
     fields.put("entityType", entityType);
-    fields.put("deleted", Boolean.TRUE.equals(entity.getDeleted()));
     fields.put("docVersion", CHUNK_DOC_VERSION);
     putIfPresent(fields, "name", entity.getName());
     putIfPresent(fields, "fullyQualifiedName", entity.getFullyQualifiedName());
     putIfPresent(fields, "displayName", entity.getDisplayName());
-    putIfPresent(fields, "serviceType", extractServiceType(entity));
 
     String description = removeHtml(entity.getDescription());
     if (!description.isBlank()) {
@@ -395,36 +394,13 @@ public class VectorDocBuilder {
       fields.put("fqnParts", new ArrayList<>(fqnParts));
     }
 
-    List<Map<String, Object>> tags = tagFqnObjects(entity);
-    if (!tags.isEmpty()) {
-      fields.put("tags", tags);
-    }
-    List<Map<String, Object>> domains = domainNameObjects(entity);
-    if (!domains.isEmpty()) {
-      fields.put("domains", domains);
-    }
-    String tier = extractTierLabel(entity);
-    if (tier != null) {
-      fields.put("tier", Map.of("tagFQN", tier));
-    }
-    String certification = extractCertificationLabel(entity);
-    if (certification != null) {
-      fields.put("certification", Map.of("tagLabel", Map.of("tagFQN", certification)));
-    }
-    List<Map<String, Object>> owners = ownerNameObjects(entity);
-    if (!owners.isEmpty()) {
-      fields.put("owners", owners);
-    }
-    List<Map<String, Object>> reviewers = reviewerIdObjects(entity);
-    if (!reviewers.isEmpty()) {
-      fields.put("reviewers", reviewers);
-    }
-    List<String> policyTags = SearchIndexUtils.policyTagFqns(entity);
-    if (!policyTags.isEmpty()) {
-      fields.put("policyTags", policyTags);
-    }
-    fields.put(ACCESS_FINGERPRINT_FIELD, computeAccessFingerprint(entity));
-    addReferenceField(fields, entity, "service", "getService");
+    accessFields(entity)
+        .forEach(
+            (field, value) -> {
+              if (value != null) {
+                fields.put(field, value);
+              }
+            });
     addReferenceField(fields, entity, "database", "getDatabase");
     addReferenceField(fields, entity, "databaseSchema", "getDatabaseSchema");
 
@@ -440,9 +416,46 @@ public class VectorDocBuilder {
       addContextMemoryFields(fields, memory);
     }
     if (entity instanceof ContextFile file) {
+      // With its nulls, as the entity document stamps them.
       fields.putAll(ContextMemoryIndex.shareConfigFields(file.getShareConfig()));
     }
     return fields;
+  }
+
+  /**
+   * The chunk fields access control filters on, from the entity as it is now, together with the
+   * {@link #ACCESS_FINGERPRINT_FIELD} that records them. They are every value the fingerprint
+   * covers but the entity type, which an entity never changes, so a chunk these are written over is
+   * current when the fingerprint says so. A field the entity has no value for maps to null, so
+   * writing these over a stored chunk also clears a value the entity no longer has. Inherited
+   * owners, domains and tags are the entity's own once its repository resolved them, so a child
+   * with a value of its own keeps it.
+   */
+  public static Map<String, Object> accessFields(EntityInterface<?> entity) {
+    String tier = extractTierLabel(entity);
+    String certification = extractCertificationLabel(entity);
+    Map<String, Object> fields = new LinkedHashMap<>();
+    fields.put("deleted", Boolean.TRUE.equals(entity.getDeleted()));
+    fields.put("serviceType", extractServiceType(entity));
+    fields.put("service", referenceValue(entity, "getService"));
+    fields.put("tags", nullIfEmpty(tagFqnObjects(entity)));
+    fields.put("domains", nullIfEmpty(domainNameObjects(entity)));
+    fields.put("tier", tier == null ? null : Map.of("tagFQN", tier));
+    fields.put(
+        "certification",
+        certification == null ? null : Map.of("tagLabel", Map.of("tagFQN", certification)));
+    fields.put("owners", nullIfEmpty(ownerNameObjects(entity)));
+    fields.put("reviewers", nullIfEmpty(reviewerIdObjects(entity)));
+    fields.put("policyTags", nullIfEmpty(SearchIndexUtils.policyTagFqns(entity)));
+    if (entity instanceof ContextFile file) {
+      fields.putAll(ContextMemoryIndex.shareConfigFields(file.getShareConfig()));
+    }
+    fields.put(ACCESS_FINGERPRINT_FIELD, computeAccessFingerprint(entity));
+    return fields;
+  }
+
+  private static <T> List<T> nullIfEmpty(List<T> values) {
+    return values.isEmpty() ? null : values;
   }
 
   /**
@@ -576,26 +589,32 @@ public class VectorDocBuilder {
    */
   private static void addReferenceField(
       Map<String, Object> fields, EntityInterface<?> entity, String key, String getter) {
+    Map<String, Object> value = referenceValue(entity, getter);
+    if (value != null) {
+      fields.put(key, value);
+    }
+  }
+
+  /** The reference {@code getter} returns as a chunk stores it, or null when there is none. */
+  private static Map<String, Object> referenceValue(EntityInterface<?> entity, String getter) {
+    Map<String, Object> value = new HashMap<>();
     try {
       Method method = entity.getClass().getMethod(getter);
-      Object result = method.invoke(entity);
-      if (result instanceof EntityReference ref) {
-        Map<String, Object> value = new HashMap<>();
+      if (method.invoke(entity) instanceof EntityReference ref) {
         if (ref.getId() != null) {
           value.put("id", ref.getId().toString());
         }
         putIfPresent(value, "name", ref.getName());
         putIfPresent(value, "displayName", ref.getDisplayName());
-        if (!value.isEmpty()) {
-          fields.put(key, value);
-        }
       }
     } catch (NoSuchMethodException e) {
       // Expected: this entity type has no such reference; nothing to denormalize.
     } catch (ReflectiveOperationException e) {
       // A getter that exists but failed (e.g. threw) is a real problem worth surfacing.
-      LOG.debug("Failed to denormalize {} for entity {}: {}", key, entity.getId(), e.getMessage());
+      LOG.debug(
+          "Failed to denormalize {} for entity {}: {}", getter, entity.getId(), e.getMessage());
     }
+    return value.isEmpty() ? null : value;
   }
 
   private static void putIfPresent(Map<String, Object> fields, String key, String value) {

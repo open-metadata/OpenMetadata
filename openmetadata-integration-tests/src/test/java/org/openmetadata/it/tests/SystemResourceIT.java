@@ -2149,6 +2149,78 @@ public class SystemResourceIT {
         deletedProfilerSettings.getMetricConfiguration());
   }
 
+  /**
+   * An unknown metric, or a setting type the reads cannot map, is refused with a 400; a row stored
+   * before that check no longer hides the other settings from the list, and a valid value still
+   * overwrites it.
+   */
+  @Test
+  void test_profilerConfiguration_refusesUnknownMetricAndRecoversFromAStoredOne() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SystemDAO dao = Entity.getCollectionDAO().systemDAO();
+    String key = SettingsType.PROFILER_CONFIGURATION.value();
+    String original = dao.getConfigJsonWithKey(key);
+    String invalid =
+        "{\"metricConfiguration\":[{\"dataType\":\"INT\",\"metrics\":[\"MEAN\"],\"disabled\":false}]}";
+
+    try {
+      assertEquals(400, statusOf(() -> putProfilerConfiguration(client, invalid)));
+      assertEquals(
+          400,
+          statusOf(
+              () ->
+                  client
+                      .getHttpClient()
+                      .executeForString(
+                          HttpMethod.PUT,
+                          "/v1/system/settings",
+                          "{\"config_type\":\"sandboxModeEnabled\",\"config_value\":true}",
+                          RequestOptions.builder().build())),
+          "A setting type the reads cannot map is refused, not stored");
+
+      dao.insertSettings(key, invalid);
+      JsonNode all =
+          MAPPER.readTree(
+              client
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET,
+                      "/v1/system/settings",
+                      null,
+                      RequestOptions.builder().build()));
+      assertTrue(
+          all.path("paging").path("total").asInt() > 0,
+          "One unreadable row must not hide every other setting");
+
+      Settings repaired =
+          MAPPER.readValue(
+              putProfilerConfiguration(client, invalid.replace("MEAN", "mean")), Settings.class);
+      assertEquals(
+          List.of(MetricType.MEAN),
+          MAPPER
+              .convertValue(repaired.getConfigValue(), ProfilerConfiguration.class)
+              .getMetricConfiguration()
+              .getFirst()
+              .getMetrics());
+    } finally {
+      if (original == null) {
+        dao.delete(key);
+      } else {
+        putProfilerConfiguration(client, original);
+      }
+    }
+  }
+
+  private static String putProfilerConfiguration(OpenMetadataClient client, String valueJson) {
+    return client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/system/settings",
+            "{\"config_type\":\"profilerConfiguration\",\"config_value\":" + valueJson + "}",
+            RequestOptions.builder().build());
+  }
+
   @Test
   void test_searchSettingsValidation() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();

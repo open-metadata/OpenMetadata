@@ -29,6 +29,7 @@ import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -54,6 +55,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -135,8 +137,10 @@ import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.ContextMemoryBodyTextContributor;
 import org.openmetadata.service.search.vector.ElasticSearchVectorService;
+import org.openmetadata.service.search.vector.InlineChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.OpenSearchVectorService;
 import org.openmetadata.service.search.vector.VectorDocBuilder;
 import org.openmetadata.service.search.vector.VectorEmbeddingHandler;
@@ -1094,6 +1098,165 @@ class SearchRepositoryBehaviorTest {
             eq("domains.id"),
             eq(List.of("domain-id")),
             any(Pair.class));
+  }
+
+  /**
+   * A parent's owner change lists its embedded children from their entity indices by the same
+   * parent match the update-by-query uses, so their chunks can be rewritten.
+   */
+  @Test
+  void anOwnerChangeListsTheChildrenWhoseChunksFollowIt() throws Exception {
+    VectorIndexService vector = vectorSearchOn(repository);
+    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "svc");
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DATABASE_SERVICE, "service-id", ownersAdded(), DATABASE_SERVICE_MAPPING, service);
+
+    assertEquals(
+        List.of("/cluster_database/_search?scroll=15m&ignore_unavailable=true service.id"),
+        awaitChildListings(vector, 1));
+  }
+
+  @Test
+  void aDomainOwnerChangeListsItsSubDomainsAndDataProducts() throws Exception {
+    VectorIndexService vector = vectorSearchOn(repository);
+    EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
+
+    assertEquals(
+        List.of(
+            "/cluster_domain_search_index/_search?scroll=15m&ignore_unavailable=true parent.id",
+            "/cluster_data_product_search_index/_search?scroll=15m&ignore_unavailable=true"
+                + " domains.id"),
+        awaitChildListings(vector, 2));
+  }
+
+  @Test
+  void aChangeChunksDoNotFilterOnListsNoChildren() throws Exception {
+    VectorIndexService vector = vectorSearchOn(repository);
+    EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+    ChangeDescription described =
+        changeDescription(
+            List.of(),
+            List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("new")),
+            List.of());
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", described, DOMAIN_MAPPING, domain);
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
+
+    assertEquals(2, awaitChildListings(vector, 2).size(), "only the owner change lists them");
+  }
+
+  /**
+   * Moving a data product to another domain re-homes its assets, so the chunks of the moved assets
+   * and of the children that inherit their domain follow, as they do for a parent's own change.
+   */
+  @Test
+  void aDataProductDomainMoveRefreshesTheMovedAssetsAndTheirChildren() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    EntityReference service =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATABASE_SERVICE);
+    EntityReference table = new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE);
+    EntityReference sales =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.DOMAIN)
+            .withFullyQualifiedName("Sales");
+
+    repository.propagateInheritedDomainsToChildren(List.of(service, table), List.of(sales));
+
+    ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(List.of(service, table), scheduled.getValue().entities());
+    assertEquals(
+        List.of(
+            new ChildChunkAccessRefresh.Children(
+                List.of("cluster_database"),
+                List.of(Entity.DATABASE),
+                "service.id",
+                service.getId().toString())),
+        scheduled.getValue().children());
+  }
+
+  /**
+   * The move runs inside the data product's update transaction. The moved assets' chunks must be
+   * rewritten from what the move committed, not from what the database answered before it did.
+   */
+  @Test
+  void aDataProductMoveRefreshesTheMovedAssetsFromWhatTheMoveCommitted() throws Exception {
+    EntityReference from = new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN);
+    EntityReference to = new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN);
+    UUID orders = UUID.randomUUID();
+    Map<UUID, List<EntityReference>> committedDomains = new ConcurrentHashMap<>();
+    committedDomains.put(orders, List.of(from));
+    List<List<EntityReference>> rewritten = new ArrayList<>();
+    setPrivateField(
+        repository,
+        "childChunkAccess",
+        InlineChildChunkAccessRefresh.recording(
+            (type, ids) ->
+                ids.stream()
+                    .map(id -> new Table().withId(id).withDomains(committedDomains.get(id)))
+                    .toList(),
+            entities -> entities.forEach(entity -> rewritten.add(entity.getDomains()))));
+
+    SearchRepository.beginSearchWriteDeferral();
+    try {
+      repository.propagateInheritedDomainsToChildren(
+          List.of(new EntityReference().withId(orders).withType(Entity.TABLE)), List.of(to));
+      committedDomains.put(orders, List.of(to));
+      SearchRepository.drainSearchWriteDeferred()
+          .forEach(SearchRepository.DeferredSearchWrite::run);
+    } finally {
+      SearchRepository.clearSearchWriteDeferred();
+    }
+
+    assertEquals(List.of(List.of(to)), rewritten);
+  }
+
+  private VectorIndexService vectorSearchOn(SearchRepository target) throws Exception {
+    VectorIndexService vector = mock(VectorIndexService.class);
+    when(vector.executeGenericRequest(anyString(), anyString(), any()))
+        .thenReturn("{\"hits\":{\"hits\":[]}}");
+    setPrivateField(target, "vectorIndexService", vector);
+    target
+        .getSearchConfiguration()
+        .setNaturalLanguageSearch(
+            new NaturalLanguageSearchConfiguration()
+                .withEnabled(true)
+                .withSemanticSearchEnabled(true));
+    return vector;
+  }
+
+  /** Each first child page requested, as its endpoint and the parent field it matches on. */
+  private static List<String> awaitChildListings(VectorIndexService vector, int expected)
+      throws Exception {
+    ArgumentCaptor<String> endpoints = ArgumentCaptor.forClass(String.class);
+    ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
+    verify(vector, timeout(10_000).times(expected))
+        .executeGenericRequest(eq("POST"), endpoints.capture(), bodies.capture());
+    List<String> listings = new ArrayList<>();
+    for (int i = 0; i < endpoints.getAllValues().size(); i++) {
+      JsonNode term =
+          JsonUtils.readTree(bodies.getAllValues().get(i))
+              .at("/query/bool/filter/0/bool/should/0/term");
+      listings.add(endpoints.getAllValues().get(i) + " " + term.fieldNames().next());
+    }
+    return listings;
+  }
+
+  private ChangeDescription ownersAdded() {
+    EntityReference owner = new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER);
+    return changeDescription(
+        List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue(List.of(owner))),
+        List.of(),
+        List.of());
   }
 
   @Test
@@ -2906,17 +3069,13 @@ class SearchRepositoryBehaviorTest {
     when(queryEntity.getUpdatedAt()).thenReturn(1234L);
     when(queryEntity.getDescription()).thenReturn("Updated query description");
     when(queryEntity.getDomains()).thenReturn(List.of(queryDomain));
+    EntityReference follower = new EntityReference().withId(UUID.randomUUID());
 
     Map<String, Object> params = new HashMap<>();
     ChangeDescription changeDescription =
         changeDescription(
             List.of(
-                new FieldChange()
-                    .withName(Entity.FIELD_FOLLOWERS)
-                    .withNewValue(
-                        List.of(
-                            new EntityReference().withId(UUID.randomUUID()),
-                            new EntityReference().withId(UUID.randomUUID()))),
+                new FieldChange().withName(Entity.FIELD_FOLLOWERS).withNewValue(List.of(follower)),
                 new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("ignored")),
             List.of(
                 new FieldChange()
@@ -2930,14 +3089,15 @@ class SearchRepositoryBehaviorTest {
     String script = repository.getScriptWithParams(queryEntity, params, changeDescription);
 
     assertTrue(script.contains("ctx._source.updatedAt=params.updatedAt;"));
-    assertTrue(script.contains("ctx._source.followers.addAll(params.followers);"));
+    assertTrue(script.contains("ctx._source.followers.removeAll(params.removedFollowers);"));
     assertTrue(script.contains("ctx._source.description = params.description;"));
     assertTrue(script.contains("ctx._source.usageSummary = params.usageSummary;"));
     assertTrue(script.contains("ctx._source.queryUsedIn = params.queryUsedIn;"));
     assertTrue(script.contains("ctx._source.domains = params.domains;"));
     assertEquals(1234L, params.get("updatedAt"));
     assertEquals("Updated query description", params.get(Entity.FIELD_DESCRIPTION));
-    assertNotNull(params.get(Entity.FIELD_FOLLOWERS));
+    assertEquals(List.of(follower.getId().toString()), params.get("addedFollowers"));
+    assertEquals(List.of(), params.get("removedFollowers"));
     assertNotNull(params.get(Entity.FIELD_USAGE_SUMMARY));
     assertEquals(List.of(Map.of("name", "dashboard")), params.get("queryUsedIn"));
     assertEquals(
@@ -4050,11 +4210,37 @@ class SearchRepositoryBehaviorTest {
 
     String script = repository.getScriptWithParams(entity, params, changeDescription);
 
-    assertTrue(
-        script.contains(
-            "ctx._source.followers.removeAll(Collections.singleton(params.followers));"));
+    assertTrue(script.contains("ctx._source.followers.removeAll(params.removedFollowers);"));
     assertTrue(script.contains("ctx._source.description = null;"));
-    assertEquals(removedFollower.getId().toString(), params.get(Entity.FIELD_FOLLOWERS));
+    assertEquals(List.of(removedFollower.getId().toString()), params.get("removedFollowers"));
+    assertEquals(List.of(), params.get("addedFollowers"));
+  }
+
+  @Test
+  void getScriptWithParamsAddsAFollowerOnlyWhenTheDocumentLacksIt() {
+    EntityInterface<?> entity = mockEntity(Entity.TOPIC, UUID.randomUUID(), "orders");
+    EntityReference newFollower = new EntityReference().withId(UUID.randomUUID());
+    Map<String, Object> params = new HashMap<>();
+    ChangeDescription changeDescription =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_FOLLOWERS)
+                    .withNewValue(List.of(newFollower))),
+            List.of(),
+            List.of());
+
+    String script = repository.getScriptWithParams(entity, params, changeDescription);
+
+    assertEquals(
+        "ctx._source.updatedAt=params.updatedAt;"
+            + "if (ctx._source.followers == null) { ctx._source.followers = []; }"
+            + "ctx._source.followers.removeAll(params.removedFollowers);"
+            + "for (def follower : params.addedFollowers) {"
+            + " if (!ctx._source.followers.contains(follower)) { ctx._source.followers.add(follower); } }",
+        script);
+    assertEquals(List.of(newFollower.getId().toString()), params.get("addedFollowers"));
+    assertEquals(List.of(), params.get("removedFollowers"));
   }
 
   @Test
@@ -4102,6 +4288,17 @@ class SearchRepositoryBehaviorTest {
     assertTrue(request.getIncludeDeleted());
     assertEquals(SearchUtils.isConnectedVia(Entity.TABLE), request.getIsConnectedVia());
     assertNotEquals(Boolean.TRUE, request.getGraphPage());
+  }
+
+  @Test
+  void exportRequestStartsAtTheResolvedRoot() {
+    UUID rootId = UUID.randomUUID();
+    SearchLineageRequest request =
+        SearchRepository.exportRequest(
+            "svc.db.schema.orders", 1, 1, null, false, Entity.STORED_PROCEDURE, rootId);
+
+    assertEquals(Entity.STORED_PROCEDURE, request.getEntityType());
+    assertEquals(rootId, request.getRootId());
   }
 
   @Test
@@ -4515,13 +4712,14 @@ class SearchRepositoryBehaviorTest {
     when(searchClient.searchPlatformLineage("alias", "{}", false)).thenReturn(lineageResult);
     when(searchClient.searchLineageWithDirection(lineageRequest)).thenReturn(lineageResult);
     when(searchClient.getLineagePaginationInfo(
-            "svc.db.orders", 1, 2, "{}", false, Entity.TABLE, null, null))
+            "svc.db.orders", 1, 2, "{}", false, Entity.TABLE, null, null, null))
         .thenReturn(paginationInfo);
     when(searchClient.searchLineageByEntityCount(entityCountRequest)).thenReturn(lineageResult);
     when(searchClient.searchEntityRelationship("svc.db.orders", 1, 2, "{}", false))
         .thenReturn(response);
     when(searchClient.searchDataQualityLineage(
             "svc.db.orders",
+            null,
             1,
             "{}",
             false,
@@ -4542,7 +4740,8 @@ class SearchRepositoryBehaviorTest {
         repository.getLineagePaginationInfo("svc.db.orders", 1, 2, "{}", false, Entity.TABLE));
     assertSame(lineageResult, repository.searchLineageByEntityCount(entityCountRequest));
     assertSame(response, repository.searchEntityRelationship("svc.db.orders", 1, 2, "{}", false));
-    assertSame(response, repository.searchDataQualityLineage("svc.db.orders", 1, "{}", false));
+    assertSame(
+        response, repository.searchDataQualityLineage("svc.db.orders", null, 1, "{}", false));
     assertSame(
         response, repository.searchSchemaEntityRelationship("svc.db.orders", 1, 2, "{}", false));
     assertSame(
