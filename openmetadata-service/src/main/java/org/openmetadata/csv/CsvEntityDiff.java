@@ -59,6 +59,7 @@ public final class CsvEntityDiff {
 
   private static final String CERTIFICATION = "certification";
   private static final String TAG_LABEL = "tagLabel";
+  private static final String EXTENSION = "extension";
   private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
 
   private CsvEntityDiff() {}
@@ -184,12 +185,38 @@ public final class CsvEntityDiff {
     final ObjectNode out = NODES.objectNode();
     for (Map.Entry<String, JsonNode> field : node.properties()) {
       final JsonNode value =
-          normalize(field.getValue(), path + "/" + field.getKey(), droppedReferences);
+          EXTENSION.equals(field.getKey())
+              ? normalizeCustomProperties(field.getValue())
+              : normalize(field.getValue(), path + "/" + field.getKey(), droppedReferences);
       if (value != null) {
         out.set(field.getKey(), value);
       }
     }
     return out;
+  }
+
+  /**
+   * Custom property values are user data whose keys can be any name (e.g. a table column called
+   * {@code id} or {@code name}), so they are compared as stored. Only a value that is itself a
+   * reference, or a list of them, is reduced to its key.
+   */
+  private static JsonNode normalizeCustomProperties(final JsonNode extension) {
+    final ObjectNode out = NODES.objectNode();
+    for (Map.Entry<String, JsonNode> property : extension.properties()) {
+      final JsonNode value = property.getValue();
+      final JsonNode normalized =
+          isReference(value) || isReferenceList(value)
+              ? normalize(value, EXTENSION, Set.of())
+              : value;
+      if (!isEmpty(normalized)) {
+        out.set(property.getKey(), normalized);
+      }
+    }
+    return out.isEmpty() ? null : out;
+  }
+
+  private static boolean isReferenceList(final JsonNode node) {
+    return node.isArray() && node.valueStream().allMatch(CsvEntityDiff::isReference);
   }
 
   /**
