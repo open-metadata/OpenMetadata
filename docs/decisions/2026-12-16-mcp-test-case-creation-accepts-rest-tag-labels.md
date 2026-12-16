@@ -13,10 +13,11 @@ and tags. The create tool accepted requests containing those fields and silently
 
 ## Decision
 
-`create_test_case` takes optional `displayName` and `tags` arguments. It defaults the display name to
-the test case name when the argument is absent. Tags are REST `TagLabel` objects and go through the
-same bean validation, `CreateTestCase` mapper, and repository preparation as REST requests. The tool
-rejects unsupported top-level arguments before writing anything.
+`create_test_case` takes optional `displayName` and `tags` arguments. It uses the test case name when
+`displayName` is omitted and preserves an explicitly empty string. Tags accept REST `TagLabel`
+objects or classification tag FQNs. The tool converts FQNs to manual classification labels and
+passes both forms through the same validation, mapper, and repository preparation as REST requests.
+It rejects unsupported top-level arguments before writing anything.
 
 ## Consequences
 

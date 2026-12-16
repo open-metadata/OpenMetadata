@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** @pmbrull
 - **Guard:** `McpSdkUpgradeTest.createTestCaseAdvertisesEveryRestCreateFieldOrItsMcpEquivalent`, `McpSdkUpgradeTest.createLineageAdvertisesCallerOwnedRestLineageDetails`, `McpToolsValidationIT`, `LineageEdgePipelineAuthorizationIT`
-- **Related:** ADR:2026-12-16-mcp-test-case-creation-accepts-rest-tag-labels, ADR:2026-10-30-a-test-case-write-is-authorized-as-a-create-or-an-update
+- **Related:** [ADR:2026-12-16-mcp-test-case-creation-accepts-rest-tag-labels](2026-12-16-mcp-test-case-creation-accepts-rest-tag-labels.md), [ADR:2026-10-30-a-test-case-write-is-authorized-as-a-create-or-an-update](2026-10-30-a-test-case-write-is-authorized-as-a-create-or-an-update.md)
 
 ## Context
 
