@@ -148,9 +148,24 @@ class AISkillPermissionIT extends McpTestBase {
                     .contains(description, original, revision, file));
     final JsonNode entries = read(audit, reader).path("data");
     assertThat(entries.toString()).contains(description).doesNotContain(original, revision, file);
-    assertThat(entries.findValuesAsText("rawEventJson")).anyMatch(raw -> raw.contains(description));
+    for (final JsonNode entry : entries) {
+      final JsonNode event = entry.path("changeEvent");
+      assertThat(OBJECT_MAPPER.readTree(entry.path("rawEventJson").asText())).isEqualTo(event);
+      final JsonNode snapshot = OBJECT_MAPPER.readTree(event.path("entity").asText());
+      assertThat(snapshot.path("name").asText()).isEqualTo(skill.getName());
+      assertThat(snapshot.path("instructions").asText()).isEqualTo("********");
+      assertThat(snapshot.has("files")).isFalse();
+    }
     assertThat(entries.findValuesAsText("summary"))
         .anyMatch(summary -> summary.contains(description));
+    final String serviceAudit = "audit/logs?entityType=aiSkill&serviceName=" + skill.getName();
+    assertThat(read(serviceAudit, reader).path("data").toString())
+        .contains(description)
+        .doesNotContain(original, revision, file);
+    assertThat(getResponse(skillAuditExport(skill), reader).statusCode()).isEqualTo(403);
+    final String job = startSkillAuditExport(skill, authToken);
+    assertThat(getResponse(job, reader).statusCode()).isEqualTo(403);
+    assertThat(getResponse(job + "/result", reader).statusCode()).isEqualTo(403);
 
     patch(
         SKILLS + "/" + skill.getId(),
@@ -159,6 +174,7 @@ class AISkillPermissionIT extends McpTestBase {
         """);
     assertThat(read(audit, reader).path("data").toString())
         .contains(description, original, revision, file);
+    assertThat(getResponse(skillAuditExport(skill), reader).statusCode()).isEqualTo(403);
 
     assertThat(deleteResponse(SKILLS + "/" + skill.getId() + "?hardDelete=true").statusCode())
         .isBetween(200, 299);
@@ -180,6 +196,59 @@ class AISkillPermissionIT extends McpTestBase {
                 assertThat(read(audit, reader).path("data").toString())
                     .contains(replacement.getInstructions())
                     .doesNotContain(original, revision, file));
+  }
+
+  @Test
+  void delegatedAuditLogsGrantReadsRecordedSkillEvidenceInListAndExport(TestNamespace ns)
+      throws Exception {
+    final String auditor =
+        bot(
+            ns,
+            List.of(
+                grant("discover", Entity.AI_SKILL, MetadataOperation.VIEW_BASIC),
+                grant("audit", Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS)));
+    final AISkill skill =
+        ns.trackRoot(Entity.AI_SKILL, post(SKILLS, definition(ns), AISkill.class));
+    assertThat(read(SKILLS + "/" + skill.getId(), auditor).path("instructions").asText())
+        .isEqualTo("********");
+    assertThat(
+            getResponse(SKILLS + "/" + skill.getId() + "?fields=instructions", auditor)
+                .statusCode())
+        .isEqualTo(403);
+    final String list = "audit/logs?entityType=aiSkill&entityFQN=" + skill.getFullyQualifiedName();
+    final JsonNode entries =
+        await()
+            .atMost(Duration.ofSeconds(45))
+            .until(() -> read(list, auditor).path("data"), data -> !data.isEmpty());
+    final JsonNode recorded = entries.get(0).path("rawEventJson");
+    assertThat(recorded.asText())
+        .contains(skill.getInstructions(), skill.getFiles().getFirst().getContent());
+
+    final String job = startSkillAuditExport(skill, auditor);
+    final String status =
+        await()
+            .atMost(Duration.ofSeconds(120))
+            .until(
+                () -> read(job, auditor).path("status").asText(),
+                current -> List.of("COMPLETED", "FAILED", "CANCELLED").contains(current));
+    assertThat(status).isEqualTo("COMPLETED");
+    assertThat(read(job + "/result", auditor).findValues("rawEventJson")).contains(recorded);
+  }
+
+  private static String skillAuditExport(final AISkill skill) {
+    return "audit/logs/export?entityType=aiSkill&serviceName="
+        + skill.getName()
+        + "&startTs="
+        + (skill.getUpdatedAt() - 1)
+        + "&endTs="
+        + System.currentTimeMillis();
+  }
+
+  private static String startSkillAuditExport(final AISkill skill, final String token)
+      throws Exception {
+    final var started = getResponse(skillAuditExport(skill), token);
+    assertThat(started.statusCode()).as(started.body()).isEqualTo(202);
+    return "audit/logs/export/" + OBJECT_MAPPER.readTree(started.body()).get("jobId").asText();
   }
 
   @Test
