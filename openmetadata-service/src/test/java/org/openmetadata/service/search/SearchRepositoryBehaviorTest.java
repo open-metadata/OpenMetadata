@@ -112,7 +112,6 @@ import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
-import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.UsageDetails;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -2963,39 +2962,60 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void inheritedOwnerAndDomainChangesGuardBothWritesWithTheirOwnNearestSources() throws Exception {
-    EntityInterface<?> database = mockEntity(Entity.DATABASE, UUID.randomUUID(), "db");
-    when(database.getFullyQualifiedName()).thenReturn("svc.db");
-    EntityDAO<?> schemas = Entity.getEntityRepository(Entity.DATABASE_SCHEMA).getDao();
-    EntityDAO<?> tables = Entity.getEntityRepository(Entity.TABLE).getDao();
-    String schemaOwnerSource = UUID.randomUUID().toString();
-    String tableDomainSource = UUID.randomUUID().toString();
-    when(schemas.listDescendantIdsRelatedFrom(
-            "svc.db", Entity.DATABASE_SCHEMA, Relationship.OWNS, List.of(Entity.USER, Entity.TEAM)))
-        .thenReturn(List.of(schemaOwnerSource));
-    when(tables.listDescendantIdsRelatedFrom(
-            "svc.db", Entity.TABLE, Relationship.HAS, List.of(Entity.DOMAIN)))
-        .thenReturn(List.of(tableDomainSource));
-    ChangeDescription change =
-        changeDescription(
-            List.of(new FieldChange().withName(Entity.FIELD_OWNERS)),
-            List.of(new FieldChange().withName(Entity.FIELD_DOMAINS)),
-            List.of(new FieldChange().withName(Entity.FIELD_OWNERS)));
+  void inheritedReferenceUpdatesCarryOnlyOnePageOfDescendants() throws Exception {
+    EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    EntityDAO<?> dao = tables.getDao();
+    String databaseFqn = "svc.db";
+    int pageSize = 128;
+    List<Table> descendants =
+        java.util.stream.IntStream.range(0, pageSize * 2 + 1)
+            .mapToObj(
+                index ->
+                    new Table()
+                        .withId(UUID.randomUUID())
+                        .withFullyQualifiedName(databaseFqn + ".schema.table" + index))
+            .toList();
+    List<EntityDAO.EntityIdFqnPair> rows =
+        descendants.stream()
+            .map(
+                table ->
+                    new EntityDAO.EntityIdFqnPair(table.getId(), table.getFullyQualifiedName()))
+            .toList();
+    when(dao.listDescendantsAfter(eq(databaseFqn), nullable(String.class), eq(pageSize), eq(true)))
+        .thenReturn(
+            rows.subList(0, pageSize),
+            rows.subList(pageSize, 2 * pageSize),
+            rows.subList(2 * pageSize, rows.size()));
+    doAnswer(
+            invocation -> {
+              List<UUID> ids = invocation.getArgument(1);
+              return descendants.stream().filter(table -> ids.contains(table.getId())).toList();
+            })
+        .when(tables)
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
 
-    Pair<String, Map<String, Object>> updates = invokeGetInheritedFieldChanges(change, database);
-    String script = updates.getLeft();
+    InheritedReferenceListPropagation.reconcile(
+        repository,
+        Entity.DATABASE,
+        databaseFqn,
+        Set.of(Entity.FIELD_OWNERS, Entity.FIELD_DOMAINS),
+        Set.of());
+
+    ArgumentCaptor<List<String>> ids = ArgumentCaptor.forClass(List.class);
+    ArgumentCaptor<Pair<String, Map<String, Object>>> requests =
+        ArgumentCaptor.forClass(Pair.class);
+    verify(searchClient, times(3))
+        .updateChildren(
+            eq(List.of("cluster_table_search_index")),
+            eq("_id"),
+            ids.capture(),
+            requests.capture());
     assertEquals(
-        Map.of(Entity.DATABASE_SCHEMA, Map.of(schemaOwnerSource, true)),
-        updates.getRight().get("nearerOwners"));
-    assertEquals(
-        Map.of(Entity.TABLE, Map.of(tableDomainSource, true)),
-        updates.getRight().get("nearerDomains"));
-    String ownerGuard = "if (inheritsThroughParent(ctx._source, params.nearerOwners) && ";
-    String domainGuard = "if (inheritsThroughParent(ctx._source, params.nearerDomains) && ";
-    assertTrue(script.contains(ownerGuard + "ctx._source.owners != null)"));
-    assertTrue(script.contains(ownerGuard + "(ctx._source.owners == null ||"));
-    assertTrue(script.contains(domainGuard + "(ctx._source.domains == null ||"));
-    assertTrue(script.contains("source.getValue().containsKey(ancestor.id)"));
+        List.of(pageSize, pageSize, 1), ids.getAllValues().stream().map(List::size).toList());
+    for (int page = 0; page < requests.getAllValues().size(); page++) {
+      Map<?, ?> children = (Map<?, ?>) requests.getAllValues().get(page).getRight().get("children");
+      assertEquals(Set.copyOf(ids.getAllValues().get(page)), children.keySet());
+    }
   }
 
   @Test

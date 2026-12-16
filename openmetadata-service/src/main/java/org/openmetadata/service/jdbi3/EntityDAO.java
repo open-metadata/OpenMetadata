@@ -299,51 +299,6 @@ public interface EntityDAO<T extends EntityInterface<?>> {
         .toList();
   }
 
-  // A soft-deleted owner retains its relationship for a restore, while inheritance
-  // resolves only owners that can still be read.
-  @SqlQuery(
-      "SELECT e.id FROM <table> e WHERE e.fqnHash LIKE :prefix AND EXISTS ("
-          + "SELECT 1 FROM entity_relationship r WHERE r.toId = e.id AND r.toEntity = :entityType "
-          + "AND r.relation = :relation AND r.fromEntity = :fromType AND EXISTS ("
-          + "SELECT 1 FROM <sourceTable> s WHERE s.id = r.fromId <sourceCondition>))")
-  List<String> listIdsRelatedFromByPrefixHash(
-      @Define("table") String table,
-      @Bind("prefix") String prefix,
-      @Bind("entityType") String entityType,
-      @Bind("relation") int relation,
-      @Bind("fromType") String fromType,
-      @Define("sourceTable") String sourceTable,
-      @Define("sourceCondition") String sourceCondition);
-
-  default List<String> listDescendantIdsRelatedFrom(
-      String fqn, String entityType, Relationship relation, List<String> fromTypes) {
-    List<String> ids = List.of();
-    if (getNameHashColumn().equals("fqnHash")) {
-      String prefix = FullyQualifiedName.buildHash(fqn) + ".%";
-      ids =
-          fromTypes.stream()
-              .flatMap(
-                  fromType ->
-                      listIdsWithActiveSource(prefix, entityType, relation, fromType).stream())
-              .distinct()
-              .toList();
-    }
-    return ids;
-  }
-
-  private List<String> listIdsWithActiveSource(
-      String prefix, String entityType, Relationship relation, String fromType) {
-    EntityDAO<?> source = Entity.getEntityRepository(fromType).getDao();
-    return listIdsRelatedFromByPrefixHash(
-        getTableName(),
-        prefix,
-        entityType,
-        relation.ordinal(),
-        fromType,
-        source.getTableName(),
-        source.getCondition(Include.NON_DELETED));
-  }
-
   /**
    * Like {@link #listIdFqnByPrefixHash} but excludes soft-deleted rows. Used by the bulk
    * stale-deletion path which only considers currently-live entities when deciding what the
@@ -387,6 +342,11 @@ public interface EntityDAO<T extends EntityInterface<?>> {
    * hash follows its index, so a page reads only its own rows however many sit under the scope.
    */
   default List<EntityIdFqnPair> listDescendantsAfter(String scopeFqn, String afterHash, int limit) {
+    return listDescendantsAfter(scopeFqn, afterHash, limit, false);
+  }
+
+  default List<EntityIdFqnPair> listDescendantsAfter(
+      String scopeFqn, String afterHash, int limit, boolean includeDeleted) {
     List<EntityIdFqnPair> page = List.of();
     if (getNameHashColumn().equals("fqnHash")) {
       page =
@@ -395,7 +355,8 @@ public interface EntityDAO<T extends EntityInterface<?>> {
               getNameHashColumn(),
               FullyQualifiedName.buildHash(scopeFqn) + ".%",
               afterHash == null ? "" : afterHash,
-              limit);
+              limit,
+              includeDeleted);
     }
     return page;
   }
@@ -404,7 +365,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       value =
           "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')) AS fqn FROM <table> "
               + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
-              + "AND (JSON_EXTRACT(json, '$.deleted') IS NULL "
+              + "AND (:includeDeleted OR JSON_EXTRACT(json, '$.deleted') IS NULL "
               + "OR JSON_UNQUOTE(JSON_EXTRACT(json, '$.deleted')) = 'false') "
               + "ORDER BY <nameHashColumn> LIMIT :limit",
       connectionType = MYSQL)
@@ -412,7 +373,7 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       value =
           "SELECT id, json->>'fullyQualifiedName' AS fqn FROM <table> "
               + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
-              + "AND (json->>'deleted' IS NULL OR json->>'deleted' = 'false') "
+              + "AND (:includeDeleted OR json->>'deleted' IS NULL OR json->>'deleted' = 'false') "
               + "ORDER BY <nameHashColumn> LIMIT :limit",
       connectionType = POSTGRES)
   @RegisterRowMapper(EntityIdFqnPairMapper.class)
@@ -421,7 +382,8 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Define("nameHashColumn") String nameHashColumn,
       @Bind("prefix") String prefix,
       @Bind("afterHash") String afterHash,
-      @Bind("limit") int limit);
+      @Bind("limit") int limit,
+      @Bind("includeDeleted") boolean includeDeleted);
 
   final class EntityIdFqnPair {
     public final UUID id;

@@ -2725,6 +2725,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     dataProduct.setDomains(List.of(hr.getEntityReference()));
     patchEntity(dataProduct.getId().toString(), dataProduct);
 
+    assertEquals(
+        marketing.getId(),
+        SdkClients.adminClient()
+            .tables()
+            .get(throughNearerSchema.getId().toString(), "domains")
+            .getDomains()
+            .getFirst()
+            .getId());
     Awaitility.await("Wait for multi-level inherited-domain search propagation")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ofMillis(500))

@@ -3754,7 +3754,9 @@ public class SearchRepository {
   private void propagateInheritedFieldsToChildren(
       PropagatedChange propagated, IndexMapping indexMapping) throws IOException {
     String entityType = propagated.entityType();
-    if (propagated.change() != null && !nullOrEmpty(indexMapping.getChildAliases())) {
+    if (propagated.change() != null
+        && (!nullOrEmpty(indexMapping.getChildAliases())
+            || InheritedReferenceListPropagation.hasDescendants(entityType))) {
       if (entityType.equalsIgnoreCase(Entity.DOMAIN)) {
         Pair<String, Map<String, Object>> updates =
             getInheritedFieldChanges(
@@ -3783,6 +3785,7 @@ public class SearchRepository {
     ChangeDescription changeDescription = propagated.change();
     Pair<String, String> parentMatch =
         new ImmutablePair<>(resolveParentFieldName(entityType), propagated.entityId());
+    reconcileInheritedReferenceLists(propagated);
     List<String> taskIds = new ArrayList<>();
     for (Map.Entry<ChildView, List<String>> group :
         childAliasesByView(entityType, indexMapping, propagated.childAliasesWritten()).entrySet()) {
@@ -3813,6 +3816,27 @@ public class SearchRepository {
         entity,
         changeDescription,
         embeddedChildrenOf(entityType, propagated.entityId(), indexMapping));
+  }
+
+  private void reconcileInheritedReferenceLists(PropagatedChange propagated) throws IOException {
+    if (InheritedReferenceListPropagation.hasDescendants(propagated.entityType())) {
+      ChangeDescription change = propagated.change();
+      Set<String> changedFields =
+          Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
+              .flatMap(List::stream)
+              .map(FieldChange::getName)
+              .collect(Collectors.toSet());
+      changedFields.retainAll(
+          fieldNames(
+              Entity.getEntityRepository(propagated.entityType()).getSearchPropagationDescriptors(),
+              descriptor -> descriptor.propagationType() == PropagationType.ENTITY_REFERENCE_LIST));
+      InheritedReferenceListPropagation.reconcile(
+          this,
+          propagated.entityType(),
+          propagated.entity().getFullyQualifiedName(),
+          InheritedReferenceListPropagation.referenceFields(propagated.entityType(), changedFields),
+          propagated.childAliasesWritten());
+    }
   }
 
   private void refreshChildChunkAccess(
@@ -3883,7 +3907,12 @@ public class SearchRepository {
             .toList()) {
       ChildView view =
           new ChildView(
-              fieldNames(descriptors, descriptor -> !descriptor.reaches(alias)),
+              fieldNames(
+                  descriptors,
+                  descriptor ->
+                      !descriptor.reaches(alias)
+                          || InheritedReferenceListPropagation.replacesCascade(
+                              entityType, alias, descriptor.fieldName())),
               fieldNames(descriptors, descriptor -> descriptor.carriesOnlyInheritedTerms(alias)));
       groups.computeIfAbsent(view, key -> new ArrayList<>()).add(alias);
     }
@@ -4053,7 +4082,7 @@ public class SearchRepository {
    * routes (data product domain change, Domain page asset move) reindex only the direct asset's own
    * doc, so descendants that inherit their domain keep the stale value in search even though the
    * entity page recomputes it on read. This mirrors the child fan-out a normal entity update
-   * performs, using the same domain inheritance guard.
+   * performs, resolving multi-level inheritance from the catalog.
    *
    * <p>The {@code updateByQuery} fan-out is routed through {@link #deferIfFlushScopeActive}, so when
    * the move runs inside a create/update flush its blocking Elasticsearch round trip is drained after
@@ -4095,9 +4124,7 @@ public class SearchRepository {
                         entityIndexMap.get(asset.getType()))
                         .stream())
             .toList();
-    ChangeDescription domainsMoved =
-        new ChangeDescription()
-            .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
+    ChangeDescription domainsMoved = domainChangeForReplay();
     ChildChunkAccessRefresh.Refresh refresh =
         new ChildChunkAccessRefresh.Refresh(
             List.copyOf(assets),
@@ -4141,9 +4168,17 @@ public class SearchRepository {
     List<String> childAliases =
         indexMapping == null
             ? List.of()
-            : filterChildWriteTargetsByCapability(
+            : childAliasesWithCapability(
                 indexMapping, capability -> capability == null || !capability.isTimeSeries());
-    if (!nullOrEmpty(childAliases)) {
+    List<String> directAliases =
+        childWriteTargets(
+            childAliases.stream()
+                .filter(
+                    alias ->
+                        !InheritedReferenceListPropagation.replacesCascade(
+                            entityType, alias, FIELD_DOMAINS))
+                .toList());
+    if (!directAliases.isEmpty() || InheritedReferenceListPropagation.hasDescendants(entityType)) {
       String parentField = resolveParentFieldName(entityType);
       List<EntityReference> inheritedDomains = copyWithInheritedFlag(newDomains);
       // Chunk so the terms query never approaches Elasticsearch's index.max_terms_count on an
@@ -4154,29 +4189,9 @@ public class SearchRepository {
                 assetIds.subList(
                     start, Math.min(start + MAX_PARENT_IDS_PER_TERMS_QUERY, assetIds.size())));
         updateChildrenForInheritedDomains(
-            childAliases, parentField, chunk, inheritedDomains, entityType);
+            directAliases, parentField, chunk, inheritedDomains, entityType);
       }
     }
-  }
-
-  private Pair<String, Map<String, Object>> buildInheritedDomainUpdate(
-      String entityType, List<UUID> assetIds, List<EntityReference> inheritedDomains) {
-    Map<String, Object> params = new HashMap<>();
-    params.put("updatedDomains", inheritedDomains);
-    List<String> parentFqns =
-        InheritedReferenceListGuard.hasIntermediateTypes(entityType)
-            ? Entity.getEntityRepository(entityType)
-                .getDao()
-                .findReferencesByIds(assetIds, Include.ALL)
-                .stream()
-                .map(EntityReference::getFullyQualifiedName)
-                .filter(Objects::nonNull)
-                .toList()
-            : List.of();
-    String script =
-        InheritedReferenceListGuard.bind(
-            generateAddListScript(FIELD_DOMAINS), params, entityType, parentFqns);
-    return new ImmutablePair<>(script, params);
   }
 
   private void updateChildrenForInheritedDomains(
@@ -4189,21 +4204,49 @@ public class SearchRepository {
         () -> {
           List<String> ids = parentIds.stream().map(UUID::toString).toList();
           try {
-            searchClient.updateChildren(
-                childAliases,
-                parentField,
-                ids,
-                buildInheritedDomainUpdate(entityType, parentIds, inheritedDomains));
+            reconcileMovedAssetDescendants(entityType, parentIds);
+            if (!childAliases.isEmpty()) {
+              searchClient.updateChildren(
+                  childAliases,
+                  parentField,
+                  ids,
+                  Pair.of(
+                      generateAddListScript(FIELD_DOMAINS),
+                      Map.of("updatedDomains", inheritedDomains)));
+            }
           } catch (IOException e) {
             String reason =
                 SearchIndexRetryQueue.failureReason("propagateInheritedDomainsToChildren", e);
-            ids.forEach(id -> SearchIndexRetryQueue.enqueue(id, null, entityType, reason));
+            ChangeDescription change = domainChangeForReplay();
+            parentIds.forEach(
+                id ->
+                    SearchIndexRetryQueue.enqueueWithPropagation(
+                        new EntityReference().withId(id).withType(entityType), change, reason));
           }
         },
         "propagateInheritedDomainsToChildren",
         null,
         null,
         entityType);
+  }
+
+  private static ChangeDescription domainChangeForReplay() {
+    return new ChangeDescription()
+        .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
+  }
+
+  private void reconcileMovedAssetDescendants(String entityType, List<UUID> parentIds)
+      throws IOException {
+    if (InheritedReferenceListPropagation.hasDescendants(entityType)) {
+      List<EntityReference> parents =
+          Entity.getEntityRepository(entityType)
+              .getDao()
+              .findReferencesByIds(parentIds, Include.ALL);
+      for (EntityReference parent : parents) {
+        InheritedReferenceListPropagation.reconcile(
+            this, entityType, parent.getFullyQualifiedName(), Set.of(FIELD_DOMAINS), Set.of());
+      }
+    }
   }
 
   /**
@@ -4642,14 +4685,7 @@ public class SearchRepository {
       }
       PropagationNoop.wrap(scriptTxt, changeDescription, descriptorMap);
     }
-    String parentFqn = entity.getFullyQualifiedName();
-    String script =
-        InheritedReferenceListGuard.bind(
-            scriptTxt.toString(),
-            fieldData,
-            entityType,
-            parentFqn == null ? List.of() : List.of(parentFqn));
-    return new ImmutablePair<>(script, fieldData);
+    return new ImmutablePair<>(scriptTxt.toString(), fieldData);
   }
 
   private void appendAddScript(
@@ -4865,12 +4901,12 @@ public class SearchRepository {
   private String generateAddListScript(String fieldName) {
     return String.format(
         """
-        if (%1$s(ctx._source.%2$s == null || ctx._source.%2$s.isEmpty() ||
-            (ctx._source.%2$s[0] != null && ctx._source.%2$s[0].inherited == true))) {
-          ctx._source.%2$s = params.updated%3$s;
+        if (ctx._source.%1$s == null || ctx._source.%1$s.isEmpty() ||
+            (ctx._source.%1$s[0] != null && ctx._source.%1$s[0].inherited == true)) {
+          ctx._source.%1$s = params.updated%2$s;
         }
         """,
-        InheritedReferenceListGuard.condition(fieldName), fieldName, capitalizeFirst(fieldName));
+        fieldName, capitalizeFirst(fieldName));
   }
 
   private String generateRemoveListScript(String fieldName) {
@@ -4878,14 +4914,14 @@ public class SearchRepository {
     // restore inherited refs when the child has no explicit refs left.
     return String.format(
         """
-        if (%1$sctx._source.%2$s != null) {
-          ctx._source.%2$s.removeIf(item -> item != null && item.inherited == true);
-          if (ctx._source.%2$s.isEmpty()) {
-            ctx._source.%2$s.addAll(params.removed%3$s);
+        if (ctx._source.%1$s != null) {
+          ctx._source.%1$s.removeIf(item -> item != null && item.inherited == true);
+          if (ctx._source.%1$s.isEmpty()) {
+            ctx._source.%1$s.addAll(params.removed%2$s);
           }
         }
         """,
-        InheritedReferenceListGuard.condition(fieldName), fieldName, capitalizeFirst(fieldName));
+        fieldName, capitalizeFirst(fieldName));
   }
 
   private String generateAddTagLabelListScript() {

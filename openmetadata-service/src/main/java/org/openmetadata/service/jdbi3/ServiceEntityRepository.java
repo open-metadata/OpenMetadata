@@ -91,7 +91,10 @@ public abstract class ServiceEntityRepository<
   public List<PropagationDescriptor> getSearchPropagationDescriptors() {
     List<PropagationDescriptor> descriptors = new ArrayList<>();
     for (PropagationDescriptor desc : super.getSearchPropagationDescriptors()) {
-      if (!desc.fieldName().equals(FIELD_DISPLAY_NAME)) {
+      // Service assets start their own owner chains. Ingestion pipelines resolve service owners
+      // in the catalog and are outside the service child aliases.
+      if (!FIELD_DISPLAY_NAME.equals(desc.fieldName())
+          && !Entity.FIELD_OWNERS.equals(desc.fieldName())) {
         descriptors.add(desc);
       }
     }

@@ -19,34 +19,65 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import es.co.elastic.clients.transport.rest5_client.low_level.Request;
 import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.factories.APIServiceTestFactory;
+import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DriveServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.classification.CreateClassification;
+import org.openmetadata.schema.api.classification.CreateTag;
+import org.openmetadata.schema.api.data.CreateAPICollection;
+import org.openmetadata.schema.api.data.CreateAPIEndpoint;
+import org.openmetadata.schema.api.data.CreateDashboard;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
+import org.openmetadata.schema.api.data.CreateDirectory;
+import org.openmetadata.schema.api.data.CreateFile;
+import org.openmetadata.schema.api.data.CreateGlossary;
+import org.openmetadata.schema.api.data.CreateGlossaryTerm;
+import org.openmetadata.schema.api.data.CreateSpreadsheet;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.data.CreateWorksheet;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCase;
+import org.openmetadata.schema.entity.classification.Classification;
+import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.APICollection;
+import org.openmetadata.schema.entity.data.APIEndpoint;
+import org.openmetadata.schema.entity.data.Dashboard;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Directory;
+import org.openmetadata.schema.entity.data.File;
+import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.Spreadsheet;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.data.Worksheet;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.services.ApiService;
+import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.services.DriveService;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
+import org.openmetadata.schema.type.APIRequestMethod;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
@@ -65,6 +96,331 @@ public class NearestInheritedValuePropagationIT {
   private static final String OWNERS = "owners";
   private static final String DOMAINS = "domains";
   private static final Duration UNCHANGED_FOR = Duration.ofSeconds(3);
+
+  @Test
+  void dashboardServiceDomainsPropagateWithoutOwners(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
+    String serviceId = service.getId().toString();
+    Dashboard dashboard =
+        client
+            .dashboards()
+            .create(
+                new CreateDashboard()
+                    .withName(ns.shortPrefix("dashboard"))
+                    .withService(service.getFullyQualifiedName()));
+    Domain domain = createDomain(client, ns, "dashboard_domain");
+    DashboardService current = client.dashboardServices().get(serviceId, "owners,domains");
+    client
+        .dashboardServices()
+        .update(
+            serviceId,
+            current
+                .withOwners(List.of(SharedEntities.get().USER1_REF))
+                .withDomains(List.of(domain.getEntityReference())));
+
+    Dashboard response = client.dashboards().get(dashboard.getId().toString(), "owners,domains");
+    assertEquals(List.of(), refIds(response.getOwners()));
+    assertEquals(ids(domain), refIds(response.getDomains()));
+    awaitEntry(Entity.DASHBOARD, dashboard.getId(), DOMAINS, ids(domain));
+    assertEntryStays(Entity.DASHBOARD, dashboard.getId(), OWNERS, List.of());
+  }
+
+  @Test
+  void apiEndpointsFollowTheDomainOfTheirCollection(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    ApiService service = APIServiceTestFactory.createRest(ns);
+    Domain nearer = createDomain(client, ns, "collection_domain");
+    Domain serviceDomain = createDomain(client, ns, "api_domain");
+    APICollection open = createCollection(client, ns, service, "open_collection", List.of());
+    APICollection assigned =
+        createCollection(
+            client, ns, service, "assigned_collection", List.of(nearer.getFullyQualifiedName()));
+    APIEndpoint openEndpoint = createEndpoint(client, ns, open);
+    APIEndpoint assignedEndpoint = createEndpoint(client, ns, assigned);
+    String serviceId = service.getId().toString();
+    ApiService current = client.apiServices().get(serviceId, "owners,domains");
+    client
+        .apiServices()
+        .update(
+            serviceId,
+            current
+                .withOwners(List.of(SharedEntities.get().USER1_REF))
+                .withDomains(List.of(serviceDomain.getEntityReference())));
+
+    APIEndpoint openResponse =
+        client.apiEndpoints().get(openEndpoint.getId().toString(), "owners,domains");
+    APIEndpoint assignedResponse =
+        client.apiEndpoints().get(assignedEndpoint.getId().toString(), "owners,domains");
+    assertEquals(List.of(), refIds(openResponse.getOwners()));
+    assertEquals(ids(serviceDomain), refIds(openResponse.getDomains()));
+    assertEquals(ids(nearer), refIds(assignedResponse.getDomains()));
+    awaitEntry(Entity.API_ENDPOINT, openEndpoint.getId(), DOMAINS, ids(serviceDomain));
+    assertEntryStays(Entity.API_ENDPOINT, assignedEndpoint.getId(), DOMAINS, ids(nearer));
+    assertEntryStays(Entity.API_ENDPOINT, openEndpoint.getId(), OWNERS, List.of());
+    assertEntryStays(Entity.API_COLLECTION, open.getId(), OWNERS, List.of());
+  }
+
+  private static APICollection createCollection(
+      OpenMetadataClient client,
+      TestNamespace ns,
+      ApiService service,
+      String name,
+      List<String> domains) {
+    return client
+        .apiCollections()
+        .create(
+            new CreateAPICollection()
+                .withName(ns.shortPrefix(name))
+                .withService(service.getFullyQualifiedName())
+                .withEndpointURL(URI.create("https://example.test/api"))
+                .withDomains(domains));
+  }
+
+  private static APIEndpoint createEndpoint(
+      OpenMetadataClient client, TestNamespace ns, APICollection collection) {
+    return client
+        .apiEndpoints()
+        .create(
+            new CreateAPIEndpoint()
+                .withName(ns.shortPrefix("endpoint"))
+                .withApiCollection(collection.getFullyQualifiedName())
+                .withEndpointURL(URI.create("https://example.test/api/data"))
+                .withRequestMethod(APIRequestMethod.GET));
+  }
+
+  @Test
+  void aGlossaryOwnerReachesNestedTermsThroughTheirParent(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary =
+        ns.trackRoot(
+            Entity.GLOSSARY,
+            client
+                .glossaries()
+                .create(
+                    new CreateGlossary()
+                        .withName(ns.shortPrefix("glossary"))
+                        .withDescription("Terms")));
+    EntityReference glossaryOwner = SharedEntities.get().USER1_REF;
+    EntityReference termOwner = SharedEntities.get().USER2_REF;
+    GlossaryTerm assigned = createTerm(client, glossary, "assigned", null, List.of(termOwner));
+    GlossaryTerm open = createTerm(client, glossary, "open", null, List.of());
+    GlossaryTerm protectedTerm =
+        createTerm(client, glossary, "assigned_child", assigned, List.of());
+    GlossaryTerm inheritingTerm = createTerm(client, glossary, "open_child", open, List.of());
+    String glossaryId = glossary.getId().toString();
+    client
+        .glossaries()
+        .update(
+            glossaryId,
+            client.glossaries().get(glossaryId, OWNERS).withOwners(List.of(glossaryOwner)));
+
+    assertEquals(ids(glossaryOwner), apiTermOwners(client, inheritingTerm));
+    assertEquals(ids(termOwner), apiTermOwners(client, protectedTerm));
+    awaitEntry(Entity.GLOSSARY_TERM, inheritingTerm.getId(), OWNERS, ids(glossaryOwner));
+    assertEntryStays(Entity.GLOSSARY_TERM, protectedTerm.getId(), OWNERS, ids(termOwner));
+
+    String termId = assigned.getId().toString();
+    client
+        .glossaryTerms()
+        .update(termId, client.glossaryTerms().get(termId, OWNERS).withOwners(List.of()));
+    assertEquals(ids(glossaryOwner), apiTermOwners(client, protectedTerm));
+    awaitEntry(Entity.GLOSSARY_TERM, protectedTerm.getId(), OWNERS, ids(glossaryOwner));
+  }
+
+  @Test
+  void nestedTagsInheritOwnersFromTheirClassification(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    EntityReference tagOwner = SharedEntities.get().USER2_REF;
+    EntityReference classificationOwner = SharedEntities.get().USER1_REF;
+    Classification classification =
+        ns.trackRoot(
+            Entity.CLASSIFICATION,
+            client
+                .classifications()
+                .create(
+                    new CreateClassification()
+                        .withName(ns.shortPrefix("classification"))
+                        .withDescription("Classification")));
+    Tag parent =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName("parent")
+                    .withDescription("Parent")
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withOwners(List.of(tagOwner)));
+    Tag child =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName("child")
+                    .withDescription("Child")
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withParent(parent.getFullyQualifiedName()));
+    String classificationId = classification.getId().toString();
+    client
+        .classifications()
+        .update(
+            classificationId,
+            client
+                .classifications()
+                .get(classificationId, OWNERS)
+                .withOwners(List.of(classificationOwner)));
+
+    assertEquals(
+        ids(classificationOwner),
+        refIds(client.tags().get(child.getId().toString(), OWNERS).getOwners()));
+    awaitEntry(Entity.TAG, child.getId(), OWNERS, ids(classificationOwner));
+    assertEntryStays(Entity.TAG, parent.getId(), OWNERS, ids(tagOwner));
+  }
+
+  @Test
+  void driveDescendantsKeepTheirNearestDomain(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DriveService service =
+        ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns, "drive"));
+    Domain directoryDomain = createDomain(client, ns, "directory_domain");
+    Domain serviceDomain = createDomain(client, ns, "drive_domain");
+    Directory directory =
+        client
+            .directories()
+            .create(
+                new CreateDirectory()
+                    .withName("root")
+                    .withService(service.getFullyQualifiedName())
+                    .withDomains(List.of(directoryDomain.getFullyQualifiedName())));
+    Directory nested =
+        client
+            .directories()
+            .create(
+                new CreateDirectory()
+                    .withName("nested")
+                    .withService(service.getFullyQualifiedName())
+                    .withParent(directory.getFullyQualifiedName()));
+    File file =
+        client
+            .files()
+            .create(
+                new CreateFile()
+                    .withName("file")
+                    .withService(service.getFullyQualifiedName())
+                    .withDirectory(nested.getFullyQualifiedName()));
+    Worksheet protectedSheet = createWorksheet(client, service, nested, "protected");
+    Worksheet openSheet = createWorksheet(client, service, null, "open");
+    String serviceId = service.getId().toString();
+    client
+        .driveServices()
+        .update(
+            serviceId,
+            client
+                .driveServices()
+                .get(serviceId, "owners,domains")
+                .withOwners(List.of(SharedEntities.get().USER1_REF))
+                .withDomains(List.of(serviceDomain.getEntityReference())));
+
+    assertEquals(ids(directoryDomain), apiWorksheetDomains(client, protectedSheet));
+    assertEquals(ids(serviceDomain), apiWorksheetDomains(client, openSheet));
+    awaitEntry(Entity.WORKSHEET, openSheet.getId(), DOMAINS, ids(serviceDomain));
+    assertEntryStays(Entity.WORKSHEET, openSheet.getId(), OWNERS, List.of());
+    assertEntryStays(Entity.WORKSHEET, protectedSheet.getId(), DOMAINS, ids(directoryDomain));
+    assertEntryStays(Entity.FILE, file.getId(), DOMAINS, ids(directoryDomain));
+
+    String directoryId = directory.getId().toString();
+    client
+        .directories()
+        .update(directoryId, client.directories().get(directoryId, DOMAINS).withDomains(List.of()));
+    assertEquals(ids(serviceDomain), apiWorksheetDomains(client, protectedSheet));
+    awaitEntry(Entity.WORKSHEET, protectedSheet.getId(), DOMAINS, ids(serviceDomain));
+    awaitEntry(Entity.DIRECTORY, nested.getId(), DOMAINS, ids(serviceDomain));
+    awaitEntry(Entity.FILE, file.getId(), DOMAINS, ids(serviceDomain));
+  }
+
+  private static Worksheet createWorksheet(
+      OpenMetadataClient client, DriveService service, Directory directory, String name) {
+    Spreadsheet spreadsheet =
+        client
+            .spreadsheets()
+            .create(
+                new CreateSpreadsheet()
+                    .withName(name)
+                    .withService(service.getFullyQualifiedName())
+                    .withParent(directory == null ? null : directory.getEntityReference()));
+    return client
+        .worksheets()
+        .create(
+            new CreateWorksheet()
+                .withName("worksheet")
+                .withSpreadsheet(spreadsheet.getFullyQualifiedName()));
+  }
+
+  private static List<String> apiWorksheetDomains(OpenMetadataClient client, Worksheet worksheet) {
+    return refIds(client.worksheets().get(worksheet.getId().toString(), DOMAINS).getDomains());
+  }
+
+  @Test
+  void databaseOwnerChangesAcrossManyOwnedTables(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    EntityReference tableOwner = SharedEntities.get().USER2_REF;
+    DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
+    Database database = createDatabase(client, ns, service, "db", List.of());
+    DatabaseSchema schema = createSchema(client, ns, database, "schema", null, List.of());
+    List<CreateTable> ownedTables =
+        IntStream.range(0, 257)
+            .mapToObj(
+                index ->
+                    new CreateTable()
+                        .withName("assigned_" + index)
+                        .withDatabaseSchema(schema.getFullyQualifiedName())
+                        .withOwners(List.of(tableOwner))
+                        .withColumns(List.of(ColumnBuilder.of("id", "BIGINT").build())))
+            .toList();
+    for (int start = 0; start < ownedTables.size(); start += 100) {
+      List<CreateTable> batch =
+          ownedTables.subList(start, Math.min(start + 100, ownedTables.size()));
+      assertEquals(batch.size(), client.tables().bulkCreateOrUpdate(batch).getNumberOfRowsPassed());
+    }
+    Table assigned = client.tables().getByName(schema.getFullyQualifiedName() + ".assigned_256");
+    Table open = createTable(client, ns, schema, "open");
+    TestCase assignedTest = createTestCase(client, ns, assigned, "assigned_test");
+    TestCase openTest = createTestCase(client, ns, open, "open_test");
+    String databaseId = database.getId().toString();
+    client
+        .databases()
+        .update(
+            databaseId,
+            client.databases().get(databaseId, OWNERS).withOwners(List.of(databaseOwner)));
+
+    assertEquals(ids(tableOwner), apiTestCaseOwners(client, assignedTest));
+    assertEquals(ids(databaseOwner), apiTestCaseOwners(client, openTest));
+    awaitEntry(Entity.TEST_CASE, openTest.getId(), OWNERS, ids(databaseOwner));
+    assertEntryStays(Entity.TEST_CASE, assignedTest.getId(), OWNERS, ids(tableOwner));
+  }
+
+  private static GlossaryTerm createTerm(
+      OpenMetadataClient client,
+      Glossary glossary,
+      String name,
+      GlossaryTerm parent,
+      List<EntityReference> owners) {
+    return client
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName(name)
+                .withDescription("Term")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withParent(parent == null ? null : parent.getFullyQualifiedName())
+                .withOwners(owners));
+  }
+
+  private static List<String> apiTermOwners(OpenMetadataClient client, GlossaryTerm term) {
+    return refIds(client.glossaryTerms().get(term.getId().toString(), OWNERS).getOwners());
+  }
 
   @Test
   void aDatabaseOwnerReachesOnlyTheEntriesThatInheritItThroughTheDatabase(TestNamespace ns)
