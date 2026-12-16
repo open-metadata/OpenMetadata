@@ -7,9 +7,9 @@
   "javaType": "org.openmetadata.schema.auth.ldapTrustStoreConfig.JVMDefaultConfig",
   "properties": {
     "verifyHostname": {
-      "description": "list of host names to verify",
+      "description": "Verify that the certificate is issued for the LDAP server host name",
       "type": "boolean",
-      "default": false
+      "default": true
     }
   },
   "additionalProperties": false
