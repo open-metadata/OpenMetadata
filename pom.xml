@@ -76,11 +76,11 @@
     <!-- Version of com.fasterxml.jackson:jackson-bom. Since 2.20 jackson-annotations is
          versioned without a patch digit (2.23), unlike core/databind (2.23.0), so it is
          managed only through the BOM below and must never take this property. -->
-    <jackson.version>2.23.0</jackson.version>
+    <jackson.version>2.23.1</jackson.version>
     <!-- fabric8 6.14 is the first 6.x line that serializes with Jackson 2.19+; older clients NPE
          in MapSerializer on any-getter fields. Keep it in step with jackson.version. -->
     <fabric8.version>6.14.0</fabric8.version>
-    <tools-jackson.version>3.3.0</tools-jackson.version>
+    <tools-jackson.version>3.3.1</tools-jackson.version>
     <plexus-utils.version>4.0.3</plexus-utils.version>
     <!-- Single source for the AWS SDK v2 BOM version, consumed by the root BOM
          import below and by openmetadata-service's BOM import. -->
@@ -941,7 +941,8 @@
         <version>1.87</version>
       </dependency>
       <!-- Force patched tools.jackson 3.x (jsonschema2pojo-core pulls 3.0.2 transitively).
-           3.1.8 clears CVE-2026-89425, CVE-2026-91777 and CVE-2026-110879.
+           3.1.8 clears CVE-2026-89425, CVE-2026-91777 and CVE-2026-110879; 3.3.1 clears
+           CVE-2026-142546, CVE-2026-142547 and CVE-2026-150521.
            jsonschema2pojo-core is scope=provided so none of this reaches the runtime
            classpath, but Snyk's Maven scanner walks the provided tree. -->
       <dependency>
