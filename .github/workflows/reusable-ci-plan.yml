@@ -43,6 +43,8 @@ on:
         value: ${{ jobs.select.outputs.python }}
       airflow-apis:
         value: ${{ jobs.select.outputs.airflow-apis }}
+      airflow-api-lock:
+        value: ${{ jobs.select.outputs.airflow-api-lock }}
       ui:
         value: ${{ jobs.select.outputs.ui }}
       ui-unit:
@@ -80,6 +82,7 @@ jobs:
       java-it-redis: ${{ steps.workloads.outputs.java-it-redis }}
       python: ${{ steps.workloads.outputs.python }}
       airflow-apis: ${{ steps.workloads.outputs.airflow-apis }}
+      airflow-api-lock: ${{ steps.workloads.outputs.airflow-api-lock }}
       ui: ${{ steps.workloads.outputs.ui }}
       ui-unit: ${{ steps.workloads.outputs.ui-unit }}
       static: ${{ steps.workloads.outputs.static }}

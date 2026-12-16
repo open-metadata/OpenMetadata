@@ -114,8 +114,8 @@ jobs:
       collect-coverage: false
 
   airflow-apis:
-    needs: [plan, backend]
-    if: ${{ needs.plan.outputs.airflow-apis == 'true' }}
+    needs: [plan, backend, airflow-api-lock]
+    if: ${{ !cancelled() && needs.backend.result == 'success' && needs.plan.outputs.airflow-apis == 'true' && (needs.airflow-api-lock.result == 'success' || needs.airflow-api-lock.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -130,10 +130,25 @@ jobs:
           python-version: ${{ needs.plan.outputs.python-lowest }}
           use-backend-image: 'true'
 
+  airflow-api-lock:
+    needs: plan
+    if: ${{ needs.plan.outputs.airflow-api-lock == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/python-airflow-api-lock
+
   py-tests-status:
     name: py-tests-status
     needs:
       - plan
+      - airflow-api-lock
       - airflow-apis
       - py-static-checks
       - prepare-classification-models
@@ -153,6 +168,7 @@ jobs:
           expected: |
             {
               "plan": "success",
+              "airflow-api-lock": "${{ needs.plan.outputs.airflow-api-lock == 'true' && 'success' || 'skipped' }}",
               "airflow-apis": "${{ needs.plan.outputs.airflow-apis == 'true' && 'success' || 'skipped' }}",
               "py-static-checks": "${{ needs.plan.outputs.static == 'true' && 'success' || 'skipped' }}",
               "prepare-classification-models": "${{ needs.plan.outputs.python == 'true' && 'success' || 'skipped' }}",

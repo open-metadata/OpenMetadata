@@ -99,6 +99,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-unit",
                 "python",
                 "airflow-apis",
+                "airflow-api-lock",
                 "ui",
                 "ui-unit",
                 "json-yaml",
@@ -126,7 +127,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             "workflow_dispatch",
             {},
             [],
-            {"python", "airflow-apis", "static"},
+            {"python", "airflow-apis", "airflow-api-lock", "static"},
         ),
         (
             "pr",
@@ -150,6 +151,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-it-redis",
                 "python",
                 "airflow-apis",
+                "airflow-api-lock",
                 "static",
                 "ui",
                 "ui-unit",
@@ -162,7 +164,7 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
             "workflow_dispatch",
             {"inputs": {"workload": "python"}},
             [],
-            {"python", "airflow-apis", "static"},
+            {"python", "airflow-apis", "airflow-api-lock", "static"},
         ),
         (
             "merge-queue",
@@ -241,6 +243,16 @@ def path_filters():
     ("path", "pr_jobs", "queue_jobs"),
     [
         ("README.md", set(), set()),
+        (
+            "ingestion/setup.py",
+            {"python", "static", "airflow-api-lock"},
+            {"python", "static", "airflow-api-lock"},
+        ),
+        (
+            "ingestion/uv.lock",
+            {"python", "static"},
+            {"python", "static"},
+        ),
         (
             "openmetadata-ui/pom.xml",
             {"checkstyle", "java"},

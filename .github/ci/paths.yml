@@ -166,6 +166,15 @@ python-backend:
 airflow-apis:
   - openmetadata-airflow-apis/**/!(*.md)
   - .github/actions/python-airflow-apis/**
+airflow-api-lock:
+  - ingestion/setup.py
+  - ingestion/pyproject.toml
+  - openmetadata-airflow-apis/pyproject.toml
+  - openmetadata-airflow-apis/uv.lock
+  - scripts/python_tools.py
+  - .github/actions/setup-uv/**
+  - .github/actions/python-airflow-api-lock/**
+  - .github/scripts/check_airflow_api_lock.py
 python-static:
   - scripts/update_version.py
   - .github/scripts/tests/test_python_ci.py
@@ -236,6 +245,8 @@ ci-rules:
   - ".github/ci/**"
   - ".github/workflows/**"
   - ".github/scripts/check_pr_workflow_security.py"
+  - ".github/scripts/check_airflow_api_lock.py"
+  - ".github/scripts/publish_airflow_api_lock_comment.cjs"
   - ".github/scripts/configure_docker_storage.sh"
   - ".github/scripts/nightly_summary.py"
   - ".github/scripts/prune_ghcr_package.py"

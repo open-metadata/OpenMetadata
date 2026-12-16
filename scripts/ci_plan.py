@@ -45,6 +45,7 @@ def select(
         and event in {"pull_request", "merge_group"}
         and "airflow-apis" in matched
     )
+    airflow_lock = manual_python or (not draft and "airflow-api-lock" in matched)
     # Merge groups skip the integration lanes until each fits its time limit; a manual
     # dispatch and ci-nightly.yml still run them
     # (ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit).
@@ -67,10 +68,12 @@ def select(
         "java-it-redis": java_it,
         "python": python,
         "airflow-apis": airflow,
+        "airflow-api-lock": airflow_lock,
         "ui": ui_unit or (not draft and "ui" in matched),
         "ui-unit": ui_unit,
         "static": python
         or airflow
+        or airflow_lock
         or (not draft and "python-static" in matched),
         "json-yaml": manual_all or (validate_changed_paths and "json-yaml" in matched),
         "ci-rules": manual_all or (validate_changed_paths and "ci-rules" in matched),

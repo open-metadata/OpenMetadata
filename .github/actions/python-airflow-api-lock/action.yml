@@ -1,0 +1,20 @@
+name: Check Airflow API dependency lock
+description: Validate the Airflow API lock against the selected ingestion checkout.
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-python
+      with:
+        python-version: '3.12'
+    - name: Validate Airflow API lock
+      id: lock
+      run: python3 .github/scripts/check_airflow_api_lock.py --report "$RUNNER_TEMP/airflow-api-lock.json"
+      shell: bash
+    - name: Upload Airflow API lock result
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && (steps.lock.outcome == 'success' || steps.lock.outcome == 'failure') }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: airflow-api-lock-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/airflow-api-lock.json
+        if-no-files-found: warn
+        retention-days: 7
