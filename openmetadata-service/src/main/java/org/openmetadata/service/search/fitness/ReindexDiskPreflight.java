@@ -1,0 +1,300 @@
+/*
+ *  Copyright 2026 Collate.
+ *  Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file
+ *  except in compliance with the License. You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software distributed under the License
+ *  is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and limitations under the License.
+ */
+package org.openmetadata.service.search.fitness;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.search.IndexMapping;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchRepository;
+
+/**
+ * Refuses a reindex the search cluster has no disk for. A reindex builds a second copy of each
+ * index it rebuilds before dropping the first, and the copy's shards grow on the nodes the
+ * originals sit on, so the fullest of those nodes decides whether the run fits. Past the high disk
+ * watermark the cluster moves shards away and allocates no new ones; past flood stage it blocks
+ * writes to every index on the node, live ones included.
+ * ADR:2026-12-16-a-reindex-is-refused-when-its-copies-would-pass-the-high-disk-watermark
+ */
+@Slf4j
+public final class ReindexDiskPreflight {
+  static final Watermark DEFAULT_HIGH_WATERMARK = new Watermark(90.0, null, "90% (default)");
+  private static final String HIGH_WATERMARK_KEY = "cluster.routing.allocation.disk.watermark.high";
+  private static final List<String> SETTINGS_PRECEDENCE =
+      List.of("transient", "persistent", "defaults");
+  private static final Pattern BYTE_SIZE =
+      Pattern.compile("^(\\d+(?:\\.\\d+)?)\\s*(b|kb|mb|gb|tb|pb)$", Pattern.CASE_INSENSITIVE);
+  private static final int INDEXES_NAMED = 5;
+
+  record NodeDisk(String name, long totalBytes, long availableBytes) {
+    long usedBytes() {
+      return totalBytes - availableBytes;
+    }
+  }
+
+  record ShardCopy(String index, String node, long storeBytes) {}
+
+  /** The high watermark, as a share of each node's disk or as free space each node must keep. */
+  record Watermark(Double usedPercent, Long freeBytes, String raw) {
+    long maxUsedBytes(long totalBytes) {
+      return usedPercent != null
+          ? (long) (totalBytes * usedPercent / 100.0)
+          : Math.max(0, totalBytes - freeBytes);
+    }
+  }
+
+  private ReindexDiskPreflight() {}
+
+  /**
+   * Why the cluster has no room to rebuild {@code entities}, or empty when it has. Empty too when
+   * the cluster cannot be asked: the check then stays out of the way rather than block every run.
+   */
+  public static Optional<String> check(
+      SearchRepository searchRepository, Collection<String> entities) {
+    return check(searchRepository, entities, null);
+  }
+
+  /**
+   * {@link #check} against {@code watermark} (e.g. {@code "85%"}, {@code "50gb"}) instead of the
+   * cluster's own high watermark.
+   */
+  public static Optional<String> checkAgainst(
+      SearchRepository searchRepository, Collection<String> entities, String watermark) {
+    Watermark limit =
+        parseWatermark(watermark)
+            .orElseThrow(() -> new IllegalArgumentException("Unreadable watermark " + watermark));
+    return check(searchRepository, entities, limit);
+  }
+
+  static Optional<String> check(
+      SearchRepository searchRepository, Collection<String> entities, Watermark override) {
+    try {
+      SearchRestProbe probe = new SearchRestProbe(searchRepository.getSearchClient());
+      List<NodeDisk> nodes = dataNodes(probe.get("/_nodes/stats/fs"));
+      JsonNode shards = probe.get("/_cat/shards?format=json&bytes=b&h=index,state,store,node");
+      JsonNode aliases = probe.get("/_cat/aliases?format=json&h=alias,index");
+      if (nodes.isEmpty() || !shards.isArray()) {
+        LOG.warn(
+            "Could not read search node disk usage; starting the reindex without a disk check");
+        return Optional.empty();
+      }
+      Watermark high =
+          override != null
+              ? override
+              : highWatermark(
+                  probe.get("/_cluster/settings?include_defaults=true&flat_settings=true"));
+      Set<String> rebuilt = liveIndexes(searchRepository, entities, aliases);
+      return refusal(nodes, shardCopies(shards), rebuilt, high);
+    } catch (Exception e) {
+      LOG.warn("Reindex disk check failed; starting the reindex without it", e);
+      return Optional.empty();
+    }
+  }
+
+  static Optional<String> refusal(
+      List<NodeDisk> nodes, List<ShardCopy> shards, Set<String> rebuilt, Watermark high) {
+    Map<String, Map<String, Long>> rebuiltBytesByNode = new HashMap<>();
+    for (ShardCopy shard : shards) {
+      if (shard.node() != null && rebuilt.contains(shard.index())) {
+        rebuiltBytesByNode
+            .computeIfAbsent(shard.node(), node -> new HashMap<>())
+            .merge(shard.index(), shard.storeBytes(), Long::sum);
+      }
+    }
+    NodeDisk fullest = null;
+    double fullestPercent = 0;
+    for (NodeDisk node : nodes) {
+      long copies = total(rebuiltBytesByNode.get(node.name()));
+      long projected = node.usedBytes() + copies;
+      double projectedPercent = percent(projected, node.totalBytes());
+      if (projected > high.maxUsedBytes(node.totalBytes())
+          && (fullest == null || projectedPercent > fullestPercent)) {
+        fullest = node;
+        fullestPercent = projectedPercent;
+      }
+    }
+    if (fullest == null) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        String.format(
+            Locale.ROOT,
+            "Not enough search disk to reindex: node %s is %.1f%% full and would reach %.1f%% while"
+                + " the new copies of its indexes are built, past the cluster's high disk"
+                + " watermark (%s). Largest on that node: %s. Free disk or add capacity, or reindex"
+                + " fewer entities at a time.",
+            fullest.name(),
+            percent(fullest.usedBytes(), fullest.totalBytes()),
+            fullestPercent,
+            high.raw(),
+            largest(rebuiltBytesByNode.get(fullest.name()))));
+  }
+
+  static List<NodeDisk> dataNodes(JsonNode nodesStats) {
+    List<NodeDisk> nodes = new ArrayList<>();
+    JsonNode byId = nodesStats == null ? null : nodesStats.get("nodes");
+    if (byId == null) {
+      return nodes;
+    }
+    Iterator<JsonNode> it = byId.elements();
+    while (it.hasNext()) {
+      JsonNode node = it.next();
+      JsonNode total = node.path("fs").path("total");
+      long totalBytes = total.path("total_in_bytes").asLong(0);
+      if (holdsData(node) && totalBytes > 0) {
+        nodes.add(
+            new NodeDisk(
+                node.path("name").asText(),
+                totalBytes,
+                total.path("available_in_bytes").asLong(0)));
+      }
+    }
+    return nodes;
+  }
+
+  static List<ShardCopy> shardCopies(JsonNode catShards) {
+    List<ShardCopy> shards = new ArrayList<>();
+    for (JsonNode shard : catShards) {
+      String node = shard.path("node").asText(null);
+      String store = shard.path("store").asText("");
+      if (node != null && !node.isBlank() && store.matches("\\d+")) {
+        shards.add(new ShardCopy(shard.path("index").asText(), node, Long.parseLong(store)));
+      }
+    }
+    return shards;
+  }
+
+  static Watermark highWatermark(JsonNode clusterSettings) {
+    for (String scope : SETTINGS_PRECEDENCE) {
+      JsonNode value =
+          clusterSettings == null ? null : clusterSettings.path(scope).get(HIGH_WATERMARK_KEY);
+      if (value != null && value.isTextual()) {
+        return parseWatermark(value.asText()).orElse(DEFAULT_HIGH_WATERMARK);
+      }
+    }
+    return DEFAULT_HIGH_WATERMARK;
+  }
+
+  static Optional<Watermark> parseWatermark(String raw) {
+    String trimmed = raw.trim();
+    Optional<Watermark> parsed = Optional.empty();
+    try {
+      if (trimmed.endsWith("%")) {
+        parsed =
+            Optional.of(
+                new Watermark(
+                    Double.parseDouble(trimmed.substring(0, trimmed.length() - 1)), null, raw));
+      } else if (trimmed.matches("^\\d+(\\.\\d+)?$")) {
+        double value = Double.parseDouble(trimmed);
+        parsed = Optional.of(new Watermark(value <= 1.0 ? value * 100 : value, null, raw));
+      } else {
+        Matcher bytes = BYTE_SIZE.matcher(trimmed);
+        if (bytes.matches()) {
+          parsed = Optional.of(new Watermark(null, toBytes(bytes), raw));
+        }
+      }
+    } catch (NumberFormatException e) {
+      LOG.debug("Unreadable disk watermark {}", raw);
+    }
+    return parsed;
+  }
+
+  /**
+   * The concrete indexes now serving {@code entities}: whatever their canonical alias points at,
+   * and the canonical name itself on a cluster that has never been reindexed.
+   */
+  static Set<String> liveIndexes(
+      SearchRepository searchRepository, Collection<String> entities, JsonNode catAliases) {
+    Set<String> types = new HashSet<>(entities);
+    if (types.contains(Entity.TABLE) && searchRepository.isColumnIndexingEnabled()) {
+      types.add(Entity.TABLE_COLUMN);
+    }
+    Map<String, Set<String>> indexesByAlias = new HashMap<>();
+    if (catAliases != null && catAliases.isArray()) {
+      for (JsonNode alias : catAliases) {
+        indexesByAlias
+            .computeIfAbsent(alias.path("alias").asText(), name -> new HashSet<>())
+            .add(alias.path("index").asText());
+      }
+    }
+    Set<String> indexes = new HashSet<>();
+    for (String type : types) {
+      IndexMapping mapping = searchRepository.getIndexMapping(type);
+      if (mapping != null) {
+        String canonical = mapping.getIndexName(searchRepository.getClusterAlias());
+        indexes.add(canonical);
+        indexes.addAll(indexesByAlias.getOrDefault(canonical, Set.of()));
+      }
+    }
+    return indexes;
+  }
+
+  private static boolean holdsData(JsonNode node) {
+    JsonNode roles = node.get("roles");
+    if (roles == null || !roles.isArray() || roles.isEmpty()) {
+      return true;
+    }
+    for (JsonNode role : roles) {
+      if (role.asText().startsWith("data")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static long toBytes(Matcher bytes) {
+    double value = Double.parseDouble(bytes.group(1));
+    int power =
+        switch (bytes.group(2).toLowerCase(Locale.ROOT)) {
+          case "kb" -> 1;
+          case "mb" -> 2;
+          case "gb" -> 3;
+          case "tb" -> 4;
+          case "pb" -> 5;
+          default -> 0;
+        };
+    return (long) (value * Math.pow(1024, power));
+  }
+
+  private static long total(Map<String, Long> bytesByIndex) {
+    return bytesByIndex == null
+        ? 0
+        : bytesByIndex.values().stream().mapToLong(Long::longValue).sum();
+  }
+
+  private static double percent(long part, long whole) {
+    return whole <= 0 ? 0 : part * 100.0 / whole;
+  }
+
+  private static String largest(Map<String, Long> bytesByIndex) {
+    if (bytesByIndex == null || bytesByIndex.isEmpty()) {
+      return "none of the rebuilt indexes; the node is already past the watermark";
+    }
+    return bytesByIndex.entrySet().stream()
+        .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder()))
+        .limit(INDEXES_NAMED)
+        .map(e -> e.getKey() + " (" + SearchClusterFitnessAnalyzer.humanBytes(e.getValue()) + ")")
+        .collect(Collectors.joining(", "));
+  }
+}

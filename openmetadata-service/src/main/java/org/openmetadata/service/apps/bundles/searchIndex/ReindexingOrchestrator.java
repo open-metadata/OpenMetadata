@@ -7,7 +7,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import io.micrometer.core.instrument.Timer;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.Getter;
@@ -22,6 +24,7 @@ import org.openmetadata.schema.system.IndexingError;
 import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.JobRecoveryManager;
 import org.openmetadata.service.apps.bundles.searchIndex.listeners.LoggingProgressListener;
 import org.openmetadata.service.apps.bundles.searchIndex.listeners.SlackProgressListener;
 import org.openmetadata.service.apps.scheduler.OmAppJobListener;
@@ -29,6 +32,7 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.fitness.ReindexDiskPreflight;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.slf4j.MDC;
 
@@ -70,15 +74,23 @@ public class ReindexingOrchestrator {
       timerSample = metrics.startJobTimer();
     }
 
-    preflightFixes();
-
+    boolean preparedCluster = false;
     try {
-      runReindexing();
+      Optional<String> activeReindex = activeReindex();
+      if (activeReindex.isPresent()) {
+        refuseRun(activeReindex.get());
+      } else {
+        preparedCluster = true;
+        preflightFixes();
+        runReindexing();
+      }
     } catch (Exception ex) {
       handleExecutionException(ex);
     } finally {
       finalizeJobExecution();
-      cleanupOrphanedIndices();
+      if (preparedCluster) {
+        cleanupOrphanedIndices();
+      }
 
       if (metrics != null && timerSample != null) {
         EventPublisherJob.Status status = jobData != null ? jobData.getStatus() : null;
@@ -153,6 +165,34 @@ public class ReindexingOrchestrator {
     throw new SearchIndexApp.ReindexingException("JobData is not initialized");
   }
 
+  /**
+   * Another reindex is already running, on this server or another. Checked before anything else:
+   * the preflight deletes rebuild indexes, marks earlier runs stopped and clears failure records,
+   * all of which would then belong to the running job. The app scheduler only stops a second run on
+   * the same server.
+   */
+  private Optional<String> activeReindex() {
+    try {
+      return new JobRecoveryManager(collectionDAO)
+          .checkForBlockingJob()
+          .map(
+              job ->
+                  String.format(
+                      "Another reindex is already %s (job %s); this run was not started.",
+                      job.getStatus().name().toLowerCase(Locale.ROOT), job.getId()));
+    } catch (Exception e) {
+      LOG.warn("Could not check for a running reindex; the reindex lock still guards the start", e);
+      return Optional.empty();
+    }
+  }
+
+  private void refuseRun(String reason) {
+    LOG.warn("Reindex not started: {}", reason);
+    jobData.setStatus(EventPublisherJob.Status.FAILED);
+    jobData.setFailure(
+        new IndexingError().withErrorSource(IndexingError.ErrorSource.JOB).withMessage(reason));
+  }
+
   private void preflightFixes() {
     LOG.info("Running preflight fixes before reindexing");
     markStaleRunningJobsStopped();
@@ -186,7 +226,7 @@ public class ReindexingOrchestrator {
   }
 
   private void cleanupOrphanedIndicesPreFlight() {
-    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(collectionDAO);
     try {
       OrphanedIndexCleaner.CleanupResult result =
           cleaner.cleanupOrphanedIndices(searchRepository.getSearchClient());
@@ -227,6 +267,12 @@ public class ReindexingOrchestrator {
     }
 
     setupEntities();
+    Optional<String> noDiskRoom =
+        ReindexDiskPreflight.check(searchRepository, jobData.getEntities());
+    if (noDiskRoom.isPresent()) {
+      refuseRun(noDiskRoom.get());
+      return;
+    }
     cleanupOldFailures();
     logJobStart();
 
@@ -493,7 +539,7 @@ public class ReindexingOrchestrator {
 
   private void cleanupOrphanedIndices() {
     try {
-      OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+      OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(collectionDAO);
       OrphanedIndexCleaner.CleanupResult result =
           cleaner.cleanupOrphanedIndices(searchRepository.getSearchClient());
       if (result.deleted() > 0) {

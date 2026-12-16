@@ -1400,7 +1400,7 @@ public class SearchResource {
       indexStatsList.add(indexStat);
     }
 
-    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(Entity.getCollectionDAO());
     List<OrphanedIndexCleaner.OrphanedIndex> orphanedIndexes =
         cleaner.findOrphanedRebuildIndices(searchClient);
 
@@ -1480,7 +1480,7 @@ public class SearchResource {
     }
 
     SearchClient searchClient = searchRepository.getSearchClient();
-    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+    OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(Entity.getCollectionDAO());
     OrphanedIndexCleaner.CleanupResult result = cleaner.cleanupOrphanedIndices(searchClient);
 
     OrphanCleanupResponse response = new OrphanCleanupResponse();
@@ -1609,7 +1609,8 @@ public class SearchResource {
 
   private boolean isDistributedJobRunning() {
     try {
-      List<String> activeStatuses = List.of("INITIALIZING", "READY", "RUNNING");
+      List<String> activeStatuses =
+          List.of("INITIALIZING", "READY", "RUNNING", "PROMOTING", "STOPPING");
       List<CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord> activeJobs =
           Entity.getCollectionDAO().searchIndexJobDAO().findByStatuses(activeStatuses);
 

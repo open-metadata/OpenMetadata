@@ -1789,7 +1789,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
   List<String> findOrphanIndexes(SearchRepository searchRepository) {
     List<String> orphans = new ArrayList<>();
     try {
-      OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
+      OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(Entity.getCollectionDAO());
       for (OrphanedIndexCleaner.OrphanedIndex orphan :
           cleaner.findOrphanedRebuildIndices(searchRepository.getSearchClient())) {
         orphans.add(orphan.indexName());
