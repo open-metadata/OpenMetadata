@@ -301,19 +301,12 @@ class CheckpointCatalog:
             IngestionPipelineCheckpointSummary,
         )
 
-        steps = {}
+        warnings = {}
         rows = [row for row in self.rows.values() if str(row.runId.root) == run_id]
         for row in rows:
-            for name, counts in row.steps.model_dump().items():
-                target = steps.setdefault(name, {})
-                for key, value in counts.items():
-                    target[key] = target.get(key, 0) + (value or 0)
-        return IngestionPipelineCheckpointSummary.model_validate(
-            {
-                "completedCount": sum(row.completed for row in rows),
-                "steps": steps,
-            }
-        )
+            for name, count in row.warnings.model_dump().items():
+                warnings[name] = warnings.get(name, 0) + count
+        return IngestionPipelineCheckpointSummary.model_validate({"completedCount": len(rows), "warnings": warnings})
 
     def lookup_checkpoints(self, fqn, run_id, entity_type, ids):
         from uuid import UUID
@@ -355,24 +348,24 @@ def checkpoint_workflow(catalog, tables, run_id, classification=False):
     return workflow
 
 
-def test_restart_retries_returned_sink_failure_and_restores_cumulative_outcomes():
+def test_restart_retries_returned_sink_failure_and_restores_completed_outcomes():
     tables = [sample_record().entity for _ in range(3)]
     catalog = CheckpointCatalog()
     run_id = uuid4()
     first = checkpoint_workflow(catalog, tables, run_id)
-    first.steps[-1].warned = {tables[0].id.root}
+    first.steps[-1].warned = {tables[0].id.root, tables[1].id.root}
     first.steps[-1].failed = {tables[1].id.root}
     first.execute_internal()
-    assert [row.completed for row in catalog.rows.values()] == [True, False, True]
+    assert set(catalog.rows) == {tables[0].id.root, tables[2].id.root}
     replacement = checkpoint_workflow(catalog, list(reversed(tables)), run_id)
-    assert replacement.source.status.counts()["records"] == 3
+    assert replacement.source.status.counts()["records"] == 2
     assert replacement.source.progress_tracking.registry.assets_ingested() == 2
     replacement.execute_internal()
     assert replacement.steps[0].received == [tables[1].id.root]
-    assert all(row.completed for row in catalog.rows.values())
-    assert replacement.source.status.counts()["records"] == 4
+    assert len(catalog.rows) == 3
+    assert replacement.source.status.counts()["records"] == 3
     assert replacement.steps[-1].status.counts()["warnings"] == 1
-    assert replacement.steps[-1].status.counts()["errors"] == 1
+    assert replacement.steps[-1].status.counts()["errors"] == 0
     assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 3, 3)]
     repeated = checkpoint_workflow(catalog, tables, run_id)
     repeated.execute_internal()
@@ -390,7 +383,7 @@ def test_missing_result_without_errors_is_retried():
     first.steps[-1].skipped = {tables[0].id.root}
     first.execute_internal()
     assert first.steps[-1].status.counts()["errors"] == 0
-    assert not catalog.rows[tables[0].id.root].completed
+    assert tables[0].id.root not in catalog.rows
     retry = checkpoint_workflow(catalog, tables, run_id)
     retry.execute_internal()
     assert retry.steps[0].received == [tables[0].id.root]
@@ -401,12 +394,14 @@ def test_failed_summary_falls_back_to_batches_without_double_counting():
     catalog = CheckpointCatalog()
     run_id = uuid4()
     first = checkpoint_workflow(catalog, tables, run_id)
+    first.steps[-1].warned = {tables[0].id.root}
     first.execute_internal()
     with patch.object(catalog, "get_checkpoint_summary", side_effect=TimeoutError):
         retry = checkpoint_workflow(catalog, tables, run_id)
         retry.execute_internal()
     assert retry.steps[0].received == []
     assert retry.source.status.counts()["records"] == 2
+    assert retry.steps[-1].status.counts()["warnings"] == 1
     assert retry.source.progress_tracking.registry.assets_ingested() == 2
 
 
@@ -425,32 +420,44 @@ def test_failed_lookup_replays_without_overwriting_unknown_counts_or_crediting_a
     assert catalog.rows == previous
 
 
-@pytest.mark.parametrize("errors,score,passes", [(2, 98.04, True), (25, 80.0, True), (26, 79.37, False)])
-def test_saved_sampler_errors_keep_threshold_and_actual_counts(errors, score, passes):
+@pytest.mark.parametrize("errors", [2, 25, 30])
+def test_recovered_sampler_errors_do_not_affect_final_threshold(errors):
     tables = [sample_record().entity for _ in range(100)]
     catalog = CheckpointCatalog()
     run_id = uuid4()
     first = checkpoint_workflow(catalog, tables, run_id, classification=True)
     first.steps[0].failed = {table.id.root for table in tables[:errors]}
     first.execute_internal()
+    assert len(catalog.rows) == 100 - errors
     replacement = checkpoint_workflow(catalog, tables, run_id, classification=True)
     replacement.execute_internal()
     assert len(replacement.steps[0].received) == errors
-    assert replacement.source.status.counts()["records"] == 100 + errors
-    assert replacement.steps[0].status.counts()["records"] == 100
+    assert replacement.source.status.counts()["records"] == 100
+    for step in replacement.steps:
+        assert step.status.counts()["records"] == 100
+        assert step.status.counts()["errors"] == 0
+        assert replacement._step_meets_success_threshold(step)
+    assert replacement.calculate_success() == 100
+    assert replacement.source.progress_tracking.registry.assets_ingested() == 100
+
+
+@pytest.mark.parametrize("errors,score,passes", [(2, 98.0, True), (20, 80.0, True), (21, 79.0, False)])
+def test_unresolved_sampler_errors_keep_existing_threshold(errors, score, passes):
+    tables = [sample_record().entity for _ in range(100)]
+    catalog = CheckpointCatalog()
+    run_id = uuid4()
+    first = checkpoint_workflow(catalog, tables, run_id, classification=True)
+    failures = {table.id.root for table in tables[:errors]}
+    first.steps[0].failed = failures
+    first.execute_internal()
+    replacement = checkpoint_workflow(catalog, tables, run_id, classification=True)
+    replacement.steps[0].failed = failures
+    replacement.execute_internal()
+    assert replacement.steps[0].status.counts()["records"] == 100 - errors
     assert replacement.steps[0].status.counts()["errors"] == errors
     assert replacement.steps[0].status.calculate_success() == score
     assert replacement._step_meets_success_threshold(replacement.steps[0]) is passes
-    assert replacement.source.progress_tracking.registry.assets_ingested() == 100
-    assert replacement.steps[1].status.counts()["records"] == 100
-    assert replacement.steps[2].status.counts()["records"] == 100
-    if errors == 2:
-        assert replacement.calculate_success() == 99.51
-    from metadata.ingestion.api.step import Summary
-
-    summary = Summary.from_step(replacement.steps[0])
-    assert summary.errors == errors
-    assert summary.failures is None
+    assert len(catalog.rows) == 100 - errors
 
 
 def test_checkpoint_outage_does_not_hide_locally_completed_assets():
@@ -479,10 +486,10 @@ def test_restored_status_snapshot_separates_distinct_assets_from_emissions():
     first.execute_internal()
     replacement = checkpoint_workflow(catalog, tables, run_id)
     snapshot = replacement.build_ingestion_status().root
-    assert snapshot[0].records == 2
+    assert snapshot[0].records == 1
     assert snapshot[0].progress["Table"].processed == 1
     assert snapshot[0].progress["Table"].total is None
-    assert snapshot[1].errors == 1
+    assert snapshot[1].errors == 0
 
 
 @pytest.mark.parametrize("failed_attempts,saved_indices", [({1, 3}, [1, 3, 4]), ({1, 2}, [])])

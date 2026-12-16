@@ -157,20 +157,20 @@ class Status(BaseModel):
         """
         self.failures.extend(failures)
 
-    _prior_counts: dict[str, int] = PrivateAttr(default_factory=dict)
+    _prior_records: int = PrivateAttr(default=0)
+    _prior_warnings: int = PrivateAttr(default=0)
 
-    def add_prior_counts(self, counts: dict[str, int]) -> None:
-        for key, value in counts.items():
-            self._prior_counts[key] = self._prior_counts.get(key, 0) + (value or 0)
+    def add_prior_counts(self, records: int, warnings: int = 0) -> None:
+        self._prior_records += records
+        self._prior_warnings += warnings
 
     def counts(self) -> StatusCounts:
         return {
-            "records": (self.record_count if self.record_count > 0 else len(self.records))
-            + self._prior_counts.get("records", 0),
-            "updated_records": len(self.updated_records) + self._prior_counts.get("updated_records", 0),
-            "errors": len(self.failures) + self._prior_counts.get("errors", 0),
-            "warnings": len(self.warnings) + self._prior_counts.get("warnings", 0),
-            "filtered": len(self.filtered) + self._prior_counts.get("filtered", 0),
+            "records": (self.record_count if self.record_count > 0 else len(self.records)) + self._prior_records,
+            "updated_records": len(self.updated_records),
+            "errors": len(self.failures),
+            "warnings": len(self.warnings) + self._prior_warnings,
+            "filtered": len(self.filtered),
         }
 
     def calculate_success(self) -> float:

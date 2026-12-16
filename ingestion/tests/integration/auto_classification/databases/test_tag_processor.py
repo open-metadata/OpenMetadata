@@ -316,9 +316,7 @@ def test_restart_uses_persisted_table_outcomes(
     # Re-analyze fixture columns even when another integration case already tagged them.
     monkeypatch.setattr(TagProcessor, "filter_tags_to_analyze", lambda self, column, candidates: candidates)
     failed_id = None
-    outcomes = []
     original_patch = OpenMetadata.patch_column_tags
-    original_put = OpenMetadata.put_checkpoint
 
     def fail_one_tag_write(client, entity, column_tags, **kwargs):
         nonlocal failed_id
@@ -327,37 +325,39 @@ def test_restart_uses_persisted_table_outcomes(
             raise RuntimeError("Simulated tag write failure")
         return original_patch(client, entity, column_tags, **kwargs)
 
-    def interrupt_after_outcomes(client, fqn, run_id, entity_type, entity_id, outcome):
-        saved = original_put(client, fqn, run_id, entity_type, entity_id, outcome)
-        outcomes.append(saved)
-        if len(outcomes) == 2:
-            raise Interrupted()
-        return saved
-
     workflows = []
     try:
         first = AutoClassificationWorkflow.create(deepcopy(config))
         workflows.append(first)
+        process_record = first._process_record
+        processed = 0
+
+        def interrupt_after_tables(record):
+            nonlocal processed
+            result = process_record(record)
+            processed += 1
+            if processed == 2:
+                raise Interrupted()
+            return result
+
         with (
             patch.object(OpenMetadata, "patch_column_tags", fail_one_tag_write),
-            patch.object(OpenMetadata, "put_checkpoint", interrupt_after_outcomes),
+            patch.object(first, "_process_record", interrupt_after_tables),
             pytest.raises(Interrupted),
         ):
             first.execute_internal()
         assert failed_id is not None
-        assert sum(outcome.completed for outcome in outcomes) == 1
         summary = bot_metadata.get_checkpoint_summary(pipeline.fullyQualifiedName.root, config["pipelineRunId"])
         assert summary.completedCount == 1
-        assert summary.steps.model_dump()["sink"]["errors"] == 1
 
         retry = AutoClassificationWorkflow.create(deepcopy(config))
         workflows.append(retry)
         retry.execute_internal()
         assert len(retry.steps[0].status.records) == 1
-        assert retry.steps[0].status.counts()["records"] == 3
+        assert retry.steps[0].status.counts()["records"] == 2
+        assert retry.calculate_success() == 100
         summary = bot_metadata.get_checkpoint_summary(pipeline.fullyQualifiedName.root, config["pipelineRunId"])
         assert summary.completedCount == 2
-        assert summary.steps.model_dump()["sink"]["errors"] == 1
         table = bot_metadata.get_by_id(entity=Table, entity_id=failed_id, fields=["columns", "tags"])
         assert any(column.tags for column in table.columns)
         sample = bot_metadata.get_sample_data(table)

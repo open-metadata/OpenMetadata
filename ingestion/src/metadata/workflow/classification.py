@@ -120,14 +120,17 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
         if record is None:
             return None
         entity_id = cast("ProfilerSourceAndEntity", record).entity.id.root
-        before = {name: step.status.counts() for name, step in recovery.steps.items() if name != "source"}
+        before = {name: (len(step.status.failures), len(step.status.warnings)) for name, step in recovery.steps.items()}
         result = super()._process_record(record)
-        deltas = {"source": {"records": 1}}
-        for name, counts in before.items():
-            after = recovery.steps[name].status.counts()
-            deltas[name] = {key: after[key] - value for key, value in counts.items()}
-        completed = result is not None and not any(counts.get("errors", 0) for counts in deltas.values())
-        recovery.finish(entity_id, deltas, completed)
+        if result is not None and all(
+            len(recovery.steps[name].status.failures) == errors for name, (errors, _) in before.items()
+        ):
+            warnings = {
+                name: len(recovery.steps[name].status.warnings) - count
+                for name, (_, count) in before.items()
+                if len(recovery.steps[name].status.warnings) > count
+            }
+            recovery.finish(entity_id, warnings)
         return result
 
     def build_ingestion_status(self) -> IngestionStatus:
@@ -164,12 +167,11 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
 
 
 class ClassificationRecovery:
-    """One active writer restores run counters and retains only the current batch."""
+    """Restore completed tables and their warnings for one active writer."""
 
     def __init__(self, workflow: AutoClassificationWorkflow, steps: dict[str, Step]) -> None:
         self.workflow = workflow
         self.steps = steps
-        self.prior: dict[UUID, IngestionPipelineCheckpoint] = {}
         self.summary_loaded = False
         self.restored_completed = 0
         self.failures: dict[str, int] = {}
@@ -193,22 +195,21 @@ class ClassificationRecovery:
             self.failures[operation] = 0
             return response
 
-    def add_counts(self, steps: dict[str, dict[str, int]]) -> None:
-        for name, counts in steps.items():
-            if name in self.steps:
-                self.steps[name].status.add_prior_counts(counts)
+    def add_counts(self, completed: int, warnings: dict[str, int]) -> None:
+        for name, step in self.steps.items():
+            step.status.add_prior_counts(completed, warnings.get(name, 0))
 
     def restore(self) -> None:
         summary = self.call("summary", self.workflow.metadata.get_checkpoint_summary)
         if summary is not None:
             self.summary_loaded = True
             self.restored_completed = summary.completedCount
-            self.add_counts(summary.steps.model_dump())
+            self.add_counts(summary.completedCount, summary.warnings.model_dump())
             self.progress.track_asset("Table", summary.completedCount, restored=True)
             self.workflow.set_ingestion_pipeline_status(PipelineState.running, self.workflow.build_ingestion_status())
 
     def batch(self, tables: list[Table]) -> list[Table]:
-        self.prior = {}
+        completed = {}
         self.lookup_available = True
         for offset in range(0, len(tables), 100):
             rows = self.call(
@@ -220,43 +221,25 @@ class ClassificationRecovery:
             if rows is None:
                 self.lookup_available = False
             else:
-                self.prior.update(rows)
+                completed.update(rows)
         if not self.summary_loaded:
-            for previous in self.prior.values():
-                self.add_counts(previous.steps.model_dump())
-                if previous.completed:
-                    self.progress.track_asset("Table", restored=True)
-        pending = []
-        for table in tables:
-            previous = self.prior.get(table.id.root)
-            if previous is None or not previous.completed:
-                pending.append(table)
-        return pending
+            for previous in completed.values():
+                self.add_counts(1, previous.warnings.model_dump())
+                self.progress.track_asset("Table", restored=True)
+        return [table for table in tables if table.id.root not in completed]
 
-    def finish(
-        self,
-        entity_id: UUID,
-        deltas: dict[str, dict[str, int]],
-        completed: bool,
-    ) -> None:
-        previous = self.prior.get(entity_id)
-        if completed and (self.lookup_available or self.restored_completed == 0):
+    def finish(self, entity_id: UUID, warnings: dict[str, int]) -> None:
+        if self.lookup_available or self.restored_completed == 0:
             self.progress.track_asset("Table")
-        elif not self.lookup_available:
+        else:
             self.progress.mark_inventory_incomplete("Table")
         if not self.lookup_available:
             return
-        counts = previous.steps.model_dump() if previous else {}
-        for name, delta in deltas.items():
-            target = counts.setdefault(name, {})
-            for key, value in delta.items():
-                target[key] = (target.get(key) or 0) + value
         try:
             checkpoint = IngestionPipelineCheckpoint.model_validate(
                 {
                     "runId": self.workflow.run_id,
-                    "completed": completed,
-                    "steps": counts,
+                    "warnings": warnings,
                 }
             )
             self.call("save", self.workflow.metadata.put_checkpoint, "table", str(entity_id), checkpoint)

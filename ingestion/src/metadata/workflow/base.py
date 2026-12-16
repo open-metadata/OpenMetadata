@@ -270,7 +270,7 @@ class BaseWorkflow(ABC, WorkflowStatusMixin):
     def _step_meets_success_threshold(self, step: Step) -> bool:
         """True iff the step has no failures or its success ratio meets the workflow's successThreshold."""
         status = step.get_status()
-        if not status.counts()["errors"]:
+        if not status.failures:
             return True
         return status.calculate_success() >= self.workflow_config.successThreshold  # pyright: ignore[reportOperatorIssue]
 

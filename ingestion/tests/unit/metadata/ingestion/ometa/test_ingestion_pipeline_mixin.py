@@ -90,7 +90,7 @@ def test_checkpoint_lookup_rejects_unrequested_entity():
     import pytest
 
     client = _make_client({})
-    client.client._request.return_value = {RUN_ID: {"runId": RUN_ID, "completed": True, "steps": {}}}
+    client.client._request.return_value = {RUN_ID: {"runId": RUN_ID, "warnings": {}}}
     with pytest.raises(ValueError):
         client.lookup_checkpoints("service.pipeline", RUN_ID, "table", [PIPELINE_ID])
 
@@ -100,8 +100,8 @@ def test_checkpoint_lookup_rejects_negative_counts_and_mismatched_run():
 
     client = _make_client({})
     for payload in [
-        {"runId": RUN_ID, "completed": True, "steps": {"sampler": {"errors": -1}}},
-        {"runId": PIPELINE_ID, "completed": True, "steps": {}},
+        {"runId": RUN_ID, "warnings": {"sampler": -1}},
+        {"runId": PIPELINE_ID, "warnings": {}},
     ]:
         client.client._request.return_value = {PIPELINE_ID: payload}
         with pytest.raises(ValueError):
@@ -116,30 +116,27 @@ def test_checkpoint_write_requires_matching_positive_acknowledgment():
     )
 
     client = _make_client({})
-    snapshot = IngestionPipelineCheckpoint.model_validate({"runId": RUN_ID, "completed": True, "steps": {}})
+    snapshot = IngestionPipelineCheckpoint.model_validate({"runId": RUN_ID, "warnings": {}})
     client.client._request.return_value = None
     with pytest.raises((ValueError, TypeError)):
         client.put_checkpoint("svc.pipe", RUN_ID, "table", PIPELINE_ID, snapshot)
-    client.client._request.return_value = {"runId": RUN_ID, "completed": "false", "steps": {}}
+    client.client._request.return_value = {"runId": RUN_ID, "warnings": {"sink": 1}}
     with pytest.raises(ValueError):
         client.put_checkpoint("svc.pipe", RUN_ID, "table", PIPELINE_ID, snapshot)
     client.client._request.return_value = snapshot.model_dump(mode="json")
     assert client.put_checkpoint("svc.pipe", RUN_ID, "table", PIPELINE_ID, snapshot) == snapshot
 
 
-def test_checkpoint_models_parse_server_scalars_without_turning_false_into_true():
+def test_checkpoint_models_parse_server_scalar_counts():
     client = _make_client({})
-    client.client._request.return_value = {
-        PIPELINE_ID: {"runId": RUN_ID, "completed": "false", "steps": {"sampler": {"errors": "2"}}}
-    }
+    client.client._request.return_value = {PIPELINE_ID: {"runId": RUN_ID, "warnings": {"sampler": "2"}}}
     checkpoint = client.lookup_checkpoints("svc.pipe", RUN_ID, "table", [PIPELINE_ID])
-    assert checkpoint[next(iter(checkpoint))].completed is False
-    assert checkpoint[next(iter(checkpoint))].steps.root["sampler"].root.errors == 2
+    assert checkpoint[next(iter(checkpoint))].warnings.root["sampler"] == 2
 
-    client.client._request.return_value = {"completedCount": "98", "steps": {"sampler": {"errors": "2"}}}
+    client.client._request.return_value = {"completedCount": "98", "warnings": {"sampler": "2"}}
     summary = client.get_checkpoint_summary("svc.pipe", RUN_ID)
     assert summary.completedCount == 98
-    assert summary.steps.root["sampler"].root.errors == 2
+    assert summary.warnings.root["sampler"] == 2
     assert client.client._request.call_args.kwargs["timeout"] == (3, 60)
 
 
