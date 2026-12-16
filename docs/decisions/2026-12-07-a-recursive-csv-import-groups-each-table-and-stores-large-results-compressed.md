@@ -92,3 +92,6 @@ server logs the failure and returns the row results for the edits already commit
 - **Inherited domains** are the one inherited value an export leaves blank. A domain in a row is
   therefore always an edit, even when it names the domain the entity inherits: it is stored as the
   entity's own and no longer follows the parent.
+- **Repeated rows.** When a file holds several rows for one entity, each is compared with what the
+  row before it stored, and the last one wins. The rows queued so far are written first, so a
+  repeated row ends that write batch early.
