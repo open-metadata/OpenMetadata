@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** Backend and UI maintainers
-- **Guard:** `ColumnSortOrderTest`, and `TableResourceIT.test_getTableColumnsSortByProfileMetric_*`
+- **Guard:** `ColumnSortOrderTest`, `ColumnFieldAccessTest`, `TableResourceIT.test_getTableColumnsSortByProfileMetric_*` and `SubResourceAuthorizationIT.tableColumnSort_byProfileMetric_needsViewDataProfile`
 - **Related:** #40740, ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
 
 ## Context
@@ -22,6 +22,11 @@ page is cut:
   columns, so a column the caller sees masked sorts as one with no profile. Its position reveals
   nothing about the hidden metric, and neither the profiles nor the tags masking needs reach the
   response unless `fields` asks for them.
+- A caller without **ViewDataProfile** on the table gets `name` order for a profile-metric sort,
+  as a column read leaves out the profile itself for such a caller
+  (ADR:2026-11-12-a-column-read-leaves-out-fields-the-caller-may-not-view). Sorting on the hidden
+  values would reveal their ranking. The sort falls back rather than failing, so the columns still
+  come back (`ColumnFieldAccess.readableSortBy`).
 - Columns with no value sort **last in both directions**, and ties break by name ascending, so every
   column lands on one stable page.
 - `name` and `ordinalPosition` keep their old rule (the whole comparator reversed for `desc`). The

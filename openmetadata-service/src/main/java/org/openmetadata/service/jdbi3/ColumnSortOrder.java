@@ -14,7 +14,8 @@ import org.openmetadata.schema.type.ColumnProfile;
  * they always have. {@code dataType} and the profile metrics keep columns with no value last in
  * either direction and break ties by name, so every column has one stable page.
  */
-final class ColumnSortOrder {
+public final class ColumnSortOrder {
+  public static final String NAME = "name";
   static final String ORDINAL_POSITION = "ordinalPosition";
   static final String DATA_TYPE = "dataType";
   private static final String DESCENDING = "desc";
@@ -31,7 +32,7 @@ final class ColumnSortOrder {
 
   private ColumnSortOrder() {}
 
-  static boolean isProfileMetric(String sortBy) {
+  public static boolean isProfileMetric(String sortBy) {
     return sortBy != null && PROFILE_METRICS.containsKey(sortBy);
   }
 

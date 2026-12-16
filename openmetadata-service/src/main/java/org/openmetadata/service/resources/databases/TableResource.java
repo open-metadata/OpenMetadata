@@ -1799,7 +1799,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             resourceContext.getOwners(),
             authorizer,
@@ -1898,7 +1898,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             resourceContext.getOwners(),
             authorizer,
@@ -2155,7 +2155,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnSearchFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
@@ -2277,7 +2277,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnSearchFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
@@ -2292,6 +2292,11 @@ public class TableResource extends EntityResource<Table, TableRepository> {
       SecurityContext securityContext, ResourceContext<Table> table, String fieldsParam) {
     return ColumnFieldAccess.readableFields(
         viewPermissionFilter, securityContext, table, fieldsParam);
+  }
+
+  private String readableColumnSortBy(
+      SecurityContext securityContext, ResourceContext<Table> table, String sortBy) {
+    return ColumnFieldAccess.readableSortBy(viewPermissionFilter, securityContext, table, sortBy);
   }
 
   private String readableColumnSearchFields(
