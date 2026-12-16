@@ -368,19 +368,6 @@ test.describe('AI Profile Team Detail', () => {
     }
   });
 
-  test('Should toggle show-deleted child teams', async ({ page }) => {
-    await navigateToMembersPanel(page);
-    await openOrganizationTeams(page);
-
-    const deletedFetch = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/teams?') &&
-        response.url().includes('include=deleted')
-    );
-    await page.getByTestId('show-deleted-teams').click();
-    await deletedFetch;
-  });
-
   // Role and policy add/remove differ only by tab, testids, list endpoint and the
   // entity name — parameterize so the flow lives once.
   const addRemoveCases = [

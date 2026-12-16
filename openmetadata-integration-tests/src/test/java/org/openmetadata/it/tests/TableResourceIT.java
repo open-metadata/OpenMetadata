@@ -2178,7 +2178,6 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   // TODO: Migrate put_tableInvalidTableProfileData_4xx - Requires SDK profile validation
   // TODO: Migrate put_tableQueries_200 - Requires SDK query association support
   // TODO: Migrate put_tableDataModel - Requires SDK data model support
-  // TODO: Migrate createUpdateDelete_tableCustomMetrics_200 - Requires SDK custom metrics
   // TODO: Migrate patch_tableColumnsTags_200_ok - Requires SDK column tag updates
   // TODO: Migrate patch_withChangeSource - Requires SDK change source support
   // TODO: Migrate patch_usingFqn_tableAttributes_200_ok - Requires SDK FQN patch
@@ -2489,6 +2488,53 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     Table updated = client.tables().updateJoins(table1.getId(), tableJoins);
     assertNotNull(updated.getJoins());
     assertEquals(2, updated.getJoins().getColumnJoins().size());
+  }
+
+  /**
+   * A join is stored once and read from both ends: the joined tables list the join back, which
+   * is what their Frequently Joined panels show.
+   */
+  @Test
+  void put_tableJoins_listedOnTheJoinedTablesToo(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table sale = createEntity(createRequest(ns.prefix("fact_sale"), ns));
+    Table order = createEntity(createRequest(ns.prefix("fact_order"), ns));
+    Table customer = createEntity(createRequest(ns.prefix("dim_customer"), ns));
+    String customerId = customer.getFullyQualifiedName() + ".id";
+    TableJoins joins =
+        new TableJoins()
+            .withStartDate(java.time.LocalDate.now().minusDays(1).toString())
+            .withDayCount(1)
+            .withColumnJoins(
+                List.of(
+                    new ColumnJoin()
+                        .withColumnName("id")
+                        .withJoinedWith(
+                            List.of(
+                                new JoinedWith()
+                                    .withFullyQualifiedName(customerId)
+                                    .withJoinCount(3)))))
+            .withDirectTableJoins(
+                List.of(
+                    new JoinedWith()
+                        .withFullyQualifiedName(order.getFullyQualifiedName())
+                        .withJoinCount(2)));
+
+    client.tables().updateJoins(sale.getId(), joins);
+
+    TableJoins orderJoins = client.tables().get(order.getId().toString(), "joins").getJoins();
+    assertEquals(
+        List.of(sale.getFullyQualifiedName()),
+        orderJoins.getDirectTableJoins().stream().map(JoinedWith::getFullyQualifiedName).toList());
+    assertEquals(2, orderJoins.getDirectTableJoins().get(0).getJoinCount());
+
+    TableJoins customerJoins = client.tables().get(customer.getId().toString(), "joins").getJoins();
+    assertEquals(1, customerJoins.getColumnJoins().size());
+    ColumnJoin back = customerJoins.getColumnJoins().get(0);
+    assertEquals("id", back.getColumnName());
+    assertEquals(
+        List.of(sale.getFullyQualifiedName() + ".id"),
+        back.getJoinedWith().stream().map(JoinedWith::getFullyQualifiedName).toList());
   }
 
   @Test
@@ -3508,47 +3554,87 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   // ===================================================================
 
   @Test
-  void createUpdateDelete_tableCustomMetrics_200(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
+  void putDelete_tableCustomMetricIsStoredUpdatedAndRemoved_200(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Table table = createEntity(createRequest(ns.prefix("table_metric_table"), ns));
+    final CustomMetric metric =
+        new CustomMetric().withName("row_total").withExpression("SELECT COUNT(*) FROM t");
 
-    CreateTable createRequest = createRequest(ns.prefix("metrics_table"), ns);
-    Table table = createEntity(createRequest);
+    client.tables().updateCustomMetric(table.getId(), metric);
+    assertEquals(List.of(metric.getExpression()), tableMetricExpressions(client, table));
 
-    // Get first column name
-    String columnName = table.getColumns().get(0).getName();
+    final String updatedExpression = "SELECT 1 FROM t";
+    client
+        .tables()
+        .updateCustomMetric(
+            table.getId(),
+            new CustomMetric().withName(metric.getName()).withExpression(updatedExpression));
+    assertEquals(List.of(updatedExpression), tableMetricExpressions(client, table));
 
-    // Create custom metric
-    CustomMetric createMetric =
+    client.tables().deleteCustomMetric(table.getId(), metric.getName());
+    assertEquals(List.of(), tableMetricExpressions(client, table));
+  }
+
+  @Test
+  void putDelete_columnCustomMetricIsStoredUpdatedAndRemoved_200(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Table table = createEntity(createRequest(ns.prefix("column_metric_table"), ns));
+    final String columnName = table.getColumns().getFirst().getName();
+    final CustomMetric metric =
         new CustomMetric()
-            .withName("custom_metric1")
+            .withName("value_total")
             .withColumnName(columnName)
-            .withExpression("SELECT SUM(value) FROM table");
+            .withExpression("SELECT SUM(value) FROM t");
 
-    Table updated = client.tables().updateCustomMetric(table.getId(), createMetric);
-    assertNotNull(updated);
+    client.tables().updateCustomMetric(table.getId(), metric);
+    assertEquals(List.of(metric.getExpression()), columnMetricExpressions(client, table));
 
-    // Update custom metric (same name updates the metric)
-    CustomMetric updatedMetric =
+    final String updatedExpression = "SELECT AVG(value) FROM t";
+    client
+        .tables()
+        .updateCustomMetric(
+            table.getId(),
+            new CustomMetric()
+                .withName(metric.getName())
+                .withColumnName(columnName)
+                .withExpression(updatedExpression));
+    assertEquals(List.of(updatedExpression), columnMetricExpressions(client, table));
+
+    final CustomMetric second =
         new CustomMetric()
-            .withName("custom_metric1")
+            .withName("value_count")
             .withColumnName(columnName)
-            .withExpression("SELECT AVG(value) FROM table");
+            .withExpression("SELECT COUNT(value) FROM t");
+    client.tables().updateCustomMetric(table.getId(), second);
+    assertEquals(
+        Set.of(updatedExpression, second.getExpression()),
+        Set.copyOf(columnMetricExpressions(client, table)));
 
-    updated = client.tables().updateCustomMetric(table.getId(), updatedMetric);
-    assertNotNull(updated);
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.DELETE,
+            "/v1/tables/" + table.getId() + "/customMetric/" + columnName + "/" + metric.getName(),
+            null,
+            Void.class);
+    assertEquals(
+        List.of(second.getExpression()),
+        columnMetricExpressions(client, table),
+        "Deleting one column metric must leave the other");
+  }
 
-    // Add another custom metric
-    CustomMetric createMetric2 =
-        new CustomMetric()
-            .withName("custom_metric2")
-            .withColumnName(columnName)
-            .withExpression("SELECT COUNT(*) FROM table");
+  private static List<String> tableMetricExpressions(OpenMetadataClient client, Table table) {
+    final Table stored = client.tables().get(table.getId().toString(), "customMetrics");
+    return metricExpressions(stored.getCustomMetrics());
+  }
 
-    updated = client.tables().updateCustomMetric(table.getId(), createMetric2);
-    assertNotNull(updated);
+  private static List<String> columnMetricExpressions(OpenMetadataClient client, Table table) {
+    final Table stored = client.tables().get(table.getId().toString(), "columns,customMetrics");
+    return metricExpressions(stored.getColumns().getFirst().getCustomMetrics());
+  }
 
-    // Delete custom metric - should succeed without error
-    SdkClients.adminClient().tables().deleteCustomMetric(table.getId(), "custom_metric1");
+  private static List<String> metricExpressions(List<CustomMetric> metrics) {
+    return metrics == null ? List.of() : metrics.stream().map(CustomMetric::getExpression).toList();
   }
 
   // ===================================================================

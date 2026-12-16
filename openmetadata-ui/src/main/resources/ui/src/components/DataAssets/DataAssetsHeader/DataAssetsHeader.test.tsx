@@ -31,6 +31,7 @@ import {
 import { ContractExecutionStatus } from '../../../generated/entity/data/dataContract';
 import type { Metric } from '../../../generated/entity/data/metric';
 import type { Table } from '../../../generated/entity/data/table';
+import { DashboardServiceType } from '../../../generated/entity/services/dashboardService';
 import { DatabaseServiceType } from '../../../generated/entity/services/databaseService';
 import { LabelType, State, TagSource } from '../../../generated/tests/testCase';
 import { AssetCertification } from '../../../generated/type/assetCertification';
@@ -953,6 +954,7 @@ describe('DataAssetsHeader component', () => {
 
     expect(getDataQualityLineage).toHaveBeenCalledWith('fullyQualifiedName', {
       upstreamDepth: 1,
+      type: EntityType.CONTAINER,
     });
 
     mockIsAlertSupported = false;
@@ -1108,6 +1110,26 @@ describe('DataAssetsHeader component', () => {
     expect(followButton).toHaveTextContent('label.follow');
 
     fireEvent.click(followButton);
+
+    expect(onFollowClick).toHaveBeenCalled();
+  });
+
+  it('should render the follow button for a non-database service', () => {
+    const onFollowClick = jest.fn();
+
+    render(
+      <DataAssetsHeader
+        {...mockProps}
+        dataAsset={{
+          ...mockProps.dataAsset,
+          serviceType: DashboardServiceType.Looker,
+        }}
+        entityType={EntityType.DASHBOARD_SERVICE}
+        onFollowClick={onFollowClick}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('entity-follow-button'));
 
     expect(onFollowClick).toHaveBeenCalled();
   });

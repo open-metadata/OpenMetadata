@@ -12,6 +12,7 @@
  */
 import { Page, Response } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import {
   expect,
   test as base,
@@ -31,7 +32,6 @@ const TOPIC_KEY = 'contextCenter';
 const PAGES_PATH = '/api/v1/contextCenter/pages';
 /** The card lists at most this many pages; the footer opens the rest. */
 const MAX_VISIBLE_ROWS = 6;
-const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface KnowledgePage {
   id: string;
@@ -104,125 +104,116 @@ test.describe(
   'Landing page Context Center',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
   () => {
-    test('lists the most recently updated pages, newest first', async ({
-      page,
-      article,
-    }) => {
-      const { body, widget } = await openContextCenter(page);
-      const rows = widget.getByTestId('context-center-rows');
-      const expectedIds = body.data
-        .slice(0, MAX_VISIBLE_ROWS)
-        .map((knowledgePage) => `context-page-${knowledgePage.id}`);
+    test(
+      'lists the most recently updated pages, newest first',
+      migratedTo.browser(
+        'src/test/browser/landing-page/LandingPageContextCenter.browser.test.tsx'
+      ),
+      async ({ page, article }) => {
+        const { body, widget } = await openContextCenter(page);
+        const rows = widget.getByTestId('context-center-rows');
+        const expectedIds = body.data
+          .slice(0, MAX_VISIBLE_ROWS)
+          .map((knowledgePage) => `context-page-${knowledgePage.id}`);
 
-      expect(body.data.map((knowledgePage) => knowledgePage.id)).toContain(
-        article.id
-      );
+        expect(body.data.map((knowledgePage) => knowledgePage.id)).toContain(
+          article.id
+        );
 
-      // Exactly the pages the card read, in the order it read them: the rows
-      // are the digest of that answer, capped, not re-sorted or filtered.
-      await expect
-        .poll(() =>
-          rows
-            .locator(':scope > li')
-            .evaluateAll((items) =>
-              items.map((item) => item.getAttribute('data-testid'))
-            )
-        )
-        .toEqual(expectedIds);
-      await expect(
-        rows.getByTestId(`context-page-${article.id}`)
-      ).toContainText(article.name);
-    });
+        // Exactly the pages the card read, in the order it read them: the rows
+        // are the digest of that answer, capped, not re-sorted or filtered.
+        await expect
+          .poll(() =>
+            rows
+              .locator(':scope > li')
+              .evaluateAll((items) =>
+                items.map((item) => item.getAttribute('data-testid'))
+              )
+          )
+          .toEqual(expectedIds);
+        await expect(
+          rows.getByTestId(`context-page-${article.id}`)
+        ).toContainText(article.name);
+      }
+    );
 
-    test('says how many pages changed this week', async ({ page, article }) => {
-      const { body, widget } = await openContextCenter(page);
-      const card = widget.getByTestId(`topic-card-${TOPIC_KEY}`);
-      const since = Date.now() - RECENT_WINDOW_MS;
-      const recent = body.data.filter(
-        (knowledgePage) => (knowledgePage.updatedAt ?? 0) >= since
-      ).length;
-      // Every page read was this week and more exist than were read: the count
-      // is a floor, and the card says so with a "+".
-      const isFloor =
-        recent === body.data.length && (body.paging?.total ?? 0) > recent;
+    test(
+      'opens an article from its row',
+      migratedTo.browser(
+        'src/test/browser/landing-page/LandingPageContextCenter.browser.test.tsx'
+      ),
+      async ({ page, article }) => {
+        const { widget } = await openContextCenter(page);
 
-      expect(body.data.map((knowledgePage) => knowledgePage.id)).toContain(
-        article.id
-      );
+        await widget.getByTestId(`context-page-open-${article.id}`).click();
 
-      await expect(card).toContainText(
-        `${recent}${isFloor ? '+' : ''} ${
-          recent === 1 ? 'page' : 'pages'
-        } updated this week`
-      );
-      // Something changed this week (the seeded article), so the card does not
-      // claim to be caught up. Anchored on the summary above first.
-      await expect(card.getByTestId(`topic-status-${TOPIC_KEY}`)).toHaveCount(
-        0
-      );
-    });
+        await expect
+          .poll(() => decodeURIComponent(new URL(page.url()).pathname))
+          .toBe(`/context-center/articles/${article.fullyQualifiedName}`);
+      }
+    );
 
-    test('opens an article from its row', async ({ page, article }) => {
-      const { widget } = await openContextCenter(page);
+    test(
+      'the footer opens the Context Center',
+      migratedTo.browser(
+        'src/test/browser/landing-page/LandingPageContextCenter.browser.test.tsx'
+      ),
+      async ({ page, article }) => {
+        const { widget } = await openContextCenter(page);
 
-      await widget.getByTestId(`context-page-open-${article.id}`).click();
+        // An empty card swaps the footer for its own call to action, so the
+        // footer is only there once a page is listed: seed one rather than
+        // relying on pages another spec happened to leave behind.
+        await expect(
+          widget.getByTestId(`context-page-${article.id}`)
+        ).toBeVisible();
+        await widget.getByTestId(`topic-action-${TOPIC_KEY}`).click();
 
-      await expect
-        .poll(() => decodeURIComponent(new URL(page.url()).pathname))
-        .toBe(`/context-center/articles/${article.fullyQualifiedName}`);
-    });
-
-    test('the footer opens the Context Center', async ({ page, article }) => {
-      const { widget } = await openContextCenter(page);
-
-      // An empty card swaps the footer for its own call to action, so the
-      // footer is only there once a page is listed: seed one rather than
-      // relying on pages another spec happened to leave behind.
-      await expect(
-        widget.getByTestId(`context-page-${article.id}`)
-      ).toBeVisible();
-      await widget.getByTestId(`topic-action-${TOPIC_KEY}`).click();
-
-      await expect(page).toHaveURL(/\/context-center\/articles$/);
-    });
+        await expect(page).toHaveURL(/\/context-center\/articles$/);
+      }
+    );
 
     // No server state can guarantee an empty Context Center while other specs
     // write to it, so the empty answer is served to this page alone.
-    test('says when nothing has been published, and offers the first article', async ({
-      page,
-    }) => {
-      await page.route(`**${PAGES_PATH}?*`, async (route) => {
-        const url = new URL(route.request().url());
+    test(
+      'says when nothing has been published, and offers the first article',
+      migratedTo.browser(
+        'src/test/browser/landing-page/LandingPageContextCenter.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.route(`**${PAGES_PATH}?*`, async (route) => {
+          const url = new URL(route.request().url());
 
-        await ignoreClosedTarget(route, () =>
-          url.searchParams.get('sortBy') === 'updatedAt'
-            ? route.fulfill({
-                json: { data: [], paging: { total: 0 } },
-                status: 200,
-              })
-            : route.fallback()
+          await ignoreClosedTarget(route, () =>
+            url.searchParams.get('sortBy') === 'updatedAt'
+              ? route.fulfill({
+                  json: { data: [], paging: { total: 0 } },
+                  status: 200,
+                })
+              : route.fallback()
+          );
+        });
+
+        const { widget } = await openContextCenter(page);
+        const card = widget.getByTestId(`topic-card-${TOPIC_KEY}`);
+
+        await expect(
+          card.getByTestId(`topic-empty-${TOPIC_KEY}`)
+        ).toContainText('No articles yet');
+        await expect(card.getByTestId('context-center-rows')).toHaveCount(0);
+        // Waiting on the first article is not a setup gap, so no header chip —
+        // and the footer link into an empty list gives way to the empty state's
+        // own call to action.
+        await expect(card.getByTestId(`topic-status-${TOPIC_KEY}`)).toHaveCount(
+          0
         );
-      });
-
-      const { widget } = await openContextCenter(page);
-      const card = widget.getByTestId(`topic-card-${TOPIC_KEY}`);
-
-      await expect(card.getByTestId(`topic-empty-${TOPIC_KEY}`)).toContainText(
-        'No articles yet'
-      );
-      await expect(card.getByTestId('context-center-rows')).toHaveCount(0);
-      // Waiting on the first article is not a setup gap, so no header chip —
-      // and the footer link into an empty list gives way to the empty state's
-      // own call to action.
-      await expect(card.getByTestId(`topic-status-${TOPIC_KEY}`)).toHaveCount(
-        0
-      );
-      await expect(card.getByTestId(`topic-action-${TOPIC_KEY}`)).toHaveCount(
-        0
-      );
-      await expect(
-        card.getByTestId(`topic-empty-action-${TOPIC_KEY}`)
-      ).toBeVisible();
-    });
+        await expect(card.getByTestId(`topic-action-${TOPIC_KEY}`)).toHaveCount(
+          0
+        );
+        await expect(
+          card.getByTestId(`topic-empty-action-${TOPIC_KEY}`)
+        ).toBeVisible();
+      }
+    );
   }
 );

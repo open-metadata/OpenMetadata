@@ -303,6 +303,27 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   // ==================== Task-Specific Tests ====================
 
   @Test
+  void testCreateTaskAboutDotNotationColumnIsRejected(TestNamespace ns) {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema dbSchema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    Table table = TableTestFactory.createSimple(ns, dbSchema.getFullyQualifiedName());
+    String tableFqn = table.getFullyQualifiedName();
+    String columnName = table.getColumns().getFirst().getName();
+    CreateTask request =
+        new CreateTask()
+            .withName(ns.prefix("dot-column-task"))
+            .withCategory(TaskCategory.MetadataUpdate)
+            .withType(TaskEntityType.DescriptionUpdate)
+            .withAbout("<#E::table::%s.%s>".formatted(tableFqn, columnName));
+
+    InvalidRequestException error =
+        assertThrows(InvalidRequestException.class, () -> createEntity(request));
+
+    String expectedLink = "<#E::table::%s::columns::%s>".formatted(tableFqn, columnName);
+    assertTrue(error.getMessage().contains(expectedLink), error.getMessage());
+  }
+
+  @Test
   void testCreateTaskWithPriority(TestNamespace ns) {
     CreateTask request =
         new CreateTask()
