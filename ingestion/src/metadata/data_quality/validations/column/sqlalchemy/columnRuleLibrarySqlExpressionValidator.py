@@ -112,11 +112,12 @@ class ColumnRuleLibrarySqlExpressionValidator(FailedSampleValidatorMixin, BaseVa
         """
         compiled_sql, bind_params = sql_expression
         stmt = select(func.count()).select_from(self._rule_rows(compiled_sql, bind_params))
+        runner = cast("QueryRunner", self.runner)
         try:
             # Some dialects (e.g. Snowflake) return COUNT(*) as a Decimal
-            return int(self.runner._session.execute(stmt, bind_params).scalar())
+            return int(runner.session.execute(stmt, bind_params).scalar() or 0)
         except Exception as exc:
-            self.runner._session.rollback()
+            runner.session.rollback()
             logger.exception(f"Error executing SQL expression: {exc}")  # noqa: TRY401
             raise exc  # noqa: TRY201
 
@@ -134,9 +135,10 @@ class ColumnRuleLibrarySqlExpressionValidator(FailedSampleValidatorMixin, BaseVa
         compiled_sql, bind_params = self.compile_sql_expression(self.get_column_name(), self.get_table_name())
         rule_rows = self._rule_rows(compiled_sql, bind_params)
         stmt = select(literal_column("*")).select_from(rule_rows).limit(FAILED_ROW_SAMPLE_SIZE)
+        runner = cast("QueryRunner", self.runner)
         try:
-            result = self.runner._session.execute(stmt, bind_params)
+            result = runner.session.execute(stmt, bind_params)
             return TableData(columns=list(result.keys()), rows=[list(row) for row in result])
         except Exception:
-            self.runner._session.rollback()
+            runner.session.rollback()
             raise

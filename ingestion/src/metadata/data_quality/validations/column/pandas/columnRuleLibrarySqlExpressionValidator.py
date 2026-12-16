@@ -24,7 +24,7 @@ from metadata.data_quality.validations.mixins.failed_sample_validator_mixin impo
 from metadata.data_quality.validations.mixins.pandas_validator_mixin import (
     PandasValidatorMixin,
 )
-from metadata.generated.schema.entity.data.table import TableData
+from metadata.generated.schema.entity.data.table import ColumnName, TableData
 from metadata.utils.helpers import is_safe_pandas_query
 from metadata.utils.logger import test_suite_logger
 
@@ -89,4 +89,4 @@ class ColumnRuleLibrarySqlExpressionValidator(
     def fetch_failed_rows_sample(self) -> TableData:
         cols, rows = self._get_failed_rows_sample()
         # The mixin takes up to the limit from every chunk before checking the total, so matches split 30/40 give 70
-        return TableData(columns=cols, rows=rows[:FAILED_ROW_SAMPLE_SIZE])
+        return TableData(columns=[ColumnName(col) for col in cols], rows=rows[:FAILED_ROW_SAMPLE_SIZE])
