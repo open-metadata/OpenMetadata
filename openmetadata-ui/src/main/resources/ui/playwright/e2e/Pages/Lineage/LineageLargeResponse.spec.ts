@@ -12,6 +12,7 @@
  */
 import { expect, Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import {
   getDefaultAdminAPIContext,
@@ -138,51 +139,62 @@ if (!isRepresentativeEntityRun(__filename)) {
         await afterAction();
       });
 
-      test('keeps the page responsive while it processes 52,550 edges', async ({
-        page,
-      }) => {
-        test.slow();
+      test(
+        'keeps the page responsive while it processes 52,550 edges',
+        migratedTo.browser(
+          'src/test/browser/lineage/LineageLargeResponse.browser.test.tsx'
+        ),
+        async ({ page }) => {
+          test.slow();
 
-        const rootFqn = table.entityResponseData.fullyQualifiedName ?? '';
-        const lineage = buildBusyTableLineage(rootFqn);
-        const body = JSON.stringify(lineage);
-        await page.route('**/api/v1/lineage/getLineage?*', (route) =>
-          route.fulfill({ status: 200, contentType: 'application/json', body })
-        );
-        await startHeartbeat(page);
+          const rootFqn = table.entityResponseData.fullyQualifiedName ?? '';
+          const lineage = buildBusyTableLineage(rootFqn);
+          const body = JSON.stringify(lineage);
+          await page.route('**/api/v1/lineage/getLineage?*', (route) =>
+            route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body,
+            })
+          );
+          await startHeartbeat(page);
 
-        await redirectToHomePage(page);
-        await table.visitEntityPage(page);
+          await redirectToHomePage(page);
+          await table.visitEntityPage(page);
 
-        const lineageResponse = page.waitForResponse(
-          '**/api/v1/lineage/getLineage?*'
-        );
-        await page.getByTestId('lineage').click();
-        await (await lineageResponse).finished();
+          const lineageResponse = page.waitForResponse(
+            '**/api/v1/lineage/getLineage?*'
+          );
+          await page.getByTestId('lineage').click();
+          await (await lineageResponse).finished();
 
-        // A response that fails to parse leaves the page idle, which would
-        // pass the gap check. The minimap draws every laid-out node, mounted
-        // or not, so its count shows the whole response reached the canvas.
-        await expect(page.locator('.react-flow__minimap-node')).toHaveCount(
-          Object.keys(lineage.nodes).length,
-          { timeout: 120_000 }
-        );
+          // A response that fails to parse leaves the page idle, which would
+          // pass the gap check. The minimap draws every laid-out node, mounted
+          // or not, so its count shows the whole response reached the canvas.
+          await expect(page.locator('.react-flow__minimap-node')).toHaveCount(
+            Object.keys(lineage.nodes).length,
+            { timeout: 120_000 }
+          );
 
-        const { ticks: ticksAtRender } = await readHeartbeat(page);
+          const { ticks: ticksAtRender } = await readHeartbeat(page);
 
-        // A long block is recorded only at the next heartbeat, so let two
-        // seconds of heartbeats run after the graph is drawn before reading
-        // the longest gap.
-        await expect
-          .poll(async () => (await readHeartbeat(page)).ticks - ticksAtRender, {
-            timeout: 120_000,
-          })
-          .toBeGreaterThan(2_000 / HEARTBEAT_MS);
+          // A long block is recorded only at the next heartbeat, so let two
+          // seconds of heartbeats run after the graph is drawn before reading
+          // the longest gap.
+          await expect
+            .poll(
+              async () => (await readHeartbeat(page)).ticks - ticksAtRender,
+              {
+                timeout: 120_000,
+              }
+            )
+            .toBeGreaterThan(2_000 / HEARTBEAT_MS);
 
-        const { longestGapMs } = await readHeartbeat(page);
+          const { longestGapMs } = await readHeartbeat(page);
 
-        expect(longestGapMs).toBeLessThan(MAX_MAIN_THREAD_GAP_MS);
-      });
+          expect(longestGapMs).toBeLessThan(MAX_MAIN_THREAD_GAP_MS);
+        }
+      );
     }
   );
 }

@@ -392,6 +392,78 @@ class OrderedLaneExecutorTest {
     assertEquals(5, flushed.size(), "Tasks dropped on hard-stop must be flushed to the outbox");
   }
 
+  /**
+   * A caller waiting on a batch it handed to the lanes is told when the batch will not run, so it
+   * does not wait for work that went to the retry queue.
+   */
+  @Test
+  void aShedBatchIsToldItWasShedAndOneThatRunsIsNot() throws InterruptedException {
+    AtomicInteger told = new AtomicInteger();
+    try (OrderedLaneExecutor executor = new OrderedLaneExecutor((task, failure) -> {}, 1, 5L)) {
+      UUID entityId = UUID.randomUUID();
+      List<EntityReference> entities =
+          List.of(new EntityReference().withId(entityId).withType("table"));
+      CountDownLatch release = new CountDownLatch(1);
+      CountDownLatch started = new CountDownLatch(1);
+      CountDownLatch ranQueued = new CountDownLatch(1);
+      executor.submit(
+          entityId,
+          () -> {
+            started.countDown();
+            release.await();
+          });
+      assertTrue(started.await(10, TimeUnit.SECONDS));
+      executor.submitPerLane(
+          List.of(entityId),
+          ids ->
+              new OrderedLaneBatchTask(
+                  ranQueued::countDown,
+                  "refreshChildChunkAccess",
+                  entities,
+                  told::incrementAndGet));
+
+      executor.submitPerLane(
+          List.of(entityId),
+          ids ->
+              new OrderedLaneBatchTask(
+                  () -> {}, "refreshChildChunkAccess", entities, told::incrementAndGet));
+
+      assertEquals(1, told.get(), "the lane is full, so the second batch is shed and told so");
+      release.countDown();
+      assertTrue(ranQueued.await(10, TimeUnit.SECONDS));
+      assertEquals(1, told.get(), "the queued batch ran and was not told it was shed");
+    }
+  }
+
+  @Test
+  void aBatchDroppedAtShutdownIsToldItWasShed() throws InterruptedException {
+    AtomicInteger told = new AtomicInteger();
+    UUID entityId = UUID.randomUUID();
+    List<EntityReference> entities =
+        List.of(new EntityReference().withId(entityId).withType("table"));
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch neverReleased = new CountDownLatch(1);
+    OrderedLaneExecutor executor = new OrderedLaneExecutor((task, failure) -> {}, 2000, 1L);
+    try {
+      executor.submit(
+          entityId,
+          () -> {
+            started.countDown();
+            neverReleased.await(10, TimeUnit.SECONDS);
+          });
+      assertTrue(started.await(10, TimeUnit.SECONDS));
+      executor.submitPerLane(
+          List.of(entityId),
+          ids ->
+              new OrderedLaneBatchTask(
+                  () -> {}, "refreshChildChunkAccess", entities, told::incrementAndGet));
+      executor.close();
+    } finally {
+      neverReleased.countDown();
+    }
+    assertEquals(1, told.get());
+  }
+
   @Test
   void aBatchStillQueuedAtShutdownGoesToTheFailureHandlerInsteadOfRunning()
       throws InterruptedException {
