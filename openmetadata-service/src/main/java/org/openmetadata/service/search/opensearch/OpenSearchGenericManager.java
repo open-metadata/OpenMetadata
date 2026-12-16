@@ -3,6 +3,7 @@ package org.openmetadata.service.search.opensearch;
 import static org.openmetadata.service.monitoring.ServicesStatusJobHandler.HEALTHY_STATUS;
 import static org.openmetadata.service.monitoring.ServicesStatusJobHandler.UNHEALTHY_STATUS;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
@@ -138,16 +139,32 @@ public class OpenSearchGenericManager implements GenericClient {
     if (!isClientAvailable) {
       throw new IOException("OpenSearch client is not available. Cannot create index template.");
     }
+    OsUtils.provisionEntityMapping(
+        templateName,
+        mappingContent,
+        (content, intended) -> putIndexTemplate(templateName, indexPattern, content, intended));
+  }
+
+  /**
+   * The fingerprint describes the mapping the template should hold, not the plain fallback body, so
+   * a cluster that rejects vector settings does not look drifted on every start.
+   */
+  private void putIndexTemplate(
+      String templateName, String indexPattern, String transformedContent, String intended)
+      throws IOException {
     try {
-      String transformedContent = OsUtils.enrichIndexMappingForOpenSearch(mappingContent);
       ObjectMapper mapper = new ObjectMapper();
       ObjectNode body = mapper.createObjectNode();
       body.putArray("index_patterns").add(indexPattern);
       body.put("priority", GenericClient.INDEX_TEMPLATE_PRIORITY);
-      body.putObject("_meta")
-          .put(
-              GenericClient.INDEX_TEMPLATE_FINGERPRINT_KEY,
-              GenericClient.calculateIndexTemplateFingerprint(indexPattern, transformedContent));
+      ObjectNode meta =
+          body.putObject("_meta")
+              .put(
+                  GenericClient.INDEX_TEMPLATE_FINGERPRINT_KEY,
+                  GenericClient.calculateIndexTemplateFingerprint(indexPattern, intended));
+      if (!transformedContent.equals(intended)) {
+        meta.put("vector_settings", "rejected");
+      }
       body.set("template", mapper.readTree(transformedContent));
       String bodyStr = mapper.writeValueAsString(body);
       OpenSearchGenericClient genericClient = client.generic();
@@ -160,6 +177,11 @@ public class OpenSearchGenericManager implements GenericClient {
                   .build())) {
         int statusCode = response.getStatus();
         String responseBody = response.getBody().map(Body::bodyAsString).orElse("");
+        if (statusCode == 400) {
+          JsonNode error = mapper.readTree(responseBody).path("error");
+          throw new OsUtils.TemplateRejected(
+              error.path("type").asText(""), error.path("reason").asText("HTTP 400"));
+        }
         boolean acknowledged = mapper.readTree(responseBody).path("acknowledged").asBoolean(false);
         if (statusCode == 200 && acknowledged) {
           LOG.debug("Successfully created/updated index template: {}", templateName);
@@ -177,7 +199,6 @@ public class OpenSearchGenericManager implements GenericClient {
         }
       }
     } catch (OpenSearchException e) {
-      LOG.error("Failed to create/update index template: {}", templateName, e);
       throw e;
     } catch (IOException e) {
       throw e;

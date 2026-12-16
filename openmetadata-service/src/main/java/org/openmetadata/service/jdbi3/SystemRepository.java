@@ -84,6 +84,7 @@ import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.security.client.OidcClientConfig;
 import org.openmetadata.schema.security.credentials.AWSBaseConfig;
 import org.openmetadata.schema.security.scim.ScimConfiguration;
+import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.service.configuration.slackApp.SlackAppConfiguration;
 import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.settings.Settings;
@@ -1447,97 +1448,59 @@ public class SystemRepository implements DeploymentSettingPreparer {
 
   @VisibleForTesting
   StepValidation getEmbeddingsValidation(OpenMetadataApplicationConfig applicationConfig) {
-    StepValidation embeddingsValidation = new StepValidation();
     String description = "Embeddings are used to allow Semantic Search";
     SearchRepository searchRepository = Entity.getSearchRepository();
-
     String configMessage = getEmbeddingConfigurationMessage();
-
     if (searchRepository.getVectorIndexService() == null) {
-      return retryInitAndReportError(
-          searchRepository, embeddingsValidation, description, configMessage);
+      searchRepository.initializeVectorSearchService();
     }
-
-    try {
-      StepValidation embeddingResult =
-          validateEmbeddingGeneration(
-              searchRepository.getEmbeddingClient(),
-              embeddingsValidation,
-              description,
-              configMessage);
-
-      if (Boolean.FALSE.equals(embeddingResult.getPassed())) {
-        return embeddingResult;
-      }
-
-      return embeddingsWorking(embeddingResult, description, configMessage);
-    } catch (Exception e) {
-      LOG.error("Error during embedding generation validation", e);
-      return embeddingsValidation
-          .withDescription(description)
-          .withMessage("Embedding generation failed: " + e.getMessage() + ". " + configMessage)
-          .withPassed(false);
+    StepValidation result;
+    if (searchRepository.getVectorIndexService() == null) {
+      result = embeddingInitializationFailed(searchRepository, description, configMessage);
+    } else {
+      result = validateInitializedEmbeddings(searchRepository, description, configMessage);
     }
+    return result;
   }
 
-  private StepValidation retryInitAndReportError(
-      SearchRepository searchRepository,
-      StepValidation embeddingsValidation,
-      String description,
-      String configMessage) {
-    searchRepository.initializeVectorSearchService();
-
-    if (searchRepository.getVectorIndexService() != null) {
+  private StepValidation validateInitializedEmbeddings(
+      SearchRepository searchRepository, String description, String configMessage) {
+    StepValidation result = new StepValidation().withDescription(description);
+    Optional<String> mappingError = searchRepository.reconcileEmbeddingMappings();
+    if (mappingError.isPresent()) {
+      result.withMessage(mappingError.get()).withPassed(false);
+    } else {
       try {
-        StepValidation embeddingResult =
+        result =
             validateEmbeddingGeneration(
-                searchRepository.getEmbeddingClient(),
-                embeddingsValidation,
-                description,
-                configMessage);
-        if (Boolean.FALSE.equals(embeddingResult.getPassed())) {
-          return embeddingResult;
-        }
-        return embeddingsWorking(embeddingResult, description, configMessage);
-      } catch (Exception e) {
-        LOG.error("Error during embedding generation validation after retry", e);
-        return embeddingsValidation
-            .withDescription(description)
-            .withMessage("Embedding generation failed: " + e.getMessage() + ". " + configMessage)
+                searchRepository.getEmbeddingClient(), result, description, configMessage);
+      } catch (RuntimeException failure) {
+        LOG.error("Error during embedding generation validation", failure);
+        result
+            .withMessage(
+                "Embedding generation failed: " + failure.getMessage() + ". " + configMessage)
             .withPassed(false);
       }
     }
-
-    String initError = searchRepository.getVectorServiceInitError();
-    String errorSuffix = initError != null ? " Error: " + initError + "." : "";
-    if (searchRepository.getEmbeddingClient() == null) {
-      return embeddingsValidation
-          .withDescription(description)
-          .withMessage(
-              "Embedding client could not be initialized."
-                  + errorSuffix
-                  + " Check the embedding provider configuration. "
-                  + configMessage)
-          .withPassed(false);
-    }
-
-    return embeddingsValidation
-        .withDescription(description)
-        .withMessage(
-            "Vector search service could not be initialized. "
-                + "The embedding client is configured but the vector service failed to start."
-                + errorSuffix
-                + " "
-                + configMessage)
-        .withPassed(false);
+    return result;
   }
 
-  private static StepValidation embeddingsWorking(
-      StepValidation embeddingsValidation, String description, String configMessage) {
-    return embeddingsValidation
+  private static StepValidation embeddingInitializationFailed(
+      SearchRepository searchRepository, String description, String configMessage) {
+    String initError = searchRepository.getVectorServiceInitError();
+    String errorSuffix = initError != null ? " Error: " + initError + "." : "";
+    String message =
+        searchRepository.getEmbeddingClient() == null
+            ? "Embedding client could not be initialized."
+                + errorSuffix
+                + " Check the embedding provider configuration."
+            : "Vector search service could not be initialized. "
+                + "The embedding client is configured but the vector service failed to start."
+                + errorSuffix;
+    return new StepValidation()
         .withDescription(description)
-        .withMessage("Embeddings are working correctly. " + configMessage)
-        .withPassed(true);
+        .withMessage(message + " " + configMessage)
+        .withPassed(false);
   }
 
   private StepValidation validateEmbeddingGeneration(
@@ -1580,9 +1543,14 @@ public class SystemRepository implements DeploymentSettingPreparer {
           .withPassed(false);
     }
 
+    String outcome =
+        Entity.getSearchRepository().getSearchType()
+                == ElasticSearchConfiguration.SearchType.OPENSEARCH
+            ? "Embedding generation succeeded. Historical vector coverage was not checked."
+            : "Embeddings are working correctly.";
     return embeddingsValidation
         .withDescription(description)
-        .withMessage(String.format("Embeddings are working correctly. %s", configMessage))
+        .withMessage(String.format("%s %s", outcome, configMessage))
         .withPassed(true);
   }
 
