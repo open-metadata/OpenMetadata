@@ -65,15 +65,17 @@ class McpConnectionServiceTest {
   }
 
   @Test
-  void anEndedGrantKeepsItsClientsRegisteredNameWhileTheClientExists() {
+  void anEndedGrantKeepsItsClientsRegisteredNameAndAnUnnamedClientKeepsItsLabel() {
     final McpConnectionDAO connections = mock(McpConnectionDAO.class);
     when(connections.listCallGroups(anyString(), anyString(), anyLong(), anyLong()))
         .thenReturn(
             List.of(
                 new CallGroup("alice", "Claude Desktop", "OAuth", "client-1", null, 1L, 30L, 2),
-                new CallGroup("alice", "Cursor", "OAuth", "client-gone", null, 1L, 20L, 1)));
+                new CallGroup("alice", "Cursor", "OAuth", "client-gone", null, 1L, 20L, 1),
+                new CallGroup("alice", "Zed", "OAuth", "client-unnamed", null, 1L, 10L, 1)));
     when(connections.listClientNames(anyList()))
-        .thenReturn(List.of(new ClientName("client-1", "Claude")));
+        .thenReturn(
+            List.of(new ClientName("client-1", "Claude"), new ClientName("client-unnamed", null)));
     final CollectionDAO collections = mock(CollectionDAO.class);
     when(collections.mcpConnectionDAO()).thenReturn(connections);
 
@@ -84,7 +86,10 @@ class McpConnectionServiceTest {
 
     assertThat(rows)
         .extracting(McpConnection::getClientId, McpConnection::getClientName)
-        .containsExactly(tuple("client-1", "Claude"), tuple("client-gone", "Cursor"));
+        .containsExactly(
+            tuple("client-1", "Claude"),
+            tuple("client-gone", "Cursor"),
+            tuple("client-unnamed", "Zed"));
   }
 
   @Test
@@ -95,7 +100,8 @@ class McpConnectionServiceTest {
             List.of(
                 new CallGroup("bob", "Cursor", "PersonalAccessToken", null, null, 1L, 30L, 7),
                 recordedBefore("bob", "Cursor", 1L, 20L, 2),
-                new CallGroup("bob", null, "Bot", null, "ingestion-bot", 1L, 10L, 4)));
+                new CallGroup("bob", null, "Bot", null, "ingestion-bot", 1L, 10L, 4),
+                new CallGroup("bob", "Cursor", "Bot", null, "ingestion-bot", 1L, 5L, 3)));
     when(connections.listUserFacts(anyList(), anyString(), anyString(), anyString(), anyInt()))
         .thenReturn(
             List.of(
@@ -113,13 +119,15 @@ class McpConnectionServiceTest {
         .extracting(
             McpConnection::getUserName,
             McpConnection::getKind,
+            McpConnection::getClientName,
             McpConnection::getBotName,
             McpConnection::getCalls,
             McpConnection::getHasPersonalAccessTokens)
         .containsExactly(
-            tuple("bob", ConnectionKind.PERSONAL_ACCESS_TOKEN, null, 7, true),
-            tuple("bob", ConnectionKind.UNKNOWN, null, 2, true),
-            tuple("bob", ConnectionKind.BOT, "ingestion-bot-entity", 4, null));
+            tuple("bob", ConnectionKind.PERSONAL_ACCESS_TOKEN, "Cursor", null, 7, true),
+            tuple("bob", ConnectionKind.UNKNOWN, "Cursor", null, 2, true),
+            tuple("bob", ConnectionKind.BOT, null, "ingestion-bot-entity", 4, null),
+            tuple("bob", ConnectionKind.BOT, "Cursor", "ingestion-bot-entity", 3, null));
   }
 
   @Test

@@ -71,7 +71,8 @@ public class McpConnectionService {
     this.grants = grants;
   }
 
-  private record Key(String userName, ConnectionKind kind, String client) {}
+  /** A bot's calls as a user keep the client label too, so two clients stay two rows. */
+  private record Key(String userName, ConnectionKind kind, String client, String label) {}
 
   /** One page of connections over the window, most recently seen first. */
   public McpConnectionList list(
@@ -155,7 +156,8 @@ public class McpConnectionService {
           case BOT -> row.getBotName();
           default -> row.getClientName();
         };
-    return new Key(normalized(row.getUserName()), row.getKind(), client);
+    final String label = row.getKind() == ConnectionKind.BOT ? row.getClientName() : null;
+    return new Key(normalized(row.getUserName()), row.getKind(), client, label);
   }
 
   /** Two spellings of one user's name on one client: the earliest sign-in, the latest refresh. */
@@ -238,6 +240,8 @@ public class McpConnectionService {
         connections
             .listClientNames(ended.stream().map(McpConnection::getClientId).distinct().toList())
             .stream()
+            // Registration does not require a name; an unnamed client keeps its calls' label.
+            .filter(client -> client.clientName() != null)
             .collect(Collectors.toMap(ClientName::clientId, ClientName::clientName, (a, b) -> a));
     ended.forEach(
         row -> row.setClientName(names.getOrDefault(row.getClientId(), row.getClientName())));
