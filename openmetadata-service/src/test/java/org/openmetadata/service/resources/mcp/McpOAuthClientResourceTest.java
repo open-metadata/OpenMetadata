@@ -36,12 +36,33 @@ class McpOAuthClientResourceTest {
   void adminInventoryContainsNoCredentials() {
     Authorizer authorizer = mock(Authorizer.class);
     OAuthDAOs.OAuthClientDAO dao = mock(OAuthDAOs.OAuthClientDAO.class);
-    when(dao.listClients("", 100))
+    when(dao.listClients("", 101))
         .thenReturn(List.of(new OAuthClient().withClientId("client").withIssuedAt(1L)));
+    when(dao.countClients()).thenReturn(1);
     var result =
         new McpOAuthClientResource(authorizer, dao).list(mock(SecurityContext.class), "", 100);
-    assertThat(result).extracting(OAuthClient::getClientId).containsExactly("client");
+    assertThat(result.getData()).extracting(OAuthClient::getClientId).containsExactly("client");
+    assertThat(result.getPaging().getAfter()).isNull();
+    assertThat(result.getPaging().getTotal()).isEqualTo(1);
     assertThat(JsonUtils.pojoToJson(result)).doesNotContain("secret", "token");
+  }
+
+  @Test
+  void pageCarriesTheCountAndThePlainNextCursorOnlyWhenMoreFollow() {
+    final OAuthDAOs.OAuthClientDAO dao = mock(OAuthDAOs.OAuthClientDAO.class);
+    when(dao.listClients("a", 3))
+        .thenReturn(
+            List.of(
+                new OAuthClient().withClientId("b"),
+                new OAuthClient().withClientId("c"),
+                new OAuthClient().withClientId("d")));
+    when(dao.countClients()).thenReturn(7);
+    final var page =
+        new McpOAuthClientResource(mock(Authorizer.class), dao)
+            .list(mock(SecurityContext.class), "a", 2);
+    assertThat(page.getData()).extracting(OAuthClient::getClientId).containsExactly("b", "c");
+    assertThat(page.getPaging().getAfter()).isEqualTo("c");
+    assertThat(page.getPaging().getTotal()).isEqualTo(7);
   }
 
   @Test

@@ -97,6 +97,7 @@ import org.openmetadata.service.jdbi3.PipelineRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.RestUtil;
 
 /**
  * Integration tests for Pipeline entity operations.
@@ -296,6 +297,20 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         Exception.class,
         () -> createEntity(request),
         "Creating pipeline with invalid task name should fail");
+  }
+
+  @Test
+  void post_pipelineWithEmptyTaskName_400(TestNamespace ns) {
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+
+    CreatePipeline request = new CreatePipeline();
+    request.setName(ns.prefix("pipeline_empty_task_name"));
+    request.setService(service.getFullyQualifiedName());
+    request.setTasks(List.of(new Task().withName("")));
+
+    InvalidRequestException rejected =
+        assertThrows(InvalidRequestException.class, () -> createEntity(request));
+    assertEquals(400, rejected.getStatusCode());
   }
 
   @Test
@@ -861,6 +876,69 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     firstPage.getData().forEach(summary -> actualIds.add(summary.getPipelineId()));
     secondPage.getData().forEach(summary -> actualIds.add(summary.getPipelineId()));
     assertEquals(expectedIds, actualIds);
+  }
+
+  @Test
+  void get_pipelineSummariesBeforeCursorReturnsPreviousPage_200_OK(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    String namePrefix = ns.prefix("pipeline_summary_before");
+    for (int i = 0; i < 3; i++) {
+      createEntity(
+          new CreatePipeline()
+              .withName(namePrefix + "_" + i)
+              .withService(service.getFullyQualifiedName()));
+    }
+
+    ResultList<PipelineSummary> firstPage =
+        listPipelineSummaries(client, service.getName(), namePrefix, 1, null);
+    ResultList<PipelineSummary> secondPage =
+        listPipelineSummaries(
+            client, service.getName(), namePrefix, 1, firstPage.getPaging().getAfter());
+    ResultList<PipelineSummary> thirdPage =
+        listPipelineSummaries(
+            client, service.getName(), namePrefix, 1, secondPage.getPaging().getAfter());
+    assertNotNull(thirdPage.getPaging().getBefore());
+
+    ResultList<PipelineSummary> previousPage =
+        listPipelineSummaries(
+            client, service.getName(), namePrefix, 1, thirdPage.getPaging().getBefore(), null);
+
+    assertEquals(1, previousPage.getData().size());
+    assertEquals(
+        secondPage.getData().get(0).getPipelineId(), previousPage.getData().get(0).getPipelineId());
+    assertEquals(secondPage.getPaging().getBefore(), previousPage.getPaging().getBefore());
+    assertEquals(secondPage.getPaging().getAfter(), previousPage.getPaging().getAfter());
+
+    ResultList<PipelineSummary> invalidBefore =
+        listPipelineSummaries(client, service.getName(), namePrefix, 1, "not-a-cursor", null);
+    assertEquals(
+        firstPage.getData().get(0).getPipelineId(), invalidBefore.getData().get(0).getPipelineId());
+
+    ResultList<PipelineSummary> negativeBefore =
+        listPipelineSummaries(
+            client, service.getName(), namePrefix, 1, RestUtil.encodeCursor("-1"), null);
+    assertEquals(
+        firstPage.getData().get(0).getPipelineId(),
+        negativeBefore.getData().get(0).getPipelineId());
+
+    InvalidRequestException bothCursors =
+        assertThrows(
+            InvalidRequestException.class,
+            () ->
+                listPipelineSummaries(
+                    client,
+                    service.getName(),
+                    namePrefix,
+                    1,
+                    thirdPage.getPaging().getBefore(),
+                    firstPage.getPaging().getAfter()));
+    assertEquals(400, bothCursors.getStatusCode());
+    assertTrue(
+        bothCursors
+            .getResponseBody()
+            .contains("Only one of before or after query parameter allowed"),
+        bothCursors.getResponseBody());
   }
 
   @Test
@@ -2272,6 +2350,45 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             .map(PipelineStatus::getTimestamp)
             .toList());
 
+    // Previous from the last page reads the middle page back, as the Executions tab pages; the
+    // first page offers no Previous and the last no Next.
+    ResultList<PipelineStatus> first =
+        listPipelineStatuses(client, fqn, startTs, endTs, "&limit=4");
+    assertNull(first.getPaging().getBefore());
+    assertNotNull(first.getPaging().getAfter(), "the first page offers Next");
+    ResultList<PipelineStatus> middle =
+        listPipelineStatuses(
+            client,
+            fqn,
+            startTs,
+            endTs,
+            "&limit=4&after=" + encodeQueryValue(first.getPaging().getAfter()));
+    assertNotNull(middle.getPaging().getBefore(), "the middle page offers Previous");
+    assertNotNull(middle.getPaging().getAfter(), "the middle page offers Next");
+    ResultList<PipelineStatus> last =
+        listPipelineStatuses(
+            client,
+            fqn,
+            startTs,
+            endTs,
+            "&limit=4&after=" + encodeQueryValue(middle.getPaging().getAfter()));
+    assertEquals(
+        List.of(baseTime + 3000, baseTime + 2000, baseTime + 1000, baseTime), timestamps(last));
+    assertNull(last.getPaging().getAfter());
+    assertNotNull(last.getPaging().getBefore(), "the last page offers Previous");
+    assertEquals(
+        List.of(baseTime + 7000, baseTime + 6000, baseTime + 5000, baseTime + 4000),
+        timestamps(middle));
+    assertEquals(
+        timestamps(middle),
+        timestamps(
+            listPipelineStatuses(
+                client,
+                fqn,
+                startTs,
+                endTs,
+                "&limit=4&before=" + encodeQueryValue(last.getPaging().getBefore()))));
+
     ResultList<PipelineStatus> totalOnly =
         listPipelineStatuses(client, fqn, startTs, endTs, "&limit=0");
     assertTrue(totalOnly.getData().isEmpty());
@@ -2556,8 +2673,20 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
 
   private ResultList<PipelineSummary> listPipelineSummaries(
       OpenMetadataClient client, String service, String search, int limit, String after) {
+    return listPipelineSummaries(client, service, search, limit, null, after);
+  }
+
+  private ResultList<PipelineSummary> listPipelineSummaries(
+      OpenMetadataClient client,
+      String service,
+      String search,
+      int limit,
+      String before,
+      String after) {
+    final String beforeParam = before == null ? "" : "&before=" + encodeQueryValue(before);
     final String afterParam = after == null ? "" : "&after=" + encodeQueryValue(after);
-    return listPipelineSummaries(client, service, search, "&limit=" + limit + afterParam);
+    return listPipelineSummaries(
+        client, service, search, "&limit=" + limit + beforeParam + afterParam);
   }
 
   private ResultList<PipelineSummary> listPipelineSummaries(
@@ -2619,6 +2748,10 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
             .formatted(encodeQueryValue(fqn), startTs, endTs, query);
     String response = client.getHttpClient().executeForString(HttpMethod.GET, path, null);
     return JsonUtils.readValue(response, new TypeReference<ResultList<PipelineStatus>>() {});
+  }
+
+  private static List<Long> timestamps(ResultList<PipelineStatus> page) {
+    return page.getData().stream().map(PipelineStatus::getTimestamp).toList();
   }
 
   private String encodeQueryValue(String value) {

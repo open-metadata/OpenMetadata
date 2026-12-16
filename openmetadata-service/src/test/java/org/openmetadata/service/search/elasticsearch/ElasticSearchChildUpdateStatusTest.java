@@ -86,16 +86,57 @@ class ElasticSearchChildUpdateStatusTest {
   }
 
   @Test
-  void versionConflictsAreNotAFailure() {
+  void aTaskThatSkippedDocumentsOnVersionConflictsIsIncompleteAndReplayable() {
     ChildUpdateStatus status =
         statusOf(
             """
-            {"completed": true, %s, "response": {"updated": 2, "version_conflicts": 1,
+            {"completed": true, %s, "response": {"updated": 2, "version_conflicts": 3,
+              "timed_out": false, "failures": []}}"""
+                .formatted(TASK));
+
+    assertTrue(status.failed());
+    assertTrue(status.replayable(), status.failure());
+    assertTrue(status.failure().contains("3 version conflict"), status.failure());
+  }
+
+  @Test
+  void aTaskWithoutVersionConflictsSucceeded() {
+    ChildUpdateStatus status =
+        statusOf(
+            """
+            {"completed": true, %s, "response": {"updated": 3, "version_conflicts": 0,
               "timed_out": false, "failures": []}}"""
                 .formatted(TASK));
 
     assertTrue(status.finished());
     assertFalse(status.failed());
+  }
+
+  @Test
+  void aTaskThatTimedOutFails() {
+    ChildUpdateStatus status =
+        statusOf(
+            """
+            {"completed": true, %s, "response": {"updated": 1, "version_conflicts": 0,
+              "timed_out": true, "failures": []}}"""
+                .formatted(TASK));
+
+    assertTrue(status.failed());
+    assertTrue(status.failure().contains("timed out"), status.failure());
+  }
+
+  @Test
+  void aTaskCancelledBeforeItFinishedIsIncompleteAndReplayable() {
+    ChildUpdateStatus status =
+        statusOf(
+            """
+            {"completed": true, %s, "response": {"updated": 1, "version_conflicts": 0,
+              "timed_out": false, "canceled": "by user request", "failures": []}}"""
+                .formatted(TASK));
+
+    assertTrue(status.failed());
+    assertTrue(status.replayable(), status.failure());
+    assertTrue(status.failure().contains("cancelled: by user request"), status.failure());
   }
 
   @Test
