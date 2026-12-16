@@ -54,12 +54,14 @@ from metadata.generated.schema.type.basic import (
     FullyQualifiedEntityName,
     Markdown,
     SourceUrl,
+    Timestamp,
 )
 from metadata.generated.schema.type.entityLineage import ColumnLineage, LineageDetails
 from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.filterPattern import FilterPattern
+from metadata.generated.schema.type.lifeCycle import AccessDetails, LifeCycle
 from metadata.ingestion.api.delete import SourceListing
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -72,6 +74,7 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.progress.modes import ProgressMode
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardServiceSource
+from metadata.ingestion.source.dashboard.powerbi.client import RefreshHistoryIssue
 from metadata.ingestion.source.dashboard.powerbi.constants import (
     BIGQUERY_QUERY_EXPRESSION_KW,
     DATABRICKS_QUERY_EXPRESSION_KW,
@@ -126,6 +129,8 @@ from metadata.utils.logger import ingestion_logger
 logger = ingestion_logger()
 
 ListedItemT = TypeVar("ListedItemT")
+
+REFRESH_HISTORY_STATUS = "Power BI refresh history"
 
 
 @dataclass(frozen=True)
@@ -200,6 +205,7 @@ class PowerbiSource(DashboardServiceSource):
         self.pagination_entity_per_page = min(100, self.service_connection.pagination_entity_per_page)
         self.datamodel_file_mappings = []
         self.state = WorkspaceState()
+        self._reported_refresh_history_issues: set[RefreshHistoryIssue] = set()
         if self.source_config.includeMetrics and not self.source_config.includeDataModels:
             logger.warning(
                 "includeMetrics is enabled but includeDataModels is disabled: measures are read "
@@ -979,6 +985,24 @@ class PowerbiSource(DashboardServiceSource):
         self.state.set_filtered_datamodels(filtered)
         return filtered
 
+    def _source_update_lifecycle(self, workspace_id: str, dataset: Dataset) -> LifeCycle | None:
+        """The model's latest successful refresh, recorded as its update at the source."""
+        if not dataset.keeps_refresh_history:
+            return None
+        read = self.client.api_client.fetch_dataset_last_successful_refresh(workspace_id, dataset.id)
+        if read.issue is RefreshHistoryIssue.UNSUPPORTED:
+            # A DirectQuery model the listing did not flag answers 415; that is expected, not a failure.
+            logger.debug("%s", read.detail)
+        elif read.issue is not None:
+            logger.warning("%s", read.detail)
+            if read.issue not in self._reported_refresh_history_issues:
+                # One entry per kind keeps the run summary readable; the log names every model.
+                self._reported_refresh_history_issues.add(read.issue)
+                self.status.warning(REFRESH_HISTORY_STATUS, read.detail)
+        if read.completed_at is None:
+            return None
+        return LifeCycle(updated=AccessDetails(timestamp=Timestamp(read.completed_at)))
+
     def yield_datamodel(self, dashboard_details: Group) -> Iterable[Either[CreateDashboardDataModelRequest]]:
         """
         Get All the Powerbi Datasets
@@ -999,13 +1023,12 @@ class PowerbiSource(DashboardServiceSource):
             return
         for dataset in datasets:
             try:
+                life_cycle = None
                 if isinstance(dataset, Dataset):
                     data_model_type = DataModelType.PowerBIDataModel.value
                     datamodel_columns = self._get_column_info(dataset)
-                    source_url = self._get_dataset_url(
-                        workspace_id=self.context.get().workspace.id,  # pyright: ignore[reportAttributeAccessIssue]
-                        dataset_id=dataset.id,
-                    )
+                    source_url = self._get_dataset_url(workspace_id=dashboard_details.id, dataset_id=dataset.id)
+                    life_cycle = self._source_update_lifecycle(dashboard_details.id, dataset)
                 elif isinstance(dataset, Dataflow):
                     data_model_type = DataModelType.PowerBIDataFlow.value
                     datamodel_columns = []
@@ -1045,6 +1068,7 @@ class PowerbiSource(DashboardServiceSource):
                     project=self.get_project_name(dashboard_details=dataset),
                     owners=self.get_owner_ref(dashboard_details=dataset),
                     sourceUrl=SourceUrl(source_url),
+                    lifeCycle=life_cycle,
                 )
                 yield Either(right=data_model_request)  # pyright: ignore[reportCallIssue]
                 self.register_record_datamodel(datamodel_request=data_model_request)
