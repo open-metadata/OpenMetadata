@@ -328,6 +328,20 @@ class CsvEntityDiffTest {
   }
 
   @Test
+  void test_isUnchangedDetectsAnInheritedDomainSetDirectly() {
+    final EntityReference inherited =
+        new EntityReference().withId(UUID.randomUUID()).withType("domain").withInherited(true);
+    final EntityReference direct =
+        new EntityReference().withId(inherited.getId()).withType("domain");
+    final Table stored = new Table().withName("orders").withDomains(List.of(inherited));
+
+    assertFalse(
+        CsvEntityDiff.isUnchanged(
+            stored, new Table().withName("orders").withDomains(List.of(direct))));
+    assertTrue(CsvEntityDiff.isUnchanged(stored, new Table().withName("orders")));
+  }
+
+  @Test
   void test_isUnchangedDetectsAnInheritedReferenceAddedToAnotherField() {
     final EntityReference inheritedOwner =
         new EntityReference().withId(UUID.randomUUID()).withType("user").withInherited(true);

@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -42,6 +43,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
@@ -130,6 +133,7 @@ public class DatabaseHierarchyCsvImportIT {
           "sourceUrl",
           "domains");
   private static final int NOT_FOUND = 404;
+  private static final String ORDERS = "orders";
 
   @Test
   void test_serviceImportCreatesHierarchyWithEveryField(final TestNamespace ns) throws IOException {
@@ -212,6 +216,70 @@ public class DatabaseHierarchyCsvImportIT {
       CustomPropertyTestSupport.removeProperty(client, "database", keyed);
       CustomPropertyTestSupport.removeProperty(client, "database", tagged);
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void test_importKeepsADomainSetToTheInheritedOne(final boolean recursive, final TestNamespace ns)
+      throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Domain domain = createDomain(client, ns);
+    final DatabaseSchema schema = createSchema(client, createDatabase(client, ns), ns);
+    schema.setDomains(List.of(domain.getEntityReference()));
+    client.databaseSchemas().update(schema.getId(), schema);
+    final Table table = createTable(client, schema.getFullyQualifiedName(), ORDERS);
+
+    importEdited(
+        client.databaseSchemas(),
+        schema.getFullyQualifiedName(),
+        recursive,
+        ORDERS,
+        Map.of("domains", List.of(domain.getFullyQualifiedName())));
+
+    final List<EntityReference> stored =
+        client.tables().getByName(table.getFullyQualifiedName(), "domains").getDomains();
+    assertEquals(List.of(domain.getId()), stored.stream().map(EntityReference::getId).toList());
+    assertFalse(Boolean.TRUE.equals(stored.getFirst().getInherited()));
+  }
+
+  /** Imports only the exported row called {@code name}, once per value of each edited column. */
+  private static void importEdited(
+      final EntityServiceBase<?> api,
+      final String parent,
+      final boolean recursive,
+      final String name,
+      final Map<String, List<String>> edits)
+      throws IOException {
+    final String exported = api.exportCsv(parent, recursive);
+    final List<String> header = headerOf(exported);
+    final List<String> row =
+        recordsOf(exported).stream()
+            .filter(cells -> name.equals(cells.getFirst()))
+            .findFirst()
+            .orElseThrow();
+    final List<List<String>> rows = new ArrayList<>();
+    edits.forEach(
+        (column, values) ->
+            values.forEach(
+                value -> {
+                  final List<String> edited = new ArrayList<>(row);
+                  edited.set(header.indexOf(column), value);
+                  rows.add(edited);
+                }));
+    final CsvImportResult result =
+        JsonUtils.readValue(
+            api.importCsv(parent, csvOf(header, rows), false, recursive), CsvImportResult.class);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+  }
+
+  private static Domain createDomain(final OpenMetadataClient client, final TestNamespace ns) {
+    return client
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.shortPrefix("csv_dom"))
+                .withDomainType(DomainType.AGGREGATE)
+                .withDescription("CSV import keeps data products"));
   }
 
   @Test
@@ -726,14 +794,7 @@ public class DatabaseHierarchyCsvImportIT {
       throws IOException {
     final OpenMetadataClient client = SdkClients.adminClient();
     final DatabaseSchema schema = createSchema(client, createDatabase(client, ns), ns);
-    final Domain domain =
-        client
-            .domains()
-            .create(
-                new CreateDomain()
-                    .withName(ns.shortPrefix("csv_dom"))
-                    .withDomainType(DomainType.AGGREGATE)
-                    .withDescription("CSV import keeps data products"));
+    final Domain domain = createDomain(client, ns);
     final DataProduct product =
         client
             .dataProducts()

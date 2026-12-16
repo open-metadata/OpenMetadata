@@ -60,6 +60,7 @@ public final class CsvEntityDiff {
   private static final String CERTIFICATION = "certification";
   private static final String TAG_LABEL = "tagLabel";
   private static final String EXTENSION = "extension";
+  private static final String DOMAINS_PATH = "/domains";
   private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
 
   private CsvEntityDiff() {}
@@ -68,7 +69,8 @@ public final class CsvEntityDiff {
    * A stored entity's comparable form, captured before an import mutates the entity in place.
    * {@code inheritedReferences} are the stored side's inherited references, keyed by the field
    * they sit in: an export writes them as plain cells, so the same reference coming back in that
-   * field is not an edit, while the same reference added to another field is.
+   * field is not an edit, while the same reference added to another field is. Inherited domains are
+   * left out: an export writes them as a blank cell, so a filled one is always an edit.
    */
   public record Baseline(
       Class<?> entityClass, JsonNode comparable, Set<String> inheritedReferences) {
@@ -248,7 +250,7 @@ public final class CsvEntityDiff {
 
   private static void collectInheritedReferences(
       final JsonNode node, final String path, final Set<String> found) {
-    if (isReference(node) && isInherited(node)) {
+    if (isReference(node) && isInherited(node) && !DOMAINS_PATH.equals(path)) {
       found.add(scopedKey(path, referenceKey(node)));
     } else if (node.isObject()) {
       node.properties()

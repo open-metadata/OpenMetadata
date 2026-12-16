@@ -1,7 +1,8 @@
 # A recursive CSV import groups each table's rows and stores large results compressed
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-07 (initial) · v2 2026-12-10 (test case import visibility)
+- **Revisions:** v1 2026-12-07 (initial) · v2 2026-12-10 (test case import visibility) ·
+  v3 2026-12-16 (what counts as an unchanged row)
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `CsvRecordOrdererTest`, `CsvBatchBoundaryTest`, `CsvImportPerformanceTest` (one patch per
   edited table, original row order in the results), `EntityCsvImportLoopTest` (cancel after the
@@ -84,3 +85,10 @@ old display names even after the next automatic refresh. Test case imports now r
 case index once after flushing all batched updates, including successful edits in a partially
 successful import. Individual batches still use `refresh=false`. If the final refresh fails, the
 server logs the failure and returns the row results for the edits already committed.
+
+### v3 2026-12-16 — what counts as an unchanged row
+
+- **Custom properties** are compared as stored, as "Unchanged rows" above now says.
+- **Inherited domains** are the one inherited value an export leaves blank. A domain in a row is
+  therefore always an edit, even when it names the domain the entity inherits: it is stored as the
+  entity's own and no longer follows the parent.
