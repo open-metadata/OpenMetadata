@@ -74,7 +74,6 @@ const MarketplaceSearchResults = ({
 
   const incompleteAlert = isIncomplete ? (
     <Alert
-      className="tw:m-2"
       data-testid="incomplete-search-results-alert"
       title={t('message.search-results-may-be-incomplete')}
       variant="warning"
@@ -84,7 +83,7 @@ const MarketplaceSearchResults = ({
   if (dataProducts.length === 0 && domains.length === 0) {
     return (
       <div className="marketplace-search-results p-md">
-        {incompleteAlert}
+        {incompleteAlert && <div className="tw:mb-2">{incompleteAlert}</div>}
         <Typography as="span" className="tw:text-sm tw:text-text-tertiary">
           {t('label.no-data-found')}
         </Typography>
@@ -94,7 +93,9 @@ const MarketplaceSearchResults = ({
 
   return (
     <div className="marketplace-search-results">
-      {incompleteAlert}
+      {incompleteAlert && (
+        <div className="tw:px-3 tw:pt-3">{incompleteAlert}</div>
+      )}
       {dataProducts.length > 0 && (
         <div className="search-result-section">
           <Typography as="span" className="search-result-section-title">
