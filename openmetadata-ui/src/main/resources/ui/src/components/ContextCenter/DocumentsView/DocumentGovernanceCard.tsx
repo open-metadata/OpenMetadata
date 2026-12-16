@@ -13,15 +13,15 @@
 
 import { Box, Card, Owner, Typography } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
-import classNames from 'classnames';
 import { compare } from 'fast-json-patch';
 import { differenceBy } from 'lodash';
 import { FC, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DOCUMENT_LINKABLE_ASSET_QUERY_FILTER } from '../../../constants/ContextCenter.constants';
 import {
-  SUMMARY_SECTION_CLASS_NAME,
-  SUMMARY_SECTION_HEADER_CLASS_NAME,
+  OWNERS_CONTENT_CLASS_NAME,
+  OWNERS_HEADER_CLASS_NAME,
+  OWNERS_SECTION_CLASS_NAME,
 } from '../../../constants/EntitySummaryPanelUtils.constant';
 import { EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
@@ -184,16 +184,8 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
     <>
       <Card className="tw:shrink-0" data-testid="document-governance-card">
         <Box className="tw:py-4" direction="col" gap={4}>
-          <div
-            className={classNames(
-              'owners-section',
-              SUMMARY_SECTION_CLASS_NAME
-            )}>
-            <div
-              className={classNames(
-                'owners-header',
-                SUMMARY_SECTION_HEADER_CLASS_NAME
-              )}>
+          <div className={OWNERS_SECTION_CLASS_NAME}>
+            <div className={OWNERS_HEADER_CLASS_NAME}>
               <Typography size="text-xs" weight="semibold">
                 {t('label.owner-plural')}
               </Typography>
@@ -210,7 +202,7 @@ const DocumentGovernanceCard: FC<DocumentGovernanceCardProps> = ({
                 />
               )}
             </div>
-            <div className="owners-content tw:px-3.5">
+            <div className={OWNERS_CONTENT_CLASS_NAME}>
               <Owner
                 hasPermission={canEditOwners}
                 isCompactView={false}
