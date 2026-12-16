@@ -382,7 +382,13 @@ describe('Context Center article page', suiteTimeout(120_000), () => {
     await expect.element(extract).toHaveTextContent('Extract');
     await expect.element(extract).toBeDisabled();
 
-    await userEvent.hover(extract.element().parentElement as HTMLElement);
+    // Opened by keyboard focus, not hover: React Aria shows a tooltip on keyboard
+    // focus at once, while a hover depends on pointer state left by earlier steps.
+    const trigger = extract.element().parentElement as HTMLElement;
+    trigger.focus();
+    await userEvent.keyboard('{Shift>}{Tab}{/Shift}{Tab}');
+
+    expect(document.activeElement).toBe(trigger);
 
     await expect
       .element(
