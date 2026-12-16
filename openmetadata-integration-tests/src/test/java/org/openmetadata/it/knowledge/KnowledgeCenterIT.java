@@ -50,6 +50,8 @@ import org.openmetadata.service.Entity;
 @ExtendWith(TestNamespaceExtension.class)
 public class KnowledgeCenterIT {
 
+  // SdkClients.dataConsumerClient() signs in as this user.
+  private static final String DATA_CONSUMER_NAME = "data-consumer";
   private static final String KC_PATH = "v1/contextCenter/pages";
 
   private Page createPage(RestClient rest, CreatePage request) throws HttpResponseException {
@@ -357,8 +359,8 @@ public class KnowledgeCenterIT {
             .getHttpClient()
             .execute(HttpMethod.PATCH, "/" + KC_PATH + "/" + article.getId(), bodyEdit, Page.class);
 
-    String editor = edited.getUpdatedBy();
-    assertFalse("admin".equals(editor), "the edit is the data consumer's");
+    String editor = DATA_CONSUMER_NAME;
+    assertEquals(editor, edited.getUpdatedBy(), "the edit is the data consumer's");
     assertTrue(
         getPage(rest, article.getId(), "editors").getEditors().stream()
             .anyMatch(ref -> editor.equals(ref.getName())),

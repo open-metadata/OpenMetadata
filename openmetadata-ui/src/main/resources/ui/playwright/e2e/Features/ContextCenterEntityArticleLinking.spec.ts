@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { expect, Page } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import { KnowledgeCenterResponseDataType } from '../../support/entity/KnowledgeCenter.interface';
 import { TableClass } from '../../support/entity/TableClass';
 import { createNewPage, uuid } from '../../utils/common';
@@ -52,68 +51,63 @@ test.describe('Link Context Center articles from an entity page', () => {
     await afterAction();
   });
 
-  test(
-    'admin links and unlinks an article from the table widget',
-    migratedTo.split(
-      'src/components/KnowledgeCenter/KnowledgePages/KnowledgePages.browser.test.tsx',
-      'KnowledgeCenterIT#testUsageLinksAndUnlinksAnArticleToAnAsset'
-    ),
-    async ({ page }) => {
-      test.slow();
+  test('admin links and unlinks an article from the table widget', async ({
+    page,
+  }) => {
+    test.slow();
 
-      const widget = page.getByTestId('knowledge-center');
-      const articleLink = widget
-        .getByTestId('page-link')
-        .filter({ hasText: article.displayName });
+    const widget = page.getByTestId('knowledge-center');
+    const articleLink = widget
+      .getByTestId('page-link')
+      .filter({ hasText: article.displayName });
 
-      await test.step('empty widget is shown with an add action', async () => {
-        await table.visitEntityPage(page);
-        await waitForAllLoadersToDisappear(page);
+    await test.step('empty widget is shown with an add action', async () => {
+      await table.visitEntityPage(page);
+      await waitForAllLoadersToDisappear(page);
 
-        await expect(widget).toBeVisible();
-        await expect(widget.getByTestId('edit-linked-articles')).toBeVisible();
-        await expect(articleLink).toHaveCount(0);
-      });
+      await expect(widget).toBeVisible();
+      await expect(widget.getByTestId('edit-linked-articles')).toBeVisible();
+      await expect(articleLink).toHaveCount(0);
+    });
 
-      await test.step('search and link the article from the popover', async () => {
-        const popover = page.locator('.article-picker-popover');
-        const row = popover.getByTestId(`tree-node-${article.id}`);
+    await test.step('search and link the article from the popover', async () => {
+      const popover = page.locator('.article-picker-popover');
+      const row = popover.getByTestId(`tree-node-${article.id}`);
 
-        await widget.getByTestId('edit-linked-articles').click();
-        await expect(popover).toBeVisible();
-        // The tree debounces search; the row showing up is the wait.
-        await popover.getByRole('textbox').fill(article.displayName);
-        await row.click();
+      await widget.getByTestId('edit-linked-articles').click();
+      await expect(popover).toBeVisible();
+      // The tree debounces search; the row showing up is the wait.
+      await popover.getByRole('textbox').fill(article.displayName);
+      await row.click();
 
-        const linkResponse = waitForUsageCall(page, 'PUT');
-        await popover.getByTestId('update-btn').click();
-        expect((await linkResponse).ok()).toBe(true);
+      const linkResponse = waitForUsageCall(page, 'PUT');
+      await popover.getByTestId('update-btn').click();
+      expect((await linkResponse).ok()).toBe(true);
 
-        await expect(articleLink).toBeVisible();
-      });
+      await expect(articleLink).toBeVisible();
+    });
 
-      await test.step('link persists after reload', async () => {
-        await page.reload();
-        await waitForAllLoadersToDisappear(page);
+    await test.step('link persists after reload', async () => {
+      await page.reload();
+      await waitForAllLoadersToDisappear(page);
 
-        await expect(articleLink).toBeVisible();
-      });
+      await expect(articleLink).toBeVisible();
+    });
 
-      await test.step('unlink the article from the popover', async () => {
-        const popover = page.locator('.article-picker-popover');
+    await test.step('unlink the article from the popover', async () => {
+      const popover = page.locator('.article-picker-popover');
 
-        await widget.getByTestId('edit-linked-articles').click();
-        await expect(popover).toBeVisible();
-        await popover.getByRole('textbox').fill(article.displayName);
-        await popover.getByTestId(`tree-node-${article.id}`).click();
+      await widget.getByTestId('edit-linked-articles').click();
+      await expect(popover).toBeVisible();
+      await popover.getByRole('textbox').fill(article.displayName);
+      await popover.getByTestId(`tree-node-${article.id}`).click();
 
-        const unlinkResponse = waitForUsageCall(page, 'DELETE');
-        await popover.getByTestId('update-btn').click();
-        expect((await unlinkResponse).ok()).toBe(true);
+      const unlinkResponse = waitForUsageCall(page, 'DELETE');
+      await popover.getByTestId('update-btn').click();
+      expect((await unlinkResponse).ok()).toBe(true);
 
-        await expect(articleLink).toHaveCount(0);
-        await expect(widget.getByTestId('edit-linked-articles')).toBeVisible();
-      });
-    }
-  );
+      await expect(articleLink).toHaveCount(0);
+      await expect(widget.getByTestId('edit-linked-articles')).toBeVisible();
+    });
+  });
 });

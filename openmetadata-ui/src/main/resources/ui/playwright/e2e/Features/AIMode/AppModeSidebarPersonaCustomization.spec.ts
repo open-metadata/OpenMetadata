@@ -13,6 +13,7 @@
 
 import { APIRequestContext, expect, Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import {
   APP_MODE_SIDEBAR_DEFAULT_NAV_KEYS,
   COLLATE_APP_MODE_SIDEBAR_DEFAULT_VISIBLE_NAV_KEYS,
@@ -26,7 +27,6 @@ import {
   toastNotification,
 } from '../../../utils/common';
 import { redirectToAiModeHomePage } from '../../Utils/appMode';
-import { migratedTo } from '../../../constant/migration';
 
 // Each test gets its own persona and user, so a test starts from the default
 // layout and nothing it saves can leak into another test. That keeps the tests

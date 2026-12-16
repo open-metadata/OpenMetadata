@@ -23,6 +23,7 @@
 
 import { expect, Page, Response } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { PersonaClass } from '../../../support/persona/PersonaClass';
 import { UserClass } from '../../../support/user/UserClass';
 import { performAdminLogin } from '../../../utils/admin';
@@ -43,7 +44,6 @@ import { waitForSearchIndexed } from '../../../utils/polling';
 import { waitForResponseWithStatus } from '../../../utils/waitHelpers';
 import { test } from '../../fixtures/pages';
 import { enableAiAppMode } from '../../Utils/appMode';
-import { migratedTo } from '../../../constant/migration';
 
 /**
  * The Home page customize route renders the real landing page, so every widget

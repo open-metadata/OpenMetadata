@@ -20,12 +20,12 @@
 
 import { expect, Page, Response } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { test as isolatedUserTest } from '../../../support/fixtures/isolatedUser';
 import { PersonaClass } from '../../../support/persona/PersonaClass';
 import { getWorkerAdminAPIContext, uuid } from '../../../utils/common';
 import { waitForResponseWithStatus } from '../../../utils/waitHelpers';
 import { redirectToAiModeHomePage } from '../../Utils/appMode';
-import { migratedTo } from '../../../constant/migration';
 
 const toPersonaReference = (persona: PersonaClass) => ({
   id: persona.responseData.id,

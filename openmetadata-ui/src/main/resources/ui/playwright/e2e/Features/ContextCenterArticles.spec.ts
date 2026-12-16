@@ -246,12 +246,72 @@ test.describe('Context Center Articles', () => {
     await redirectToHomePage(page);
   });
 
-  test(
-    'Empty article can be deleted immediately without polluting the list',
-    migratedTo.browser(
-      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
-    ),
-    async ({ page }) => {
+  test('Empty article can be deleted immediately without polluting the list', async ({
+    page,
+  }) => {
+    await navigateToArticles(page);
+
+    const createResPromise = page.waitForResponse(
+      '/api/v1/contextCenter/pages'
+    );
+    await createArticleFromButton(page);
+    const createRes = await createResPromise;
+    expect(createRes.status()).toBe(201);
+
+    await expect(page).toHaveURL(/\/context-center\/articles\//);
+    await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
+      ''
+    );
+
+    const fqn = getArticleFqnFromUrl(page);
+    await deletePage(page, false, fqn);
+
+    await expect(page).toHaveURL(/\/context-center\/articles$/);
+    await expect(page.getByTestId('knowledge-card-Untitled')).not.toBeVisible();
+  });
+
+  test('Article list basics and creation entrypoints', async ({ page }) => {
+    await test.step('dashboard create article redirects to detail page', async () => {
+      await navigateToDashboard(page);
+
+      const createResPromise = page.waitForResponse(
+        '/api/v1/contextCenter/pages'
+      );
+      await createArticleFromButton(page);
+      const createRes = await createResPromise;
+
+      expect(createRes.status()).toBe(201);
+      await expect(page).toHaveURL(/\/context-center\/articles\//);
+      await expect(
+        page.getByTestId('entity-header-display-name')
+      ).toBeVisible();
+      await cleanupCurrentArticle(page);
+    });
+
+    await test.step('dashboard view all articles opens article list', async () => {
+      await navigateToDashboard(page);
+      await page
+        .getByTestId('article-detail-card')
+        .getByRole('button', { name: 'View All Articles' })
+        .click();
+
+      await expect(page).toHaveURL(/\/context-center\/articles/);
+    });
+
+    await test.step('articles page renders header and create menu', async () => {
+      await navigateToArticles(page);
+
+      const header = page.getByTestId('context-center-header');
+      await expect(header).toBeVisible();
+      await expect(header.getByTestId('breadcrumb')).toBeVisible();
+      await expect(header.getByRole('heading')).toContainText('Articles');
+
+      await page.getByTestId('create-knowledge-page-btn').click();
+      await expect(page.getByTestId('create-article-btn')).toBeVisible();
+      await expect(page.getByTestId('create-quick-link-btn')).toBeVisible();
+    });
+
+    await test.step('articles list create article redirects to detail page', async () => {
       await navigateToArticles(page);
 
       const createResPromise = page.waitForResponse(
@@ -259,87 +319,15 @@ test.describe('Context Center Articles', () => {
       );
       await createArticleFromButton(page);
       const createRes = await createResPromise;
+
       expect(createRes.status()).toBe(201);
-
       await expect(page).toHaveURL(/\/context-center\/articles\//);
-      await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
-        ''
-      );
-
-      const fqn = getArticleFqnFromUrl(page);
-      await deletePage(page, false, fqn);
-
-      await expect(page).toHaveURL(/\/context-center\/articles$/);
       await expect(
-        page.getByTestId('knowledge-card-Untitled')
-      ).not.toBeVisible();
-    }
-  );
-
-  test(
-    'Article list basics and creation entrypoints',
-    migratedTo.browser(
-      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.list.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await test.step('dashboard create article redirects to detail page', async () => {
-        await navigateToDashboard(page);
-
-        const createResPromise = page.waitForResponse(
-          '/api/v1/contextCenter/pages'
-        );
-        await createArticleFromButton(page);
-        const createRes = await createResPromise;
-
-        expect(createRes.status()).toBe(201);
-        await expect(page).toHaveURL(/\/context-center\/articles\//);
-        await expect(
-          page.getByTestId('entity-header-display-name')
-        ).toBeVisible();
-        await cleanupCurrentArticle(page);
-      });
-
-      await test.step('dashboard view all articles opens article list', async () => {
-        await navigateToDashboard(page);
-        await page
-          .getByTestId('article-detail-card')
-          .getByRole('button', { name: 'View All Articles' })
-          .click();
-
-        await expect(page).toHaveURL(/\/context-center\/articles/);
-      });
-
-      await test.step('articles page renders header and create menu', async () => {
-        await navigateToArticles(page);
-
-        const header = page.getByTestId('context-center-header');
-        await expect(header).toBeVisible();
-        await expect(header.getByTestId('breadcrumb')).toBeVisible();
-        await expect(header.getByRole('heading')).toContainText('Articles');
-
-        await page.getByTestId('create-knowledge-page-btn').click();
-        await expect(page.getByTestId('create-article-btn')).toBeVisible();
-        await expect(page.getByTestId('create-quick-link-btn')).toBeVisible();
-      });
-
-      await test.step('articles list create article redirects to detail page', async () => {
-        await navigateToArticles(page);
-
-        const createResPromise = page.waitForResponse(
-          '/api/v1/contextCenter/pages'
-        );
-        await createArticleFromButton(page);
-        const createRes = await createResPromise;
-
-        expect(createRes.status()).toBe(201);
-        await expect(page).toHaveURL(/\/context-center\/articles\//);
-        await expect(
-          page.getByTestId('entity-header-display-name')
-        ).toBeVisible();
-        await cleanupCurrentArticle(page);
-      });
-    }
-  );
+        page.getByTestId('entity-header-display-name')
+      ).toBeVisible();
+      await cleanupCurrentArticle(page);
+    });
+  });
 
   test(
     'Article listing search filters, clears, and shows empty state',
@@ -432,60 +420,56 @@ test.describe('Context Center Articles', () => {
     });
   });
 
-  test(
-    'Article tags added on the article page are visible in the Explore right-panel summary',
-    migratedTo.split(
-      'src/test/browser/explore-right-panel/ExploreRightPanel.KnowledgeCenter.browser.test.tsx',
-      'KnowledgeCenterIT#testTagPatchReachesPageSearchDocument'
-    ),
-    async ({ page, browser }) => {
-      const { apiContext: setupContext, afterAction: setupAfterAction } =
-        await createNewPage(browser);
-      const article = await createArticleViaApi(setupContext, {
-        displayName: `CC Tag Panel Article ${uuid()}`,
-        name: `cc_tag_panel_article_${uuid()}`,
+  test('Article tags added on the article page are visible in the Explore right-panel summary', async ({
+    page,
+    browser,
+  }) => {
+    const { apiContext: setupContext, afterAction: setupAfterAction } =
+      await createNewPage(browser);
+    const article = await createArticleViaApi(setupContext, {
+      displayName: `CC Tag Panel Article ${uuid()}`,
+      name: `cc_tag_panel_article_${uuid()}`,
+    });
+    await setupAfterAction();
+
+    const tagDisplayName = 'Article';
+    const tagFqn = 'KnowledgeCenter.Article';
+
+    try {
+      await test.step('Add tag to article via the article page', async () => {
+        await navigateToArticle(page, article.fullyQualifiedName);
+        await updateTags(page, { tag: tagDisplayName, tagFqn });
       });
-      await setupAfterAction();
 
-      const tagDisplayName = 'Article';
-      const tagFqn = 'KnowledgeCenter.Article';
+      await test.step('Wait for search index to reflect the update', async () => {
+        const { apiContext, afterAction } = await getApiContext(page);
+        await waitForSearchIndexed(
+          apiContext,
+          article.fullyQualifiedName,
+          'page'
+        );
+        await afterAction();
+      });
 
-      try {
-        await test.step('Add tag to article via the article page', async () => {
-          await navigateToArticle(page, article.fullyQualifiedName);
-          await updateTags(page, { tag: tagDisplayName, tagFqn });
-        });
+      await test.step('Verify tag is visible in Explore right-panel summary', async () => {
+        await navigateToKCEntity(page, article.displayName);
 
-        await test.step('Wait for search index to reflect the update', async () => {
-          const { apiContext, afterAction } = await getApiContext(page);
-          await waitForSearchIndexed(
-            apiContext,
-            article.fullyQualifiedName,
-            'page'
-          );
-          await afterAction();
-        });
-
-        await test.step('Verify tag is visible in Explore right-panel summary', async () => {
-          await navigateToKCEntity(page, article.displayName);
-
-          const summaryPanel = page.locator(
-            '[data-testid="entity-summary-panel-container"]'
-          );
-          await expect(
-            summaryPanel
-              .locator('.tags-section, [class*="tags"]')
-              .getByText(tagDisplayName)
-          ).toBeVisible();
-        });
-      } finally {
-        const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
-          await createNewPage(browser);
-        await deleteArticleByFqn(cleanupContext, article.fullyQualifiedName);
-        await cleanupAfterAction();
-      }
+        const summaryPanel = page.locator(
+          '[data-testid="entity-summary-panel-container"]'
+        );
+        await expect(
+          summaryPanel
+            .locator('.tags-section, [class*="tags"]')
+            .getByText(tagDisplayName)
+        ).toBeVisible();
+      });
+    } finally {
+      const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
+        await createNewPage(browser);
+      await deleteArticleByFqn(cleanupContext, article.fullyQualifiedName);
+      await cleanupAfterAction();
     }
-  );
+  });
 
   test('Quick link lifecycle validates, creates, edits, and deletes from card', async ({
     page,
@@ -686,189 +670,179 @@ test.describe('Context Center Articles', () => {
     await afterAction();
   });
 
-  test(
-    'Data Products panel shows domain message when no domain and opens selector when domain present',
-    migratedTo.browser(
-      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.detail.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      test.slow();
+  test('Data Products panel shows domain message when no domain and opens selector when domain present', async ({
+    page,
+  }) => {
+    test.slow();
 
-      const dpArticleEntity = new KnowledgeCenterClass({
-        displayName: `CC DP Test ${uuid()}`,
+    const dpArticleEntity = new KnowledgeCenterClass({
+      displayName: `CC DP Test ${uuid()}`,
+    });
+    const { apiContext: createCtx, afterAction: createAfter } =
+      await getApiContext(page);
+    await dpArticleEntity.create(createCtx);
+    await createAfter();
+
+    try {
+      await test.step('No domain: + button is disabled and card shows informational message', async () => {
+        await navigateToArticle(
+          page,
+          dpArticleEntity.responseData.fullyQualifiedName
+        );
+
+        const dpContainer = page
+          .getByTestId('KnowledgePanel.DataProducts')
+          .getByTestId('data-products-container');
+
+        await expect(dpContainer).toContainText(
+          'Select a domain to add data product.'
+        );
       });
-      const { apiContext: createCtx, afterAction: createAfter } =
-        await getApiContext(page);
-      await dpArticleEntity.create(createCtx);
-      await createAfter();
 
-      try {
-        await test.step('No domain: + button is disabled and card shows informational message', async () => {
-          await navigateToArticle(
-            page,
-            dpArticleEntity.responseData.fullyQualifiedName
-          );
-
-          const dpContainer = page
-            .getByTestId('KnowledgePanel.DataProducts')
-            .getByTestId('data-products-container');
-
-          await expect(dpContainer).toContainText(
-            'Select a domain to add data product.'
-          );
-        });
-
-        await test.step('With domain: + opens selector and data product can be selected and saved', async () => {
-          const { apiContext: patchCtx, afterAction: patchAfter } =
-            await getApiContext(page);
-          await dpArticleEntity.patch(patchCtx, [
-            {
-              op: 'add',
-              path: '/domains',
-              value: [
-                {
-                  id: domain.responseData.id,
-                  type: 'domain',
-                  name: domain.responseData.name,
-                  fullyQualifiedName: domain.responseData.fullyQualifiedName,
-                },
-              ],
-            },
-          ]);
-          await patchAfter();
-
-          await navigateToArticle(
-            page,
-            dpArticleEntity.responseData.fullyQualifiedName
-          );
-
-          const dpContainer = page
-            .getByTestId('KnowledgePanel.DataProducts')
-            .getByTestId('data-products-container');
-
-          const addBtn = dpContainer.getByTestId('add-data-product');
-          await expect(addBtn).toBeEnabled();
-
-          const searchResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/search/query') &&
-              response.url().includes('dataProduct')
-          );
-          await addBtn.click();
-          await searchResponse;
-
-          const picker = page.getByTestId('drop-down-menu');
-          await expect(picker).toBeVisible();
-
-          await picker
-            .getByTestId(dataProduct.responseData.fullyQualifiedName ?? '')
-            .click();
-
-          const savePatch = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/contextCenter/pages/') &&
-              response.request().method() === 'PATCH'
-          );
-          await picker.getByTestId('update-btn').click();
-          await savePatch;
-          await waitForAllLoadersToDisappear(page);
-
-          await expect(
-            dpContainer.getByTestId(
-              `data-product-${dataProduct.responseData.fullyQualifiedName}`
-            )
-          ).toBeVisible();
-        });
-      } finally {
-        const { apiContext: cleanupCtx, afterAction: cleanupAfter } =
+      await test.step('With domain: + opens selector and data product can be selected and saved', async () => {
+        const { apiContext: patchCtx, afterAction: patchAfter } =
           await getApiContext(page);
-        await dpArticleEntity.delete(cleanupCtx);
-        await cleanupAfter();
-      }
-    }
-  );
+        await dpArticleEntity.patch(patchCtx, [
+          {
+            op: 'add',
+            path: '/domains',
+            value: [
+              {
+                id: domain.responseData.id,
+                type: 'domain',
+                name: domain.responseData.name,
+                fullyQualifiedName: domain.responseData.fullyQualifiedName,
+              },
+            ],
+          },
+        ]);
+        await patchAfter();
 
-  test(
-    'Removing a domain from an article sends a valid PATCH and clears the domain',
-    migratedTo.browser(
-      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.detail.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      test.slow();
+        await navigateToArticle(
+          page,
+          dpArticleEntity.responseData.fullyQualifiedName
+        );
 
-      const domainArticleEntity = new KnowledgeCenterClass({
-        displayName: `CC Domain Remove Test ${uuid()}`,
+        const dpContainer = page
+          .getByTestId('KnowledgePanel.DataProducts')
+          .getByTestId('data-products-container');
+
+        const addBtn = dpContainer.getByTestId('add-data-product');
+        await expect(addBtn).toBeEnabled();
+
+        const searchResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/search/query') &&
+            response.url().includes('dataProduct')
+        );
+        await addBtn.click();
+        await searchResponse;
+
+        const picker = page.getByTestId('drop-down-menu');
+        await expect(picker).toBeVisible();
+
+        await picker
+          .getByTestId(dataProduct.responseData.fullyQualifiedName ?? '')
+          .click();
+
+        const savePatch = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/contextCenter/pages/') &&
+            response.request().method() === 'PATCH'
+        );
+        await picker.getByTestId('update-btn').click();
+        await savePatch;
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(
+          dpContainer.getByTestId(
+            `data-product-${dataProduct.responseData.fullyQualifiedName}`
+          )
+        ).toBeVisible();
       });
-      const { apiContext: createCtx, afterAction: createAfter } =
+    } finally {
+      const { apiContext: cleanupCtx, afterAction: cleanupAfter } =
         await getApiContext(page);
-      await domainArticleEntity.create(createCtx);
-      await domainArticleEntity.patch(createCtx, [
-        {
-          op: 'add',
-          path: '/domains',
-          value: [
-            {
-              id: domain.responseData.id,
-              type: 'domain',
-              name: domain.responseData.name,
-              fullyQualifiedName: domain.responseData.fullyQualifiedName,
-            },
-          ],
-        },
-      ]);
-      await createAfter();
-
-      try {
-        await test.step('Domain appears in article header', async () => {
-          await navigateToArticle(
-            page,
-            domainArticleEntity.responseData.fullyQualifiedName
-          );
-          await expect(page.getByTestId('domain-link')).toBeVisible();
-        });
-
-        await test.step('Removing the domain sends a valid PATCH (200) and clears the header', async () => {
-          await page.getByTestId('edit-domain-btn').click();
-
-          const searchResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/search/query') &&
-              response
-                .url()
-                .includes(
-                  encodeURIComponent(domain.responseData.name as string)
-                )
-          );
-          await page
-            .getByTestId('domain-selectable-tree-search')
-            .fill(domain.responseData.name as string);
-          await searchResponse;
-
-          const domainTagSelector = page.getByTestId(
-            `tree-node-${domain.responseData.fullyQualifiedName}`
-          );
-          await domainTagSelector.waitFor({ state: 'visible' });
-
-          const removePatch = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/contextCenter/pages/') &&
-              response.request().method() === 'PATCH'
-          );
-          await domainTagSelector.click();
-          const removeResponse = await removePatch;
-
-          expect(removeResponse.status()).toBe(200);
-          await waitForAllLoadersToDisappear(page);
-          await expect(page.getByTestId('domain-link')).toHaveText('No Domain');
-        });
-      } finally {
-        const { apiContext: cleanupCtx, afterAction: cleanupAfter } =
-          await getApiContext(page);
-        await domainArticleEntity.delete(cleanupCtx);
-        await cleanupAfter();
-      }
+      await dpArticleEntity.delete(cleanupCtx);
+      await cleanupAfter();
     }
-  );
+  });
+
+  test('Removing a domain from an article sends a valid PATCH and clears the domain', async ({
+    page,
+  }) => {
+    test.slow();
+
+    const domainArticleEntity = new KnowledgeCenterClass({
+      displayName: `CC Domain Remove Test ${uuid()}`,
+    });
+    const { apiContext: createCtx, afterAction: createAfter } =
+      await getApiContext(page);
+    await domainArticleEntity.create(createCtx);
+    await domainArticleEntity.patch(createCtx, [
+      {
+        op: 'add',
+        path: '/domains',
+        value: [
+          {
+            id: domain.responseData.id,
+            type: 'domain',
+            name: domain.responseData.name,
+            fullyQualifiedName: domain.responseData.fullyQualifiedName,
+          },
+        ],
+      },
+    ]);
+    await createAfter();
+
+    try {
+      await test.step('Domain appears in article header', async () => {
+        await navigateToArticle(
+          page,
+          domainArticleEntity.responseData.fullyQualifiedName
+        );
+        await expect(page.getByTestId('domain-link')).toBeVisible();
+      });
+
+      await test.step('Removing the domain sends a valid PATCH (200) and clears the header', async () => {
+        await page.getByTestId('edit-domain-btn').click();
+
+        const searchResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/search/query') &&
+            response
+              .url()
+              .includes(encodeURIComponent(domain.responseData.name as string))
+        );
+        await page
+          .getByTestId('domain-selectable-tree-search')
+          .fill(domain.responseData.name as string);
+        await searchResponse;
+
+        const domainTagSelector = page.getByTestId(
+          `tree-node-${domain.responseData.fullyQualifiedName}`
+        );
+        await domainTagSelector.waitFor({ state: 'visible' });
+
+        const removePatch = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/contextCenter/pages/') &&
+            response.request().method() === 'PATCH'
+        );
+        await domainTagSelector.click();
+        const removeResponse = await removePatch;
+
+        expect(removeResponse.status()).toBe(200);
+        await waitForAllLoadersToDisappear(page);
+        await expect(page.getByTestId('domain-link')).toHaveText('No Domain');
+      });
+    } finally {
+      const { apiContext: cleanupCtx, afterAction: cleanupAfter } =
+        await getApiContext(page);
+      await domainArticleEntity.delete(cleanupCtx);
+      await cleanupAfter();
+    }
+  });
 
   test(
     'Recently viewed widget shows viewed articles',
@@ -1202,263 +1176,247 @@ test.describe('Context Center Articles', () => {
 
   // A Collate server runs with memory extraction on, so these states exist only on OSS.
   if (process.env.PLAYWRIGHT_IS_OSS) {
-    test(
-      'an article written while extraction is off offers an admin Extract, disabled with the reason, and offers a data consumer nothing',
-      migratedTo.browser(
-        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.detail.browser.test.tsx'
-      ),
-      async ({ page, browser, dataConsumerPage }) => {
-        test.slow();
-        const { apiContext, afterAction } = await createNewPage(browser);
-        const articleName = `cc_not_extracted_article_${uuid()}`;
+    test('an article written while extraction is off offers an admin Extract, disabled with the reason, and offers a data consumer nothing', async ({
+      page,
+      browser,
+      dataConsumerPage,
+    }) => {
+      test.slow();
+      const { apiContext, afterAction } = await createNewPage(browser);
+      const articleName = `cc_not_extracted_article_${uuid()}`;
+      try {
+        await expectMemoryExtractionOff(apiContext);
+        const article = await createArticleViaApi(apiContext, {
+          name: articleName,
+          displayName: `Not extracted ${uuid()}`,
+        });
+        const { neverExtracted } = await okJson<{ neverExtracted?: boolean }>(
+          await apiContext.get(
+            `/api/v1/contextCenter/pages/name/${encodeURIComponent(
+              article.fullyQualifiedName
+            )}`,
+            { params: { fields: 'neverExtracted' } }
+          ),
+          `Read whether ${article.fullyQualifiedName} was extracted`
+        );
+
+        expect(neverExtracted).toBe(true);
+
+        await navigateToArticle(page, article.fullyQualifiedName);
+        const panel = page.getByTestId('knowledge-page-right-panel');
+        await expect(panel.getByTestId('article-status-badge')).toHaveText(
+          'Not processed'
+        );
+        const extract = panel.getByTestId('memory-extraction-btn');
+        await expect(extract).toHaveText('Extract');
+        await expect(extract).toBeDisabled();
+        await expectMemoryExtractionOffTooltip(page);
+
+        await navigateToArticle(dataConsumerPage, article.fullyQualifiedName);
+        const consumerPanel = dataConsumerPage.getByTestId(
+          'knowledge-page-right-panel'
+        );
+        await expect(
+          consumerPanel.getByTestId('article-status-badge')
+        ).toHaveText('Not processed');
+        await expect(
+          consumerPanel.getByTestId('memory-extraction-btn')
+        ).toHaveCount(0);
+      } finally {
         try {
-          await expectMemoryExtractionOff(apiContext);
-          const article = await createArticleViaApi(apiContext, {
-            name: articleName,
-            displayName: `Not extracted ${uuid()}`,
-          });
-          const { neverExtracted } = await okJson<{ neverExtracted?: boolean }>(
-            await apiContext.get(
-              `/api/v1/contextCenter/pages/name/${encodeURIComponent(
-                article.fullyQualifiedName
-              )}`,
-              { params: { fields: 'neverExtracted' } }
-            ),
-            `Read whether ${article.fullyQualifiedName} was extracted`
-          );
-
-          expect(neverExtracted).toBe(true);
-
-          await navigateToArticle(page, article.fullyQualifiedName);
-          const panel = page.getByTestId('knowledge-page-right-panel');
-          await expect(panel.getByTestId('article-status-badge')).toHaveText(
-            'Not processed'
-          );
-          const extract = panel.getByTestId('memory-extraction-btn');
-          await expect(extract).toHaveText('Extract');
-          await expect(extract).toBeDisabled();
-          await expectMemoryExtractionOffTooltip(page);
-
-          await navigateToArticle(dataConsumerPage, article.fullyQualifiedName);
-          const consumerPanel = dataConsumerPage.getByTestId(
-            'knowledge-page-right-panel'
-          );
-          await expect(
-            consumerPanel.getByTestId('article-status-badge')
-          ).toHaveText('Not processed');
-          await expect(
-            consumerPanel.getByTestId('memory-extraction-btn')
-          ).toHaveCount(0);
+          await deleteArticleByFqn(apiContext, articleName);
         } finally {
-          try {
-            await deleteArticleByFqn(apiContext, articleName);
-          } finally {
-            await afterAction();
-          }
+          await afterAction();
         }
       }
-    );
+    });
   }
 
-  test(
-    'Article detail layout, drawer, activity tab, and version page work',
-    migratedTo.browser(
-      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.detail.browser.test.tsx'
-    ),
-    async ({ page, browser }) => {
-      test.slow();
-      const { apiContext, afterAction } = await createNewPage(browser);
-      const article = await createArticleViaApi(apiContext, {
-        displayName: `CC Version Article ${uuid()}`,
-        name: `cc_version_article_${uuid()}`,
-        description: 'Version page test description',
-      });
-      await afterAction();
+  test('Article detail layout, drawer, activity tab, and version page work', async ({
+    page,
+    browser,
+  }) => {
+    test.slow();
+    const { apiContext, afterAction } = await createNewPage(browser);
+    const article = await createArticleViaApi(apiContext, {
+      displayName: `CC Version Article ${uuid()}`,
+      name: `cc_version_article_${uuid()}`,
+      description: 'Version page test description',
+    });
+    await afterAction();
 
-      await navigateToArticle(page, article.fullyQualifiedName);
+    await navigateToArticle(page, article.fullyQualifiedName);
 
-      const header = page.getByTestId('article-detail-header');
-      await expect(header).toBeVisible();
-      await expect(header.getByTestId('breadcrumb')).toBeVisible();
-      await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
-        article.displayName
-      );
-      await expect(header.getByTestId('version-btn')).toBeVisible();
-      await expect(header.getByTestId('manage-button')).toBeVisible();
-      await expect(header.getByRole('tab', { name: /content/i })).toBeVisible();
-      await expect(
-        header.getByRole('tab', { name: /activity/i })
-      ).toBeVisible();
+    const header = page.getByTestId('article-detail-header');
+    await expect(header).toBeVisible();
+    await expect(header.getByTestId('breadcrumb')).toBeVisible();
+    await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
+      article.displayName
+    );
+    await expect(header.getByTestId('version-btn')).toBeVisible();
+    await expect(header.getByTestId('manage-button')).toBeVisible();
+    await expect(header.getByRole('tab', { name: /content/i })).toBeVisible();
+    await expect(header.getByRole('tab', { name: /activity/i })).toBeVisible();
 
-      const rightPanel = page.getByTestId('knowledge-page-right-panel');
-      const toggleBtn = header.getByTestId('right-panel-toggle-btn');
-      await expect(rightPanel).toBeVisible();
-      await toggleBtn.click();
-      await expect(rightPanel).not.toBeVisible();
-      await toggleBtn.click();
-      await expect(rightPanel).toBeVisible();
+    const rightPanel = page.getByTestId('knowledge-page-right-panel');
+    const toggleBtn = header.getByTestId('right-panel-toggle-btn');
+    await expect(rightPanel).toBeVisible();
+    await toggleBtn.click();
+    await expect(rightPanel).not.toBeVisible();
+    await toggleBtn.click();
+    await expect(rightPanel).toBeVisible();
 
-      const leftPanelToggle = page.getByTestId('left-panel-toggle-btn');
-      if (await leftPanelToggle.isVisible()) {
-        const leftPanel = page.getByTestId('left-panel');
-        await leftPanelToggle.click();
-        await expect(leftPanel).not.toBeVisible();
-        await leftPanelToggle.click();
-        await expect(leftPanel).toBeVisible();
-      }
-
-      await header.getByRole('tab', { name: /activity/i }).click();
-      await expect(page).toHaveURL(/activity_feed/);
-
-      await navigateToArticle(page, article.fullyQualifiedName);
-      const updatedTitle = `${article.displayName} v2`;
-      await addTitle(page, updatedTitle);
-      await updateBody(page, 'Version page updated body text');
-
-      await header.getByTestId('version-btn').click();
-      await expect(page).toHaveURL(/\/versions\//);
-      await expect(page.getByTestId('article-version-header')).toBeVisible();
-      await expect(page.getByTestId('breadcrumb')).toBeVisible();
-
-      const blockEditor = page.locator('.om-block-editor');
-      await expect(blockEditor).toContainText('Version page');
-      await expect(blockEditor).toContainText('updated');
-      await expect(page.getByTestId('manage-button')).not.toBeVisible();
-      await expect(
-        page.getByTestId('right-panel-toggle-btn')
-      ).not.toBeVisible();
-
-      const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
-        await createNewPage(browser);
-      await deleteArticleByFqn(cleanupContext, article.fullyQualifiedName);
-      await cleanupAfterAction();
+    const leftPanelToggle = page.getByTestId('left-panel-toggle-btn');
+    if (await leftPanelToggle.isVisible()) {
+      const leftPanel = page.getByTestId('left-panel');
+      await leftPanelToggle.click();
+      await expect(leftPanel).not.toBeVisible();
+      await leftPanelToggle.click();
+      await expect(leftPanel).toBeVisible();
     }
-  );
 
-  test(
-    'Article edit persistence and unsaved title behavior are correct',
-    migratedTo.browser(
-      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.detail.browser.test.tsx'
-    ),
-    async ({ page, browser }) => {
-      test.slow();
-      const { apiContext, afterAction } = await createNewPage(browser);
-      const article = await createArticleViaApi(apiContext, {
-        displayName: `CC Edit Article ${uuid()}`,
-        name: `cc_edit_article_${uuid()}`,
-        description: 'Initial edit article description',
-      });
-      await afterAction();
+    await header.getByRole('tab', { name: /activity/i }).click();
+    await expect(page).toHaveURL(/activity_feed/);
 
-      const updatedTitle = `${article.displayName} Updated`;
-      await navigateToArticle(page, article.fullyQualifiedName);
-      await addTitle(page, updatedTitle);
-      await updateBody(page, 'Updated article body text');
-      await updateTags(page, {
-        tag: 'Article',
-        tagFqn: 'KnowledgeCenter.Article',
-      });
-      await addMultiOwner({
-        page,
-        ownerNames: [user.responseData.displayName],
-        activatorBtnDataTestId: 'edit-owner-btn',
-        endpoint: 'contextCenter/pages' as EntityTypeEndpoint,
-        type: 'Users',
-      });
+    await navigateToArticle(page, article.fullyQualifiedName);
+    const updatedTitle = `${article.displayName} v2`;
+    await addTitle(page, updatedTitle);
+    await updateBody(page, 'Version page updated body text');
 
-      await assertArticleEditorSaved(page);
-      await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
-        updatedTitle
-      );
-      await scrollHierarchyToNode(page, updatedTitle);
+    await header.getByTestId('version-btn').click();
+    await expect(page).toHaveURL(/\/versions\//);
+    await expect(page.getByTestId('article-version-header')).toBeVisible();
+    await expect(page.getByTestId('breadcrumb')).toBeVisible();
 
-      await navigateToArticles(page);
-      await verifyArticleSearch(page, updatedTitle);
-      await expect(
-        page.getByTestId(`knowledge-card-${updatedTitle}`)
-      ).toBeVisible();
+    const blockEditor = page.locator('.om-block-editor');
+    await expect(blockEditor).toContainText('Version page');
+    await expect(blockEditor).toContainText('updated');
+    await expect(page.getByTestId('manage-button')).not.toBeVisible();
+    await expect(page.getByTestId('right-panel-toggle-btn')).not.toBeVisible();
 
-      await navigateToArticle(page, article.fullyQualifiedName);
-      const titleInput = page.getByTestId('entity-header-display-name');
-      await titleInput.fill(`${updatedTitle} Unsaved`);
-      // The unsaved title raises the page's beforeunload prompt. Accept it explicitly, and wait on
-      // the document rather than `load`, which can go unreported after the prompt and hang goBack.
-      page.once('dialog', (dialog) => dialog.accept());
-      await page.goBack({ waitUntil: 'domcontentloaded', timeout: 90_000 });
-      await expect(
-        page.getByTestId('context-center-articles-page')
-      ).toBeVisible();
-      await waitForAllLoadersToDisappear(page);
-      await verifyArticleSearch(page, updatedTitle);
-      await expect(
-        page.getByTestId(`knowledge-card-${updatedTitle}`)
-      ).toBeVisible();
+    const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
+      await createNewPage(browser);
+    await deleteArticleByFqn(cleanupContext, article.fullyQualifiedName);
+    await cleanupAfterAction();
+  });
 
-      await navigateToArticle(page, article.fullyQualifiedName);
-      await expect(
-        page.getByTestId('entity-header-display-name')
-      ).toContainText(updatedTitle);
+  test('Article edit persistence and unsaved title behavior are correct', async ({
+    page,
+    browser,
+  }) => {
+    test.slow();
+    const { apiContext, afterAction } = await createNewPage(browser);
+    const article = await createArticleViaApi(apiContext, {
+      displayName: `CC Edit Article ${uuid()}`,
+      name: `cc_edit_article_${uuid()}`,
+      description: 'Initial edit article description',
+    });
+    await afterAction();
 
-      const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
-        await createNewPage(browser);
-      await deleteArticleByFqn(cleanupContext, article.fullyQualifiedName);
-      await cleanupAfterAction();
-    }
-  );
+    const updatedTitle = `${article.displayName} Updated`;
+    await navigateToArticle(page, article.fullyQualifiedName);
+    await addTitle(page, updatedTitle);
+    await updateBody(page, 'Updated article body text');
+    await updateTags(page, {
+      tag: 'Article',
+      tagFqn: 'KnowledgeCenter.Article',
+    });
+    await addMultiOwner({
+      page,
+      ownerNames: [user.responseData.displayName],
+      activatorBtnDataTestId: 'edit-owner-btn',
+      endpoint: 'contextCenter/pages' as EntityTypeEndpoint,
+      type: 'Users',
+    });
 
-  test(
-    'Article copy, delete, and same-name recreate do not preserve stale metadata',
-    migratedTo.split(
-      'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.detail.browser.test.tsx',
-      'KnowledgeCenterIT#testRecreateAfterHardDeleteStartsClean'
-    ),
-    async ({ page, browser }) => {
-      test.slow();
-      const { apiContext, afterAction } = await createNewPage(browser);
-      const reusableName = `cc_recreate_article_${uuid()}`;
-      const reusableTitle = `CC Recreate Article ${uuid()}`;
-      const article = await createArticleViaApi(apiContext, {
-        name: reusableName,
-        displayName: reusableTitle,
-        description: 'Original article description',
-        owners: [{ id: user.responseData.id, type: 'user' }],
-      });
-      await afterAction();
+    await assertArticleEditorSaved(page);
+    await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
+      updatedTitle
+    );
+    await scrollHierarchyToNode(page, updatedTitle);
 
-      await navigateToArticle(page, article.fullyQualifiedName);
-      await page.getByTestId('copy-btn').click();
-      await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
-        new RegExp(`${reusableTitle}`)
-      );
+    await navigateToArticles(page);
+    await verifyArticleSearch(page, updatedTitle);
+    await expect(
+      page.getByTestId(`knowledge-card-${updatedTitle}`)
+    ).toBeVisible();
 
-      await navigateToArticle(page, article.fullyQualifiedName);
-      await deletePage(page, false, article.fullyQualifiedName);
-      await expect(page).toHaveURL(/\/context-center\/articles$/);
+    await navigateToArticle(page, article.fullyQualifiedName);
+    const titleInput = page.getByTestId('entity-header-display-name');
+    await titleInput.fill(`${updatedTitle} Unsaved`);
+    // The unsaved title raises the page's beforeunload prompt. Accept it explicitly, and wait on
+    // the document rather than `load`, which can go unreported after the prompt and hang goBack.
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.goBack({ waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(
+      page.getByTestId('context-center-articles-page')
+    ).toBeVisible();
+    await waitForAllLoadersToDisappear(page);
+    await verifyArticleSearch(page, updatedTitle);
+    await expect(
+      page.getByTestId(`knowledge-card-${updatedTitle}`)
+    ).toBeVisible();
 
-      const { apiContext: recreateContext, afterAction: recreateAfterAction } =
-        await createNewPage(browser);
-      const recreated = await createArticleViaApi(recreateContext, {
-        name: reusableName,
-        displayName: reusableTitle,
-        description: 'Fresh article description',
-      });
-      await recreateAfterAction();
+    await navigateToArticle(page, article.fullyQualifiedName);
+    await expect(page.getByTestId('entity-header-display-name')).toContainText(
+      updatedTitle
+    );
 
-      await navigateToArticle(page, recreated.fullyQualifiedName);
-      await expect(page.getByText('Fresh article description')).toBeVisible();
-      await expect(
-        page.getByText('Original article description')
-      ).not.toBeVisible();
-      await expect(
-        page.getByText(user.responseData.displayName)
-      ).not.toBeVisible();
+    const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
+      await createNewPage(browser);
+    await deleteArticleByFqn(cleanupContext, article.fullyQualifiedName);
+    await cleanupAfterAction();
+  });
 
-      const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
-        await createNewPage(browser);
-      await deleteArticleByFqn(cleanupContext, recreated.fullyQualifiedName);
-      await cleanupAfterAction();
-    }
-  );
+  test('Article copy, delete, and same-name recreate do not preserve stale metadata', async ({
+    page,
+    browser,
+  }) => {
+    test.slow();
+    const { apiContext, afterAction } = await createNewPage(browser);
+    const reusableName = `cc_recreate_article_${uuid()}`;
+    const reusableTitle = `CC Recreate Article ${uuid()}`;
+    const article = await createArticleViaApi(apiContext, {
+      name: reusableName,
+      displayName: reusableTitle,
+      description: 'Original article description',
+      owners: [{ id: user.responseData.id, type: 'user' }],
+    });
+    await afterAction();
+
+    await navigateToArticle(page, article.fullyQualifiedName);
+    await page.getByTestId('copy-btn').click();
+    await expect(page.getByTestId('entity-header-display-name')).toHaveValue(
+      new RegExp(`${reusableTitle}`)
+    );
+
+    await navigateToArticle(page, article.fullyQualifiedName);
+    await deletePage(page, false, article.fullyQualifiedName);
+    await expect(page).toHaveURL(/\/context-center\/articles$/);
+
+    const { apiContext: recreateContext, afterAction: recreateAfterAction } =
+      await createNewPage(browser);
+    const recreated = await createArticleViaApi(recreateContext, {
+      name: reusableName,
+      displayName: reusableTitle,
+      description: 'Fresh article description',
+    });
+    await recreateAfterAction();
+
+    await navigateToArticle(page, recreated.fullyQualifiedName);
+    await expect(page.getByText('Fresh article description')).toBeVisible();
+    await expect(
+      page.getByText('Original article description')
+    ).not.toBeVisible();
+    await expect(
+      page.getByText(user.responseData.displayName)
+    ).not.toBeVisible();
+
+    const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
+      await createNewPage(browser);
+    await deleteArticleByFqn(cleanupContext, recreated.fullyQualifiedName);
+    await cleanupAfterAction();
+  });
 
   test('Related assets, activity feed, user mentions, and article mentions work', async ({
     page,
@@ -1702,87 +1660,82 @@ test.describe('Context Center Articles', () => {
     await cleanupAfterAction();
   });
 
-  test(
-    'Article body edit by other user is tracked in version history',
-    migratedTo.javaIT(
-      'KnowledgeCenterIT#testNonOwnerBodyEditRecordsEditorAndVersion'
-    ),
-    async ({ page, dataConsumerPage }) => {
-      test.slow();
-      const {
-        apiContext: createArticleContext,
-        afterAction: createArticleAfterAction,
-      } = await getApiContext(page);
-      const article = await createArticleViaApi(createArticleContext, {
-        displayName: `CC Editor List Article ${uuid()}`,
-        name: `cc_editor_list_article_${uuid()}`,
-      });
-      await createArticleAfterAction();
+  test('Article body edit by other user is tracked in version history', async ({
+    page,
+    dataConsumerPage,
+  }) => {
+    test.slow();
+    const {
+      apiContext: createArticleContext,
+      afterAction: createArticleAfterAction,
+    } = await getApiContext(page);
+    const article = await createArticleViaApi(createArticleContext, {
+      displayName: `CC Editor List Article ${uuid()}`,
+      name: `cc_editor_list_article_${uuid()}`,
+    });
+    await createArticleAfterAction();
 
-      await navigateToArticle(dataConsumerPage, article.fullyQualifiedName);
-      await updateBody(dataConsumerPage, `Edited by data consumer ${uuid()}`);
+    await navigateToArticle(dataConsumerPage, article.fullyQualifiedName);
+    await updateBody(dataConsumerPage, `Edited by data consumer ${uuid()}`);
 
-      const { apiContext: dcApiContext, afterAction: dcAfterAction } =
-        await getApiContext(dataConsumerPage);
-      await expect
-        .poll(
-          async () => {
-            const res = await dcApiContext.get(
-              `/api/v1/contextCenter/pages/name/${article.fullyQualifiedName}?fields=editors`
-            );
-            const data = await res.json();
+    const { apiContext: dcApiContext, afterAction: dcAfterAction } =
+      await getApiContext(dataConsumerPage);
+    await expect
+      .poll(
+        async () => {
+          const res = await dcApiContext.get(
+            `/api/v1/contextCenter/pages/name/${article.fullyQualifiedName}?fields=editors`
+          );
+          const data = await res.json();
 
-            return (data.editors ?? []).some((e: { name: string }) =>
-              e.name.startsWith('pw-data-consumer')
-            );
-          },
-          { timeout: 15_000, intervals: [1000, 2000, 3000] }
-        )
-        .toBe(true);
-      await dcAfterAction();
+          return (data.editors ?? []).some((e: { name: string }) =>
+            e.name.startsWith('pw-data-consumer')
+          );
+        },
+        { timeout: 15_000, intervals: [1000, 2000, 3000] }
+      )
+      .toBe(true);
+    await dcAfterAction();
 
-      await navigateToArticle(page, article.fullyQualifiedName);
+    await navigateToArticle(page, article.fullyQualifiedName);
 
-      const versionsListResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/versions') &&
-          !response.url().match(/\/versions\/[\d.]+$/) &&
-          response.request().method() === 'GET'
+    const versionsListResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes('/versions') &&
+        !response.url().match(/\/versions\/[\d.]+$/) &&
+        response.request().method() === 'GET'
+    );
+    await page.getByTestId('version-btn').click();
+    const versionsListRes = await versionsListResponse;
+    expect(versionsListRes.ok()).toBeTruthy();
+    await waitForAllLoadersToDisappear(page);
+
+    // Editor autosave can land the data consumer's edit as one or several
+    // versions, and the governance workflow asynchronously bumps entityStatus
+    // as governance-bot, so the newest entry need not be the data consumer's.
+    // Pick the newest version the data consumer authored and assert on it.
+    const { versions } = await versionsListRes.json();
+    const dataConsumerVersion = (versions as string[])
+      .map((entry) => JSON.parse(entry))
+      .find((entry: { updatedBy?: string }) =>
+        entry.updatedBy?.startsWith('pw-data-consumer')
       );
-      await page.getByTestId('version-btn').click();
-      const versionsListRes = await versionsListResponse;
-      expect(versionsListRes.ok()).toBeTruthy();
-      await waitForAllLoadersToDisappear(page);
 
-      // Editor autosave can land the data consumer's edit as one or several
-      // versions, and the governance workflow asynchronously bumps entityStatus
-      // as governance-bot, so the newest entry need not be the data consumer's.
-      // Pick the newest version the data consumer authored and assert on it.
-      const { versions } = await versionsListRes.json();
-      const dataConsumerVersion = (versions as string[])
-        .map((entry) => JSON.parse(entry))
-        .find((entry: { updatedBy?: string }) =>
-          entry.updatedBy?.startsWith('pw-data-consumer')
-        );
+    expect(dataConsumerVersion).toBeDefined();
 
-      expect(dataConsumerVersion).toBeDefined();
+    await expect(
+      page
+        .getByTestId('versions-list-container')
+        .getByTestId(
+          `version-entry-v${parseFloat(dataConsumerVersion.version).toFixed(1)}`
+        )
+        .getByRole('link', { name: /PW DataConsumer/i })
+    ).toBeVisible();
 
-      await expect(
-        page
-          .getByTestId('versions-list-container')
-          .getByTestId(
-            `version-entry-v${parseFloat(dataConsumerVersion.version).toFixed(
-              1
-            )}`
-          )
-          .getByRole('link', { name: /PW DataConsumer/i })
-      ).toBeVisible();
-
-      const { apiContext, afterAction } = await getApiContext(page);
-      await deleteArticleByFqn(apiContext, article.fullyQualifiedName);
-      await afterAction();
-    }
-  );
+    const { apiContext, afterAction } = await getApiContext(page);
+    await deleteArticleByFqn(apiContext, article.fullyQualifiedName);
+    await afterAction();
+  });
 
   test.describe('Rich Text Editor - Admin Role', () => {
     test(
@@ -1856,352 +1809,325 @@ test.describe('Context Center Articles', () => {
   });
 
   test.describe('Draft Persistence', () => {
-    test(
-      'description: switching articles does not bleed unsaved content into next article',
-      migratedTo.browser(
-        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.drafts.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        test.slow();
+    test('description: switching articles does not bleed unsaved content into next article', async ({
+      page,
+    }) => {
+      test.slow();
 
-        const newDescription = `New description ${uuid()}`;
-        let unblockAutoSave: () => Promise<void>;
+      const newDescription = `New description ${uuid()}`;
+      let unblockAutoSave: () => Promise<void>;
 
-        await test.step('Navigate to draft article A and type new content without saving', async () => {
-          await navigateToArticle(page, draftArticleA.fullyQualifiedName);
-          // Keep A unsaved until the test returns to it. A save also reloads the
-          // hierarchy from its first page, dropping article B while it is scrolled to.
-          unblockAutoSave = await blockArticleAutoSave(page, draftArticleA.id);
-          await page.fill('.om-block-editor', newDescription);
-          await waitForDraftPersisted(page, draftArticleA.id, newDescription);
+      await test.step('Navigate to draft article A and type new content without saving', async () => {
+        await navigateToArticle(page, draftArticleA.fullyQualifiedName);
+        // Keep A unsaved until the test returns to it. A save also reloads the
+        // hierarchy from its first page, dropping article B while it is scrolled to.
+        unblockAutoSave = await blockArticleAutoSave(page, draftArticleA.id);
+        await page.fill('.om-block-editor', newDescription);
+        await waitForDraftPersisted(page, draftArticleA.id, newDescription);
+      });
+
+      await test.step('Navigate to draft article B via left hierarchy', async () => {
+        const node = await scrollHierarchyToNode(
+          page,
+          DRAFT_ARTICLE_B_DISPLAY_NAME
+        );
+        const articleLoaded = page.waitForResponse((resp) =>
+          resp.url().includes('/api/v1/contextCenter/pages/name/')
+        );
+        await node.click();
+        const articleResponse = await articleLoaded;
+
+        expect(articleResponse.status()).toBe(200);
+        await expect(
+          page.getByTestId('article-detail-header-skeleton')
+        ).not.toBeVisible();
+        await assertArticleEditorSaved(page);
+      });
+
+      await test.step('Article B should show its own content, not Article A unsaved content', async () => {
+        const editor = page
+          .locator('.ProseMirror[contenteditable="true"]')
+          .first();
+
+        await expect(editor).not.toContainText(newDescription);
+      });
+
+      await test.step('Navigate back to Article A — should show updated description', async () => {
+        await unblockAutoSave();
+        await navigateToArticle(page, draftArticleA.fullyQualifiedName);
+        await waitForAllLoadersToDisappear(page);
+        await waitForDraftSyncedIntoEditor(page, newDescription);
+      });
+
+      await test.step('Article list card should reflect updated description', async () => {
+        await navigateToArticles(page);
+        await verifyArticleSearch(page, DRAFT_ARTICLE_A_DISPLAY_NAME);
+        const card = await scrollListingToCard(
+          page,
+          DRAFT_ARTICLE_A_DISPLAY_NAME
+        );
+
+        await expect(
+          card.getByTestId('knowledge-card-description')
+        ).toContainText(newDescription);
+      });
+    });
+
+    test('displayName: switching articles does not bleed unsaved title into next article', async ({
+      page,
+    }) => {
+      test.slow();
+      const newDisplayName = `Updated Title ${uuid()}`;
+      let unblockAutoSave: () => Promise<void>;
+
+      await test.step('Navigate to draft article A and type new display name without saving', async () => {
+        await navigateToArticle(page, draftArticleA.fullyQualifiedName);
+        // Keep A unsaved until the test returns to it. A save also reloads the
+        // hierarchy from its first page, dropping article B while it is scrolled to.
+        unblockAutoSave = await blockArticleAutoSave(page, draftArticleA.id);
+        await page
+          .getByTestId('entity-header-display-name')
+          .fill(newDisplayName);
+        // The 'Unsaved' badge is the editor's own signal that the edit has been
+        // registered, so it is the thing to wait on before navigating away.
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
+        await expect
+          .poll(async () => {
+            const drafts = await readDraftStore(page);
+
+            return (
+              drafts[draftArticleA.id] as { displayName?: string } | undefined
+            )?.displayName;
+          })
+          .toBe(newDisplayName);
+        await page
+          .getByTestId('breadcrumb')
+          .getByRole('link', { name: 'Articles' })
+          .click();
+      });
+
+      await test.step('Navigate to draft article B via left hierarchy', async () => {
+        const node = await scrollHierarchyToNode(
+          page,
+          DRAFT_ARTICLE_B_DISPLAY_NAME
+        );
+        const articleLoaded = page.waitForResponse((resp) =>
+          resp.url().includes('/api/v1/contextCenter/pages/name/')
+        );
+        await node.click();
+        const articleResponse = await articleLoaded;
+
+        expect(articleResponse.status()).toBe(200);
+        await expect(
+          page.getByTestId('article-detail-header-skeleton')
+        ).not.toBeVisible();
+        await assertArticleEditorSaved(page);
+      });
+
+      await test.step('Article B should show its own title, not Article A unsaved title', async () => {
+        await expect(
+          page.getByTestId('entity-header-display-name')
+        ).not.toHaveValue(newDisplayName);
+      });
+
+      await test.step('Navigate back to Article A — should show updated display name', async () => {
+        await unblockAutoSave();
+        await navigateToArticle(page, draftArticleA.fullyQualifiedName);
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(
+          page.getByTestId('entity-header-display-name')
+        ).toHaveValue(newDisplayName);
+        await assertArticleEditorSaved(page);
+      });
+
+      await test.step('Article list card should reflect updated display name', async () => {
+        await navigateToArticles(page);
+        await verifyArticleSearch(page, newDisplayName);
+        const card = await scrollListingToCard(page, newDisplayName);
+
+        await expect(card).toBeVisible();
+      });
+    });
+
+    test('draft syncs on page reload — skeleton shown, content saved', async ({
+      page,
+    }) => {
+      test.slow();
+
+      const reloadDescription = `Reload draft ${uuid()}`;
+      let unblockAutoSave: () => Promise<void>;
+
+      await test.step('Navigate to draft article A and type content without saving', async () => {
+        await navigateToArticle(page, draftArticleA.fullyQualifiedName);
+        // Hold off the 3s autosave PATCH: this test is specifically about a reload
+        // that happens *before* the content is saved, so the save must not land
+        // and bump the server version out from under the stashed draft.
+        unblockAutoSave = await blockArticleAutoSave(page, draftArticleA.id);
+        await page.fill('.om-block-editor', reloadDescription);
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
+        await waitForDraftPersisted(page, draftArticleA.id, reloadDescription);
+      });
+
+      await test.step('Reload the page (simulates browser refresh before auto-save)', async () => {
+        // Lift the block before reloading: the post-reload draft sync issues its own
+        // PATCH, and that one must succeed for the badge to reach "Saved".
+        await unblockAutoSave();
+        await page.reload();
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('Content should be synced and badge shows Saved', async () => {
+        await waitForDraftSyncedIntoEditor(page, reloadDescription);
+      });
+    });
+
+    test('no spurious sync when content is already saved — no PATCH on clean reload', async ({
+      page,
+    }) => {
+      test.slow();
+
+      const savedDescription = `Already saved ${uuid()}`;
+
+      await test.step('Navigate to draft article A, type content, wait for auto-save', async () => {
+        await navigateToArticle(page, draftArticleA.fullyQualifiedName);
+        await page.fill('.om-block-editor', savedDescription);
+        await waitForAutoSave(page);
+      });
+
+      let patchFired = false;
+      page.on('response', (response) => {
+        if (
+          response
+            .url()
+            .includes(`/api/v1/contextCenter/pages/${draftArticleA.id}`) &&
+          response.request().method() === 'PATCH'
+        ) {
+          patchFired = true;
+        }
+      });
+
+      await test.step('Reload the same article', async () => {
+        await navigateToArticle(page, draftArticleA.fullyQualifiedName);
+        await waitForAllLoadersToDisappear(page);
+      });
+
+      await test.step('No PATCH should be fired (draft was already cleared after save)', async () => {
+        // assertArticleEditorSaved waits up to 15 s for the Saved badge,
+        // which is enough time for any spurious sync PATCH to have occurred.
+        await assertArticleEditorSaved(page);
+        expect(patchFired).toBe(false);
+      });
+    });
+
+    test('draft cleared from localStorage when article is deleted', async ({
+      page,
+      browser,
+    }) => {
+      test.slow();
+
+      let articleToDelete: KnowledgeCenterResponseDataType;
+
+      await test.step('Create a temporary article via API', async () => {
+        const { apiContext, afterAction } = await createNewPage(browser);
+
+        articleToDelete = await createArticleViaApi(apiContext, {
+          displayName: `Delete Draft Article ${uuid()}`,
+          description: 'Article to be deleted with draft',
         });
 
-        await test.step('Navigate to draft article B via left hierarchy', async () => {
-          const node = await scrollHierarchyToNode(
-            page,
-            DRAFT_ARTICLE_B_DISPLAY_NAME
-          );
-          const articleLoaded = page.waitForResponse((resp) =>
-            resp.url().includes('/api/v1/contextCenter/pages/name/')
-          );
-          await node.click();
-          const articleResponse = await articleLoaded;
+        await afterAction();
+      });
 
-          expect(articleResponse.status()).toBe(200);
-          await expect(
-            page.getByTestId('article-detail-header-skeleton')
-          ).not.toBeVisible();
-          await assertArticleEditorSaved(page);
-        });
+      await test.step('Navigate to the article and type content to create a draft', async () => {
+        await navigateToArticle(page, articleToDelete.fullyQualifiedName);
+        await page.fill('.om-block-editor', 'This draft should be deleted');
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
+        await waitForDraftPersisted(
+          page,
+          articleToDelete.id,
+          'This draft should be deleted'
+        );
+      });
 
-        await test.step('Article B should show its own content, not Article A unsaved content', async () => {
-          const editor = page
-            .locator('.ProseMirror[contenteditable="true"]')
-            .first();
+      await test.step('Navigate away to ensure draft is persisted in localStorage', async () => {
+        await navigateToArticle(page, draftArticleB.fullyQualifiedName);
+        await waitForAllLoadersToDisappear(page);
 
-          await expect(editor).not.toContainText(newDescription);
-        });
+        const drafts = await readDraftStore(page);
 
-        await test.step('Navigate back to Article A — should show updated description', async () => {
-          await unblockAutoSave();
-          await navigateToArticle(page, draftArticleA.fullyQualifiedName);
-          await waitForAllLoadersToDisappear(page);
-          await waitForDraftSyncedIntoEditor(page, newDescription);
-        });
+        expect(Object.keys(drafts)).toContain(articleToDelete.id);
+      });
 
-        await test.step('Article list card should reflect updated description', async () => {
-          await navigateToArticles(page);
-          await verifyArticleSearch(page, DRAFT_ARTICLE_A_DISPLAY_NAME);
-          const card = await scrollListingToCard(
-            page,
-            DRAFT_ARTICLE_A_DISPLAY_NAME
-          );
+      await test.step('Delete the article via the manage menu', async () => {
+        await navigateToArticle(page, articleToDelete.fullyQualifiedName);
 
-          await expect(
-            card.getByTestId('knowledge-card-description')
-          ).toContainText(newDescription);
-        });
-      }
-    );
+        const deleteResponse = page.waitForResponse(
+          `/api/v1/contextCenter/pages/*?recursive=true&hardDelete=true`
+        );
 
-    test(
-      'displayName: switching articles does not bleed unsaved title into next article',
-      migratedTo.browser(
-        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.drafts.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        test.slow();
-        const newDisplayName = `Updated Title ${uuid()}`;
-        let unblockAutoSave: () => Promise<void>;
+        await page.getByTestId('manage-button').first().click();
+        await page.getByTestId('delete-btn').click();
+        await expect(page.getByTestId('confirm-button')).toBeVisible();
+        await page.getByTestId('confirm-button').click();
 
-        await test.step('Navigate to draft article A and type new display name without saving', async () => {
-          await navigateToArticle(page, draftArticleA.fullyQualifiedName);
-          // Keep A unsaved until the test returns to it. A save also reloads the
-          // hierarchy from its first page, dropping article B while it is scrolled to.
-          unblockAutoSave = await blockArticleAutoSave(page, draftArticleA.id);
-          await page
-            .getByTestId('entity-header-display-name')
-            .fill(newDisplayName);
-          // The 'Unsaved' badge is the editor's own signal that the edit has been
-          // registered, so it is the thing to wait on before navigating away.
-          await expect(page.getByTestId('content-change-state')).toHaveText(
-            'Unsaved'
-          );
-          await expect
-            .poll(async () => {
-              const drafts = await readDraftStore(page);
+        const res = await deleteResponse;
 
-              return (
-                drafts[draftArticleA.id] as { displayName?: string } | undefined
-              )?.displayName;
-            })
-            .toBe(newDisplayName);
-          await page
-            .getByTestId('breadcrumb')
-            .getByRole('link', { name: 'Articles' })
-            .click();
-        });
+        expect(res.status()).toBe(200);
+      });
 
-        await test.step('Navigate to draft article B via left hierarchy', async () => {
-          const node = await scrollHierarchyToNode(
-            page,
-            DRAFT_ARTICLE_B_DISPLAY_NAME
-          );
-          const articleLoaded = page.waitForResponse((resp) =>
-            resp.url().includes('/api/v1/contextCenter/pages/name/')
-          );
-          await node.click();
-          const articleResponse = await articleLoaded;
+      await test.step('Draft should be removed from localStorage after deletion', async () => {
+        const drafts = await readDraftStore(page);
 
-          expect(articleResponse.status()).toBe(200);
-          await expect(
-            page.getByTestId('article-detail-header-skeleton')
-          ).not.toBeVisible();
-          await assertArticleEditorSaved(page);
-        });
+        expect(Object.keys(drafts)).not.toContain(articleToDelete.id);
+      });
+    });
 
-        await test.step('Article B should show its own title, not Article A unsaved title', async () => {
-          await expect(
-            page.getByTestId('entity-header-display-name')
-          ).not.toHaveValue(newDisplayName);
-        });
+    test('multiple articles hold independent drafts simultaneously', async ({
+      page,
+    }) => {
+      test.slow();
 
-        await test.step('Navigate back to Article A — should show updated display name', async () => {
-          await unblockAutoSave();
-          await navigateToArticle(page, draftArticleA.fullyQualifiedName);
-          await waitForAllLoadersToDisappear(page);
+      const contentA = `Independent draft A ${uuid()}`;
+      const contentB = `Independent draft B ${uuid()}`;
 
-          await expect(
-            page.getByTestId('entity-header-display-name')
-          ).toHaveValue(newDisplayName);
-          await assertArticleEditorSaved(page);
-        });
+      await test.step('Type in draft article A without saving', async () => {
+        await navigateToArticle(page, draftArticleA.fullyQualifiedName);
+        await page.fill('.om-block-editor', contentA);
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
+        await waitForDraftPersisted(page, draftArticleA.id, contentA);
+      });
 
-        await test.step('Article list card should reflect updated display name', async () => {
-          await navigateToArticles(page);
-          await verifyArticleSearch(page, newDisplayName);
-          const card = await scrollListingToCard(page, newDisplayName);
+      await test.step('Navigate to draft article B and type without saving', async () => {
+        await navigateToArticle(page, draftArticleB.fullyQualifiedName);
+        await page.fill('.om-block-editor', contentB);
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
+        await waitForDraftPersisted(page, draftArticleB.id, contentB);
+      });
 
-          await expect(card).toBeVisible();
-        });
-      }
-    );
+      await test.step('Reload Article B — its own draft should be synced', async () => {
+        await page.reload();
+        await waitForAllLoadersToDisappear(page);
 
-    test(
-      'draft syncs on page reload — skeleton shown, content saved',
-      migratedTo.browser(
-        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.drafts.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        test.slow();
+        await waitForDraftSyncedIntoEditor(page, contentB);
+      });
 
-        const reloadDescription = `Reload draft ${uuid()}`;
-        let unblockAutoSave: () => Promise<void>;
+      await test.step('Navigate to Article A — its independent draft should also be synced', async () => {
+        await navigateToArticle(page, draftArticleA.fullyQualifiedName);
+        await waitForAllLoadersToDisappear(page);
 
-        await test.step('Navigate to draft article A and type content without saving', async () => {
-          await navigateToArticle(page, draftArticleA.fullyQualifiedName);
-          // Hold off the 3s autosave PATCH: this test is specifically about a reload
-          // that happens *before* the content is saved, so the save must not land
-          // and bump the server version out from under the stashed draft.
-          unblockAutoSave = await blockArticleAutoSave(page, draftArticleA.id);
-          await page.fill('.om-block-editor', reloadDescription);
-          await expect(page.getByTestId('content-change-state')).toHaveText(
-            'Unsaved'
-          );
-          await waitForDraftPersisted(
-            page,
-            draftArticleA.id,
-            reloadDescription
-          );
-        });
-
-        await test.step('Reload the page (simulates browser refresh before auto-save)', async () => {
-          // Lift the block before reloading: the post-reload draft sync issues its own
-          // PATCH, and that one must succeed for the badge to reach "Saved".
-          await unblockAutoSave();
-          await page.reload();
-          await waitForAllLoadersToDisappear(page);
-        });
-
-        await test.step('Content should be synced and badge shows Saved', async () => {
-          await waitForDraftSyncedIntoEditor(page, reloadDescription);
-        });
-      }
-    );
-
-    test(
-      'no spurious sync when content is already saved — no PATCH on clean reload',
-      migratedTo.browser(
-        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.drafts.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        test.slow();
-
-        const savedDescription = `Already saved ${uuid()}`;
-
-        await test.step('Navigate to draft article A, type content, wait for auto-save', async () => {
-          await navigateToArticle(page, draftArticleA.fullyQualifiedName);
-          await page.fill('.om-block-editor', savedDescription);
-          await waitForAutoSave(page);
-        });
-
-        let patchFired = false;
-        page.on('response', (response) => {
-          if (
-            response
-              .url()
-              .includes(`/api/v1/contextCenter/pages/${draftArticleA.id}`) &&
-            response.request().method() === 'PATCH'
-          ) {
-            patchFired = true;
-          }
-        });
-
-        await test.step('Reload the same article', async () => {
-          await navigateToArticle(page, draftArticleA.fullyQualifiedName);
-          await waitForAllLoadersToDisappear(page);
-        });
-
-        await test.step('No PATCH should be fired (draft was already cleared after save)', async () => {
-          // assertArticleEditorSaved waits up to 15 s for the Saved badge,
-          // which is enough time for any spurious sync PATCH to have occurred.
-          await assertArticleEditorSaved(page);
-          expect(patchFired).toBe(false);
-        });
-      }
-    );
-
-    test(
-      'draft cleared from localStorage when article is deleted',
-      migratedTo.browser(
-        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.drafts.browser.test.tsx'
-      ),
-      async ({ page, browser }) => {
-        test.slow();
-
-        let articleToDelete: KnowledgeCenterResponseDataType;
-
-        await test.step('Create a temporary article via API', async () => {
-          const { apiContext, afterAction } = await createNewPage(browser);
-
-          articleToDelete = await createArticleViaApi(apiContext, {
-            displayName: `Delete Draft Article ${uuid()}`,
-            description: 'Article to be deleted with draft',
-          });
-
-          await afterAction();
-        });
-
-        await test.step('Navigate to the article and type content to create a draft', async () => {
-          await navigateToArticle(page, articleToDelete.fullyQualifiedName);
-          await page.fill('.om-block-editor', 'This draft should be deleted');
-          await expect(page.getByTestId('content-change-state')).toHaveText(
-            'Unsaved'
-          );
-          await waitForDraftPersisted(
-            page,
-            articleToDelete.id,
-            'This draft should be deleted'
-          );
-        });
-
-        await test.step('Navigate away to ensure draft is persisted in localStorage', async () => {
-          await navigateToArticle(page, draftArticleB.fullyQualifiedName);
-          await waitForAllLoadersToDisappear(page);
-
-          const drafts = await readDraftStore(page);
-
-          expect(Object.keys(drafts)).toContain(articleToDelete.id);
-        });
-
-        await test.step('Delete the article via the manage menu', async () => {
-          await navigateToArticle(page, articleToDelete.fullyQualifiedName);
-
-          const deleteResponse = page.waitForResponse(
-            `/api/v1/contextCenter/pages/*?recursive=true&hardDelete=true`
-          );
-
-          await page.getByTestId('manage-button').first().click();
-          await page.getByTestId('delete-btn').click();
-          await expect(page.getByTestId('confirm-button')).toBeVisible();
-          await page.getByTestId('confirm-button').click();
-
-          const res = await deleteResponse;
-
-          expect(res.status()).toBe(200);
-        });
-
-        await test.step('Draft should be removed from localStorage after deletion', async () => {
-          const drafts = await readDraftStore(page);
-
-          expect(Object.keys(drafts)).not.toContain(articleToDelete.id);
-        });
-      }
-    );
-
-    test(
-      'multiple articles hold independent drafts simultaneously',
-      migratedTo.browser(
-        'src/pages/ContextCenterPage/ContextCenterArticlesPage/ContextCenterArticlesPage.drafts.browser.test.tsx'
-      ),
-      async ({ page }) => {
-        test.slow();
-
-        const contentA = `Independent draft A ${uuid()}`;
-        const contentB = `Independent draft B ${uuid()}`;
-
-        await test.step('Type in draft article A without saving', async () => {
-          await navigateToArticle(page, draftArticleA.fullyQualifiedName);
-          await page.fill('.om-block-editor', contentA);
-          await expect(page.getByTestId('content-change-state')).toHaveText(
-            'Unsaved'
-          );
-          await waitForDraftPersisted(page, draftArticleA.id, contentA);
-        });
-
-        await test.step('Navigate to draft article B and type without saving', async () => {
-          await navigateToArticle(page, draftArticleB.fullyQualifiedName);
-          await page.fill('.om-block-editor', contentB);
-          await expect(page.getByTestId('content-change-state')).toHaveText(
-            'Unsaved'
-          );
-          await waitForDraftPersisted(page, draftArticleB.id, contentB);
-        });
-
-        await test.step('Reload Article B — its own draft should be synced', async () => {
-          await page.reload();
-          await waitForAllLoadersToDisappear(page);
-
-          await waitForDraftSyncedIntoEditor(page, contentB);
-        });
-
-        await test.step('Navigate to Article A — its independent draft should also be synced', async () => {
-          await navigateToArticle(page, draftArticleA.fullyQualifiedName);
-          await waitForAllLoadersToDisappear(page);
-
-          await waitForDraftSyncedIntoEditor(page, contentA);
-        });
-      }
-    );
+        await waitForDraftSyncedIntoEditor(page, contentA);
+      });
+    });
   });
 });
