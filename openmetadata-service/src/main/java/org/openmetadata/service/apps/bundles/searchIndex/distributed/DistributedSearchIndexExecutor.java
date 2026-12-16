@@ -140,6 +140,8 @@ public class DistributedSearchIndexExecutor {
   private volatile Thread lockRefreshThread;
   // Set when execute() takes over the job; finishRun() releases the lock exactly once.
   private final AtomicBoolean runHoldsLock = new AtomicBoolean(false);
+  // Set as soon as execute() is called; until then a failed setup still owns the job and its lock.
+  private final AtomicBoolean executeEntered = new AtomicBoolean(false);
   // The first error that killed a worker; only it fails the job.
   private final AtomicReference<Throwable> workerDeath = new AtomicReference<>();
   private volatile Thread partitionHeartbeatThread;
@@ -431,6 +433,7 @@ public class DistributedSearchIndexExecutor {
     }
 
     UUID jobId = currentJob.getId();
+    executeEntered.set(true);
     boolean startedJob;
     synchronized (startLock) {
       if (stopped.get()) {
@@ -572,8 +575,12 @@ public class DistributedSearchIndexExecutor {
                   totalSuccess,
                   totalFailed,
                   reindexConfig);
-            } catch (Throwable t) {
-              onWorkerDied(jobId, workerId, t);
+            } catch (Error e) {
+              onWorkerDied(jobId, workerId, e);
+            } catch (RuntimeException e) {
+              // A database timeout here stops this worker only, as it always has; the others
+              // carry on and the stale-partition reclaimer frees whatever it held.
+              LOG.error("Reindex worker {} for job {} exited on an exception", workerId, jobId, e);
             } finally {
               workerLatch.countDown();
             }
@@ -711,6 +718,25 @@ public class DistributedSearchIndexExecutor {
     }
 
     return finalResult(jobId);
+  }
+
+  /**
+   * Fails a created job whose run never started and frees its lock. The strategy calls this when
+   * preparing the staged indexes fails between {@link #createJob} and {@link #execute}: without it
+   * the job sat READY with its lock held, blocking every new run until the lock expired. Does
+   * nothing once {@link #execute} has been called, which owns the job's end from then on.
+   */
+  public void failIfNotStarted(String reason) {
+    SearchIndexJob job = currentJob;
+    if (job == null || executeEntered.get()) {
+      return;
+    }
+    markJobAsFailed(job.getId(), reason);
+    try {
+      coordinator.releaseReindexLock(job.getId());
+    } catch (Exception e) {
+      LOG.warn("Error releasing reindex lock for job {} after a failed setup", job.getId(), e);
+    }
   }
 
   /**
@@ -1239,17 +1265,11 @@ public class DistributedSearchIndexExecutor {
   }
 
   /**
-   * Mark a job as failed because we lost the distributed lock.
-   *
-   * @param jobId The job ID
+   * A worker loop ended on an Error, such as an OutOfMemoryError. The task runs inside an executor
+   * whose Future nobody reads, so without this the error vanished and the job sat RUNNING until the
+   * sweep called it abandoned. Fail the job with the cause and stop the run.
    */
-  /**
-   * A worker loop ended on something its own handling does not catch, such as an
-   * OutOfMemoryError. The task runs inside an executor whose Future nobody reads, so without this
-   * the error vanished and the job sat RUNNING until the sweep called it abandoned. Fail the job
-   * with the cause and stop the run.
-   */
-  private void onWorkerDied(UUID jobId, int workerId, Throwable cause) {
+  private void onWorkerDied(UUID jobId, int workerId, Error cause) {
     LOG.error("Reindex worker {} for job {} died", workerId, jobId, cause);
     if (workerDeath.compareAndSet(null, cause)) {
       markJobAsFailed(

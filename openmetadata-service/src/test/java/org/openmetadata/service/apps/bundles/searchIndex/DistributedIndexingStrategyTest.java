@@ -756,7 +756,7 @@ class DistributedIndexingStrategyTest {
 
   @Test
   @SuppressWarnings({"rawtypes", "unchecked"})
-  void executeReleasesTheCoordinatorLockWhenTheRunFailsAfterTheJobIsCreated() {
+  void aStagedIndexSetupFailureFailsTheCreatedJobAndEndsTheRun() {
     UUID jobId = UUID.fromString("00000000-0000-0000-0000-000000000033");
     SearchIndexJob createdJob =
         SearchIndexJob.builder().id(jobId).status(IndexJobStatus.READY).totalRecords(5).build();
@@ -789,7 +789,11 @@ class DistributedIndexingStrategyTest {
       ExecutionResult result = strategy.execute(reindexConfig, context(jobId));
 
       assertEquals(ExecutionResult.Status.FAILED, result.status());
-      verify(executorConstruction.constructed().getFirst()).finishRun();
+      DistributedSearchIndexExecutor constructed = executorConstruction.constructed().getFirst();
+      verify(constructed)
+          .failIfNotStarted(
+              "Reindex setup failed before indexing started: staged index setup failed");
+      verify(constructed).finishRun();
       assertTrue(LocalReindexRegistry.activity(jobId).isEmpty());
     }
   }

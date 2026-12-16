@@ -940,6 +940,95 @@ class DistributedSearchIndexExecutorTest {
     }
   }
 
+  /**
+   * A database timeout in a worker's claim loop stops that worker only, as before; it is not the
+   * kind of failure that should fail a run that is otherwise progressing.
+   */
+  @Test
+  void aWorkerStoppedByADatabaseTimeoutDoesNotFailTheRun() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    SearchIndexJob readyJob =
+        SearchIndexJob.builder()
+            .id(jobId)
+            .status(IndexJobStatus.READY)
+            .createdAt(100L)
+            .totalRecords(15)
+            .build();
+    SearchIndexJob runningJob =
+        readyJob
+            .withStatus(IndexJobStatus.RUNNING)
+            .withStartedAt(200L)
+            .withSuccessRecords(0)
+            .withFailedRecords(0);
+    SearchIndexJob completedJob =
+        runningJob
+            .withStatus(IndexJobStatus.COMPLETED)
+            .withSuccessRecords(15)
+            .withFailedRecords(0)
+            .withCompletedAt(400L);
+    BulkSink bulkSink = mock(BulkSink.class);
+    DistributedJobNotifier notifier = mock(DistributedJobNotifier.class);
+    DistributedJobStatsAggregator aggregator = mock(DistributedJobStatsAggregator.class);
+    IndexingFailureRecorder failureRecorder = mock(IndexingFailureRecorder.class);
+    ReindexingMetrics metrics = mock(ReindexingMetrics.class);
+    Timer.Sample timerSample = mock(Timer.Sample.class);
+    AtomicInteger getJobCalls = new AtomicInteger();
+
+    setField("currentJob", readyJob);
+    setField("jobNotifier", notifier);
+    when(notifier.getType()).thenReturn("redis");
+    when(coordinator.getJob(jobId))
+        .thenAnswer(
+            invocation -> {
+              int call = getJobCalls.getAndIncrement();
+              if (call < 2) {
+                return Optional.of(runningJob);
+              }
+              return Optional.of(completedJob);
+            });
+    when(coordinator.claimNextPartition(jobId))
+        .thenThrow(new IllegalStateException("Connection is not available, request timed out"));
+    when(coordinator.getPartitions(eq(jobId), any())).thenReturn(List.of());
+    when(coordinator.getJobWithAggregatedStats(jobId)).thenReturn(completedJob);
+    when(bulkSink.flushAndAwait(60)).thenReturn(true);
+
+    try (MockedConstruction<DistributedJobStatsAggregator> aggregatorConstruction =
+            mockConstruction(DistributedJobStatsAggregator.class);
+        MockedConstruction<IndexingFailureRecorder> failureConstruction =
+            mockConstruction(
+                IndexingFailureRecorder.class, DistributedSearchIndexExecutorTest::prepare);
+        MockedStatic<ReindexingMetrics> metricsMock = mockStatic(ReindexingMetrics.class)) {
+
+      metricsMock.when(ReindexingMetrics::getInstance).thenReturn(metrics);
+      when(metrics.startJobTimer()).thenReturn(timerSample);
+
+      DistributedSearchIndexExecutor.ExecutionResult result =
+          executor.execute(
+              bulkSink,
+              stagedContext("table"),
+              ReindexingConfiguration.builder()
+                  .entities(Set.of("table"))
+                  .consumerThreads(1)
+                  .statsIntervalMs(1)
+                  .build());
+
+      assertEquals(IndexJobStatus.COMPLETED, result.status());
+      assertFalse(executor.isStopped());
+      verify(jobDAO, never())
+          .update(
+              anyString(),
+              eq(IndexJobStatus.FAILED.name()),
+              anyLong(),
+              anyLong(),
+              anyLong(),
+              any(),
+              any(),
+              any(),
+              anyLong(),
+              any());
+    }
+  }
+
   @Test
   void executeRecordsFailuresFromCleanupWithoutAbortingResult() throws Exception {
     UUID jobId = UUID.randomUUID();
@@ -1539,13 +1628,13 @@ class DistributedSearchIndexExecutorTest {
 
     invokePrivate(
         "onWorkerDied",
-        new Class<?>[] {UUID.class, int.class, Throwable.class},
+        new Class<?>[] {UUID.class, int.class, Error.class},
         jobId,
         2,
         new OutOfMemoryError("Java heap space"));
     invokePrivate(
         "onWorkerDied",
-        new Class<?>[] {UUID.class, int.class, Throwable.class},
+        new Class<?>[] {UUID.class, int.class, Error.class},
         jobId,
         3,
         new OutOfMemoryError("Java heap space"));
@@ -1566,6 +1655,58 @@ class DistributedSearchIndexExecutorTest {
                     + SERVER_ID
                     + ": java.lang.OutOfMemoryError: Java heap space"));
     assertTrue(executor.isStopped());
+  }
+
+  /**
+   * When preparing the staged indexes fails after createJob(), execute() never runs, so finishRun()
+   * has nothing to release. The job sat READY with its lock held and blocked every new run until
+   * the lock expired.
+   */
+  @Test
+  void aJobWhoseSetupFailedBeforeExecuteIsFailedAndItsLockFreed() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    setField("currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.READY).build());
+    when(partitionDAO.getAggregatedStats(jobId.toString())).thenReturn(null);
+
+    executor.failIfNotStarted("Reindex setup failed before indexing started: boom");
+
+    verify(jobDAO)
+        .update(
+            eq(jobId.toString()),
+            eq(IndexJobStatus.FAILED.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            isNull(),
+            isNull(),
+            anyLong(),
+            anyLong(),
+            eq("Reindex setup failed before indexing started: boom"));
+    verify(coordinator).releaseReindexLock(jobId);
+  }
+
+  @Test
+  void aJobWhoseRunStartedIsLeftToExecuteToEnd() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    setField(
+        "currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.RUNNING).build());
+    ((AtomicBoolean) getField("executeEntered")).set(true);
+
+    executor.failIfNotStarted("Reindex setup failed before indexing started: boom");
+
+    verify(jobDAO, never())
+        .update(
+            anyString(),
+            anyString(),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            any());
+    verify(coordinator, never()).releaseReindexLock(jobId);
   }
 
   @Test

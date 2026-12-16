@@ -126,6 +126,10 @@ public class DistributedIndexingStrategy {
         LocalReindexRegistry.register(
             distributedJob.getId(), LocalReindexRegistry.Role.COORDINATOR)) {
       return runAndPromote(distributedJob, entityTypes, stats, startTime);
+    } catch (RuntimeException e) {
+      distributedExecutor.failIfNotStarted(
+          "Reindex setup failed before indexing started: " + e.getMessage());
+      throw e;
     } finally {
       distributedExecutor.finishRun();
     }
