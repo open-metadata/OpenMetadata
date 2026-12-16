@@ -3,6 +3,7 @@ package org.openmetadata.it.knowledge;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -22,20 +23,29 @@ import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
-import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.entity.data.Article;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageType;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.fluent.DatabaseSchemas;
+import org.openmetadata.sdk.fluent.DatabaseServices;
+import org.openmetadata.sdk.fluent.Databases;
+import org.openmetadata.sdk.fluent.Tables;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.domains.DataProductService;
 import org.openmetadata.sdk.services.domains.DomainService;
@@ -281,12 +291,7 @@ public class KnowledgeCenterIT {
   void testUsageLinksAndUnlinksAnArticleToAnAsset(TestNamespace ns) throws HttpResponseException {
     RestClient rest = RestClient.admin();
     Page article = createPage(rest, buildCreateRequest(ns.prefix("linked"), getOrganizationRef()));
-    Team asset =
-        new TeamService(SdkClients.adminClient().getHttpClient())
-            .create(
-                new CreateTeam()
-                    .withName(ns.prefix("linkTarget"))
-                    .withTeamType(CreateTeam.TeamType.GROUP));
+    Table asset = createTable(ns);
     List<EntityReference> link = List.of(asset.getEntityReference());
 
     pageUsage(HttpMethod.PUT, article.getId(), link);
@@ -298,14 +303,37 @@ public class KnowledgeCenterIT {
     assertFalse(articleIdsUsedBy(rest, asset).contains(article.getId()));
   }
 
+  /** The table-page article widget links articles to tables, so the usage target is a table. */
+  private static Table createTable(TestNamespace ns) {
+    String tag = ns.uniqueShortId();
+    DatabaseService service =
+        DatabaseServices.builder()
+            .name("svc_" + tag)
+            .connection(
+                DatabaseServices.postgresConnection()
+                    .hostPort("localhost:5432")
+                    .username("test")
+                    .build())
+            .create();
+    Database database =
+        Databases.create().name("db_" + tag).in(service.getFullyQualifiedName()).execute();
+    DatabaseSchema schema =
+        DatabaseSchemas.create().name("sch_" + tag).in(database.getFullyQualifiedName()).execute();
+    return Tables.create()
+        .name("tbl_" + tag)
+        .inSchema(schema.getFullyQualifiedName())
+        .withColumns(List.of(new Column().withName("id").withDataType(ColumnDataType.STRING)))
+        .execute();
+  }
+
   private void pageUsage(HttpMethod method, UUID pageId, List<EntityReference> entities) {
     SdkClients.adminClient()
         .getHttpClient()
         .execute(method, "/" + KC_PATH + "/" + pageId + "/usage", entities, Page.class);
   }
 
-  private List<UUID> articleIdsUsedBy(RestClient rest, Team asset) {
-    String path = KC_PATH + "?entityType=team&limit=100&entityId=" + asset.getId();
+  private List<UUID> articleIdsUsedBy(RestClient rest, Table asset) {
+    String path = KC_PATH + "?entityType=table&limit=100&entityId=" + asset.getId();
     try (Response response = rest.rawGet(path)) {
       String body = response.readEntity(String.class);
       assertEquals(200, response.getStatus(), body);
@@ -339,7 +367,7 @@ public class KnowledgeCenterIT {
                 .withDescription("Fresh article description"));
 
     Page stored = getPage(rest, recreated.getId(), "owners");
-    assertFalse(original.getId().equals(stored.getId()));
+    assertNotEquals(original.getId(), stored.getId());
     assertEquals("Fresh article description", stored.getDescription());
     assertTrue(stored.getOwners() == null || stored.getOwners().isEmpty(), "no stale owners");
   }
@@ -426,8 +454,7 @@ public class KnowledgeCenterIT {
                     .withDescription("Domain the articles list filters by"));
     Page inDomain =
         createPage(rest, buildCreateRequest(ns.prefix("inDomain"), getOrganizationRef()));
-    Page outsideDomain =
-        createPage(rest, buildCreateRequest(ns.prefix("outsideDomain"), getOrganizationRef()));
+    createPage(rest, buildCreateRequest(ns.prefix("outsideDomain"), getOrganizationRef()));
     String original = JsonUtils.pojoToJson(inDomain);
     inDomain.withDomains(List.of(domain.getEntityReference()));
     patchPage(rest, inDomain.getId(), original, inDomain);
@@ -444,9 +471,7 @@ public class KnowledgeCenterIT {
         .atMost(Duration.ofSeconds(60))
         .untilAsserted(
             () -> {
-              List<String> ids = pageIdsMatching(domainFilter);
-              assertEquals(List.of(inDomain.getId().toString()), ids);
-              assertFalse(ids.contains(outsideDomain.getId().toString()));
+              assertEquals(List.of(inDomain.getId().toString()), pageIdsMatching(domainFilter));
             });
   }
 

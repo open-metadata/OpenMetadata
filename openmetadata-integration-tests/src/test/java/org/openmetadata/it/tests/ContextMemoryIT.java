@@ -752,11 +752,17 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
 
   @Test
   void updatedBySortOrdersTheListingByTheLastEditor(TestNamespace ns) {
+    // A word only these two memories contain keeps the listing to them while other ITs index more.
+    String topic = "sortprobe" + UUID.randomUUID().toString().replace("-", "");
+    String question = "Who last edited the " + topic + " memory?";
     ContextMemory byAdmin =
-        createEntity(memoryWithVisibility(ns, "sort-by-admin", MemoryVisibility.PUBLIC));
+        createEntity(
+            memoryWithVisibility(ns, "sort-by-admin", MemoryVisibility.PUBLIC)
+                .withQuestion(question));
     ContextMemory byOwner =
         createEntity(
             memoryWithVisibility(ns, "sort-by-owner", MemoryVisibility.PUBLIC)
+                .withQuestion(question)
                 .withOwners(List.of(testUser1Ref())));
     ContextMemoryService ownerService =
         new ContextMemoryService(SdkClients.user1Client().getHttpClient());
@@ -779,21 +785,21 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
         .ignoreExceptions()
         .untilAsserted(
             () -> {
-              assertEquals(expectedAsc, updatedByOrderOf(expectedAsc, "asc"));
-              assertEquals(expectedDesc, updatedByOrderOf(expectedAsc, "desc"));
+              assertEquals(expectedAsc, updatedByOrderOf(topic, "asc"));
+              assertEquals(expectedDesc, updatedByOrderOf(topic, "desc"));
             });
   }
 
-  private List<String> updatedByOrderOf(List<String> ids, String sortOrder) {
+  private List<String> updatedByOrderOf(String topic, String sortOrder) {
     ListParams params =
-        new ListParams().addFilter("sortBy", "updatedBy").addFilter("sortOrder", sortOrder);
-    params.setLimit(1000);
+        new ListParams()
+            .addFilter("q", topic)
+            .addFilter("sortBy", "updatedBy")
+            .addFilter("sortOrder", sortOrder);
+    params.setLimit(10);
     params.setOffset(0);
     return new ContextMemoryService(SdkClients.adminClient().getHttpClient())
-        .list(params).getData().stream()
-            .map(memory -> memory.getId().toString())
-            .filter(ids::contains)
-            .toList();
+        .list(params).getData().stream().map(memory -> memory.getId().toString()).toList();
   }
 
   /** Most cited asks for no stages, so a memory still awaiting review stays out however cited. */
