@@ -12,18 +12,30 @@
  */
 package org.openmetadata.service.util;
 
+import static com.unboundid.util.ssl.cert.X509Certificate.generateSelfSignedCertificate;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.unboundid.ldap.sdk.DN;
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
+import com.unboundid.util.ssl.cert.PublicKeyAlgorithmIdentifier;
+import com.unboundid.util.ssl.cert.SignatureAlgorithmIdentifier;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import javax.net.ssl.X509TrustManager;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.auth.LdapConfiguration;
+import org.openmetadata.schema.auth.ldapTrustStoreConfig.HostNameConfig;
 import org.openmetadata.schema.auth.ldapTrustStoreConfig.TrustAllConfig;
 import org.openmetadata.schema.auth.ldapTrustStoreConfig.TruststoreConfig;
 
 class LdapUtilTest {
+
+  private static final String LDAP_HOST = "ldap.example.com";
 
   @Test
   void sslWithoutATrustStoreTypeIsRefusedWithTheReason() {
@@ -66,5 +78,36 @@ class LdapUtilTest {
                     .withTrustAllConfig(new TrustAllConfig().withExamineValidityDates(true)));
 
     assertNotNull(new LdapUtil().getLdapSSLConnection(ldaps, new LDAPConnectionOptions()));
+  }
+
+  @Test
+  void theHostNameTrustStoreRequiresATrustedIssuer() throws Exception {
+    LdapConfiguration ldaps =
+        new LdapConfiguration()
+            .withSslEnabled(true)
+            .withTruststoreConfigType(LdapConfiguration.TruststoreConfigType.HOST_NAME)
+            .withTrustStoreConfig(
+                new TruststoreConfig()
+                    .withHostNameConfig(
+                        new HostNameConfig().withAcceptableHostNames(List.of(LDAP_HOST))));
+    X509TrustManager trustManager =
+        new LdapUtil().getLdapSSLConnection(ldaps, new LDAPConnectionOptions());
+    X509Certificate[] chain = {selfSignedCertificateFor(LDAP_HOST)};
+
+    assertThrows(CertificateException.class, () -> trustManager.checkServerTrusted(chain, "RSA"));
+  }
+
+  private static X509Certificate selfSignedCertificateFor(String hostName) throws Exception {
+    long now = System.currentTimeMillis();
+    return (X509Certificate)
+        generateSelfSignedCertificate(
+                SignatureAlgorithmIdentifier.SHA_256_WITH_RSA,
+                PublicKeyAlgorithmIdentifier.RSA,
+                2048,
+                new DN("CN=" + hostName),
+                now - TimeUnit.HOURS.toMillis(1),
+                now + TimeUnit.DAYS.toMillis(1))
+            .getFirst()
+            .toCertificate();
   }
 }
