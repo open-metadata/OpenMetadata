@@ -26,6 +26,7 @@ import {
   toastNotification,
 } from '../../../utils/common';
 import { redirectToAiModeHomePage } from '../../Utils/appMode';
+import { migratedTo } from '../../../constant/migration';
 
 // Each test gets its own persona and user, so a test starts from the default
 // layout and nothing it saves can leak into another test. That keeps the tests
@@ -211,34 +212,38 @@ test.describe(
     // overflows into it. This locks the shipped default order/visibility; the
     // editor -> live round-trip is covered by the hide tests, and the tree
     // serialization by the Jest specs.
-    test('the default persona sidebar shows the default visible items in order', async ({
-      userPage,
-    }) => {
-      test.slow();
+    test(
+      'the default persona sidebar shows the default visible items in order',
+      migratedTo.browser(
+        'src/test/browser/app-mode/SidebarSubMenuVisibility.browser.test.tsx'
+      ),
+      async ({ userPage }) => {
+        test.slow();
 
-      await redirectToAiModeHomePage(userPage);
+        await redirectToAiModeHomePage(userPage);
 
-      const visibleNav = userPage.getByTestId('ask-main-panel-nav');
-      await expect(visibleNav).toBeVisible();
+        const visibleNav = userPage.getByTestId('ask-main-panel-nav');
+        await expect(visibleNav).toBeVisible();
 
-      // Exclude the "More" trigger itself: it shares the `ask-nav-item-` prefix.
-      const visibleItemKeys = await visibleNav
-        .getByTestId(/^ask-nav-item-(?!more$)/)
-        .evaluateAll((nodes) =>
-          nodes.map((node) =>
-            node.getAttribute('data-testid')?.replace('ask-nav-item-', '')
-          )
+        // Exclude the "More" trigger itself: it shares the `ask-nav-item-` prefix.
+        const visibleItemKeys = await visibleNav
+          .getByTestId(/^ask-nav-item-(?!more$)/)
+          .evaluateAll((nodes) =>
+            nodes.map((node) =>
+              node.getAttribute('data-testid')?.replace('ask-nav-item-', '')
+            )
+          );
+
+        expect(visibleItemKeys).toEqual(
+          IS_OSS
+            ? APP_MODE_SIDEBAR_DEFAULT_NAV_KEYS
+            : COLLATE_APP_MODE_SIDEBAR_DEFAULT_VISIBLE_NAV_KEYS
         );
-
-      expect(visibleItemKeys).toEqual(
-        IS_OSS
-          ? APP_MODE_SIDEBAR_DEFAULT_NAV_KEYS
-          : COLLATE_APP_MODE_SIDEBAR_DEFAULT_VISIBLE_NAV_KEYS
-      );
-      await expect(userPage.getByTestId('ask-nav-item-more')).toHaveCount(
-        IS_OSS ? 0 : 1
-      );
-    });
+        await expect(userPage.getByTestId('ask-nav-item-more')).toHaveCount(
+          IS_OSS ? 0 : 1
+        );
+      }
+    );
 
     // The "More" node is a normal, hideable item. Hiding it removes the whole
     // overflow group from the live sidebar — the trigger disappears and its

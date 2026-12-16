@@ -2,11 +2,13 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -746,6 +748,52 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
               assertEquals(expected, listed.stream().map(m -> m.getId().toString()).toList());
               assertEquals(2, listed.getFirst().getOutcomes().getAppliedCount());
             });
+  }
+
+  @Test
+  void updatedBySortOrdersTheListingByTheLastEditor(TestNamespace ns) {
+    ContextMemory byAdmin =
+        createEntity(memoryWithVisibility(ns, "sort-by-admin", MemoryVisibility.PUBLIC));
+    ContextMemory byOwner =
+        createEntity(
+            memoryWithVisibility(ns, "sort-by-owner", MemoryVisibility.PUBLIC)
+                .withOwners(List.of(testUser1Ref())));
+    ContextMemoryService ownerService =
+        new ContextMemoryService(SdkClients.user1Client().getHttpClient());
+    ContextMemory ownerEdit = ownerService.get(byOwner.getId().toString());
+    ownerEdit.setDescription("Edited by its owner");
+    byOwner = ownerService.update(ownerEdit.getId().toString(), ownerEdit);
+
+    List<ContextMemory> ascending =
+        Stream.of(byAdmin, byOwner)
+            .sorted(Comparator.comparing(ContextMemory::getUpdatedBy))
+            .toList();
+    List<String> expectedAsc = ascending.stream().map(m -> m.getId().toString()).toList();
+    List<String> expectedDesc = expectedAsc.reversed();
+    assertNotEquals(byAdmin.getUpdatedBy(), byOwner.getUpdatedBy());
+
+    Awaitility.await("the Updated By sort orders memories by their last editor")
+        .pollDelay(Duration.ofMillis(500))
+        .pollInterval(Duration.ofSeconds(2))
+        .atMost(Duration.ofSeconds(180))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertEquals(expectedAsc, updatedByOrderOf(expectedAsc, "asc"));
+              assertEquals(expectedDesc, updatedByOrderOf(expectedAsc, "desc"));
+            });
+  }
+
+  private List<String> updatedByOrderOf(List<String> ids, String sortOrder) {
+    ListParams params =
+        new ListParams().addFilter("sortBy", "updatedBy").addFilter("sortOrder", sortOrder);
+    params.setLimit(1000);
+    params.setOffset(0);
+    return new ContextMemoryService(SdkClients.adminClient().getHttpClient())
+        .list(params).getData().stream()
+            .map(memory -> memory.getId().toString())
+            .filter(ids::contains)
+            .toList();
   }
 
   /** Most cited asks for no stages, so a memory still awaiting review stays out however cited. */
