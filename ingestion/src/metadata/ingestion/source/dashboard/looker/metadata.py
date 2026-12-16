@@ -737,7 +737,7 @@ class LookerSource(DashboardServiceSource):
                 metadata=self.metadata,
                 tags=native_tags,
                 classification_name=LOOKER_TAG_CATEGORY,
-                include_tags=self.source_config.includeTags,
+                include_tags=bool(self.source_config.includeTags),
             )
             or []
         ) + (
@@ -745,7 +745,7 @@ class LookerSource(DashboardServiceSource):
                 metadata=self.metadata,
                 tags=tier,
                 classification_name=TIER_CLASSIFICATION,
-                include_tags=self.source_config.includeTags,
+                include_tags=bool(self.source_config.includeTags),
             )
             or []
         )
