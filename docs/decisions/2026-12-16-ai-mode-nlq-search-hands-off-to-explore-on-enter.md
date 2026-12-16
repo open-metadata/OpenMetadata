@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** Chirag Madlani
-- **Guard:** `GlobalSearchModal.test.tsx` › "natural-language search"; `GlobalSearch.utils.test.ts` › `getKeyAction` NLQ rows; `GlobalSearchNlq.browser.test.tsx`; `useAppConfigurations.test.ts` › natural-language search
+- **Guard:** `GlobalSearchModal.test.tsx` › "natural-language search"; `GlobalSearch.utils.test.ts` › `getKeyAction` NLQ rows; `GlobalSearchNlq.browser.test.tsx`; `useAppConfigurations.test.ts` › natural-language search; `NavbarNlqToggle.browser.test.tsx`, `MarketplaceSearchBar.test.tsx` and `MarketplaceSearchInput.test.tsx` › the toggle saves the choice
 - **Related:** ADR:2026-11-24-global-search-sources-and-query-action-extension-points
 
 ## Context
