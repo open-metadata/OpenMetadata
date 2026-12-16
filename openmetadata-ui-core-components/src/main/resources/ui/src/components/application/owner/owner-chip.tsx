@@ -106,7 +106,7 @@ export const OwnerChip = ({
   // behaviour is identical across compact chips, avatar stacks and the overflow
   // popover — no `renderOwnerContent` prop is threaded through the call sites.
   const withRenderer = (chip: ReactElement): ReactNode => {
-    const render = interactive ? getOwnerRenderer() : undefined;
+    const render = interactive === true ? getOwnerRenderer() : undefined;
 
     return render ? render(owner, chip) : chip;
   };
@@ -136,7 +136,7 @@ export const OwnerChip = ({
             stay native. */}
         {href ? (
           <AriaLink
-            className="tw:truncate tw:text-sm tw:text-primary tw:hover:underline"
+            className="tw:truncate tw:rounded-xs tw:text-sm tw:text-primary tw:outline-focus-ring tw:hover:underline tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2"
             data-testid="owner-link"
             href={href}>
             {nameNode}

@@ -362,6 +362,13 @@ describe('governance hover cards', () => {
     await expect
       .element(page.getByTestId('context-card-row-domains'))
       .toHaveTextContent('Sales');
+    await expect
+      .element(page.getByRole('link', { name: 'Sales' }))
+      .toHaveAttribute('href', '/domain/Sales');
+    // The card's own chip names its subject, which View more already opens.
+    expect(
+      page.getByTestId('context-card-visual').element().querySelector('a')
+    ).toBeNull();
 
     expect(requested.map((params) => params.get('fields'))).toEqual([
       'owners,domains,usageCount',
