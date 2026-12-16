@@ -58,6 +58,7 @@ export interface Agent {
   pct: number;
   eta: number | null;
   assets: number;
+  restored?: number;
   target: number;
   errors: number;
   warnings: number;

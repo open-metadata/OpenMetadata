@@ -369,6 +369,33 @@ describe('database Auto Classification progress', () => {
     assets: 98,
   };
 
+  it('shows actual progress and recovered tables after a replacement starts', () => {
+    const update = buildUpdate({
+      totalAssetsIngested: 20,
+      globalCounters: [
+        { entityType: 'Table', done: 20, total: 100, restored: 18 },
+      ],
+    });
+
+    expect(
+      applyProgressToAgent({ ...agent, pct: 98, target: 100 }, update)
+    ).toMatchObject({
+      assets: 20,
+      pct: 20,
+      restored: 18,
+    });
+  });
+
+  it('clears recovered counts when a new snapshot has none', () => {
+    const update = buildUpdate({
+      globalCounters: [{ entityType: 'Table', done: 20, total: 100 }],
+    });
+
+    expect(
+      applyProgressToAgent({ ...agent, restored: 90 }, update).restored
+    ).toBe(0);
+  });
+
   it('keeps an unknown inventory indeterminate while displaying recovered tables', () => {
     expect(
       applyProgressToAgent(agent, buildUpdate({ totalAssetsIngested: 98 }))

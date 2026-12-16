@@ -17,7 +17,7 @@ import { FC, ReactNode } from 'react';
 interface MetricProps {
   dataTestId?: string;
   icon: ReactNode;
-  label?: string;
+  label?: ReactNode;
   tone?: 'error' | 'warn';
   value: ReactNode;
 }

@@ -27,6 +27,7 @@ import {
   Calendar,
   Clock,
   Database01,
+  InfoCircle,
   PlayFilled,
   Terminal,
 } from '@openmetadata/ui-core-components/icons';
@@ -129,6 +130,11 @@ const AgentIdentity: FC<AgentIdentityProps> = ({ agent, isRunning }) => {
 const getUnitIcon = (unit: string): ReactNode =>
   unit === 'queries' ? <Terminal size={15} /> : <Database01 size={15} />;
 
+const getLiveMetricLabelKey = (agent: Agent): string =>
+  agent.isDatabaseAutoClassification
+    ? 'label.table-plural'
+    : getUnitVerbLabelKey(agent.verb);
+
 interface QueuedStartInfoProps {
   after: string | undefined;
   isQueued: boolean;
@@ -208,6 +214,36 @@ const RecentRunsSection: FC<RecentRunsSectionProps> = ({
   );
 };
 
+const RecoveredTablesMetric: FC<{ agent: Agent }> = ({ agent }) => {
+  const { t } = useTranslation();
+  const restored = agent.restored ?? 0;
+  if (
+    agent.status !== 'running' ||
+    !agent.isDatabaseAutoClassification ||
+    restored <= 0
+  ) {
+    return null;
+  }
+
+  return (
+    <Metric
+      dataTestId="agent-recovered-metric"
+      icon={<InfoCircle size={15} />}
+      label={
+        <Tooltip
+          title={t('message.classification-recovered-tables')}
+          triggerClassName="tw:rounded-sm tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2 tw:focus-visible:outline-brand">
+          <span>
+            <span className="tw:sr-only">{fmtNum(restored)} </span>
+            {t('label.recovered')}
+          </span>
+        </Tooltip>
+      }
+      value={fmtNum(restored)}
+    />
+  );
+};
+
 interface AgentLiveStatusZoneProps {
   agent: Agent;
   isNone: boolean;
@@ -232,7 +268,7 @@ const AgentLiveStatusZone: FC<AgentLiveStatusZoneProps> = ({
   const showLastRunMetric = shouldShowLastRunMetric(agent, isSuccess, isNone);
   const finishedSuffix = getFinishedSuffix(agent, t);
   const unitLabel = t(getUnitLabelKey(agent.unit));
-  const unitVerbLabel = t(getUnitVerbLabelKey(agent.verb));
+  const unitVerbLabel = t(getLiveMetricLabelKey(agent));
   const etaLabel = formatEtaLong(getEtaInfo(agent.eta), t);
   const unitIcon = getUnitIcon(agent.unit);
 
@@ -278,6 +314,7 @@ const AgentLiveStatusZone: FC<AgentLiveStatusZoneProps> = ({
           <>
             <StatusPill status={agent.status} />
             {assetsMetric}
+            <RecoveredTablesMetric agent={agent} />
             {etaMetric}
             {lastRunMetric}
             <QueuedStartInfo after={agent.after} isQueued={isQueued} />

@@ -895,20 +895,20 @@ describe('database Auto Classification recovery', () => {
         status: [
           {
             name: 'Source',
-            records: 102,
+            records: 100,
             progress:
               processed === undefined
                 ? undefined
                 : { Table: { processed, total: 100 } },
           },
-          { name: 'Sampler', records: 100, errors: 2 },
+          { name: 'Sampler', records: 98, errors: 2 },
         ],
       },
     ],
   });
 
   it.each([0, 98, 100])(
-    'uses %s distinct tables instead of retry attempts',
+    'uses %s completed tables from progress',
     (processed) => {
       const agent = mapPipelineToAgent(pipeline(processed));
 
@@ -921,23 +921,23 @@ describe('database Auto Classification recovery', () => {
       );
 
       expect(run.totals.records).toBe(processed);
-      expect(run.steps[0].records).toBe(102);
+      expect(run.steps[0].records).toBe(100);
       expect(run.totals.errors).toBe(2);
     }
   );
 
-  it('keeps attempt counts for older payloads and unrelated pipeline types', () => {
-    expect(mapPipelineToAgent(pipeline(undefined)).assets).toBe(102);
+  it('keeps record counts for older payloads and unrelated pipeline types', () => {
+    expect(mapPipelineToAgent(pipeline(undefined)).assets).toBe(100);
     expect(
       mapPipelineToAgent({
         ...pipeline(98),
         pipelineType: PipelineType.Profiler,
       }).assets
-    ).toBe(102);
+    ).toBe(100);
     expect(
       mapPipelineStatusToRun(pipeline(98).pipelineStatuses?.[0] ?? {}).totals
         .records
-    ).toBe(102);
+    ).toBe(100);
   });
 
   it('uses the service category only when the pipeline service is absent', () => {
@@ -948,13 +948,13 @@ describe('database Auto Classification recovery', () => {
     ).toBe(98);
     expect(
       mapPipelineToAgent(input, ServiceCategory.STORAGE_SERVICES).assets
-    ).toBe(102);
+    ).toBe(100);
     expect(
       mapPipelineToAgent(
         { ...input, service: { id: 'storage', type: 'storageService' } },
         ServiceCategory.DATABASE_SERVICES
       ).assets
-    ).toBe(102);
+    ).toBe(100);
   });
 
   it('shows recovered completions without inventing an unknown inventory total', () => {
@@ -965,7 +965,7 @@ describe('database Auto Classification recovery', () => {
         status: [
           {
             name: 'Source',
-            records: 102,
+            records: 100,
             progress: { Table: { processed: 98 } },
           },
         ],

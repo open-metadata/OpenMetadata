@@ -24,6 +24,7 @@ export type AgentFields =
   | 'status'
   | 'pct'
   | 'assets'
+  | 'restored'
   | 'target'
   | 'eta'
   | 'finishedAt';
@@ -55,7 +56,9 @@ const computeAssets = (agent: Agent, update: ProgressUpdate): number => {
     candidate = sumLeafProcessed(update.progress);
   }
 
-  return Math.max(candidate, agent.assets);
+  return agent.isDatabaseAutoClassification
+    ? candidate
+    : Math.max(candidate, agent.assets);
 };
 
 /**
@@ -97,7 +100,7 @@ const computeTarget = (
  * count entities that survive scope pruning, while totalAssetsIngested counts
  * leaf assets — so mixing them yields a misleading percentage. Falls back to the
  * previous pct when counters are absent or their totals are not all known, and
- * stays monotonic so the bar never moves backwards.
+ * stays monotonic for agents without checkpoint recovery.
  */
 const computeProgressPct = (agent: Agent, update: ProgressUpdate): number => {
   const counters = update.globalCounters ?? [];
@@ -110,7 +113,7 @@ const computeProgressPct = (agent: Agent, update: ProgressUpdate): number => {
     );
   }
 
-  return Math.max(raw, agent.pct);
+  return agent.isDatabaseAutoClassification ? raw : Math.max(raw, agent.pct);
 };
 
 const computeEta = (agent: Agent, update: ProgressUpdate): number | null =>
@@ -127,6 +130,7 @@ const buildRunningFields = (
   const table = update.globalCounters?.find(
     (counter) => counter.entityType === 'Table'
   );
+  const restored = table ? table.restored ?? 0 : agent.restored;
   const unknownTableTotal =
     agent.isDatabaseAutoClassification && table && table.total == null;
 
@@ -134,6 +138,7 @@ const buildRunningFields = (
     status: 'running',
     pct: unknownTableTotal ? 0 : computeProgressPct(agent, update),
     assets,
+    restored: agent.isDatabaseAutoClassification ? restored : undefined,
     target: unknownTableTotal ? 0 : target,
     eta: computeEta(agent, update),
     finishedAt: undefined,
@@ -205,6 +210,7 @@ export const resetAgentProgress = (agent: Agent): Agent => ({
   ...agent,
   pct: 0,
   assets: 0,
+  restored: undefined,
   target: 0,
   errors: agent.isDatabaseAutoClassification ? 0 : agent.errors,
   warnings: agent.isDatabaseAutoClassification ? 0 : agent.warnings,

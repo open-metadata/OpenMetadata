@@ -13,7 +13,7 @@
 
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { DatabaseServiceType } from '../../../generated/entity/services/databaseService';
 import {
@@ -22,8 +22,10 @@ import {
   PipelineType,
 } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { worker } from '../../../test/browser/msw';
+import { networkIdle } from '../../../test/browser/network';
 import { renderWithApp } from '../../../test/browser/renderWithApp';
 import { suiteTimeout } from '../../../test/browser/timeouts';
+import { Agent } from '../AgentsPage.interface';
 import { mapPipelineToAgent } from '../utils/agentsDataMapper';
 import MetadataAgentsView from './MetadataAgentsView.component';
 
@@ -45,19 +47,19 @@ const pipeline = (state: PipelineState, total?: number): IngestionPipeline => ({
       status: [
         {
           name: 'Source',
-          records: 102,
+          records: 100,
           progress: { Table: { processed: 98, total } },
         },
-        { name: 'Sampler', records: 100, errors: 2 },
+        { name: 'Sampler', records: 98, errors: 2 },
       ],
     },
   ],
 });
 
-const mount = (input: IngestionPipeline) =>
+const mount = (input: IngestionPipeline, fields: Partial<Agent> = {}) =>
   renderWithApp(
     <MetadataAgentsView
-      agents={[mapPipelineToAgent(input)]}
+      agents={[{ ...mapPipelineToAgent(input), ...fields }]}
       ingestionPipelineList={[input]}
       serviceCategory={ServiceCategory.DATABASE_SERVICES}
       serviceDetails={{
@@ -73,6 +75,54 @@ const mount = (input: IngestionPipeline) =>
   );
 
 describe('Auto Classification recovery reporting', suiteTimeout(90_000), () => {
+  it.each(['hover', 'keyboard'])(
+    'explains recovered tables on %s',
+    async (interaction) => {
+      worker.use(
+        http.get('/api/v1/permissions/ingestionPipeline/name/:fqn', () =>
+          HttpResponse.json({ permissions: [] })
+        )
+      );
+      mount(pipeline(PipelineState.Running, 100), { restored: 90 });
+
+      await expect
+        .element(page.getByTestId('agent-assets-metric'))
+        .toHaveTextContent('98');
+      await expect
+        .element(page.getByTestId('agent-assets-metric'))
+        .toHaveTextContent('Tables');
+      await expect
+        .element(page.getByTestId('agent-recovered-metric'))
+        .toHaveTextContent('90');
+
+      const trigger = page.getByRole('button', {
+        name: '90 recovered',
+        exact: true,
+      });
+      await networkIdle();
+      if (interaction === 'hover') {
+        await page.getByTestId('agent-assets-metric').hover();
+        await trigger.hover();
+      } else {
+        trigger.element().focus();
+        await userEvent.tab({ shift: true });
+        await userEvent.tab();
+
+        await expect.element(trigger).toHaveFocus();
+      }
+
+      await expect
+        .element(page.getByRole('tooltip'))
+        .toHaveTextContent(
+          'Previously completed tables are skipped and included in the classified total.'
+        );
+      await expect
+        .element(page.getByRole('tooltip'))
+        .toHaveTextContent('Progress may temporarily appear lower');
+    },
+    20_000
+  );
+
   it('keeps restored tables visible with an unknown inventory and no percentage', async () => {
     worker.use(
       http.get('/api/v1/permissions/ingestionPipeline/name/:fqn', () =>
@@ -92,7 +142,7 @@ describe('Auto Classification recovery reporting', suiteTimeout(90_000), () => {
       .toHaveTextContent('2');
   });
 
-  it('shows partial success and distinct tables in the card and fetched history, keeping retries in step details', async () => {
+  it('shows partial success and completed tables in the card and fetched history', async () => {
     const input = pipeline(PipelineState.PartialSuccess, 100);
     const requested: URL[] = [];
     worker.use(
@@ -131,7 +181,7 @@ describe('Auto Classification recovery reporting', suiteTimeout(90_000), () => {
       .toHaveTextContent('2');
     await expect
       .element(page.getByTestId('run-steps-card'))
-      .toHaveTextContent('102');
+      .toHaveTextContent('100');
     expect(requested).toHaveLength(1);
     expect(requested[0].searchParams.get('limit')).toBe('10');
   });

@@ -286,10 +286,10 @@ describe('classification status reconciliation', () => {
         status: [
           {
             name: 'Source',
-            records: 102,
+            records: 100,
             progress: { Table: { processed, total: 100 } },
           },
-          { name: 'Sampler', records: 100, errors: 2 },
+          { name: 'Sampler', records: 98, errors: 2 },
         ],
       },
     ],
@@ -298,7 +298,8 @@ describe('classification status reconciliation', () => {
     type: ProgressUpdateType,
     timestamp: number,
     runId = 'run-1',
-    assets = 98
+    assets = 98,
+    restored?: number
   ) =>
     capturedOnEvent(
       buildEvent(
@@ -309,58 +310,29 @@ describe('classification status reconciliation', () => {
           updateType: type,
           timestamp,
           totalAssetsIngested: assets,
-          globalCounters: [{ entityType: 'Table', done: assets, total: 100 }],
+          globalCounters: [
+            { entityType: 'Table', done: assets, total: 100, restored },
+          ],
         }
       )
     );
 
   beforeEach(() => jest.clearAllMocks());
 
-  it('restores same-run discovery once, retaining newer live counts', async () => {
-    let resolve!: (value: IngestionPipeline) => void;
-    mockGetIngestionPipelineByFqn.mockReturnValue(
-      new Promise<IngestionPipeline>((done) => {
-        resolve = done;
-      })
-    );
+  it('resets progress and stale errors on same-run discovery without fetching status', () => {
     const { result } = renderAgentsHook([pipeline()]);
     act(() => {
-      emit(ProgressUpdateType.Discovery, 100);
-      emit(ProgressUpdateType.Discovery, 100);
-      emit(ProgressUpdateType.Processing, 101, 'run-1', 99);
-    });
-    await act(async () => {
-      resolve(pipeline());
+      emit(ProgressUpdateType.Discovery, 100, 'run-1', 0);
+      emit(ProgressUpdateType.Processing, 101, 'run-1', 20);
+      emit(ProgressUpdateType.Discovery, 100, 'run-1', 0);
     });
 
-    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
+    expect(mockGetIngestionPipelineByFqn).not.toHaveBeenCalled();
     expect(result.current.agents[0]).toMatchObject({
-      assets: 99,
-      errors: 2,
-      status: 'running',
-    });
-  });
-
-  it('uses discovery status only for errors and warnings, retaining SSE progress', async () => {
-    const stale = pipeline('run-1', PipelineState.Running, 100);
-    const sampler = stale.pipelineStatuses?.[0].status?.[1];
-    if (sampler) {
-      sampler.warnings = 3;
-    }
-    mockGetIngestionPipelineByFqn.mockResolvedValue(stale);
-    const { result } = renderAgentsHook([
-      pipeline('run-1', PipelineState.Running, 0),
-    ]);
-    await act(async () => {
-      emit(ProgressUpdateType.Discovery, 100, 'run-1', 40);
-    });
-
-    expect(result.current.agents[0]).toMatchObject({
-      assets: 40,
-      target: 100,
-      pct: 40,
-      errors: 2,
-      warnings: 3,
+      assets: 20,
+      pct: 20,
+      errors: 0,
+      warnings: 0,
       status: 'running',
     });
   });
@@ -452,7 +424,7 @@ describe('classification status reconciliation', () => {
 
   it('does not use a different run status as confirmation', async () => {
     mockGetIngestionPipelineByFqn.mockResolvedValue(
-      pipeline('run-0', PipelineState.Successful)
+      pipeline('run-0', PipelineState.Success)
     );
     const { result } = renderAgentsHook([pipeline()]);
     await act(async () => {
@@ -533,88 +505,25 @@ describe('classification status reconciliation', () => {
     });
   });
 
-  it('keeps restored counts on reconnect and parent refresh', async () => {
-    mockGetIngestionPipelineByFqn.mockResolvedValue(pipeline());
+  it('keeps live counts on parent refresh and resets them on replacement discovery', () => {
     const { result, rerender } = renderAgentsHook([pipeline()]);
-    await act(async () => {
-      emit(ProgressUpdateType.Discovery, 100);
-    });
     act(() => {
-      emit(ProgressUpdateType.Processing, 101, 'run-1', 99);
+      emit(ProgressUpdateType.Processing, 101, 'run-1', 99, 98);
     });
     rerender({ pipelines: [pipeline('run-1', PipelineState.Running, 0)] });
 
-    expect(result.current.agents[0]).toMatchObject({
-      assets: 99,
-      errors: 2,
-      currentRunId: 'run-1',
-    });
-
-    await act(async () => {
-      emit(ProgressUpdateType.Discovery, 102);
-    });
-
     expect(result.current.agents[0].assets).toBe(99);
-  });
 
-  it('ignores a discovery reply between completion and its status response', async () => {
-    let resolveDiscovery!: (value: IngestionPipeline) => void;
-    let resolveTerminal!: (value: IngestionPipeline) => void;
-    mockGetIngestionPipelineByFqn
-      .mockReturnValueOnce(
-        new Promise<IngestionPipeline>((done) => {
-          resolveDiscovery = done;
-        })
-      )
-      .mockReturnValueOnce(
-        new Promise<IngestionPipeline>((done) => {
-          resolveTerminal = done;
-        })
-      );
-    const { result, rerender } = renderAgentsHook([pipeline()]);
     act(() => {
-      emit(ProgressUpdateType.Discovery, 100);
-      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
-    });
-    await act(async () => {
-      resolveDiscovery(pipeline());
-    });
-    await act(async () => {
-      resolveTerminal(pipeline('run-1', PipelineState.PartialSuccess, 100));
-    });
-    rerender({
-      pipelines: [pipeline('run-1', PipelineState.PartialSuccess, 100)],
+      emit(ProgressUpdateType.Discovery, 102, 'run-1', 0);
     });
 
     expect(result.current.agents[0]).toMatchObject({
-      status: 'partial',
-      assets: 100,
-    });
-  });
-
-  it('does not apply a discovery reply after terminal reconciliation', async () => {
-    let resolve!: (value: IngestionPipeline) => void;
-    mockGetIngestionPipelineByFqn.mockReturnValueOnce(
-      new Promise<IngestionPipeline>((done) => {
-        resolve = done;
-      })
-    );
-    mockGetIngestionPipelineByFqn.mockResolvedValueOnce(
-      pipeline('run-1', PipelineState.Failed, 100)
-    );
-    const { result } = renderAgentsHook([pipeline()]);
-    await act(async () => {
-      emit(ProgressUpdateType.Discovery, 100);
-      emit(ProgressUpdateType.Error, 101, 'run-1', 100);
-    });
-    await act(async () => {
-      resolve(pipeline());
-    });
-
-    expect(result.current.agents[0]).toMatchObject({
-      status: 'failed',
-      assets: 100,
-      errors: 2,
+      assets: 0,
+      pct: 0,
+      restored: 0,
+      errors: 0,
+      warnings: 0,
     });
   });
 
@@ -627,7 +536,7 @@ describe('classification status reconciliation', () => {
     );
     const { result } = renderAgentsHook([pipeline()]);
     act(() => {
-      emit(ProgressUpdateType.Discovery, 100);
+      emit(ProgressUpdateType.PipelineComplete, 100);
       emit(ProgressUpdateType.Processing, 101, 'run-2', 1);
     });
     await act(async () => {
