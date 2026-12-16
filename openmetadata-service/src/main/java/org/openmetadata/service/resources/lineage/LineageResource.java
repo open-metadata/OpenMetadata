@@ -89,6 +89,7 @@ import org.openmetadata.service.resources.lineage.LineageEdgeAccess.ResolvedEdge
 import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.Authorizer;
@@ -955,6 +956,20 @@ public class LineageResource {
       throws IOException {
     EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
+    // The counts cover only what the caller may see.
+    LineageVisibility visibility =
+        searchLineagePermissionFilter.visibilityOf(
+            securityContext,
+            getSubjectContext(securityContext),
+            fqn,
+            root,
+            upstreamDepth,
+            downstreamDepth,
+            queryFilter,
+            deleted,
+            isConnectedVia(root.getType()),
+            startTime,
+            endTime);
     return Entity.getSearchRepository()
         .getLineagePaginationInfo(
             fqn,
@@ -965,7 +980,8 @@ public class LineageResource {
             root.getType(),
             startTime,
             endTime,
-            root.getId());
+            root.getId(),
+            visibility);
   }
 
   @GET
@@ -1179,9 +1195,14 @@ public class LineageResource {
             .withIncludePaginationInfo(includePaginationInfo)
             .withStartTime(startTime)
             .withEndTime(endTime);
+    // The page is cut from, and its counts taken over, only what the caller may see.
+    LineageVisibility visibility =
+        searchLineagePermissionFilter.visibilityOf(securityContext, subjectContext, request);
     SearchLineageResult page =
-        Entity.getSearchRepository().searchLineageByEntityCount(request, subjectContext);
-    return searchLineagePermissionFilter.filterPage(securityContext, subjectContext, page, request);
+        Entity.getSearchRepository()
+            .searchLineageByEntityCount(request, subjectContext, visibility);
+    return searchLineagePermissionFilter.filterPage(
+        securityContext, subjectContext, page, request, visibility);
   }
 
   @PUT

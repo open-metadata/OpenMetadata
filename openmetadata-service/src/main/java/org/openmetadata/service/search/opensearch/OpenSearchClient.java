@@ -61,6 +61,7 @@ import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryDsl;
@@ -451,9 +452,42 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId,
+      LineageVisibility visibility)
+      throws IOException {
+    return ensureLineageBuilder()
+        .getLineagePaginationInfo(
+            fqn,
+            upstreamDepth,
+            downstreamDepth,
+            queryFilter,
+            includeDeleted,
+            entityType,
+            startTime,
+            endTime,
+            rootId,
+            visibility);
+  }
+
+  @Override
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException {
     return ensureLineageBuilder().searchLineageByEntityCount(request);
+  }
+
+  @Override
+  public SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request, LineageVisibility visibility) throws IOException {
+    return ensureLineageBuilder().searchLineageByEntityCount(request, visibility);
   }
 
   @Override

@@ -19,6 +19,7 @@ import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearch
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
@@ -1101,8 +1102,32 @@ public interface SearchClient
       UUID rootId)
       throws IOException;
 
+  /**
+   * {@link #getLineagePaginationInfo(String, int, int, String, boolean, String, Long, Long, UUID)}
+   * counting, in each direction, only the nodes {@code visibility} counts there.
+   */
+  LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId,
+      LineageVisibility visibility)
+      throws IOException;
+
   SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException;
+
+  /**
+   * {@link #searchLineageByEntityCount(EntityCountLineageRequest)} with its page cut from, and its
+   * counts taken over, only the nodes {@code visibility} counts in each direction.
+   */
+  SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request, LineageVisibility visibility) throws IOException;
 
   SearchLineageResult searchPlatformLineage(String index, String queryFilter, boolean deleted)
       throws IOException;

@@ -38,6 +38,7 @@ import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.lineage.NodeInformation;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.CatalogPrincipal;
@@ -187,18 +188,176 @@ public class SearchLineagePermissionFilter {
       SubjectContext subjectContext,
       SearchLineageResult page,
       EntityCountLineageRequest request) {
+    return filterPage(securityContext, subjectContext, page, request, LineageVisibility.EVERYTHING);
+  }
+
+  /**
+   * {@link #filterPage(SecurityContext, SubjectContext, SearchLineageResult,
+   * EntityCountLineageRequest)} deciding on the walk {@code visibility} already made of the page's
+   * direction, when it made one.
+   */
+  public SearchLineageResult filterPage(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      SearchLineageResult page,
+      EntityCountLineageRequest request,
+      LineageVisibility visibility) {
     if (!needsFiltering(subjectContext) || isEmpty(page)) {
       return page;
     }
-    SearchLineageResult wholeGraph = wholeGraphOf(request, subjectContext);
+    Set<String> walked = visibility.reachableIn(request.getDirection());
     Set<String> keep =
-        isEmpty(wholeGraph)
-            ? new HashSet<>()
-            : reachableThroughViewable(securityContext, wholeGraph, request.getFqn());
+        walked != null
+            ? new HashSet<>(walked)
+            : reachableOnWalk(securityContext, subjectContext, wholeGraphRequest(request)).keep();
     // The caller was authorized to view the root before the page was read.
     keep.add(request.getFqn());
     retainOnly(securityContext, page, keep);
     return page;
+  }
+
+  /**
+   * What the caller may see of the lineage an entity-count request reads, which its page is cut
+   * from and its counts are taken over: the request's direction within the depth its page walks
+   * and, when it asks for pagination info, the other direction within the depth it asks counts
+   * for. Admins see everything.
+   */
+  public LineageVisibility visibilityOf(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      EntityCountLineageRequest request) {
+    if (!needsFiltering(subjectContext)) {
+      return LineageVisibility.EVERYTHING;
+    }
+    SearchLineageRequest pageWalk = wholeGraphRequest(request);
+    LineageVisibility visibility =
+        withWalk(securityContext, subjectContext, LineageVisibility.EVERYTHING, pageWalk);
+    LineageDirection other =
+        request.getDirection() == LineageDirection.UPSTREAM
+            ? LineageDirection.DOWNSTREAM
+            : LineageDirection.UPSTREAM;
+    int otherDepth = requestedDepth(request, other);
+    if (Boolean.TRUE.equals(request.getIncludePaginationInfo()) && otherDepth > 0) {
+      visibility =
+          withWalk(
+              securityContext,
+              subjectContext,
+              visibility,
+              inDirection(wholeGraphRequest(request), other, otherDepth));
+    }
+    return visibility;
+  }
+
+  /**
+   * What the caller may see of the lineage that {@code GET /v1/lineage/getPaginationInfo} counts:
+   * each direction within its depth, walked from {@code root}. Admins see everything.
+   */
+  public LineageVisibility visibilityOf(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      String fqn,
+      EntityReference root,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      boolean isConnectedVia,
+      Long startTime,
+      Long endTime) {
+    if (!needsFiltering(subjectContext)) {
+      return LineageVisibility.EVERYTHING;
+    }
+    SearchLineageRequest walk =
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withEntityType(root.getType())
+            .withRootId(root.getId())
+            // Counted on the lineage as it is, not narrowed by a node-level filter, as a page is.
+            .withQueryFilter(
+                LineageFilterClassifier.classify(queryFilter).getStructuralFilterOnly())
+            .withIncludeDeleted(includeDeleted)
+            .withIsConnectedVia(isConnectedVia)
+            .withStartTime(startTime)
+            .withEndTime(endTime);
+    LineageVisibility visibility = LineageVisibility.EVERYTHING;
+    if (upstreamDepth > 0) {
+      visibility =
+          withWalk(
+              securityContext,
+              subjectContext,
+              visibility,
+              inDirection(walk, LineageDirection.UPSTREAM, upstreamDepth));
+    }
+    if (downstreamDepth > 0) {
+      visibility =
+          withWalk(
+              securityContext,
+              subjectContext,
+              visibility,
+              inDirection(walk, LineageDirection.DOWNSTREAM, downstreamDepth));
+    }
+    return visibility;
+  }
+
+  /** The nodes {@code walk} reaches through nodes the caller can view, and whether it met others. */
+  private record Walk(Set<String> keep, boolean hidesNodes) {}
+
+  private LineageVisibility withWalk(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      LineageVisibility visibility,
+      SearchLineageRequest walk) {
+    Walk walked = reachableOnWalk(securityContext, subjectContext, walk);
+    Set<String> reachable = new HashSet<>(walked.keep());
+    // The caller was authorized to view the root before the lineage was read.
+    reachable.add(walk.getFqn());
+    return visibility.with(walk.getDirection(), reachable, walked.hidesNodes());
+  }
+
+  /**
+   * Walks {@code walk} as the caller's domains let the root reach it, and keeps what the root
+   * reaches there through nodes the caller can view. A caller whose domains narrow the walk is
+   * taken to meet nodes it may not see: the walk has already left them out.
+   */
+  private Walk reachableOnWalk(
+      SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest walk) {
+    SearchLineageResult lineage = searchLineage(walk, subjectContext);
+    if (isEmpty(lineage)) {
+      return new Walk(new HashSet<>(), LineageDomainFilter.shouldApply(subjectContext));
+    }
+    Set<String> walkedNodes = Set.copyOf(lineage.getNodes().keySet());
+    Set<String> keep = reachableThroughViewable(securityContext, lineage, walk.getFqn());
+    boolean hidesNodes =
+        LineageDomainFilter.shouldApply(subjectContext) || !keep.containsAll(walkedNodes);
+    return new Walk(keep, hidesNodes);
+  }
+
+  /** {@code walk} in {@code direction} only, within {@code depth}. */
+  private static SearchLineageRequest inDirection(
+      SearchLineageRequest walk, LineageDirection direction, int depth) {
+    boolean upstream = direction == LineageDirection.UPSTREAM;
+    return JsonUtils.deepCopy(walk, SearchLineageRequest.class)
+        .withDirection(direction)
+        .withUpstreamDepth(upstream ? depth : 0)
+        .withDownstreamDepth(upstream ? 0 : depth);
+  }
+
+  /**
+   * The depth an entity-count request counts {@code direction} to, as its pagination info does:
+   * the depth it asks for there, or else its page's depth in its own direction and none in the
+   * other.
+   */
+  static int requestedDepth(EntityCountLineageRequest request, LineageDirection direction) {
+    Integer requested =
+        direction == LineageDirection.UPSTREAM
+            ? request.getUpstreamDepth()
+            : request.getDownstreamDepth();
+    if (requested != null) {
+      return Math.max(requested, 0);
+    }
+    return request.getDirection() == direction
+        ? AbstractLineageGraphBuilder.traversalDepth(request.getNodeDepth(), request.getMaxDepth())
+        : 0;
   }
 
   /**
@@ -294,10 +453,10 @@ public class SearchLineagePermissionFilter {
         .withEndTime(page.getEndTime());
   }
 
-  private static SearchLineageResult wholeGraphOf(
-      EntityCountLineageRequest page, SubjectContext subjectContext) {
+  private static SearchLineageResult searchLineage(
+      SearchLineageRequest walk, SubjectContext subjectContext) {
     try {
-      return Entity.getSearchRepository().searchLineage(wholeGraphRequest(page), subjectContext);
+      return Entity.getSearchRepository().searchLineage(walk, subjectContext);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }

@@ -48,6 +48,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageQueryContext;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.MissingLineageEntityException;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.LineageUtil;
@@ -1107,6 +1108,140 @@ class OSLineageGraphBuilderTest {
       assertFalse(result.getNodes().containsKey(e3));
       assertFalse(result.getNodes().containsKey(e4));
       assertEquals(3, result.getNodes().size());
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  @Test
+  void searchLineageByEntityCount_partialVisibility_pagesAndCountsOnlyCountedNodes()
+      throws IOException {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<OsUtils> utilsMock = mockStatic(OsUtils.class);
+        MockedStatic<LineageUtil> lineageUtilMock =
+            mockStatic(LineageUtil.class, Mockito.CALLS_REAL_METHODS)) {
+
+      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      stubOsUtilsGetSearchRequest(utilsMock);
+
+      String e1 = "service.database.schema.e1_table";
+      String e2 = "service.database.schema.e2_table";
+      String e3 = "service.database.schema.e3_table";
+      String e4 = "service.database.schema.e4_table";
+
+      utilsMock
+          .when(
+              () ->
+                  OsUtils.searchEntityByKey(
+                      any(OpenSearchClient.class),
+                      any(),
+                      anyString(),
+                      anyString(),
+                      any(),
+                      anyList()))
+          .thenReturn(entityDoc(ROOT_FQN, List.of()));
+
+      Map<JsonData, Map<String, Object>> docs = new HashMap<>();
+      List<Hit<JsonData>> walkHits =
+          List.of(
+              hitFor(docs, entityDoc(e3, List.of(lineageEdge(ROOT_FQN, e3)))),
+              hitFor(docs, entityDoc(e1, List.of(lineageEdge(ROOT_FQN, e1)))),
+              hitFor(docs, entityDoc(e4, List.of(lineageEdge(ROOT_FQN, e4)))),
+              hitFor(docs, entityDoc(e2, List.of(lineageEdge(ROOT_FQN, e2)))));
+      utilsMock
+          .when(() -> OsUtils.jsonDataToMap(any(JsonData.class)))
+          .thenAnswer(invocation -> docs.getOrDefault(invocation.getArgument(0), Map.of()));
+      stubOsClientSearch();
+      when(hitsMetadata.hits()).thenReturn(walkHits, walkHits);
+      lineageUtilMock
+          .when(() -> LineageUtil.replaceWithEntityLevelTagsBatch(anyList()))
+          .then(invocation -> null);
+
+      // e1 and e3 sort first, so a page cut from every child would hold them.
+      LineageVisibility visibility =
+          LineageVisibility.EVERYTHING.with(
+              LineageDirection.DOWNSTREAM, Set.of(ROOT_FQN, e2, e4), true);
+      SearchLineageResult result =
+          new OSLineageGraphBuilder(esClient)
+              .searchLineageByEntityCount(
+                  new EntityCountLineageRequest()
+                      .withFqn(ROOT_FQN)
+                      .withDirection(LineageDirection.DOWNSTREAM)
+                      .withMaxDepth(1)
+                      .withNodeDepth(1)
+                      .withDownstreamDepth(1)
+                      .withUpstreamDepth(0)
+                      .withIncludePaginationInfo(true)
+                      .withIncludeDeleted(false)
+                      .withFrom(0)
+                      .withSize(2)
+                      .withIncludeSourceFields(Set.of())
+                      .withIsConnectedVia(false),
+                  visibility);
+
+      assertEquals(Set.of(ROOT_FQN, e2, e4), result.getNodes().keySet());
+      assertEquals(3, result.getPaginationInfo().getTotalDownstreamEntities());
+      assertEquals(2, result.getPaginationInfo().getDownstreamDepthInfo().get(1).getEntityCount());
+      assertEquals(1, result.getPaginationInfo().getMaxDownstreamDepth());
+    }
+  }
+
+  @Test
+  void getLineagePaginationInfo_partialVisibility_countsOnlyCountedNodes() throws IOException {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedStatic<OsUtils> utilsMock = mockStatic(OsUtils.class)) {
+
+      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      stubOsUtilsGetSearchRequest(utilsMock);
+
+      String e1 = "service.database.schema.e1_table";
+      String e2 = "service.database.schema.e2_table";
+      Map<JsonData, Map<String, Object>> docs = new HashMap<>();
+      List<Hit<JsonData>> children =
+          List.of(
+              hitFor(docs, entityDoc(e1, List.of(lineageEdge(ROOT_FQN, e1)))),
+              hitFor(docs, entityDoc(e2, List.of(lineageEdge(ROOT_FQN, e2)))));
+      utilsMock
+          .when(() -> OsUtils.jsonDataToMap(any(JsonData.class)))
+          .thenAnswer(invocation -> docs.getOrDefault(invocation.getArgument(0), Map.of()));
+      stubOsClientSearch();
+      when(hitsMetadata.hits()).thenReturn(children);
+
+      OSLineageGraphBuilder builder = new OSLineageGraphBuilder(esClient);
+      LineagePaginationInfo all =
+          builder.getLineagePaginationInfo(
+              ROOT_FQN, 0, 2, null, false, "table", null, null, idOf(ROOT_FQN));
+      LineagePaginationInfo everything =
+          builder.getLineagePaginationInfo(
+              ROOT_FQN,
+              0,
+              2,
+              null,
+              false,
+              "table",
+              null,
+              null,
+              idOf(ROOT_FQN),
+              LineageVisibility.EVERYTHING.with(
+                  LineageDirection.DOWNSTREAM, Set.of(ROOT_FQN, e1, e2), false));
+      LineagePaginationInfo seen =
+          builder.getLineagePaginationInfo(
+              ROOT_FQN,
+              0,
+              2,
+              null,
+              false,
+              "table",
+              null,
+              null,
+              idOf(ROOT_FQN),
+              LineageVisibility.EVERYTHING.with(
+                  LineageDirection.DOWNSTREAM, Set.of(ROOT_FQN, e2), true));
+
+      assertEquals(3, all.getTotalDownstreamEntities());
+      assertEquals(all, everything);
+      assertEquals(2, seen.getTotalDownstreamEntities());
+      assertEquals(1, seen.getDownstreamDepthInfo().get(1).getEntityCount());
+      assertEquals(all.getMaxDownstreamDepth(), seen.getMaxDownstreamDepth());
     }
   }
 

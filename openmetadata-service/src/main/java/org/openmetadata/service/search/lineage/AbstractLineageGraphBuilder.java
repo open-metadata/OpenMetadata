@@ -12,6 +12,7 @@ import static org.openmetadata.service.util.LineageUtil.getNodeInformation;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -778,6 +779,29 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     }
 
     return deduped;
+  }
+
+  /**
+   * {@code entitiesByDepth} with only the entities {@code counted} holds, at the depths the walk
+   * found them; a null {@code counted} keeps every entity (see {@link
+   * LineageVisibility#countedIn}).
+   */
+  protected static Map<Integer, List<String>> retainCounted(
+      Map<Integer, List<String>> entitiesByDepth, Set<String> counted) {
+    if (counted == null) {
+      return entitiesByDepth;
+    }
+    Map<Integer, List<String>> retained = new LinkedHashMap<>();
+    entitiesByDepth.forEach(
+        (depth, fqns) ->
+            retained.put(
+                depth, fqns.stream().filter(counted::contains).collect(Collectors.toList())));
+    return retained;
+  }
+
+  /** How many of {@code fqns} {@code counted} holds; all of them when it is null. */
+  protected static int countCounted(Collection<String> fqns, Set<String> counted) {
+    return counted == null ? fqns.size() : (int) fqns.stream().filter(counted::contains).count();
   }
 
   protected Map<Integer, Integer> toDepthCounts(Map<Integer, List<String>> entitiesByDepth) {

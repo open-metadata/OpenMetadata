@@ -188,6 +188,7 @@ import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.LineageFilterClassifier;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -5969,6 +5970,46 @@ public class SearchRepository {
         rootId);
   }
 
+  /**
+   * The pagination info counting, in each direction, only the nodes {@code visibility} counts
+   * there: what one caller may see of the lineage.
+   */
+  public LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId,
+      LineageVisibility visibility)
+      throws IOException {
+    return visibility.isEverything()
+        ? getLineagePaginationInfo(
+            fqn,
+            upstreamDepth,
+            downstreamDepth,
+            queryFilter,
+            includeDeleted,
+            entityType,
+            startTime,
+            endTime,
+            rootId)
+        : searchClient.getLineagePaginationInfo(
+            fqn,
+            upstreamDepth,
+            downstreamDepth,
+            queryFilter,
+            includeDeleted,
+            entityType,
+            startTime,
+            endTime,
+            rootId,
+            visibility);
+  }
+
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException {
     return searchLineageByEntityCount(request, null);
@@ -5977,6 +6018,22 @@ public class SearchRepository {
   public SearchLineageResult searchLineageByEntityCount(
       EntityCountLineageRequest request, SubjectContext subjectContext) throws IOException {
     SearchLineageResult result = searchClient.searchLineageByEntityCount(request);
+    return LineageDomainFilter.prune(result, subjectContext, request.getFqn());
+  }
+
+  /**
+   * The entity-count page with its page cut from, and its counts taken over, only the nodes {@code
+   * visibility} counts in each direction: what one caller may see of the lineage.
+   */
+  public SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request,
+      SubjectContext subjectContext,
+      LineageVisibility visibility)
+      throws IOException {
+    if (visibility.isEverything()) {
+      return searchLineageByEntityCount(request, subjectContext);
+    }
+    SearchLineageResult result = searchClient.searchLineageByEntityCount(request, visibility);
     return LineageDomainFilter.prune(result, subjectContext, request.getFqn());
   }
 
