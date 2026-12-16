@@ -29,6 +29,7 @@ import org.openmetadata.schema.api.search.RankingStage;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.api.search.TermBoost;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.AbstractSearchSourceBuilderFactory;
 import org.openmetadata.service.search.CustomPropertySearchFields;
 import org.openmetadata.service.search.HighlightFieldClassifier;
 import org.openmetadata.service.search.LuceneQuerySyntax;
@@ -52,7 +53,7 @@ import os.org.opensearch.client.opensearch.core.search.Highlight;
 
 @Slf4j
 public class OpenSearchSourceBuilderFactory
-    implements SearchSourceBuilderFactory<
+    extends AbstractSearchSourceBuilderFactory<
         OpenSearchRequestBuilder, Query, Highlight, FunctionScore> {
 
   // Constants for duplicate literals
@@ -69,15 +70,13 @@ public class OpenSearchSourceBuilderFactory
   private static final float FUNCTION_BOOST_FACTOR = 0.3f;
   private static final String RANKING_QUERY_PREFIX = "ranking:";
 
-  private final SearchSettings searchSettings;
-
   // Cache the expensive composite configuration
   private volatile AssetTypeConfiguration cachedCompositeConfig = null;
   private volatile long cacheTimestamp = 0;
   private static final long CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
   public OpenSearchSourceBuilderFactory(SearchSettings searchSettings) {
-    this.searchSettings = searchSettings;
+    super(searchSettings);
   }
 
   public SearchSettings getSearchSettings() {
@@ -428,29 +427,19 @@ public class OpenSearchSourceBuilderFactory
   }
 
   @Override
-  public OpenSearchRequestBuilder buildRegistrySearchBuilder(
-      List<String> types,
-      String query,
-      int from,
-      int size,
-      boolean explain,
-      boolean includeAggregations) {
-    final var matches = OpenSearchQueryBuilder.boolQuery();
-    for (String type : types) {
-      final var config = findAssetTypeConfig(type, searchSettings);
-      final Query scored = applyFunctionScoringV2(buildBaseQueryV2(query, config), config);
-      matches.should(
-          OpenSearchQueryBuilder.boolQuery()
-              .filter(OpenSearchQueryBuilder.termQuery("entityType", type))
-              .must(scored)
-              .build());
-    }
-    final var builder = searchBuilderV2(matches.minimumShouldMatch(1).build(), null, from, size);
-    builder.explain(explain);
-    if (includeAggregations) {
-      addAggregationV2(builder);
-    }
-    return builder;
+  protected Query filterByEntityType(String type, Query scored) {
+    return OpenSearchQueryBuilder.boolQuery()
+        .filter(OpenSearchQueryBuilder.termQuery("entityType", type))
+        .must(scored)
+        .build();
+  }
+
+  @Override
+  protected OpenSearchRequestBuilder requestMatchingAny(
+      List<Query> clauses, int from, int size, boolean explain) {
+    final Query matches =
+        Query.of(q -> q.bool(bool -> bool.should(clauses).minimumShouldMatch("1")));
+    return searchBuilderV2(matches, null, from, size).explain(explain);
   }
 
   public OpenSearchRequestBuilder buildAggregateSearchBuilderV2(String query, int from, int size) {
@@ -503,7 +492,8 @@ public class OpenSearchSourceBuilderFactory
     return searchRequestBuilder;
   }
 
-  private Query buildBaseQueryV2(String query, AssetTypeConfiguration assetConfig) {
+  @Override
+  protected Query buildBaseQueryV2(String query, AssetTypeConfiguration assetConfig) {
     if (query == null || query.trim().isEmpty() || query.trim().equals("*")) {
       return OpenSearchQueryBuilder.boolQuery()
           .must(OpenSearchQueryBuilder.matchAllQuery())
@@ -572,7 +562,8 @@ public class OpenSearchSourceBuilderFactory
     addStandardMatchQueriesV2(combinedQuery, query, fieldsByType.get(MATCH_TYPE_STANDARD));
   }
 
-  private Query applyFunctionScoringV2(Query baseQuery, AssetTypeConfiguration assetConfig) {
+  @Override
+  protected Query applyFunctionScoringV2(Query baseQuery, AssetTypeConfiguration assetConfig) {
     RankingConfiguration ranking = SearchRankingHelper.resolveRanking(searchSettings, assetConfig);
     List<FunctionScore> functions = collectBoostFunctionsV2(assetConfig, ranking);
 
@@ -769,7 +760,9 @@ public class OpenSearchSourceBuilderFactory
     }
   }
 
-  private OpenSearchRequestBuilder addAggregationV2(OpenSearchRequestBuilder searchRequestBuilder) {
+  @Override
+  protected OpenSearchRequestBuilder addAggregationV2(
+      OpenSearchRequestBuilder searchRequestBuilder) {
     listOrEmpty(searchSettings.getGlobalSettings().getAggregations())
         .forEach(
             agg -> {
