@@ -481,14 +481,21 @@ public class CreateEntityTool implements McpTool {
         DATA_PRODUCTS,
         (key, value) ->
             listOrEmpty(JsonUtils.readOrConvertValues(value, Object.class)).stream()
-                .map(
-                    product ->
-                        product instanceof String name
-                            ? Entity.getEntityReferenceByName(
-                                Entity.DATA_PRODUCT, name, Include.NON_DELETED)
-                            : product)
+                .map(CreateEntityTool::resolveDataProduct)
                 .toList());
     return attributes;
+  }
+
+  private static EntityReference resolveDataProduct(Object product) {
+    final EntityReference reference =
+        product instanceof String name
+            ? new EntityReference().withFullyQualifiedName(name)
+            : JsonUtils.convertValue(product, EntityReference.class);
+    if (reference == null) {
+      throw new IllegalArgumentException(
+          "Attribute 'dataProducts' must contain data product FQNs or references.");
+    }
+    return resolveAs(Entity.DATA_PRODUCT, reference);
   }
 
   private static void normalizeSpreadsheetParent(

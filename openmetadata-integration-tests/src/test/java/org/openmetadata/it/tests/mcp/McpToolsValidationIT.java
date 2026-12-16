@@ -545,6 +545,32 @@ public class McpToolsValidationIT extends McpTestBase {
   }
 
   @Test
+  void testCreateTestCaseOverwritePreservesOmittedText(TestNamespace ns) throws Exception {
+    String name = ns.prefix("preserve_test_case_text");
+    String tableFqn = testTable.getFullyQualifiedName();
+    String displayName = "Orders row count";
+    String description = "The row count expected after ingesting orders";
+    Map<String, Object> arguments = rowCountTestCaseArguments(name, tableFqn);
+    arguments.put("displayName", displayName);
+    arguments.put("description", description);
+    JsonNode created =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(created.path("isError").asBoolean()).as(created.toString()).isFalse();
+
+    Map<String, Object> update = rowCountTestCaseArguments(name, tableFqn);
+    update.put("parameterValues", List.of(Map.of("name", "value", "value", "101")));
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, update));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isFalse();
+    assertThat(result.path("structuredContent").path("_operation").asText()).isEqualTo("updated");
+    TestCase stored =
+        SdkClients.adminClient().testCases().getByName(FullyQualifiedName.add(tableFqn, name));
+    assertThat(stored.getDisplayName()).isEqualTo(displayName);
+    assertThat(stored.getDescription()).isEqualTo(description);
+    assertThat(stored.getParameterValues().getFirst().getValue()).isEqualTo("101");
+  }
+
+  @Test
   void testCreateTestCasePersistsRestOptions(TestNamespace ns) throws Exception {
     String name = ns.prefix("row_count_options");
     String fqn = testTable.getFullyQualifiedName();
@@ -687,7 +713,12 @@ public class McpToolsValidationIT extends McpTestBase {
                 "database",
                 database.getEntityReference(),
                 "dataProducts",
-                List.of(product.getFullyQualifiedName())));
+                List.of(
+                    Map.of(
+                        "type",
+                        Entity.DATA_PRODUCT,
+                        "fullyQualifiedName",
+                        product.getFullyQualifiedName()))));
 
     JsonNode result =
         executeToolCall(McpTestUtils.createToolCallRequest("create_entity", arguments));

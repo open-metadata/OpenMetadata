@@ -23,9 +23,10 @@ ignoring unknown top-level arguments.
   alias for the stored `lineageDetails.description`. Both REST and MCP check visibility of a newly
   linked pipeline while the repository locks the edge.
 - `create_entity` keeps entity-specific fields in `attributes`. Owners, reviewers, and tags accept
-  REST objects alongside their existing shorthand. Data products accept REST FQNs, and a
-  spreadsheet's REST `parent` maps to `directory`. Database schemas, API endpoints, and worksheets
-  can omit the service that their repositories derive from the parent.
+  REST objects alongside their existing shorthand. Data products accept FQN strings and reference
+  objects identified by ID or FQN. A spreadsheet's REST `parent` maps to `directory`. Database
+  schemas, API endpoints, and worksheets can omit the service that their repositories derive from
+  the parent.
 - All three tools reject unknown top-level arguments before writing.
 
 ## Consequences

@@ -159,7 +159,7 @@ public class CreateTestCaseTool implements McpTool {
         request.getTestDefinition(),
         testCase.getEntityFQN());
     RestUtil.PutResponse<TestCase> response =
-        saveTestCase(repository, testCase, authorizer, catalogSecurityContext, updatedBy);
+        saveTestCase(repository, testCase, authorizer, catalogSecurityContext, params.keySet());
     McpChangeEventUtil.publishChangeEvent(
         response.getEntity(), response.getChangeType(), updatedBy);
     return McpResponseUtils.markHeld(
@@ -172,9 +172,10 @@ public class CreateTestCaseTool implements McpTool {
       TestCase testCase,
       Authorizer authorizer,
       CatalogSecurityContext context,
-      String updatedBy) {
+      Set<String> suppliedParameters) {
     TestCase stored =
         TestCaseWriteAuthRequests.loadStoredForUpdate(repository, testCase.getFullyQualifiedName());
+    final String updatedBy = context.getUserPrincipal().getName();
     RestUtil.PutResponse<TestCase> response;
     if (stored == null) {
       TestCase created =
@@ -182,11 +183,22 @@ public class CreateTestCaseTool implements McpTool {
       response =
           new RestUtil.PutResponse<>(Response.Status.CREATED, created, EventType.ENTITY_CREATED);
     } else {
+      preserveOmittedText(testCase, stored, suppliedParameters);
       AuthRequest edit = TestCaseWriteAuthRequests.caseEditRequest(repository, stored, testCase);
       authorizer.authorize(context, edit.operationContext(), edit.resourceContext());
       repository.prepareInternal(testCase, stored);
       response = repository.updateIfCurrent(null, stored, testCase, updatedBy);
     }
     return response;
+  }
+
+  private static void preserveOmittedText(
+      TestCase testCase, TestCase stored, Set<String> suppliedParameters) {
+    if (!suppliedParameters.contains(DISPLAY_NAME)) {
+      testCase.setDisplayName(stored.getDisplayName());
+    }
+    if (!suppliedParameters.contains(DESCRIPTION)) {
+      testCase.setDescription(stored.getDescription());
+    }
   }
 }

@@ -1934,7 +1934,7 @@
           },
           "displayName": {
             "type": "string",
-            "description": "Human-readable display name. Defaults to the test case name when omitted."
+            "description": "Human-readable display name. When omitted, a new test case uses its name and an existing test case keeps its display name."
           },
           "fqn": {
             "type": "string",
@@ -1954,7 +1954,7 @@
           },
           "description": {
             "type": "string",
-            "description": "Description of the test case. This can be auto generated based on entity details, the test definition and type of test."
+            "description": "Description of the test case. When omitted, a new test case uses the default description and an existing test case keeps its description."
           },
           "tags": {
             "type": "array",
