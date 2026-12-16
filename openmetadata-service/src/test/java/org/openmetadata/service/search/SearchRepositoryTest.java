@@ -659,7 +659,7 @@ class SearchRepositoryTest {
   void testUpdateEntitiesBulkQueuesRetryWhenFieldsLoadedOnWriteFail() throws Exception {
     SearchRepository realSearchRepository = mock(SearchRepository.class);
     realSearchRepository.searchIndexFactory = mock(SearchIndexFactory.class);
-    when(realSearchRepository.searchIndexFactory.getReindexFieldsFor(Entity.METRIC))
+    when(realSearchRepository.searchIndexFactory.getFieldsLoadedOnWriteFor(Entity.METRIC))
         .thenReturn(Set.of("childrenCount"));
     BulkSink mockBulkSink = mock(BulkSink.class);
     doCallRealMethod().when(realSearchRepository).updateEntitiesBulk(any());

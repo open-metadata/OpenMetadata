@@ -1442,7 +1442,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // Set FQN first so findMatchForImport can search by FQN
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
-      flushQueuedRowOf(entity.getFullyQualifiedName());
       T original = repository.findMatchForImport(entity);
       authorizeRow(original, entity);
       boolean isUpdate = original != null;
@@ -1548,8 +1547,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       return;
     }
 
-    final boolean repeatsQueuedRow = pendingEntityFQNs.contains(entity.getFullyQualifiedName());
-    if (unchanged && !repeatsQueuedRow && !checksRowWrites()) {
+    if (unchanged && !checksRowWrites()) {
       pendingCsvResults.put(csvRecord, ENTITY_UPDATED);
       importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
       return;
@@ -1561,7 +1559,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // Set FQN first so findMatchForImport can search by FQN
       repository.setFullyQualifiedName(entity);
       // In case of updating entity, prepareInternal as update=True
-      flushQueuedRowOf(entity.getFullyQualifiedName());
       T original = (T) repository.findMatchForImport(entity);
       authorizeRow(original, (T) entity);
       boolean isUpdate = original != null;
@@ -1576,7 +1573,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       }
       dropInheritedDomains(entity);
 
-      if (unchanged && !repeatsQueuedRow && isUpdate) {
+      if (unchanged && isUpdate) {
         skippedUnchanged = true;
         responseStatus = Response.Status.OK;
       } else if (Boolean.FALSE.equals(importResult.getDryRun())) {
@@ -1634,17 +1631,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       if (Boolean.TRUE.equals(importResult.getDryRun()) || skippedUnchanged) {
         importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
       }
-    }
-  }
-
-  /**
-   * Writes the queue when it already holds an earlier row of the entity {@code fqn}, so a repeated
-   * row is compared with what that earlier row stored and the last row in the file wins. A row that
-   * copies stored values into its blank cells calls this before it reads them.
-   */
-  protected final void flushQueuedRowOf(final String fqn) {
-    if (pendingEntityFQNs.contains(fqn)) {
-      flushPendingEntityOperations();
     }
   }
 

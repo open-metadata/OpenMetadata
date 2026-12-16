@@ -1,6 +1,5 @@
 package org.openmetadata.service.search.indexes;
 
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
@@ -16,13 +15,6 @@ public record DatabaseSchemaIndex(DatabaseSchema databaseSchema) implements Tagg
   @Override
   public String getEntityTypeName() {
     return Entity.DATABASE_SCHEMA;
-  }
-
-  @Override
-  public Set<String> getRequiredReindexFields() {
-    Set<String> fields = new HashSet<>(TaggableIndex.super.getRequiredReindexFields());
-    fields.add("usageSummary");
-    return Set.copyOf(fields);
   }
 
   @Override
