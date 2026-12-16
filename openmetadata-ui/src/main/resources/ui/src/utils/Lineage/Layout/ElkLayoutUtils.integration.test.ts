@@ -14,11 +14,7 @@ import type { Edge, Node } from 'reactflow';
 import { EntityLineageNodeType, EntityType } from '../../../enums/entity.enum';
 import { getELKLayoutedElements } from './ElkLayoutUtils';
 
-const tableNode = (
-  fqn: string,
-  isRootNode = false,
-  fqnHash?: string
-): Node => ({
+const tableNode = (fqn: string, isRootNode = false): Node => ({
   id: fqn,
   type: EntityLineageNodeType.DEFAULT,
   position: { x: 0, y: 0 },
@@ -28,7 +24,6 @@ const tableNode = (
       id: fqn,
       name: fqn.split('.').pop(),
       fullyQualifiedName: fqn,
-      fqnHash,
       entityType: EntityType.TABLE,
     },
   },
@@ -54,7 +49,7 @@ const edge = (source: string, target: string): Edge => ({
   target,
 });
 
-// A deterministic shuffle, so the order ELK sees is not the expected one.
+// A deterministic shuffle of the edges, which must not change the drawn order.
 const shuffle = <T>(items: T[]) =>
   items
     .map((item, index) => ({ item, key: (index * 7919) % items.length }))
@@ -71,8 +66,8 @@ const columnOrder = (nodes: Node[], memberIds: Set<string>) =>
 const ELK_LAYOUT_TIMEOUT_MS = 30000;
 
 // #40431: ELK reordered each column freely, so a parent's "Load more" landed
-// anywhere among its children and the children were in no particular order.
-describe('getELKLayoutedElements ordering', () => {
+// anywhere among its children.
+describe('getELKLayoutedElements "Load more" placement', () => {
   beforeAll(() => {
     jest.useRealTimers();
   });
@@ -82,7 +77,7 @@ describe('getELKLayoutedElements ordering', () => {
   });
 
   it(
-    'draws the children of each parent by name with its "Load more" last in the group',
+    'keeps the input order of each parent\'s children and puts its "Load more" right below them',
     async () => {
       const pad = (index: number) => String(index).padStart(2, '0');
       const marts = Array.from(
@@ -97,12 +92,13 @@ describe('getELKLayoutedElements ordering', () => {
       const aggParent = marts[3];
       const baseParent = marts[12];
 
+      // "Load more" first in the input: where it is drawn must not depend on it.
       const nodes = [
-        tableNode('svc.db.root', true),
-        ...[...marts, ...aggs, ...bases].map((fqn) => tableNode(fqn)),
         loadMoreNode('svc.db.root'),
         loadMoreNode(aggParent),
         loadMoreNode(baseParent),
+        tableNode('svc.db.root', true),
+        ...[...marts, ...aggs, ...bases].map((fqn) => tableNode(fqn)),
       ];
       const edges = [
         ...marts.map((fqn) => edge('svc.db.root', fqn)),
@@ -114,64 +110,71 @@ describe('getELKLayoutedElements ordering', () => {
       ];
 
       const { nodes: layouted } = await getELKLayoutedElements(
-        shuffle(nodes),
+        nodes,
         shuffle(edges)
       );
-
-      expect(
-        columnOrder(layouted, new Set([...marts, 'loadmore_svc.db.root']))
-      ).toEqual([...marts, 'loadmore_svc.db.root']);
-      expect(
-        columnOrder(
-          layouted,
-          new Set([
-            ...aggs,
-            ...bases,
-            `loadmore_${aggParent}`,
-            `loadmore_${baseParent}`,
-          ])
-        )
-      ).toEqual([
+      const sharedColumn = [
         ...aggs,
         `loadmore_${aggParent}`,
         ...bases,
         `loadmore_${baseParent}`,
-      ]);
+      ];
+
+      expect(
+        columnOrder(layouted, new Set([...marts, 'loadmore_svc.db.root']))
+      ).toEqual([...marts, 'loadmore_svc.db.root']);
+      expect(columnOrder(layouted, new Set(sharedColumn))).toEqual(
+        sharedColumn
+      );
+
+      const byId = new Map(layouted.map((node) => [node.id, node]));
+      const column = sharedColumn.map((id) => byId.get(id) as Node);
+      column.slice(1).forEach((node, index) => {
+        const above = column[index];
+
+        expect(node.position.x).toBe(above.position.x);
+        expect(node.position.y).toBeGreaterThanOrEqual(
+          above.position.y + (above.height ?? 0)
+        );
+      });
     },
     ELK_LAYOUT_TIMEOUT_MS
   );
 
   it(
-    'orders children the way the server pages them: code points, then fqnHash',
+    'puts a "Load more" one layer beside its parent when none of its children are drawn',
     async () => {
       const root = 'svc.db.root';
-      // Same-named siblings follow fqnHash, not FQN order; "zeta" comes before
-      // "émile" in code-point order, as the server's keyword sort has it.
-      const children = [
-        tableNode('svc.raw.orders', false, 'b1'),
-        tableNode('svc.staging.orders', false, 'a1'),
-        tableNode('svc.db.émile'),
-        tableNode('svc.db.zeta'),
+      const nodes = [
+        tableNode(root, true),
+        tableNode('svc.db.up'),
+        loadMoreNode(root),
+        loadMoreNode('upstream'),
       ];
-      const nodes = [tableNode(root, true), ...children, loadMoreNode(root)];
-      const edges = [...children, loadMoreNode(root)].map((child) =>
-        edge(root, child.id)
-      );
+      const edges = [
+        edge('svc.db.up', root),
+        edge(root, `loadmore_${root}`),
+        edge('loadmore_upstream', 'svc.db.up'),
+      ];
 
-      const { nodes: layouted } = await getELKLayoutedElements(
-        shuffle(nodes),
-        edges
-      );
+      const { nodes: layouted } = await getELKLayoutedElements(nodes, edges);
+      const byId = new Map(layouted.map((node) => [node.id, node.position]));
+      const rootPosition = byId.get(root);
+      const upPosition = byId.get('svc.db.up');
 
-      expect(
-        columnOrder(layouted, new Set(nodes.slice(1).map((node) => node.id)))
-      ).toEqual([
-        'svc.staging.orders',
-        'svc.raw.orders',
-        'svc.db.zeta',
-        'svc.db.émile',
-        `loadmore_${root}`,
-      ]);
+      expect(byId.get(`loadmore_${root}`)).toEqual({
+        x:
+          (rootPosition?.x ?? 0) +
+          (rootPosition?.x ?? 0) -
+          (upPosition?.x ?? 0),
+        y: rootPosition?.y,
+      });
+      expect(byId.get('loadmore_upstream')).toEqual({
+        x:
+          (upPosition?.x ?? 0) -
+          ((rootPosition?.x ?? 0) - (upPosition?.x ?? 0)),
+        y: upPosition?.y,
+      });
     },
     ELK_LAYOUT_TIMEOUT_MS
   );

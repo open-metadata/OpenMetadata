@@ -30,31 +30,79 @@ import { getNodeHeight } from '../../CanvasUtils';
  */
 const loadElkLayout = async () => (await import('./ELKUtil/ELKUtil')).default;
 
+// Mirror ELK's layered spacing, so a "Load more" placed after the layout sits
+// where ELK would have put a node of the next layer.
+const LAYER_GAP = 280;
+const LOAD_MORE_GAP = 24;
+
+type Box = { x: number; y: number; height: number };
+
 const isLoadMoreNode = (node: Node) =>
   node.type === EntityLineageNodeType.LOAD_MORE;
 
-// Binary order, like the server's keyword sort; localeCompare would disagree
-// with it on accented and other non-ASCII names.
-const compareCodePoints = (a: string, b: string) =>
-  a < b ? -1 : Number(a > b);
-
 /**
- * ELK keeps this input order among nodes it can place equally well (it still
- * minimises crossings first). It matches how the server pages a node's children
- * (lower-cased name, then fqnHash), so a "Load more" page lands after the
- * children already shown, and each parent's "Load more" ends its group
- * (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+ * Where a "Load more" goes: below the lowest of its parent's drawn children,
+ * in the child column nearest the parent, or one layer beside the parent when
+ * none of its children are drawn yet.
  */
-const compareNodesForLayout = (a: Node, b: Node) =>
-  Number(isLoadMoreNode(a)) - Number(isLoadMoreNode(b)) ||
-  compareCodePoints(
-    (a.data?.node?.name ?? '').toLowerCase(),
-    (b.data?.node?.name ?? '').toLowerCase()
-  ) ||
-  compareCodePoints(
-    a.data?.node?.fqnHash ?? a.data?.node?.fullyQualifiedName ?? '',
-    b.data?.node?.fqnHash ?? b.data?.node?.fullyQualifiedName ?? ''
+const getLoadMoreBox = (
+  loadMoreId: string,
+  height: number,
+  edges: Edge[],
+  boxes: Map<string, Box>
+): Box | undefined => {
+  const link = edges.find(
+    (edge) => edge.source === loadMoreId || edge.target === loadMoreId
   );
+  const isDownstream = link?.source !== loadMoreId;
+  const parentId = isDownstream ? link?.source : link?.target;
+  const parent = parentId ? boxes.get(parentId) : undefined;
+  if (!parent) {
+    return undefined;
+  }
+
+  const children = edges
+    .filter((edge) =>
+      isDownstream ? edge.source === parentId : edge.target === parentId
+    )
+    .map((edge) => boxes.get(isDownstream ? edge.target : edge.source))
+    .filter((box): box is Box => Boolean(box));
+  if (children.length === 0) {
+    const offset = NODE_WIDTH + LAYER_GAP;
+
+    return {
+      x: parent.x + (isDownstream ? offset : -offset),
+      y: parent.y,
+      height,
+    };
+  }
+
+  const columnX = isDownstream
+    ? Math.min(...children.map((child) => child.x))
+    : Math.max(...children.map((child) => child.x));
+  const bottom = Math.max(
+    ...children
+      .filter((child) => child.x === columnX)
+      .map((child) => child.y + child.height)
+  );
+
+  return { x: columnX, y: bottom + LOAD_MORE_GAP, height };
+};
+
+/** Pushes nodes down in each column so an added "Load more" overlaps none. */
+const resolveColumnOverlaps = (boxes: Map<string, Box>) => {
+  const columns = new Map<number, Box[]>();
+  boxes.forEach((box) => {
+    columns.set(box.x, [...(columns.get(box.x) ?? []), box]);
+  });
+  columns.forEach((column) => {
+    column.sort((a, b) => a.y - b.y);
+    column.slice(1).forEach((box, index) => {
+      const above = column[index];
+      box.y = Math.max(box.y, above.y + above.height + LOAD_MORE_GAP);
+    });
+  });
+};
 
 export const getELKLayoutedElements = async (
   nodes: Node[],
@@ -62,41 +110,58 @@ export const getELKLayoutedElements = async (
   columnsHavingLineage: Map<string, Set<string>> = new Map()
 ) => {
   const { nodeFilterState, isColumnLevelLineage } = useLineageStore.getState();
-  const elkNodes: ElkNode[] = [...nodes]
-    .sort(compareNodesForLayout)
-    .map((node) => {
-      const isColumnOnlyFilterActive =
-        (isColumnLevelLineage || nodeFilterState.get(node.id)) ?? false;
-      const columns = columnsHavingLineage.get(node.id)?.size ?? 0;
+  const heightOf = (node: Node) =>
+    getNodeHeight(
+      node,
+      (isColumnLevelLineage || nodeFilterState.get(node.id)) ?? false,
+      columnsHavingLineage.get(node.id)?.size ?? 0
+    );
+  const loadMoreIds = new Set(nodes.filter(isLoadMoreNode).map((n) => n.id));
 
-      const nodeHeight = getNodeHeight(node, isColumnOnlyFilterActive, columns);
+  // "Load more" nodes are placed after the layout, so ELK cannot move them
+  // into the middle of their parent's children (#40431).
+  const elkNodes: ElkNode[] = nodes
+    .filter((node) => !loadMoreIds.has(node.id))
+    .map((node) => ({
+      id: node.id,
+      width: NODE_WIDTH,
+      height: heightOf(node),
+    }));
 
-      return {
-        id: node.id,
-        width: NODE_WIDTH,
-        height: nodeHeight,
-      };
-    });
-
-  const elkEdges: ElkExtendedEdge[] = edges.map((edge) => ({
-    id: edge.id,
-    sources: [edge.source],
-    targets: [edge.target],
-  }));
+  const elkEdges: ElkExtendedEdge[] = edges
+    .filter(
+      (edge) => !loadMoreIds.has(edge.source) && !loadMoreIds.has(edge.target)
+    )
+    .map((edge) => ({
+      id: edge.id,
+      sources: [edge.source],
+      targets: [edge.target],
+    }));
 
   try {
     const ELKLayout = await loadElkLayout();
     const layoutedGraph = await ELKLayout.layoutGraph(elkNodes, elkEdges);
-    const layoutedMap = new Map(
-      (layoutedGraph?.children ?? []).map((n) => [n.id, n])
+    const boxes = new Map<string, Box>(
+      (layoutedGraph?.children ?? []).map((n) => [
+        n.id,
+        { x: n.x ?? 0, y: n.y ?? 0, height: n.height ?? 0 },
+      ])
     );
+    nodes.filter(isLoadMoreNode).forEach((node) => {
+      const box = getLoadMoreBox(node.id, heightOf(node), edges, boxes);
+      if (box) {
+        boxes.set(node.id, box);
+      }
+    });
+    resolveColumnOverlaps(boxes);
+
     const updatedNodes: Node[] = nodes.map((node) => {
-      const layoutedNode = layoutedMap.get(node.id);
+      const box = boxes.get(node.id);
 
       return {
         ...node,
-        position: { x: layoutedNode?.x ?? 0, y: layoutedNode?.y ?? 0 },
-        height: layoutedNode?.height ?? node.height,
+        position: { x: box?.x ?? 0, y: box?.y ?? 0 },
+        height: box?.height ?? node.height,
         hidden: false,
       };
     });

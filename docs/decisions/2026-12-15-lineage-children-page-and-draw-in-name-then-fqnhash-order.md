@@ -1,7 +1,7 @@
 # A lineage node's children page and draw in lower-cased name, then fqnHash, order
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-15 (initial)
+- **Revisions:** v1 2026-12-15 (initial); v2 2026-12-16 (UI places "Load more" after the layout and keeps the `createNodes` order)
 - **Deciders:** Rohit0301
 - **Guard:** `EsUtilsTest` / `OsUtilsTest` (sort fields), `AbstractLineageGraphBuilderTest` (upstream order and tie-break), `FilteredLineagePageTest` (filtered order), `ElkLayoutUtils.integration.test.ts` (drawn order), `LineageResourceIT#testDirectionalLineagePagesChildrenByName`
 - **Related:** #40431
@@ -23,17 +23,21 @@ downstream search, the in-memory upstream slice, the filtered page, and the UI l
   stored hash).
 - Filtered page: `FilteredLineagePage` keeps each parent's children in that order (through
   `AbstractLineageGraphBuilder.childSortKey`, shared with the upstream sort) and pages from it.
-- UI: `getELKLayoutedElements` passes ELK the nodes in that order with every "Load more" last, and
-  ELK runs with `considerModelOrder.strategy: PREFER_NODES`, which keeps the input order wherever it
-  adds no crossings. Not `NODES_AND_EDGES` (follows edge order too) nor `forceNodeModelOrder` (puts
-  every "Load more" at the bottom of a shared column).
+- UI: `getELKLayoutedElements` lays out every node except "Load more" with
+  `considerModelOrder.strategy: PREFER_NODES`, so ELK keeps the `createNodes` order (display name,
+  `localeCompare`) wherever it adds no crossings. Each "Load more" is then placed below the lowest
+  of its parent's drawn children, and the nodes under it in that column move down so none overlap.
+  Not `NODES_AND_EDGES` (follows edge order too) nor `forceNodeModelOrder` (puts every "Load more"
+  at the bottom of a shared column).
 
 ## Consequences
 A next page continues below the children already shown and each parent's "Load more" ends its
-group. Changing the key in one place requires changing all four. On graphs where a child has
+group. Changing the key in one of the three server places requires changing all three. On graphs where a child has
 several parents, crossing minimisation still wins, so the order there is best effort.
 
-Known gaps, accepted as rare: `name.keyword` has `ignore_above: 256`, so the search sorts a longer
+Known gaps, accepted as rare: the UI draws by display name with `localeCompare`, so a child whose
+display name sorts differently from its name, or an accented name, can be drawn among the previous
+page's children; `name.keyword` has `ignore_above: 256`, so the search sorts a longer
 name last while the client sides sort it by name; Java and JS compare UTF-16 code units while the
 engine compares UTF-8 bytes, which differ for supplementary characters and U+E000–U+FFFF; and
 lower-casing `İ` differs between Lucene and `toLowerCase`.
