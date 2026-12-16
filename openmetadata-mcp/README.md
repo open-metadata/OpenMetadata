@@ -256,7 +256,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
 - `enabled` - Enable/disable MCP server
 
 `connectTimeout` and `readTimeout` here are deprecated and ignored. Calls to the SSO identity
-provider use fixed timeouts of 500 ms to connect and 5000 ms to read
+provider use fixed timeouts of 5000 ms to connect and 5000 ms to read
 (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
 
 **Key Features:**

@@ -1723,9 +1723,13 @@ class AuthenticationCodeFlowHandlerTest {
     assertFalse(handler.servesClient(null));
   }
 
-  /** UI sign-in must not wait as long as the MCP settings say: they are not about sign-in. */
-  @Test
-  void buildOidcClient_keepsDefaultProviderTimeoutsWhateverMcpSays() {
+  /**
+   * UI sign-in must not wait as long as the MCP settings say: they are not about sign-in. Azure
+   * copies the configuration into its own, so each client type is checked.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"custom-oidc", "google", "azure"})
+  void buildOidcClient_usesFixedProviderTimeoutsWhateverMcpSays(String type) {
     SecurityConfigurationManager manager = SecurityConfigurationManager.getInstance();
     MCPConfiguration previous = SecurityConfigurationManager.getCurrentMcpConfig();
     manager.setCurrentMcpConfig(
@@ -1736,10 +1740,11 @@ class AuthenticationCodeFlowHandlerTest {
                   new OidcClientConfig()
                       .withId("om-client")
                       .withSecret("om-secret")
+                      .withType(type)
                       .withDiscoveryUri("https://idp.test/disc"))
               .getConfiguration();
 
-      assertEquals(HttpConstants.DEFAULT_CONNECT_TIMEOUT, configuration.getConnectTimeout());
+      assertEquals(5000, configuration.getConnectTimeout());
       assertEquals(HttpConstants.DEFAULT_READ_TIMEOUT, configuration.getReadTimeout());
     } finally {
       manager.setCurrentMcpConfig(previous);

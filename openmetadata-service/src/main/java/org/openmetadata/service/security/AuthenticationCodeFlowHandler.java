@@ -160,6 +160,12 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
   /** The browser renews a minute before its token expires; a shorter-lived one would loop. */
   private static final long BROWSER_RENEWAL_MARGIN_MILLIS = TimeUnit.SECONDS.toMillis(60);
 
+  /**
+   * pac4j's 500 ms connect default is tight for a provider behind a proxy or in another region;
+   * reads keep pac4j's 5 s (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
+   */
+  static final int PROVIDER_CONNECT_TIMEOUT_MILLIS = (int) TimeUnit.SECONDS.toMillis(5);
+
   public static final String OIDC_CREDENTIAL_PROFILE = "oidcCredentialProfile";
   public static final String SIGN_IN_FAILURE_ATTRIBUTE = "signInFailure";
   public static final String SESSION_REDIRECT_URI = "sessionRedirectUri";
@@ -406,6 +412,7 @@ public class AuthenticationCodeFlowHandler implements AuthServeletHandler {
       OidcConfiguration configuration =
           publicMcpClient ? new PublicOidcConfiguration(publicProvider) : new OidcConfiguration();
       configuration.setClientId(id);
+      configuration.setConnectTimeout(PROVIDER_CONNECT_TIMEOUT_MILLIS);
 
       configuration.setResponseMode("query");
 

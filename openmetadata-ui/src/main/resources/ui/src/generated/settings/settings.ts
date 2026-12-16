@@ -717,7 +717,7 @@ export interface PipelineServiceClientConfiguration {
      */
     baseUrl?: string;
     /**
-     * [DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 500 ms to
+     * [DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 5000 ms to
      * connect and 5000 ms to read.
      */
     connectTimeout?: number;
@@ -779,7 +779,7 @@ export interface PipelineServiceClientConfiguration {
      */
     readOnly?: boolean;
     /**
-     * [DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 500 ms to
+     * [DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 5000 ms to
      * connect and 5000 ms to read.
      */
     readTimeout?: number;
