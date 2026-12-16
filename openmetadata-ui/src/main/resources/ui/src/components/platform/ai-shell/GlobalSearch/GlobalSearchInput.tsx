@@ -93,9 +93,18 @@ const GlobalSearchInput = ({
         <Box align="center" className="tw:min-w-0 tw:flex-1">
           {showNlqToggle ? (
             <ButtonUtility
+              // Takes back the button's own right padding, next to the field's.
+              className="tw:-mr-1.5"
               color="tertiary"
               data-testid="global-search-nlp-toggle"
-              icon={isNlqActive ? SuggestionsActive : Suggestions02}
+              // The glyph is inset in its frame: 24px reads as the 20px search icon.
+              icon={
+                isNlqActive ? (
+                  <SuggestionsActive size={24} />
+                ) : (
+                  <Suggestions02 size={24} />
+                )
+              }
               size="lg"
               tooltip={
                 isNlqActive
