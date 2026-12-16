@@ -2,6 +2,7 @@ package org.openmetadata.service.tasks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -15,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -313,6 +315,44 @@ class TaskResolutionScopeTest {
             List.of(heldElsewhere, free, free), runs::incrementAndGet));
     assertEquals(1, runs.get());
     assertTrue(sharedLocks.acquire(free, Duration.ZERO).isPresent());
+  }
+
+  @Test
+  void aCloseDeferredToAResolutionThatNeverGetsTheLockTakesTheLockItself() throws Exception {
+    final UUID taskId = UUID.randomUUID();
+    final CountDownLatch otherServerKeepsTheTask = new CountDownLatch(1);
+    final AtomicBoolean firstAttempt = new AtomicBoolean(true);
+    final AtomicBoolean lockHeld = new AtomicBoolean();
+    final AtomicBoolean closedHoldingTheLock = new AtomicBoolean();
+    TaskResolutionScope.useTaskLocks(
+        (id, wait) -> {
+          Optional<TaskLocks.Held> held = Optional.of(() -> {});
+          if (id.equals(taskId) && firstAttempt.getAndSet(false)) {
+            awaitQuietly(otherServerKeepsTheTask);
+            held = Optional.empty();
+          } else if (id.equals(taskId)) {
+            lockHeld.set(true);
+            held = Optional.of(() -> lockHeld.set(false));
+          }
+          return held;
+        });
+    final CompletableFuture<Void> resolution =
+        CompletableFuture.runAsync(() -> TaskResolutionScope.open(taskId).close());
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(5))
+        .until(() -> TaskResolutionScope.isResolving(taskId));
+
+    try (TaskResolutionScope ignored = TaskResolutionScope.open(UUID.randomUUID())) {
+      assertTrue(
+          TaskResolutionScope.holdOrDefer(taskId, () -> closedHoldingTheLock.set(lockHeld.get())));
+    }
+    otherServerKeepsTheTask.countDown();
+
+    final ExecutionException refused =
+        assertThrows(ExecutionException.class, () -> resolution.get(10, TimeUnit.SECONDS));
+    assertInstanceOf(TaskStateConflictException.class, refused.getCause());
+    assertTrue(closedHoldingTheLock.get());
+    assertFalse(lockHeld.get());
   }
 
   @Test

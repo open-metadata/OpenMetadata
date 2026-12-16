@@ -191,12 +191,32 @@ public final class TaskResolutionScope implements AutoCloseable {
         });
     final Holders ended = lastHolders.get();
     if (ended != null) {
-      try {
+      endHolding(ended, heldLock(ended.taskLock()));
+    }
+  }
+
+  /**
+   * Runs the deferred close while the resolutions' lock is still held, then lets the task go. When
+   * they never took the lock, because another server kept it past {@link #HOLD_WAIT}, the close
+   * has to take it itself once the task is let go, so it never acts while that server holds it.
+   */
+  private void endHolding(final Holders ended, final Optional<TaskLocks.Held> lock) {
+    try {
+      if (lock.isPresent()) {
         runDeferredClose(ended.close());
-        heldLock(ended.taskLock()).ifPresent(TaskLocks.Held::release);
-      } finally {
-        ended.released().countDown();
       }
+    } finally {
+      lock.ifPresent(TaskLocks.Held::release);
+      ended.released().countDown();
+    }
+    if (lock.isEmpty() && ended.close() != null) {
+      runDeferredClose(() -> closeHoldingTheTask(ended.close()));
+    }
+  }
+
+  private void closeHoldingTheTask(final Runnable close) {
+    if (!holdOrDefer(taskId, close)) {
+      LOG.warn("[TaskResolutionScope] Task {} is held by another server and stays open", taskId);
     }
   }
 

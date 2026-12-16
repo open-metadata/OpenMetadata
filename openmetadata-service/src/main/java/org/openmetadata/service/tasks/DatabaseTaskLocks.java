@@ -20,6 +20,8 @@ public final class DatabaseTaskLocks implements TaskLocks {
   // MySQL lock names are capped at 64 characters; this prefix and a UUID take 55.
   private static final String MYSQL_LOCK_PREFIX = "om_task_resolution_";
   private static final String POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
+  private static final long NANOS_PER_SECOND = 1_000_000_000L;
+  private static final long NANOS_PER_MILLI = 1_000_000L;
 
   private final Jdbi jdbi;
   private final boolean mysql;
@@ -49,7 +51,7 @@ public final class DatabaseTaskLocks implements TaskLocks {
     return handle
             .createQuery("SELECT COALESCE(GET_LOCK(:name, :seconds), 0)")
             .bind("name", mySqlLockName(taskId))
-            .bind("seconds", wait.toSeconds())
+            .bind("seconds", wholeSecondsRoundedUp(wait))
             .mapTo(Integer.class)
             .one()
         == 1;
@@ -79,7 +81,7 @@ public final class DatabaseTaskLocks implements TaskLocks {
           transaction -> {
             transaction
                 .createQuery("SELECT set_config('lock_timeout', :timeout, true)")
-                .bind("timeout", "%dms".formatted(wait.toMillis()))
+                .bind("timeout", "%dms".formatted(wholeMillisRoundedUp(wait)))
                 .mapTo(String.class)
                 .one();
             transaction
@@ -132,7 +134,17 @@ public final class DatabaseTaskLocks implements TaskLocks {
   }
 
   private static String mySqlLockName(final UUID taskId) {
-    return MYSQL_LOCK_PREFIX + taskId;
+    return "%s%s".formatted(MYSQL_LOCK_PREFIX, taskId);
+  }
+
+  // GET_LOCK takes whole seconds; rounding down would turn a wait under one second into none.
+  static long wholeSecondsRoundedUp(final Duration wait) {
+    return (wait.toNanos() + NANOS_PER_SECOND - 1) / NANOS_PER_SECOND;
+  }
+
+  // A lock_timeout of 0 disables the timeout, so a wait under one millisecond must not round to it.
+  static long wholeMillisRoundedUp(final Duration wait) {
+    return (wait.toNanos() + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI;
   }
 
   private static long postgresLockKey(final UUID taskId) {
