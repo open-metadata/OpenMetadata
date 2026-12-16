@@ -48,6 +48,8 @@ from metadata.utils.timeout import timeout
 
 logger = cli_logger()
 
+MAX_TEST_CONNECTION_ERROR_LENGTH = 1000
+
 
 class SourceConnectionException(Exception):  # noqa: N818
     """
@@ -231,7 +233,11 @@ def raise_test_connection_exception(result: TestConnectionResult) -> None:
     """Raise if needed an exception for the test connection"""
     for step in result.steps:
         if not step.passed and step.mandatory:
-            raise SourceConnectionException(f"Failed to run the test connection step: {step.name}")
+            # The step's error goes in the message so a failed run records why, not only
+            # which step. Collate's pipeline failure classifier reads this text. Capped, as a
+            # driver error can be long; 1000 chars keeps the driver's first lines, where the cause is.
+            cause = f": {step.errorLog[:MAX_TEST_CONNECTION_ERROR_LENGTH]}" if step.errorLog else ""
+            raise SourceConnectionException(f"Failed to run the test connection step: {step.name}{cause}")
         if not step.passed:
             logger.warning(f"You might be missing metadata in: {step.name} due to {step.message}")
 
