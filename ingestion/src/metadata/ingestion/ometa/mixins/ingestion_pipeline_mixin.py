@@ -186,29 +186,9 @@ class OMetaIngestionPipelineMixin:
             raise TypeError("Checkpoint response must be an object")
         return response
 
-    @staticmethod
-    def _validate_checkpoint_counts(steps: dict[str, dict[str, int]]) -> None:
-        if not isinstance(steps, dict) or any(
-            not isinstance(counts, dict) or any(type(value) is not int for value in counts.values())
-            for counts in steps.values()
-        ):
-            raise ValueError("Checkpoint counters must be integers")
-
-    @classmethod
-    def _parse_checkpoint(cls, response: dict[str, Any]) -> IngestionPipelineCheckpoint:
-        checkpoint = IngestionPipelineCheckpoint.model_validate(response)
-        if type(response["completed"]) is not bool:
-            raise ValueError("Checkpoint completion must be a boolean")
-        cls._validate_checkpoint_counts(response["steps"])
-        return checkpoint
-
     def get_checkpoint_summary(self, fqn: str, run_id: str) -> IngestionPipelineCheckpointSummary:
         response = self._checkpoint_request("GET", fqn, run_id, "summary", timeout=(3, 60))
-        summary = IngestionPipelineCheckpointSummary.model_validate(response)
-        if type(response["completedCount"]) is not int:
-            raise ValueError("Checkpoint completion count must be an integer")
-        self._validate_checkpoint_counts(response["steps"])
-        return summary
+        return IngestionPipelineCheckpointSummary.model_validate(response)
 
     def lookup_checkpoints(
         self, fqn: str, run_id: str, entity_type: str, entity_ids: list[str]
@@ -220,7 +200,7 @@ class OMetaIngestionPipelineMixin:
             {"entityType": entity_type, "entityIds": [str(entity_id) for entity_id in requested]}
         )
         response = self._checkpoint_request("POST", fqn, run_id, "lookup", request.model_dump(mode="json"))
-        result = {UUID(key): self._parse_checkpoint(value) for key, value in response.items()}
+        result = {UUID(key): IngestionPipelineCheckpoint.model_validate(value) for key, value in response.items()}
         if not result.keys() <= requested or any(str(value.runId.root) != str(run_id) for value in result.values()):
             raise ValueError("Checkpoint response does not match the requested entities and run")
         return result
@@ -230,7 +210,7 @@ class OMetaIngestionPipelineMixin:
     ) -> IngestionPipelineCheckpoint:
         if str(checkpoint.runId.root) != str(run_id):
             raise ValueError("Checkpoint run does not match request")
-        result = self._parse_checkpoint(
+        result = IngestionPipelineCheckpoint.model_validate(
             self._checkpoint_request(
                 "PUT", fqn, run_id, f"{entity_type}/{UUID(str(entity_id))}", checkpoint.model_dump(mode="json")
             )

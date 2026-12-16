@@ -304,7 +304,13 @@ describe('classification status reconciliation', () => {
       buildEvent(
         'testSnowflake.classification',
         { runId },
-        { runId, updateType: type, timestamp, totalAssetsIngested: assets }
+        {
+          runId,
+          updateType: type,
+          timestamp,
+          totalAssetsIngested: assets,
+          globalCounters: [{ entityType: 'Table', done: assets, total: 100 }],
+        }
       )
     );
 
@@ -335,6 +341,30 @@ describe('classification status reconciliation', () => {
     });
   });
 
+  it('uses discovery status only for errors and warnings, retaining SSE progress', async () => {
+    const stale = pipeline('run-1', PipelineState.Running, 100);
+    const sampler = stale.pipelineStatuses?.[0].status?.[1];
+    if (sampler) {
+      sampler.warnings = 3;
+    }
+    mockGetIngestionPipelineByFqn.mockResolvedValue(stale);
+    const { result } = renderAgentsHook([
+      pipeline('run-1', PipelineState.Running, 0),
+    ]);
+    await act(async () => {
+      emit(ProgressUpdateType.Discovery, 100, 'run-1', 40);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      assets: 40,
+      target: 100,
+      pct: 40,
+      errors: 2,
+      warnings: 3,
+      status: 'running',
+    });
+  });
+
   it('reconciles partial completion while another agent still runs', async () => {
     mockGetIngestionPipelineByFqn.mockResolvedValue(
       pipeline('run-1', PipelineState.PartialSuccess, 100)
@@ -356,36 +386,83 @@ describe('classification status reconciliation', () => {
     expect(result.current.agents[1].status).toBe('running');
   });
 
-  it('retries a failed terminal status read once and applies partial success', async () => {
-    mockGetIngestionPipelineByFqn
-      .mockRejectedValueOnce(new Error('unavailable'))
-      .mockResolvedValueOnce(
-        pipeline('run-1', PipelineState.PartialSuccess, 100)
-      );
+  it('preserves a confirmed stopped status', async () => {
+    mockGetIngestionPipelineByFqn.mockResolvedValue(
+      pipeline('run-1', PipelineState.Stopped, 99)
+    );
     const { result } = renderAgentsHook([pipeline()]);
     await act(async () => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 99);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({ status: 'stopped' });
+  });
+
+  it('uses one terminal read and preserves counts without inferring a verdict', async () => {
+    mockGetIngestionPipelineByFqn.mockRejectedValue(new Error('unavailable'));
+    const { result } = renderAgentsHook([
+      pipeline(),
+      buildPipeline('metadata_agent'),
+    ]);
+    await act(async () => {
+      capturedOnEvent(buildEvent('testSnowflake.metadata_agent'));
       emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
     });
 
-    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(2);
+    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
     expect(result.current.agents[0]).toMatchObject({
-      status: 'partial',
+      status: 'none',
       assets: 100,
       errors: 2,
     });
+    expect(result.current.agents[1].status).toBe('running');
   });
 
-  it('ends the card after both terminal reads fail while preserving known errors', async () => {
+  it.each([PipelineState.Running, PipelineState.Queued])(
+    'shows unavailable for an unconfirmed terminal status %s',
+    async (state) => {
+      mockGetIngestionPipelineByFqn.mockResolvedValue(pipeline('run-1', state));
+      const { result } = renderAgentsHook([pipeline()]);
+      await act(async () => {
+        emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+      });
+
+      expect(result.current.agents[0]).toMatchObject({
+        status: 'none',
+        assets: 100,
+        errors: 2,
+      });
+    }
+  );
+
+  it('preserves an explicit Error event when its final status is unavailable', async () => {
     mockGetIngestionPipelineByFqn.mockRejectedValue(new Error('unavailable'));
+    const { result } = renderAgentsHook([pipeline()]);
+    await act(async () => {
+      emit(ProgressUpdateType.Error, 101, 'run-1', 99);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'failed',
+      assets: 99,
+      errors: 2,
+    });
+    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not use a different run status as confirmation', async () => {
+    mockGetIngestionPipelineByFqn.mockResolvedValue(
+      pipeline('run-0', PipelineState.Successful)
+    );
     const { result } = renderAgentsHook([pipeline()]);
     await act(async () => {
       emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
     });
 
-    expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(2);
     expect(result.current.agents[0]).toMatchObject({
-      status: 'partial',
+      status: 'none',
       assets: 100,
+      currentRunId: 'run-1',
       errors: 2,
     });
   });
@@ -414,13 +491,11 @@ describe('classification status reconciliation', () => {
 
   it('ignores a failed terminal read fallback after a new run starts', async () => {
     let reject!: (error: Error) => void;
-    mockGetIngestionPipelineByFqn
-      .mockRejectedValueOnce(new Error('unavailable'))
-      .mockReturnValueOnce(
-        new Promise<IngestionPipeline>((_resolve, fail) => {
-          reject = fail;
-        })
-      );
+    mockGetIngestionPipelineByFqn.mockReturnValueOnce(
+      new Promise<IngestionPipeline>((_resolve, fail) => {
+        reject = fail;
+      })
+    );
     const { result } = renderAgentsHook([pipeline()]);
     await act(async () => {
       emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
@@ -480,6 +555,41 @@ describe('classification status reconciliation', () => {
     });
 
     expect(result.current.agents[0].assets).toBe(99);
+  });
+
+  it('ignores a discovery reply between completion and its status response', async () => {
+    let resolveDiscovery!: (value: IngestionPipeline) => void;
+    let resolveTerminal!: (value: IngestionPipeline) => void;
+    mockGetIngestionPipelineByFqn
+      .mockReturnValueOnce(
+        new Promise<IngestionPipeline>((done) => {
+          resolveDiscovery = done;
+        })
+      )
+      .mockReturnValueOnce(
+        new Promise<IngestionPipeline>((done) => {
+          resolveTerminal = done;
+        })
+      );
+    const { result, rerender } = renderAgentsHook([pipeline()]);
+    act(() => {
+      emit(ProgressUpdateType.Discovery, 100);
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+    await act(async () => {
+      resolveDiscovery(pipeline());
+    });
+    await act(async () => {
+      resolveTerminal(pipeline('run-1', PipelineState.PartialSuccess, 100));
+    });
+    rerender({
+      pipelines: [pipeline('run-1', PipelineState.PartialSuccess, 100)],
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'partial',
+      assets: 100,
+    });
   });
 
   it('does not apply a discovery reply after terminal reconciliation', async () => {
