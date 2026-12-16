@@ -4,7 +4,7 @@
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** Felipe Maciel Cardoso
 - **Guard:** `NearestInheritedValuePropagationIT`, `InheritedReferenceReconcilerTest`, `SearchRepositoryBehaviorTest`
-- **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed
+- **Related:** #40779, ADR:2026-11-03-a-failed-background-propagation-is-replayed, ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity
 
 ## Context
 
@@ -53,6 +53,13 @@ domains then disagreed with what the API returns.
   the search retry queue with its parent and change, and is counted in
   `search.propagation.reconcile.missed`. The retry worker replays the parent's propagation, which
   queues the reconcile again from the first page.
+- **Nested glossary term chunks.** A glossary term's owner or domain change also refreshes the
+  vector chunks of its nested terms, from the pages the reconcile writes: the chunk refresh of
+  ADR:2026-12-14-a-parent-access-change-restamps-its-childrens-chunks-from-the-entity lists only the
+  children that name the term in their parent field, and a term below a nested term does not. Those
+  pages include soft-deleted terms. A chunk refresh that fails requeues the term's propagation. At a
+  server stop the reconcile is closed before the chunk refresh, because its pages queue chunk
+  refreshes.
 
 ## Consequences
 
