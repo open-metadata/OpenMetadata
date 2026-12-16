@@ -24,6 +24,7 @@ import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.entity.ai.Env;
 import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.automations.TestServiceConnectionRequest;
 import org.openmetadata.schema.entity.automations.Workflow;
 import org.openmetadata.schema.entity.data.Glossary;
@@ -63,6 +64,46 @@ import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 
 class McpResponseUtilsTest {
+
+  @Test
+  void anEntityTypeWithoutItsOwnMaskerHasItsStoredSecretValuesMasked() {
+    App app =
+        new App()
+            .withName("probe-app")
+            .withDescription("Calls an external service")
+            .withPrivateConfiguration(
+                Map.of(
+                    "token",
+                    "fernet:gAAAAABstoredCiphertext",
+                    "nested",
+                    Map.of("reference", "secret:/cluster/app/probe-app/key"),
+                    "headers",
+                    List.of("fernet:gAAAAABheader", "secret:cluster-app-probe-key"),
+                    "plain",
+                    "visible",
+                    "note",
+                    "secret: see the policy page",
+                    "label",
+                    "fernet: not a token"));
+
+    Map<String, Object> masked = JsonUtils.getMap(McpResponseUtils.maskSecrets(app));
+
+    Map<?, ?> config = (Map<?, ?>) masked.get("privateConfiguration");
+    assertEquals("*********", config.get("token"));
+    assertEquals("*********", ((Map<?, ?>) config.get("nested")).get("reference"));
+    assertEquals(List.of("*********", "*********"), config.get("headers"));
+    assertEquals("visible", config.get("plain"));
+    assertEquals("secret: see the policy page", config.get("note"));
+    assertEquals("fernet: not a token", config.get("label"));
+    assertEquals("Calls an external service", masked.get("description"));
+  }
+
+  @Test
+  void anEntityWithNoStoredSecretValueIsReturnedAsIs() {
+    Glossary glossary = new Glossary().withName("finance").withDescription("Plain text");
+
+    assertSame(glossary, McpResponseUtils.maskSecrets(glossary));
+  }
 
   private static final String STORED_SECRET = "fernet:stored-ciphertext";
   private static final String MUST_NOT_MUTATE =
