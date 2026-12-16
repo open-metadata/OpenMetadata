@@ -20,12 +20,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.csv.EntityCsv.ENTITY_CREATED;
 import static org.openmetadata.csv.EntityCsv.ENTITY_UPDATED;
+import static org.openmetadata.it.util.SearchDocs.awaitDoc;
+import static org.openmetadata.it.util.SearchDocs.awaitDocAsserted;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -33,6 +36,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.commons.csv.CSVFormat;
@@ -67,13 +71,16 @@ import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.DailyCount;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityUsage;
 import org.openmetadata.schema.type.TableType;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.EntityServiceBase;
 
 /**
@@ -133,6 +140,8 @@ public class DatabaseHierarchyCsvImportIT {
           "sourceUrl",
           "domains");
   private static final int NOT_FOUND = 404;
+  private static final int DAILY_USAGE = 7;
+  private static final String TABLE_INDEX = "table_search_index";
   private static final String ORDERS = "orders";
   private static final String DESCRIPTION_COLUMN = "description";
 
@@ -259,6 +268,49 @@ public class DatabaseHierarchyCsvImportIT {
 
     final Table stored = client.tables().getByName(table.getFullyQualifiedName());
     assertEquals("first", stored.getDescription());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void test_importKeepsUsageInSearch(final boolean recursive, final TestNamespace ns)
+      throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Database database = createDatabase(client, ns);
+    final DatabaseSchema schema = createSchema(client, database, ns);
+    final Table table = createTable(client, schema.getFullyQualifiedName(), ORDERS);
+    final Map<String, List<String>> edit = Map.of(DESCRIPTION_COLUMN, List.of("edited"));
+
+    awaitDoc(TABLE_INDEX, table.getId(), doc -> true);
+    reportUsage(client, table.getEntityReference());
+    awaitUsage(TABLE_INDEX, table.getId(), "");
+    importEdited(client.databaseSchemas(), schema.getFullyQualifiedName(), recursive, ORDERS, edit);
+    awaitUsage(TABLE_INDEX, table.getId(), "edited");
+
+    importEdited(
+        client.databases(), database.getFullyQualifiedName(), recursive, schema.getName(), edit);
+    awaitUsage("database_schema_search_index", schema.getId(), "edited");
+  }
+
+  private static void reportUsage(final OpenMetadataClient client, final EntityReference entity) {
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.POST,
+            "/v1/usage/" + entity.getType() + "/" + entity.getId(),
+            new DailyCount().withDate(LocalDate.now().toString()).withCount(DAILY_USAGE),
+            EntityUsage.class);
+  }
+
+  private static void awaitUsage(
+      final String index, final UUID entityId, final String description) {
+    awaitDocAsserted(
+        index,
+        entityId,
+        doc -> {
+          assertEquals(description, doc.path(DESCRIPTION_COLUMN).asText(""));
+          assertEquals(
+              DAILY_USAGE, doc.path("usageSummary").path("dailyStats").path("count").asInt());
+        });
   }
 
   /** Imports only the exported row called {@code name}, once per value of each edited column. */

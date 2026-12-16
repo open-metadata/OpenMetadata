@@ -1,7 +1,8 @@
 # Search documents load computed counts on every write
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-29 (initial) · v2 2026-11-14 (folders index no `childrenCount`)
+- **Revisions:** v1 2026-10-29 (initial) · v2 2026-11-14 (folders index no `childrenCount`) ·
+  v3 2026-12-16 (CSV imports load every indexed field)
 - **Deciders:** Vishnu Jain
 - **Guard:** `SearchIndexFactoryTest#fieldsLoadedOnWriteAreAlsoReindexFields`,
   `SearchIndexFactoryTest#computedCountsAreLoadedOnWrite`,
@@ -59,3 +60,12 @@ A folder's `childrenCount` counts only the files its reader may see
 indexed value is right for every reader. `FolderIndex` no longer writes it, and a folder declares
 no field loaded on write. Documents indexed earlier keep the old value until the folder is next
 written or reindexed.
+
+### v3 2026-12-16 — CSV imports load every indexed field
+
+A CSV import loads only the fields it can write back, so its search documents lost the rest, such as
+`usageSummary`. `SearchRepository#updateEntitiesBulk`, which only imports call, now loads every field
+the index reads (`getRequiredReindexFields()`) onto copies of the written entities, once per batch,
+with the same `EntityRepository#hydrateForSearchIndex` the bulk restore and delete paths use. Other
+live writes still load only `getFieldsLoadedOnWrite()`. Guard:
+`DatabaseHierarchyCsvImportIT#test_importKeepsUsageInSearch`.
