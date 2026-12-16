@@ -5,9 +5,9 @@ source:
     config:
       type: Lobster
       # Folder that holds the QuickReport and ExportProfiles XML files.
-      exportConnection: /opt/lobster/exports
-      # # For an S3 bucket, swap exportConnection with:
-      # exportConnection:
+      connection: /opt/lobster/exports
+      # # For an S3 bucket, swap connection with:
+      # connection:
       #   awsConfig:
       #     awsAccessKeyId: aws_access_key_id
       #     awsSecretAccessKey: aws_secret_access_key
@@ -15,13 +15,20 @@ source:
       #   bucketNames:
       #     - lobster-exports
       # # For an Azure Blob container:
-      # exportConnection:
+      # connection:
       #   credentials:
       #     clientId: client_id
       #     clientSecret: client_secret
       #     tenantId: tenant_id
       #     accountName: account_name
       #   containerName: lobster-exports
+      # # For a Lobster database, which also holds the run history:
+      # connection:
+      #   type: Mssql
+      #   hostPort: lobster-db:1433
+      #   database: lobster
+      #   username: username
+      #   password: password
       # exportFileFilterPattern:
       #   includes:
       #     - ^quickreport/.*
