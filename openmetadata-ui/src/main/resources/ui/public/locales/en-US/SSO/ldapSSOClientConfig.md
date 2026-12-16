@@ -419,7 +419,7 @@ $$section
 #### Verify Hostname $(id="verifyHostname")
 
 - **Definition:** Whether to verify the hostname in the certificate matches the LDAP server hostname.
-- **Default:** false; the shipped configuration file sets it to true
+- **Default:** `true` in the shipped configuration. If the value is left empty, the check is off.
 - **Example:** true
 - **Why it matters:** Ensures the certificate belongs to the LDAP server you connect to.
 - **Note:** Turn on in production
@@ -429,7 +429,7 @@ $$section
 #### Examine Validity Dates $(id="examineValidityDates")
 
 - **Definition:** Check if certificates are within their valid date range.
-- **Default:** false; the shipped configuration file sets it to true
+- **Default:** `true` in the shipped configuration. If the value is left empty, the check is off.
 - **Example:** true
 - **Why it matters:** Prevents using expired or not-yet-valid certificates.
 - **Note:** Turn on in production
