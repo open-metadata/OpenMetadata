@@ -4087,3 +4087,23 @@ def test_selection_report_reads_escapes_only_from_failed_runs(tmp_path, monkeypa
     monkeypatch.setattr(report, "download", lambda *args: False)
     missing = report.read_run("r", {"databaseId": 3, "attempt": 1, "conclusion": "failure"}, tmp_path)
     assert missing["tier"] == "no plan"
+
+    def plan_only(repo, run, target, *pattern):
+        if pattern[0] != "-n":
+            return False
+        target.mkdir(parents=True)
+        (target / "plan.json").write_text(json.dumps(plan))
+        return True
+
+    monkeypatch.setattr(report, "download", plan_only)
+    expired = report.read_run("r", {"databaseId": 4, "attempt": 1, "conclusion": "failure"}, tmp_path)
+    assert expired["failed"] is None and expired["escapes"] is None, "unknown, not clean"
+
+
+def test_selection_report_refuses_a_run_list_cut_off_before_the_date(monkeypatch):
+    report = load_script("report_playwright_selection")
+    runs = [{"createdAt": "2026-12-15T00:00:00Z", "headBranch": "main"}] * 2
+    monkeypatch.setattr(report, "gh", lambda *args: json.dumps(runs))
+    with pytest.raises(SystemExit, match="raise --limit"):
+        report.list_runs("r", "push", "2026-12-09", limit=2)
+    assert len(report.list_runs("r", "push", "2026-12-09", limit=3)) == 2

@@ -49,6 +49,8 @@ def list_runs(repo: str, event: str, since: str, limit: int) -> list[dict[str, A
             "--json", "databaseId,attempt,conclusion,createdAt,headBranch,headSha",
         )
     )
+    if len(runs) == limit and runs[-1]["createdAt"] >= since:
+        sys.exit(f"{limit} {event} runs do not reach back to {since}; raise --limit.")
     return [
         run
         for run in runs
@@ -65,6 +67,13 @@ def download(repo: str, run: dict[str, Any], target: Path, *pattern: str) -> boo
     return result.returncode == 0
 
 
+def plan_row(plan: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "tier": plan["mode"],
+        "selected": "all" if plan["mode"] == "full" else len(plan["selectors"]),
+    }
+
+
 def read_run(repo: str, run: dict[str, Any], workdir: Path) -> dict[str, Any]:
     run_dir = workdir / str(run["databaseId"])
     if not download(repo, run, run_dir / "selection", "-n", "playwright-selection"):
@@ -74,11 +83,16 @@ def read_run(repo: str, run: dict[str, Any], workdir: Path) -> dict[str, Any]:
     if run["conclusion"] == "failure":
         # The latest attempt only: a re-run re-uploads just the shards it re-ran.
         pattern = f"playwright-results-json-*-a{run['attempt']}*"
-        download(repo, run, run_dir / "results", "-p", pattern)
-        failed = ESCAPES.failed_spec_files(run_dir / "results")
+        results = run_dir / "results"
+        # Results expire long before plans (1 day on push, 3 in the queue); a
+        # failed run without them is unknown, not clean.
+        if not download(repo, run, results, "-p", pattern) or not any(
+            results.rglob("results.json")
+        ):
+            return {**plan_row(plan), "failed": None, "escapes": None}
+        failed = ESCAPES.failed_spec_files(results)
     return {
-        "tier": plan["mode"],
-        "selected": "all" if plan["mode"] == "full" else len(plan["selectors"]),
+        **plan_row(plan),
         "failed": sorted(failed),
         "escapes": ESCAPES.escapes(plan, failed),
     }
@@ -106,12 +120,14 @@ def main() -> int:
     for event, run, row in rows:
         print(
             f"| {run['databaseId']} | {event} | {run['headSha'][:10]} | {run['conclusion']} "
-            f"| {row['tier']} | {row['selected']} | {len(row['failed'])} "
-            f"| {', '.join(row['escapes']) or '-'} |"
+            f"| {row['tier']} | {row['selected']} "
+            f"| {'results expired' if row['failed'] is None else len(row['failed'])} "
+            f"| {'?' if row['escapes'] is None else ', '.join(row['escapes']) or '-'} |"
         )
     tiers = Counter(row["tier"] for _, _, row in rows)
     failed_runs = [row for _, run, row in rows if run["conclusion"] == "failure"]
     escaped_runs = [row for row in failed_runs if row["escapes"]]
+    unread_runs = [row for row in failed_runs if row["failed"] is None]
     print(
         f"\n{len(rows)} completed runs since {args.since} "
         f"({', '.join(f'{count} {tier}' for tier, count in tiers.most_common())}); "
@@ -120,7 +136,8 @@ def main() -> int:
     print(
         f"{len(failed_runs)} failed runs, "
         f"{sum(1 for row in failed_runs if row['tier'] == 'targeted')} with a targeted plan, "
-        f"{len(escaped_runs)} with escapes"
+        f"{len(escaped_runs)} with escapes, "
+        f"{len(unread_runs)} unread (results expired)"
     )
     return 0
 
