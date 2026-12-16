@@ -34,6 +34,7 @@ import {
   serveLineage,
   ServeLineageSpec,
 } from '../fixtures/lineage';
+import { serveSearch } from '../fixtures/search';
 import { worker } from '../msw';
 import { networkIdle } from '../network';
 import { currentUrl } from '../renderWithApp';
@@ -64,6 +65,8 @@ const STORED = {
 const CONFIG_URL = '/settings/preferences/lineageConfig';
 
 const openConfigPage = async () => {
+  // Each stored layer has a tag picker, which searches the tags on open.
+  serveSearch({ tag: [] });
   await renderWithToasts(CONFIG_URL);
 
   await expect

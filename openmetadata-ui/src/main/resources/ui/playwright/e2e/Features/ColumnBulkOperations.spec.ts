@@ -1106,48 +1106,6 @@ test.describe('Column Bulk Operations - Bulk Update Flow', () => {
       });
     }
   );
-
-  test(
-    'should show success notification after bulk update',
-    migratedTo.browser(
-      'src/test/browser/entity-features/ColumnBulkOperations.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await visitColumnBulkOperationsPage(page);
-
-      await test.step('Search and select column', async () => {
-        await searchColumn(page, sharedColumnName);
-
-        const checkbox = getColumnRowCheckbox(page, sharedColumnName);
-        await expect(checkbox).toBeVisible();
-        await checkbox.click();
-      });
-
-      await test.step('Fill display name and submit', async () => {
-        const editButton = page.getByTestId('edit-button');
-        await expect(editButton).toBeEnabled();
-        await editButton.click();
-
-        const drawer = page.getByTestId('column-bulk-operations-form-drawer');
-        await expect(drawer).toBeVisible();
-
-        const displayNameInput = drawer
-          .getByTestId('display-name-input')
-          .locator('input');
-        await displayNameInput.fill(`BulkTest_${uuid()}`);
-
-        const updateButton = drawer.getByRole('button', { name: 'Update' });
-        await expect(updateButton).toBeEnabled();
-        await updateButton.click();
-      });
-
-      await test.step('Verify success toast', async () => {
-        await expect(
-          page.getByText(/bulk update (initiated|completed)/i)
-        ).toBeVisible({ timeout: 10000 });
-      });
-    }
-  );
 });
 
 test.describe('Column Bulk Operations - Nested STRUCT Columns', () => {
