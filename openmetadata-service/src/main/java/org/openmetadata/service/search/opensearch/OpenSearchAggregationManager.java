@@ -300,7 +300,8 @@ public class OpenSearchAggregationManager {
       List<String> sourceExcludes) {
     Aggregation agg;
     if (request.getSourceFields() != null && !request.getSourceFields().isEmpty()) {
-      List<String> topHitFields = request.getSourceFields();
+      final var source =
+          OpenSearchRequestBuilder.sourceFilter(request.getSourceFields(), sourceExcludes);
       int topHitSize = request.getTopHits() != null ? request.getTopHits().getSize() : 10;
       agg =
           Aggregation.of(
@@ -314,17 +315,7 @@ public class OpenSearchAggregationManager {
                       .aggregations(
                           "top",
                           Aggregation.of(
-                              th ->
-                                  th.topHits(
-                                      topHit ->
-                                          topHit
-                                              .size(topHitSize)
-                                              .source(
-                                                  s ->
-                                                      s.filter(
-                                                          f ->
-                                                              f.includes(topHitFields)
-                                                                  .excludes(sourceExcludes)))))));
+                              th -> th.topHits(topHit -> topHit.size(topHitSize).source(source)))));
     } else {
       agg =
           Aggregation.of(
