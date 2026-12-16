@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.mcp.tools.GetLineageTool.SlimEdge;
 import org.openmetadata.mcp.tools.GetLineageTool.SlimLineage;
@@ -157,7 +158,7 @@ class LineageEdgeFilterTest {
   /** The FQN is parsed only for a services filter, so a malformed one cannot fail a type filter. */
   @Test
   void aMalformedFqnDoesNotFailATypeFilter() {
-    assertThrows(IllegalArgumentException.class, () -> FullyQualifiedName.getRoot(MALFORMED_FQN));
+    assertThrows(ParseCancellationException.class, () -> FullyQualifiedName.getRoot(MALFORMED_FQN));
     SlimLineage graph = downstream(new Asset(Entity.TABLE, MALFORMED_FQN));
 
     LineageEdgeFilter.Result result =

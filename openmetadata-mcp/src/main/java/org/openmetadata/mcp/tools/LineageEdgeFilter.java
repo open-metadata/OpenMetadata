@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.openmetadata.mcp.tools.GetLineageTool.SlimEdge;
 import org.openmetadata.mcp.tools.GetLineageTool.SlimLineage;
 import org.openmetadata.mcp.util.McpParams;
@@ -154,7 +155,7 @@ record LineageEdgeFilter(
     try {
       final String root = fqn == null ? null : FullyQualifiedName.getRoot(fqn);
       service = root == null ? null : lowerCased(FullyQualifiedName.unquoteName(root));
-    } catch (final IllegalArgumentException e) {
+    } catch (final IllegalArgumentException | ParseCancellationException e) {
       LOG.debug("Lineage asset FQN '{}' does not parse; it matches no service", fqn, e);
     }
     return service;

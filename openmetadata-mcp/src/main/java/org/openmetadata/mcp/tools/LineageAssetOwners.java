@@ -66,8 +66,7 @@ final class LineageAssetOwners {
         .toList();
   }
 
-  private static boolean isOwnedByAny(
-      final EntityInterface<?> entity, final Set<String> ownerNames) {
+  private static boolean isOwnedByAny(final EntityInterface entity, final Set<String> ownerNames) {
     return listOrEmpty(entity.getOwners()).stream()
         .anyMatch(owner -> ownerNames.contains(owner.getName().toLowerCase(Locale.ROOT)));
   }
