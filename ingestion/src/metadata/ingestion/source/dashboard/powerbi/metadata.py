@@ -956,15 +956,15 @@ class PowerbiSource(DashboardServiceSource):
         if not dataset.keeps_refresh_history:
             return None
         read = self.client.api_client.fetch_dataset_last_successful_refresh(workspace_id, dataset.id)
-        issue = read.issue
-        if (
-            issue is not None
-            and issue is not RefreshHistoryIssue.UNSUPPORTED
-            and issue not in self._reported_refresh_history_issues
-        ):
-            # One entry per kind keeps the run summary readable; the log names every model.
-            self._reported_refresh_history_issues.add(issue)
-            self.status.warning(REFRESH_HISTORY_STATUS, read.detail)
+        if read.issue is RefreshHistoryIssue.UNSUPPORTED:
+            # A DirectQuery model the listing did not flag answers 415; that is expected, not a failure.
+            logger.debug("%s", read.detail)
+        elif read.issue is not None:
+            logger.warning("%s", read.detail)
+            if read.issue not in self._reported_refresh_history_issues:
+                # One entry per kind keeps the run summary readable; the log names every model.
+                self._reported_refresh_history_issues.add(read.issue)
+                self.status.warning(REFRESH_HISTORY_STATUS, read.detail)
         if read.completed_at is None:
             return None
         return LifeCycle(updated=AccessDetails(timestamp=Timestamp(read.completed_at)))

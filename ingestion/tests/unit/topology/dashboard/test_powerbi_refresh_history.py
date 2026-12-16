@@ -25,6 +25,7 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.dashboard.powerbi.client import PowerBiApiClient, PowerBiClient
 from metadata.ingestion.source.dashboard.powerbi.metadata import PowerbiSource
 from metadata.ingestion.source.dashboard.powerbi.models import Dataflow, Datamart, Dataset, Group
+from metadata.utils.logger import METADATA_LOGGER
 
 WORKSPACE_ID = "sales-workspace"
 DATASET_ID = "revenue-dataset"
@@ -183,6 +184,17 @@ def test_without_completed_end_time_model_has_no_lifecycle_observation(powerbi_o
     assert calls == [("GET", REFRESH_PATH, {"$top": 60})]
 
 
+@pytest.mark.parametrize("end_time", ["2026-12-10T15:45:00", "malformed"], ids=["no-timezone", "unparseable"])
+def test_ignored_completion_time_is_logged_with_its_model(powerbi_over_http, caplog, end_time):
+    source, _ = powerbi_over_http({REFRESH_PATH: (200, {"value": [{"status": "Completed", "endTime": end_time}]})})
+
+    with caplog.at_level(logging.DEBUG, logger=METADATA_LOGGER):
+        model = ingest_models(source)[DATASET_ID]
+
+    assert model.lifeCycle is None
+    assert any(DATASET_ID in message and end_time in message for message in caplog.messages)
+
+
 @pytest.mark.parametrize(
     "response",
     [
@@ -279,12 +291,18 @@ def test_history_power_bi_does_not_keep_is_not_reported_as_a_failure(powerbi_ove
         {REFRESH_PATH: (415, {"error": {"message": "This API can only be called on a Model-based dataset"}})}
     )
 
-    with caplog.at_level(logging.DEBUG):
+    with caplog.at_level(logging.DEBUG, logger=METADATA_LOGGER):
         model = ingest_models(source)[DATASET_ID]
 
     assert model.lifeCycle is None
     assert source.status.warnings == []
     assert not any(record.levelno >= logging.WARNING and DATASET_ID in record.getMessage() for record in caplog.records)
+    assert any(
+        record.levelno == logging.DEBUG
+        and DATASET_ID in record.getMessage()
+        and "keeps no refresh history" in record.getMessage()
+        for record in caplog.records
+    )
 
 
 def test_admin_mode_skips_the_rest_of_a_workspace_it_cannot_reach(powerbi_over_http):

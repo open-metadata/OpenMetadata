@@ -17,9 +17,11 @@ import json
 import math
 import traceback
 from collections.abc import Callable
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
+from http import HTTPStatus
 from time import monotonic, sleep
 from typing import Any, cast
 
@@ -91,16 +93,11 @@ REFRESH_HISTORY_LIMIT = 60
 # workspace's reachability is never needed again.
 REFRESH_HISTORY_WORKSPACES_TRACKED = 1000
 
-HTTP_NOT_FOUND = 404
-HTTP_UNSUPPORTED_MEDIA_TYPE = 415
-HTTP_TOO_MANY_REQUESTS = 429
-
 # Dataflow Gen2 with CI/CD is a Fabric item: its definition is only readable through the
 # Fabric REST API, which accepts the Power BI token (both are the same Entra resource).
 # ponytail: public cloud only; map sovereign-cloud apiURLs to their Fabric hosts once a tenant needs it.
 PUBLIC_POWERBI_API_URL = "https://api.powerbi.com"
 FABRIC_API_URL = "https://api.fabric.microsoft.com"
-HTTP_ACCEPTED = 202
 # ADR:2026-12-09-powerbi-fabric-dataflow-definition-waits-at-most-120s
 FABRIC_OPERATION_TIMEOUT_SECONDS = 120
 FABRIC_OPERATION_DEFAULT_WAIT_SECONDS = 2
@@ -108,19 +105,25 @@ FABRIC_MAX_RETRIES = 3
 FABRIC_RETRY_WAIT_SECONDS = 10
 
 
-def _completed_refresh_timestamp(entry: object) -> int | None:
+def _completed_refresh_timestamp(entry: object, group_id: str, dataset_id: str) -> int | None:
     if not isinstance(entry, dict) or entry.get("status") != "Completed":
         return None
     end_time = entry.get("endTime")
-    if not isinstance(end_time, str):
-        return None
-    try:
-        completed_at = isoparse(end_time)
-        if completed_at.tzinfo is not None:
-            return datetime_to_timestamp(completed_at, milliseconds=True)
-    except (ValueError, OverflowError):
-        return None
-    return None
+    completed_at = None
+    if isinstance(end_time, str):
+        with suppress(ValueError, OverflowError):
+            parsed = isoparse(end_time)
+            if parsed.tzinfo is not None:
+                completed_at = datetime_to_timestamp(parsed, milliseconds=True)
+    if completed_at is None:
+        logger.debug(
+            "Ignoring a completed refresh of Power BI dataset %s in workspace %s: endTime %r is not a "
+            "timezone-aware ISO 8601 time.",
+            dataset_id,
+            group_id,
+            end_time,
+        )
+    return completed_at
 
 
 class RefreshHistoryIssue(Enum):
@@ -140,14 +143,6 @@ class RefreshHistoryRead:
     completed_at: int | None = None
     issue: RefreshHistoryIssue | None = None
     detail: str = ""
-
-
-def _refresh_history_problem(issue: RefreshHistoryIssue, detail: str) -> RefreshHistoryRead:
-    if issue is RefreshHistoryIssue.UNSUPPORTED:
-        logger.debug("%s", detail)
-    else:
-        logger.warning("%s", detail)
-    return RefreshHistoryRead(issue=issue, detail=detail)
 
 
 class PowerBiApiError(Exception):
@@ -303,7 +298,7 @@ class PowerBiApiClient:
                 retries=retries,
             )
         except LimitsException as limit_reached:
-            raise PowerBiApiError(HTTP_TOO_MANY_REQUESTS, path, str(limit_reached)) from limit_reached
+            raise PowerBiApiError(HTTPStatus.TOO_MANY_REQUESTS, path, str(limit_reached)) from limit_reached
         if not response.ok:
             raise PowerBiApiError(response.status_code, path, response.text[:ERROR_DETAIL_LIMIT])
         return self._response_json(response, path)
@@ -395,7 +390,10 @@ class PowerBiApiClient:
         return None
 
     def fetch_dataset_last_successful_refresh(self, group_id: str, dataset_id: str) -> RefreshHistoryRead:
-        """Read the latest successful completion in a bounded dataset refresh history window."""
+        """Read the latest successful completion in a bounded dataset refresh history window.
+
+        A failed read is returned as an issue for the caller to report, not logged here.
+        """
         if self._refresh_history_rate_limited or self._refresh_history_reachable.get(group_id) is False:
             return RefreshHistoryRead()
         path = f"/myorg/groups/{group_id}/datasets/{dataset_id}/refreshes"
@@ -404,25 +402,29 @@ class PowerBiApiClient:
         except PowerBiApiError as exc:
             return self._unread_refresh_history(group_id, dataset_id, exc.status_code)
         except Exception as exc:  # pylint: disable=broad-except
-            return _refresh_history_problem(
-                RefreshHistoryIssue.UNAVAILABLE,
-                f"Could not read refresh history for Power BI dataset {dataset_id} in workspace {group_id} "
-                f"({type(exc).__name__}). Check Power BI API availability and try again.",
+            return RefreshHistoryRead(
+                issue=RefreshHistoryIssue.UNAVAILABLE,
+                detail=(
+                    f"Could not read refresh history for Power BI dataset {dataset_id} in workspace {group_id} "
+                    f"({type(exc).__name__}). Check Power BI API availability and try again."
+                ),
             )
 
         self._refresh_history_reachable[group_id] = True
         refreshes = response.get("value") if isinstance(response, dict) else None
         if not isinstance(refreshes, list):
-            return _refresh_history_problem(
-                RefreshHistoryIssue.UNAVAILABLE,
-                f"Power BI returned unexpected refresh history for dataset {dataset_id} in workspace {group_id}.",
+            return RefreshHistoryRead(
+                issue=RefreshHistoryIssue.UNAVAILABLE,
+                detail=(
+                    f"Power BI returned unexpected refresh history for dataset {dataset_id} in workspace {group_id}."
+                ),
             )
         return RefreshHistoryRead(
             completed_at=max(
                 (
                     timestamp
                     for entry in refreshes[:REFRESH_HISTORY_LIMIT]
-                    if (timestamp := _completed_refresh_timestamp(entry)) is not None
+                    if (timestamp := _completed_refresh_timestamp(entry, group_id, dataset_id)) is not None
                 ),
                 default=None,
             )
@@ -432,15 +434,15 @@ class PowerBiApiClient:
         """Classify a refused history read and record what it means for the rest of the run."""
         issue = RefreshHistoryIssue.UNAVAILABLE
         advice = "Check Power BI API availability and try again."
-        if status_code == HTTP_TOO_MANY_REQUESTS:
+        if status_code == HTTPStatus.TOO_MANY_REQUESTS:
             self._refresh_history_rate_limited = True
             issue = RefreshHistoryIssue.THROTTLED
             advice = "Power BI throttled the request. Skipping remaining refresh history reads for this run."
-        elif status_code in (401, 403):
+        elif status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
             issue = RefreshHistoryIssue.NO_PERMISSION
             advice = "Verify Power BI authentication and dataset Write permission for the ingestion identity."
         elif (
-            status_code == HTTP_NOT_FOUND
+            status_code == HTTPStatus.NOT_FOUND
             and self.config.useAdminApis
             and group_id not in self._refresh_history_reachable
         ):
@@ -453,15 +455,17 @@ class PowerBiApiClient:
                 "models: admin APIs list the workspace but do not grant access to its refresh history. "
                 "Skipping refresh history for the remaining models in this workspace."
             )
-        elif status_code == HTTP_UNSUPPORTED_MEDIA_TYPE:
+        elif status_code == HTTPStatus.UNSUPPORTED_MEDIA_TYPE:
             issue = RefreshHistoryIssue.UNSUPPORTED
             advice = "Power BI keeps no refresh history for a model that queries its source directly."
-        elif status_code in (400, 404):
+        elif status_code in (HTTPStatus.BAD_REQUEST, HTTPStatus.NOT_FOUND):
             advice = "Verify the model supports refresh history and is accessible in this workspace."
-        return _refresh_history_problem(
-            issue,
-            f"Could not read refresh history for Power BI dataset {dataset_id} in workspace {group_id} "
-            f"(HTTP {status_code}). {advice}",
+        return RefreshHistoryRead(
+            issue=issue,
+            detail=(
+                f"Could not read refresh history for Power BI dataset {dataset_id} in workspace {group_id} "
+                f"(HTTP {status_code}). {advice}"
+            ),
         )
 
     def fetch_all_org_tiles(self, group_id: str, dashboard_id: str) -> list[Tile] | None:
@@ -913,7 +917,9 @@ class PowerBiApiClient:
             )
             response.raise_for_status()
             payload = (
-                self._wait_for_fabric_operation(response) if response.status_code == HTTP_ACCEPTED else response.json()
+                self._wait_for_fabric_operation(response)
+                if response.status_code == HTTPStatus.ACCEPTED
+                else response.json()
             )
             return dataflow_definition_to_export(payload)
         except Exception as exc:  # pylint: disable=broad-except
