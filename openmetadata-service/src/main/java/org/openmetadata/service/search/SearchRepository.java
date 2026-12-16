@@ -111,6 +111,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.Getter;
 import lombok.Setter;
@@ -3150,7 +3151,10 @@ public class SearchRepository {
     return result;
   }
 
-  /** Copies of {@code entities} carrying every field their index reads, as a reindex loads them. */
+  /**
+   * Copies of {@code entities} carrying every field their index reads, as a reindex loads them, and
+   * keeping what the import already loaded (e.g. a user's personas), which a reindex load clears.
+   */
   @SuppressWarnings("unchecked")
   private List<EntityInterface<?>> withEveryIndexedField(
       String entityType, List<EntityInterface<?>> entities) {
@@ -3158,10 +3162,28 @@ public class SearchRepository {
     if (!searchIndexFactory.getReindexFieldsFor(entityType).isEmpty()) {
       EntityRepository<EntityInterface<?>> repository =
           (EntityRepository<EntityInterface<?>>) Entity.getEntityRepository(entityType);
-      result = entities.stream().<EntityInterface<?>>map(SearchRepository::copyOf).toList();
-      repository.hydrateForSearchIndex(result);
+      List<EntityInterface<?>> hydrated =
+          entities.stream().<EntityInterface<?>>map(SearchRepository::copyOf).toList();
+      repository.hydrateForSearchIndex(hydrated);
+      result =
+          IntStream.range(0, hydrated.size())
+              .<EntityInterface<?>>mapToObj(i -> withLoadedFields(hydrated.get(i), entities.get(i)))
+              .toList();
     }
     return result;
+  }
+
+  /** {@code hydrated}, with the fields it lost taken from {@code loaded}, the entity it copies. */
+  @SuppressWarnings("unchecked")
+  private static <E extends EntityInterface<?>> E withLoadedFields(
+      E hydrated, EntityInterface<?> loaded) {
+    ObjectNode fields = (ObjectNode) JsonUtils.valueToTree(hydrated);
+    List<Map.Entry<String, JsonNode>> lost =
+        JsonUtils.valueToTree(loaded).properties().stream()
+            .filter(field -> !field.getValue().isNull() && !fields.hasNonNull(field.getKey()))
+            .toList();
+    lost.forEach(field -> fields.set(field.getKey(), field.getValue()));
+    return lost.isEmpty() ? hydrated : (E) JsonUtils.treeToValue(fields, hydrated.getClass());
   }
 
   private EntityInterface<?> withFieldsLoadedOnWrite(String entityType, EntityInterface<?> entity) {
