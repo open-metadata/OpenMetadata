@@ -26,12 +26,20 @@ interface TableUsageStripProps {
  * The table's query counts for the day, week and month ending on the usage
  * summary's date, with its usage percentile. The date is shown because the
  * server keeps returning the last recorded summary after ingestion stops.
- * Collapses when the table has no usage recorded.
+ * Collapses when the table has no usage recorded: for such a table the server
+ * sends an all-zero summary dated today rather than none, so zero counts in
+ * every period count as no usage.
  */
 export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
   const { t } = useTranslation();
 
-  if (!usageSummary) {
+  const hasUsage = [
+    usageSummary?.dailyStats?.count,
+    usageSummary?.weeklyStats?.count,
+    usageSummary?.monthlyStats?.count,
+  ].some((count) => (count ?? 0) > 0);
+
+  if (!usageSummary || !hasUsage) {
     return null;
   }
 

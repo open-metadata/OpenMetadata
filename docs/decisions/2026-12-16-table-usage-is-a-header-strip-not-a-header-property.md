@@ -18,7 +18,8 @@ A table's usage is shown by `TableUsageStrip`, under the header properties: the 
 last 24 hours, 7 days and 30 days, the date those windows end on, and the weekly percentile.
 The date is shown because the server keeps returning the last recorded summary after ingestion
 stops. The strip shows only to a viewer with
-ViewUsage, and not at all when the table has no `usageSummary`. Tables do not offer Usage as a
+ViewUsage, and not at all when the table has no usage: no `usageSummary`, or zero counts in all
+three windows, which is what the server sends for a table with no recorded usage. Tables do not offer Usage as a
 header property, so personas cannot pin, move or hide it. Dashboards, pipelines and ML models keep
 Usage as a header property.
 

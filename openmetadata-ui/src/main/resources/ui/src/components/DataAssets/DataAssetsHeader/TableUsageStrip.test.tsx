@@ -95,4 +95,38 @@ describe('TableUsageStrip', () => {
 
     expect(screen.queryByTestId('table-usage-strip')).not.toBeInTheDocument();
   });
+
+  it('renders nothing for the all-zero summary the server sends a table with no usage', () => {
+    const zero = { count: 0, percentileRank: 0 };
+    render(
+      <TableUsageStrip
+        usageSummary={{
+          ...usageSummary,
+          dailyStats: zero,
+          weeklyStats: zero,
+          monthlyStats: zero,
+        }}
+      />
+    );
+
+    expect(screen.queryByTestId('table-usage-strip')).not.toBeInTheDocument();
+  });
+
+  it('shows the strip when only the monthly count is non-zero', () => {
+    const zero = { count: 0, percentileRank: 0 };
+    render(
+      <TableUsageStrip
+        usageSummary={{
+          ...usageSummary,
+          dailyStats: zero,
+          weeklyStats: zero,
+          monthlyStats: { count: 5, percentileRank: 12 },
+        }}
+      />
+    );
+
+    expect(screen.getByTestId('usage-monthly')).toHaveTextContent(
+      'label.last-30-days5'
+    );
+  });
 });
