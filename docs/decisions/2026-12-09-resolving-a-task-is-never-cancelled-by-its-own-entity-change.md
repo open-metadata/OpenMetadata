@@ -66,11 +66,15 @@ close was harmless. The 2.0 task model maps it to Cancelled.
   close of the tasks of a run that is terminated or ended. An admin's termination holds every open
   task of the run, in id order, across the delete of its process, and is refused with 409 while a
   reviewer is still resolving one after the wait. It reads the open tasks again once it holds them:
-  a task the run opened while it waited is held and closed too, and tasks that keep changing refuse
-  the termination as a resolution does. A run's open tasks include those of its parallel branches,
+  a task the run opened while it waited is held and closed too. It reads them three times at most
+  (`TaskResolutionScope.HOLD_AS_READ_ATTEMPTS`); tasks still changing after that refuse the
+  termination with 409, as a resolution in progress does. A run's open tasks include those of its parallel branches,
   found through the run: Flowable keeps each task's id as a process-wide variable, which the
   branches overwrite. A superseded run is ended holding its tasks still open in other branches, so
-  a reviewer resolving one finishes first and the decision stands.
+  a reviewer resolving one finishes first and the decision stands; the tasks still open are then
+  closed with the run, once its process is deleted. A delete that fails leaves the run and those
+  tasks open, and a run whose tasks another server still resolves, or whose tasks keep changing
+  after three reads, keeps running.
   Both hold the task's lock (`TaskLocks`): a database advisory lock keyed on the task id (MySQL
   `GET_LOCK`, PostgreSQL `pg_advisory_lock`) that every server sharing the database sees, so it
   needs no table. The resolutions of a task on one server take it once, from the first one's start

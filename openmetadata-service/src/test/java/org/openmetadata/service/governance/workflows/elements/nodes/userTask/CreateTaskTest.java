@@ -1196,7 +1196,7 @@ class CreateTaskTest {
           return Optional.of(() -> {});
         });
     try {
-      SupersededRun run = runSupersededRunTermination(List.of(sibling));
+      SupersededRun run = runSupersededRunTermination(PROCESS_DELETED, List.of(sibling));
 
       verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
       verify(run.tasks())
@@ -1214,7 +1214,7 @@ class CreateTaskTest {
         (taskId, wait) ->
             taskId.equals(sibling.getId()) ? Optional.empty() : Optional.of(() -> {}));
     try {
-      SupersededRun run = runSupersededRunTermination(List.of(sibling));
+      SupersededRun run = runSupersededRunTermination(PROCESS_DELETED, List.of(sibling));
 
       verify(run.workflows(), never()).terminateWorkflowInstance(any(), any(), any());
     } finally {
@@ -1224,7 +1224,7 @@ class CreateTaskTest {
 
   @Test
   void aSupersededRunWithNoOtherOpenTaskIsEnded() throws Exception {
-    SupersededRun run = runSupersededRunTermination(List.of());
+    SupersededRun run = runSupersededRunTermination(PROCESS_DELETED, List.of());
 
     verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
   }
@@ -1241,7 +1241,8 @@ class CreateTaskTest {
         });
     try {
       SupersededRun run =
-          runSupersededRunTermination(List.of(resolvedMeanwhile), List.of(openedMeanwhile));
+          runSupersededRunTermination(
+              PROCESS_DELETED, List.of(resolvedMeanwhile), List.of(openedMeanwhile));
 
       verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
       verify(run.tasks())
@@ -1252,13 +1253,27 @@ class CreateTaskTest {
     }
   }
 
+  @Test
+  void aSupersededRunWhoseProcessDeleteFailsKeepsItsOtherBranchsTaskOpen() throws Exception {
+    Task sibling = openApprovalOf(UUID.randomUUID());
+
+    SupersededRun run = runSupersededRunTermination(!PROCESS_DELETED, List.of(sibling));
+
+    verify(run.workflows()).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
+    verify(run.tasks(), never())
+        .closeIfStillOpen(sibling.getId(), GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN);
+  }
+
+  private static final boolean PROCESS_DELETED = true;
+
   private record SupersededRun(WorkflowHandler workflows, TaskRepository tasks) {}
 
   // Supersedes an open prior, then runs the async termination the supersede dispatches, with the
-  // prior Cancelled and its run still holding otherOpenTasks.
+  // prior Cancelled, its run still holding otherOpenTasks and its process delete ending as given.
   @SafeVarargs
   private static SupersededRun runSupersededRunTermination(
-      List<Task> otherOpenTasks, List<Task>... laterReads) throws Exception {
+      boolean isProcessDeleted, List<Task> otherOpenTasks, List<Task>... laterReads)
+      throws Exception {
     UUID workflowDefinitionId = UUID.randomUUID();
     Task prior = openApprovalOf(workflowDefinitionId);
     Task cancelled = openApprovalOf(workflowDefinitionId).withId(prior.getId());
@@ -1280,6 +1295,7 @@ class CreateTaskTest {
               return CompletableFuture.completedFuture(null);
             });
     WorkflowHandler workflows = Mockito.mock(WorkflowHandler.class);
+    when(workflows.terminateWorkflowInstance(any(), any(), any())).thenReturn(isProcessDeleted);
     try (MockedStatic<AsyncService> async = mockStatic(AsyncService.class);
         MockedStatic<Entity> entity = mockStatic(Entity.class);
         MockedStatic<WorkflowHandler> handler = mockStatic(WorkflowHandler.class)) {

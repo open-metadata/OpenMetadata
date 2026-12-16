@@ -2658,17 +2658,19 @@ public class WorkflowHandler {
    * best-effort cleanup of an orphaned Flowable process and must never propagate into — or roll
    * back — the caller's transaction.
    */
-  public void terminateWorkflowInstance(
+  /** Returns whether the run's process is gone: deleted now, or already ended before. */
+  public boolean terminateWorkflowInstance(
       UUID workflowInstanceId, String mainWorkflowName, String reason) {
     // Marked before the delete: the end the deleted process records keeps a status set from
     // outside its run. Reason string is whitelisted in WorkflowFailureListener so PROCESS_CANCELLED
     // stays silent.
     endWorkflowInstance(workflowInstanceId, WorkflowInstance.WorkflowStatus.SUPERSEDED, reason);
-    deleteMainProcessInstanceQuietly(workflowInstanceId, mainWorkflowName, reason);
+    return deleteMainProcessInstanceQuietly(workflowInstanceId, mainWorkflowName, reason);
   }
 
-  private void deleteMainProcessInstanceQuietly(
+  private boolean deleteMainProcessInstanceQuietly(
       UUID workflowInstanceId, String mainWorkflowName, String reason) {
+    boolean isGone = true;
     try {
       ProcessInstance mainInstance =
           getRuntimeService()
@@ -2682,11 +2684,13 @@ public class WorkflowHandler {
     } catch (FlowableObjectNotFoundException e) {
       LOG.debug("Process instance for workflow {} already gone", workflowInstanceId);
     } catch (Exception e) {
+      isGone = false;
       LOG.warn(
           "Failed to delete Flowable process for superseded workflow instance {}: {}",
           workflowInstanceId,
           e.getMessage());
     }
+    return isGone;
   }
 
   /**
