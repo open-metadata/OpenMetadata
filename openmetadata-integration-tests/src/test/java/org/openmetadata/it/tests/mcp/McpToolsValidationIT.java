@@ -2,6 +2,7 @@ package org.openmetadata.it.tests.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.openmetadata.it.util.ApiAssertions.assertNotFound;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
@@ -22,7 +23,9 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.LLMModelTestFactory;
+import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDatabase;
@@ -39,9 +42,12 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
+import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @Execution(ExecutionMode.SAME_THREAD)
@@ -54,6 +60,7 @@ public class McpToolsValidationIT extends McpTestBase {
   private static String testGlossaryName;
   private static String createdTestCaseName;
 
+  private static final String CREATE_TEST_CASE_TOOL = "create_test_case";
   private static final int WIDE_TABLE_COLUMN_COUNT = 400;
   private static final int WIDE_COLUMN_DESCRIPTION_CHARS = 400;
 
@@ -453,6 +460,92 @@ public class McpToolsValidationIT extends McpTestBase {
     JsonNode response = OBJECT_MAPPER.readTree(firstResult.get("text").asText());
     assertThat(response.has("name")).isTrue();
     assertThat(response.get("name").asText()).isEqualTo(testCaseName);
+    assertThat(response.path("displayName").asText()).isEqualTo(testCaseName);
+  }
+
+  @Test
+  void testCreateTestCaseWithDisplayNameAndTags(TestNamespace ns) throws Exception {
+    String testCaseName = ns.prefix("row_count_check");
+    String displayName = "Orders row count";
+    TagLabel tag = SharedEntities.get().PII_SENSITIVE_TAG_LABEL;
+    String tableFqn = testTable.getFullyQualifiedName();
+    Map<String, Object> arguments = rowCountTestCaseArguments(testCaseName, tableFqn);
+    arguments.put("displayName", displayName);
+    arguments.put("tags", List.of(tag));
+
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isFalse();
+
+    TestCase created =
+        SdkClients.adminClient()
+            .testCases()
+            .getByName(FullyQualifiedName.add(tableFqn, testCaseName), "tags");
+    assertThat(created.getDisplayName()).isEqualTo(displayName);
+    assertThat(created.getTags()).extracting(TagLabel::getTagFQN).containsExactly(tag.getTagFQN());
+  }
+
+  @Test
+  void testCreateTestCaseRejectsUnknownArgument(TestNamespace ns) throws Exception {
+    String testCaseName = ns.prefix("invalid_row_count_check");
+    String tableFqn = testTable.getFullyQualifiedName();
+    Map<String, Object> arguments = rowCountTestCaseArguments(testCaseName, tableFqn);
+    arguments.put("displayname", "Orders row count");
+
+    assertTestCaseRejected(
+        arguments, FullyQualifiedName.add(tableFqn, testCaseName), "displayname");
+  }
+
+  @Test
+  void testCreateTestCaseRejectsMutuallyExclusiveTags(TestNamespace ns) throws Exception {
+    Table table =
+        post(
+            "tables",
+            new CreateTable()
+                .withName(ns.shortPrefix("tag_conflicts"))
+                .withDatabaseSchema(testSchema.getFullyQualifiedName())
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))),
+            Table.class);
+    String tableFqn = table.getFullyQualifiedName();
+    String testCaseName = ns.prefix("conflicting_tags_check");
+    Map<String, Object> arguments = rowCountTestCaseArguments(testCaseName, tableFqn);
+    arguments.put("tags", List.of(Map.of("tagFQN", "Tier.Tier1"), Map.of("tagFQN", "Tier.Tier2")));
+
+    assertTestCaseRejected(
+        arguments, FullyQualifiedName.add(tableFqn, testCaseName), "mutually exclusive");
+    assertNotFound(
+        () ->
+            SdkClients.adminClient()
+                .testSuites()
+                .getByName(FullyQualifiedName.add(tableFqn, Entity.TEST_SUITE)),
+        "The rejected MCP call must leave no test suite behind");
+  }
+
+  private void assertTestCaseRejected(
+      Map<String, Object> arguments, String testCaseFqn, String expectedError) throws Exception {
+    JsonNode result =
+        executeToolCall(McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments));
+    assertThat(result.path("isError").asBoolean()).as(result.toString()).isTrue();
+    assertThat(result.path("structuredContent").path("statusCode").asInt()).isEqualTo(400);
+    assertThat(result.path("structuredContent").path("error").asText()).contains(expectedError);
+    assertNotFound(
+        () -> SdkClients.adminClient().testCases().getByName(testCaseFqn),
+        "The rejected MCP call must leave no test case behind");
+  }
+
+  private static Map<String, Object> rowCountTestCaseArguments(
+      String testCaseName, String tableFqn) {
+    return new HashMap<>(
+        Map.of(
+            "name",
+            testCaseName,
+            "fqn",
+            tableFqn,
+            "testDefinitionName",
+            "tableRowCountToEqual",
+            "parameterValues",
+            List.of(Map.of("name", "value", "value", "100"))));
   }
 
   @Test
@@ -463,7 +556,7 @@ public class McpToolsValidationIT extends McpTestBase {
     arguments.put("fqn", testTable.getFullyQualifiedName());
     arguments.put("parameterValues", List.of());
     Map<String, Object> toolCall =
-        McpTestUtils.createToolCallRequest("create_test_case", arguments);
+        McpTestUtils.createToolCallRequest(CREATE_TEST_CASE_TOOL, arguments);
 
     JsonNode result = executeToolCall(toolCall);
     assertThat(result.has("isError")).isTrue();

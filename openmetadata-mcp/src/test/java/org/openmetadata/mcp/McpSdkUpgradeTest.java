@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
@@ -29,6 +30,8 @@ import org.openmetadata.schema.utils.JsonUtils;
  * made during the upgrade from 0.17.1 to 1.1.0.
  */
 public class McpSdkUpgradeTest {
+
+  private static final String CREATE_TEST_CASE_TOOL = "create_test_case";
 
   @Test
   void testJacksonMcpJsonMapperCreation() {
@@ -239,6 +242,24 @@ public class McpSdkUpgradeTest {
             tool ->
                 assertThatCode(() -> validator.assertConforms(tool.name(), tool.inputSchema()))
                     .doesNotThrowAnyException());
+  }
+
+  @Test
+  void createTestCaseAdvertisesOptionalDisplayNameAndTagLabels() {
+    McpSchema.Tool tool =
+        McpUtils.getToolProperties("json/data/mcp/tools.json").stream()
+            .filter(candidate -> CREATE_TEST_CASE_TOOL.equals(candidate.name()))
+            .findFirst()
+            .orElseThrow();
+    JsonNode schema = JsonUtils.getObjectMapper().valueToTree(tool.inputSchema());
+
+    assertThat(schema.at("/properties/displayName/type").asText()).isEqualTo("string");
+    assertThat(schema.at("/properties/tags/type").asText()).isEqualTo("array");
+    assertThat(schema.at("/properties/tags/items/properties/tagFQN/type").asText())
+        .isEqualTo("string");
+    assertThat(tool.inputSchema()).containsEntry("additionalProperties", false);
+    assertThat(JsonUtils.convertObjects(tool.inputSchema().get("required"), String.class))
+        .doesNotContain("displayName", "tags");
   }
 
   @Test
@@ -462,7 +483,7 @@ public class McpSdkUpgradeTest {
     }
   }
 
-  private static final List<String> UPSERT_CAPABLE_CREATE_TOOLS = List.of("create_test_case");
+  private static final List<String> UPSERT_CAPABLE_CREATE_TOOLS = List.of(CREATE_TEST_CASE_TOOL);
 
   @Test
   void testMcpUtilsGetToolPropertiesMarksUpsertCapableCreateToolsAsDestructive() {

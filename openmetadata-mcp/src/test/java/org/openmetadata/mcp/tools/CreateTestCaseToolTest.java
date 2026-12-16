@@ -3,6 +3,7 @@ package org.openmetadata.mcp.tools;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
@@ -16,16 +17,21 @@ import static org.mockito.Mockito.when;
 import jakarta.ws.rs.core.Response;
 import java.security.Principal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.service.Entity;
@@ -57,6 +63,104 @@ class CreateTestCaseToolTest {
     Map<String, Object> params = new HashMap<>();
     assertThatThrownBy(() -> tool.execute(authorizer, securityContext, params))
         .isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
+  void preservesAnExplicitEmptyDisplayName() {
+    CreateTestCase request =
+        CreateTestCaseTool.parseRequest(
+            Map.of(
+                "testDefinitionName", "tableRowCountToEqual",
+                "fqn", "svc.db.sch.tbl",
+                "name", "row_count",
+                "displayName", ""));
+
+    assertThat(request.getDisplayName()).isEmpty();
+  }
+
+  @Test
+  void rejectsANonStringDisplayName() {
+    Map<String, Object> params =
+        Map.of(
+            "testDefinitionName",
+            "tableRowCountToEqual",
+            "fqn",
+            "svc.db.sch.tbl",
+            "displayName",
+            7);
+
+    assertThatThrownBy(() -> CreateTestCaseTool.parseRequest(params))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Parameter 'displayName' must be a string");
+  }
+
+  @Test
+  void rejectsNullTagLabels() {
+    Map<String, Object> params =
+        Map.of(
+            "testDefinitionName",
+            "tableRowCountToEqual",
+            "fqn",
+            "svc.db.sch.tbl",
+            "tags",
+            Collections.singletonList(null));
+
+    assertThatThrownBy(() -> CreateTestCaseTool.parseRequest(params))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Parameter 'tags' must contain tag label objects");
+  }
+
+  @Test
+  void rejectsTagLabelsWithoutAFullyQualifiedName() {
+    Map<String, Object> params =
+        Map.of(
+            "testDefinitionName",
+            "tableRowCountToEqual",
+            "fqn",
+            "svc.db.sch.tbl",
+            "tags",
+            List.of(Map.of("labelType", "Manual")));
+
+    assertThatThrownBy(() -> CreateTestCaseTool.parseRequest(params))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("tagFQN");
+  }
+
+  @Test
+  void usesTheGeneratedNameAsTheDefaultDisplayNameForAColumnTest() {
+    CreateTestCase request =
+        CreateTestCaseTool.parseRequest(
+            Map.of(
+                "testDefinitionName", "columnValuesToBeNotNull",
+                "fqn", "svc.db.sch.tbl",
+                "columnName", " id "));
+
+    assertThat(request.getName()).startsWith("TestCase_");
+    assertThat(request.getDisplayName()).isEqualTo(request.getName());
+    assertThat(request.getEntityLink()).isEqualTo("<#E::table::svc.db.sch.tbl::columns::id>");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"testDefinitionName", "fqn"})
+  void rejectsBlankRequiredParameters(String key) {
+    Map<String, Object> params =
+        new HashMap<>(
+            Map.of("testDefinitionName", "tableRowCountToEqual", "fqn", "svc.db.sch.tbl"));
+    params.put(key, " ");
+
+    assertThatThrownBy(() -> CreateTestCaseTool.parseRequest(params))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Parameter '" + key + "' is required");
+  }
+
+  @Test
+  void namesAllUnsupportedParametersInTheError() {
+    assertThatThrownBy(
+            () ->
+                CreateTestCaseTool.parseRequest(
+                    Map.of("tag", "PII.Sensitive", "displayname", "Row count")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Unsupported parameters: displayname, tag");
   }
 
   @Test
@@ -98,7 +202,7 @@ class CreateTestCaseToolTest {
       assertThat(result).isNotNull();
       ToolOutputSchemas.assertMatchesOutputSchema("create_test_case", result);
       verify(repo).setFullyQualifiedName(any(TestCase.class));
-      verify(repo).prepare(any(TestCase.class), any(Boolean.class));
+      verify(repo).prepareInternal(any(TestCase.class), anyBoolean());
       verify(limits).enforceLimits(any(), any(), any());
       verify(authorizer).authorize(any(), any(), any());
     }
@@ -180,7 +284,7 @@ class CreateTestCaseToolTest {
 
       InOrder ordered = inOrder(authorizer, repo);
       ordered.verify(authorizer).authorize(any(), any(), any());
-      ordered.verify(repo).prepare(any(TestCase.class), any(Boolean.class));
+      ordered.verify(repo).prepareInternal(any(TestCase.class), anyBoolean());
     }
   }
 
@@ -229,7 +333,7 @@ class CreateTestCaseToolTest {
           .isInstanceOf(AuthorizationException.class);
 
       // Nothing may have been prepared or written once the overwrite check rejected the call.
-      verify(repo, never()).prepare(any(TestCase.class), any(Boolean.class));
+      verify(repo, never()).prepareInternal(any(TestCase.class), anyBoolean());
       verify(repo, never()).createOrUpdate(isNull(), any(TestCase.class), anyString(), any());
     }
   }

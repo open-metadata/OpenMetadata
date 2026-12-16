@@ -1730,6 +1730,10 @@
             "type": "string",
             "description": "Name of the test case. Either the user tells the name or auto generate a name based on the test definition and entity fqn."
           },
+          "displayName": {
+            "type": "string",
+            "description": "Human-readable display name. Defaults to the test case name when omitted."
+          },
           "fqn": {
             "type": "string",
             "description": "Fully qualified name of the table for which the test case is being added. Always use the table FQN, not the column FQN."
@@ -1749,6 +1753,49 @@
           "description": {
             "type": "string",
             "description": "Description of the test case. This can be auto generated based on entity details, the test definition and type of test."
+          },
+          "tags": {
+            "type": "array",
+            "description": "Tag labels to apply. Use the same TagLabel objects as the REST CreateTestCase request.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tagFQN": {
+                  "type": "string",
+                  "description": "Fully qualified name of a tag or glossary term, such as 'PII.Sensitive'."
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "Classification",
+                    "Glossary"
+                  ],
+                  "default": "Classification"
+                },
+                "labelType": {
+                  "type": "string",
+                  "enum": [
+                    "Manual",
+                    "Propagated",
+                    "Automated",
+                    "Derived",
+                    "Generated"
+                  ],
+                  "default": "Manual"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "Suggested",
+                    "Confirmed"
+                  ],
+                  "default": "Confirmed"
+                }
+              },
+              "required": [
+                "tagFQN"
+              ]
+            }
           },
           "parameterValues": {
             "type": "array",
@@ -1778,7 +1825,8 @@
           "fqn",
           "testDefinitionName",
           "parameterValues"
-        ]
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
