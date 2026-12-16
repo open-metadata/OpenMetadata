@@ -71,6 +71,14 @@ class LineageToolTest {
   }
 
   @Test
+  void rejectsTheSourceReservedForRollups() {
+    String message =
+        rejects(Map.of("lineageDetails", Map.of("source", "ChildAssets"))).getMessage();
+
+    assertTrue(message.contains("ChildAssets"), message);
+  }
+
+  @Test
   void rejectsAColumnMappingWithoutADestination() {
     String message =
         rejects(

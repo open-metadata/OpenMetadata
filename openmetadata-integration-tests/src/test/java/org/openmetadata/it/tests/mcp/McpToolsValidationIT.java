@@ -655,9 +655,27 @@ public class McpToolsValidationIT extends McpTestBase {
   }
 
   @Test
-  void testCreateDatabaseSchemaDerivesServiceFromTheParent(TestNamespace ns) throws Exception {
+  void testCreateDatabaseSchemaUsesParentServiceAndDomain(TestNamespace ns) throws Exception {
+    var client = SdkClients.adminClient();
+    var domain = SharedEntities.get().DOMAIN;
+    String domainFqn = domain.getFullyQualifiedName();
     String name = ns.shortPrefix("schema_with_derived_service");
-    EntityReference database = testSchema.getDatabase();
+    Database database =
+        client
+            .databases()
+            .create(
+                new CreateDatabase()
+                    .withName(ns.shortPrefix("parent_database"))
+                    .withService(testSchema.getService().getFullyQualifiedName())
+                    .withDomains(List.of(domainFqn)));
+    DataProduct product =
+        client
+            .dataProducts()
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.shortPrefix("inherited_product"))
+                    .withDescription("Product in the parent's domain")
+                    .withDomains(List.of(domainFqn)));
     Map<String, Object> arguments =
         Map.of(
             "entityType",
@@ -665,7 +683,11 @@ public class McpToolsValidationIT extends McpTestBase {
             "name",
             name,
             "attributes",
-            Map.of("database", database));
+            Map.of(
+                "database",
+                database.getEntityReference(),
+                "dataProducts",
+                List.of(product.getFullyQualifiedName())));
 
     JsonNode result =
         executeToolCall(McpTestUtils.createToolCallRequest("create_entity", arguments));
@@ -673,8 +695,14 @@ public class McpToolsValidationIT extends McpTestBase {
     DatabaseSchema saved =
         SdkClients.adminClient()
             .databaseSchemas()
-            .getByName(FullyQualifiedName.add(database.getFullyQualifiedName(), name));
+            .getByName(
+                FullyQualifiedName.add(database.getFullyQualifiedName(), name),
+                "domains,dataProducts");
     assertThat(saved.getService().getId()).isEqualTo(testSchema.getService().getId());
+    assertThat(saved.getDomains()).extracting(EntityReference::getId).contains(domain.getId());
+    assertThat(saved.getDataProducts())
+        .extracting(EntityReference::getId)
+        .contains(product.getId());
   }
 
   @Test

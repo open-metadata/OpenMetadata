@@ -19,9 +19,9 @@ ignoring unknown top-level arguments.
   same owner and tag operations as REST against the stored version it updates. MCP requires create
   access as well.
 - `create_lineage` accepts the caller-owned REST `lineageDetails`. The repository supplies audit
-  fields and rollup counts. The top-level `description` is an alias for the stored
-  `lineageDetails.description`. Both REST and MCP check visibility of a newly linked pipeline
-  while the repository locks the edge.
+  fields, rollup counts, and the synthetic `ChildAssets` source. The top-level `description` is an
+  alias for the stored `lineageDetails.description`. Both REST and MCP check visibility of a newly
+  linked pipeline while the repository locks the edge.
 - `create_entity` keeps entity-specific fields in `attributes`. Owners, reviewers, and tags accept
   REST objects alongside their existing shorthand. Data products accept REST FQNs, and a
   spreadsheet's REST `parent` maps to `directory`. Database schemas, API endpoints, and worksheets

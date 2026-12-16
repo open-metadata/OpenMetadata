@@ -1782,7 +1782,6 @@
                   "OpenLineage",
                   "ExternalTableLineage",
                   "CrossDatabaseLineage",
-                  "ChildAssets",
                   "DashboardChartLineage"
                 ],
                 "default": "Manual"

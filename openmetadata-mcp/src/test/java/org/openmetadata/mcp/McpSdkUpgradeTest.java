@@ -290,6 +290,8 @@ public class McpSdkUpgradeTest {
         JsonUtils.readTree(McpUtils.getJsonFromFile("json/schema/type/entityLineage.json"));
     Set<String> serverOwned =
         Set.of("createdAt", "createdBy", "updatedAt", "updatedBy", "assetEdges");
+    assertThat(JsonUtils.convertObjects(properties.at("/source/enum"), String.class))
+        .doesNotContain("ChildAssets");
     rest.at("/definitions/lineageDetails/properties")
         .fieldNames()
         .forEachRemaining(

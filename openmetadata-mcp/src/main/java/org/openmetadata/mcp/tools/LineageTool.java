@@ -99,6 +99,9 @@ public class LineageTool implements McpTool {
       throw new IllegalArgumentException(
           "Parameter 'lineageDetails.source' must be a lineage source");
     }
+    if (details.getSource() == LineageDetails.Source.CHILD_ASSETS) {
+      throw new IllegalArgumentException("Lineage source 'ChildAssets' is reserved for rollups");
+    }
     // The repository retains existing mappings when columnsLineage is null and clears them for [].
     if (fields == null || !fields.has(COLUMNS_LINEAGE)) {
       details.setColumnsLineage(null);
