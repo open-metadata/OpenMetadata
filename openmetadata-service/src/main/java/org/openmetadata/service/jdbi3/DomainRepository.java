@@ -725,7 +725,7 @@ public class DomainRepository extends EntityRepository<Domain> {
         List<EntityReference> assets =
             assetsToReconcileByDeletedDomain.get().remove(domain.getId());
         if (assets != null) {
-          dataProductRepository().reconcileAssetsOfDeletedDomain(assets);
+          dataProductRepository().reconcileAssetsOfDeletedDomain(assets, deletedBy);
         }
       }
     };

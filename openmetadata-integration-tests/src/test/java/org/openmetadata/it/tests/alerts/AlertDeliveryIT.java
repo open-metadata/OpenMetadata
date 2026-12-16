@@ -14,14 +14,21 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateDatabaseSchema;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
 import org.openmetadata.schema.api.events.AlertSchedulingInfo;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.api.events.EventSubscriptionDiagnosticInfo;
 import org.openmetadata.schema.api.events.EventsRecord;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.events.AlertMetrics;
 import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.Argument;
@@ -36,6 +43,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Webhook;
+import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpClient;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -105,6 +113,124 @@ class AlertDeliveryIT {
       assertEquals(List.of("pipeline", "table", "topic"), received);
       assertEquals(3, counters(alert).getSuccessEvents() - deliveredBefore, "counters that agree");
     }
+  }
+
+  @Test
+  void domainMoveNotifiesOnlyTheProductThatLostTheSharedAsset(TestNamespace ns) throws Exception {
+    var client = SdkClients.adminClient();
+    Domain finance = createDomain(ns, "finance");
+    Domain hr = createDomain(ns, "hr");
+    DataProduct moving = createProduct(ns, "moving", finance);
+    DataProduct staying = createProduct(ns, "staying", finance);
+    var service = DatabaseServiceTestFactory.createPostgres(ns);
+    var database = DatabaseTestFactory.create(ns, service.getFullyQualifiedName());
+    var schema =
+        client
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(ns.prefix("shared_schema"))
+                    .withDatabase(database.getFullyQualifiedName())
+                    .withDomains(List.of(finance.getFullyQualifiedName())));
+    var assets = new BulkAssets().withAssets(List.of(schema.getEntityReference()));
+    for (DataProduct product : List.of(moving, staying)) {
+      client
+          .getHttpClient()
+          .execute(
+              HttpMethod.PUT,
+              "/v1/dataProducts/" + product.getName() + "/assets/add",
+              assets,
+              Void.class);
+    }
+    assertEquals(
+        2,
+        client
+            .databaseSchemas()
+            .get(schema.getId().toString(), "dataProducts")
+            .getDataProducts()
+            .size());
+
+    try (RecordingReceiver receiver = new RecordingReceiver()) {
+      EventSubscription lost = watchProduct(staying, receiver.url("/lost"));
+      EventSubscription kept = watchProduct(moving, receiver.url("/kept"));
+      QuietAlert.settle(lost);
+      QuietAlert.settle(kept);
+
+      moving.setDomains(List.of(hr.getEntityReference()));
+      client.dataProducts().update(moving.getId().toString(), moving);
+      DirectTick.run(lost);
+      DirectTick.run(kept);
+
+      List<UUID> remaining =
+          client
+              .databaseSchemas()
+              .get(schema.getId().toString(), "dataProducts")
+              .getDataProducts()
+              .stream()
+              .map(EntityReference::getId)
+              .toList();
+      assertEquals(List.of(moving.getId()), remaining);
+      assertEquals(1, receiver.received().size());
+      var request = receiver.received().getFirst();
+      assertEquals("/lost", request.path());
+      var payload = JsonUtils.readTree(request.body());
+      assertEquals(EventType.ENTITY_UPDATED.value(), payload.path("eventType").asText());
+      assertEquals(Entity.DATABASE_SCHEMA, payload.path("entityType").asText());
+      assertEquals(schema.getId().toString(), payload.path("entityId").asText());
+      var removed = payload.path("changeDescription").path("fieldsDeleted");
+      assertEquals(1, removed.size());
+      assertEquals("dataProducts", removed.get(0).path("name").asText());
+      var oldValue = removed.get(0).path("oldValue");
+      var refs = oldValue.isTextual() ? JsonUtils.readTree(oldValue.asText()) : oldValue;
+      assertEquals(1, refs.size());
+      assertEquals(staying.getId().toString(), refs.get(0).path("id").asText());
+    }
+  }
+
+  private static Domain createDomain(TestNamespace ns, String name) {
+    return SdkClients.adminClient()
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.prefix(name))
+                .withDescription(name)
+                .withDomainType(CreateDomain.DomainType.AGGREGATE));
+  }
+
+  private static DataProduct createProduct(TestNamespace ns, String name, Domain domain) {
+    return SdkClients.adminClient()
+        .dataProducts()
+        .create(
+            new CreateDataProduct()
+                .withName(ns.prefix(name))
+                .withDescription(name)
+                .withDomains(List.of(domain.getFullyQualifiedName())));
+  }
+
+  private static EventSubscription watchProduct(DataProduct product, String endpoint) {
+    ArgumentsInput filter =
+        new ArgumentsInput()
+            .withName("filterBySelectedDataProductMembershipChange")
+            .withEffect(Effect.INCLUDE)
+            .withArguments(
+                List.of(
+                    new Argument()
+                        .withName("dataProductIdList")
+                        .withInput(List.of(product.getId().toString()))));
+    return AlertFixtures.stored(
+        SdkClients.adminClient()
+            .eventSubscriptions()
+            .create(
+                new CreateEventSubscription()
+                    .withName(product.getName())
+                    .withAlertType(AlertType.NOTIFICATION)
+                    .withResources(List.of("all"))
+                    .withInput(new AlertFilteringInput().withFilters(List.of(filter)))
+                    .withEnabled(true)
+                    .withBatchSize(100)
+                    .withPollInterval(ONE_DAY_SECONDS)
+                    .withDestinations(List.of(AlertFixtures.external(WEBHOOK, endpoint))))
+            .getId());
   }
 
   // Endpoints that route by query parameter are different addresses, and one address reached
