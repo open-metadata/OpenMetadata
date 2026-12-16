@@ -41,10 +41,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.flowable.common.engine.api.FlowableException;
@@ -84,6 +86,7 @@ import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils.Cyc
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.tasks.TaskLocks;
 import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.util.AsyncService;
 
@@ -1183,12 +1186,37 @@ class CreateTaskTest {
   }
 
   @Test
-  void aSupersededRunWithATaskStillOpenInAnotherBranchKeepsItsProcess() throws Exception {
+  void aSupersededRunWithAnotherBranchStillOpenIsEndedHoldingThatBranchsTask() throws Exception {
     Task sibling = openApprovalOf(UUID.randomUUID());
+    List<UUID> locked = new CopyOnWriteArrayList<>();
+    TaskResolutionScope.useTaskLocks(
+        (taskId, wait) -> {
+          locked.add(taskId);
+          return Optional.of(() -> {});
+        });
+    try {
+      WorkflowHandler workflows = runSupersededRunTermination(List.of(sibling));
 
-    WorkflowHandler workflows = runSupersededRunTermination(List.of(sibling));
+      verify(workflows).terminateWorkflowInstance(any(), any(), eq(SUPERSEDED_BY_NEWER_RUN));
+      assertTrue(locked.contains(sibling.getId()), locked.toString());
+    } finally {
+      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
+    }
+  }
 
-    verify(workflows, never()).terminateWorkflowInstance(any(), any(), any());
+  @Test
+  void aSupersededRunWhoseOtherBranchAnotherServerStillResolvesKeepsItsProcess() throws Exception {
+    Task sibling = openApprovalOf(UUID.randomUUID());
+    TaskResolutionScope.useTaskLocks(
+        (taskId, wait) ->
+            taskId.equals(sibling.getId()) ? Optional.empty() : Optional.of(() -> {}));
+    try {
+      WorkflowHandler workflows = runSupersededRunTermination(List.of(sibling));
+
+      verify(workflows, never()).terminateWorkflowInstance(any(), any(), any());
+    } finally {
+      TaskResolutionScope.useTaskLocks(TaskLocks.THIS_SERVER_ONLY);
+    }
   }
 
   @Test

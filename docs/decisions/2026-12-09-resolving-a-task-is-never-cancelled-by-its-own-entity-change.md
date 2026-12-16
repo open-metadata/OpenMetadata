@@ -69,8 +69,8 @@ close was harmless. The 2.0 task model maps it to Cancelled.
   a task the run opened while it waited is held and closed too, and tasks that keep changing refuse
   the termination as a resolution does. A run's open tasks include those of its parallel branches,
   found through the run: Flowable keeps each task's id as a process-wide variable, which the
-  branches overwrite. A superseded run keeps its process while another of its tasks is still open,
-  and the supersede that leaves it with none ends it.
+  branches overwrite. A superseded run is ended holding its tasks still open in other branches, so
+  a reviewer resolving one finishes first and the decision stands.
   Both hold the task's lock (`TaskLocks`): a database advisory lock keyed on the task id (MySQL
   `GET_LOCK`, PostgreSQL `pg_advisory_lock`) that every server sharing the database sees, so it
   needs no table. The resolutions of a task on one server take it once, from the first one's start

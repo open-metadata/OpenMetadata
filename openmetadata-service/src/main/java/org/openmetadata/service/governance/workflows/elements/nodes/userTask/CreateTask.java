@@ -1047,11 +1047,8 @@ public class CreateTask implements TaskListener {
       String mainWorkflowName, UUID priorTaskId, UUID priorInstanceId) {
     TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     Task prior = taskRepository.findCommittedTask(priorTaskId);
-    if (prior != null
-        && prior.getStatus() == TaskEntityStatus.Cancelled
-        && !hasOtherOpenTaskOfRun(taskRepository, prior)) {
-      WorkflowHandler.getInstance()
-          .terminateWorkflowInstance(priorInstanceId, mainWorkflowName, SUPERSEDED_BY_NEWER_RUN);
+    if (prior != null && prior.getStatus() == TaskEntityStatus.Cancelled) {
+      endSupersededRun(taskRepository, prior, mainWorkflowName);
     } else {
       LOG.debug(
           "[CreateTask] Prior approval task '{}' is not cancelled (status={}); leaving its workflow "
@@ -1061,13 +1058,27 @@ public class CreateTask implements TaskListener {
     }
   }
 
-  // A run with a task still open in a parallel branch keeps its process: a reviewer may be
-  // resolving that task. The newer run supersedes it too, and the close that leaves the run with no
-  // open task ends it.
-  private static boolean hasOtherOpenTaskOfRun(TaskRepository taskRepository, Task prior) {
-    return !taskRepository
-        .listOtherOpenTasksOfRun(taskRepository.hydrateStoredTask(prior))
-        .isEmpty();
+  // The run's tasks still open in parallel branches are held across the delete, so a reviewer
+  // resolving one finishes first and the decision stands; the run then ends with the rest.
+  private static void endSupersededRun(
+      TaskRepository taskRepository, Task prior, String mainWorkflowName) {
+    List<UUID> otherOpenTaskIds =
+        taskRepository.listOtherOpenTasksOfRun(taskRepository.hydrateStoredTask(prior)).stream()
+            .map(Task::getId)
+            .toList();
+    boolean held =
+        TaskResolutionScope.holdAllExclusively(
+            otherOpenTaskIds,
+            () ->
+                WorkflowHandler.getInstance()
+                    .terminateWorkflowInstance(
+                        prior.getWorkflowInstanceId(), mainWorkflowName, SUPERSEDED_BY_NEWER_RUN));
+    if (!held) {
+      LOG.warn(
+          "[CreateTask] Superseded run '{}' keeps running: another server still resolves one of its tasks {}",
+          prior.getWorkflowInstanceId(),
+          otherOpenTaskIds);
+    }
   }
 
   /**
