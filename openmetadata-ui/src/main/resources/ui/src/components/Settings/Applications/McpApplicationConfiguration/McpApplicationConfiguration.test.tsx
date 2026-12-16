@@ -45,7 +45,9 @@ jest.mock('react-i18next', () => ({
 
 jest.mock('../../../../rest/mcpConfigAPI', () => ({
   getMcpConfig: jest.fn(),
-  getMcpClients: jest.fn().mockResolvedValue([]),
+  getMcpClients: jest
+    .fn()
+    .mockResolvedValue({ data: [], paging: { total: 0 } }),
   revokeMcpClient: jest.fn(),
   getMcpTools: jest.fn().mockResolvedValue(['search_metadata']),
   updateMcpConfig: jest.fn(),
