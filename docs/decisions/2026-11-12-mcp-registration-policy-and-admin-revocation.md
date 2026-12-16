@@ -123,7 +123,9 @@ next release writes the fields, and the view can then attribute calls to grants 
 ## Amendment v6 — usage rows name their credential
 
 This is the second of the two releases v5 described: it must ship in a later release than v5, never
-in the same one or a patch of it. Each MCP usage row now records `tokenKind` (`OAuth`,
+in the same one or a patch of it. v5 reaches 2.1 through its backport (#40826), so a 2.1 server must be on a
+patch that includes it before it meets rows this release writes, whether in a rolling upgrade or
+after a rollback. Each MCP usage row now records `tokenKind` (`OAuth`,
 `PersonalAccessToken`, `Bot` or `Other`), `oauthClientId` for an OAuth access token, and
 `actingBotUser`, the bot user behind an `X-Impersonate-User` call, whose `userName` stays the user it
 acted as. The kind comes from the verified token's claims: a user token that names a client is

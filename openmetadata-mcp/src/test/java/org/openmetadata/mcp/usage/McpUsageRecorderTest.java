@@ -175,6 +175,25 @@ class McpUsageRecorderTest {
     assertThat(decoded.getActingBotUser()).isEqualTo("ingestion-bot");
   }
 
+  @Test
+  void recordStoresTheClientOfAnOAuthCall() {
+    stubMcpApp(UUID.randomUUID(), McpAppConstants.MCP_APP_NAME);
+
+    McpUsageRecorder.record(
+        "search_metadata",
+        new McpCaller("alice", "Claude Desktop", TokenKind.O_AUTH, "client-1", null),
+        true,
+        null,
+        null);
+
+    ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+    verify(dao).insert(json.capture(), eq("limits"));
+    McpToolCallUsage decoded = JsonUtils.readValue(json.getValue(), McpToolCallUsage.class);
+    assertThat(decoded.getTokenKind()).isEqualTo(TokenKind.O_AUTH);
+    assertThat(decoded.getOauthClientId()).isEqualTo("client-1");
+    assertThat(decoded.getActingBotUser()).isNull();
+  }
+
   private static McpCaller callerNamed(String userName) {
     return new McpCaller(userName, null, null, null, null);
   }
