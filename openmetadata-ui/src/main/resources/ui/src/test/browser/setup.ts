@@ -13,6 +13,7 @@
 import { initCoreI18n, toastQueue } from '@openmetadata/ui-core-components';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
+import { useGlobalSearchStore } from '../../components/platform/ai-shell/GlobalSearch/useGlobalSearchStore';
 import { usePersistentStorage } from '../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../hooks/useAppMode';
@@ -20,7 +21,6 @@ import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
 import { useLineageStore } from '../../hooks/useLineageStore';
 import { useSearchStore } from '../../hooks/useSearchStore';
-import { useGlobalSearchStore } from '../../components/platform/ai-shell/GlobalSearch/useGlobalSearchStore';
 import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
 import { queryClient } from '../../queryClient';
 import '../../styles/globalStyles';
