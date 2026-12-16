@@ -132,7 +132,9 @@ public final class DerivedAssigneeRefresh {
   private static void refreshApprovalStep(
       final TaskRepository repository, final Task task, final ApprovalStep step) {
     final DerivedAssignees derived = DerivedAssignees.of(task, step);
-    if (!holdsDerived(task, derived) && holdsWhatTheRulePublished(task, step)) {
+    if (holdsDerived(task, derived)) {
+      syncStep(task, step, derived);
+    } else if (followsTheRule(task, step)) {
       switch (derived.outcome()) {
         case APPROVE_AUTOMATICALLY -> approveAutomatically(repository, task, step);
         case REASSIGN -> reassign(repository, task, step, derived);
@@ -175,6 +177,20 @@ public final class DerivedAssigneeRefresh {
     return new LinkedHashSet<>(derived.links()).equals(links(task.getAssignees()));
   }
 
+  /**
+   * The task row already holds the derived list, but the step may not: a server before
+   * ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction committed the row apart from the
+   * engine and could fail between the two. Bring the step and its change request in line. A step
+   * that already holds the list, less its voters, is left untouched, so a change that moves nobody
+   * writes nothing.
+   */
+  private static void syncStep(
+      final Task task, final ApprovalStep step, final DerivedAssignees derived) {
+    if (!publishedLessVoters(step).equals(new LinkedHashSet<>(derived.links()))) {
+      followStep(task, step, derived);
+    }
+  }
+
   /** The change request's policy, then the step, in the refresh's transaction. */
   private static void followStep(
       final Task task, final ApprovalStep step, final DerivedAssignees derived) {
@@ -186,6 +202,15 @@ public final class DerivedAssigneeRefresh {
     final Set<String> published = new LinkedHashSet<>(step.publishedEntityLinks());
     published.removeAll(step.voterEntityLinks());
     return published;
+  }
+
+  /**
+   * The task still follows its node's rule: it holds what the rule published, or a refresh wrote it
+   * last, which covers a step an earlier server left behind its row (see {@link #syncStep}).
+   */
+  static boolean followsTheRule(final Task task, final ApprovalStep step) {
+    return holdsWhatTheRulePublished(task, step)
+        || WorkflowEventConsumer.GOVERNANCE_BOT.equals(task.getUpdatedBy());
   }
 
   /** Voters leave the assignees as they vote, so they are the only difference a step allows. */

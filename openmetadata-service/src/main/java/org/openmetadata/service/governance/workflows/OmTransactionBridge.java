@@ -39,6 +39,7 @@ import org.flowable.common.engine.impl.interceptor.Command;
 import org.flowable.common.engine.impl.interceptor.CommandConfig;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.common.engine.impl.interceptor.CommandExecutor;
+import org.openmetadata.service.jdbi3.DeadlockRetry;
 import org.openmetadata.service.jdbi3.TransactionRollbackTracker;
 import org.openmetadata.service.jdbi3.WorkflowTransaction;
 import org.openmetadata.service.util.PostCommitActionQueue;
@@ -82,7 +83,8 @@ final class OmTransactionBridge extends AbstractCommandInterceptor
   private <T> T runInOwnContext(
       CommandConfig config, Command<T> command, CommandExecutor executor) {
     return config.getTransactionPropagation() == TransactionPropagation.REQUIRED
-        ? WorkflowTransaction.run(() -> runMarked(true, config, command, executor))
+        ? DeadlockRetry.leavingConflictsToTheEngine(
+            () -> WorkflowTransaction.run(() -> runMarked(true, config, command, executor)))
         : runMarked(false, config, command, executor);
   }
 

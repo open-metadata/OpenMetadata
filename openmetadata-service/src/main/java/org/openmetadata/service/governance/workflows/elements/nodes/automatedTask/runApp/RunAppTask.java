@@ -15,6 +15,7 @@ import org.openmetadata.schema.governance.workflows.WorkflowConfiguration;
 import org.openmetadata.schema.governance.workflows.elements.nodes.automatedTask.RunAppTaskDefinition;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.elements.NodeInterface;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.RunWait;
 import org.openmetadata.service.governance.workflows.flowable.builders.EndEventBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.FieldExtensionBuilder;
 import org.openmetadata.service.governance.workflows.flowable.builders.ServiceTaskBuilder;
@@ -39,8 +40,13 @@ public class RunAppTask implements NodeInterface {
             subProcessId,
             nodeDefinition.getConfig().getAppName(),
             nodeDefinition.getConfig().getWaitForCompletion(),
-            nodeDefinition.getConfig().getTimeoutSeconds(),
             JsonUtils.pojoToJson(nodeDefinition.getInputNamespaceMap()));
+
+    ServiceTask checkAppRun =
+        getCheckAppRunServiceTask(
+            subProcessId,
+            nodeDefinition.getConfig().getAppName(),
+            nodeDefinition.getConfig().getTimeoutSeconds());
 
     EndEvent endEvent =
         new EndEventBuilder().id(getFlowableElementId(subProcessId, "endEvent")).build();
@@ -50,7 +56,7 @@ public class RunAppTask implements NodeInterface {
     subProcess.addFlowElement(endEvent);
 
     subProcess.addFlowElement(new SequenceFlow(startEvent.getId(), runApp.getId()));
-    subProcess.addFlowElement(new SequenceFlow(runApp.getId(), endEvent.getId()));
+    RunWait.add(subProcess, runApp, checkAppRun, endEvent);
 
     if (config.getStoreStageStatus()) {
       attachWorkflowInstanceStageListeners(subProcess);
@@ -67,11 +73,7 @@ public class RunAppTask implements NodeInterface {
   }
 
   private ServiceTask getRunAppServiceTask(
-      String subProcessId,
-      String appName,
-      boolean waitForCompletion,
-      long timeoutSeconds,
-      String inputNamespaceMap) {
+      String subProcessId, String appName, boolean waitForCompletion, String inputNamespaceMap) {
     FieldExtension appNameExpr =
         new FieldExtensionBuilder().fieldName("appNameExpr").fieldValue(appName).build();
 
@@ -80,12 +82,6 @@ public class RunAppTask implements NodeInterface {
             .fieldName("waitForCompletionExpr")
             .fieldValue(String.valueOf(waitForCompletion))
             .build();
-    FieldExtension timeoutSecondsExpr =
-        new FieldExtensionBuilder()
-            .fieldName("timeoutSecondsExpr")
-            .fieldValue(String.valueOf(timeoutSeconds))
-            .build();
-
     FieldExtension inputNamespaceMapExpr =
         new FieldExtensionBuilder()
             .fieldName("inputNamespaceMapExpr")
@@ -103,11 +99,25 @@ public class RunAppTask implements NodeInterface {
         .implementation(RunAppDelegate.class.getName())
         .addFieldExtension(appNameExpr)
         .addFieldExtension(waitExpr)
-        .addFieldExtension(timeoutSecondsExpr)
         .addFieldExtension(inputNamespaceMapExpr)
         .addFieldExtension(pipelineServiceClientExpr)
         .setAsync(true)
         .exclusive(true)
+        .build();
+  }
+
+  private ServiceTask getCheckAppRunServiceTask(
+      String subProcessId, String appName, long timeoutSeconds) {
+    return new ServiceTaskBuilder()
+        .id(getFlowableElementId(subProcessId, "checkAppRun"))
+        .implementation(CheckAppRunDelegate.class.getName())
+        .addFieldExtension(
+            new FieldExtensionBuilder().fieldName("appNameExpr").fieldValue(appName).build())
+        .addFieldExtension(
+            new FieldExtensionBuilder()
+                .fieldName("timeoutSecondsExpr")
+                .fieldValue(String.valueOf(timeoutSeconds))
+                .build())
         .build();
   }
 

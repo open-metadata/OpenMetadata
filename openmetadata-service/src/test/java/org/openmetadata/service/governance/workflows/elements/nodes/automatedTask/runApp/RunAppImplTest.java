@@ -1,135 +1,110 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.runApp;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.atMost;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
-import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppExtension;
 import org.openmetadata.schema.entity.app.AppRunRecord;
-import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
-import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
-import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
-import org.openmetadata.schema.utils.ResultList;
+import org.openmetadata.schema.entity.app.AppType;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.AppException;
 import org.openmetadata.service.jdbi3.AppRepository;
-import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 
-/**
- * Waiting for a run reads its status from the database. The repositories are the database boundary
- * here, so the tests count those reads: a wait that never pauses issues thousands within the
- * timeout instead of one per poll interval.
- */
+/** One check of an internal app's run: its latest run record since the start decides. */
 class RunAppImplTest {
-  private static final long POLL_MILLIS = 50;
-  private static final long TIMEOUT_MILLIS = 400;
-  private static final int MAX_READS = (int) (TIMEOUT_MILLIS / POLL_MILLIS) + 2;
+  private static final String APP_NAME = "DataInsightsApplication";
+  private static final long TIMEOUT_MILLIS = 60_000;
 
-  private final RunAppImpl runApp = new RunAppImpl(POLL_MILLIS);
-  private final App app = new App().withName("DataInsightsApplication");
+  private final AppRepository repository = mock(AppRepository.class);
+  private final App app = new App().withName(APP_NAME).withAppType(AppType.Internal);
+  private MockedStatic<Entity> entity;
 
-  @Test
-  void appRunNotRecordedPollsOncePerIntervalUntilTimeout() {
-    AppRepository repository = mock(AppRepository.class);
-    when(repository.getLatestAppRunsAfterStartTime(any(), anyLong())).thenReturn(null);
+  @BeforeEach
+  void setUp() {
+    entity = mockStatic(Entity.class);
+    entity.when(() -> Entity.getEntityRepository(Entity.APPLICATION)).thenReturn(repository);
+    when(repository.getByName(any(), eq(APP_NAME), any())).thenReturn(app);
+  }
 
-    boolean succeeded =
-        runApp.waitForCompletion(repository, app, System.currentTimeMillis(), TIMEOUT_MILLIS);
-
-    assertFalse(succeeded);
-    verify(repository, atMost(MAX_READS)).getLatestAppRunsAfterStartTime(any(), anyLong());
+  @AfterEach
+  void tearDown() {
+    entity.close();
   }
 
   @Test
-  void anAppRunNotRecordedYetIsReadAgainAtTheNextPoll() {
-    AppRepository repository = mock(AppRepository.class);
+  void anAppThisNodeDoesNotRunEndsTheNodeWithSuccessWithoutWaiting() {
+    String otherApp = "SearchIndexingApplication";
+    when(repository.getByName(any(), eq(otherApp), any()))
+        .thenReturn(new App().withName(otherApp).withAppType(AppType.Internal));
+
+    assertEquals(Optional.of(true), new RunAppImpl().start(null, otherApp, true, null));
+  }
+
+  @Test
+  void aRunThatEndedWellIsASuccess() {
+    givenTheLatestRun(appRun(AppRunRecord.Status.SUCCESS));
+    assertEquals(Optional.of(true), checkNow());
+
+    givenTheLatestRun(appRun(AppRunRecord.Status.COMPLETED));
+    assertEquals(Optional.of(true), checkNow());
+  }
+
+  @Test
+  void aRunThatFailedIsAFailure() {
+    givenTheLatestRun(appRun(AppRunRecord.Status.FAILED));
+
+    assertEquals(Optional.of(false), checkNow());
+  }
+
+  @Test
+  void aRunWithNoExecutionTimeOrNoRecordYetIsStillGoing() {
+    givenTheLatestRun(new AppRunRecord().withStatus(AppRunRecord.Status.RUNNING));
+    assertEquals(Optional.empty(), checkNow());
+
     when(repository.getLatestAppRunsAfterStartTime(any(), anyLong()))
-        .thenThrow(AppException.byExtension(AppExtension.ExtensionType.STATUS))
-        .thenReturn(appRun(AppRunRecord.Status.SUCCESS));
-
-    assertTrue(
-        runApp.waitForCompletion(repository, app, System.currentTimeMillis(), TIMEOUT_MILLIS));
+        .thenThrow(AppException.byExtension(AppExtension.ExtensionType.STATUS));
+    assertEquals(Optional.empty(), checkNow());
   }
 
   @Test
-  void aFailedAppRunReadFailsTheNode() {
-    AppRepository repository = mock(AppRepository.class);
+  void aRunStillGoingPastTheTimeoutIsAFailure() {
+    givenTheLatestRun(null);
+    long startedBeforeTheTimeout = System.currentTimeMillis() - TIMEOUT_MILLIS - 1;
+
+    assertEquals(
+        Optional.of(false),
+        new RunAppImpl().check(APP_NAME, startedBeforeTheTimeout, TIMEOUT_MILLIS));
+  }
+
+  @Test
+  void aFailedRunReadFailsTheCheck() {
     when(repository.getLatestAppRunsAfterStartTime(any(), anyLong()))
         .thenThrow(new IllegalStateException("connection lost"));
-    long startTime = System.currentTimeMillis();
 
-    assertThrows(
-        IllegalStateException.class,
-        () -> runApp.waitForCompletion(repository, app, startTime, TIMEOUT_MILLIS));
+    assertThrows(IllegalStateException.class, this::checkNow);
   }
 
-  @Test
-  void failedAppRunIsNotASuccess() {
-    AppRepository repository = mock(AppRepository.class);
-    when(repository.getLatestAppRunsAfterStartTime(any(), anyLong()))
-        .thenReturn(appRun(AppRunRecord.Status.FAILED));
-
-    assertFalse(
-        runApp.waitForCompletion(repository, app, System.currentTimeMillis(), TIMEOUT_MILLIS));
+  private void givenTheLatestRun(AppRunRecord appRunRecord) {
+    when(repository.getLatestAppRunsAfterStartTime(any(), anyLong())).thenReturn(appRunRecord);
   }
 
-  @Test
-  void interruptedWaitStopsAndKeepsTheInterrupt() {
-    AppRepository repository = mock(AppRepository.class);
-    when(repository.getLatestAppRunsAfterStartTime(any(), anyLong())).thenReturn(null);
-    Thread.currentThread().interrupt();
-    try {
-      assertFalse(runApp.waitForCompletion(repository, app, System.currentTimeMillis(), 60_000));
-      assertTrue(Thread.currentThread().isInterrupted());
-    } finally {
-      Thread.interrupted();
-    }
-  }
-
-  @Test
-  void pipelineWithoutStatusPollsOncePerIntervalUntilTimeout() {
-    IngestionPipelineRepository repository = mock(IngestionPipelineRepository.class);
-    when(repository.listPipelineStatus(anyString(), anyLong(), anyLong()))
-        .thenReturn(new ResultList<>(List.of()));
-
-    boolean succeeded =
-        runApp.waitForCompletion(
-            repository, pipeline(), System.currentTimeMillis(), TIMEOUT_MILLIS);
-
-    assertFalse(succeeded);
-    verify(repository, atMost(MAX_READS)).listPipelineStatus(anyString(), anyLong(), anyLong());
-  }
-
-  @Test
-  void pipelineRunningThenPartialSuccessIsASuccess() {
-    IngestionPipelineRepository repository = mock(IngestionPipelineRepository.class);
-    when(repository.listPipelineStatus(anyString(), anyLong(), anyLong()))
-        .thenReturn(pipelineStatus(PipelineStatusType.RUNNING))
-        .thenReturn(pipelineStatus(PipelineStatusType.PARTIAL_SUCCESS));
-
-    assertTrue(
-        runApp.waitForCompletion(
-            repository, pipeline(), System.currentTimeMillis(), TIMEOUT_MILLIS));
+  private Optional<Boolean> checkNow() {
+    return new RunAppImpl().check(APP_NAME, System.currentTimeMillis(), TIMEOUT_MILLIS);
   }
 
   private static AppRunRecord appRun(AppRunRecord.Status status) {
     return new AppRunRecord().withStatus(status).withExecutionTime(1L);
-  }
-
-  private static IngestionPipeline pipeline() {
-    return new IngestionPipeline().withFullyQualifiedName("service.pipeline");
-  }
-
-  private static ResultList<PipelineStatus> pipelineStatus(PipelineStatusType state) {
-    return new ResultList<>(List.of(new PipelineStatus().withPipelineState(state)));
   }
 }

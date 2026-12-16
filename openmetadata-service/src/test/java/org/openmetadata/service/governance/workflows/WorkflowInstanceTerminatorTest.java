@@ -339,6 +339,7 @@ class WorkflowInstanceTerminatorTest {
   @Test
   void aConcurrentChangeToTheProcessThatPersistsFailsTheWholeTerminationAsAConflict() {
     givenRunningTree();
+    isRootAPeriodicBatchTrigger = false;
     FlowableOptimisticLockingException revisionChanged =
         new FlowableOptimisticLockingException("revision changed");
     doAnswer(
@@ -435,8 +436,33 @@ class WorkflowInstanceTerminatorTest {
   }
 
   @Test
-  void aDeleteStillBlockedAfterTheBoundedWaitRefusesTheTermination() {
+  void aPeriodicBatchWhoseRowsStayHeldIsAskedToStopInsteadOfBeingDeleted() {
     givenRunningTree();
+    givenTheDeleteWaitsOutItsLocks();
+
+    TerminationOutcome outcome = terminator.terminate(request("stuck"));
+
+    assertTrue(outcome.stopRequested());
+    verify(instanceRepository, never()).markInstanceAsFailed(any(UUID.class), anyString());
+    verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
+  }
+
+  @Test
+  void aDeleteStillBlockedAfterTheBoundedWaitRefusesARunThatReadsNoStopRequest() {
+    givenRunningTree();
+    isRootAPeriodicBatchTrigger = false;
+    FlowableException lockWait = givenTheDeleteWaitsOutItsLocks();
+
+    WorkflowInstanceConflictException refused =
+        assertThrows(
+            WorkflowInstanceConflictException.class, () -> terminator.terminate(request("stuck")));
+
+    assertSame(lockWait, refused.getCause());
+    verify(instanceRepository, never()).markInstanceAsFailed(any(UUID.class), anyString());
+    verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
+  }
+
+  private FlowableException givenTheDeleteWaitsOutItsLocks() {
     FlowableException lockWait =
         new FlowableException(
             "Could not flush deletes",
@@ -447,14 +473,7 @@ class WorkflowInstanceTerminatorTest {
             })
         .when(runtimeService)
         .deleteProcessInstance(anyString(), anyString());
-
-    WorkflowInstanceConflictException refused =
-        assertThrows(
-            WorkflowInstanceConflictException.class, () -> terminator.terminate(request("stuck")));
-
-    assertSame(lockWait, refused.getCause());
-    verify(instanceRepository, never()).markInstanceAsFailed(any(UUID.class), anyString());
-    verify(taskCloser, never()).closeTasks(any(), anyString(), anyString());
+    return lockWait;
   }
 
   @Test

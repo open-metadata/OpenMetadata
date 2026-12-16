@@ -1,7 +1,7 @@
 # A workflow run records how each of its approval steps was decided
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-13 (initial)
+- **Revisions:** v1 2026-11-13 (initial) · v2 2026-12-16 (the outcome is written in the step's transaction)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `WorkflowDefinitionResourceIT` (`test_runRecordsWhoApprovedAndWhoRejectedEachHeldChange`,
   `test_runRecordsEveryVoterOfAnApprovalThatNeedsTwoVotes`,
@@ -61,3 +61,10 @@ one.
 - A step that ends by its expiry timer records no outcome; nobody decided it.
 - A new decision path (another task type or exit) must record its outcome here, or its runs show no
   line.
+
+## Amendment (v2, 2026-12-16)
+The outcome is no longer written after the step's Flowable transaction commits: every engine
+command now commits in the OpenMetadata transaction
+(ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction), so the write is part of the step's
+transaction. A step that rolls back still records nothing and a replayed one records its decision
+once; a failure to record now fails the decision with it, where it used to be logged and dropped.

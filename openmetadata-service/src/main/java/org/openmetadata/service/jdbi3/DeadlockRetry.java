@@ -53,6 +53,8 @@ public final class DeadlockRetry {
   private static final String POSTGRES_DEADLOCK = "40P01";
   private static final String POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
   private static final String DEADLOCK_MESSAGE = "Deadlock found when trying to get lock";
+  private static final ThreadLocal<Boolean> ENGINE_ANSWERS_CONFLICTS =
+      ThreadLocal.withInitial(() -> Boolean.FALSE);
 
   static {
     RETRY
@@ -84,10 +86,25 @@ public final class DeadlockRetry {
         });
   }
 
+  /**
+   * Runs a command the workflow engine started itself, such as a job or a job acquisition. The
+   * engine answers an optimistic-lock conflict on those (another server took the job), so the
+   * conflict goes back to it on the first attempt; database deadlocks are still replayed.
+   */
+  public static <T> T leavingConflictsToTheEngine(Supplier<T> command) {
+    ENGINE_ANSWERS_CONFLICTS.set(Boolean.TRUE);
+    try {
+      return command.get();
+    } finally {
+      ENGINE_ANSWERS_CONFLICTS.remove();
+    }
+  }
+
   /** {@code true} if {@code throwable} (or any cause in its chain) is a MySQL/Postgres deadlock or
    * lock-wait timeout that is safe to retry as a fresh transaction. A workflow engine optimistic
-   * lock conflict counts too: another transaction committed the same engine row first, and the
-   * engine's own answer is to run the command again, which here is the whole unit. */
+   * lock conflict counts too, unless the engine started the command: another transaction committed
+   * the same engine row first, and the engine's own answer is to run the command again, which here
+   * is the whole unit. */
   public static boolean isDeadlock(Throwable throwable) {
     // Walk every link — JDBI wraps SQLException in UnableToExecuteStatementException, and some
     // drivers wrap the deadlock further with a connection-release or cleanup exception that
@@ -97,7 +114,8 @@ public final class DeadlockRetry {
     int guard = 0;
     while (current != null && guard++ < 32) {
       if (current instanceof SQLException sqlException && isDeadlockSqlException(sqlException)
-          || current instanceof FlowableOptimisticLockingException) {
+          || current instanceof FlowableOptimisticLockingException
+              && !ENGINE_ANSWERS_CONFLICTS.get()) {
         return true;
       }
       String message = current.getMessage();

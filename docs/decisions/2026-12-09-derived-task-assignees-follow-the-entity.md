@@ -1,7 +1,7 @@
 # Children see a parent's change: derived task assignees follow it, and workflows can start on it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes) · v3 2026-12-11 (no option: every workflow that listens to updates starts on inherited changes; decided assets are never reopened; the refresh runs as a background job) · v4 2026-12-15 (a move restarts children's workflows only for the inherited fields whose value it changes)
+- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes) · v3 2026-12-11 (no option: every workflow that listens to updates starts on inherited changes; decided assets are never reopened; the refresh runs as a background job) · v4 2026-12-15 (a move restarts children's workflows only for the inherited fields whose value it changes) · v5 2026-12-16 (the row and the step are written in one transaction)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `DerivedTaskAssigneesIT`, `DerivedAssigneesTest`,
   `ParentChangeTest`, `InheritedFieldsTest`, `InheritedChangeFanOutTest`
@@ -146,3 +146,12 @@ and an open approval is closed and replaced by the new run's task, so votes alre
 lost and its assignees are notified again. Approved, Rejected, Deprecated and Archived terms are left alone. A
 service's domain or tag change restarts the approval of the AI assets under it that are still in
 review, and a Lifecycle playbook runs again for each child still moving through its stages.
+
+## Amendment (v5, 2026-12-16)
+Item 5 changes how the write is made, not what it writes. The refresh locks the task's entity, then
+the task, reads the task under those locks, and writes the row, the step and the change request's
+policy in one transaction (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction), so a
+failure leaves all three as they were and no refresh leaves a step behind its row any more. The
+repair stays: a server before this change committed the row apart from the engine, and a step it
+left behind is still brought in line by the next refresh that finds the row holding the derived
+list.

@@ -154,7 +154,8 @@ public class WorkflowInstanceResource
       updates, after this call has answered 200.
 
       The termination is one transaction. When a row it needs stays locked by other work after a \
-      bounded wait and retries, nothing is changed and the call answers 409. Admin only.""";
+      bounded wait and retries, nothing is deleted: a periodic-batch trigger gets a stop request \
+      and the call answers 202, any other run 409. Admin only.""";
 
   @POST
   @Path("/{id}/terminate")

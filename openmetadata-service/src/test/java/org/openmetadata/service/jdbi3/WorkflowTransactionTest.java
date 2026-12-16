@@ -31,6 +31,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -138,20 +139,6 @@ class WorkflowTransactionTest {
   }
 
   @Test
-  void workCommittedApartRunsOutsideTheOpenTransaction() {
-    List<Boolean> apartHasNoTransaction = new ArrayList<>();
-
-    WorkflowTransaction.run(
-        () -> {
-          WorkflowTransaction.commitApart(
-              () -> apartHasNoTransaction.add(WorkflowTransaction.currentConnection().isEmpty()));
-          return null;
-        });
-
-    assertEquals(List.of(true), apartHasNoTransaction);
-  }
-
-  @Test
   void joinsATransactionOpenAtAnotherIsolationLevel() throws SQLException {
     Entity.getJdbi()
         .useTransaction(
@@ -252,6 +239,7 @@ class WorkflowTransactionTest {
     when(statement.executeQuery()).thenReturn(resultSet);
     Connection recording = mock(Connection.class);
     when(recording.getAutoCommit()).thenReturn(true);
+    when(recording.setSavepoint(anyString())).thenReturn(mock(Savepoint.class));
     when(recording.prepareStatement(anyString()))
         .thenAnswer(invocation -> record(invocation.getArgument(0), statement));
     when(recording.prepareStatement(anyString(), anyInt(), anyInt()))

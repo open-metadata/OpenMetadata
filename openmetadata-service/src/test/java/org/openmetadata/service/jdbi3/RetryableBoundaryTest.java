@@ -13,7 +13,9 @@ package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -21,6 +23,7 @@ import static org.openmetadata.service.jdbi3.EntityRepository.exitRetryableBound
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,9 +46,9 @@ import org.openmetadata.service.util.jdbi.OMSqlLogger;
  * observable behaviour — how many times a flush body runs, and how many transactions get committed —
  * so removing the production guard or its {@code finally} fails the suite.
  *
- * <p>JDBI joins a nested {@code inTransaction} to the handle already bound to the thread rather than
- * opening a savepoint, so nested boundaries share one database transaction. A deadlock rolls that
- * whole transaction back, so only the outermost boundary may retry — an inner retry would replay its
+ * <p>JDBI joins a nested {@code inTransaction} to the handle already bound to the thread, so nested
+ * boundaries share one database transaction; each nested one runs in a savepoint that undoes it when
+ * it fails. A deadlock rolls the whole transaction back, so only the outermost boundary may retry — an inner retry would replay its
  * own body against a transaction the database has already discarded and commit a fragment of the
  * unit of work. Nesting is reachable in production: a hard delete runs {@code entitySpecificCleanup}
  * inside its boundary, and those hooks cascade into full entity deletes of their own.
@@ -60,6 +63,7 @@ class RetryableBoundaryTest {
 
   private Jdbi previousJdbi;
   private Connection connection;
+  private final Savepoint savepoint = mock(Savepoint.class);
   private BoundaryRepo repo;
 
   /** Production exception shape: a runtime exception wrapping the MySQL deadlock (errno 1213). */
@@ -120,6 +124,7 @@ class RetryableBoundaryTest {
 
     connection = mock(Connection.class);
     when(connection.getAutoCommit()).thenReturn(true);
+    when(connection.setSavepoint(anyString())).thenReturn(savepoint);
     DataSource dataSource = mock(DataSource.class);
     when(dataSource.getConnection()).thenReturn(connection);
 
@@ -254,6 +259,25 @@ class RetryableBoundaryTest {
         });
 
     assertEquals(2, attempts.get(), "the unit is replayed after its transaction was rolled back");
+    verify(connection, times(1)).commit();
+  }
+
+  @Test
+  void aNestedFlushThatFailsIsUndoneAndTheUnitThatHandlesItCommits() throws SQLException {
+    repo.runFlush(
+        () -> {
+          try {
+            repo.runFlush(
+                () -> {
+                  throw new IllegalStateException("a step's write failed");
+                });
+          } catch (IllegalStateException handled) {
+            // The caller takes its failure path, as a workflow step does.
+          }
+        });
+
+    verify(connection).rollback(savepoint);
+    verify(connection, never()).rollback();
     verify(connection, times(1)).commit();
   }
 

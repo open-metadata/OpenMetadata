@@ -30,6 +30,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.ApprovalStep;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.NodeThresholds;
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Votes;
+import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.AssigneeRule;
 import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
@@ -150,6 +151,16 @@ class DerivedAssigneesTest {
             .withJobArgs(JsonUtils.readValue(JsonUtils.pojoToJson(change), Object.class));
 
     assertEquals(change, DerivedAssigneeRefreshJob.argsOf(job));
+  }
+
+  @Test
+  void aTaskARefreshWroteKeepsFollowingItsRuleAfterTheEngineFellBehind() {
+    ApprovalStep step = step(Set.of(ALICE), Set.of());
+
+    assertTrue(
+        DerivedAssigneeRefresh.followsTheRule(
+            task("carol").withUpdatedBy(WorkflowEventConsumer.GOVERNANCE_BOT), step));
+    assertFalse(DerivedAssigneeRefresh.followsTheRule(task("carol").withUpdatedBy("admin"), step));
   }
 
   private static ApprovalStep step(Set<String> published, Set<String> voters) {

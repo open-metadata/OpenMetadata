@@ -16,14 +16,12 @@ package org.openmetadata.service.jdbi3;
 import java.sql.Connection;
 import java.time.Duration;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.extension.HandleSupplier;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
-import org.openmetadata.service.util.AsyncService;
 
 /**
  * The OpenMetadata transaction a workflow engine command and every write it causes commit in
@@ -55,16 +53,6 @@ public final class WorkflowTransaction {
         ? boundary.executeInTransaction(work)
         : boundary.executeInTransaction(
             TransactionIsolationLevel.READ_COMMITTED, () -> withBoundedLockWait(work));
-  }
-
-  /**
-   * Runs {@code work} on another thread, outside the transaction open on this one, and waits for it
-   * to commit: for a write another server must see while this transaction is still open, such as
-   * the queued status of an ingestion run its worker reports on. It must not need a row this
-   * transaction holds.
-   */
-  public static void commitApart(final Runnable work) {
-    CompletableFuture.runAsync(work, AsyncService.getInstance().getExecutorService()).join();
   }
 
   /** The connection of the transaction open on this thread, if any. Never opens one. */

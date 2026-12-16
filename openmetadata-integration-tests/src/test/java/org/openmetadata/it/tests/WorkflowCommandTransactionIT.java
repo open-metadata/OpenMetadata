@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -154,6 +155,31 @@ public class WorkflowCommandTransactionIT {
     awaitTermStatus(approval.term(), EntityStatus.APPROVED);
     ChangeRequestITSupport.awaitWorkflowInstanceOf(
         approval.task(), WorkflowInstance.WorkflowStatus.FINISHED);
+  }
+
+  // The probe fails the term write after it ran, so only the write's savepoint can undo it.
+  @Test
+  void aTermWriteTheStepCatchesLeavesNothingOfItAndTheRunTakesItsFailurePath(TestNamespace ns)
+      throws Exception {
+    Approval approval = termAwaitingApproval(ns, "failed_status_step", shared().USER1);
+    Double version = readTerm(approval.term()).getVersion();
+
+    try (SqlFailureProbe failure =
+        termWriteFails(
+            approval.term(),
+            () ->
+                new RuntimeException(
+                    "Injected failure after SQL write",
+                    new SQLException("Constraint", "23000", 1062)))) {
+      assertEquals(200, statusOf(() -> approveAs(SdkClients.user1Client(), approval.task())));
+      assertTrue(failure.injected(), "the term write failed");
+    }
+
+    ChangeRequestITSupport.awaitWorkflowInstanceOf(
+        approval.task(), WorkflowInstance.WorkflowStatus.EXCEPTION);
+    GlossaryTerm term = readTerm(approval.term());
+    assertEquals(EntityStatus.IN_REVIEW, term.getEntityStatus());
+    assertEquals(version, term.getVersion());
   }
 
   // The task row is written last, after the run has set the term's status. A failing term write
@@ -355,7 +381,11 @@ public class WorkflowCommandTransactionIT {
   }
 
   private static EntityStatus termStatus(GlossaryTerm term) {
-    return SdkClients.adminClient().glossaryTerms().get(term.getId().toString()).getEntityStatus();
+    return readTerm(term).getEntityStatus();
+  }
+
+  private static GlossaryTerm readTerm(GlossaryTerm term) {
+    return SdkClients.adminClient().glossaryTerms().get(term.getId().toString());
   }
 
   private static SharedEntities shared() {

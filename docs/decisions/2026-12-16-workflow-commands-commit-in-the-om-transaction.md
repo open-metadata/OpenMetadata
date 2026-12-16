@@ -4,7 +4,8 @@
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** Adrià Manero
 - **Guard:** `WorkflowCommandTransactionIT`; `WorkflowTransactionTest`; `OmTransactionBridgeTest`;
-  `WorkflowLocksTest`
+  `WorkflowLocksTest`; `RetryableBoundaryTest`; `DeadlockRetryTest`; `RunWaitTest`;
+  `WorkflowDefinitionResourceIT.test_aStepWaitingForAnAppRunWaitsOnATimerUntilTheRunEnds`
 - **Related:** #40649; ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change
   (v3 replaces its task lock with this record);
   ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order (the same shape: one
@@ -36,8 +37,10 @@ transaction-pooling proxies.
 - `WorkflowTransaction` is the boundary: READ COMMITTED (Flowable's MySQL inserts deadlock under
   REPEATABLE READ, and polling nodes must see other commits), row-lock waits bounded to
   `WorkflowTransaction.LOCK_WAIT` (10 seconds, well above a resolution and below MySQL's 50 second
-  default; Postgres has no default bound), and post-commit work deferred to the commit. It must be
-  the outermost transaction on its thread: JDBI refuses a nested one at another isolation level.
+  default; Postgres has no default bound), and post-commit work deferred to the commit. Both apply
+  to a transaction it opens: a command that joins one already open, such as an entity's hard delete
+  ending that entity's workflows, runs at that transaction's level and lock wait, and JDBI refuses
+  a nested one at another isolation level.
 - **Lock order: the subject entity's row first, then the task rows, each group in id order, then
   anything else.** `WorkflowLocks` takes them as the first statements of the transaction, and every
   lock waits, bounded by `LOCK_WAIT`. Subject first because every path can find it, every path
@@ -51,16 +54,25 @@ transaction-pooling proxies.
   of the run taking its failure path.
 - **No catch-and-continue inside a workflow transaction**, and **retry only at the outermost
   boundary**, the whole unit, on a deadlock, a lock-wait timeout or an engine optimistic-lock
-  conflict (another transaction committed the same engine row first). A failed engine command
-  marks the whole transaction rollback-only, as under Spring, even when its caller catches the
-  error: a delegate inside it may already have written. A caller that expects a command to fail
-  checks first instead of catching. Code that catches a deadlock and throws its own error, such as
-  a 409, still fails the attempt with the deadlock, so the boundary replays it.
+  conflict (another transaction committed the same engine row first). A command the engine starts
+  itself (a job, a job acquisition) hands that conflict back to the engine, which answers it. A
+  failed engine command marks the whole transaction rollback-only, as under Spring, even when its
+  caller catches the error: a delegate inside it may already have written. A caller that expects a
+  command to fail checks first instead of catching. Code that catches a deadlock and throws its own
+  error, such as a 409, still fails the attempt with the deadlock, so the boundary replays it.
+- **A repository write nested in an open transaction runs in a savepoint**, as Spring's NESTED
+  does. A workflow step catches its own failure to take its failure path; when its write fails,
+  the savepoint undoes that write and leaves the transaction usable (Postgres aborts it otherwise),
+  so the run continues without any of it.
 - **Side effects leave after the commit:** WebSocket notifications and the end of a superseded run
   go through `PostCommitActionQueue`, as does the approval close an entity's status change makes.
-- **Background work:** joined commands use the OpenMetadata pool. Network-calling nodes are async
-  subprocesses, so their transaction starts at the node; the one row that another worker must see
-  before the node ends (an ingestion pipeline's queued status) commits apart. Batch nodes over
+- **No transaction stays open while a run is awaited.** A node that waits for an ingestion or app
+  run starts it in one job, then waits on a BPMN timer and checks the run in a job of its own each
+  time the timer fires, until the run ends or passes its timeout (`RunWait`). Between checks it
+  holds no connection, transaction or row, so engine jobs stay short and share the OpenMetadata
+  pool with requests. Sleeping inside a job would hold all three for the whole run: on Postgres an
+  open transaction also stops vacuum everywhere. Network-calling nodes are async subprocesses, so
+  their transaction starts at the node. Batch nodes over
   many entities keep one transaction per entity on their pool threads; the parent locks no batch
   subject, and a batch run on the calling thread takes no batch permit, because waiting on a
   permit while holding rows would be a cycle the database cannot see.
@@ -77,7 +89,11 @@ transaction-pooling proxies.
   the readiness waits are gone.
 - A subject stays locked for as long as the inline nodes after a user task run, which a customer's
   workflow definition decides; the lock-wait bound caps what a waiter pays. A writer that still
-  cannot get the row gives up after the boundary's four attempts, about 40 seconds, with a 409.
+  cannot get the row gives up after the boundary's four attempts, about 40 seconds, with a 409; a
+  periodic batch's termination records its stop request instead and answers 202.
+- A run of a workflow definition deployed before this change does not survive the upgrade: the
+  next job of its ingestion or app node fails, the run is recorded as failed, and the workflow can
+  be run again. Such a run was mostly waiting inside a job the stopped server held.
 - The bridge relies on Flowable's public configuration hooks and MyBatis' managed transaction: a
   Flowable upgrade must pass the bridge's tests.
 - Revisit if Flowable moves to its own pool again or the engine runs out of process: the rule

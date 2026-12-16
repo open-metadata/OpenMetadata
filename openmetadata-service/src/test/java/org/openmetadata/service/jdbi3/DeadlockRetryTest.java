@@ -85,6 +85,29 @@ class DeadlockRetryTest {
   }
 
   @Test
+  void aCommandTheEngineStartedHandsItsOptimisticLockConflictBackOnTheFirstAttempt() {
+    AtomicInteger calls = new AtomicInteger();
+    FlowableOptimisticLockingException jobTaken =
+        new FlowableOptimisticLockingException("job locked by another server");
+
+    FlowableOptimisticLockingException thrown =
+        assertThrows(
+            FlowableOptimisticLockingException.class,
+            () ->
+                DeadlockRetry.leavingConflictsToTheEngine(
+                    () ->
+                        DeadlockRetry.execute(
+                            () -> {
+                              calls.incrementAndGet();
+                              throw jobTaken;
+                            })));
+
+    assertSame(jobTaken, thrown);
+    assertEquals(1, calls.get());
+    assertTrue(DeadlockRetry.isDeadlock(jobTaken), "outside the engine's command it is replayed");
+  }
+
+  @Test
   void executeDoesNotRetryNonDeadlock() {
     AtomicInteger calls = new AtomicInteger();
     IllegalStateException boom = new IllegalStateException("not a deadlock");

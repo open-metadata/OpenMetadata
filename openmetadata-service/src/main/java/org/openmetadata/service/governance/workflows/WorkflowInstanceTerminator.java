@@ -60,8 +60,9 @@ import org.openmetadata.service.jdbi3.WorkflowTransaction;
  * (ADR:2026-12-16-workflow-commands-commit-in-the-om-transaction): it locks the subjects of the
  * process tree's open tasks, then those tasks, then deletes the process and cancels the tasks. The
  * task ids are read before the delete, which removes the Flowable tasks that link to them. A lock
- * still held after the transaction's bounded wait and its retries changes nothing and refuses the
- * termination.
+ * still held after the transaction's bounded wait and its retries deletes nothing: a periodic-batch
+ * trigger then gets its stop request in a transaction of its own, and any other termination is
+ * refused.
  *
  * <p>A stop request is recorded only on a RUNNING or EXCEPTION instance: a failed job attempt
  * records EXCEPTION while Flowable retries the job. When neither the delete nor the stop request is
@@ -160,9 +161,30 @@ public class WorkflowInstanceTerminator {
       if (!isLockConflict(e)) {
         throw e;
       }
-      throw new WorkflowInstanceConflictException(
-          JOB_EXECUTING_MESSAGE.formatted(request.workflowInstanceId()), e);
+      return stopInsteadOfDeleting(request, e);
     }
+  }
+
+  /**
+   * The rows the delete needs stayed held, as a job executing on another server holds them, so the
+   * process is left running. A periodic-batch trigger is asked to stop at its next batch boundary,
+   * in a transaction of its own since the termination's rolled back; any other run is refused.
+   */
+  private TerminationOutcome stopInsteadOfDeleting(
+      TerminationRequest request, RuntimeException conflict) {
+    UUID workflowInstanceId = request.workflowInstanceId();
+    boolean isStopRecorded =
+        WorkflowTransaction.run(
+            () ->
+                findRootProcessInstances(workflowInstanceId).stream()
+                        .anyMatch(this::isPeriodicBatchTrigger)
+                    && requestStop(request));
+    if (!isStopRecorded) {
+      throw new WorkflowInstanceConflictException(
+          JOB_EXECUTING_MESSAGE.formatted(workflowInstanceId), conflict);
+    }
+    return new TerminationOutcome(
+        workflowInstanceRepository.getByIdOrNotFound(workflowInstanceId), true);
   }
 
   private TerminationOutcome terminateInTransaction(TerminationRequest request) {

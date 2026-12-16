@@ -179,6 +179,7 @@ import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
@@ -6810,7 +6811,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     boolean ownsRetry = enterRetryableBoundary();
     try {
       if (!ownsRetry) {
-        flushBody.run();
+        inSavepoint(
+            () -> {
+              flushBody.run();
+              return null;
+            });
         return;
       }
       DeadlockRetry.execute(
@@ -6843,6 +6848,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   private static final ThreadLocal<Boolean> RETRYABLE_BOUNDARY_OPEN =
       ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+  private static final AtomicLong SAVEPOINT_IDS = new AtomicLong();
 
   /** {@code true} when this call opened the outermost boundary and therefore owns the retry. */
   static boolean enterRetryableBoundary() {
@@ -7097,11 +7104,45 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   /** Nested boundary: the outermost one owns the retry, so this only joins its transaction. */
   private <R> R joinOpenTransaction(final DeferralScope scope, final Supplier<R> work) {
-    return daoCollection.inTransaction(
-        ignored -> {
+    return inSavepoint(
+        () -> {
           scope.reopenForAttempt();
           return work.get();
         });
+  }
+
+  /**
+   * Runs a boundary nested in the open transaction in a savepoint, as Spring's NESTED does. When it
+   * fails, its writes are undone and the transaction stays usable (Postgres aborts it otherwise),
+   * so a caller that handles the failure, such as a workflow step taking its failure path, commits
+   * none of them. A failure that rolled back the whole transaction (a MySQL deadlock) leaves no
+   * savepoint, and the outermost boundary still fails the attempt.
+   */
+  private <R> R inSavepoint(final Supplier<R> work) {
+    return Entity.getJdbi()
+        .inTransaction(
+            handle -> {
+              final String savepoint = "om_nested_" + SAVEPOINT_IDS.incrementAndGet();
+              handle.savepoint(savepoint);
+              final R result;
+              try {
+                result = work.get();
+              } catch (RuntimeException failure) {
+                rollBackToSavepoint(handle, savepoint, failure);
+                throw failure;
+              }
+              handle.releaseSavepoint(savepoint);
+              return result;
+            });
+  }
+
+  private static void rollBackToSavepoint(
+      final Handle handle, final String savepoint, final RuntimeException failure) {
+    try {
+      handle.rollbackToSavepoint(savepoint);
+    } catch (RuntimeException gone) {
+      failure.addSuppressed(gone);
+    }
   }
 
   /**
@@ -7189,7 +7230,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     private void finish(boolean committed) {
       if (committed) {
         drain();
-      } else {
+      } else if (opened) {
+        // A failed nested flush leaves none of its work to an outer owner that commits.
+        resetForReplay();
         clear();
       }
     }
