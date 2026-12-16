@@ -147,7 +147,7 @@ export const VersionButton = forwardRef<HTMLDivElement, VersionButtonProps>(
             data-testid={`version-connector-${versionText}`}
           />
         </Box>
-        <Box className="tw:min-w-0 tw:flex-1 tw:pb-5" direction="col" gap={1}>
+        <Box className="tw:mb-5 tw:min-w-0 tw:flex-1" direction="col" gap={1}>
           <Box align="center" gap={2} justify="between">
             <Box align="center" gap={2} wrap="wrap">
               <Typography
@@ -155,12 +155,12 @@ export const VersionButton = forwardRef<HTMLDivElement, VersionButtonProps>(
                 size="text-sm"
                 weight="semibold">
                 {label ?? versionText}
-                {label ? (
-                  <span className="tw:ml-1.5 tw:text-xs tw:font-normal tw:text-tertiary">
-                    {versionText}
-                  </span>
-                ) : null}
               </Typography>
+              {label ? (
+                <Typography color="secondary" size="text-xs">
+                  {versionText}
+                </Typography>
+              ) : null}
               {isMajorVersion ? (
                 <Badge color="gray" size="sm">
                   {t('label.major')}
