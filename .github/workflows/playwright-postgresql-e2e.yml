@@ -203,8 +203,11 @@ jobs:
       # them to its single #ci-cleanup alert, which fires only on a real dequeue.
       # Inline because this runs before Checkout; queue runs upload results JSON
       # only on failure.
+      # A push has no merge-group gate step to fail first, so failure() stays false
+      # there even when shards failed; push downloads unconditionally for the
+      # escape check below.
       - name: Download failed merge-queue shard results
-        if: ${{ failure() && contains(fromJSON('["merge_group", "push"]'), github.event_name) }}
+        if: ${{ always() && contains(fromJSON('["merge_group", "push"]'), github.event_name) && (failure() || github.event_name == 'push') }}
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:

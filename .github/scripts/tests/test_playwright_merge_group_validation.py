@@ -170,6 +170,10 @@ def test_main_pushes_run_the_suite_and_record_selection_escapes(tmp_path):
         "Record selection escapes",
     ):
         assert RECORDING_EVENTS in summary_step(name)["if"], name
+    # Push has no earlier step that fails, so failure() alone would never let it
+    # download the shard results the escape check reads.
+    download = summary_step("Download failed merge-queue shard results")["if"]
+    assert "github.event_name == 'push'" in download and "always()" in download
 
     selection = tmp_path / "playwright-selection"
     selection.mkdir()
