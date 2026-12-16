@@ -107,10 +107,25 @@ public class DataQualityTimeSeriesDomainScopeIT {
   /** The issue's setup turns search access control on; the result search listing runs under it. */
   @Test
   void resultSearchListLeavesOutResultsOfAnotherDomain(TestNamespace ns) throws Exception {
+    assertResultSearchListLeavesOutAnotherDomain(ns, true);
+  }
+
+  /**
+   * With search access control off, its default, the search returns and counts every domain's
+   * results, so only the row check keeps the other domain's out of the page and its total.
+   */
+  @Test
+  void resultSearchListLeavesOutResultsOfAnotherDomainWithSearchAccessControlOff(TestNamespace ns)
+      throws Exception {
+    assertResultSearchListLeavesOutAnotherDomain(ns, false);
+  }
+
+  private void assertResultSearchListLeavesOutAnotherDomain(
+      TestNamespace ns, boolean searchAccessControl) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
     try {
-      enableSearchAccessControl(admin, cleanup);
+      setSearchAccessControl(admin, searchAccessControl, cleanup);
       Fixture fixture = createFixture(admin, ns.shortPrefix(), cleanup);
       awaitResultsIndexed(admin, fixture);
       Set<String> unscoped =
@@ -162,7 +177,7 @@ public class DataQualityTimeSeriesDomainScopeIT {
     OpenMetadataClient admin = SdkClients.adminClient();
     Deque<Runnable> cleanup = new ArrayDeque<>();
     try {
-      enableSearchAccessControl(admin, cleanup);
+      setSearchAccessControl(admin, true, cleanup);
       Fixture fixture = createFixture(admin, ns.shortPrefix(), cleanup);
       String newestText = fixture.foreign().resultText() + " newest";
       String foreignFqn = fixture.foreign().testCase().getFullyQualifiedName();
@@ -530,9 +545,13 @@ public class DataQualityTimeSeriesDomainScopeIT {
     }
   }
 
-  private void enableSearchAccessControl(OpenMetadataClient admin, Deque<Runnable> cleanup) {
+  private void setSearchAccessControl(
+      OpenMetadataClient admin, boolean enabled, Deque<Runnable> cleanup) {
+    boolean previous =
+        RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, enabled);
     cleanup.push(
-        RbacPreferencesFixture.enforceUntilRestored(admin, RbacPreferencesFixture.Surface.SEARCH));
+        () ->
+            RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, previous));
   }
 
   private static void drain(Deque<Runnable> cleanup) {
