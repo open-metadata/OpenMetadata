@@ -247,7 +247,39 @@ public class McpServerResourceIT {
         0.2, stored.getVersion(), "The patch must consolidate the existing session version");
     assertMaskedConnection(stored.getConnectionConfig());
     assertNoConnectionSecrets(JsonUtils.pojoToJson(stored));
+    assertNoConnectionSecrets(
+        Entity.getCollectionDAO()
+            .entityExtensionDAO()
+            .getExtension(server.getId(), EntityUtil.getVersionExtension(Entity.MCP_SERVER, 0.1)));
     assertConnectionReadsMasked(rolelessClient(ns), server);
+  }
+
+  /** Two patches in one session make one version, which keeps the first patch's command change. */
+  @Test
+  void testConsolidatedPatchesKeepTheConnectionChange(TestNamespace ns) throws Exception {
+    final McpServer server = createMcpServer(serverWithCredentials(ns));
+    patchMcpServer(server, "replace", "/connectionConfig/command", "uvx");
+    patchMcpServer(server, "add", "/description", "Consolidated metadata");
+
+    final McpServer stored =
+        Entity.getCollectionDAO().mcpServerDAO().findEntityById(server.getId());
+    assertEquals(0.2, stored.getVersion(), "The second patch must consolidate the first");
+    assertEquals("uvx", stored.getConnectionConfig().getCommand());
+    assertTrue(
+        stored.getChangeDescription().getFieldsUpdated().stream()
+            .anyMatch(change -> "connectionConfig".equals(change.getName())),
+        "The consolidated version must keep the connection change");
+  }
+
+  private static void patchMcpServer(McpServer server, String op, String path, String value)
+      throws Exception {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/mcpServers/" + server.getId(),
+            MAPPER.valueToTree(List.of(Map.of("op", op, "path", path, "value", value))),
+            RequestOptions.builder().build());
   }
 
   @ParameterizedTest

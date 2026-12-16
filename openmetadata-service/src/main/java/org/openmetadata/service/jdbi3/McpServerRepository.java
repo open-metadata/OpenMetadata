@@ -205,7 +205,7 @@ public class McpServerRepository extends EntityRepository<McpServer> {
       recordChange("serverInfo", original.getServerInfo(), updated.getServerInfo(), true);
       // Compared as stored, so a row still in plaintext records a change and is saved masked; the
       // change itself is masked before anything keeps it.
-      recordChange("connectionConfig", storedConnection, updated.getConnectionConfig(), true);
+      recordChange("connectionConfig", connectionBefore(), updated.getConnectionConfig(), true);
       McpServerMasker.maskChangeDescription(changeDescription);
       recordChange("capabilities", original.getCapabilities(), updated.getCapabilities(), true);
       recordChange("tools", original.getTools(), updated.getTools(), true);
@@ -232,6 +232,23 @@ public class McpServerRepository extends EntityRepository<McpServer> {
       recordChange("sourceCode", original.getSourceCode(), updated.getSourceCode());
       recordChange("deploymentUrl", original.getDeploymentUrl(), updated.getDeploymentUrl());
       recordChange("documentation", original.getDocumentation(), updated.getDocumentation());
+    }
+
+    /**
+     * A session consolidation rebases original onto the pre-session version, and the save writes
+     * that version back as its history row, so it is masked like the request's own original.
+     */
+    @Override
+    protected McpServer getPreviousVersion(McpServer original) {
+      return McpServerMasker.mask(super.getPreviousVersion(original));
+    }
+
+    /**
+     * The stored connection belongs to this request's original only. Once a session consolidation
+     * has rebased original onto the pre-session version, the diff starts from that version's.
+     */
+    private McpConnectionConfig connectionBefore() {
+      return original == previous ? original.getConnectionConfig() : storedConnection;
     }
   }
 }

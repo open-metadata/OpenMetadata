@@ -340,6 +340,56 @@ class McpServerRepositoryTest {
     }
   }
 
+  /** A connection changed earlier in the session stays in the consolidated version's change. */
+  @Test
+  void testConsolidatedChangeStartsFromThePreSessionConnection() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      final McpServerRepository repo = createRepo(entityMock);
+      final McpServer original =
+          mcpServerForConsolidation()
+              .withConnectionConfig(connectionWithCredentials().withCommand("uvx"));
+      final McpServer updated =
+          mcpServerForConsolidation()
+              .withConnectionConfig(connectionWithCredentials().withCommand("uvx"));
+      final EntityRepository<McpServer>.EntityUpdater updater =
+          repo.getUpdater(original, updated, EntityRepository.Operation.SOFT_DELETE, null);
+      // What a session consolidation leaves: original rebased onto the pre-session version.
+      updater.previous =
+          mcpServerForConsolidation().withConnectionConfig(connectionWithCredentials());
+      updater.original = updater.previous;
+
+      updater.changeDescription = new ChangeDescription();
+      updater.entitySpecificUpdate(false);
+
+      assertEquals(
+          "connectionConfig", updater.changeDescription.getFieldsUpdated().getFirst().getName());
+    }
+  }
+
+  /** A version still in plaintext, loaded by a consolidation, is masked before it is saved back. */
+  @Test
+  void testPreviousVersionIsMasked() {
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      final McpServerRepository repo = createRepo(entityMock);
+      final McpServer original =
+          mcpServerForConsolidation()
+              .withChangeDescription(new ChangeDescription().withPreviousVersion(1.0));
+      final McpServer legacy =
+          mcpServerForConsolidation()
+              .withVersion(1.0)
+              .withConnectionConfig(connectionWithCredentials());
+      final CoreRelationshipDAOs.EntityExtensionDAO extensionDAO =
+          mock(CoreRelationshipDAOs.EntityExtensionDAO.class);
+      when(Entity.getCollectionDAO().entityExtensionDAO()).thenReturn(extensionDAO);
+      when(extensionDAO.getExtension(original.getId(), "mcpServer.version.1.0"))
+          .thenReturn(JsonUtils.pojoToJson(legacy));
+      final McpServerRepository.McpServerUpdater updater =
+          repo.new McpServerUpdater(original, original, EntityRepository.Operation.PATCH);
+
+      assertMaskedConnection(updater.getPreviousVersion(original).getConnectionConfig());
+    }
+  }
+
   @Test
   void testMcpServerUpdaterEntitySpecificUpdateRecordsChanges() {
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
