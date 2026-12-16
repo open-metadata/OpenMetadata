@@ -10,6 +10,7 @@ import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.tasks.TaskResolutionScope;
+import org.openmetadata.service.util.EntityUtil;
 
 /**
  * Cancels the OpenMetadata tasks of the user tasks of a workflow process tree, through the same
@@ -39,15 +40,40 @@ public class WorkflowTaskCloser {
    * {@code customTaskId}, so only the run identifies the task of every branch.
    */
   public List<UUID> findTaskIds(List<String> processInstanceIds) {
-    List<UUID> flowableTaskIds =
-        processInstanceIds.stream()
-            .flatMap(processInstanceId -> findTaskIds(processInstanceId).stream())
-            .distinct()
-            .toList();
+    List<UUID> flowableTaskIds = linkedTaskIds(processInstanceIds).toList();
     return Stream.concat(
             flowableTaskIds.stream(), flowableTaskIds.stream().flatMap(this::otherOpenTaskIds))
         .distinct()
         .toList();
+  }
+
+  boolean hasSiblingApproval(UUID closedTaskId, UUID runId, List<String> processInstanceIds) {
+    final Task closed = taskWithAbout(closedTaskId);
+    return isAssetApprovalInRun(closed, runId)
+        && linkedTaskIds(processInstanceIds)
+            .filter(id -> !closedTaskId.equals(id))
+            .map(this::taskWithAbout)
+            .anyMatch(
+                sibling ->
+                    isAssetApprovalInRun(sibling, runId)
+                        && EntityUtil.entityReferenceMatch.test(
+                            closed.getAbout(), sibling.getAbout()));
+  }
+
+  private static boolean isAssetApprovalInRun(Task task, UUID runId) {
+    return runId.equals(task.getWorkflowInstanceId())
+        && task.getCategory() == TaskCategory.Approval
+        && task.getAbout() != null;
+  }
+
+  private Stream<UUID> linkedTaskIds(List<String> processInstanceIds) {
+    return processInstanceIds.stream()
+        .flatMap(processId -> findTaskIds(processId).stream())
+        .distinct();
+  }
+
+  private Task taskWithAbout(UUID taskId) {
+    return taskRepository.get(null, taskId, taskRepository.getFields("about"));
   }
 
   private Stream<UUID> otherOpenTaskIds(UUID taskId) {

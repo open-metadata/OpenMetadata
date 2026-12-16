@@ -89,8 +89,8 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junitpioneer.jupiter.RetryingTest;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -6961,9 +6961,10 @@ public class WorkflowDefinitionResourceIT {
    * ends that process, so the other approval cannot be decided any more and is closed with it.
    */
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
+  @CsvSource({"false, true", "false, false", "true, true", "true, false"})
   void test_closingOneOfParallelApprovalsClosesItsSibling(
-      boolean statusChangeDuringReview, TestNamespace ns) throws Exception {
+      boolean statusChangeDuringReview, boolean closeTaskNamedByProcess, TestNamespace ns)
+      throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
     ensureWorkflowEventConsumerIsActive(client);
@@ -7021,29 +7022,22 @@ public class WorkflowDefinitionResourceIT {
                 new CreateClassification()
                     .withName(ns.shortPrefix("parallel"))
                     .withDescription("Classification for parallel approvals"));
-    Tag tag =
-        client
-            .tags()
-            .create(
-                new CreateTag()
-                    .withName("parallelApprovalTag")
-                    .withClassification(classification.getFullyQualifiedName())
-                    .withDescription("Tag approved in two parallel branches"));
+    List<Task> controls = createTagWithParallelApprovals(client, classification, "otherTag");
     List<Task> approvals =
-        await("two parallel approval tasks for " + tag.getFullyQualifiedName())
-            .atMost(Duration.ofMinutes(2))
-            .pollInterval(Duration.ofSeconds(1))
-            .ignoreExceptions()
-            .until(
-                () -> listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData(),
-                tasks -> tasks.size() == 2);
-    String workflowInstanceId = approvals.get(0).getWorkflowInstanceId().toString();
+        createTagWithParallelApprovals(client, classification, "parallelApprovalTag");
+    String workflowInstanceId = approvals.getFirst().getWorkflowInstanceId().toString();
+    await("both approval branches committed")
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> approvals.stream().anyMatch(task -> flowableTaskCount(task) == 2));
 
-    Task first =
-        approvals.stream().filter(task -> flowableTaskCount(task) > 0).findFirst().orElseThrow();
+    Task closing =
+        approvals.stream()
+            .filter(task -> (flowableTaskCount(task) > 0) == closeTaskNamedByProcess)
+            .findFirst()
+            .orElseThrow();
     Task sibling =
         approvals.stream()
-            .filter(task -> !task.getId().equals(first.getId()))
+            .filter(task -> !task.getId().equals(closing.getId()))
             .findFirst()
             .orElseThrow();
     if (statusChangeDuringReview) {
@@ -7056,17 +7050,18 @@ public class WorkflowDefinitionResourceIT {
                     tasks.executeInTransaction(
                         () -> {
                           tasks.closeApprovalTasksForEntity(
-                              tag.getEntityReference(), "admin", "Tag left review");
+                              closing.getAbout(), "admin", "Tag left review");
                           return null;
                         }));
         await("the status change committed its cancellation")
             .atMost(Duration.ofSeconds(30))
             .until(
                 () ->
-                    client.tasks().get(first.getId().toString()).getStatus()
+                    client.tasks().get(closing.getId().toString()).getStatus()
                         == TaskEntityStatus.Cancelled);
         assertEquals(
             TaskEntityStatus.Open, client.tasks().get(sibling.getId().toString()).getStatus());
+        assertFalse(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
         // The reviewer has completed the engine step and still has to record the decision.
         tasks.resolveTask(
             sibling,
@@ -7078,13 +7073,50 @@ public class WorkflowDefinitionResourceIT {
       }
       statusChange.get(1, TimeUnit.MINUTES);
     } else {
-      closeThroughApi(client, first);
+      closeThroughApi(client, closing);
     }
-    assertTrue(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+    Task decidedSibling = client.tasks().get(sibling.getId().toString(), "resolution");
     assertEquals(
         statusChangeDuringReview ? TaskEntityStatus.Rejected : TaskEntityStatus.Cancelled,
-        client.tasks().get(sibling.getId().toString()).getStatus());
-    assertTrue(listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData().isEmpty());
+        decidedSibling.getStatus());
+    if (statusChangeDuringReview) {
+      assertEquals(shared.USER1.getId(), decidedSibling.getResolution().getResolvedBy().getId());
+    }
+    assertEquals(
+        TaskEntityStatus.Cancelled, client.tasks().get(closing.getId().toString()).getStatus());
+    assertTrue(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+    ChangeRequestITSupport.awaitWorkflowInstanceOf(
+        closing, WorkflowInstance.WorkflowStatus.CANCELLED);
+    assertTrue(
+        listOpenApprovalTasks(client, closing.getAbout().getFullyQualifiedName())
+            .getData()
+            .isEmpty());
+    for (Task control : controls) {
+      assertEquals(
+          TaskEntityStatus.Open, client.tasks().get(control.getId().toString()).getStatus());
+    }
+    assertFalse(
+        processInstanceIdsForBusinessKey(controls.getFirst().getWorkflowInstanceId().toString())
+            .isEmpty());
+  }
+
+  private List<Task> createTagWithParallelApprovals(
+      OpenMetadataClient client, Classification classification, String tagName) {
+    Tag tag =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName(tagName)
+                    .withClassification(classification.getFullyQualifiedName())
+                    .withDescription("Tag approved in two parallel branches"));
+    return await("two parallel approval tasks for " + tag.getFullyQualifiedName())
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () -> listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData(),
+            tasks -> tasks.size() == 2);
   }
 
   private Task closeThroughApi(OpenMetadataClient client, Task task) throws IOException {
