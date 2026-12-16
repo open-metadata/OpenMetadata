@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,8 @@ import org.openmetadata.service.Entity;
 class McpConnectionIT extends McpTestBase {
   private static final String OAUTH = "OAuth";
   private static final String UNKNOWN = "Unknown";
+  private static final String FORWARDED_FOR = "X-Forwarded-For";
+  private static final AtomicInteger FORWARDED_ADDRESSES = new AtomicInteger();
 
   private record Client(String id, String secret, String name) {}
 
@@ -267,6 +270,7 @@ class McpConnectionIT extends McpTestBase {
             HttpRequest.newBuilder()
                 .uri(URI.create(getMcpUrl("/mcp/register")))
                 .header("Content-Type", "application/json")
+                .header(FORWARDED_FOR, nextForwardedAddress())
                 .POST(
                     HttpRequest.BodyPublishers.ofString(
                         OBJECT_MAPPER.writeValueAsString(registration)))
@@ -300,12 +304,20 @@ class McpConnectionIT extends McpTestBase {
             HttpRequest.newBuilder()
                 .uri(URI.create(getMcpUrl("/mcp/token")))
                 .header("Content-Type", "application/x-www-form-urlencoded")
+                .header(FORWARDED_FOR, nextForwardedAddress())
                 .POST(HttpRequest.BodyPublishers.ofString(form))
                 .timeout(Duration.ofSeconds(30))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
     assertThat(response.statusCode()).isEqualTo(200);
     return OBJECT_MAPPER.readTree(response.body()).get("access_token").asText();
+  }
+
+  // Registration and token requests are limited per address, and the server trusts
+  // X-Forwarded-For from a loopback peer, so each request gets its own address instead of
+  // sharing the loopback allowance with every other MCP test on this server.
+  private static String nextForwardedAddress() {
+    return "192.0.2." + (1 + FORWARDED_ADDRESSES.getAndIncrement() % 250);
   }
 
   private void callTool(final String token) throws Exception {

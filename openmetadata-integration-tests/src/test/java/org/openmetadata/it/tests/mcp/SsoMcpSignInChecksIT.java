@@ -356,16 +356,16 @@ class SsoMcpSignInChecksIT extends McpSignInTestBase {
     }
   }
 
-  // Known gaps. Each test pins what the server answers today for a client behaviour it does not
-  // support yet; when support lands, the test fails and is rewritten to expect it.
-
   /** ChatGPT only uses its stable callback when this RFC 9207 flag is advertised. */
   @Test
-  void gapIssuerParameterSupportIsNotAdvertised() throws Exception {
+  void issuerParameterSupportIsAdvertised() throws Exception {
     JsonNode server = discoverAuthorizationServer();
 
-    assertThat(server.has("authorization_response_iss_parameter_supported")).isFalse();
+    assertThat(server.path("authorization_response_iss_parameter_supported").asBoolean()).isTrue();
   }
+
+  // Known gaps. Each test pins what the server answers today for a client behaviour it does not
+  // support yet; when support lands, the test fails and is rewritten to expect it.
 
   /** Claude, VS Code, ChatGPT and Codex prefer a client ID metadata document over registration. */
   @Test
