@@ -18,7 +18,7 @@ import {
   Size,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { isNil, isUndefined } from 'lodash';
+import { isUndefined } from 'lodash';
 import { DateTime } from 'luxon';
 import {
   createContext,
@@ -167,9 +167,7 @@ export const TableProfilerProvider = ({
           entity: t('label.row'),
         }),
         key: 'row-count',
-        value: isNil(profile?.rowCount)
-          ? NO_DATA_PLACEHOLDER
-          : formatNumberWithComma(profile.rowCount),
+        value: formatNumberWithComma(profile?.rowCount),
         icon: RowCount,
       },
       {
@@ -191,9 +189,7 @@ export const TableProfilerProvider = ({
       {
         title: t('label.size'),
         key: 'size',
-        value: isNil(profile?.sizeInByte)
-          ? NO_DATA_PLACEHOLDER
-          : bytesToSize(profile.sizeInByte),
+        value: bytesToSize(profile?.sizeInByte),
         icon: Size,
       },
       {
