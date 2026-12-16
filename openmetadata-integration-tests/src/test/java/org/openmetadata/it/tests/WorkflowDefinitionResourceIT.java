@@ -7019,9 +7019,7 @@ public class WorkflowDefinitionResourceIT {
             .classifications()
             .create(
                 new CreateClassification()
-                    .withName(
-                        ns.prefix("parallel")
-                            .substring(0, Math.min(25, ns.prefix("parallel").length())))
+                    .withName(ns.shortPrefix("parallel"))
                     .withDescription("Classification for parallel approvals"));
     Tag tag =
         client

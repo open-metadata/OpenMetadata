@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -400,19 +401,20 @@ class AIRegistryApprovalIT {
     final Task prior = assignedTask(id, null);
     assertEquals(workflow.getId(), prior.getWorkflowDefinitionId());
     try (TaskResolutionScope ignored = TaskResolutionScope.open(prior.getId())) {
-      http(
-          HttpMethod.PATCH,
-          path,
-          JsonUtils.valueToTree(
-              List.of(
-                  Map.of(
-                      "op",
-                      "replace",
-                      "path",
-                      "/description",
-                      "value",
-                      "The next edit has no reviewers."),
-                  Map.of("op", "remove", "path", "/reviewers"))));
+      JsonNode edit =
+          http(
+              HttpMethod.PATCH,
+              path,
+              JsonUtils.valueToTree(
+                  List.of(
+                      Map.of(
+                          "op",
+                          "replace",
+                          "path",
+                          "/description",
+                          "value",
+                          "The next edit has no reviewers."),
+                      Map.of("op", "remove", "path", "/reviewers"))));
       String runs =
           "/v1/governance/workflowInstances?workflowDefinitionName=%s&startTs=0&endTs=%d"
               .formatted(workflow.getName(), Long.MAX_VALUE);
@@ -420,10 +422,21 @@ class AIRegistryApprovalIT {
           .atMost(Duration.ofMinutes(2))
           .until(
               () ->
-                  http(HttpMethod.GET, runs, null)
-                      .path("data")
-                      .findValuesAsText("status")
-                      .contains(WorkflowInstance.WorkflowStatus.FINISHED.value()));
+                  StreamSupport.stream(
+                          http(HttpMethod.GET, runs, null).path("data").spliterator(), false)
+                      .anyMatch(
+                          run ->
+                              !prior
+                                      .getWorkflowInstanceId()
+                                      .toString()
+                                      .equals(run.path("id").asText())
+                                  && WorkflowInstance.WorkflowStatus.FINISHED
+                                      .value()
+                                      .equals(run.path("status").asText())
+                                  && id.toString()
+                                      .equals(run.at("/variables/global_relatedEntityId").asText())
+                                  && edit.path("version").asDouble()
+                                      == run.at("/variables/global_triggeringVersion").asDouble()));
       assertEquals(
           TaskEntityStatus.Open,
           SdkClients.adminClient().tasks().get(prior.getId().toString()).getStatus());
