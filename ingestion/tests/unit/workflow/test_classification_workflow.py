@@ -13,6 +13,7 @@
 import json
 import logging
 from copy import deepcopy
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -22,7 +23,7 @@ from metadata.cli.common import execute_workflow
 from metadata.config.common import WorkflowExecutionError
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import OpenMetadataConnection
-from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import PipelineState
+from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import PipelineState, PipelineStatus
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
     DatabaseServiceAutoClassificationPipeline,
 )
@@ -31,6 +32,9 @@ from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
     SourceConfig,
     WorkflowConfig,
+)
+from metadata.generated.schema.metadataIngestion.workflow import (
+    Sink as SinkConfig,
 )
 from metadata.generated.schema.metadataIngestion.workflow import Source as SourceConfigModel
 from metadata.ingestion.api.models import Either
@@ -590,3 +594,37 @@ def test_failed_lookup_does_not_inflate_success_from_previous_markers():
     assert not replacement._step_meets_success_threshold(replacement.steps[0])
     assert replacement.source.progress_tracking.registry.global_counters() == [("Table", 75, 100)]
     assert len(catalog.rows) == 75
+
+
+@pytest.mark.parametrize(
+    "workflow_class,sink_type,run_id,state,expect_end_date",
+    [
+        (AutoClassificationWorkflow, "metadata-rest", True, PipelineState.running, False),
+        (AutoClassificationWorkflow, "metadata-rest", True, PipelineState.success, True),
+        (AutoClassificationWorkflow, "metadata-rest", True, PipelineState.failed, True),
+        (AutoClassificationWorkflow, "metadata-rest", False, PipelineState.running, True),
+        (AutoClassificationWorkflow, "file", True, PipelineState.running, True),
+        (ProfilerWorkflow, "metadata-rest", True, PipelineState.running, True),
+    ],
+)
+def test_running_end_date_workaround_stays_scoped_to_checkpoint_classification(
+    workflow_class, sink_type, run_id, state, expect_end_date
+):
+    workflow = object.__new__(workflow_class)
+    workflow.config = deepcopy(config)
+    workflow.config.ingestionPipelineFQN = "test.classify"
+    workflow.config.pipelineRunId = uuid4() if run_id else None
+    workflow.config.sink = SinkConfig(type=sink_type, config={})
+    workflow._run_id = str(workflow.config.pipelineRunId or uuid4())
+    workflow._ingestion_pipeline = SimpleNamespace(fullyQualifiedName=SimpleNamespace(root="test.classify"))
+    workflow.metadata = Mock()
+    workflow.metadata.get_pipeline_status.return_value = PipelineStatus(
+        runId=workflow._run_id, pipelineState=PipelineState.failed, startDate=100, endDate=1000
+    )
+
+    workflow.set_ingestion_pipeline_status(state)
+
+    sent = workflow.metadata.create_or_update_pipeline_status.call_args.args[1]
+    assert sent.pipelineState is state
+    assert (sent.endDate is not None) is expect_end_date
+    assert sent.startDate.root == 100

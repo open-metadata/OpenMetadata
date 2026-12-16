@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import PipelineStatus
 from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipelineCheckpoint import (
     IngestionPipelineCheckpoint,
 )
@@ -68,11 +69,17 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
             and self.config.ingestionPipelineFQN
         )
 
-    @property
-    def preserve_running_status(self) -> bool:
+    def _write_pipeline_status(self, fqn: str, status: PipelineStatus, terminal: bool) -> None:
         # The initial running update on a replacement runner would otherwise set an end date.
-        # Remove this opt-in once WorkflowStatusMixin clears endDate on all running updates.
-        return bool(self._checkpoint_configured and self.config.sink and self.config.sink.type == "metadata-rest")
+        # Remove this override once WorkflowStatusMixin clears endDate on all running updates.
+        if (
+            not terminal
+            and self._checkpoint_configured
+            and self.config.sink
+            and self.config.sink.type == "metadata-rest"
+        ):
+            status.endDate = None
+        super()._write_pipeline_status(fqn, status, terminal)
 
     @auto_classification_logging()
     def set_steps(self) -> None:
