@@ -22,12 +22,15 @@ runs:
           --checkstyle-files "$RUNNER_TEMP/checkstyle-failed-files.txt" \
           --unit-tests-outcome "$UNIT_TESTS_OUTCOME" \
           --report-glob "openmetadata-service/target/surefire-reports/TEST-*.xml" \
+          --report-glob "openmetadata-mcp/target/surefire-reports/TEST-*.xml" \
           --emit-annotations
 
     - name: Upload surefire reports
-      if: ${{ inputs.unit-tests-outcome == 'failure' && hashFiles('openmetadata-service/target/surefire-reports/TEST-*.xml') != '' }}
+      if: ${{ inputs.unit-tests-outcome == 'failure' && hashFiles('openmetadata-service/target/surefire-reports/TEST-*.xml', 'openmetadata-mcp/target/surefire-reports/TEST-*.xml') != '' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: openmetadata-service-surefire-reports
-        path: openmetadata-service/target/surefire-reports/
+        path: |
+          openmetadata-service/target/surefire-reports/
+          openmetadata-mcp/target/surefire-reports/
         retention-days: 7

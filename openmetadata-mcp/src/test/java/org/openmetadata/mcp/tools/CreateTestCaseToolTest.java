@@ -96,6 +96,7 @@ class CreateTestCaseToolTest {
       Map<String, Object> result = tool.execute(authorizer, limits, securityContext, params);
 
       assertThat(result).isNotNull();
+      ToolOutputSchemas.assertMatchesOutputSchema("create_test_case", result);
       verify(repo).setFullyQualifiedName(any(TestCase.class));
       verify(repo).prepare(any(TestCase.class), any(Boolean.class));
       verify(limits).enforceLimits(any(), any(), any());

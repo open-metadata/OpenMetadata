@@ -69,6 +69,20 @@ class FilteredLineagePageTest {
   }
 
   @Test
+  void childrenArePagedByEntityNameNotByFqnLikeTheUnfilteredPage() {
+    String zeta = "svc.db.a_schema.zeta";
+    String alpha = "svc.db.b_schema.alpha";
+    String mid = "svc.db.c_schema.Mid";
+    Walk walk = new Walk();
+    List.of(zeta, alpha, mid).forEach(child -> walk.downstream(ROOT, child, 1));
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of(zeta, alpha, mid));
+
+    assertEquals(List.of(alpha, mid), shownChildren(page.select(ROOT, 0, 2).shown()));
+    assertEquals(List.of(zeta), shownChildren(page.select(ROOT, 2, 2).shown()));
+  }
+
+  @Test
   void deeperLevelShowsAtMostSizeChildrenAndEachParentCountsAllOfIts() {
     Walk walk = new Walk().downstream(ROOT, "p1", 1).downstream(ROOT, "p2", 1);
     for (String child : List.of("x1", "x2", "x3")) {

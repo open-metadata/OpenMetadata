@@ -81,11 +81,43 @@ class OpenSearchChildUpdateStatusTest {
   }
 
   @Test
-  void versionConflictsAreNotAFailure() {
+  void aTaskThatSkippedDocumentsOnVersionConflictsIsIncompleteAndReplayable() {
     ChildUpdateStatus status = statusOf(response("2", "[]"));
+
+    assertTrue(status.failed());
+    assertTrue(status.replayable(), status.failure());
+    assertTrue(status.failure().contains("2 version conflict"), status.failure());
+  }
+
+  @Test
+  void aTaskWithoutVersionConflictsSucceeded() {
+    ChildUpdateStatus status = statusOf(response("0", "[]"));
 
     assertTrue(status.finished());
     assertFalse(status.failed());
+  }
+
+  @Test
+  void aTaskThatTimedOutFails() {
+    ChildUpdateStatus status =
+        statusOf(response("0", "[]").replace("\"timed_out\": false", "\"timed_out\": true"));
+
+    assertTrue(status.failed());
+    assertTrue(status.failure().contains("timed out"), status.failure());
+  }
+
+  @Test
+  void aTaskCancelledBeforeItFinishedIsIncompleteAndReplayable() {
+    ChildUpdateStatus status =
+        statusOf(
+            response("0", "[]")
+                .replace(
+                    "\"timed_out\": false",
+                    "\"timed_out\": false, \"canceled\": \"by user request\""));
+
+    assertTrue(status.failed());
+    assertTrue(status.replayable(), status.failure());
+    assertTrue(status.failure().contains("cancelled: by user request"), status.failure());
   }
 
   @Test

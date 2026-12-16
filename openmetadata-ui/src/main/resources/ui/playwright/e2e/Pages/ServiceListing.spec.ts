@@ -117,6 +117,10 @@ test.describe('Service Listing', () => {
     await settingClick(page, GlobalSettingOptions.DATABASES);
   });
 
+  // Kept: the browser test (Services.browser.test.tsx) checks the page sends
+  // the serviceType terms, but no Java IT checks a service index returns the
+  // services of a picked type (SearchResourceIT#testSearchFilterByServiceType
+  // searches the data-asset index and asserts only that hits exist).
   test('should render the service listing page', async ({ page }) => {
     const serviceTypes = [
       databaseService1.entity.serviceType,
@@ -185,6 +189,8 @@ test.describe('Service Listing', () => {
     ).not.toBeVisible();
   });
 
+  // Kept: the browser test checks the page sends the name.keyword wildcard,
+  // but no Java IT checks a service index finds a service by it.
   test('should send wildcard query_filter on name and displayName when searching', async ({
     page,
   }) => {
@@ -230,6 +236,8 @@ test.describe('Service Listing', () => {
     await expect(serviceCell(page, databaseService2.entity.name)).toBeVisible();
   });
 
+  // Kept: that the service index matches a display name is the server's, and
+  // no Java IT searches a service index by it.
   test('should find service when searching by displayName', async ({
     page,
   }) => {
@@ -250,6 +258,8 @@ test.describe('Service Listing', () => {
     ).not.toHaveCount(0);
   });
 
+  // Kept: the browser test checks each list searches its own index, but no
+  // Java IT checks each *Service index finds a service by its name.
   test('service listing pages should use the correct search index for search', async ({
     page,
   }) => {
