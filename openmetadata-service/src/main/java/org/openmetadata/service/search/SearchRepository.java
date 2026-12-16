@@ -5741,6 +5741,24 @@ public class SearchRepository {
     return pruneByDomain(result, lineageRequest, subjectContext);
   }
 
+  public LineageVisibility.Graph searchLineageGraph(
+      SearchLineageRequest request,
+      SubjectContext subjectContext,
+      Function<SearchLineageResult, LineageVisibility> resolveVisibility)
+      throws IOException {
+    LineageVisibility.Graph graph;
+    if (subjectContext != null && !subjectContext.isAdmin()) {
+      graph = searchClient.searchScopedLineageGraph(request, resolveVisibility);
+    } else {
+      SearchLineageResult result =
+          request.getDirection() == null
+              ? searchLineage(request, subjectContext)
+              : searchLineageWithDirection(request, subjectContext);
+      graph = new LineageVisibility.Graph(result, LineageVisibility.EVERYTHING);
+    }
+    return graph;
+  }
+
   public SearchLineageResult searchPlatformLineage(
       String alias, String queryFilter, boolean deleted) throws IOException {
     return searchPlatformLineage(alias, queryFilter, deleted, null);

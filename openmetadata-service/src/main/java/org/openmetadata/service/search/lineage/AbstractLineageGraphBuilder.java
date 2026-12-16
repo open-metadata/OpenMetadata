@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
@@ -38,6 +39,7 @@ import org.openmetadata.schema.api.lineage.LineagePaginationInfo;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
+import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -559,6 +561,100 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   /** The most documents one search returns: a walk level, or one batch of FQN hashes. */
   public static final int MAX_SEARCH_HITS = 10000;
 
+  protected LineageVisibility.Graph searchScopedGraph(
+      SearchLineageRequest request,
+      Function<SearchLineageResult, LineageVisibility> resolveVisibility,
+      LineageWalk searchPage,
+      LineageWalk walkLineage,
+      BiFunction<SearchLineageResult, SearchLineageRequest, SearchLineageResult> filterColumns)
+      throws IOException {
+    boolean filtered = pagesFromWholeLineage(request);
+    SearchLineageRequest fullRequest =
+        filtered ? filteredWalkRequest(request) : pagingCountWalkRequest(request);
+    fullRequest.getIncludeSourceFields().add("domains.fullyQualifiedName");
+    SearchLineageResult walk = walkLineage.walk(fullRequest);
+    LineageVisibility visibility = resolveVisibility.apply(walk);
+    SearchLineageResult page;
+    if (filtered) {
+      page = filterColumns.apply(filteredPage(request, walk, visibility), request);
+    } else {
+      page = searchPage.walk(request);
+      countVisiblePaging(page, walk, visibility);
+    }
+    return new LineageVisibility.Graph(page, visibility);
+  }
+
+  private static SearchLineageRequest pagingCountWalkRequest(SearchLineageRequest request) {
+    SearchLineageRequest walk = JsonUtils.deepCopy(request, SearchLineageRequest.class);
+    if (request.getDirection() == LineageDirection.UPSTREAM
+        || (request.getDirection() == null && request.getUpstreamDepth() > 0)) {
+      // The final upstream node still reports its immediate neighbours for expansion.
+      walk.setUpstreamDepth(
+          (int) Math.max(1, Math.min(Integer.MAX_VALUE, (long) request.getUpstreamDepth() + 1)));
+    }
+    if (request.getDirection() == LineageDirection.DOWNSTREAM) {
+      walk.setDownstreamDepth(Math.max(1, request.getDownstreamDepth()));
+    }
+    return walk.withLayerFrom(0)
+        .withLayerSize(MAX_SEARCH_HITS)
+        .withIncludeSourceFields(new HashSet<>(GRAPH_WALK_FIELDS));
+  }
+
+  static void countVisiblePaging(
+      SearchLineageResult page, SearchLineageResult walk, LineageVisibility visibility) {
+    Set<String> visible = visibility.graphNodes();
+    if (visible != null && page.getNodes() != null) {
+      Map<String, Set<String>> upstream = visibleNeighbours(walk.getUpstreamEdges(), visible, true);
+      Map<String, Set<String>> downstream =
+          visibleNeighbours(walk.getDownstreamEdges(), visible, false);
+      page.getNodes()
+          .forEach((fqn, node) -> restrictPaging(node.getPaging(), fqn, upstream, downstream));
+    }
+  }
+
+  private static Map<String, Set<String>> visibleNeighbours(
+      Map<String, EsLineageData> edges, Set<String> visible, boolean upstream) {
+    Map<String, Set<String>> neighbours = new HashMap<>();
+    if (edges != null) {
+      for (EsLineageData edge : edges.values()) {
+        addVisibleNeighbour(neighbours, edge, visible, upstream);
+      }
+    }
+    return neighbours;
+  }
+
+  private static void addVisibleNeighbour(
+      Map<String, Set<String>> neighbours,
+      EsLineageData edge,
+      Set<String> visible,
+      boolean upstream) {
+    String from = LineageDomainFilter.edgeFqn(edge.getFromEntity());
+    String to = LineageDomainFilter.edgeFqn(edge.getToEntity());
+    String child = upstream ? from : to;
+    if (child != null && visible.contains(child)) {
+      String parent = upstream ? to : from;
+      if (parent != null && visible.contains(parent)) {
+        neighbours.computeIfAbsent(parent, key -> new HashSet<>()).add(child);
+      }
+    }
+  }
+
+  private static void restrictPaging(
+      LayerPaging paging,
+      String fqn,
+      Map<String, Set<String>> upstream,
+      Map<String, Set<String>> downstream) {
+    if (paging != null && paging.getEntityUpstreamCount() != null) {
+      paging.setEntityUpstreamCount(
+          Math.min(paging.getEntityUpstreamCount(), upstream.getOrDefault(fqn, Set.of()).size()));
+    }
+    if (paging != null && paging.getEntityDownstreamCount() != null) {
+      paging.setEntityDownstreamCount(
+          Math.min(
+              paging.getEntityDownstreamCount(), downstream.getOrDefault(fqn, Set.of()).size()));
+    }
+  }
+
   /**
    * The lineage that matches a node-level filter (service, domain, owner, name...). The walk covers
    * the whole graph within the requested depth, so a match is found wherever it sits. A graph page
@@ -568,6 +664,12 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
   protected SearchLineageResult searchFilteredLineage(
       SearchLineageRequest request, LineageWalk lineageWalk) throws IOException {
     SearchLineageResult walk = lineageWalk.walk(filteredWalkRequest(request));
+    return filteredPage(request, walk, LineageVisibility.EVERYTHING);
+  }
+
+  private SearchLineageResult filteredPage(
+      SearchLineageRequest request, SearchLineageResult walk, LineageVisibility visibility)
+      throws IOException {
     Set<String> matches = matchingFqns(walk, request);
     FilteredLineagePage page = FilteredLineagePage.of(walk, request.getFqn(), matches);
     String parentFqn = request.getParentFqn() == null ? request.getFqn() : request.getParentFqn();
@@ -576,7 +678,11 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
             ? page.select(parentFqn, request.getLayerFrom(), request.getLayerSize())
             : page.all();
     return filteredResult(
-        page, selection, shownDocuments(selection.shown().keySet(), walk, request), request);
+        page,
+        selection,
+        shownDocuments(selection.shown().keySet(), walk, request),
+        request,
+        visibility.graphNodes());
   }
 
   /**
@@ -653,7 +759,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
       FilteredLineagePage page,
       FilteredLineagePage.Selection selection,
       Map<String, Map<String, Object>> documents,
-      SearchLineageRequest request) {
+      SearchLineageRequest request,
+      Set<String> visible) {
     SearchLineageResult result =
         new SearchLineageResult()
             .withNodes(new HashMap<>())
@@ -672,8 +779,8 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
                 fqn,
                 getNodeInformation(
                     document,
-                    page.downstreamCount(fqn),
-                    page.upstreamCount(fqn),
+                    page.downstreamCount(fqn, visible),
+                    page.upstreamCount(fqn, visible),
                     entry.getValue()));
         addShownEdges(result, document, entry.getValue() > 0, page, selection, request);
       }

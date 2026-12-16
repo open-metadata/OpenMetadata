@@ -19,6 +19,7 @@ import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 import org.openmetadata.schema.api.lineage.LineageDirection;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
 
 /**
  * The lineage nodes one caller may see, by direction, which entity-count pages and lineage counts
@@ -29,15 +30,22 @@ import org.openmetadata.schema.api.lineage.LineageDirection;
 public final class LineageVisibility {
   /** For a caller who sees every node: pages and counts are taken as they are. */
   public static final LineageVisibility EVERYTHING =
-      new LineageVisibility(new EnumMap<>(LineageDirection.class), Set.of());
+      new LineageVisibility(new EnumMap<>(LineageDirection.class), Set.of(), null);
+
+  /** A depth-based graph page and the visibility used to count its neighbours. */
+  public record Graph(SearchLineageResult result, LineageVisibility visibility) {}
 
   private final Map<LineageDirection, Set<String>> reachable;
   private final Set<LineageDirection> partial;
+  private final Set<String> graphNodes;
 
   private LineageVisibility(
-      Map<LineageDirection, Set<String>> reachable, Collection<LineageDirection> partial) {
+      Map<LineageDirection, Set<String>> reachable,
+      Collection<LineageDirection> partial,
+      Set<String> graphNodes) {
     this.reachable = reachable;
     this.partial = partial.isEmpty() ? Set.of() : EnumSet.copyOf(partial);
+    this.graphNodes = graphNodes;
   }
 
   /**
@@ -54,7 +62,16 @@ public final class LineageVisibility {
     if (hidesNodes) {
       hiding.add(direction);
     }
-    return new LineageVisibility(nodes, hiding);
+    return new LineageVisibility(nodes, hiding, graphNodes);
+  }
+
+  static LineageVisibility forGraph(Set<String> reachableNodes) {
+    return new LineageVisibility(Map.of(), Set.of(), Set.copyOf(reachableNodes));
+  }
+
+  /** The reachable nodes of a depth-based graph, or null when no graph visibility was needed. */
+  Set<String> graphNodes() {
+    return graphNodes;
   }
 
   /**
@@ -72,7 +89,7 @@ public final class LineageVisibility {
 
   /** Whether pages and counts are taken as they are, in every direction. */
   public boolean isEverything() {
-    return partial.isEmpty();
+    return partial.isEmpty() && graphNodes == null;
   }
 
   /** Whether {@code fqn} is counted when {@code counted} is {@link #countedIn} a direction. */

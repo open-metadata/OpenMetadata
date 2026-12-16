@@ -522,26 +522,25 @@ public class LineageResource {
             .withPreservePaths(preservePaths)
             .withStartTime(startTime)
             .withEndTime(endTime);
-    SearchLineageResult lineage =
-        Entity.getSearchRepository().searchLineage(request, subjectContext);
-    return filterGraph(securityContext, subjectContext, lineage, request);
+    return searchLineageGraph(securityContext, subjectContext, request);
   }
 
-  /**
-   * The graph as the caller may see it. A filtered page is checked against the whole lineage it is
-   * cut from, walked from the root, since its drawn edges are only each parent's links to its first
-   * children; see ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut.
-   */
-  private SearchLineageResult filterGraph(
-      SecurityContext securityContext,
-      SubjectContext subjectContext,
-      SearchLineageResult lineage,
-      SearchLineageRequest request) {
-    return AbstractLineageGraphBuilder.isFilteredPage(request)
-        ? wholeLineagePermissionFilter.filterLineagePage(
-            securityContext, subjectContext, lineage, request)
-        : searchLineagePermissionFilter.filter(
-            securityContext, subjectContext, lineage, request.getFqn());
+  private SearchLineageResult searchLineageGraph(
+      SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest request)
+      throws IOException {
+    SearchLineagePermissionFilter permissionFilter =
+        AbstractLineageGraphBuilder.isFilteredPage(request)
+            ? wholeLineagePermissionFilter
+            : searchLineagePermissionFilter;
+    LineageVisibility.Graph graph =
+        Entity.getSearchRepository()
+            .searchLineageGraph(
+                request,
+                subjectContext,
+                walk ->
+                    permissionFilter.visibilityOfGraph(
+                        securityContext, subjectContext, walk, request.getFqn()));
+    return permissionFilter.filterGraph(securityContext, graph);
   }
 
   @GET
@@ -681,9 +680,7 @@ public class LineageResource {
     authorizeLineageParent(securityContext, request.getParentFqn());
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
-    SearchLineageResult lineage =
-        Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);
-    return filterGraph(securityContext, subjectContext, lineage, request);
+    return searchLineageGraph(securityContext, subjectContext, request);
   }
 
   @GET

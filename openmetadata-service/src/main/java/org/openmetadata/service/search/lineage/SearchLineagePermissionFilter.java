@@ -178,6 +178,35 @@ public class SearchLineagePermissionFilter {
     return lineage;
   }
 
+  /** Decides the nodes used to count neighbours and filter a depth-based graph page. */
+  public LineageVisibility visibilityOfGraph(
+      SecurityContext securityContext,
+      SubjectContext subjectContext,
+      SearchLineageResult walk,
+      String rootFqn) {
+    Set<String> keep = Set.of();
+    if (!isEmpty(walk)) {
+      Set<String> candidates =
+          LineageDomainFilter.shouldApply(subjectContext)
+              ? LineageDomainFilter.visibleNodes(walk, subjectContext)
+              : walk.getNodes().keySet();
+      if (candidates.contains(rootFqn)) {
+        keep = reachableThroughViewable(securityContext, walk, rootFqn, candidates);
+      }
+    }
+    return LineageVisibility.forGraph(keep);
+  }
+
+  public SearchLineageResult filterGraph(
+      SecurityContext securityContext, LineageVisibility.Graph graph) {
+    SearchLineageResult lineage = graph.result();
+    Set<String> keep = graph.visibility().graphNodes();
+    if (keep != null && !isEmpty(lineage)) {
+      retainOnly(securityContext, lineage, keep);
+    }
+    return lineage;
+  }
+
   /**
    * An entity-count page holds a slice of one depth's nodes, so the node that links one of them to
    * the root can sit on another page. Which nodes the root reaches through nodes the caller can view
@@ -473,7 +502,16 @@ public class SearchLineagePermissionFilter {
   /** The nodes of {@code lineage} its root reaches through nodes the caller can view. */
   private Set<String> reachableThroughViewable(
       SecurityContext securityContext, SearchLineageResult lineage, String rootFqn) {
+    return reachableThroughViewable(securityContext, lineage, rootFqn, lineage.getNodes().keySet());
+  }
+
+  private Set<String> reachableThroughViewable(
+      SecurityContext securityContext,
+      SearchLineageResult lineage,
+      String rootFqn,
+      Set<String> candidates) {
     Map<String, EntityReference> nodeRefs = nodeReferences(lineage.getNodes());
+    nodeRefs.keySet().retainAll(candidates);
     Set<String> visible = visibleNodeKeys(securityContext, nodeRefs, lineage, rootFqn);
     return isRooted(lineage, rootFqn)
         ? LineageDomainFilter.reachableFromRoot(lineage, visible, rootFqn)

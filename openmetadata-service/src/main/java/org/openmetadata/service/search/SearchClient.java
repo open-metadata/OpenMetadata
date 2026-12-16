@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Function;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
@@ -1045,6 +1046,11 @@ public interface SearchClient
   }
 
   SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException;
+
+  LineageVisibility.Graph searchScopedLineageGraph(
+      SearchLineageRequest request,
+      Function<SearchLineageResult, LineageVisibility> resolveVisibility)
+      throws IOException;
 
   SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
       throws IOException;

@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
@@ -325,6 +326,21 @@ public class OSLineageGraphBuilder
       fetchDownstreamNodesRecursively(
           lineageRequest, result, hasToFqnMapForLayer, remainingDepth - 1);
     }
+  }
+
+  public LineageVisibility.Graph searchScopedLineageGraph(
+      SearchLineageRequest request,
+      Function<SearchLineageResult, LineageVisibility> resolveVisibility)
+      throws IOException {
+    boolean directional = request.getDirection() != null;
+    return searchScopedGraph(
+        request,
+        resolveVisibility,
+        directional ? this::searchLineageWithDirection : this::searchLineage,
+        directional
+            ? this::searchLineageWithDirectionAndStrategyInternal
+            : this::searchLineageWithStrategyInternal,
+        this::applyColumnFiltering);
   }
 
   public SearchLineageResult searchLineage(SearchLineageRequest lineageRequest) throws IOException {

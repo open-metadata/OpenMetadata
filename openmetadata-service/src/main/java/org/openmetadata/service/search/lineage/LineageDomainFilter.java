@@ -96,8 +96,7 @@ public final class LineageDomainFilter {
     return page;
   }
 
-  private static Set<String> visibleNodes(
-      SearchLineageResult result, SubjectContext subjectContext) {
+  static Set<String> visibleNodes(SearchLineageResult result, SubjectContext subjectContext) {
     Set<String> visible = new HashSet<>();
     for (Map.Entry<String, NodeInformation> entry : result.getNodes().entrySet()) {
       if (subjectContext.hasDomains(nodeDomains(entry.getValue()))) {
@@ -241,7 +240,7 @@ public final class LineageDomainFilter {
     return from != null && to != null && keep.contains(from) && keep.contains(to);
   }
 
-  private static String edgeFqn(RelationshipRef ref) {
+  static String edgeFqn(RelationshipRef ref) {
     return ref == null ? null : ref.getFullyQualifiedName();
   }
 }

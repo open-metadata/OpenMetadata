@@ -46,6 +46,7 @@ import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchRepository;
@@ -198,6 +199,44 @@ class SearchLineageVisibilityTest {
     assertTrue(LineageVisibility.counts(null, HIDDEN));
     assertFalse(LineageVisibility.counts(Set.of(ROOT), HIDDEN));
     assertTrue(LineageVisibility.EVERYTHING.isEverything());
+  }
+
+  @Test
+  void graphCountsUseVisibleNeighboursOutsideThePage() {
+    SearchLineagePermissionFilter filter = filterHiding(HIDDEN);
+    SearchLineageResult walk = lineage(LineageDirection.UPSTREAM);
+    walk.setDownstreamEdges(lineage(LineageDirection.DOWNSTREAM).getDownstreamEdges());
+    LineageVisibility visibility = filter.visibilityOfGraph(SECURITY, CALLER, walk, ROOT);
+    NodeInformation root =
+        new NodeInformation()
+            .withEntity(document(ROOT))
+            .withPaging(new LayerPaging().withEntityUpstreamCount(2).withEntityDownstreamCount(2));
+    SearchLineageResult page =
+        new SearchLineageResult().withNodes(new HashMap<>(Map.of(ROOT, root)));
+
+    AbstractLineageGraphBuilder.countVisiblePaging(page, walk, visibility);
+    filter.filterGraph(SECURITY, new LineageVisibility.Graph(page, visibility));
+
+    assertEquals(Set.of(ROOT, VISIBLE), visibility.graphNodes());
+    assertEquals(Set.of(ROOT), page.getNodes().keySet());
+    assertEquals(1, root.getPaging().getEntityUpstreamCount());
+    assertEquals(1, root.getPaging().getEntityDownstreamCount());
+  }
+
+  @Test
+  void graphCountsAreLeftAsTheyAreWhenEverythingIsVisible() {
+    SearchLineageResult walk = lineage(LineageDirection.UPSTREAM);
+    NodeInformation root =
+        new NodeInformation()
+            .withEntity(document(ROOT))
+            .withPaging(new LayerPaging().withEntityUpstreamCount(2).withEntityDownstreamCount(2));
+    SearchLineageResult page =
+        new SearchLineageResult().withNodes(new HashMap<>(Map.of(ROOT, root)));
+
+    AbstractLineageGraphBuilder.countVisiblePaging(page, walk, LineageVisibility.EVERYTHING);
+
+    assertEquals(2, root.getPaging().getEntityUpstreamCount());
+    assertEquals(2, root.getPaging().getEntityDownstreamCount());
   }
 
   private static EntityCountLineageRequest page(LineageDirection direction, int depth) {

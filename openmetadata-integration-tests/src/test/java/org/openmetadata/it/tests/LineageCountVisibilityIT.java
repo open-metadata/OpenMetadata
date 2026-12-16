@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,9 +42,9 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
 /**
- * The lineage counts a caller is given, the pagination info of an entity-count page and of {@code
- * getPaginationInfo}, cover only the assets that caller may view, in both directions; and the
- * pages of an entity-count lineage are cut from those assets, so the counts and the pages agree.
+ * The lineage graph's node counts and the pagination info of an entity-count page and of {@code
+ * getPaginationInfo} cover only the assets that caller may view in both directions. Entity-count
+ * pages are cut from those assets, so the counts and the pages agree.
  * A caller who may view every asset gets the counts and pages an admin gets.
  *
  * <p>The fixture: one table each side of the root that the restricted caller may not view, and one
@@ -83,6 +84,7 @@ public class LineageCountVisibilityIT {
 
     assertCountsExcludeOneAssetEachWay(restricted, f);
     assertPagesStartWithViewableAssets(restricted, f);
+    assertGraphCounts(restricted, f, 1);
   }
 
   @Test
@@ -96,6 +98,7 @@ public class LineageCountVisibilityIT {
 
     assertCountsExcludeOneAssetEachWay(restricted, f);
     assertPagesStartWithViewableAssets(restricted, f);
+    assertGraphCounts(restricted, f, 1);
   }
 
   @Test
@@ -116,6 +119,7 @@ public class LineageCountVisibilityIT {
 
     assertPageNeighbours(admin, upstreamPage(f, 0, 1, ""), f, f.hiddenUp());
     assertPageNeighbours(admin, downstreamPage(f, 0, 1), f, f.hiddenDown());
+    assertGraphCounts(admin, f, 2);
   }
 
   @Test
@@ -137,6 +141,55 @@ public class LineageCountVisibilityIT {
     }
     assertPageNeighbours(caller, upstreamPage(f, 0, 1, ""), f, f.hiddenUp());
     assertPageNeighbours(caller, downstreamPage(f, 0, 1), f, f.hiddenDown());
+    assertGraphCounts(caller, f, 2);
+  }
+
+  private static void assertGraphCounts(
+      OpenMetadataClient caller, Fixture fixture, int expectedCount) {
+    String rootFqn = fixture.root().getFullyQualifiedName();
+    String filtered = "&query_filter=" + encodeURIComponent(NODE_LEVEL_FILTER);
+    assertAll(
+        () -> assertGraphRootCounts(caller, rootFqn, "&size=1", expectedCount),
+        () -> assertGraphRootCounts(caller, rootFqn, "&size=1" + filtered, expectedCount),
+        () -> assertGraphCount(caller, fixture.visibleDown(), rootFqn, "Upstream", expectedCount),
+        () -> assertGraphCount(caller, fixture.visibleUp(), rootFqn, "Downstream", expectedCount));
+  }
+
+  private static void assertGraphRootCounts(
+      OpenMetadataClient caller, String rootFqn, String options, int expectedCount) {
+    JsonNode graph = getGraph(caller, rootFqn, "", options);
+    assertAll(
+        () -> assertNodeCount(graph, rootFqn, "Upstream", expectedCount),
+        () -> assertNodeCount(graph, rootFqn, "Downstream", expectedCount));
+  }
+
+  private static void assertGraphCount(
+      OpenMetadataClient caller,
+      Table anchor,
+      String nodeFqn,
+      String direction,
+      int expectedCount) {
+    JsonNode graph = getGraph(caller, anchor.getFullyQualifiedName(), "/" + direction, "");
+    assertNodeCount(graph, nodeFqn, direction, expectedCount);
+  }
+
+  private static JsonNode getGraph(
+      OpenMetadataClient caller, String rootFqn, String suffix, String options) {
+    return JsonUtils.readTree(
+        get(
+            caller,
+            "/v1/lineage/getLineage"
+                + suffix
+                + "?fqn="
+                + encodeURIComponent(rootFqn)
+                + "&type=table&upstreamDepth=2&downstreamDepth=2"
+                + options));
+  }
+
+  private static void assertNodeCount(
+      JsonNode graph, String fqn, String direction, int expectedCount) {
+    JsonNode paging = graph.path("nodes").path(fqn).path("paging");
+    assertEquals(expectedCount, paging.path("entity" + direction + "Count").asInt(-1), direction);
   }
 
   /** Each count path, for the restricted caller, counts one asset fewer each way than for admin. */
