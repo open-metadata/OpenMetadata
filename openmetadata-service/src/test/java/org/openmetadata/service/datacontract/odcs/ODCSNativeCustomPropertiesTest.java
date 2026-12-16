@@ -42,7 +42,9 @@ class ODCSNativeCustomPropertiesTest {
     assertEquals("old", JSON.valueToTree(contract.getExtension()).path("costCenter").asText());
     contract.setExtension(Map.of("costCenter", "edited"));
     JsonNode exported =
-        new ODCSExportService(c -> List.of()).export(contract, "v3.1.0").requireValid();
+        new ODCSExportService(c -> List.of())
+            .export(contract, "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals("edited", exported.at("/customProperties/0/value").asText());
     assertEquals("External metadata", exported.at("/customProperties/0/description").asText());
     assertEquals(2, exported.path("customProperties").size());
@@ -54,7 +56,9 @@ class ODCSNativeCustomPropertiesTest {
     handler().apply(contract, JSON.readTree(SOURCE), new ODCSImportIssues());
     contract.setExtension(Map.of());
     JsonNode exported =
-        new ODCSExportService(c -> List.of()).export(contract, "v3.1.0").requireValid();
+        new ODCSExportService(c -> List.of())
+            .export(contract, "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals(1, exported.path("customProperties").size());
     assertEquals("unknown", exported.at("/customProperties/0/property").asText());
   }
@@ -72,7 +76,9 @@ class ODCSNativeCustomPropertiesTest {
     rejecting.apply(contract, JSON.readTree(SOURCE), issues);
     assertNull(contract.getExtension());
     JsonNode exported =
-        new ODCSExportService(c -> List.of()).export(contract, "v3.1.0").requireValid();
+        new ODCSExportService(c -> List.of())
+            .export(contract, "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals("old", exported.at("/customProperties/0/value").asText());
     assertEquals(2, exported.path("customProperties").size());
     assertFalse(issues.toList().isEmpty());
@@ -88,7 +94,9 @@ class ODCSNativeCustomPropertiesTest {
             contract.getOdcsPreservedFields(), contract.getExtension()));
     contract.setExtension(Map.of());
     JsonNode exported =
-        new ODCSExportService(c -> List.of()).export(contract, "v3.1.0").requireValid();
+        new ODCSExportService(c -> List.of())
+            .export(contract, "v3.1.0", ODCSExportContext.EMPTY)
+            .requireValid();
     assertEquals(1, exported.path("customProperties").size());
     assertEquals("unknown", exported.at("/customProperties/0/property").asText());
   }

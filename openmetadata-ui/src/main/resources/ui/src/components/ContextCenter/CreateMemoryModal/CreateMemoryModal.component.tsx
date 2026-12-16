@@ -35,7 +35,7 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  Database01,
+  Database,
   Edit01,
   FileLock02,
   InfoCircle,
@@ -273,7 +273,7 @@ const LinkedAssetsReadOnly: FC<{
 
 const VISIBILITY_ICON_MAP = {
   Share07: <Share07 size={12} />,
-  Database01: <Database01 size={12} />,
+  Database: <Database size={12} />,
   FileLock02: <FileLock02 size={12} />,
 };
 

@@ -17,6 +17,7 @@ import re
 import traceback
 from typing import Any
 
+from metadata.generated.schema.api.data.createQuery import CreateQueryRequest
 from metadata.generated.schema.type.lifeCycle import LifeCycle
 from metadata.utils.logger import utils_logger
 
@@ -82,3 +83,9 @@ def get_query_type(create_query) -> str | None:
         logger.debug(traceback.format_exc())
         logger.warning(f"Unexpected exception get the query type: {exc}")
     return None
+
+
+def get_read_only_query_type(create_query: CreateQueryRequest) -> str | None:
+    """Keep access inference when staged queries cannot establish committed source changes."""
+    query_type = get_query_type(create_query=create_query)
+    return query_type if query_type == "accessed" else None

@@ -15,6 +15,7 @@ import test, { expect, Page, Route } from '@playwright/test';
 import { readFile } from 'fs/promises';
 import { parse } from 'papaparse';
 import { LONG_ACTION_TIMEOUT } from '../../constant/common';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { createNewPage } from '../../utils/common';
 import { getEncodedFqn } from '../../utils/entity';
@@ -370,153 +371,180 @@ test.describe('Knowledge Graph', { tag: ['@knowledge-graph'] }, () => {
     await afterAction();
   });
 
-  test('fullscreen occupies the viewport and Escape restores the same canvas', async ({
-    page,
-  }) => {
-    await mockGraph(page);
-    await open(page);
-    const viewport = page.viewportSize()!;
-    const fullscreen = page.locator('.full-screen-knowledge-graph');
-    await expect
-      .poll(() => fullscreen.boundingBox())
-      .toEqual({ x: 0, y: 0, width: viewport.width, height: viewport.height });
-    const graph = page.getByTestId('knowledge-graph-container');
-    const bounds = await graph.boundingBox();
-    expect(bounds!.y).toBeLessThan(32);
-    await expect(page.getByTestId('graph-footer')).toBeInViewport();
-    await page
-      .getByTestId('knowledge-graph-canvas')
-      .locator('canvas')
-      .evaluateAll((canvases) =>
-        canvases.forEach((canvas) =>
-          canvas.setAttribute('data-retained', 'true')
+  test(
+    'fullscreen occupies the viewport and Escape restores the same canvas',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await mockGraph(page);
+      await open(page);
+      const viewport = page.viewportSize()!;
+      const fullscreen = page.locator('.full-screen-knowledge-graph');
+      await expect
+        .poll(() => fullscreen.boundingBox())
+        .toEqual({
+          x: 0,
+          y: 0,
+          width: viewport.width,
+          height: viewport.height,
+        });
+      const graph = page.getByTestId('knowledge-graph-container');
+      const bounds = await graph.boundingBox();
+      expect(bounds!.y).toBeLessThan(32);
+      await expect(page.getByTestId('graph-footer')).toBeInViewport();
+      await page
+        .getByTestId('knowledge-graph-canvas')
+        .locator('canvas')
+        .evaluateAll((canvases) =>
+          canvases.forEach((canvas) =>
+            canvas.setAttribute('data-retained', 'true')
+          )
+        );
+      await page.getByTestId('exit-full-screen').focus();
+      await page.keyboard.press('Escape');
+      await expect(fullscreen).toHaveCount(0);
+      await expect(page.getByTestId('full-screen')).toBeFocused();
+      await expect(
+        page
+          .getByTestId('knowledge-graph-canvas')
+          .locator('canvas:not([data-retained])')
+      ).toHaveCount(0);
+      await page.getByTestId('full-screen').press('Enter');
+      await expect
+        .poll(() => fullscreen.boundingBox())
+        .toEqual({
+          x: 0,
+          y: 0,
+          width: viewport.width,
+          height: viewport.height,
+        });
+      await chooseView(page, 'All labels');
+      await expect(fullscreen).toBeVisible();
+      await expect(
+        page
+          .getByTestId('knowledge-graph-canvas')
+          .locator('canvas:not([data-retained])')
+      ).toHaveCount(0);
+    }
+  );
+
+  test(
+    'renders every returned node and predicate from the live RDF endpoint',
+    migratedTo.split(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx',
+      'RdfGraphExploreIT#exploreReturnsHydratedGraphShape'
+    ),
+    async ({ page }) => {
+      // Match on the request alone and assert the status after: filtering on 200
+      // inside the predicate makes a failing explore call look like a call that
+      // never happened, and the wait then times out without naming the HTTP error.
+      //
+      // beforeAll's projection poll proves the store is writing by the time it
+      // builds the fixture table — but that table's own write still has to drain, and it reaches the store as a bare node
+      // before its relationships follow. Reopen until the drain has caught up
+      // rather than asserting on whichever half of it exists on the first paint.
+      let graph!: GraphData;
+      await expect
+        .poll(
+          async () => {
+            const response = page.waitForResponse((r) =>
+              r.url().includes('/rdf/graph/explore?')
+            );
+            await open(page);
+            const exploreResponse = await response;
+            expect(exploreResponse.status()).toBe(200);
+            graph = (await exploreResponse.json()) as GraphData;
+
+            return graph.edges.length;
+          },
+          { timeout: 40_000 }
         )
+        .toBeGreaterThan(0);
+
+      await chooseView(page, 'Every entity');
+      await expect(page.locator('[data-node-id]')).toHaveCount(
+        graph.nodes.length
       );
-    await page.getByTestId('exit-full-screen').focus();
-    await page.keyboard.press('Escape');
-    await expect(fullscreen).toHaveCount(0);
-    await expect(page.getByTestId('full-screen')).toBeFocused();
-    await expect(
-      page
-        .getByTestId('knowledge-graph-canvas')
-        .locator('canvas:not([data-retained])')
-    ).toHaveCount(0);
-    await page.getByTestId('full-screen').press('Enter');
-    await expect
-      .poll(() => fullscreen.boundingBox())
-      .toEqual({ x: 0, y: 0, width: viewport.width, height: viewport.height });
-    await chooseView(page, 'All labels');
-    await expect(fullscreen).toBeVisible();
-    await expect(
-      page
-        .getByTestId('knowledge-graph-canvas')
-        .locator('canvas:not([data-retained])')
-    ).toHaveCount(0);
-  });
+      await expect(page.locator('[data-edge-id]')).toHaveCount(
+        graph.edges.length
+      );
+      await expect.poll(() => paintedPixels(page)).toBeGreaterThan(100);
+      await expect(page.getByTestId('graph-status')).toContainText(
+        `${graph.nodes.length} entities`
+      );
+    }
+  );
 
-  test('renders every returned node and predicate from the live RDF endpoint', async ({
-    page,
-  }) => {
-    // Match on the request alone and assert the status after: filtering on 200
-    // inside the predicate makes a failing explore call look like a call that
-    // never happened, and the wait then times out without naming the HTTP error.
-    //
-    // beforeAll's projection poll proves the store is writing by the time it
-    // builds the fixture table — but that table's own write still has to drain, and it reaches the store as a bare node
-    // before its relationships follow. Reopen until the drain has caught up
-    // rather than asserting on whichever half of it exists on the first paint.
-    let graph!: GraphData;
-    await expect
-      .poll(
-        async () => {
-          const response = page.waitForResponse((r) =>
-            r.url().includes('/rdf/graph/explore?')
-          );
-          await open(page);
-          const exploreResponse = await response;
-          expect(exploreResponse.status()).toBe(200);
-          graph = (await exploreResponse.json()) as GraphData;
-
-          return graph.edges.length;
-        },
-        { timeout: 40_000 }
-      )
-      .toBeGreaterThan(0);
-
-    await chooseView(page, 'Every entity');
-    await expect(page.locator('[data-node-id]')).toHaveCount(
-      graph.nodes.length
-    );
-    await expect(page.locator('[data-edge-id]')).toHaveCount(
-      graph.edges.length
-    );
-    await expect.poll(() => paintedPixels(page)).toBeGreaterThan(100);
-    await expect(page.getByTestId('graph-status')).toContainText(
-      `${graph.nodes.length} entities`
-    );
-  });
-
-  test('the level dropdown is keyboard accessible, maps levels to depths 1, 1 and 2 and shows the entity profile at level 1', async ({
-    page,
-  }) => {
-    await mockGraph(page);
-    await open(page);
-    await expect(page.getByTestId('level-chooser')).toContainText('2 · Direct');
-    // Levels 1 and 2 are two views over the same depth-1 traversal, so level 1
-    // opens from the cache without another request.
-    let exploreRequests = 0;
-    page.on('request', (r) => {
-      if (new URL(r.url()).pathname === '/api/v1/rdf/graph/explore') {
-        exploreRequests += 1;
-      }
-    });
-    await page.getByTestId('level-chooser').getByRole('button').focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(3);
-    await page.keyboard.press('Home');
-    await page.keyboard.press('Enter');
-    await expect(page.getByTestId('level-chooser')).toContainText('1 ·');
-    // Level 1 is the entity with its owners, containers and governance; lineage,
-    // quality and business concepts wait for level 2.
-    await expect(page.locator('[data-node-id]')).toHaveCount(4);
-    await expect(page.locator('[data-edge-id]')).toHaveCount(4);
-    await expect(page.getByTestId('node-Orders')).toBeVisible();
-    await expect(page.getByTestId('node-Steward')).toBeVisible();
-    await expect(page.getByTestId('node-Finance')).toBeVisible();
-    await expect(page.getByTestId('node-Customers')).toHaveCount(0);
-    await expect(page.getByTestId('node-Revenue')).toHaveCount(0);
-    await expect(
-      page.getByTestId('graph-level-rings').locator('rect')
-    ).toHaveCount(0);
-    expect(exploreRequests).toBe(0);
-    await chooseLevel(page, 2);
-    await expect(page.getByTestId('level-chooser')).toContainText('2 ·');
-    await expect(page.getByTestId('node-Customers')).toBeVisible();
-    await expect(page.getByTestId('node-Revenue')).toBeVisible();
-    await expect(
-      page.getByTestId('graph-level-rings').locator('rect')
-    ).toHaveCount(1);
-    expect(exploreRequests).toBe(0);
-    const extendedRequest = page.waitForRequest(
-      (r) =>
-        new URL(r.url()).pathname === '/api/v1/rdf/graph/explore' &&
-        new URL(r.url()).searchParams.get('depth') === '2'
-    );
-    await chooseLevel(page, 3);
-    await extendedRequest;
-    await expect(page.getByTestId('level-chooser')).toContainText('3 ·');
-    await expect(page.getByTestId('node-Extended table')).toHaveAttribute(
-      'data-level',
-      '3'
-    );
-    await page.getByTestId('graph-view-menu').click();
-    await page.getByRole('checkbox', { name: 'Show level bands' }).focus();
-    await page.keyboard.press('Space');
-    await page.keyboard.press('Escape');
-    await expect(
-      page.getByTestId('graph-level-rings').locator('text')
-    ).toHaveCount(0);
-  });
+  test(
+    'the level dropdown is keyboard accessible, maps levels to depths 1, 1 and 2 and shows the entity profile at level 1',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await mockGraph(page);
+      await open(page);
+      await expect(page.getByTestId('level-chooser')).toContainText(
+        '2 · Direct'
+      );
+      // Levels 1 and 2 are two views over the same depth-1 traversal, so level 1
+      // opens from the cache without another request.
+      let exploreRequests = 0;
+      page.on('request', (r) => {
+        if (new URL(r.url()).pathname === '/api/v1/rdf/graph/explore') {
+          exploreRequests += 1;
+        }
+      });
+      await page.getByTestId('level-chooser').getByRole('button').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(
+        3
+      );
+      await page.keyboard.press('Home');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('level-chooser')).toContainText('1 ·');
+      // Level 1 is the entity with its owners, containers and governance; lineage,
+      // quality and business concepts wait for level 2.
+      await expect(page.locator('[data-node-id]')).toHaveCount(4);
+      await expect(page.locator('[data-edge-id]')).toHaveCount(4);
+      await expect(page.getByTestId('node-Orders')).toBeVisible();
+      await expect(page.getByTestId('node-Steward')).toBeVisible();
+      await expect(page.getByTestId('node-Finance')).toBeVisible();
+      await expect(page.getByTestId('node-Customers')).toHaveCount(0);
+      await expect(page.getByTestId('node-Revenue')).toHaveCount(0);
+      await expect(
+        page.getByTestId('graph-level-rings').locator('rect')
+      ).toHaveCount(0);
+      expect(exploreRequests).toBe(0);
+      await chooseLevel(page, 2);
+      await expect(page.getByTestId('level-chooser')).toContainText('2 ·');
+      await expect(page.getByTestId('node-Customers')).toBeVisible();
+      await expect(page.getByTestId('node-Revenue')).toBeVisible();
+      await expect(
+        page.getByTestId('graph-level-rings').locator('rect')
+      ).toHaveCount(1);
+      expect(exploreRequests).toBe(0);
+      const extendedRequest = page.waitForRequest(
+        (r) =>
+          new URL(r.url()).pathname === '/api/v1/rdf/graph/explore' &&
+          new URL(r.url()).searchParams.get('depth') === '2'
+      );
+      await chooseLevel(page, 3);
+      await extendedRequest;
+      await expect(page.getByTestId('level-chooser')).toContainText('3 ·');
+      await expect(page.getByTestId('node-Extended table')).toHaveAttribute(
+        'data-level',
+        '3'
+      );
+      await page.getByTestId('graph-view-menu').click();
+      await page.getByRole('checkbox', { name: 'Show level bands' }).focus();
+      await page.keyboard.press('Space');
+      await page.keyboard.press('Escape');
+      await expect(
+        page.getByTestId('graph-level-rings').locator('text')
+      ).toHaveCount(0);
+    }
+  );
 
   test(
     're-fits each level around the subject and keeps the viewport when filtering',
@@ -587,45 +615,51 @@ test.describe('Knowledge Graph', { tag: ['@knowledge-graph'] }, () => {
     }
   );
 
-  test('find and the keyboard inspector expose each distinct directed relationship', async ({
-    page,
-  }) => {
-    await mockGraph(page);
-    await open(page);
-    await chooseLevel(page, 3);
-    const find = page.getByRole('combobox', { name: 'Find in graph' });
-    await find.fill('Orders');
-    await page.getByRole('option', { name: 'Orders', exact: true }).click();
-    const root = page.getByTestId('node-Orders');
-    await expect(root).toBeFocused();
-    await root.press('Enter');
-    const inspector = page.getByTestId('graph-inspector');
-    await expect(inspector.getByRole('heading')).toBeFocused();
-    // Each row renders the full subject → predicate → object triple; the arrow
-    // glyphs are aria-hidden icons, so the accessible name is space-separated.
-    for (const label of [
-      'Orders Belongs to Sales schema',
-      'Sales schema Contains Orders',
-      'Orders Custom predicate Sales schema',
-    ]) {
+  test(
+    'find and the keyboard inspector expose each distinct directed relationship',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await mockGraph(page);
+      await open(page);
+      await chooseLevel(page, 3);
+      const find = page.getByRole('combobox', { name: 'Find in graph' });
+      await find.fill('Orders');
+      await page.getByRole('option', { name: 'Orders', exact: true }).click();
+      const root = page.getByTestId('node-Orders');
+      await expect(root).toBeFocused();
+      await root.press('Enter');
+      const inspector = page.getByTestId('graph-inspector');
+      await expect(inspector.getByRole('heading')).toBeFocused();
+      // Each row renders the full subject → predicate → object triple; the arrow
+      // glyphs are aria-hidden icons, so the accessible name is space-separated.
+      for (const label of [
+        'Orders Belongs to Sales schema',
+        'Sales schema Contains Orders',
+        'Orders Custom predicate Sales schema',
+      ]) {
+        await expect(
+          inspector.getByRole('button', { name: label, exact: true })
+        ).toBeVisible();
+      }
+      await inspector
+        .getByRole('button', {
+          name: 'Orders Custom predicate Sales schema',
+          exact: true,
+        })
+        .click();
+      await expect(inspector).toContainText('Custom predicate');
       await expect(
-        inspector.getByRole('button', { name: label, exact: true })
-      ).toBeVisible();
+        inspector.getByRole('link', { name: 'Orders', exact: true })
+      ).toHaveAttribute('href', /\/table\//);
+      await expect(page.locator('[data-edge-id]')).toHaveCount(12);
+      await inspector
+        .getByRole('button', { name: 'Close', exact: true })
+        .click();
+      await expect(inspector).toHaveCount(0);
     }
-    await inspector
-      .getByRole('button', {
-        name: 'Orders Custom predicate Sales schema',
-        exact: true,
-      })
-      .click();
-    await expect(inspector).toContainText('Custom predicate');
-    await expect(
-      inspector.getByRole('link', { name: 'Orders', exact: true })
-    ).toHaveAttribute('href', /\/table\//);
-    await expect(page.locator('[data-edge-id]')).toHaveCount(12);
-    await inspector.getByRole('button', { name: 'Close', exact: true }).click();
-    await expect(inspector).toHaveCount(0);
-  });
+  );
 
   test(
     'label modes and family highlights preserve all real canvas relationships',
@@ -672,6 +706,8 @@ test.describe('Knowledge Graph', { tag: ['@knowledge-graph'] }, () => {
     }
   );
 
+  // Stays here: a click on a painted edge does not register as an edge click
+  // in the Vitest browser. KnowledgeGraph.browser.test.tsx covers the hover.
   test('hover reveals the exact predicate and clicking a canvas edge pins it', async ({
     page,
   }) => {
@@ -733,91 +769,105 @@ test.describe('Knowledge Graph', { tag: ['@knowledge-graph'] }, () => {
     await expect(page.locator('[data-edge-id]')).toHaveCount(12);
   });
 
-  test('rapid changes ignore stale responses and failed refreshes preserve the current view', async ({
-    page,
-  }) => {
-    let delayed: Route | undefined;
-    let fail = false;
-    let shouldDelay = false;
-    await page.route('**/api/v1/rdf/graph/explore?**', async (route) => {
-      const url = new URL(route.request().url());
-      if (shouldDelay && url.searchParams.get('depth') === '2') {
-        delayed = route;
-        return;
-      }
-      await route.fulfill(
-        fail
-          ? { status: 503, json: { message: 'Unavailable' } }
-          : { json: responseFor(url) }
+  test(
+    'rapid changes ignore stale responses and failed refreshes preserve the current view',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      let delayed: Route | undefined;
+      let fail = false;
+      let shouldDelay = false;
+      await page.route('**/api/v1/rdf/graph/explore?**', async (route) => {
+        const url = new URL(route.request().url());
+        if (shouldDelay && url.searchParams.get('depth') === '2') {
+          delayed = route;
+          return;
+        }
+        await route.fulfill(
+          fail
+            ? { status: 503, json: { message: 'Unavailable' } }
+            : { json: responseFor(url) }
+        );
+      });
+      await open(page);
+      await chooseLevel(page, 2);
+      shouldDelay = true;
+      await chooseLevel(page, 3);
+      await expect.poll(() => Boolean(delayed)).toBe(true);
+      await expect(page.getByTestId('graph-status')).toContainText('Updating');
+      await expect(page.getByTestId('node-Orders')).toHaveCount(1);
+      await chooseLevel(page, 1);
+      await expect(page.locator('[data-node-id]')).toHaveCount(4);
+      await delayed!
+        .fulfill({ json: responseFor(new URL(delayed!.request().url())) })
+        .catch(() => undefined);
+      await expect(page.getByTestId('graph-status')).toContainText(
+        '4 entities'
       );
-    });
-    await open(page);
-    await chooseLevel(page, 2);
-    shouldDelay = true;
-    await chooseLevel(page, 3);
-    await expect.poll(() => Boolean(delayed)).toBe(true);
-    await expect(page.getByTestId('graph-status')).toContainText('Updating');
-    await expect(page.getByTestId('node-Orders')).toHaveCount(1);
-    await chooseLevel(page, 1);
-    await expect(page.locator('[data-node-id]')).toHaveCount(4);
-    await delayed!
-      .fulfill({ json: responseFor(new URL(delayed!.request().url())) })
-      .catch(() => undefined);
-    await expect(page.getByTestId('graph-status')).toContainText('4 entities');
-    fail = true;
-    await page.getByTestId('refresh').click();
-    await expect(page.getByRole('alert')).toContainText('Could not load');
-    await expect(page.getByTestId('node-Orders')).toHaveCount(1);
-    await expect(page.getByTestId('level-chooser')).toBeVisible();
-    fail = false;
-    await page.getByRole('button', { name: 'Retry', exact: true }).click();
-    await expect(page.getByRole('alert')).toHaveCount(0);
-  });
+      fail = true;
+      await page.getByTestId('refresh').click();
+      await expect(page.getByRole('alert')).toContainText('Could not load');
+      await expect(page.getByTestId('node-Orders')).toHaveCount(1);
+      await expect(page.getByTestId('level-chooser')).toBeVisible();
+      fail = false;
+      await page.getByRole('button', { name: 'Retry', exact: true }).click();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+    }
+  );
 
-  test('dense graphs retain all returned entities and expose partial results', async ({
-    page,
-  }) => {
-    await mockGraph(page, true);
-    await open(page);
-    await chooseLevel(page, 3);
-    await chooseView(page, 'Every entity');
-    await expect(page.locator('[data-node-id]')).toHaveCount(200);
-    await expect(page.locator('[data-edge-id]')).toHaveCount(396);
-    await expect(page.getByTestId('graph-partial')).toContainText(
-      'Partial graph'
-    );
-    await expect(page.getByTestId('graph-status')).toContainText(
-      '200 entities · 396 relationships'
-    );
-    await page
-      .getByRole('combobox', { name: 'Find in graph' })
-      .fill('Extended asset 191');
-    await page
-      .getByRole('option', { name: 'Extended asset 191', exact: true })
-      .click();
-    await expect(page.getByTestId('node-Extended asset 191')).toBeFocused();
-    await expect.poll(() => paintedPixels(page)).toBeGreaterThan(100);
-    await chooseView(page, 'Hierarchical');
-    await expect(
-      page.getByTestId('graph-level-rings').locator('ellipse')
-    ).toHaveCount(0);
-    await expect(page.locator('[data-node-id]')).toHaveCount(200);
-  });
+  test(
+    'dense graphs retain all returned entities and expose partial results',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await mockGraph(page, true);
+      await open(page);
+      await chooseLevel(page, 3);
+      await chooseView(page, 'Every entity');
+      await expect(page.locator('[data-node-id]')).toHaveCount(200);
+      await expect(page.locator('[data-edge-id]')).toHaveCount(396);
+      await expect(page.getByTestId('graph-partial')).toContainText(
+        'Partial graph'
+      );
+      await expect(page.getByTestId('graph-status')).toContainText(
+        '200 entities · 396 relationships'
+      );
+      await page
+        .getByRole('combobox', { name: 'Find in graph' })
+        .fill('Extended asset 191');
+      await page
+        .getByRole('option', { name: 'Extended asset 191', exact: true })
+        .click();
+      await expect(page.getByTestId('node-Extended asset 191')).toBeFocused();
+      await expect.poll(() => paintedPixels(page)).toBeGreaterThan(100);
+      await chooseView(page, 'Hierarchical');
+      await expect(
+        page.getByTestId('graph-level-rings').locator('ellipse')
+      ).toHaveCount(0);
+      await expect(page.locator('[data-node-id]')).toHaveCount(200);
+    }
+  );
 
-  test('small graphs fit around the selected entity and use consistent view controls and typography', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1500, height: 900 });
-    await mockGraph(page);
-    await open(page);
-    await chooseLevel(page, 2);
-    await page.getByTestId('fit-screen').click();
-    await expect
-      .poll(() =>
-        page.getByTestId('knowledge-graph-canvas').evaluate((container) => {
-          const canvas = container.getBoundingClientRect();
-          return Array.from(container.querySelectorAll('[data-node-id]')).every(
-            (node) => {
+  test(
+    'small graphs fit around the selected entity and use consistent view controls and typography',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.setViewportSize({ width: 1500, height: 900 });
+      await mockGraph(page);
+      await open(page);
+      await chooseLevel(page, 2);
+      await page.getByTestId('fit-screen').click();
+      await expect
+        .poll(() =>
+          page.getByTestId('knowledge-graph-canvas').evaluate((container) => {
+            const canvas = container.getBoundingClientRect();
+            return Array.from(
+              container.querySelectorAll('[data-node-id]')
+            ).every((node) => {
               const rect = node.getBoundingClientRect();
               return (
                 rect.left >= canvas.left &&
@@ -825,697 +875,741 @@ test.describe('Knowledge Graph', { tag: ['@knowledge-graph'] }, () => {
                 rect.top >= canvas.top &&
                 rect.bottom <= canvas.bottom
               );
-            }
-          );
-        })
-      )
-      .toBe(true);
-    const canvas = await page
-      .getByTestId('knowledge-graph-canvas')
-      .boundingBox();
-    if (!canvas) throw new Error('The graph canvas must be visible');
-    const root = await nodePosition(page, 'Orders');
-    expect(Math.abs(root.x - canvas.width / 2)).toBeLessThan(2);
-    expect(Math.abs(root.y - canvas.height / 2)).toBeLessThan(2);
-    await expect(
-      page.getByTestId('node-Revenue').getByTestId('type-tag')
-    ).toHaveText('Concept');
-    await expect(
-      page.getByTestId('node-Orders').getByTestId('label')
-    ).toHaveCSS('font-size', '16px');
-    await expect(page.getByTestId('node-Orders')).toHaveCSS(
-      'font-family',
-      /Inter/
-    );
-    await expect(page.getByTestId('graph-status')).not.toContainText('Level 2');
-    await expect(page.getByTestId('knowledge-graph-export')).toHaveCount(0);
-    await expect(
-      page.getByRole('tab', { name: 'Ontology', exact: true })
-    ).toBeVisible();
-    await page.getByTestId('graph-view-menu').click();
-    await expect(
-      page
-        .getByTestId('graph-view-settings')
-        .getByRole('heading', { name: 'View', exact: true })
-    ).toHaveCSS('font-size', '14px');
-    await expect(page.getByTestId('graph-layout-chooser')).toContainText(
-      'Connection lanes'
-    );
-    await expect(page.getByTestId('graph-label-chooser')).toContainText(
-      'Auto labels'
-    );
-    await expect(page.getByRole('menuitemcheckbox')).toHaveCount(0);
-    await expect(page.getByTestId('knowledge-graph-export')).toBeVisible();
-  });
-
-  test('narrow layouts, 200 percent zoom, dark mode and reduced motion keep controls usable', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1000, height: 1000 });
-    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
-    await page.addInitScript(() => localStorage.setItem('ui-theme', 'dark'));
-    await mockGraph(page);
-    await open(page);
-    await expect(page.getByTestId('exit-full-screen')).toBeVisible();
-    await page.evaluate(() => {
-      document.documentElement.style.zoom = '2';
-    });
-    const toolbar = page.getByTestId('knowledge-graph-controls');
-    await expect
-      .poll(() =>
-        toolbar.evaluate(
-          (element) => element.scrollWidth <= element.clientWidth + 1
+            });
+          })
         )
-      )
-      .toBe(true);
-    await expect
-      .poll(() =>
+        .toBe(true);
+      const canvas = await page
+        .getByTestId('knowledge-graph-canvas')
+        .boundingBox();
+      if (!canvas) throw new Error('The graph canvas must be visible');
+      const root = await nodePosition(page, 'Orders');
+      expect(Math.abs(root.x - canvas.width / 2)).toBeLessThan(2);
+      expect(Math.abs(root.y - canvas.height / 2)).toBeLessThan(2);
+      await expect(
+        page.getByTestId('node-Revenue').getByTestId('type-tag')
+      ).toHaveText('Concept');
+      await expect(
+        page.getByTestId('node-Orders').getByTestId('label')
+      ).toHaveCSS('font-size', '16px');
+      await expect(page.getByTestId('node-Orders')).toHaveCSS(
+        'font-family',
+        /Inter/
+      );
+      await expect(page.getByTestId('graph-status')).not.toContainText(
+        'Level 2'
+      );
+      await expect(page.getByTestId('knowledge-graph-export')).toHaveCount(0);
+      await expect(
+        page.getByRole('tab', { name: 'Ontology', exact: true })
+      ).toBeVisible();
+      await page.getByTestId('graph-view-menu').click();
+      await expect(
         page
-          .getByTestId('knowledge-graph-container')
-          .evaluate(
-            (element) =>
-              element.getBoundingClientRect().right <= window.innerWidth + 1
+          .getByTestId('graph-view-settings')
+          .getByRole('heading', { name: 'View', exact: true })
+      ).toHaveCSS('font-size', '14px');
+      await expect(page.getByTestId('graph-layout-chooser')).toContainText(
+        'Connection lanes'
+      );
+      await expect(page.getByTestId('graph-label-chooser')).toContainText(
+        'Auto labels'
+      );
+      await expect(page.getByRole('menuitemcheckbox')).toHaveCount(0);
+      await expect(page.getByTestId('knowledge-graph-export')).toBeVisible();
+    }
+  );
+
+  test(
+    'narrow layouts, 200 percent zoom, dark mode and reduced motion keep controls usable',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.setViewportSize({ width: 1000, height: 1000 });
+      await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+      await page.addInitScript(() => localStorage.setItem('ui-theme', 'dark'));
+      await mockGraph(page);
+      await open(page);
+      await expect(page.getByTestId('exit-full-screen')).toBeVisible();
+      await page.evaluate(() => {
+        document.documentElement.style.zoom = '2';
+      });
+      const toolbar = page.getByTestId('knowledge-graph-controls');
+      await expect
+        .poll(() =>
+          toolbar.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth + 1
           )
-      )
-      .toBe(true);
-    for (const id of ['graph-mode-chooser', 'level-chooser', 'graph-view-menu'])
-      await expect(page.getByTestId(id)).toBeVisible();
-    await page.getByTestId('level-chooser').getByRole('button').focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(3);
-    await page.keyboard.press('Escape');
-    await page.getByTestId('graph-view-menu').focus();
-    await page.keyboard.press('Enter');
-    await page.getByTestId('graph-label-chooser').getByRole('button').focus();
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('End');
-    await expect(
-      page.getByRole('option', { name: 'No labels', exact: true })
-    ).toBeFocused();
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Escape');
-    // Dark mode is now gated on AI app mode (theme-provider line 88 forces
-    // 'light' in classic mode). The ui-theme + colorScheme preseed stays as
-    // behavioural coverage for the theme-provider, but the html.dark-mode
-    // class assertion is dropped because classic mode is deliberately
-    // light-only; keeping the colorScheme emulation here still catches
-    // reduced-motion / canvas-tint regressions.
-    await expect(page.getByTestId('node-Orders')).toHaveCSS(
-      'transition-duration',
-      '0s'
-    );
-    await expect
-      .poll(() =>
-        page.getByTestId('knowledge-graph-container').evaluate((element) => {
-          const canvas = element.querySelector(
-            '[data-testid="knowledge-graph-canvas"]'
-          );
+        )
+        .toBe(true);
+      await expect
+        .poll(() =>
+          page
+            .getByTestId('knowledge-graph-container')
+            .evaluate(
+              (element) =>
+                element.getBoundingClientRect().right <= window.innerWidth + 1
+            )
+        )
+        .toBe(true);
+      for (const id of [
+        'graph-mode-chooser',
+        'level-chooser',
+        'graph-view-menu',
+      ])
+        await expect(page.getByTestId(id)).toBeVisible();
+      await page.getByTestId('level-chooser').getByRole('button').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(
+        3
+      );
+      await page.keyboard.press('Escape');
+      await page.getByTestId('graph-view-menu').focus();
+      await page.keyboard.press('Enter');
+      await page.getByTestId('graph-label-chooser').getByRole('button').focus();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('End');
+      await expect(
+        page.getByRole('option', { name: 'No labels', exact: true })
+      ).toBeFocused();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Escape');
+      // Dark mode is now gated on AI app mode (theme-provider line 88 forces
+      // 'light' in classic mode). The ui-theme + colorScheme preseed stays as
+      // behavioural coverage for the theme-provider, but the html.dark-mode
+      // class assertion is dropped because classic mode is deliberately
+      // light-only; keeping the colorScheme emulation here still catches
+      // reduced-motion / canvas-tint regressions.
+      await expect(page.getByTestId('node-Orders')).toHaveCSS(
+        'transition-duration',
+        '0s'
+      );
+      await expect
+        .poll(() =>
+          page.getByTestId('knowledge-graph-container').evaluate((element) => {
+            const canvas = element.querySelector(
+              '[data-testid="knowledge-graph-canvas"]'
+            );
 
-          return (
-            canvas !== null &&
-            canvas.getBoundingClientRect().bottom <=
-              element.getBoundingClientRect().bottom
-          );
+            return (
+              canvas !== null &&
+              canvas.getBoundingClientRect().bottom <=
+                element.getBoundingClientRect().bottom
+            );
+          })
+        )
+        .toBe(true);
+      await page.screenshot({
+        path: test.info().outputPath('controls-200-percent-dark.png'),
+      });
+      // Scroll the node, not the canvas. At 200% in a narrow viewport the canvas is
+      // taller than the viewport, so bringing the canvas into view says nothing
+      // about where inside it any given node sits. The claim under test is that
+      // the node is still reachable, and scrolling to it is how a user reaches it.
+      await page.getByTestId('node-Orders').scrollIntoViewIfNeeded();
+      await expect(page.getByTestId('node-Orders')).toBeInViewport();
+      await page.screenshot({
+        path: test.info().outputPath('graph-200-percent-dark.png'),
+      });
+    }
+  );
+
+  test(
+    'exports the level 1 entity profile as the root-only RDF scope in Turtle and JSON-LD',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await mockGraph(page);
+      await page.route('**/api/v1/rdf/graph/explore/export?**', (route) =>
+        route.fulfill({ body: 'root', contentType: 'text/plain' })
+      );
+      await open(page);
+      await chooseLevel(page, 1);
+      await expect(page.locator('[data-node-id]')).toHaveCount(4);
+      for (const [name, format] of [
+        ['SKOS / Turtle', 'turtle'],
+        ['JSON-LD', 'jsonld'],
+      ]) {
+        const request = page.waitForRequest(
+          (r) =>
+            new URL(r.url()).pathname === '/api/v1/rdf/graph/explore/export' &&
+            new URL(r.url()).searchParams.get('format') === format
+        );
+        await page.getByTestId('graph-view-menu').click();
+        await page.getByTestId('knowledge-graph-export').click();
+        await page.getByRole('menuitemradio', { name, exact: true }).click();
+        await expect(
+          page.getByRole('menuitemradio', { name: 'PNG', exact: true })
+        ).toHaveCount(0);
+        await page
+          .getByTestId('graph-layout-chooser')
+          .getByRole('button')
+          .focus();
+        await page.keyboard.press('Escape');
+        expect(new URL((await request).url()).searchParams.get('depth')).toBe(
+          '0'
+        );
+      }
+      expect(await downloadRelationships(page)).toEqual([
+        ['subject', 'predicate', 'object', 'family', 'iri'],
+        ['Orders', 'Belongs to', 'Sales schema', 'structure', 'belongsTo'],
+        ['Sales schema', 'Contains', 'Orders', 'structure', 'contains'],
+        ['Orders', 'Owned by', 'Steward', 'ownership', 'ownedBy'],
+        ['Orders', 'Has domain', 'Finance', 'governance', 'hasDomain'],
+      ]);
+    }
+  );
+
+  test(
+    'ontology view explores glossary relations, directed predicates and root-only exports',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      const graph = fixture();
+      graph.nodes.push({
+        id: 'account',
+        label: 'Account',
+        type: 'glossaryTerm',
+        fullyQualifiedName: 'Business.Account',
+      });
+      graph.edges.push(
+        {
+          from: 'direct',
+          to: 'account',
+          label: 'Mapped to',
+          relationType: 'mappedTo',
+        },
+        {
+          from: 'term',
+          to: 'account',
+          label: 'Owns',
+          relationType: 'https://business.example/owns',
+        },
+        {
+          from: 'account',
+          to: 'term',
+          label: 'Serves',
+          relationType: 'https://business.example/serves',
+        }
+      );
+      await page.route('**/api/v1/rdf/graph/explore?**', (route) =>
+        route.fulfill({
+          json: responseFor(new URL(route.request().url()), false, graph),
         })
-      )
-      .toBe(true);
-    await page.screenshot({
-      path: test.info().outputPath('controls-200-percent-dark.png'),
-    });
-    // Scroll the node, not the canvas. At 200% in a narrow viewport the canvas is
-    // taller than the viewport, so bringing the canvas into view says nothing
-    // about where inside it any given node sits. The claim under test is that
-    // the node is still reachable, and scrolling to it is how a user reaches it.
-    await page.getByTestId('node-Orders').scrollIntoViewIfNeeded();
-    await expect(page.getByTestId('node-Orders')).toBeInViewport();
-    await page.screenshot({
-      path: test.info().outputPath('graph-200-percent-dark.png'),
-    });
-  });
-
-  test('exports the level 1 entity profile as the root-only RDF scope in Turtle and JSON-LD', async ({
-    page,
-  }) => {
-    await mockGraph(page);
-    await page.route('**/api/v1/rdf/graph/explore/export?**', (route) =>
-      route.fulfill({ body: 'root', contentType: 'text/plain' })
-    );
-    await open(page);
-    await chooseLevel(page, 1);
-    await expect(page.locator('[data-node-id]')).toHaveCount(4);
-    for (const [name, format] of [
-      ['SKOS / Turtle', 'turtle'],
-      ['JSON-LD', 'jsonld'],
-    ]) {
-      const request = page.waitForRequest(
-        (r) =>
-          new URL(r.url()).pathname === '/api/v1/rdf/graph/explore/export' &&
-          new URL(r.url()).searchParams.get('format') === format
+      );
+      await page.route('**/api/v1/rdf/graph/explore/export?**', (route) =>
+        route.fulfill({ body: 'concept', contentType: 'text/plain' })
+      );
+      await open(page);
+      await chooseLevel(page, 3);
+      const query = page.waitForRequest(
+        (request) =>
+          request.url().includes('/rdf/graph/explore?') &&
+          new URL(request.url()).searchParams.get('entityType') ===
+            'glossaryTerm'
+      );
+      await chooseView(page, 'Ontology');
+      expect(new URL((await query).url()).searchParams.get('entityId')).toBe(
+        'account'
+      );
+      await expect(page.getByTestId('node-Account')).toHaveAttribute(
+        'data-level',
+        '1'
+      );
+      await expect(page.getByTestId('graph-mode')).toHaveText('Ontology');
+      await page.getByTestId('graph-open-relationships').click();
+      const details = page.getByTestId('graph-details');
+      const serves = details.getByRole('row').filter({ hasText: 'Serves' });
+      await serves.focus();
+      await page.keyboard.press('Enter');
+      const inspector = page.getByTestId('graph-inspector');
+      await expect(inspector.getByRole('heading')).toHaveText('Serves');
+      await expect(inspector).toContainText('https://business.example/serves');
+      await expect(
+        inspector.getByRole('link', { name: 'Account', exact: true })
+      ).toHaveAttribute('href', /Business.Account/);
+      await expect(inspector).not.toContainText('Derived relationship');
+      await inspector
+        .getByRole('button', { name: 'Close', exact: true })
+        .click();
+      await details.getByRole('button', { name: 'Close', exact: true }).click();
+      await chooseLevel(page, 1);
+      // Level 1 includes mapped assets; neighbouring glossary terms wait for level 2.
+      await expect(page.locator('[data-node-id]')).toHaveCount(2);
+      await expect(page.locator('[data-edge-id]')).toHaveCount(1);
+      await expect(page.getByTestId('node-Customers')).toBeVisible();
+      await expect(page.getByTestId('node-Revenue')).toHaveCount(0);
+      const exportRequest = page.waitForRequest((request) =>
+        request.url().includes('/rdf/graph/explore/export?')
       );
       await page.getByTestId('graph-view-menu').click();
       await page.getByTestId('knowledge-graph-export').click();
-      await page.getByRole('menuitemradio', { name, exact: true }).click();
-      await expect(
-        page.getByRole('menuitemradio', { name: 'PNG', exact: true })
-      ).toHaveCount(0);
       await page
-        .getByTestId('graph-layout-chooser')
-        .getByRole('button')
-        .focus();
-      await page.keyboard.press('Escape');
-      expect(new URL((await request).url()).searchParams.get('depth')).toBe(
-        '0'
+        .getByRole('menuitemradio', { name: 'JSON-LD', exact: true })
+        .click();
+      const exported = new URL((await exportRequest).url());
+      expect(exported.searchParams.get('entityId')).toBe('account');
+      expect(exported.searchParams.get('depth')).toBe('0');
+    }
+  );
+
+  test(
+    '300 columns stay discoverable through groups, Find, searchable lists and coverage',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.setViewportSize({ width: 1680, height: 1080 });
+      const graph = fixture();
+      const root = table.entityResponseData.id;
+      const fqn = table.entityResponseData.fullyQualifiedName;
+      for (const [type, relationType, label] of [
+        ['tag', 'hasTag', 'Has tag'],
+        ['user', 'followedBy', 'Followed by'],
+        ['query', 'referencedBy', 'Referenced by'],
+      ]) {
+        for (let index = 0; index < 3; index++) {
+          const id = type + '-' + index;
+          graph.nodes.push({ id, type, label: type + ' ' + index });
+          graph.edges.push({ from: root, to: id, label, relationType });
+        }
+      }
+      graph.nodes.push(
+        { id: 'tier', type: 'tag', label: 'Tier 1' },
+        { id: 'certification', type: 'certification', label: 'Gold' }
       );
-    }
-    expect(await downloadRelationships(page)).toEqual([
-      ['subject', 'predicate', 'object', 'family', 'iri'],
-      ['Orders', 'Belongs to', 'Sales schema', 'structure', 'belongsTo'],
-      ['Sales schema', 'Contains', 'Orders', 'structure', 'contains'],
-      ['Orders', 'Owned by', 'Steward', 'ownership', 'ownedBy'],
-      ['Orders', 'Has domain', 'Finance', 'governance', 'hasDomain'],
-    ]);
-  });
-
-  test('ontology view explores glossary relations, directed predicates and root-only exports', async ({
-    page,
-  }) => {
-    const graph = fixture();
-    graph.nodes.push({
-      id: 'account',
-      label: 'Account',
-      type: 'glossaryTerm',
-      fullyQualifiedName: 'Business.Account',
-    });
-    graph.edges.push(
-      {
-        from: 'direct',
-        to: 'account',
-        label: 'Mapped to',
-        relationType: 'mappedTo',
-      },
-      {
-        from: 'term',
-        to: 'account',
-        label: 'Owns',
-        relationType: 'https://business.example/owns',
-      },
-      {
-        from: 'account',
-        to: 'term',
-        label: 'Serves',
-        relationType: 'https://business.example/serves',
-      }
-    );
-    await page.route('**/api/v1/rdf/graph/explore?**', (route) =>
-      route.fulfill({
-        json: responseFor(new URL(route.request().url()), false, graph),
-      })
-    );
-    await page.route('**/api/v1/rdf/graph/explore/export?**', (route) =>
-      route.fulfill({ body: 'concept', contentType: 'text/plain' })
-    );
-    await open(page);
-    await chooseLevel(page, 3);
-    const query = page.waitForRequest(
-      (request) =>
-        request.url().includes('/rdf/graph/explore?') &&
-        new URL(request.url()).searchParams.get('entityType') === 'glossaryTerm'
-    );
-    await chooseView(page, 'Ontology');
-    expect(new URL((await query).url()).searchParams.get('entityId')).toBe(
-      'account'
-    );
-    await expect(page.getByTestId('node-Account')).toHaveAttribute(
-      'data-level',
-      '1'
-    );
-    await expect(page.getByTestId('graph-mode')).toHaveText('Ontology');
-    await page.getByTestId('graph-open-relationships').click();
-    const details = page.getByTestId('graph-details');
-    const serves = details.getByRole('row').filter({ hasText: 'Serves' });
-    await serves.focus();
-    await page.keyboard.press('Enter');
-    const inspector = page.getByTestId('graph-inspector');
-    await expect(inspector.getByRole('heading')).toHaveText('Serves');
-    await expect(inspector).toContainText('https://business.example/serves');
-    await expect(
-      inspector.getByRole('link', { name: 'Account', exact: true })
-    ).toHaveAttribute('href', /Business.Account/);
-    await expect(inspector).not.toContainText('Derived relationship');
-    await inspector.getByRole('button', { name: 'Close', exact: true }).click();
-    await details.getByRole('button', { name: 'Close', exact: true }).click();
-    await chooseLevel(page, 1);
-    // Level 1 includes mapped assets; neighbouring glossary terms wait for level 2.
-    await expect(page.locator('[data-node-id]')).toHaveCount(2);
-    await expect(page.locator('[data-edge-id]')).toHaveCount(1);
-    await expect(page.getByTestId('node-Customers')).toBeVisible();
-    await expect(page.getByTestId('node-Revenue')).toHaveCount(0);
-    const exportRequest = page.waitForRequest((request) =>
-      request.url().includes('/rdf/graph/explore/export?')
-    );
-    await page.getByTestId('graph-view-menu').click();
-    await page.getByTestId('knowledge-graph-export').click();
-    await page
-      .getByRole('menuitemradio', { name: 'JSON-LD', exact: true })
-      .click();
-    const exported = new URL((await exportRequest).url());
-    expect(exported.searchParams.get('entityId')).toBe('account');
-    expect(exported.searchParams.get('depth')).toBe('0');
-  });
-
-  test('300 columns stay discoverable through groups, Find, searchable lists and coverage', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1680, height: 1080 });
-    const graph = fixture();
-    const root = table.entityResponseData.id;
-    const fqn = table.entityResponseData.fullyQualifiedName;
-    for (const [type, relationType, label] of [
-      ['tag', 'hasTag', 'Has tag'],
-      ['user', 'followedBy', 'Followed by'],
-      ['query', 'referencedBy', 'Referenced by'],
-    ]) {
-      for (let index = 0; index < 3; index++) {
-        const id = type + '-' + index;
-        graph.nodes.push({ id, type, label: type + ' ' + index });
-        graph.edges.push({ from: root, to: id, label, relationType });
-      }
-    }
-    graph.nodes.push(
-      { id: 'tier', type: 'tag', label: 'Tier 1' },
-      { id: 'certification', type: 'certification', label: 'Gold' }
-    );
-    graph.edges.push(
-      { from: root, to: 'tier', label: 'Has tier', relationType: 'hasTier' },
-      {
-        from: root,
-        to: 'certification',
-        label: 'Certified as',
-        relationType: 'certifiedAs',
-      }
-    );
-    const columns = Array.from({ length: 300 }, (_, index) => ({
-      name: 'column_' + String(index).padStart(3, '0'),
-      dataType: 'VARCHAR',
-      fullyQualifiedName: fqn + '.column_' + String(index).padStart(3, '0'),
-      tags:
-        index === 0
-          ? [
-              {
-                tagFQN: 'Business.Revenue',
-                source: 'Glossary',
-                name: 'Revenue',
-              },
-              {
-                tagFQN: 'PII.Sensitive',
-                source: 'Classification',
-                name: 'Sensitive',
-              },
-            ]
-          : [],
-    }));
-    columns.forEach((column, index) => {
-      const id = 'column-' + index;
-      graph.nodes.push({
-        id,
-        label: column.fullyQualifiedName,
-        fullyQualifiedName: column.fullyQualifiedName,
-        type: 'column',
-      });
-      graph.edges.push({
-        from: root,
-        to: id,
-        label: 'Has column',
-        relationType: 'hasColumn',
-      });
-    });
-    graph.edges.push({
-      from: 'column-0',
-      to: 'term',
-      label: 'Has glossary term',
-      relationType: 'hasGlossaryTerm',
-    });
-    await page.route('**/api/v1/rdf/graph/explore?**', (route) =>
-      route.fulfill({
-        json: responseFor(new URL(route.request().url()), false, graph),
-      })
-    );
-    await page.route('**/api/v1/tables/*/columns?**', (route) =>
-      route.fulfill({ json: { data: columns, paging: { total: 300 } } })
-    );
-    await open(page);
-    await chooseLevel(page, 3);
-    await expect(page.locator('[data-node-id]')).toHaveCount(14);
-    await expect(page.locator('[data-edge-id]')).toHaveCount(324);
-    await expect(page.getByTestId('graph-open-columns')).toContainText('300');
-    await expect(page.locator('.kg-node-group')).toHaveCount(4);
-    await expect(page.getByTestId('node-Tier 1')).toHaveCount(1);
-    await expect(page.getByTestId('node-Gold')).toHaveCount(1);
-    await expect(page.getByTestId('graph-entity-header')).toHaveCount(0);
-    await expect(page.getByText('column_002', { exact: true })).toBeVisible();
-    await page.screenshot({
-      path: test.info().outputPath('balanced-300-columns.png'),
-    });
-    const group = page
-      .locator('.kg-node-group')
-      .filter({ has: page.getByTestId('node-column') });
-    await group
-      .getByRole('button', { name: 'Expand group', exact: true })
-      .click();
-    await expect(page.locator('[data-node-id]')).toHaveCount(20);
-    await expect(
-      group.getByRole('button', { name: 'Collapse group', exact: true })
-    ).toBeVisible();
-    const bundleInspector = page.getByTestId('graph-inspector');
-    await expect(bundleInspector).toContainText('Has column');
-    await expect
-      .poll(async () => {
-        const canvas = await page
-          .getByTestId('knowledge-graph-canvas')
-          .boundingBox();
-        const inspector = await bundleInspector.boundingBox();
-        if (!canvas || !inspector) return Number.POSITIVE_INFINITY;
-
-        return Math.max(
-          Math.abs(canvas.y - inspector.y),
-          Math.abs(canvas.x + canvas.width - inspector.x)
-        );
-      })
-      .toBeLessThan(2);
-    await expect(page.getByTestId('graph-footer')).toBeInViewport();
-    await bundleInspector
-      .getByRole('button', { name: 'View in list', exact: true })
-      .click();
-    await expect(page.getByTestId('graph-details')).toContainText(
-      '300 results in this scope'
-    );
-    await page
-      .getByTestId('graph-details')
-      .getByRole('button', { name: 'Close', exact: true })
-      .click();
-    await bundleInspector
-      .getByRole('button', {
-        name: 'Orders Has column column_000',
-        exact: true,
-      })
-      .click();
-    await expect(
-      bundleInspector.getByTestId('relationship-predicate')
-    ).toHaveText('hasColumn');
-    await expect(
-      bundleInspector.getByRole('link', { name: 'Orders', exact: true })
-    ).toBeVisible();
-    await bundleInspector
-      .getByRole('button', { name: 'Close', exact: true })
-      .click();
-    await page.getByTestId('graph-collapse-groups').click();
-    await expect(page.locator('[data-node-id]')).toHaveCount(14);
-    const exported = await downloadRelationships(page);
-    expect(exported).toHaveLength(325);
-    expect(exported).toContainEqual([
-      'Orders',
-      'Has column',
-      'column_299',
-      'structure',
-      'hasColumn',
-    ]);
-    await page.getByTestId('graph-open-columns').click();
-    const details = page.getByTestId('graph-details');
-    await expect(
-      details.getByRole('row').filter({ hasText: 'column_000' })
-    ).toContainText('Revenue');
-    await expect(
-      details.getByRole('row').filter({ hasText: 'column_000' })
-    ).toContainText('Sensitive');
-    await details.getByRole('button', { name: /Show 40 more/ }).click();
-    await expect(
-      details.getByRole('row').filter({ hasText: 'column_040' })
-    ).toBeVisible();
-    await details
-      .getByRole('textbox', { name: 'Search', exact: true })
-      .fill('column_299');
-    await expect(
-      details.getByRole('row').filter({ hasText: 'column_299' })
-    ).toBeVisible();
-    await details
-      .getByRole('tab', { name: 'Relationships', exact: true })
-      .click();
-    await details
-      .getByRole('textbox', { name: 'Search', exact: true })
-      .fill('column_299');
-    await details.getByRole('row').filter({ hasText: 'Has column' }).click();
-    await expect(page.getByTestId('graph-inspector')).toContainText(
-      'Has column'
-    );
-    await expect(page.getByTestId('graph-inspector')).toContainText(
-      'column_299'
-    );
-    await expect(page.getByTestId('level-chooser')).toBeInViewport();
-    await expect(
-      page.getByTestId('graph-inspector').getByRole('heading')
-    ).toBeInViewport();
-    await page.screenshot({
-      path: test.info().outputPath('relationship-inspector.png'),
-    });
-    await page
-      .getByTestId('graph-inspector')
-      .getByRole('button', { name: 'Close', exact: true })
-      .click();
-    await details.getByRole('tab', { name: 'Gaps', exact: true }).click();
-    // Post-R7 Gaps rework: the details table filters to unmapped-only rows and
-    // the former coverage-mode toggle (Show on canvas → Highlight mapping gaps
-    // / Not mapped) is gone — the Gaps tab is self-sufficient now. Just assert
-    // the drawer still has rows, then close it.
-    await expect(details.getByRole('row')).not.toHaveCount(0);
-    await details.getByRole('button', { name: 'Close', exact: true }).click();
-    // Filters tray + Clear-Filters button are gone with the toolbar refactor;
-    // the preceding coverage-mode toggles never persist, so level/entity
-    // counts are already at their default here.
-    await expect(page.getByTestId('level-chooser')).toContainText(
-      '3 · Extended'
-    );
-    await page
-      .getByRole('combobox', { name: 'Find in graph' })
-      .fill('column_299');
-    await page.getByRole('option', { name: 'column_299', exact: true }).click();
-    await expect(page.getByTestId('node-column_299')).toBeFocused();
-    await expect(page.getByTestId('node-column_299')).toBeInViewport();
-    // R9 drawer redesign renamed the footer CTA 'Open entity page' → 'Open
-    // asset page' (label.kg-open-asset-page); the href shape is unchanged.
-    await expect(
-      page
-        .getByTestId('graph-inspector')
-        .getByRole('link', { name: 'Open asset page', exact: true })
-    ).toHaveAttribute('href', /\/table\//);
-    await expect(page.locator('[data-node-id]')).toHaveCount(20);
-    await expect(page.locator('[data-edge-id]')).toHaveCount(324);
-    await page.getByTestId('graph-collapse-groups').click();
-    await expect(page.locator('[data-node-id]')).toHaveCount(14);
-    await expect(page.getByTestId('node-column')).toBeInViewport();
-    await expect(page.getByTestId('graph-inspector')).toContainText(
-      'column_299'
-    );
-    await page
-      .getByTestId('knowledge-graph-canvas')
-      .click({ position: { x: 10, y: 10 } });
-    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
-      ''
-    );
-  });
-
-  test('bundles every repeated predicate: business terms, tags, owners of different kinds and mixed downstream assets', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1680, height: 1080 });
-    const graph = fixture();
-    const root = table.entityResponseData.id;
-    for (let index = 0; index < 5; index++) {
-      const id = 'concept-' + index;
-      graph.nodes.push({ id, label: 'Concept ' + index, type: 'glossaryTerm' });
-      // The same business term arrives twice, as a glossary term and as a tag.
       graph.edges.push(
+        { from: root, to: 'tier', label: 'Has tier', relationType: 'hasTier' },
         {
           from: root,
+          to: 'certification',
+          label: 'Certified as',
+          relationType: 'certifiedAs',
+        }
+      );
+      const columns = Array.from({ length: 300 }, (_, index) => ({
+        name: 'column_' + String(index).padStart(3, '0'),
+        dataType: 'VARCHAR',
+        fullyQualifiedName: fqn + '.column_' + String(index).padStart(3, '0'),
+        tags:
+          index === 0
+            ? [
+                {
+                  tagFQN: 'Business.Revenue',
+                  source: 'Glossary',
+                  name: 'Revenue',
+                },
+                {
+                  tagFQN: 'PII.Sensitive',
+                  source: 'Classification',
+                  name: 'Sensitive',
+                },
+              ]
+            : [],
+      }));
+      columns.forEach((column, index) => {
+        const id = 'column-' + index;
+        graph.nodes.push({
+          id,
+          label: column.fullyQualifiedName,
+          fullyQualifiedName: column.fullyQualifiedName,
+          type: 'column',
+        });
+        graph.edges.push({
+          from: root,
           to: id,
-          label: 'Has glossary term',
-          relationType: 'hasGlossaryTerm',
-        },
-        { from: root, to: id, label: 'Has tag', relationType: 'hasTag' }
+          label: 'Has column',
+          relationType: 'hasColumn',
+        });
+      });
+      graph.edges.push({
+        from: 'column-0',
+        to: 'term',
+        label: 'Has glossary term',
+        relationType: 'hasGlossaryTerm',
+      });
+      await page.route('**/api/v1/rdf/graph/explore?**', (route) =>
+        route.fulfill({
+          json: responseFor(new URL(route.request().url()), false, graph),
+        })
+      );
+      await page.route('**/api/v1/tables/*/columns?**', (route) =>
+        route.fulfill({ json: { data: columns, paging: { total: 300 } } })
+      );
+      await open(page);
+      await chooseLevel(page, 3);
+      await expect(page.locator('[data-node-id]')).toHaveCount(14);
+      await expect(page.locator('[data-edge-id]')).toHaveCount(324);
+      await expect(page.getByTestId('graph-open-columns')).toContainText('300');
+      await expect(page.locator('.kg-node-group')).toHaveCount(4);
+      await expect(page.getByTestId('node-Tier 1')).toHaveCount(1);
+      await expect(page.getByTestId('node-Gold')).toHaveCount(1);
+      await expect(page.getByTestId('graph-entity-header')).toHaveCount(0);
+      await expect(page.getByText('column_002', { exact: true })).toBeVisible();
+      await page.screenshot({
+        path: test.info().outputPath('balanced-300-columns.png'),
+      });
+      const group = page
+        .locator('.kg-node-group')
+        .filter({ has: page.getByTestId('node-column') });
+      await group
+        .getByRole('button', { name: 'Expand group', exact: true })
+        .click();
+      await expect(page.locator('[data-node-id]')).toHaveCount(20);
+      await expect(
+        group.getByRole('button', { name: 'Collapse group', exact: true })
+      ).toBeVisible();
+      const bundleInspector = page.getByTestId('graph-inspector');
+      await expect(bundleInspector).toContainText('Has column');
+      await expect
+        .poll(async () => {
+          const canvas = await page
+            .getByTestId('knowledge-graph-canvas')
+            .boundingBox();
+          const inspector = await bundleInspector.boundingBox();
+          if (!canvas || !inspector) return Number.POSITIVE_INFINITY;
+
+          return Math.max(
+            Math.abs(canvas.y - inspector.y),
+            Math.abs(canvas.x + canvas.width - inspector.x)
+          );
+        })
+        .toBeLessThan(2);
+      await expect(page.getByTestId('graph-footer')).toBeInViewport();
+      await bundleInspector
+        .getByRole('button', { name: 'View in list', exact: true })
+        .click();
+      await expect(page.getByTestId('graph-details')).toContainText(
+        '300 results in this scope'
+      );
+      await page
+        .getByTestId('graph-details')
+        .getByRole('button', { name: 'Close', exact: true })
+        .click();
+      await bundleInspector
+        .getByRole('button', {
+          name: 'Orders Has column column_000',
+          exact: true,
+        })
+        .click();
+      await expect(
+        bundleInspector.getByTestId('relationship-predicate')
+      ).toHaveText('hasColumn');
+      await expect(
+        bundleInspector.getByRole('link', { name: 'Orders', exact: true })
+      ).toBeVisible();
+      await bundleInspector
+        .getByRole('button', { name: 'Close', exact: true })
+        .click();
+      await page.getByTestId('graph-collapse-groups').click();
+      await expect(page.locator('[data-node-id]')).toHaveCount(14);
+      const exported = await downloadRelationships(page);
+      expect(exported).toHaveLength(325);
+      expect(exported).toContainEqual([
+        'Orders',
+        'Has column',
+        'column_299',
+        'structure',
+        'hasColumn',
+      ]);
+      await page.getByTestId('graph-open-columns').click();
+      const details = page.getByTestId('graph-details');
+      await expect(
+        details.getByRole('row').filter({ hasText: 'column_000' })
+      ).toContainText('Revenue');
+      await expect(
+        details.getByRole('row').filter({ hasText: 'column_000' })
+      ).toContainText('Sensitive');
+      await details.getByRole('button', { name: /Show 40 more/ }).click();
+      await expect(
+        details.getByRole('row').filter({ hasText: 'column_040' })
+      ).toBeVisible();
+      await details
+        .getByRole('textbox', { name: 'Search', exact: true })
+        .fill('column_299');
+      await expect(
+        details.getByRole('row').filter({ hasText: 'column_299' })
+      ).toBeVisible();
+      await details
+        .getByRole('tab', { name: 'Relationships', exact: true })
+        .click();
+      await details
+        .getByRole('textbox', { name: 'Search', exact: true })
+        .fill('column_299');
+      await details.getByRole('row').filter({ hasText: 'Has column' }).click();
+      await expect(page.getByTestId('graph-inspector')).toContainText(
+        'Has column'
+      );
+      await expect(page.getByTestId('graph-inspector')).toContainText(
+        'column_299'
+      );
+      await expect(page.getByTestId('level-chooser')).toBeInViewport();
+      await expect(
+        page.getByTestId('graph-inspector').getByRole('heading')
+      ).toBeInViewport();
+      await page.screenshot({
+        path: test.info().outputPath('relationship-inspector.png'),
+      });
+      await page
+        .getByTestId('graph-inspector')
+        .getByRole('button', { name: 'Close', exact: true })
+        .click();
+      await details.getByRole('tab', { name: 'Gaps', exact: true }).click();
+      // Post-R7 Gaps rework: the details table filters to unmapped-only rows and
+      // the former coverage-mode toggle (Show on canvas → Highlight mapping gaps
+      // / Not mapped) is gone — the Gaps tab is self-sufficient now. Just assert
+      // the drawer still has rows, then close it.
+      await expect(details.getByRole('row')).not.toHaveCount(0);
+      await details.getByRole('button', { name: 'Close', exact: true }).click();
+      // Filters tray + Clear-Filters button are gone with the toolbar refactor;
+      // the preceding coverage-mode toggles never persist, so level/entity
+      // counts are already at their default here.
+      await expect(page.getByTestId('level-chooser')).toContainText(
+        '3 · Extended'
+      );
+      await page
+        .getByRole('combobox', { name: 'Find in graph' })
+        .fill('column_299');
+      await page
+        .getByRole('option', { name: 'column_299', exact: true })
+        .click();
+      await expect(page.getByTestId('node-column_299')).toBeFocused();
+      await expect(page.getByTestId('node-column_299')).toBeInViewport();
+      // R9 drawer redesign renamed the footer CTA 'Open entity page' → 'Open
+      // asset page' (label.kg-open-asset-page); the href shape is unchanged.
+      await expect(
+        page
+          .getByTestId('graph-inspector')
+          .getByRole('link', { name: 'Open asset page', exact: true })
+      ).toHaveAttribute('href', /\/table\//);
+      await expect(page.locator('[data-node-id]')).toHaveCount(20);
+      await expect(page.locator('[data-edge-id]')).toHaveCount(324);
+      await page.getByTestId('graph-collapse-groups').click();
+      await expect(page.locator('[data-node-id]')).toHaveCount(14);
+      await expect(page.getByTestId('node-column')).toBeInViewport();
+      await expect(page.getByTestId('graph-inspector')).toContainText(
+        'column_299'
+      );
+      await page
+        .getByTestId('knowledge-graph-canvas')
+        .click({ position: { x: 10, y: 10 } });
+      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+        ''
       );
     }
-    graph.nodes.push(
-      { id: 'tag-person', label: 'Person', type: 'tag' },
-      { id: 'tag-channels', label: 'Channels', type: 'tag' },
-      { id: 'tier', label: 'Tier 4', type: 'tag' },
-      { id: 'finance-team', label: 'Finance team', type: 'team' },
-      { id: 'pere', label: 'Pere Miquel Brull', type: 'user' },
-      {
-        id: 'model-accounts',
-        label: 'AccountsModel',
-        type: 'dashboardDataModel',
-      },
-      {
-        id: 'model-sales',
-        label: 'sales_datamart',
-        type: 'dashboardDataModel',
-      },
-      { id: 'view', label: 'new_view', type: 'table' },
-      { id: 'watcher', label: 'Watcher', type: 'user' },
-      { id: 'mention', label: 'Fix the schema', type: 'task' }
-    );
-    graph.edges.push(
-      ...['tag-person', 'tag-channels', 'tier'].map((to) => ({
-        from: root,
-        to,
-        label: 'Has tag',
-        relationType: 'hasTag',
-      })),
-      { from: root, to: 'tier', label: 'Has tier', relationType: 'hasTier' },
-      ...['finance-team', 'pere'].map((from) => ({
-        from,
-        to: root,
-        label: 'Owns',
-        relationType: 'owns',
-      })),
-      ...['model-accounts', 'model-sales', 'view'].map((to) => ({
-        from: root,
-        to,
-        label: 'Downstream',
-        relationType: 'downstream',
-      })),
-      // A follow returned from both ends, and a task mention: neither may be
-      // counted as ownership or as business meaning.
-      {
-        from: root,
-        to: 'watcher',
-        label: 'Has follower',
-        relationType: 'hasFollower',
-      },
-      { from: 'watcher', to: root, label: 'Follows', relationType: 'follows' },
-      {
-        from: root,
-        to: 'mention',
-        label: 'Mentioned in',
-        relationType: 'mentionedIn',
+  );
+
+  test(
+    'bundles every repeated predicate: business terms, tags, owners of different kinds and mixed downstream assets',
+    migratedTo.browser(
+      'src/test/browser/knowledge-graph/KnowledgeGraph.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.setViewportSize({ width: 1680, height: 1080 });
+      const graph = fixture();
+      const root = table.entityResponseData.id;
+      for (let index = 0; index < 5; index++) {
+        const id = 'concept-' + index;
+        graph.nodes.push({
+          id,
+          label: 'Concept ' + index,
+          type: 'glossaryTerm',
+        });
+        // The same business term arrives twice, as a glossary term and as a tag.
+        graph.edges.push(
+          {
+            from: root,
+            to: id,
+            label: 'Has glossary term',
+            relationType: 'hasGlossaryTerm',
+          },
+          { from: root, to: id, label: 'Has tag', relationType: 'hasTag' }
+        );
       }
-    );
-    await page.route('**/api/v1/rdf/graph/explore?**', (route) =>
-      route.fulfill({
-        json: responseFor(new URL(route.request().url()), false, graph),
-      })
-    );
-    await open(page);
-    const bundle = (name: string) =>
-      page.locator('.kg-node-group').filter({ hasText: name });
+      graph.nodes.push(
+        { id: 'tag-person', label: 'Person', type: 'tag' },
+        { id: 'tag-channels', label: 'Channels', type: 'tag' },
+        { id: 'tier', label: 'Tier 4', type: 'tag' },
+        { id: 'finance-team', label: 'Finance team', type: 'team' },
+        { id: 'pere', label: 'Pere Miquel Brull', type: 'user' },
+        {
+          id: 'model-accounts',
+          label: 'AccountsModel',
+          type: 'dashboardDataModel',
+        },
+        {
+          id: 'model-sales',
+          label: 'sales_datamart',
+          type: 'dashboardDataModel',
+        },
+        { id: 'view', label: 'new_view', type: 'table' },
+        { id: 'watcher', label: 'Watcher', type: 'user' },
+        { id: 'mention', label: 'Fix the schema', type: 'task' }
+      );
+      graph.edges.push(
+        ...['tag-person', 'tag-channels', 'tier'].map((to) => ({
+          from: root,
+          to,
+          label: 'Has tag',
+          relationType: 'hasTag',
+        })),
+        { from: root, to: 'tier', label: 'Has tier', relationType: 'hasTier' },
+        ...['finance-team', 'pere'].map((from) => ({
+          from,
+          to: root,
+          label: 'Owns',
+          relationType: 'owns',
+        })),
+        ...['model-accounts', 'model-sales', 'view'].map((to) => ({
+          from: root,
+          to,
+          label: 'Downstream',
+          relationType: 'downstream',
+        })),
+        // A follow returned from both ends, and a task mention: neither may be
+        // counted as ownership or as business meaning.
+        {
+          from: root,
+          to: 'watcher',
+          label: 'Has follower',
+          relationType: 'hasFollower',
+        },
+        {
+          from: 'watcher',
+          to: root,
+          label: 'Follows',
+          relationType: 'follows',
+        },
+        {
+          from: root,
+          to: 'mention',
+          label: 'Mentioned in',
+          relationType: 'mentionedIn',
+        }
+      );
+      await page.route('**/api/v1/rdf/graph/explore?**', (route) =>
+        route.fulfill({
+          json: responseFor(new URL(route.request().url()), false, graph),
+        })
+      );
+      await open(page);
+      const bundle = (name: string) =>
+        page.locator('.kg-node-group').filter({ hasText: name });
 
-    await expect(page.locator('.kg-node-group')).toHaveCount(4);
-    await expect(bundle('Glossary Terms')).toHaveCount(1);
-    await expect(bundle('Tags')).toHaveCount(1);
-    await expect(bundle('People')).toHaveCount(1);
-    await expect(bundle('Data Assets')).toHaveCount(1);
-    await expect(bundle('People')).toContainText('Finance team');
-    await expect(bundle('People')).toContainText('Pere Miquel Brull');
-    // Tier is a distinguished tag and keeps the card of its own it always had.
-    await expect(page.getByTestId('node-Tier 4')).toHaveCount(1);
-    await expect(page.locator('[data-node-id]')).toHaveCount(12);
-    await expect(page.locator('[data-edge-id]')).toHaveCount(33);
-    await expect(page.getByTestId('graph-footer')).toContainText(
-      '8 individual · 14 bundled into 4 groups'
-    );
-    await page.screenshot({
-      path: test.info().outputPath('balanced-repeat-bundles.png'),
-    });
+      await expect(page.locator('.kg-node-group')).toHaveCount(4);
+      await expect(bundle('Glossary Terms')).toHaveCount(1);
+      await expect(bundle('Tags')).toHaveCount(1);
+      await expect(bundle('People')).toHaveCount(1);
+      await expect(bundle('Data Assets')).toHaveCount(1);
+      await expect(bundle('People')).toContainText('Finance team');
+      await expect(bundle('People')).toContainText('Pere Miquel Brull');
+      // Tier is a distinguished tag and keeps the card of its own it always had.
+      await expect(page.getByTestId('node-Tier 4')).toHaveCount(1);
+      await expect(page.locator('[data-node-id]')).toHaveCount(12);
+      await expect(page.locator('[data-edge-id]')).toHaveCount(33);
+      await expect(page.getByTestId('graph-footer')).toContainText(
+        '8 individual · 14 bundled into 4 groups'
+      );
+      await page.screenshot({
+        path: test.info().outputPath('balanced-repeat-bundles.png'),
+      });
 
-    // A follow returned from both ends counts once, in one family — and a task
-    // mention is activity, not business meaning, so the ontology filter stays
-    // about concepts.
-    await page.getByTestId('knowledge-graph-legend-toggle').click();
+      // A follow returned from both ends counts once, in one family — and a task
+      // mention is activity, not business meaning, so the ontology filter stays
+      // about concepts.
+      await page.getByTestId('knowledge-graph-legend-toggle').click();
 
-    await expect(page.getByTestId('legend-count-ownership')).toHaveText('3');
-    await expect(page.getByTestId('legend-count-other')).toHaveText('5');
-    await expect(page.getByTestId('legend-count-ontology')).toHaveText('7');
+      await expect(page.getByTestId('legend-count-ownership')).toHaveText('3');
+      await expect(page.getByTestId('legend-count-other')).toHaveText('5');
+      await expect(page.getByTestId('legend-count-ontology')).toHaveText('7');
 
-    await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
 
-    await expect(page.getByTestId('knowledge-graph-legend-items')).toHaveCount(
-      0
-    );
+      await expect(
+        page.getByTestId('knowledge-graph-legend-items')
+      ).toHaveCount(0);
 
-    const inspector = page.getByTestId('graph-inspector');
-    const selectBundle = (name: string) =>
-      page.getByRole('button', { name: new RegExp('^' + name + ',') });
-    await selectBundle('Glossary Terms').click();
+      const inspector = page.getByTestId('graph-inspector');
+      const selectBundle = (name: string) =>
+        page.getByRole('button', { name: new RegExp('^' + name + ',') });
+      await selectBundle('Glossary Terms').click();
 
-    await expect(inspector.getByRole('heading')).toHaveText(
-      'Has glossary term'
-    );
-    // Bundle header subtitle is `Grouped · <count> relationships · <family>`
-    // post-R9 (previously 'N individual relationships · bundled').
-    await expect(inspector).toContainText('Grouped · 6 relationships');
-    await expect(inspector.getByTestId('relationship-predicate')).toHaveText(
-      'hasGlossaryTerm'
-    );
-    await expect(
-      inspector.getByTestId('group-relationship-summary')
-    ).toHaveText('Orders → Has glossary term → 6 Glossary Terms');
-    await inspector.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(inspector.getByRole('heading')).toHaveText(
+        'Has glossary term'
+      );
+      // Bundle header subtitle is `Grouped · <count> relationships · <family>`
+      // post-R9 (previously 'N individual relationships · bundled').
+      await expect(inspector).toContainText('Grouped · 6 relationships');
+      await expect(inspector.getByTestId('relationship-predicate')).toHaveText(
+        'hasGlossaryTerm'
+      );
+      await expect(
+        inspector.getByTestId('group-relationship-summary')
+      ).toHaveText('Orders → Has glossary term → 6 Glossary Terms');
+      await inspector
+        .getByRole('button', { name: 'Close', exact: true })
+        .click();
 
-    await selectBundle('People').click();
+      await selectBundle('People').click();
 
-    await expect(
-      inspector.getByTestId('group-relationship-summary')
-    ).toHaveText('2 People → Owns → Orders');
-    await expect(inspector.getByTestId('relationship-predicate')).toHaveText(
-      'owns'
-    );
-    await expect(
-      inspector.getByRole('button', { name: 'Finance team Owns Orders' })
-    ).toBeVisible();
-    await expect(
-      inspector.getByRole('button', { name: 'Pere Miquel Brull Owns Orders' })
-    ).toBeVisible();
-    await inspector
-      .getByRole('button', { name: 'Expand all 2 in graph', exact: true })
-      .click();
+      await expect(
+        inspector.getByTestId('group-relationship-summary')
+      ).toHaveText('2 People → Owns → Orders');
+      await expect(inspector.getByTestId('relationship-predicate')).toHaveText(
+        'owns'
+      );
+      await expect(
+        inspector.getByRole('button', { name: 'Finance team Owns Orders' })
+      ).toBeVisible();
+      await expect(
+        inspector.getByRole('button', { name: 'Pere Miquel Brull Owns Orders' })
+      ).toBeVisible();
+      await inspector
+        .getByRole('button', { name: 'Expand all 2 in graph', exact: true })
+        .click();
 
-    await expect(page.getByTestId('node-Finance team')).toBeVisible();
-    await expect(page.getByTestId('node-Pere Miquel Brull')).toBeVisible();
+      await expect(page.getByTestId('node-Finance team')).toBeVisible();
+      await expect(page.getByTestId('node-Pere Miquel Brull')).toBeVisible();
 
-    await page.getByTestId('graph-collapse-groups').click();
+      await page.getByTestId('graph-collapse-groups').click();
 
-    await expect(page.locator('[data-node-id]')).toHaveCount(12);
+      await expect(page.locator('[data-node-id]')).toHaveCount(12);
 
-    // Bundles are a view over the returned statements, never a filter on them.
-    const exported = await downloadRelationships(page);
+      // Bundles are a view over the returned statements, never a filter on them.
+      const exported = await downloadRelationships(page);
 
-    expect(exported).toHaveLength(34);
-    expect(exported).toContainEqual([
-      'Orders',
-      'Has glossary term',
-      'Concept 4',
-      'ontology',
-      'hasGlossaryTerm',
-    ]);
-    expect(exported).toContainEqual([
-      'Orders',
-      'Has tag',
-      'Concept 4',
-      'governance',
-      'hasTag',
-    ]);
-    expect(exported).toContainEqual([
-      'Finance team',
-      'Owns',
-      'Orders',
-      'ownership',
-      'owns',
-    ]);
-    expect(exported).toContainEqual([
-      'Watcher',
-      'Follows',
-      'Orders',
-      'other',
-      'follows',
-    ]);
-  });
+      expect(exported).toHaveLength(34);
+      expect(exported).toContainEqual([
+        'Orders',
+        'Has glossary term',
+        'Concept 4',
+        'ontology',
+        'hasGlossaryTerm',
+      ]);
+      expect(exported).toContainEqual([
+        'Orders',
+        'Has tag',
+        'Concept 4',
+        'governance',
+        'hasTag',
+      ]);
+      expect(exported).toContainEqual([
+        'Finance team',
+        'Owns',
+        'Orders',
+        'ownership',
+        'owns',
+      ]);
+      expect(exported).toContainEqual([
+        'Watcher',
+        'Follows',
+        'Orders',
+        'other',
+        'follows',
+      ]);
+    }
+  );
 });

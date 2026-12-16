@@ -26,7 +26,7 @@ import AsyncSelectList from './AsyncSelectList';
 
 jest.mock('lodash', () => {
   const module = jest.requireActual('lodash');
-  module.debounce = jest.fn((fn) => fn);
+  module.debounce = jest.fn((fn) => Object.assign(fn, { cancel: jest.fn() }));
 
   return module;
 });

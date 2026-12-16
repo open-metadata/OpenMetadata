@@ -3,6 +3,7 @@ package org.openmetadata.mcp;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -245,13 +246,50 @@ public class McpSdkUpgradeTest {
     List<McpSchema.Tool> tools = McpUtils.getToolProperties("json/data/mcp/tools.json");
 
     assertThat(tools)
-        .allSatisfy(
-            tool -> assertThat(tool.inputSchema()).doesNotContainKeys("description", "examples"));
+        .allSatisfy(tool -> assertThat(tool.inputSchema()).doesNotContainKey("description"));
+    assertThat(tools)
+        .filteredOn(tool -> tool.inputSchema().containsKey("examples"))
+        .extracting(McpSchema.Tool::name)
+        .containsExactly("search_metadata");
+    assertThat(tools)
+        .filteredOn(tool -> "search_metadata".equals(tool.name()))
+        .singleElement()
+        .satisfies(
+            tool ->
+                assertThat(tool.inputSchema())
+                    .containsEntry(
+                        "examples",
+                        List.of(Map.of("query", "customer", "entityType", "table", "size", 5))));
     assertThat(tools)
         .filteredOn(tool -> "semantic_search".equals(tool.name()))
         .singleElement()
         .satisfies(
             tool -> assertThat(tool.inputSchema()).containsEntry("required", List.of("query")));
+  }
+
+  @Test
+  void callableExamplesUseDeclaredProperties() {
+    List<McpSchema.Tool> tools = McpUtils.getToolProperties("json/data/mcp/tools.json");
+    assertThat(tools)
+        .filteredOn(tool -> tool.inputSchema().containsKey("examples"))
+        .allSatisfy(
+            tool -> {
+              Object rawExamples = tool.inputSchema().get("examples");
+              assertThat(rawExamples).isInstanceOf(List.class);
+              List<?> examples = (List<?>) rawExamples;
+              Object rawProperties = tool.inputSchema().get("properties");
+              Map<?, ?> properties =
+                  rawProperties instanceof Map<?, ?> declared ? declared : Map.of();
+              for (Object example : examples) {
+                assertThat(example).isInstanceOf(Map.class);
+                Map<?, ?> exampleMap = (Map<?, ?>) example;
+                for (Object key : exampleMap.keySet()) {
+                  assertThat(properties.containsKey(key))
+                      .as("example key '%s' is a declared property of %s", key, tool.name())
+                      .isTrue();
+                }
+              }
+            });
   }
 
   @Test
@@ -272,6 +310,8 @@ public class McpSdkUpgradeTest {
             (context, request) ->
                 McpSchema.CallToolResult.builder()
                     .content(List.of(McpSchema.TextContent.builder("ran").build()))
+                    // search_metadata declares an outputSchema, so the SDK requires this.
+                    .structuredContent(Map.of("results", List.of()))
                     .isError(false)
                     .build()));
     ArgumentCaptor<McpStatelessServerHandler> handler =
@@ -309,23 +349,28 @@ public class McpSdkUpgradeTest {
     MCPConfiguration configured =
         new MCPConfiguration().withMcpServerName("acme-mcp").withMcpServerVersion("9.9.9");
     final McpServer mcpServer = new McpServer();
+    mcpServer.publicBaseUrl = "https://metadata.example.com";
     mcpServer.buildServer(transport, mcpServer.buildServerCapabilities(), () -> configured);
     McpSchema.InitializeResult initialized = initialize(transport);
 
-    assertThat(initialized.instructions()).isNull();
+    assertThat(initialized.instructions()).isEqualTo(McpServer.SERVER_INSTRUCTIONS);
     McpSchema.Implementation serverInfo = initialized.serverInfo();
     assertThat(serverInfo.name()).isEqualTo("acme-mcp");
     assertThat(serverInfo.version()).isEqualTo("9.9.9");
+    assertThat(serverInfo.icons())
+        .extracting(McpSchema.Icon::src, McpSchema.Icon::mimeType)
+        .containsExactly(tuple("https://metadata.example.com/favicon.png", "image/png"));
     MCPConfiguration blank =
         new MCPConfiguration().withMcpServerName(" ").withMcpServerVersion(null);
-    assertThat(McpServer.serverInfo(blank).name()).isEqualTo("openmetadata-mcp-server");
-    assertThat(McpServer.serverInfo(blank).version()).isEqualTo("1.0.0");
+    assertThat(McpServer.serverInfo(blank, null).name()).isEqualTo("openmetadata-mcp-server");
+    assertThat(McpServer.serverInfo(blank, null).version()).isEqualTo("1.0.0");
+    assertThat(McpServer.serverInfo(blank, null).icons()).isNull();
   }
 
   @Test
   void initializeReportsInstructionsFromADistribution() {
     String instructions = "Use the catalog before answering.";
-    assertThat(new McpServer().serverInstructions()).isNull();
+    assertThat(new McpServer().serverInstructions()).isEqualTo(McpServer.SERVER_INSTRUCTIONS);
     McpServer distribution =
         new McpServer() {
           @Override

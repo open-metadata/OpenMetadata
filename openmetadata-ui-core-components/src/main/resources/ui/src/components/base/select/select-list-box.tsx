@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { forwardRef } from 'react';
 import {
   ListBox,
   ListLayout,
@@ -22,15 +23,13 @@ import type { SelectItemType } from './select';
 export const SELECT_VIRTUALIZATION_THRESHOLD = 100;
 const LAYOUT_OPTIONS = { estimatedRowHeight: 40 };
 
-export const SelectListBox = ({
-  virtualize,
-  size,
-  children,
-  ...props
-}: ListBoxProps<SelectItemType> & {
-  virtualize: boolean;
-  size: 'sm' | 'md';
-}) => {
+export const SelectListBox = forwardRef<
+  HTMLDivElement,
+  ListBoxProps<SelectItemType> & {
+    virtualize: boolean;
+    size: 'sm' | 'md';
+  }
+>(({ virtualize, size, children, ...props }, ref) => {
   const listBox = (
     <ListBox
       {...props}
@@ -44,7 +43,8 @@ export const SelectListBox = ({
         virtualize && 'tw:overflow-y-auto',
         virtualize && (size === 'sm' ? 'tw:max-h-64' : 'tw:max-h-80')
       )}
-      data-react-aria-top-layer="true">
+      data-react-aria-top-layer="true"
+      ref={ref}>
       {children}
     </ListBox>
   );
@@ -56,4 +56,6 @@ export const SelectListBox = ({
   ) : (
     listBox
   );
-};
+});
+
+SelectListBox.displayName = 'SelectListBox';

@@ -14,13 +14,16 @@
 package org.openmetadata.service.tasks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -32,6 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,6 +70,9 @@ class TaskAssigneeCleanupTest {
     when(repository.getDao()).thenReturn(taskDao);
     when(repository.executeInTransaction(any()))
         .thenAnswer(invocation -> invocation.<Supplier<?>>getArgument(0).get());
+    // Use the real locking-assignee-read wrapper so the ThreadLocal scoping (the fix) is exercised
+    // even though the DAO/repository calls inside are stubbed.
+    when(repository.runWithLockingAssigneeRead(any())).thenCallRealMethod();
     cleanupFields = new Fields(Set.of("assignees", "about", "createdBy", "reviewers", "watchers"));
     when(repository.getFields(EXPECTED_CLEANUP_FIELDS)).thenReturn(cleanupFields);
   }
@@ -305,6 +312,90 @@ class TaskAssigneeCleanupTest {
 
     verify(repository, never()).setDefaultAssigneesFromEntityOwners(any());
     assertSavedAssignees(lockedTask, List.of(survivor));
+  }
+
+  /**
+   * The locked read-modify-write must run assignee hydration (and {@code repository.update}'s
+   * baseline re-hydration) under the locking-read flag, so the edges are read as a current read
+   * rather than the transaction's consistent-read snapshot, and the flag must not leak past the
+   * cleanup.
+   */
+  @Test
+  void hydratesAndUpdatesAssigneesUnderLockingReadInsideTheLockedBlock() {
+    final UUID userId = UUID.randomUUID();
+    final EntityReference liveRef = taskRef(UUID.randomUUID(), false);
+    final Task lockedTask =
+        taskWithAssignees(liveRef.getId(), entityRef(userId, Entity.USER, "alice"));
+    stubAssignedTasks(userId, Entity.USER, List.of(liveRef));
+    stubLockedTask(liveRef.getId(), lockedTask);
+    final AtomicBoolean lockingDuringHydrate = new AtomicBoolean(false);
+    final AtomicBoolean lockingDuringUpdate = new AtomicBoolean(false);
+    assertFalse(
+        TaskRepository.isLockingAssigneeReadActive(),
+        "the flag must be off before the cleanup runs");
+    doAnswer(
+            invocation -> {
+              lockingDuringHydrate.set(TaskRepository.isLockingAssigneeReadActive());
+              return null;
+            })
+        .when(repository)
+        .setFieldsInternal(lockedTask, cleanupFields);
+    doAnswer(
+            invocation -> {
+              lockingDuringUpdate.set(TaskRepository.isLockingAssigneeReadActive());
+              return null;
+            })
+        .when(repository)
+        .update(any(), any(), any(), any(), any(), any());
+
+    TaskAssigneeCleanup.removeAssignee(repository, userId, Entity.USER);
+
+    assertTrue(
+        lockingDuringHydrate.get(),
+        "assignee hydration must run under the locking-read flag so it sees committed edges");
+    assertTrue(
+        lockingDuringUpdate.get(),
+        "update must run under the locking-read flag so its baseline re-hydration sees committed edges");
+    assertFalse(
+        TaskRepository.isLockingAssigneeReadActive(),
+        "the locking-read flag must be cleared after the cleanup so it does not leak");
+    verify(repository).runWithLockingAssigneeRead(any());
+  }
+
+  @Test
+  void routesLockedReadModifyWriteThroughLockingAssigneeReadEvenWhenTaskIsGone() {
+    final UUID userId = UUID.randomUUID();
+    final EntityReference liveRef = taskRef(UUID.randomUUID(), false);
+    stubAssignedTasks(userId, Entity.USER, List.of(liveRef));
+    when(taskDao.findJsonByIdForUpdate(liveRef.getId(), Include.NON_DELETED)).thenReturn(null);
+
+    TaskAssigneeCleanup.removeAssignee(repository, userId, Entity.USER);
+
+    // A vanished row never reaches the locked body, so the locking scope is never entered.
+    verify(repository, never()).runWithLockingAssigneeRead(any());
+    verify(repository, never()).update(any(), any(), any(), any(), any(), any());
+  }
+
+  /** The locking flag must be released even when the write fails, so it cannot leak to later work. */
+  @Test
+  void clearsLockingFlagEvenWhenUpdateFails() {
+    final UUID userId = UUID.randomUUID();
+    final EntityReference liveRef = taskRef(UUID.randomUUID(), false);
+    stubAssignedTasks(userId, Entity.USER, List.of(liveRef));
+    stubLockedTask(
+        liveRef.getId(),
+        taskWithAssignees(liveRef.getId(), entityRef(userId, Entity.USER, "alice")));
+    doThrow(new RuntimeException("boom"))
+        .when(repository)
+        .update(any(), any(), any(), any(), any(), any());
+
+    assertThrows(
+        RuntimeException.class,
+        () -> TaskAssigneeCleanup.removeAssignee(repository, userId, Entity.USER));
+
+    assertFalse(
+        TaskRepository.isLockingAssigneeReadActive(),
+        "the locking-read flag must be cleared on failure too");
   }
 
   private void stubAssignedTasks(

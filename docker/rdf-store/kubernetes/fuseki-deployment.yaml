@@ -58,7 +58,7 @@ spec:
       containers:
         - name: fuseki
           # The published image of record, pinned to its immutable <version>-<commit> tag.
-          image: openmetadata/fuseki:6.3.0-9e53975
+          image: openmetadata/fuseki:6.3.0-bae34d7
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3030

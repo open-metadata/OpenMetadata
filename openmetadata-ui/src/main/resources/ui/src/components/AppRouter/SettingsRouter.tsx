@@ -388,6 +388,10 @@ const SettingCategoryRoute = () => {
 
 const SettingsRouter = () => {
   const { permissions } = usePermissionProvider();
+  const workflowViewPermission = userPermissions.hasViewPermissions(
+    ResourceEntity.WORKFLOW_DEFINITION,
+    permissions
+  );
   const { t } = useTranslation();
   const authProvider = useApplicationStore(
     (state) => state.authConfig?.provider
@@ -1088,7 +1092,7 @@ const SettingsRouter = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute>
+          <AdminProtectedRoute hasPermission={workflowViewPermission}>
             <WorkflowsListPage />
           </AdminProtectedRoute>
         }
@@ -1099,7 +1103,7 @@ const SettingsRouter = () => {
       />
       <Route
         element={
-          <AdminProtectedRoute>
+          <AdminProtectedRoute hasPermission={workflowViewPermission}>
             <WorkflowBuilderPage />
           </AdminProtectedRoute>
         }

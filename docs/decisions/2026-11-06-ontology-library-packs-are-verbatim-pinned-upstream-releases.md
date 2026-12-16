@@ -1,9 +1,9 @@
 # Ontology library packs are verbatim pinned upstream releases
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-06 (initial); v2 2026-11-07 (GS1 EPCIS and CBV included pending confirmation); v3 2026-11-07 (verbatim triples: converted-to-Turtle sources; IOF Core and Supply Chain added); v4 2026-11-07 (IOF pack covers every Released module of the production release); v5 2026-11-08 (bounded browsing caches and summary responses)
+- **Revisions:** v1 2026-11-06 (initial); v2 2026-11-07 (GS1 EPCIS and CBV included pending confirmation); v3 2026-11-07 (verbatim triples: converted-to-Turtle sources; IOF Core and Supply Chain added); v4 2026-11-07 (IOF pack covers every Released module of the production release); v5 2026-11-08 (bounded browsing caches and summary responses); v6 2026-12-08 (packs list their namespaces; library definitions named after the pack); v7 2026-12-15 (the planned counts of every pack are pinned and its plan is checked against the write path; no pack is installed on a database to prove it stores)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `python3 scripts/ontology-packs/generate.py --check` (`make ontology-packs-check`, also a `make harness-check` warning), OntologyPackCatalogTest, OntologyPackVerifierTest, BundledOntologyPackImportTest, NativeOntologyEveryPackInstallIT
+- **Guard:** `python3 scripts/ontology-packs/generate.py --check` (`make ontology-packs-check`, also a `make harness-check` warning), OntologyPackCatalogTest, OntologyPackVerifierTest, BundledOntologyPackImportTest, NativeOntologyPackInstallJobIT
 - **Related:** ADR:2026-10-19-native-ontology-imports-use-working-drafts
 
 ## Context
@@ -22,7 +22,7 @@ ISA-95 and HR Open keep an OpenMetadata-authored starter, renamed `<Standard> St
 
 A manifest counts a module's `conceptCount` as the distinct IRIs typed `owl:Class`, `rdfs:Class` or `skos:Concept` in its file, and `relationshipCount` as the distinct IRI-to-IRI `rdfs:subClassOf`, `rdfs:subPropertyOf` and `skos:broader`, `narrower` and `related` statements. They describe the file, so a module that re-declares terms of its dependency counts them again.
 
-Every pack installs through the library install job, whatever its size: there is no per-pack install mode. The preview, review and sample of a pack read its modules through the trusted parser, against their catalogue checksums, and are not held to the 1,000 changed definitions that one interactive native import accepts. The review lists at most 5,000 items. Every pack fits the 50,000-member ontology limit. `BundledOntologyPackImportTest` previews each pack, and `NativeOntologyEveryPackInstallIT` installs each one into a fresh ontology.
+Every pack installs through the library install job, whatever its size: there is no per-pack install mode. The preview, review and sample of a pack read its modules through the trusted parser, against their catalogue checksums, and are not held to the 1,000 changed definitions that one interactive native import accepts. The review lists at most 5,000 items. Every pack fits the 50,000-member ontology limit. `BundledOntologyPackImportTest` previews each pack and pins its install plan (amendment v7).
 
 The catalogue reads `json/data/ontology/packs/index.json`, which the generator writes, instead of a hard-coded list. A missing index, a missing or malformed manifest, or a manifest whose `id` differs from its file name stops the server at startup.
 
@@ -49,3 +49,62 @@ Documents have a 64 MiB retained serialized-payload budget and samples have a se
 The Library uses `POST /ontologies/{id}/library/{packId}/summary`, which returns `NativeOntologyImportSummary` without a change set. It retains the 5,000-item listing limit and total counts. Existing `/review` and `/preview` response contracts remain available. Summaries and change sets are never cached: every request reads and authorizes the current working draft, then computes its statuses and clash warnings. The install job continues to reconstruct its own plan from verified bundled content.
 
 `OntologyPackModelsTest`, `OntologyPackSamplerTest` and `NativeOntologyLibraryPreviewIT` guard reuse, mutation isolation, eviction, response bounds and current-draft authorization. A cold selection still parses and reconciles the whole pack; a warm summary still reconciles the current draft.
+
+## Amendment v6: packs list their namespaces, and library definitions are named after the pack
+
+**Namespaces.** A manifest carries `namespaces`, the IRI prefixes of the classes and properties the pack declares, so a caller can tell a term of the pack from any other term in an ontology without reading the payload. `generate.py` writes it and `--check` covers it. It reads the declared terms of every module (subjects typed `owl:Class`, `rdfs:Class`, `skos:Concept`, `owl:ObjectProperty`, `owl:DatatypeProperty`, `owl:AnnotationProperty` or `rdf:Property`, by the same scan that counts `conceptCount`), leaves out terms of the RDF, RDFS, OWL and XSD vocabularies themselves, and takes each term's IRI up to its last `/` or `#`. A namespace that another one extends is replaced by it. A chain of single sub-namespaces is walked down to where terms start. A namespace with more than two sub-namespaces is listed whole, so FIBO lists `https://spec.edmcouncil.org/fibo/ontology/` and `https://www.omg.org/spec/Commons/` rather than a hundred folders. A host is listed whole only when a term sits directly under it. A pack lists the namespaces of terms it re-declares from other vocabularies, because installing it stores them. `BundledOntologyPackImportTest` checks both directions on the real payloads: every concept and property the importer reads starts with a listed namespace, and every listed namespace starts a declared class or property.
+
+**Names.** The importer used to name a definition after the local name of its IRI, so the pack's `gs1:Product` took the name `Product` and a person's own `Product` in the same ontology had to be renamed. A library install now names each concept and property it adds `<packId>-<local>` (`gs1-Product`). The IRI and the label stay the publisher's. A term the publisher gives no label keeps no label, so a store that compares a stored definition with the pack's finds it unchanged. Names are cut so that prefix and name together stay within 64 characters. The preview, the review and the install job all use the prefix, and so does the check that a stamped library draft still matches the plan the server computes. Axiom names are unchanged.
+
+An installation made before this amendment keeps its names. Reconcile matches a definition by IRI, and the comparison of a stored definition with the pack's does not look at names, so installing the same pack again finds nothing to change and renames nothing. Only a definition the pack adds for the first time is named with the prefix, which includes terms an upgraded pack adds to an old installation. A person who wants the prefixed names on an old installation removes the pack's definitions and installs again.
+
+**Access.** `OntologyResourceAccess.requireLibraryInstall`, the rule that authorizes a library install (edit on the ontology and create on each kind of definition), is public, so a caller outside the resource applies the same rule.
+
+`NativeOntologyPackSubclassIT` installs a pack and checks that a class of the same ontology can be put under a class the pack installed with a `SUBCLASS_OF` axiom and that a class declared only in another ontology is refused as a parent.
+
+## Amendment v7: every pack's planned counts are pinned; no pack is installed to prove it stores
+
+`NativeOntologyEveryPackInstallIT` is deleted. It installed every pack but FIBO through the install
+job on a real database, about 60,000 members at roughly 8 ms each, which took 14 to 21 minutes of
+the serial integration-test lane on every database profile. The writes were the cost, and how fast
+an install writes does not depend on the pack. What depends on the pack is its content, and that
+is now checked without a database, for every pack including FIBO, in `BundledOntologyPackImportTest`:
+
+- **What each pack installs.** Each pack is planned into an empty ontology with the install's name
+  prefix, as the library preview does, and its number of concepts, properties and axioms is
+  pinned as a literal. A change to a pack payload or to the importer that adds or drops members
+  shows up as a changed literal in the pull request that causes it. Content is not pinned: a hash
+  of the plan would change with every intended importer improvement without showing a reviewer
+  what changed, and the importer's own unit tests check how it reads each field.
+- **Each slice passes the change-set preflight.** The plan is cut into the slices the install
+  applies (`OntologyPackSlicePlan`, 1,000 members), and each slice passes the preflight on its own,
+  with the concepts of earlier slices as the stored ones.
+- **Each member passes the repository checks and stores unchanged.** No two members of one table
+  share a name or an IRI (the `fqnHash` and `(ontologyId, iriHash)` unique keys); names fit the
+  `name` column; no member exceeds the 1 MiB member limit; concepts carry a type and absolute IRIs;
+  properties pass `OntologyPropertyRules.firstViolation`; axioms pass the OWL profile guard; no two
+  rules state the same thing and no subject holds more rules than the working-model bound; the whole
+  plan passes the working-model structure checks; and the storage form
+  (`JsonStorageUtils.sanitizeNulCharacters`) leaves every member unchanged.
+- **The Library shows a sample of every pack.**
+
+`NativeOntologyPackInstallJobIT` still proves the install job on `sosa-ssn` through the worker
+(install, install again, a lost job resumed in 50-member slices, definitions that name each other
+across slices), and `NativeOntologyPackSubclassIT` installs `sosa-ssn` to check that a person's class
+can be a kind of a class the pack installed. Both take the `NATIVE_ONTOLOGY_IMPORTS` lock instead of
+running alone.
+
+No test installs GS1 any more. Two methods of `NativeOntologyPackInstallJobIT` were removed: the
+real GS1 install (its one GS1-specific check, the single sub-property link the plan keeps, moved to
+the unit test) and a 2,600-member synthetic install,
+which `NativeOntologyCapacityPerfIT` already covers with a 2,000-member synthetic install through
+the job in every run.
+
+**Not covered any more.** The working model validates each slice against the definitions earlier
+slices stored, reading at most 10,000 related definitions from the database. No test now installs a
+large real pack in the merge queue, so a pack update whose slices reach past that bound, or a
+member a database stores differently from the plan, would first show in a real install. The plan
+checks above make both unlikely. No scheduled job installs a large real pack either:
+`NativeOntologyCapacityPerfIT` can install the upstream FHIR R5 and FIBO files, but only when run by
+hand with `-Dontology.capacity.fhirPath` or `-Dontology.capacity.fiboPath`. If a real install fails
+for a reason the plan checks cannot see, add that reason to them.

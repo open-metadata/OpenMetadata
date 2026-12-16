@@ -33,6 +33,8 @@ import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.search.SearchAccessDecision;
+import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
@@ -49,7 +51,10 @@ public class SearchMetadataTool implements McpTool {
   private static final Set<String> REFERENCE_LIST_FIELDS = Set.of("owners", "domains");
   private static final Set<String> TAG_FIELDS = Set.of("tier", "tags");
   private static final String CERTIFICATION_FIELD = "certification";
+  private static final String LIFE_CYCLE_FIELD = "lifeCycle";
   private static final String UPSTREAM_LINEAGE_FIELD = "upstreamLineage";
+  private static final Set<String> LINEAGE_FIELDS =
+      Set.of(UPSTREAM_LINEAGE_FIELD, "lineageSqlQueries");
   private static final String FROM_ENTITY_KEY = "fromEntity";
   private static final String PIPELINE_KEY = "pipeline";
   private static final String PIPELINE_ENTITY_TYPE_KEY = "pipelineEntityType";
@@ -60,7 +65,9 @@ public class SearchMetadataTool implements McpTool {
           CERTIFICATION_FIELD,
           value -> McpResponseTrim.slimCertification(value, System.currentTimeMillis()),
           UPSTREAM_LINEAGE_FIELD,
-          SearchMetadataTool::slimLineageEdges);
+          SearchMetadataTool::slimLineageEdges,
+          LIFE_CYCLE_FIELD,
+          McpResponseTrim::slimLifeCycle);
   private static final Set<String> BULK_FIELDS =
       Set.of("columns", "columnNames", "charts", "tasks", UPSTREAM_LINEAGE_FIELD);
   private static final int MAX_BULK_ITEMS = 60;
@@ -113,7 +120,9 @@ public class SearchMetadataTool implements McpTool {
           // ADR:2026-10-29-search-metadata-hits-show-their-place-in-a-hierarchy
           "parent",
           "childrenCount",
-          "metricGroup");
+          "metricGroup",
+          // ADR:2026-12-01-mcp-returns-and-filters-source-lifecycle-times
+          LIFE_CYCLE_FIELD);
 
   // Latest-result subset kept in test case search results; the full testCaseResult object
   // (testResultValue, sample row counts, ...) is available via the 'fields' parameter.
@@ -173,6 +182,16 @@ public class SearchMetadataTool implements McpTool {
   @Override
   public Map<String, Object> execute(
       Authorizer authorizer, CatalogSecurityContext securityContext, Map<String, Object> params)
+      throws IOException {
+    return execute(authorizer, securityContext, params, null);
+  }
+
+  /** Executes keyword search using the Search decision captured by a server caller. */
+  public Map<String, Object> execute(
+      Authorizer authorizer,
+      CatalogSecurityContext securityContext,
+      Map<String, Object> params,
+      SearchAccessDecision searchAccessDecision)
       throws IOException {
     LOG.debug("Executing searchMetadata with params: {}", params);
     String query = stringParam(params, "query", MATCH_ANY_QUERY);
@@ -322,10 +341,19 @@ public class SearchMetadataTool implements McpTool {
             .withTrackTotalHits(true);
 
     SubjectContext subjectContext = getSubjectContext(securityContext);
-    Response response = Entity.getSearchRepository().search(searchRequest, subjectContext);
+    SearchAccessDecision decision =
+        searchAccessDecision == null ? SearchAccessDecision.capture() : searchAccessDecision;
+    Response response =
+        Entity.getSearchRepository().search(searchRequest, subjectContext, decision);
     response =
         TestCaseSearchMasker.maskSearch(
             response, authorizer, securityContext, Entity.getSearchRepository(), searchRequest);
+    // Only requested lineage reaches the caller, so only then is it worth deciding.
+    if (requestedFields.stream().anyMatch(LINEAGE_FIELDS::contains)) {
+      response =
+          SearchHitLineageFilter.filter(
+              response, authorizer, securityContext, subjectContext, decision);
+    }
 
     Map<String, Object> searchResponse;
     if (response.getEntity() instanceof String responseStr) {

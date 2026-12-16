@@ -65,6 +65,12 @@ public final class ContextMemoryDocumentAccess {
     return versionRedaction(callerAccess(securityContext));
   }
 
+  /** Redacts references in one search response, evaluating each file at most once. */
+  public static UnaryOperator<EntityReference> referenceRedaction(SecurityContext securityContext) {
+    final FileAccess access = callerAccess(securityContext);
+    return reference -> visible(reference, access);
+  }
+
   /**
    * The memories as read now: owning a memory does not grant access to every document it names.
    */

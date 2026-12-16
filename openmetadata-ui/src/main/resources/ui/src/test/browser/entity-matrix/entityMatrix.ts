@@ -18,6 +18,7 @@
  * (pick owners, toggle tags, edit a description, vote, follow) with the
  * assertions on what the page sent and what it shows after the round trip.
  */
+import { escapeRegExp } from 'lodash';
 import { http, HttpResponse } from 'msw';
 import { expect } from 'vitest';
 import { Locator, locators, page, userEvent } from 'vitest/browser';
@@ -57,8 +58,10 @@ import {
 import { DATA_PRODUCTS, DOMAINS, serveDomains } from '../fixtures/domains';
 import {
   EntityServer,
+  SEEDED_ENTITY_RULES,
+  ServedEntityRule,
   serveEntity,
-  serveSeededEntityRules,
+  serveEntityRules,
 } from '../fixtures/entityPage';
 import { GLOSSARY_TERMS, serveGlossary } from '../fixtures/glossary';
 import { Persona, servePersona } from '../fixtures/personas';
@@ -457,6 +460,9 @@ const ENTITIES: EntityConfig[] = [
   },
 ];
 
+/** Every entity type the matrix serves. */
+export const ENTITY_LABELS = ENTITIES.map((entity) => entity.label);
+
 export const header = () => page.getByTestId('data-assets-header');
 export const usersPanel = () => page.getByTestId('owner-select-users-panel');
 
@@ -488,6 +494,40 @@ export const openPicker = async (trigger: Locator, ready: Locator) => {
   throw new Error('Nothing opened after 4 clicks on the trigger');
 };
 
+/**
+ * Picks `option` in the select inside `field` (a test id) the way a keyboard
+ * user does: a focused select chooses the option whose name is typed. Its
+ * popover is not used because a drawer or dialog re-lays out while it opens,
+ * which detaches the option under a pointer click; that is also why this is
+ * not queryBuilder's pointer-driven `pickSelect`.
+ */
+export const pickSelectOption = async (field: string, option: string) => {
+  const trigger = page.getByTestId(field).getByRole('button');
+
+  await expect.element(trigger).toBeVisible();
+
+  const name = escapeRegExp(option);
+  const exactly = new RegExp(`^\\s*${name}\\s*$`);
+  (trigger.element() as HTMLElement).focus();
+  await userEvent.keyboard(option);
+
+  await expect
+    .poll(() => trigger.element().textContent ?? '')
+    .toMatch(new RegExp(`^\\s*${name}`));
+
+  // Typeahead lands on the first option that starts with the typed text,
+  // which can be a longer name ("Summary" for "Sum"); only then is the option
+  // picked from the open list instead.
+  if (!exactly.test(trigger.element().textContent ?? '')) {
+    const exact = page.getByRole('option', { name: option, exact: true });
+    await openPicker(trigger, exact);
+    await userEvent.click(exact);
+  }
+
+  // Exact, so picking "Day" cannot pass on "Days".
+  await expect.element(trigger).toHaveTextContent(exactly);
+};
+
 export const openOwnerPicker = async (
   tab: 'Users' | 'Teams',
   trigger = 'edit-owner'
@@ -501,12 +541,15 @@ export const openOwnerPicker = async (
 /** Every search the mounted page sent; see `mountEntityPage`. */
 let searches: URLSearchParams[] = [];
 
+/** The searches the mounted page has sent so far. */
+export const sentSearches = () => searches;
+
 /**
  * Polls until a search sent after `from` matches `index` and contains `term`.
  * The pickers debounce their search, so allow for a slow runner rather than
  * expect.poll's 1 s default; a search that never fires still fails.
  */
-const searchLanded = (from: number, index: string, term: string) =>
+export const searchLanded = (from: number, index: string, term: string) =>
   expect
     .poll(
       () =>
@@ -658,6 +701,22 @@ export const updateDisplayName = async (server: EntityServer<EntityLike>) => {
 export const DESCRIPTION =
   'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Phasellus varius quam eu mi ullamcorper, in porttitor magna mollis.';
 
+/**
+ * Replaces the block editor's text. Clears it through the editor's own
+ * select-all first: `fill` sets the DOM selection, which ProseMirror can read
+ * a beat late, and the text is then appended to what was there.
+ */
+export const replaceEditorText = async (editor: Locator, text: string) => {
+  await userEvent.click(editor);
+  await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}{Backspace}');
+
+  await expect.poll(() => editor.element().textContent).toBe('');
+
+  await userEvent.fill(editor, text);
+
+  await expect.poll(() => editor.element().textContent).toBe(text);
+};
+
 /** Opens the rich-text editor from `trigger`, replaces its text and saves. */
 export const saveDescription = async (trigger: Locator, text: string) => {
   // The block editor has no role or test id of its own; find it by class.
@@ -704,20 +763,8 @@ export const setSelected = (option: Locator, selected: boolean) =>
     )
     .toBe(selected);
 
-/**
- * Toggles `fqn` in the classification tag picker `trigger` opens, and applies.
- * Pass `select` when the caller knows the outcome it wants; reading it from the
- * tree races the tree's hydration of the current selection.
- */
-export const pickTag = async (
-  trigger: Locator,
-  fqn: string,
-  select?: boolean
-) => {
-  await openPicker(
-    trigger,
-    page.getByTestId('classification-tag-picker-search')
-  );
+/** Searches the open classification tag picker for `fqn` and sets its node. */
+const setTagInPicker = async (fqn: string, select?: boolean) => {
   const from = searches.length;
   await userEvent.fill(
     page.getByTestId('classification-tag-picker-search'),
@@ -738,10 +785,35 @@ export const pickTag = async (
   await expect.element(node).toBeVisible();
 
   await setSelected(node, select ?? !isSelected(node));
+};
+
+/**
+ * Sets each `[fqn, selected]` in the classification tag picker `trigger`
+ * opens, then applies them in one save.
+ */
+export const pickTags = async (
+  trigger: Locator,
+  picks: [fqn: string, select?: boolean][]
+) => {
+  await openPicker(
+    trigger,
+    page.getByTestId('classification-tag-picker-search')
+  );
+  for (const [fqn, select] of picks) {
+    await setTagInPicker(fqn, select);
+  }
   await userEvent.click(page.getByTestId('update-btn'));
 
   await expect.element(page.getByTestId('update-btn')).not.toBeInTheDocument();
 };
+
+/**
+ * Toggles `fqn` in the classification tag picker `trigger` opens, and applies.
+ * Pass `select` when the caller knows the outcome it wants; reading it from the
+ * tree races the tree's hydration of the current selection.
+ */
+export const pickTag = (trigger: Locator, fqn: string, select?: boolean) =>
+  pickTags(trigger, [[fqn, select]]);
 
 /** Toggles one classification tag through the picker opened from `scope` and applies. */
 export const toggleTag = (scope: Scope, fqn: string, select?: boolean) => {
@@ -907,10 +979,14 @@ export interface EntityPage {
 /**
  * Serves what the owner, tag, tier, certification, glossary, domain and data
  * product pickers read, plus `corpus` (e.g. the page's own search results),
- * and records every search for the picker steps above to wait on.
+ * and records every search for the picker steps above to wait on. The entity
+ * rules are the seeded ones unless `rules` says otherwise.
  */
-export const servePickers = (corpus: SearchCorpus = {}) => {
-  serveSeededEntityRules();
+export const servePickers = (
+  corpus: SearchCorpus = {},
+  rules: ServedEntityRule[] = SEEDED_ENTITY_RULES
+) => {
+  serveEntityRules(rules);
   serveTiers();
   searches = serveSearch({
     user: USERS,
@@ -929,13 +1005,15 @@ export const servePickers = (corpus: SearchCorpus = {}) => {
 /**
  * Serves `config`'s entity and everything its page calls, with permissions
  * answered for `persona`, then opens the page signed in as that persona.
+ * `rules` replaces the seeded entity rules.
  */
 export const mountEntityPage = async (
   config: PageConfig,
   persona: Persona,
-  options?: RenderAppOptions
+  options?: RenderAppOptions,
+  rules?: ServedEntityRule[]
 ): Promise<EntityPage> => {
-  servePickers();
+  servePickers({}, rules);
   const server = serveEntity(config.endpoint, config.make(), {
     ...persona.user,
     type: 'user',
@@ -984,8 +1062,9 @@ export const toggleDomain = async (domain: (typeof DOMAINS)[number]) => {
   // The search runs 300 ms after typing and then replaces the tree with its
   // hits. The target is in the unfiltered tree too, so a click before the hits
   // land can hit a node that is about to be replaced, and is lost. Wait until
-  // the tree shows only the hit.
-  await expect.poll(shownTreeNodes).toEqual([target]);
+  // the tree shows only the hit. Allow for a slow runner rather than
+  // expect.poll's 1 s default: the hit lands after the debounce and the search.
+  await expect.poll(shownTreeNodes, { timeout: 10_000 }).toEqual([target]);
   await userEvent.click(page.getByTestId(target));
 
   await expect
@@ -999,7 +1078,7 @@ const dataProductsPanel = () => page.getByTestId('KnowledgePanel.DataProducts');
  * Toggles `products` in the data product picker (each confirmed in the menu)
  * and saves, waiting for the PATCH.
  */
-const toggleDataProducts = async (
+export const toggleDataProducts = async (
   server: EntityServer<EntityLike>,
   products: typeof DATA_PRODUCTS
 ) => {
@@ -1098,8 +1177,8 @@ export const domainWithDataProducts = async (
 
     await expect.poll(() => fqns(server.current().domains)).toEqual([]);
     await expect
-      .element(page.getByTestId('no-domain-text'))
-      .toHaveTextContent('--');
+      .element(page.getByTestId('add-domain'))
+      .toHaveTextContent('Add');
   }
 };
 
@@ -1404,8 +1483,11 @@ export const setReplaceClearCertification = async (
 
   await expect.poll(certified).toBeUndefined();
   await expect
-    .element(page.getByTestId('certification-label'))
-    .toHaveTextContent('--');
+    .element(page.getByTestId('edit-certification'))
+    .toHaveTextContent('Add');
+  await expect
+    .element(page.getByTestId('certification-value'))
+    .not.toBeInTheDocument();
   expect(server.patches).toHaveLength(3);
 };
 
@@ -1432,7 +1514,8 @@ export const setReplaceClearTier = async (
   );
 
   await expect.poll(() => tagFqns(server.current())).toEqual([]);
-  await expect.element(page.getByTestId('Tier')).toHaveTextContent('--');
+  await expect.element(page.getByTestId('edit-tier')).toHaveTextContent('Add');
+  await expect.element(page.getByTestId('Tier')).not.toBeInTheDocument();
   expect(server.patches).toHaveLength(3);
 };
 

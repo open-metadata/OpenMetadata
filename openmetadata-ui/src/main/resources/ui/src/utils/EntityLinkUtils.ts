@@ -18,6 +18,7 @@ import {
   type EventSubscription,
 } from '../generated/events/eventSubscription';
 import type { SearchSourceAlias } from '../interface/search.interface';
+import contextCenterClassBase from './ContextCenterClassBase';
 import { getKnowledgePagePath } from './KnowledgePagePureUtils';
 import { getOwnHandler } from './RecordUtils';
 import {
@@ -41,7 +42,7 @@ import {
 } from './RouterUtils';
 import { getSettingsLink } from './SettingsModalLinkUtils';
 
-const DIRECT_DETAILS_PATH_ENTITY_TYPES: ReadonlyArray<EntityType> = [
+const DIRECT_DETAILS_PATH_ENTITY_TYPES: ReadonlySet<EntityType> = new Set([
   EntityType.TABLE,
   EntityType.TOPIC,
   EntityType.DASHBOARD,
@@ -61,7 +62,7 @@ const DIRECT_DETAILS_PATH_ENTITY_TYPES: ReadonlyArray<EntityType> = [
   EntityType.SPREADSHEET,
   EntityType.WORKSHEET,
   EntityType.METRIC,
-];
+]);
 
 const SERVICE_CATEGORY_BY_ENTITY_TYPE: Partial<
   Record<EntityType, ServiceCategory>
@@ -118,7 +119,7 @@ export const getEntityLinkFromType = (
   entityType: EntityType,
   entity?: SearchSourceAlias
 ) => {
-  if (DIRECT_DETAILS_PATH_ENTITY_TYPES.includes(entityType)) {
+  if (DIRECT_DETAILS_PATH_ENTITY_TYPES.has(entityType)) {
     return getEntityDetailsPath(entityType, fullyQualifiedName);
   }
 
@@ -129,6 +130,12 @@ export const getEntityLinkFromType = (
 
   if (entityType === EntityType.EVENT_SUBSCRIPTION) {
     return getEventSubscriptionLink(fullyQualifiedName, entity);
+  }
+
+  if (entityType === EntityType.CONTEXT_FILE) {
+    return entity?.id
+      ? contextCenterClassBase.getDocumentPath(entity.id)
+      : contextCenterClassBase.getDocumentsListPath();
   }
 
   const simpleBuilder = getOwnHandler(SIMPLE_ENTITY_LINK_BUILDERS, entityType);

@@ -28,6 +28,7 @@ import org.openmetadata.schema.entity.context.ContextMemoryScope;
 import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.context.ContextMemoryType;
+import org.openmetadata.schema.entity.context.MemoryOutcomes;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemorySharedPrincipal;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
@@ -721,6 +722,80 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
         .untilAsserted(() -> assertEquals(expected, mostUsedOrderOf(expected)));
   }
 
+  /** A memory a recount reached ranks by its applied count, above memories only usage ranks. */
+  @Test
+  void mostUsedRanksCountedMemoriesAboveUncountedOnesWithMoreUsage(TestNamespace ns) {
+    ContextMemory uncounted =
+        createEntity(memoryWithVisibility(ns, "usage-uncounted", MemoryVisibility.PUBLIC));
+    ContextMemory counted =
+        createEntity(memoryWithVisibility(ns, "usage-counted", MemoryVisibility.PUBLIC));
+    recordUsage(uncounted, 9);
+    recordOutcomes(counted, 2);
+    recordUsage(counted, 1);
+    List<String> expected =
+        Stream.of(counted, uncounted).map(memory -> memory.getId().toString()).toList();
+
+    Awaitility.await("a counted memory outranks an uncounted one under Most used")
+        .pollDelay(Duration.ofMillis(500))
+        .pollInterval(Duration.ofSeconds(2))
+        .atMost(Duration.ofSeconds(180))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              List<ContextMemory> listed = mostUsedListingOf(expected);
+              assertEquals(expected, listed.stream().map(m -> m.getId().toString()).toList());
+              assertEquals(2, listed.getFirst().getOutcomes().getAppliedCount());
+            });
+  }
+
+  /** Most cited asks for no stages, so a memory still awaiting review stays out however cited. */
+  @Test
+  void mostUsedListingWithoutStatusesOmitsPendingMemories(TestNamespace ns) {
+    ContextMemory approved =
+        createEntity(memoryWithVisibility(ns, "cited-approved", MemoryVisibility.PUBLIC));
+    ContextMemory pending =
+        createEntity(
+            memoryWithVisibility(ns, "cited-pending", MemoryVisibility.PUBLIC)
+                .withEntityStatus(ContextMemoryStatus.UNPROCESSED));
+    recordOutcomes(approved, 2);
+    recordOutcomes(pending, 20);
+    List<String> both = Stream.of(approved, pending).map(m -> m.getId().toString()).toList();
+
+    Awaitility.await("only the approved memory is listed under Most used")
+        .pollDelay(Duration.ofMillis(500))
+        .pollInterval(Duration.ofSeconds(2))
+        .atMost(Duration.ofSeconds(180))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertEquals(List.of(approved.getId().toString()), mostUsedOrderOf(both));
+              assertEquals(
+                  List.of(pending.getId().toString(), approved.getId().toString()),
+                  mostUsedListingOf(both, "Unprocessed,Approved").stream()
+                      .map(memory -> memory.getId().toString())
+                      .toList());
+            });
+  }
+
+  private void recordOutcomes(ContextMemory memory, int applied) {
+    long countedAt = System.currentTimeMillis();
+    MemoryOutcomes outcomes =
+        new MemoryOutcomes()
+            .withAppliedCount(applied)
+            .withPositiveCount(applied)
+            .withNegativeCount(0)
+            .withCorrectedCount(0)
+            .withLastAppliedAt(countedAt - 1_000L)
+            .withCountedAt(countedAt);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/contextCenter/memories/" + memory.getId() + "/outcomes",
+            outcomes,
+            ContextMemory.class);
+  }
+
   /** Records usage as retrieval did, then writes the memory so its search document holds it. */
   private void recordUsage(ContextMemory memory, int times) {
     CollectionDAO collection = Entity.getDao();
@@ -734,14 +809,24 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
   }
 
   private List<String> mostUsedOrderOf(List<String> ids) {
+    return mostUsedListingOf(ids).stream().map(memory -> memory.getId().toString()).toList();
+  }
+
+  private List<ContextMemory> mostUsedListingOf(List<String> ids) {
+    return mostUsedListingOf(ids, null);
+  }
+
+  private List<ContextMemory> mostUsedListingOf(List<String> ids, String statuses) {
     ListParams params = new ListParams().addFilter("sortBy", "appliedCount");
+    if (statuses != null) {
+      params.addFilter("statuses", statuses);
+    }
     params.addFilter("sortOrder", "desc");
     params.setLimit(1000);
     params.setOffset(0);
     return new ContextMemoryService(SdkClients.adminClient().getHttpClient())
         .list(params).getData().stream()
-            .map(memory -> memory.getId().toString())
-            .filter(ids::contains)
+            .filter(memory -> ids.contains(memory.getId().toString()))
             .toList();
   }
 

@@ -12,26 +12,6 @@
  */
 import { EntityTypeEndpoint } from '../support/entity/Entity.interface';
 
-export const EXPECTED_BUCKETS = [
-  'table',
-  'tableColumn',
-  'glossaryTerm',
-  'databaseSchema',
-  'chart',
-  'storedProcedure',
-  'database',
-  'pipeline',
-  'dashboard',
-  'container',
-  'tag',
-  'dashboardDataModel',
-  'apiEndpoint',
-  'topic',
-  'apiCollection',
-  'searchIndex',
-  'mlmodel',
-];
-
 export const DATA_ASSETS = [
   {
     key: 'table',
@@ -134,26 +114,6 @@ export const DATA_ASSETS = [
     indexType: 'worksheet',
   },
 ];
-
-export const DATA_ASSETS_SORT = [
-  { name: 'Table', filter: 'table' },
-  { name: 'Column', filter: 'tableColumn' },
-  { name: 'Database', filter: 'database' },
-  { name: 'Database Schema', filter: 'databaseSchema' },
-  { name: 'Dashboard', filter: 'dashboard' },
-  { name: 'Dashboard Data Model', filter: 'dashboardDataModel' },
-  { name: 'Pipeline', filter: 'pipeline' },
-  { name: 'Topic', filter: 'topic' },
-  { name: 'ML Model', filter: 'mlmodel' },
-  { name: 'Container', filter: 'container' },
-  { name: 'Search Index', filter: 'searchIndex' },
-  { name: 'API Endpoint', filter: 'apiEndpoint' },
-  { name: 'API Collection', filter: 'apiCollection' },
-  { name: 'Stored Procedure', filter: 'storedProcedure' },
-  { name: 'Glossary Term', filter: 'glossaryTerm' },
-  { name: 'Tags', filter: 'tag' },
-  { name: 'Metrics', filter: 'metric' },
-];
 export const ENDPOINT_TO_FILTER_MAP: Record<string, string> = {
   [EntityTypeEndpoint.Table]: 'Table',
   [EntityTypeEndpoint.Database]: 'Database',
@@ -173,25 +133,4 @@ export const ENDPOINT_TO_FILTER_MAP: Record<string, string> = {
   [EntityTypeEndpoint.GlossaryTerm]: 'Glossary',
   [EntityTypeEndpoint.METRIC]: 'Metric',
   [EntityTypeEndpoint.Tag]: 'Tag',
-};
-
-export const ENDPOINT_TO_EXPLORE_TAB_MAP: Record<string, string> = {
-  [EntityTypeEndpoint.Table]: 'Tables',
-  [EntityTypeEndpoint.Database]: 'Databases',
-  [EntityTypeEndpoint.Topic]: 'Topics',
-  [EntityTypeEndpoint.Dashboard]: 'Dashboards',
-  [EntityTypeEndpoint.Pipeline]: 'Pipelines',
-  [EntityTypeEndpoint.SearchIndex]: 'Search Indexes',
-  [EntityTypeEndpoint.MlModel]: 'ML Models',
-  [EntityTypeEndpoint.Container]: 'Containers',
-  [EntityTypeEndpoint.StoreProcedure]: 'Stored Procedures',
-  [EntityTypeEndpoint.API_ENDPOINT]: 'API Endpoints',
-  [EntityTypeEndpoint.API_COLLECTION]: 'API Collections',
-  [EntityTypeEndpoint.DatabaseSchema]: 'Database Schemas',
-  [EntityTypeEndpoint.DataModel]: 'Dashboard Data Models',
-  [EntityTypeEndpoint.DATA_PRODUCT]: 'Data Products',
-  [EntityTypeEndpoint.GlossaryTerm]: 'Glossary Terms',
-  [EntityTypeEndpoint.Chart]: 'Charts',
-  [EntityTypeEndpoint.METRIC]: 'Metrics',
-  [EntityTypeEndpoint.Tag]: 'Tags',
 };

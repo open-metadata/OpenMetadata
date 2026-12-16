@@ -13,17 +13,11 @@
 import { expect, Locator } from '@playwright/test';
 import { isEmpty, isUndefined } from 'lodash';
 import { Page } from 'playwright';
-import { EXPECTED_BUCKETS } from '../constant/explore';
 import { TableClass } from '../support/entity/TableClass';
 import { getApiContext, redirectToExplorePage } from './common';
 import { waitForAllLoadersToDisappear } from './entity';
 import { openEntitySummaryPanel } from './entityPanel';
 import { waitForAggregation } from './searchAggregation';
-
-export interface Bucket {
-  key: string;
-  doc_count: number;
-}
 
 /**
  * Explore quick filters apply immediately; the Update button only exists in
@@ -55,72 +49,6 @@ export const searchAndClickOnOption = async (
   await page.getByTestId(testId).click();
 
   await checkCheckboxStatus(page, `${testId}-checkbox`, checkedAfterClick);
-};
-
-export const selectNullOption = async (
-  page: Page,
-  filter: { key: string; label: string; value?: string },
-  clearFilter = true
-) => {
-  const queryFilter = JSON.stringify({
-    query: {
-      bool: {
-        must: [
-          {
-            bool: {
-              should: [
-                {
-                  bool: {
-                    must_not: {
-                      exists: { field: `${filter.key}` },
-                    },
-                  },
-                },
-                ...(filter.value
-                  ? [
-                      {
-                        term: {
-                          [filter.key]: filter.value.toLowerCase(),
-                        },
-                      },
-                    ]
-                  : []),
-              ],
-            },
-          },
-        ],
-      },
-    },
-  });
-
-  const querySearchURL = `/api/v1/search/query?*index=dataAsset*`;
-  await page.click(`[data-testid="search-dropdown-${filter.label}"]`);
-  await page.getByTestId('OM_NULL_FIELD').click();
-  if (filter.value) {
-    await searchAndClickOnOption(page, filter, true);
-  }
-
-  // Immediate-apply commits on selection (no Update button); legacy mode commits
-  // on the Update click. Only wait on the Update-triggered response in legacy
-  // mode, otherwise the query has already fired and we just let loaders settle.
-  const updateButton = page.getByTestId('update-btn');
-  if (await updateButton.isVisible().catch(() => false)) {
-    const queryRes = page.waitForResponse(querySearchURL);
-    await updateButton.click();
-    await queryRes;
-  }
-  await waitForAllLoadersToDisappear(page);
-
-  const queryParams = page.url().split('?')[1];
-  const queryParamsObj = new URLSearchParams(queryParams);
-
-  const queryParamValue = queryParamsObj.get('quickFilter');
-
-  expect(queryParamValue).toEqual(queryFilter);
-
-  if (clearFilter) {
-    await page.click(`[data-testid="clear-all-chips"]`);
-  }
 };
 
 /**
@@ -169,31 +97,6 @@ export const selectDataAssetFilter = async (
   } else {
     await page.keyboard.press('Escape');
   }
-};
-
-export const validateBucketsForIndex = async (page: Page, index: string) => {
-  const { apiContext } = await getApiContext(page);
-
-  const response = await apiContext
-    .get(
-      `/api/v1/search/query?q=&index=${index}&from=0&size=10&deleted=false&query_filter=%7B%22query%22:%7B%22bool%22:%7B%7D%7D%7D&sort_field=totalVotes&sort_order=desc`
-    )
-    .then((res) => res.json());
-
-  const buckets = response.aggregations?.['sterms#entityType']?.buckets ?? [];
-
-  EXPECTED_BUCKETS.forEach((expectedKey) => {
-    const bucket = buckets.find((b: Bucket) => b.key === expectedKey);
-
-    // Expect the bucket to exist
-    expect(bucket, `Bucket with key "${expectedKey}" is missing`).toBeDefined();
-
-    // Expect the bucket's doc_count to be greater than 0
-    expect(
-      bucket?.doc_count,
-      `Bucket "${expectedKey}" has doc_count <= 0`
-    ).toBeGreaterThan(0);
-  });
 };
 
 export const expandServiceInExploreTree = async (
@@ -249,22 +152,6 @@ export const expandDatabaseInExploreTree = async (
     .getByTestId('tree-expand-btn')
     .click();
   await databaseSchemaRes;
-};
-
-export const expandSchemaInExploreTree = async (
-  page: Page,
-  schemaName: string
-) => {
-  const schemaRes = page.waitForResponse(
-    '/api/v1/search/query?q=&index=dataAsset*databaseSchema.displayName*'
-  );
-  await page
-    .getByTestId('explore-tree')
-    .getByRole('row')
-    .filter({ hasText: schemaName })
-    .getByTestId('tree-expand-btn')
-    .click();
-  await schemaRes;
 };
 
 export const expandTableInExploreTree = async (
@@ -340,59 +227,6 @@ export const validateBucketsForIndexAndSort = async (
   const totalCount = response.hits.total.value ?? 0;
 
   expect(totalCount).toEqual(docCount);
-};
-
-export const selectSortOrder = async (page: Page, sortField: string) => {
-  await waitForAllLoadersToDisappear(page);
-  await page.getByTestId('sorting-dropdown-label').click();
-  const sortMenu = page.getByRole('menu');
-  const ascOption = sortMenu
-    .getByRole('group', { name: sortField })
-    .getByRole('menuitemradio', { name: 'A to Z' });
-  await expect(ascOption).toBeVisible();
-
-  // Field and order are one menu choice, so a single request carries both.
-  const ascSortOrder = page.waitForResponse(
-    `/api/v1/search/query?q=&index=dataAsset&*sort_field=displayName.keyword&sort_order=asc*`
-  );
-  await ascOption.click();
-  await ascSortOrder;
-
-  await expect(page.getByTestId('sorting-dropdown-label')).toHaveText(
-    sortField
-  );
-  await waitForAllLoadersToDisappear(page);
-};
-
-export const verifyEntitiesAreSorted = async (page: Page) => {
-  // Wait for search results to be stable after sort
-  await page.getByTestId('search-results').waitFor({
-    state: 'visible',
-  });
-
-  const entityNames = (
-    await page
-      .locator(
-        '[data-testid="search-results"] .explore-search-card [data-testid="entity-link"]'
-      )
-      .allTextContents()
-  ).map((name) => name.trim());
-
-  // Elasticsearch keyword field with case-insensitive sorting
-  const sortedEntityNames = [...entityNames].sort((a, b) => {
-    const aLower = a.toLowerCase();
-    const bLower = b.toLowerCase();
-
-    if (aLower < bLower) {
-      return -1;
-    }
-    if (aLower > bLower) {
-      return 1;
-    }
-    return 0;
-  });
-
-  expect(entityNames).toEqual(sortedEntityNames);
 };
 
 export const navigateToExploreAndSelectEntity = async ({

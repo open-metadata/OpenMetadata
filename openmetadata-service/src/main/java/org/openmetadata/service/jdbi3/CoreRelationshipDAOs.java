@@ -35,6 +35,7 @@ import org.apache.commons.lang3.tuple.Triple;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
+import org.jdbi.v3.sqlobject.SqlObject;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindBean;
@@ -87,7 +88,7 @@ public interface CoreRelationshipDAOs {
   @CreateSqlObject
   DomainLineageRebuildStateDAO domainLineageRebuildStateDAO();
 
-  interface EntityExtensionDAO {
+  interface EntityExtensionDAO extends SqlObject {
     @ConnectionAwareSqlUpdate(
         value =
             "REPLACE INTO entity_extension(id, extension, jsonSchema, json) "
@@ -524,6 +525,22 @@ public interface CoreRelationshipDAOs {
       return nullOrEmpty(columnKeys)
           ? List.of()
           : EntityDAO.queryInChunks(columnKeys, chunk -> findColumnsInternal(holderId, chunk));
+    }
+
+    @SqlQuery(
+        "SELECT "
+            + COLUMNS
+            + " FROM custom_property_reference WHERE id IN (<ids>) AND columnKey = :columnKey "
+            + "ORDER BY id, propertyName, position")
+    @RegisterRowMapper(ReferenceRowMapper.class)
+    List<ReferenceRow> findByColumnKeyInternal(
+        @BindList("ids") List<String> ids, @Bind("columnKey") String columnKey);
+
+    /** The rows of holders under one column key, such as the marker of glossary term properties. */
+    default List<ReferenceRow> findByColumnKey(List<String> holderIds, String columnKey) {
+      return nullOrEmpty(holderIds)
+          ? List.of()
+          : EntityDAO.queryInChunks(holderIds, chunk -> findByColumnKeyInternal(chunk, columnKey));
     }
 
     @SqlQuery("SELECT " + COLUMNS + " FROM custom_property_reference WHERE targetId IN (<ids>)")
@@ -1722,6 +1739,24 @@ public interface CoreRelationshipDAOs {
             + "AND deleted = FALSE")
     @RegisterRowMapper(FromRelationshipMapper.class)
     List<EntityRelationshipRecord> findFrom(
+        @BindUUID("toId") UUID toId,
+        @Bind("toEntity") String toEntity,
+        @Bind("relation") int relation);
+
+    /**
+     * Locking counterpart of {@link #findFrom(UUID, String, int)}. The {@code FOR UPDATE} read is a
+     * current read that bypasses the transaction's consistent-read snapshot (under MySQL REPEATABLE
+     * READ a plain {@code findFrom} would keep returning the snapshot anchored at the transaction's
+     * first read, even after a {@code FOR UPDATE} row lock on the parent entity), so a locked
+     * read-modify-write sees the latest committed edges and serializes against concurrent edge
+     * writers. Must run inside an enclosing transaction.
+     */
+    @SqlQuery(
+        "SELECT fromId, fromEntity, json FROM entity_relationship "
+            + "WHERE toId = :toId AND toEntity = :toEntity AND relation = :relation "
+            + "AND deleted = FALSE FOR UPDATE")
+    @RegisterRowMapper(FromRelationshipMapper.class)
+    List<EntityRelationshipRecord> findFromForUpdate(
         @BindUUID("toId") UUID toId,
         @Bind("toEntity") String toEntity,
         @Bind("relation") int relation);

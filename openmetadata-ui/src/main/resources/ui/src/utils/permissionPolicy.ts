@@ -42,8 +42,9 @@ export const PERMISSION_POLICY = {
    *            pre-refactor behavior.
    * 'attempt' — conditionalAllow counts as PERMITTED ("can attempt"); the
    *            backend still enforces per entity on every real read/write.
-   *            This is the fix for OpenMetadata#31783 (domain-scoped users
-   *            wrongly blocked from Services lists).
+   *            The Services settings list no longer consults this switch; it
+   *            leaves rows to the list API
+   *            (ADR:2026-12-04-services-settings-list-leaves-row-access-to-the-list-api).
    *
    * Flipping to 'attempt' is expected to fail
    * playwright/e2e/Features/Permissions/ServiceEntityPermissions.spec.ts:163

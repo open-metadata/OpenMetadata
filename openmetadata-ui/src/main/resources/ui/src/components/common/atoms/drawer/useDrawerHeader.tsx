@@ -17,7 +17,6 @@ import {
   SlideoutMenu,
   Typography,
 } from '@openmetadata/ui-core-components';
-import classNames from 'classnames';
 import { FC, ReactNode, useMemo } from 'react';
 
 export interface DrawerHeaderConfig {
@@ -58,14 +57,10 @@ export const useDrawerHeader = (config: DrawerHeaderConfig = {}) => {
       );
 
     return (
-      // Flex row keeps actions beside the title; the top margin (not padding)
-      // centres the close button on it. A caller's className overrides these.
       <SlideoutMenu.Header
-        className={classNames(
-          'tw:flex tw:items-center tw:gap-4 tw:mt-6 tw:pt-0',
-          className
-        )}
-        onClose={showCloseButton ? onClose : undefined}>
+        className={className}
+        showCloseButton={showCloseButton}
+        onClose={onClose}>
         <div
           className={
             icon
@@ -73,19 +68,12 @@ export const useDrawerHeader = (config: DrawerHeaderConfig = {}) => {
               : 'tw:flex tw:items-center tw:gap-2 tw:flex-1'
           }>
           {icon && (
-            <FeaturedIcon
-              color="gray"
-              icon={icon}
-              radius="md"
-              shape="square"
-              size="md"
-              theme="light"
-            />
+            <FeaturedIcon color="gray" icon={icon} size="sm" theme="modern" />
           )}
           {subtitle ? (
             <Box className="tw:min-w-0" direction="col">
               {titleNode}
-              <Typography className="tw:text-tertiary" size="text-sm">
+              <Typography ellipsis as="p" color="secondary" size="text-sm">
                 {subtitle}
               </Typography>
             </Box>

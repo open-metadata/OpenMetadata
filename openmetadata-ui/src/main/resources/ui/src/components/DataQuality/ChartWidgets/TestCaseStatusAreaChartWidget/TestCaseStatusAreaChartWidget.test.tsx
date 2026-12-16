@@ -325,10 +325,7 @@ describe('TestCaseStatusAreaChartWidget', () => {
     });
 
     expect(screen.getByRole('link')).toHaveAttribute('href', redirectPath);
-
-    const card = screen.getByTestId('test-case-Success-area-chart-widget');
-
-    expect(card).toHaveClass('chart-widget-link-no-underline');
+    expect(screen.getByRole('link')).toHaveClass('no-underline');
   });
 
   it('should not render as a link when redirectPath is not provided', async () => {

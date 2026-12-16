@@ -225,6 +225,7 @@ public final class Entity {
   public static final String ONTOLOGY_PROPERTY = "ontologyProperty";
   public static final String ONTOLOGY_RELEASE = "ontologyRelease";
   public static final String ONTOLOGY_AXIOM = "ontologyAxiom";
+  public static final String ONTOLOGY_SHAPE = "ontologyShape";
   public static final String ONTOLOGY_CHANGE_SET = "ontologyChangeSet";
   public static final String TAG = "tag";
   public static final String CLASSIFICATION = "classification";
@@ -260,6 +261,7 @@ public final class Entity {
   //
   public static final String TABLE_COLUMN = "tableColumn";
   public static final String DASHBOARD_DATA_MODEL_COLUMN = "dashboardDataModelColumn";
+  public static final String TOPIC_FIELD = "topicField";
 
   //
   // Policy entity

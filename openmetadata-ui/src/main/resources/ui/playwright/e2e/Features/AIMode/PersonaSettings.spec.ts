@@ -96,10 +96,13 @@ const openPersonaSettings = async (
   await personaResponse;
   await customProperties;
   // Home page and entity customize links open full page, without the modal.
+  // The fullscreen view mounts beside the hidden modal page, so the `or` can
+  // match both; only the visible one counts.
   await expect(
     page
       .getByTestId('ai-profile-page')
       .or(page.getByTestId('persona-fullscreen-view'))
+      .filter({ visible: true })
   ).toBeVisible();
   await waitForAllLoadersToDisappear(page);
 };

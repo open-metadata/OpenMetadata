@@ -452,6 +452,8 @@ configSource:
 
 mcpConfiguration:
   offeredTools: ${MCP_OFFERED_TOOLS:-[]}
+  # Tool calls one user may make a minute on each server; 0 turns the limit off.
+  toolCallsPerMinute: ${MCP_TOOL_CALLS_PER_MINUTE:-120}
   # extensions: {}
 
 appConfiguration:
@@ -698,6 +700,9 @@ llmConfiguration:
       accessKeyId: ${AWS_ACCESS_KEY_ID:-""}
       secretAccessKey: ${AWS_SECRET_ACCESS_KEY:-""}
       sessionToken: ${AWS_SESSION_TOKEN:-""}
+      assumeRoleArn: ${AWS_IAM_ROLE_ARN:-""}
+      assumeRoleExternalId: "${AWS_IAM_ROLE_EXTERNAL_ID:-}"
+      assumeRoleSessionName: "${AWS_IAM_ROLE_SESSION_NAME:-OpenMetadataSession}"
     modelId: ${LLM_BEDROCK_MODEL_ID:-"eu.anthropic.claude-haiku-5-5"}
     maxTokens: ${LLM_BEDROCK_MAX_TOKENS:-4096}
   google:
@@ -709,7 +714,7 @@ llmConfiguration:
     maxTokens: ${LLM_GOOGLE_MAX_TOKENS:-4096}
   anthropic:
     apiKey: ${LLM_ANTHROPIC_API_KEY:-""}
-    modelId: ${LLM_ANTHROPIC_MODEL_ID:-"claude-3-5-sonnet-20240620"}
+    modelId: ${LLM_ANTHROPIC_MODEL_ID:-"claude-sonnet-5-5"}
     baseUrl: ${LLM_ANTHROPIC_BASE_URL:-"https://api.anthropic.com"}
     maxTokens: ${LLM_ANTHROPIC_MAX_TOKENS:-4096}
   # Vector embeddings for semantic search. Credentials reuse the provider blocks above
@@ -884,6 +889,14 @@ bulkOperation:
   queueSize: ${BULK_OPERATION_QUEUE_SIZE:-1000}
   # Timeout in seconds for entire bulk operation
   timeoutSeconds: ${BULK_OPERATION_TIMEOUT_SECONDS:-300}
+
+# Limits on import/export and ontology bulk background jobs. Past either, a submission gets 429.
+# (ADR:2026-12-11-csv-background-jobs-are-capped-per-user-and-overall)
+backgroundJobLimits:
+  # Jobs one user may have queued or running
+  maxActiveJobsPerUser: ${BACKGROUND_JOB_MAX_ACTIVE_PER_USER:-5}
+  # Jobs that may be queued across all users
+  maxQueuedJobs: ${BACKGROUND_JOB_MAX_QUEUED:-100}
 
 alerting:
   # A tick of an alert stops after the event it is processing once it has run this long, commits,

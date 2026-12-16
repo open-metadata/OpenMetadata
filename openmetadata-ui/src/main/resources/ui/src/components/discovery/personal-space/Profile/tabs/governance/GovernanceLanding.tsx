@@ -18,7 +18,7 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
-import { getLandingIconColor } from '../../components/LandingIcon.constants';
+import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import { GovernanceView } from './Governance.types';
 
 interface LandingCard {

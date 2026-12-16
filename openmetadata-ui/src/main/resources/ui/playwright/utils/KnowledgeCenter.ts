@@ -18,7 +18,7 @@ import {
 } from '../constant/KnowledgeCenter.constant';
 import { SidebarItem } from '../constant/sidebar';
 import { TopicClass } from '../support/entity/TopicClass';
-import { redirectToHomePage } from './common';
+import { clickIgnoringToasts, redirectToHomePage } from './common';
 import {
   escapeESReservedCharacters,
   openClassificationTagPicker,
@@ -232,7 +232,8 @@ export const createQuickLink = async (
   await page.getByRole('option', { name: dataAsset.entity.name }).click();
   await page.keyboard.press('Escape');
 
-  await modal.getByRole('button', { name: 'Save' }).click();
+  // Toasts from parallel workers stack over the modal footer.
+  await clickIgnoringToasts(modal.getByRole('button', { name: 'Save' }));
 };
 
 export const readQuickLink = async (
@@ -318,7 +319,7 @@ export const updateQuickLink = async (
   }).toPass({ timeout: 60_000, intervals: [500, 1_000] });
 
   await page.keyboard.press('Escape');
-  await modal.getByRole('button', { name: 'Save' }).click();
+  await clickIgnoringToasts(modal.getByRole('button', { name: 'Save' }));
 
   await readQuickLink(page, {
     displayName: knowledgePageQuickLink.updatedDisplayName,

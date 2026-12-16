@@ -12,11 +12,7 @@
  */
 import { APIRequestContext, expect, Locator, Page } from '@playwright/test';
 import { get, isUndefined, omit } from 'lodash';
-import { ASSET_FILTER_KEYS } from '../constant/common';
 import { SidebarItem } from '../constant/sidebar';
-import { GLOSSARY_TERM_PATCH_PAYLOAD } from '../constant/version';
-import { PolicyClass } from '../support/access-control/PoliciesClass';
-import { RolesClass } from '../support/access-control/RolesClass';
 import { DashboardClass } from '../support/entity/DashboardClass';
 import { EntityTypeEndpoint } from '../support/entity/Entity.interface';
 import { PipelineClass } from '../support/entity/PipelineClass';
@@ -26,13 +22,8 @@ import { Glossary } from '../support/glossary/Glossary';
 import {
   GlossaryData,
   GlossaryTermData,
-  UserTeamRef,
 } from '../support/glossary/Glossary.interface';
 import { GlossaryTerm } from '../support/glossary/GlossaryTerm';
-import { ClassificationClass } from '../support/tag/ClassificationClass';
-import { TagClass } from '../support/tag/TagClass';
-import { TeamClass } from '../support/team/TeamClass';
-import { UserClass } from '../support/user/UserClass';
 import { okJson } from './apiResponse';
 import {
   clickIgnoringToasts,
@@ -42,12 +33,9 @@ import {
   getApiContext,
   INVALID_NAMES,
   redirectToHomePage,
-  selectOptionWithRetry,
   toastNotification,
-  uuid,
 } from './common';
 import {
-  addMultiOwner,
   escapeESReservedCharacters,
   getEntityDisplayName,
   openClassificationTagPicker,
@@ -55,23 +43,17 @@ import {
   waitForAllLoadersToDisappear,
 } from './entity';
 import {
-  editGlossaryTermFromForm,
   fillGlossaryForm,
   fillGlossaryTermForm,
-  getFormDisplayNameInput,
-  getFormNameInput,
   GLOSSARY_NAME_SIZE_ERROR,
   openAddGlossaryForm,
   openAddGlossaryTermForm,
-  openEditGlossaryTermForm,
-  replaceFormDescription,
   saveGlossaryForm,
   saveGlossaryFormExpectingError,
   saveGlossaryTermForm,
   validateGlossaryFormRequiredFields,
 } from './glossaryForm';
 import { pickGlossaryTermInField } from './glossaryPicker';
-import { waitForAggregation } from './searchAggregation';
 import { sidebarClick } from './sidebar';
 import {
   TaskDetails,
@@ -264,69 +246,6 @@ export const goToAssetsTab = async (
   await expect(
     page.getByTestId('assets').getByTestId('filter-count')
   ).toContainText(`${count}`);
-};
-
-export const removeReviewer = async (
-  page: Page,
-  endpoint: EntityTypeEndpoint
-) => {
-  const patchResponse = page.waitForResponse(`/api/v1/${endpoint}/*`);
-
-  await page.click('[data-testid="edit-reviewer-button"]');
-
-  await page.click('[data-testid="clear-all-button"]');
-
-  await page.click('[data-testid="selectable-list-update-btn"]');
-
-  await patchResponse;
-
-  await expect(
-    page.locator('[data-testid="glossary-reviewer"] [data-testid="Add"]')
-  ).toBeVisible();
-};
-
-// Create a glossary and two glossary terms, then link them with a related term relationship
-export const setupGlossaryAndTerms = async (page: Page) => {
-  const glossary = new Glossary();
-  const term1 = new GlossaryTerm(glossary);
-  const term2 = new GlossaryTerm(glossary);
-
-  // Get API context for performing operations
-  const { apiContext, afterAction } = await getApiContext(page);
-
-  // Create glossary and terms
-  await glossary.create(apiContext);
-  await term1.create(apiContext);
-  await term2.create(apiContext);
-
-  // Prepare the payload for linking term2 as a related term to term1
-  const relatedTermLink = {
-    op: 'add',
-    path: '/relatedTerms/0',
-    value: {
-      relationType: 'relatedTo',
-      term: {
-        id: term1.responseData.id,
-        type: 'glossaryTerm',
-        displayName: term1.responseData.displayName,
-        name: term1.responseData.name,
-        fullyQualifiedName: term1.responseData.fullyQualifiedName,
-      },
-    },
-  };
-
-  // Update term2 to include term1 as a related term
-  await term2.patch(apiContext, [
-    ...GLOSSARY_TERM_PATCH_PAYLOAD,
-    relatedTermLink,
-  ]);
-
-  const cleanup = async () => {
-    await glossary.delete(apiContext);
-    await afterAction();
-  };
-
-  return { glossary, term1, term2, cleanup };
 };
 
 const escapeFqnForRowKey = (fqn: string) =>
@@ -619,24 +538,6 @@ export const approveGlossaryTermTask = async (
   await toastNotification(page, /Task resolved successfully|Vote recorded/);
 };
 
-// Show the glossary term edit modal from glossary page tree.
-// Update the description and verify the changes.
-export const updateGlossaryTermDataFromTree = async (
-  page: Page,
-  termFqn: string
-) => {
-  const form = await openEditGlossaryTermForm(page, termFqn);
-
-  await replaceFormDescription(form, 'Updated description');
-  await saveGlossaryTermForm(page, 'edit');
-
-  await expect(
-    page
-      .locator(`[data-row-key="${escapeFqnForRowKey(termFqn)}"]`)
-      .getByText('Updated description', { exact: true })
-  ).toBeVisible();
-};
-
 export const validateGlossaryTerm = async (
   page: Page,
   term: GlossaryTermData,
@@ -784,155 +685,6 @@ export const addAssetToGlossaryTerm = async (
   expect((await addAssetsResponse).status()).toBe(200);
 };
 
-const testFilterWithSpecificOption = async (
-  page: Page,
-  filterWrapper: Locator,
-  filterName: string,
-  optionTestId: string,
-  expectedQueryFilterValue: string,
-  searchText?: string
-) => {
-  const filter = filterWrapper.getByTestId(`search-dropdown-${filterName}`);
-  await filter.click();
-
-  await page.getByTestId('drop-down-menu').waitFor();
-
-  if (searchText) {
-    const aggregateResponse = waitForAggregation(page, { value: searchText });
-    await page.getByTestId('search-input').fill(searchText);
-    await aggregateResponse;
-  }
-
-  await page.getByTestId('drop-down-menu').getByTestId(optionTestId).click();
-
-  const filterResponse = page.waitForResponse(
-    `/api/v1/search/query?*query_filter=*${expectedQueryFilterValue}*`
-  );
-
-  await page.getByTestId('update-btn').click();
-
-  await filterResponse;
-
-  await expect(filterWrapper.getByTestId('clear-filters')).toBeVisible();
-
-  const clearFilterResponse = page.waitForResponse('/api/v1/search/query?*');
-
-  await filterWrapper.getByTestId('clear-filters').click();
-
-  await clearFilterResponse;
-};
-
-const testFilterWithFirstOption = async (
-  page: Page,
-  filterWrapper: Locator,
-  filterName: string
-) => {
-  const filter = filterWrapper.getByTestId(`search-dropdown-${filterName}`);
-  await filter.click();
-
-  const dropdownMenu = page.getByTestId('drop-down-menu');
-  await dropdownMenu.waitFor();
-
-  const options = dropdownMenu.getByRole('menuitemcheckbox');
-  await waitForAllLoadersToDisappear(page);
-  const firstOption = options.first();
-  const noDataPlaceholder = page.getByText(/No data available/i);
-  if (await noDataPlaceholder.isVisible()) {
-    await page.getByTestId('close-btn').click();
-    await page.getByTestId('close-btn').waitFor({ state: 'detached' });
-  } else {
-    const optionCount = await firstOption.count();
-    if (optionCount > 0) {
-      const filterResponse = page.waitForResponse(
-        '/api/v1/search/query?*query_filter=*'
-      );
-
-      await firstOption.click();
-      await page.getByTestId('update-btn').click();
-
-      await filterResponse;
-
-      await expect(filterWrapper.getByTestId('clear-filters')).toBeVisible();
-
-      const clearFilterResponse = page.waitForResponse(
-        '/api/v1/search/query?*'
-      );
-
-      await filterWrapper.getByTestId('clear-filters').click();
-
-      await clearFilterResponse;
-    }
-  }
-};
-
-export const verifyAssetModalFilters = async (
-  page: Page,
-  hasExistingAssets = false
-) => {
-  if (!hasExistingAssets) {
-    await page.getByTestId('empty-placeholder').waitFor();
-  }
-
-  await page.click('[data-testid="glossary-term-add-button-menu"]');
-  await page.getByRole('menuitem', { name: 'Assets' }).click();
-
-  const assetSelectionModal = page.getByTestId('asset-selection-modal');
-
-  await expect(assetSelectionModal).toBeVisible();
-  await expect(assetSelectionModal).toContainText('Add Assets');
-
-  await expect(page.getByTestId('asset-filters')).toBeVisible();
-
-  await expect(
-    page
-      .getByTestId('asset-filters')
-      .locator('.explore-quick-filters-container')
-  ).toBeVisible();
-
-  const filterButton = page.locator(
-    '[data-testid="asset-selection-modal"] .feed-filter-icon'
-  );
-
-  await expect(filterButton).not.toBeVisible();
-
-  for (const filterKey of ASSET_FILTER_KEYS) {
-    await expect(
-      page.locator(`[data-testid="search-dropdown-${filterKey}"]`)
-    ).toBeVisible();
-  }
-
-  const filterWrapper = page.getByTestId('asset-filters');
-  await waitForAllLoadersToDisappear(page);
-
-  await testFilterWithSpecificOption(
-    page,
-    filterWrapper,
-    'entityType',
-    'table',
-    'table'
-  );
-
-  await testFilterWithSpecificOption(
-    page,
-    filterWrapper,
-    'serviceType',
-    'mysql',
-    'mysql',
-    'Mysql'
-  );
-
-  await testFilterWithFirstOption(page, filterWrapper, 'tags.tagFQN');
-
-  await testFilterWithFirstOption(
-    page,
-    filterWrapper,
-    'domains.displayName.keyword'
-  );
-
-  await testFilterWithFirstOption(page, filterWrapper, 'tier.tagFQN');
-  await testFilterWithFirstOption(page, filterWrapper, 'ownerDisplayName');
-};
-
 export const updateNameForGlossaryTerm = async (
   page: Page,
   name: string,
@@ -1067,255 +819,6 @@ export const confirmationDragAndDropGlossary = async (
     .click();
   const patchResponse = await patchGlossaryTermResponse;
   expect(patchResponse.status()).toBe(200);
-};
-
-export const changeTermHierarchyFromModal = async (
-  page: Page,
-  entityDisplayName: string,
-  entityFqn: string,
-  isGlossaryTerm = true
-) => {
-  await page.getByTestId('manage-button').click();
-  await page.getByTestId('change-parent-button').click();
-
-  // Scope to the dialog: the bare `Select Parent` label can also match other
-  // pickers on the page.
-  const hierarchyModal = page.getByTestId('change-parent-hierarchy-modal');
-  await expect(hierarchyModal).toBeVisible();
-
-  // A glossary sits at the picker's root; only a term has to be searched for.
-  await pickGlossaryTermInField(
-    page,
-    hierarchyModal.getByTestId('change-parent-select'),
-    {
-      name: entityDisplayName,
-      displayName: isGlossaryTerm ? entityDisplayName : undefined,
-      fullyQualifiedName: entityFqn,
-    }
-  );
-
-  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*/moveAsync');
-  await hierarchyModal.getByRole('button', { name: 'Save' }).click();
-  await saveRes;
-
-  await expect(hierarchyModal).toBeHidden();
-};
-
-export const deleteGlossaryOrGlossaryTerm = async (
-  page: Page,
-  entityName: string,
-  isGlossaryTerm = false
-) => {
-  await page.click('[data-testid="manage-button"]');
-  await page.click('[data-testid="delete-button"]');
-
-  await expect(page.getByTestId('delete-modal')).toBeVisible();
-  await expect(page.locator('[data-testid="modal-header"]')).toContainText(
-    entityName
-  );
-
-  const endpoint = isGlossaryTerm
-    ? '/api/v1/glossaryTerms/async/*'
-    : '/api/v1/glossaries/async/*';
-  const deleteRes = page.waitForResponse(endpoint);
-  await page.click('[data-testid="confirm-button"]');
-  await deleteRes;
-
-  await toastNotification(page, /deleted successfully!/);
-};
-
-export const addSynonyms = async (page: Page, synonyms: string[]) => {
-  await page.getByTestId('synonym-add-button').click();
-  const synonymsInput = page
-    .getByTestId('synonyms-select')
-    .getByRole('combobox');
-
-  for (const synonym of synonyms) {
-    await synonymsInput.fill(synonym);
-    await synonymsInput.press('Enter');
-  }
-
-  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-  await page.getByTestId('save-synonym-btn').click();
-  await saveRes;
-
-  for (const synonym of synonyms) {
-    await expect(page.getByTestId(synonym)).toBeVisible();
-  }
-};
-
-export const addReferences = async (
-  page: Page,
-  references: { name: string; url: string }[]
-) => {
-  await page.getByTestId('term-references-add-button').click();
-
-  await expect(
-    page.getByTestId('glossary-term-references-modal').getByText('References')
-  ).toBeVisible();
-
-  for (const [index, value] of references.entries()) {
-    await page.locator(`#references_${index}_name`).fill(value.name);
-    await page.locator(`#references_${index}_endpoint`).fill(value.url);
-    if (index < references.length - 1) {
-      await page.getByTestId('add-references-button').click();
-    }
-  }
-  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-  await page.getByTestId('save-btn').click();
-  await saveRes;
-
-  for (const reference of references) {
-    await expect(
-      page.getByTestId(`reference-link-${reference.name}`)
-    ).toBeVisible();
-  }
-};
-
-export const addRelatedTerms = async (
-  page: Page,
-  relatedTerms: GlossaryTerm[]
-) => {
-  await page.getByTestId('related-term-add-button').click();
-
-  const trigger = page.locator('[data-testid^="term-picker-"]').first();
-
-  for (const term of relatedTerms) {
-    await pickGlossaryTermInField(page, trigger, {
-      name: get(term, 'responseData.name'),
-      displayName: get(term, 'responseData.displayName'),
-      fullyQualifiedName: get(term, 'responseData.fullyQualifiedName'),
-    });
-  }
-
-  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-  await page.getByTestId('save-related-terms').click();
-  await saveRes;
-
-  for (const term of relatedTerms) {
-    const entityName = get(term, 'responseData.displayName');
-    await expect(page.getByTestId(entityName)).toBeVisible();
-  }
-};
-
-export const getRelationRows = (page: Page) =>
-  page.locator('[data-testid^="relation-row-"]');
-
-export const getOnlyRelationRow = async (page: Page) => {
-  const rows = getRelationRows(page);
-  await expect(rows).toHaveCount(1);
-
-  return rows;
-};
-
-// Row ids are Date.now() values, so the added row is the one with a new id.
-export const addRelationRow = async (page: Page) => {
-  const rows = getRelationRows(page);
-  const readIds = () =>
-    rows.evaluateAll((nodes) =>
-      nodes.map((node) => node.getAttribute('data-testid') ?? '')
-    );
-  const before = await readIds();
-
-  await page.getByTestId('add-row-button').click();
-  await expect(rows).toHaveCount(before.length + 1);
-
-  const added = (await readIds()).find((id) => !before.includes(id)) ?? '';
-
-  return page.getByTestId(added);
-};
-
-// Re-pick until the trigger shows the label: the non-modal popover closes on scroll or misclicks a neighbour.
-export const selectRelationType = async (
-  page: Page,
-  row: Locator,
-  relationTypeLabel: string
-) => {
-  const relationTypeTrigger = row.locator('button[aria-haspopup="listbox"]');
-
-  await expect(async () => {
-    await selectOptionWithRetry(
-      relationTypeTrigger,
-      page.getByRole('option', { exact: true, name: relationTypeLabel })
-    );
-    await expect(relationTypeTrigger).toHaveText(relationTypeLabel, {
-      timeout: 2000,
-    });
-  }).toPass({ timeout: 30000 });
-};
-
-export const addRelatedTermsByRelationType = async (
-  page: Page,
-  rows: Array<{ relationTypeLabel: string; terms: GlossaryTerm[] }>
-) => {
-  await page.getByTestId('related-term-add-button').click();
-
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const rowLocator =
-      i === 0 ? await getOnlyRelationRow(page) : await addRelationRow(page);
-
-    await selectRelationType(page, rowLocator, row.relationTypeLabel);
-
-    const trigger = rowLocator.locator('[data-testid^="term-picker-"]');
-
-    for (const term of row.terms) {
-      await pickGlossaryTermInField(page, trigger, {
-        name: get(term, 'responseData.name'),
-        displayName: get(term, 'responseData.displayName'),
-        fullyQualifiedName: get(term, 'responseData.fullyQualifiedName'),
-      });
-    }
-  }
-
-  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-  await page.getByTestId('save-related-terms').click();
-  await saveRes;
-};
-
-export const assignTagToGlossaryTerm = async (
-  page: Page,
-  tag: string,
-  action: 'Add' | 'Edit' = 'Add',
-  parentTestId = 'KnowledgePanel.GlossaryTerms'
-) => {
-  const trigger = page
-    .getByTestId(parentTestId)
-    .getByTestId('tags-container')
-    .getByTestId(action === 'Add' ? 'add-tag' : 'edit-button');
-
-  await openClassificationTagPicker(page, trigger);
-
-  const searchTags = page.waitForResponse(
-    `/api/v1/search/query?q=*${encodeURIComponent(
-      escapeESReservedCharacters(tag)
-    )}*`
-  );
-  await page.getByTestId('classification-tag-picker-search').fill(tag);
-  await searchTags;
-
-  await page.getByTestId(`tree-node-${tag}`).click();
-
-  await page.getByTestId('update-btn').waitFor({ state: 'visible' });
-  await expect(page.getByTestId('update-btn')).toBeEnabled();
-  await page.getByTestId('update-btn').click();
-
-  await expect(
-    page.getByRole('heading', {
-      name: 'Would you like to proceed with updating the tags?',
-    })
-  ).toBeVisible();
-
-  const validateRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-  await page.getByRole('button', { name: 'Yes, confirm' }).click();
-  await validateRes;
-
-  await expect(
-    page
-      .getByTestId(parentTestId)
-      .getByTestId('tags-container')
-      .getByTestId(`tag-${tag}`)
-  ).toBeVisible();
 };
 
 export const createDescriptionTaskForGlossary = async (
@@ -1474,18 +977,6 @@ export const approveTagsTask = async (
   await expect(tagVisibility).toBeVisible();
 };
 
-export async function openColumnDropdown(page: Page): Promise<void> {
-  const dropdownButton = page.getByTestId('column-dropdown');
-
-  await expect(dropdownButton).toBeVisible();
-
-  await dropdownButton.click();
-
-  await page.getByTestId('column-dropdown-title').waitFor({
-    state: 'visible',
-  });
-}
-
 export async function closeColumnDropdown(page: Page): Promise<void> {
   const dropdownTitle = page.getByTestId('column-dropdown-title');
 
@@ -1501,141 +992,6 @@ export async function closeColumnDropdown(page: Page): Promise<void> {
       await dropdownTitle.waitFor({ state: 'hidden' });
     });
 }
-
-export async function selectColumns(
-  page: Page,
-  columnKeys: string[]
-): Promise<void> {
-  for (const key of columnKeys) {
-    await page.getByTestId(`column-menu-item-${key}`).click();
-  }
-  await closeColumnDropdown(page);
-}
-
-export async function deselectColumns(
-  page: Page,
-  columnKeys: string[]
-): Promise<void> {
-  for (const key of columnKeys) {
-    await page.getByTestId(`column-menu-item-${key}`).click();
-  }
-  await closeColumnDropdown(page);
-}
-
-export async function ensureColumnsVisible(
-  page: Page,
-  columns: { key: string; label: string }[]
-): Promise<void> {
-  const glossaryTermsTable = page.getByTestId('glossary-terms-table');
-
-  for (const column of columns) {
-    const columnHeader = glossaryTermsTable.locator('th', {
-      hasText: column.label,
-    });
-    if (!(await columnHeader.isVisible().catch(() => false))) {
-      await page.getByTestId(`column-menu-item-${column.key}`).click();
-      await expect(columnHeader).toBeVisible();
-    }
-  }
-}
-
-export async function verifyColumnsVisibility(
-  page: Page,
-  checkboxLabels: string[],
-  shouldBeVisible: boolean
-): Promise<void> {
-  const glossaryTermsTable = page.getByTestId('glossary-terms-table');
-
-  await expect(glossaryTermsTable).toBeVisible();
-
-  for (const label of checkboxLabels) {
-    const termsColumnHeader = glossaryTermsTable.locator('th', {
-      hasText: label,
-    });
-    if (shouldBeVisible) {
-      await expect(termsColumnHeader).toBeVisible();
-    } else {
-      await expect(termsColumnHeader).toBeHidden();
-    }
-  }
-}
-
-export async function toggleBulkActionColumnsSelection(
-  page: Page,
-  isViewAllSelected: boolean
-): Promise<void> {
-  await openColumnDropdown(page);
-
-  const button = page.getByTestId('column-dropdown-action-button');
-
-  if (isViewAllSelected) {
-    await expect(button).toHaveText('Hide All');
-
-    await button.click();
-  } else {
-    await expect(button).toHaveText('View All');
-
-    await button.click();
-  }
-
-  await clickOutside(page);
-}
-
-export async function verifyAllColumns(
-  page: Page,
-  tableColumns: string[],
-  shouldBeVisible: boolean
-): Promise<void> {
-  const glossaryTermsTable = page.getByTestId('glossary-terms-table');
-
-  await expect(glossaryTermsTable).toBeVisible();
-
-  for (const columnHeader of tableColumns) {
-    const termsColumnHeader = glossaryTermsTable.locator('th', {
-      hasText: columnHeader,
-    });
-
-    if (shouldBeVisible) {
-      await expect(termsColumnHeader).toBeVisible();
-    } else {
-      if (columnHeader !== 'TERMS') {
-        await expect(termsColumnHeader).not.toBeVisible();
-      } else {
-        await expect(termsColumnHeader).toBeVisible();
-      }
-    }
-  }
-}
-export const filterStatus = async (
-  page: Page,
-  statusLabels: string[],
-  expectedStatus: string[]
-): Promise<void> => {
-  const dropdownButton = page.getByTestId('glossary-status-dropdown');
-  await dropdownButton.click();
-
-  for (const label of statusLabels) {
-    const optionValue = label === 'All' ? 'all' : label;
-    await page.getByTestId(`glossary-status-option-${optionValue}`).click();
-  }
-
-  await page.getByTestId('glossary-status-save-btn').click();
-
-  const glossaryTermsTable = page.getByTestId('glossary-terms-table');
-  // will select all <tr> elements inside the <tbody> but exclude those with aria-hidden="true"
-  // since we have added re-sizeable columns, that one <tr> entry is present in the tbody
-  const rows = glossaryTermsTable.locator(
-    'tbody > tr:not([aria-hidden="true"])'
-  );
-  const statusColumnIndex = 2;
-
-  for (const row of await rows.all()) {
-    const statusCell = row.locator(`td:nth-child(${statusColumnIndex + 1})`);
-    const statusText = await statusCell.textContent();
-
-    expect(expectedStatus).toContain(statusText);
-  }
-};
 
 export const addMultiOwnerInDialog = async (data: {
   page: Page;
@@ -1724,179 +1080,8 @@ export const addMultiOwnerInDialog = async (data: {
   }
 };
 
-export const dragAndDropColumn = async (
-  page: Page,
-  dragColumnKey: string,
-  dropColumnKey: string
-) => {
-  const dragColumn = page.getByTestId(`column-menu-item-${dragColumnKey}`);
-  const dropColumn = page.getByTestId(`column-menu-item-${dropColumnKey}`);
-
-  await dragColumn.waitFor({
-    state: 'visible',
-  });
-
-  await dragColumn.dragTo(dropColumn, {
-    sourcePosition: {
-      x: 16,
-      y: 16,
-    },
-    targetPosition: {
-      x: 16,
-      y: 16,
-    },
-  });
-};
-
 export const getEscapedTermFqn = (term: GlossaryTermData) =>
   escapeFqnForRowKey(term.fullyQualifiedName);
-
-export const updateGlossaryTermOwners = async (
-  page: Page,
-  term: GlossaryTermData,
-  owners: UserTeamRef[]
-) => {
-  await editGlossaryTermFromForm(page, term.fullyQualifiedName, {
-    owners: owners.map((owner) => owner.name),
-  });
-};
-
-export const updateGlossaryReviewer = async (
-  page: Page,
-  reviewers: string[]
-) => {
-  await addMultiOwner({
-    page,
-    ownerNames: reviewers,
-    activatorBtnDataTestId: 'Add',
-    resultTestId: 'glossary-reviewer',
-    endpoint: EntityTypeEndpoint.Glossary,
-    isSelectableInsideForm: true,
-    type: 'Users',
-  });
-};
-
-export const updateGlossaryTermReviewers = async (
-  page: Page,
-  term: GlossaryTermData,
-  reviewers: UserTeamRef[]
-) => {
-  await editGlossaryTermFromForm(page, term.fullyQualifiedName, {
-    reviewers: reviewers.map((reviewer) => reviewer.name),
-  });
-};
-
-export const checkGlossaryTermDetails = async (
-  page: Page,
-  term: GlossaryTermData,
-  owner: UserClass,
-  reviewer: UserClass
-) => {
-  const form = await openEditGlossaryTermForm(page, term.fullyQualifiedName);
-
-  await expect(getFormNameInput(form)).toHaveValue(term.name);
-  await expect(getFormDisplayNameInput(form)).toHaveValue(term.displayName);
-  await expect(form.getByTestId('description')).toContainText(term.description);
-
-  // Selected owners/reviewers render as chips inside their autocomplete.
-  await expect(form.getByTestId('owners')).toContainText(
-    owner.responseData.displayName
-  );
-
-  await expect(form.getByTestId('reviewers')).toContainText(
-    reviewer.responseData.displayName
-  );
-};
-
-export const setupGlossaryDenyPermissionTest = async (
-  apiContext: APIRequestContext,
-  isGlossary?: boolean
-) => {
-  // Create all necessary resources
-  const dataConsumerUser = new UserClass();
-  const id = uuid();
-  const glossary1 = new Glossary();
-  const glossaryTerm1 = new GlossaryTerm(glossary1);
-  await glossary1.create(apiContext);
-  await glossaryTerm1.create(apiContext);
-
-  const classification = new ClassificationClass({
-    provider: 'user',
-    mutuallyExclusive: true,
-  });
-  const tag = new TagClass({
-    classification: classification.data.name,
-  });
-
-  await dataConsumerUser.create(apiContext);
-  await classification.create(apiContext);
-  await tag.create(apiContext);
-
-  // Setup permissions
-  const dataConsumerPolicy = new PolicyClass();
-  const dataConsumerRole = new RolesClass();
-
-  // Create domain access policy
-  const matchTagRule = [
-    {
-      name: 'Hidden from Non Admins',
-      description: '',
-      resources: ['All'],
-      operations: ['All'],
-      effect: 'deny',
-      condition: `matchAllTags('${tag.responseData.fullyQualifiedName}')`,
-    },
-  ];
-
-  await dataConsumerPolicy.create(apiContext, matchTagRule);
-  await dataConsumerRole.create(apiContext, [
-    dataConsumerPolicy.responseData.name,
-  ]);
-
-  // Create team for the user
-  const dataConsumerTeam = new TeamClass({
-    name: `PW_data_consumer_team-${id}`,
-    displayName: `PW Data Consumer Team ${id}`,
-    description: 'playwright data consumer team description',
-    teamType: 'Group',
-    users: [dataConsumerUser.responseData.id ?? ''],
-    defaultRoles: [dataConsumerRole.responseData.id ?? ''],
-  });
-
-  await dataConsumerTeam.create(apiContext);
-
-  // Set domain ownership
-  await (isGlossary ? glossary1 : glossaryTerm1).patch(apiContext, [
-    {
-      op: 'add',
-      path: '/tags/0',
-      value: {
-        tagFQN: tag.responseData.fullyQualifiedName,
-        source: 'Classification',
-      },
-    },
-  ]);
-
-  // Return cleanup function and all created resources
-  const cleanup = async (apiContext1: APIRequestContext) => {
-    await glossaryTerm1.delete(apiContext);
-    await glossary1.delete(apiContext);
-    await dataConsumerUser.delete(apiContext1);
-    await dataConsumerTeam.delete(apiContext1);
-    await dataConsumerPolicy.delete(apiContext1);
-    await dataConsumerRole.delete(apiContext1);
-  };
-
-  return {
-    dataConsumerUser,
-    glossary1,
-    glossaryTerm1,
-    dataConsumerTeam,
-    dataConsumerPolicy,
-    dataConsumerRole,
-    cleanup,
-  };
-};
 
 export const performExpandAll = async (page: Page) => {
   // Match only the expand-tree fetch (?glossary= / ?parent=). A bare
@@ -2064,59 +1249,6 @@ export const expandTreeNodeByName = async (
   }
 };
 
-export const expandToGlossaryTermChildren = async (
-  page: Page,
-  glossaryDisplayName: string,
-  parentTermDisplayName?: string
-) => {
-  const glossaryField = page.getByTestId('glossary-terms');
-  await expect(glossaryField).toBeVisible();
-
-  // The first click can be swallowed while the drawer is still settling, which
-  // leaves the tree popover closed. Re-open until the treegrid actually renders
-  // (`display: contents` has no box, so wait on the tree inside it). Only click
-  // when the popover is closed, so we never toggle an already-open dropdown.
-  const treeContent = getTreeDropdownContent(page);
-  await expect(async () => {
-    if (!(await treeContent.isVisible())) {
-      await glossaryField.click();
-    }
-    await expect(treeContent).toBeVisible({ timeout: 3000 });
-  }).toPass({ timeout: 30000 });
-
-  await expandTreeNodeByName(page, glossaryDisplayName);
-  if (parentTermDisplayName) {
-    await expandTreeNodeByName(page, parentTermDisplayName, { search: false });
-  }
-};
-
-export const expectRadio = async (page: Page, nodeId: string) => {
-  const control = getSelectionControl(page, nodeId);
-  await expect(control).toBeVisible();
-  await expect(control).toHaveAttribute('data-testid', `radio-${nodeId}`);
-};
-
-export const expectCheckbox = async (page: Page, nodeId: string) => {
-  const control = getSelectionControl(page, nodeId);
-  await expect(control).toBeVisible();
-  await expect(control).toHaveAttribute('data-testid', `checkbox-${nodeId}`);
-};
-
-export const expectChecked = async (page: Page, nodeId: string) => {
-  const control = getSelectionControl(page, nodeId);
-  await expect(control).toHaveAttribute('data-selected', 'true');
-};
-
-export const expectNotChecked = async (page: Page, nodeId: string) => {
-  const control = getSelectionControl(page, nodeId);
-  await expect(control).not.toHaveAttribute('data-selected', 'true');
-};
-
-export const clickTreeNode = async (page: Page, nodeId: string) => {
-  const node = getTreeNode(page, nodeId);
-  await node.click();
-};
-
 // GlossaryTermApprovalWorkflow owns every glossary term's lifecycle stage, so a direct stage change
 // is rejected unless the workflow's trigger filter excludes the term. Specs that need terms in a
 // given stage exclude their own glossary while seeding. Parallel specs share the one filter, so
@@ -2193,3 +1325,103 @@ export const waitForTermSearch = (page: Page, query: string) =>
       url.searchParams.get('q') === query
     );
   });
+
+export const changeTermHierarchyFromModal = async (
+  page: Page,
+  entityDisplayName: string,
+  entityFqn: string,
+  isGlossaryTerm = true
+) => {
+  await page.getByTestId('manage-button').click();
+  await page.getByTestId('change-parent-button').click();
+
+  // Scope to the dialog: the bare `Select Parent` label can also match other
+  // pickers on the page.
+  const hierarchyModal = page.getByTestId('change-parent-hierarchy-modal');
+  await expect(hierarchyModal).toBeVisible();
+
+  // A glossary sits at the picker's root; only a term has to be searched for.
+  await pickGlossaryTermInField(
+    page,
+    hierarchyModal.getByTestId('change-parent-select'),
+    {
+      name: entityDisplayName,
+      displayName: isGlossaryTerm ? entityDisplayName : undefined,
+      fullyQualifiedName: entityFqn,
+    }
+  );
+
+  const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*/moveAsync');
+  await hierarchyModal.getByRole('button', { name: 'Save' }).click();
+  await saveRes;
+
+  await expect(hierarchyModal).toBeHidden();
+};
+
+export const deleteGlossaryOrGlossaryTerm = async (
+  page: Page,
+  entityName: string,
+  isGlossaryTerm = false
+) => {
+  await page.click('[data-testid="manage-button"]');
+  await page.click('[data-testid="delete-button"]');
+
+  await expect(page.getByTestId('delete-modal')).toBeVisible();
+  await expect(page.locator('[data-testid="modal-header"]')).toContainText(
+    entityName
+  );
+
+  const endpoint = isGlossaryTerm
+    ? '/api/v1/glossaryTerms/async/*'
+    : '/api/v1/glossaries/async/*';
+  const deleteRes = page.waitForResponse(endpoint);
+  await page.click('[data-testid="confirm-button"]');
+  await deleteRes;
+
+  await toastNotification(page, /deleted successfully!/);
+};
+
+export const assignTagToGlossaryTerm = async (
+  page: Page,
+  tag: string,
+  action: 'Add' | 'Edit' = 'Add',
+  parentTestId = 'KnowledgePanel.GlossaryTerms'
+) => {
+  const trigger = page
+    .getByTestId(parentTestId)
+    .getByTestId('tags-container')
+    .getByTestId(action === 'Add' ? 'add-tag' : 'edit-button');
+
+  await openClassificationTagPicker(page, trigger);
+
+  const searchTags = page.waitForResponse(
+    `/api/v1/search/query?q=*${encodeURIComponent(
+      escapeESReservedCharacters(tag)
+    )}*`
+  );
+  await page.getByTestId('classification-tag-picker-search').fill(tag);
+  await searchTags;
+
+  await page.getByTestId(`tree-node-${tag}`).click();
+
+  await page.getByTestId('update-btn').waitFor({ state: 'visible' });
+  await expect(page.getByTestId('update-btn')).toBeEnabled();
+  await page.getByTestId('update-btn').click();
+
+  await expect(
+    page.getByRole('heading', {
+      name: 'Would you like to proceed with updating the tags?',
+    })
+  ).toBeVisible();
+
+  const validateRes = page.waitForResponse('/api/v1/glossaryTerms/*');
+  await page.getByRole('button', { name: 'Yes, confirm' }).click();
+  await validateRes;
+
+  await expect(
+    page
+      .getByTestId(parentTestId)
+      .getByTestId('tags-container')
+      .getByTestId(`tag-${tag}`)
+  ).toBeVisible();
+};

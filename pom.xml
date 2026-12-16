@@ -69,6 +69,7 @@
   <!-- distributionManagement section removed - not needed with central-publishing-maven-plugin -->
 
   <properties>
+    <asm-analysis.version>9.11.1</asm-analysis.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <mockito.version>5.25.0</mockito.version>
     <!-- Upgrading slf4j causes dropwizard issues -->
@@ -217,7 +218,7 @@
          CVE-2026-19864 (jetty-client), all fixed in 12.1.13. -->
     <jetty.version>12.1.15</jetty.version>
     <jakarta-el.version>5.0.0-M1</jakarta-el.version>
-    <mcp-sdk.version>2.2.0</mcp-sdk.version>
+    <mcp-sdk.version>2.2.1</mcp-sdk.version>
     <lettuce.version>6.7.1.RELEASE</lettuce.version>
     <flyway.version>9.22.3</flyway.version>
     <angus-mail.version>2.0.5</angus-mail.version>
@@ -721,7 +722,7 @@
       <dependency>
         <groupId>io.github.classgraph</groupId>
         <artifactId>classgraph</artifactId>
-        <version>4.8.177</version>
+        <version>4.8.201</version>
       </dependency>
       <dependency>
         <groupId>org.reflections</groupId>

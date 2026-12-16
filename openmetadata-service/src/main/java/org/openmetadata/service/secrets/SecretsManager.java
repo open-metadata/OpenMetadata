@@ -21,6 +21,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -34,6 +35,7 @@ import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.annotations.PasswordField;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.ServiceEntityInterface;
@@ -52,6 +54,7 @@ import org.openmetadata.sdk.exception.WebServiceException;
 import org.openmetadata.service.exception.InvalidServiceConnectionException;
 import org.openmetadata.service.exception.SecretsManagerException;
 import org.openmetadata.service.fernet.Fernet;
+import org.openmetadata.service.secrets.SecretMapOwnership.WriteContext;
 import org.openmetadata.service.secrets.converter.ClassConverterFactory;
 import org.openmetadata.service.secrets.converter.UnmatchedOptions;
 import org.openmetadata.service.util.AuthenticationMechanismBuilder;
@@ -61,6 +64,7 @@ import org.openmetadata.service.util.ReflectionUtil;
 @Slf4j
 public abstract class SecretsManager {
   public static final String SECRET_FIELD_PREFIX = "secret:";
+  private static final Pattern COMPACT_FIELD_TAG = Pattern.compile("f[0-9a-f]{16}");
 
   public record SecretsConfig(
       String clusterName, String prefix, List<String> tags, Parameters parameters) {}
@@ -114,7 +118,13 @@ public abstract class SecretsManager {
       String connectionName,
       ServiceType serviceType) {
     return encryptServiceConnectionConfig(
-        connectionConfig, connectionType, connectionName, serviceType, UnmatchedOptions.refuse());
+        connectionConfig,
+        connectionType,
+        connectionName,
+        serviceType,
+        true,
+        WriteContext.untracked(null),
+        UnmatchedOptions.refuse());
   }
 
   /**
@@ -128,7 +138,45 @@ public abstract class SecretsManager {
       ServiceType serviceType,
       UnmatchedOptions.Handler unmatched) {
     return encryptServiceConnectionConfig(
-        connectionConfig, connectionType, connectionName, serviceType, true, unmatched);
+        connectionConfig,
+        connectionType,
+        connectionName,
+        serviceType,
+        true,
+        WriteContext.untracked(null),
+        unmatched);
+  }
+
+  public Object encryptServiceConnectionConfig(
+      Object connectionConfig,
+      Object originalConnectionConfig,
+      String connectionType,
+      String connectionName,
+      ServiceType serviceType) {
+    return encryptServiceConnectionConfig(
+        connectionConfig,
+        connectionType,
+        connectionName,
+        serviceType,
+        true,
+        WriteContext.untracked(originalConnectionConfig),
+        UnmatchedOptions.refuse());
+  }
+
+  public Object encryptServiceConnectionConfigForWrite(
+      Object connectionConfig,
+      String connectionType,
+      String connectionName,
+      ServiceType serviceType,
+      WriteContext<Object> context) {
+    return encryptServiceConnectionConfig(
+        connectionConfig,
+        connectionType,
+        connectionName,
+        serviceType,
+        true,
+        context,
+        UnmatchedOptions.refuse());
   }
 
   /** Protects prepared and approval-staged values without creating or changing external secrets. */
@@ -143,6 +191,7 @@ public abstract class SecretsManager {
         connectionName,
         serviceType,
         false,
+        WriteContext.untracked(null),
         UnmatchedOptions.refuse());
   }
 
@@ -152,13 +201,25 @@ public abstract class SecretsManager {
       String connectionName,
       ServiceType serviceType,
       boolean persistExternalSecrets,
+      WriteContext<Object> context,
       UnmatchedOptions.Handler unmatched) {
     try {
       Object newConnectionConfig =
           SecretsUtil.convert(
               connectionConfig, connectionType, connectionName, serviceType, unmatched);
+      Object originalConnectionConfig = context.original();
+      Object savedConnectionConfig =
+          originalConnectionConfig == null
+              ? null
+              : SecretsUtil.convert(
+                  originalConnectionConfig,
+                  connectionType,
+                  connectionName,
+                  serviceType,
+                  UnmatchedOptions.Unmatched::value);
       return encryptPasswordFields(
           newConnectionConfig,
+          context.withOriginal(savedConnectionConfig),
           buildSecretId(true, serviceType.value(), connectionName),
           true,
           persistExternalSecrets);
@@ -396,17 +457,38 @@ public abstract class SecretsManager {
    */
   public void encryptIngestionPipeline(
       IngestionPipeline ingestionPipeline, UnmatchedOptions.Handler unmatched) {
+    encryptIngestionPipelineForWrite(ingestionPipeline, WriteContext.untracked(null), unmatched);
+  }
+
+  public void encryptIngestionPipeline(
+      IngestionPipeline ingestionPipeline, IngestionPipeline originalIngestionPipeline) {
+    encryptIngestionPipelineForWrite(
+        ingestionPipeline, WriteContext.untracked(originalIngestionPipeline));
+  }
+
+  public void encryptIngestionPipelineForWrite(
+      IngestionPipeline ingestionPipeline, WriteContext<IngestionPipeline> context) {
+    encryptIngestionPipelineForWrite(ingestionPipeline, context, UnmatchedOptions.refuse());
+  }
+
+  private void encryptIngestionPipelineForWrite(
+      IngestionPipeline ingestionPipeline,
+      WriteContext<IngestionPipeline> context,
+      UnmatchedOptions.Handler unmatched) {
     OpenMetadataConnection openMetadataConnection =
         encryptOpenMetadataConnection(ingestionPipeline.getOpenMetadataServerConnection(), true);
     ingestionPipeline.setOpenMetadataServerConnection(null);
     // we don't store OM conn sensitive data
     UnmatchedOptions.runDuring(
         unmatched, () -> IngestionPipelineBuilder.addDefinedConfig(ingestionPipeline));
+    final IngestionPipeline savedPipeline = savedPipelineForSecrets(context.original());
     try {
       // A pipeline name is unique only within its service, so it cannot key the vault entry.
       encryptPasswordFields(
           ingestionPipeline,
+          context.withOriginal(savedPipeline),
           buildSecretId(true, "pipeline", ingestionPipeline.getId().toString()),
+          true,
           true);
     } catch (Exception e) {
       throw new SecretsManagerException(
@@ -547,6 +629,10 @@ public abstract class SecretsManager {
    * for the same element - otherwise deleting a service would strand its secrets in the store.
    */
   static void forEachTraversableElement(Object obj, BiConsumer<Object, String> action) {
+    forEachTraversableElement(obj, (element, key, index) -> action.accept(element, key));
+  }
+
+  private static void forEachTraversableElement(Object obj, CollectionElementVisitor action) {
     if (!(obj instanceof Collection<?> collection)) {
       return;
     }
@@ -554,18 +640,53 @@ public abstract class SecretsManager {
     int index = 0;
     for (Object element : collection) {
       if (Boolean.TRUE.equals(CommonUtil.isOpenMetadataObject(element))) {
-        action.accept(element, elementKeys.get(index));
+        action.accept(element, elementKeys.get(index), index);
       }
       index++;
     }
   }
 
+  @FunctionalInterface
+  private interface CollectionElementVisitor {
+    void accept(Object element, String key, int index);
+  }
+
+  private static final int MAX_FRESH_ID_ATTEMPTS = 8;
+
   private Object encryptPasswordFields(Object toEncryptObject, String secretId, boolean store) {
-    return encryptPasswordFields(toEncryptObject, secretId, store, true);
+    return encryptPasswordFields(
+        toEncryptObject, WriteContext.untracked(null), secretId, store, true);
   }
 
   private Object encryptPasswordFields(
-      Object toEncryptObject, String secretId, boolean store, boolean persistExternalSecrets) {
+      Object toEncryptObject,
+      WriteContext<?> context,
+      String secretId,
+      boolean store,
+      boolean persistExternalSecrets) {
+    ReferenceScope scope = null;
+    if (store && persistExternalSecrets && this instanceof ExternalSecretsManager external) {
+      validateIncomingSecretValues(toEncryptObject, secretId, context.original());
+      scope = ReferenceScope.from(external, secretId, toEncryptObject, context);
+    }
+    return encryptPasswordFields(
+        toEncryptObject,
+        secretId,
+        store,
+        persistExternalSecrets,
+        false,
+        scope,
+        scope == null ? null : List.of());
+  }
+
+  private Object encryptPasswordFields(
+      Object toEncryptObject,
+      String secretId,
+      boolean store,
+      boolean persistExternalSecrets,
+      boolean inCollection,
+      ReferenceScope scope,
+      List<String> logicalPath) {
     try {
       if (!DO_NOT_ENCRYPT_CLASSES.contains(toEncryptObject.getClass())) {
         // for each get method
@@ -582,20 +703,38 @@ public abstract class SecretsManager {
                         obj,
                         buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT)),
                         store,
-                        persistExternalSecrets);
+                        persistExternalSecrets,
+                        inCollection,
+                        scope,
+                        logicalPath == null ? null : appendPath(logicalPath, fieldName));
                     // check if it has annotation
                   } else if (obj != null && method.getAnnotation(PasswordField.class) != null) {
                     if (obj instanceof Map<?, ?> secretMap) {
                       encryptSecretMapEntries(
-                          secretMap, fieldName, secretId, store, persistExternalSecrets);
+                          secretMap,
+                          fieldName,
+                          secretId,
+                          store,
+                          persistExternalSecrets,
+                          inCollection,
+                          scope,
+                          logicalPath == null ? null : appendPath(logicalPath, fieldName));
                     } else {
+                      String clearValue = fernet.decryptIfApplies((String) obj);
                       // store value if proceed
                       String storedFieldValue =
-                          storeValue(
-                              fieldName,
-                              fernet.decryptIfApplies((String) obj),
-                              secretId,
-                              store && persistExternalSecrets);
+                          inCollection && scope != null
+                              ? storeListFieldValue(
+                                  fieldName,
+                                  clearValue,
+                                  secretId,
+                                  scope,
+                                  appendPath(logicalPath, fieldName))
+                              : storeValue(
+                                  fieldName, clearValue, secretId, store && persistExternalSecrets);
+                      if (scope != null) {
+                        scope.recordResult(clearValue, storedFieldValue, inCollection, false);
+                      }
                       String newFieldValue =
                           persistExternalSecrets ? storedFieldValue : (String) obj;
                       // get setMethod
@@ -609,10 +748,20 @@ public abstract class SecretsManager {
                               : store ? fernet.encrypt(newFieldValue) : newFieldValue,
                           toSet);
                     }
-                  } else {
+                  } else if (obj == null
+                      && inCollection
+                      && scope != null
+                      && method.getAnnotation(PasswordField.class) != null
+                      && method.getReturnType() == String.class) {
+                    scope.retireSavedReferenceIfReplaced(appendPath(logicalPath, fieldName), null);
+                  } else if (obj instanceof Collection<?> collection) {
+                    List<String> identities =
+                        logicalPath == null
+                            ? List.of()
+                            : ReflectionUtil.getCollectionElementIdentities(collection);
                     forEachTraversableElement(
-                        obj,
-                        (element, elementKey) ->
+                        collection,
+                        (element, elementKey, index) ->
                             encryptPasswordFields(
                                 element,
                                 buildSecretId(
@@ -621,7 +770,17 @@ public abstract class SecretsManager {
                                     fieldName.toLowerCase(Locale.ROOT),
                                     elementKey),
                                 store,
-                                persistExternalSecrets));
+                                persistExternalSecrets,
+                                true,
+                                scope,
+                                logicalPath == null
+                                    ? null
+                                    : appendPath(
+                                        logicalPath,
+                                        fieldName,
+                                        identities.isEmpty()
+                                            ? elementKey
+                                            : identities.get(index))));
                   }
                 });
       }
@@ -640,6 +799,125 @@ public abstract class SecretsManager {
     }
   }
 
+  private void validateIncomingSecretValues(
+      Object toEncryptObject, String secretId, Object savedConfig) {
+    final Set<List<String>> savedFields = configuredListFields(savedConfig, secretId);
+    Set<String> seenSlots = new HashSet<>();
+    Set<String> changedSlots = new HashSet<>();
+    visitStoredSecrets(
+        toEncryptObject,
+        new SecretLocation(List.of(secretId), savedFields.isEmpty() ? null : List.of()),
+        false,
+        true,
+        true,
+        secret -> {
+          final String clear = fernet.decryptIfApplies(secret.value());
+          final boolean hasPlaintext = clear != null && !Boolean.TRUE.equals(isSecret(clear));
+          if (secret.inCollection()) {
+            final String slot = canonicalSecretName(secret.slot());
+            if (hasPlaintext || (clear == null && savedFields.contains(secret.logicalPath()))) {
+              changedSlots.add(slot);
+            }
+            if (!seenSlots.add(slot) && changedSlots.contains(slot)) {
+              throw new SecretsManagerException(
+                  Response.Status.BAD_REQUEST,
+                  "Multiple list fields resolve to the same secret id. Shorten or rename one of the entries before changing its credentials.");
+            }
+          }
+          if (hasPlaintext && !clear.isEmpty()) {
+            validateSecretValue(secret.fieldName(), clear);
+          }
+        });
+  }
+
+  private Set<List<String>> configuredListFields(Object savedConfig, String secretId) {
+    final Set<List<String>> fields = new HashSet<>();
+    visitStoredSecrets(
+        savedConfig,
+        new SecretLocation(List.of(secretId), List.of()),
+        false,
+        false,
+        false,
+        secret -> {
+          if (secret.inCollection()
+              && !CommonUtil.nullOrEmpty(fernet.decryptIfApplies(secret.value()))) {
+            fields.add(secret.logicalPath());
+          }
+        });
+    return fields;
+  }
+
+  /**
+   * Stores or clears a password field inside a collection element without overwriting or deleting a
+   * secret that another element in the saved or incoming config still references.
+   */
+  private String storeListFieldValue(
+      String fieldName,
+      String value,
+      String secretId,
+      ReferenceScope scope,
+      List<String> logicalPath) {
+    final String defaultSecretId =
+        buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT));
+    final String storedValue;
+    if (value == null || value.isEmpty()) {
+      clearListFieldSecret(defaultSecretId, scope, logicalPath);
+      storedValue = null;
+    } else if (Boolean.TRUE.equals(isSecret(value))) {
+      scope.retireSavedReferenceIfReplaced(logicalPath, value);
+      storedValue = value;
+    } else {
+      storedValue = storeWithFreshFallback(fieldName, defaultSecretId, value, scope, logicalPath);
+      scope.retireSavedReferenceIfReplaced(logicalPath, storedValue);
+    }
+    return storedValue;
+  }
+
+  private void clearListFieldSecret(
+      String defaultSecretId, ReferenceScope scope, List<String> logicalPath) {
+    final Optional<String> immediateDelete =
+        scope.context.isTracked()
+            ? Optional.empty()
+            : scope.secretIdToDeleteOnClear(defaultSecretId, logicalPath);
+    if (immediateDelete.isPresent()) {
+      deleteStoredSecret(immediateDelete.get());
+    } else {
+      scope.retireSavedReferenceIfReplaced(logicalPath, null);
+    }
+  }
+
+  private String storeWithFreshFallback(
+      String fieldName,
+      String defaultSecretId,
+      String value,
+      ReferenceScope scope,
+      List<String> logicalPath) {
+    Optional<String> existingId = scope.selectExistingWriteId(defaultSecretId, logicalPath);
+    if (existingId.isPresent()) {
+      try {
+        return storeOwnedValue(fieldName, existingId.get(), value);
+      } catch (SecretNameReservedException e) {
+        LOG.debug("Secret [{}] is held by a deleted secret; using a fresh key", existingId.get());
+      }
+    }
+
+    String base = scope.freshIdBase(defaultSecretId);
+    for (int attempt = 0; attempt < MAX_FRESH_ID_ATTEMPTS; attempt++) {
+      String candidate = buildSecretId(false, base, SecretKeyEncoding.freshSuffix());
+      if (!scope.claimFresh(candidate)) {
+        continue;
+      }
+      try {
+        return scope.manager.storeFreshValue(
+            fieldName, candidate, value, scope.context::freshCreated);
+      } catch (SecretNameReservedException e) {
+        LOG.debug("Fresh secret name [{}] is unavailable; trying another key", candidate);
+      }
+    }
+    throw new SecretsManagerException(
+        String.format("Could not allocate a fresh secret id for [%s].", defaultSecretId));
+  }
+
   /**
    * Encrypts each string entry of a password-annotated map - a schema property whose {@code
    * additionalProperties} carry {@code format: password}, such as Kafka {@code consumerConfig}.
@@ -653,18 +931,27 @@ public abstract class SecretsManager {
       String fieldName,
       String secretId,
       boolean store,
-      boolean persistExternalSecrets) {
+      boolean persistExternalSecrets,
+      boolean inCollection,
+      ReferenceScope scope,
+      List<String> logicalPath) {
     String mapSecretId = buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT));
     rejectCollidingEntrySecretIds(secretMap, fieldName, mapSecretId);
     transformSecretMapEntries(
         secretMap,
         (entryKey, entryValue) -> {
           String clearValue = fernet.decryptIfApplies(entryValue);
-          if (clearValue.isEmpty()) {
+          if (clearValue == null || clearValue.isEmpty()) {
             return clearValue;
           }
           String storedValue =
-              storeValue(entryKey, clearValue, mapSecretId, store && persistExternalSecrets);
+              inCollection && scope != null
+                  ? storeListFieldValue(
+                      entryKey, clearValue, mapSecretId, scope, appendPath(logicalPath, entryKey))
+                  : storeValue(entryKey, clearValue, mapSecretId, store && persistExternalSecrets);
+          if (scope != null) {
+            scope.recordResult(clearValue, storedValue, inCollection, true);
+          }
           String newValue = persistExternalSecrets ? storedValue : entryValue;
           return encryptedForStorage(newValue, store);
         });
@@ -835,6 +1122,9 @@ public abstract class SecretsManager {
     return value;
   }
 
+  /** Validates a plaintext secret value before any vault writes or deletes occur. */
+  protected void validateSecretValue(String fieldName, String value) {}
+
   /** The value {@code reference} points at, or empty when its secret does not exist. */
   protected Optional<String> findSecretValue(String reference) {
     return Optional.ofNullable(getSecretValue(reference));
@@ -959,7 +1249,18 @@ public abstract class SecretsManager {
    */
   private void visitStoredSecrets(
       Object toDeleteSecretsFrom, List<String> secretIds, Consumer<StoredSecret> visitor) {
-    String secretId = secretIds.getLast();
+    visitStoredSecrets(
+        toDeleteSecretsFrom, new SecretLocation(secretIds, null), false, false, false, visitor);
+  }
+
+  private void visitStoredSecrets(
+      Object toDeleteSecretsFrom,
+      SecretLocation location,
+      boolean inCollection,
+      boolean includeNullListFields,
+      boolean validatingWrite,
+      Consumer<StoredSecret> visitor) {
+    final String secretId = location.secretId();
     if (toDeleteSecretsFrom != null
         && !DO_NOT_ENCRYPT_CLASSES.contains(toDeleteSecretsFrom.getClass())) {
       Arrays.stream(toDeleteSecretsFrom.getClass().getMethods())
@@ -974,39 +1275,51 @@ public abstract class SecretsManager {
                 if (CommonUtil.isOpenMetadataObject(obj)) {
                   visitStoredSecrets(
                       obj,
-                      withNestedSecretId(
-                          secretIds,
-                          buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT))),
+                      location.child(
+                          buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT)),
+                          fieldName),
+                      inCollection,
+                      includeNullListFields,
+                      validatingWrite,
                       visitor);
-                } else if (obj != null && method.getAnnotation(PasswordField.class) != null) {
+                } else if (method.getAnnotation(PasswordField.class) != null
+                    && (obj != null
+                        || (inCollection
+                            && includeNullListFields
+                            && method.getReturnType() == String.class))) {
                   if (obj instanceof Map<?, ?> secretMap) {
+                    String mapId =
+                        buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT));
+                    if (validatingWrite) {
+                      rejectCollidingEntrySecretIds(secretMap, fieldName, mapId);
+                    }
                     visitSecretMapEntries(
-                        secretMap,
-                        withNestedSecretId(
-                            secretIds,
-                            buildSecretId(false, secretId, fieldName.toLowerCase(Locale.ROOT))),
-                        visitor);
+                        secretMap, location.child(mapId, fieldName), inCollection, visitor);
                   } else {
                     visitor.accept(
-                        new StoredSecret(
-                            storedSecretName(
-                                (String) obj, secretIds, fieldName.toLowerCase(Locale.ROOT)),
-                            (String) obj,
-                            false));
+                        storedSecret(location, fieldName, (String) obj, false, inCollection));
                   }
-                } else {
+                } else if (obj instanceof Collection<?> collection) {
+                  final List<String> identities =
+                      location.logicalPath() == null
+                          ? List.of()
+                          : ReflectionUtil.getCollectionElementIdentities(collection);
                   forEachTraversableElement(
-                      obj,
-                      (element, elementKey) ->
+                      collection,
+                      (element, elementKey, index) ->
                           visitStoredSecrets(
                               element,
-                              withNestedSecretId(
-                                  secretIds,
+                              location.child(
                                   buildSecretId(
                                       false,
                                       secretId,
                                       fieldName.toLowerCase(Locale.ROOT),
-                                      elementKey)),
+                                      elementKey),
+                                  fieldName,
+                                  identities.isEmpty() ? elementKey : identities.get(index)),
+                              true,
+                              includeNullListFields,
+                              validatingWrite,
                               visitor));
                 }
               });
@@ -1014,37 +1327,117 @@ public abstract class SecretsManager {
   }
 
   private void visitSecretMapEntries(
-      Map<?, ?> secretMap, List<String> mapSecretIds, Consumer<StoredSecret> visitor) {
+      Map<?, ?> secretMap,
+      SecretLocation location,
+      boolean inCollection,
+      Consumer<StoredSecret> visitor) {
     secretMap.forEach(
         (key, value) -> {
           if (value instanceof String stringValue) {
             visitor.accept(
-                new StoredSecret(
-                    storedSecretName(
-                        stringValue, mapSecretIds, String.valueOf(key).toLowerCase(Locale.ROOT)),
-                    stringValue,
-                    true));
+                storedSecret(location, String.valueOf(key), stringValue, true, inCollection));
           }
         });
   }
 
+  private StoredSecret storedSecret(
+      SecretLocation location,
+      String fieldName,
+      String value,
+      boolean mapEntry,
+      boolean inCollection) {
+    final String providerField = fieldName.toLowerCase(Locale.ROOT);
+    return new StoredSecret(
+        storedSecretName(value, location.providerIds(), providerField),
+        buildSecretId(false, location.secretId(), providerField),
+        fieldName,
+        value,
+        mapEntry,
+        inCollection,
+        location.fieldPath(fieldName));
+  }
+
+  private Object serviceConnectionForSecrets(
+      ServiceEntityInterface service, ServiceType serviceType) {
+    return service == null
+            || service.getConnection() == null
+            || service.getConnection().getConfig() == null
+        ? null
+        : SecretsUtil.convert(
+            service.getConnection().getConfig(),
+            service.getServiceType().value(),
+            service.getName(),
+            serviceType,
+            UnmatchedOptions.Unmatched::value);
+  }
+
+  public String validateServiceSecretWrite(
+      ServiceEntityInterface service, ServiceType serviceType) {
+    return validateServiceSecretWrite(service, null, serviceType);
+  }
+
+  public String validateServiceSecretWrite(
+      ServiceEntityInterface service, ServiceEntityInterface original, ServiceType serviceType) {
+    final String root = buildSecretId(true, serviceType.value(), service.getName());
+    validateIncomingSecretValues(
+        serviceConnectionForSecrets(service, serviceType),
+        root,
+        serviceConnectionForSecrets(original, serviceType));
+    return root;
+  }
+
   public SecretInventory secretInventory(ServiceEntityInterface service, ServiceType serviceType) {
-    Object config =
-        service.getConnection() == null || service.getConnection().getConfig() == null
-            ? null
-            : SecretsUtil.convert(
-                service.getConnection().getConfig(),
-                service.getServiceType().value(),
-                service.getName(),
-                serviceType);
-    return secretInventory(config, buildSecretId(true, serviceType.value(), service.getName()));
+    return secretInventory(
+        serviceConnectionForSecrets(service, serviceType),
+        buildSecretId(true, serviceType.value(), service.getName()));
+  }
+
+  public SecretInventory secretInventory(Workflow workflow) {
+    Workflow typed =
+        UnmatchedOptions.during(
+            UnmatchedOptions.Unmatched::value,
+            () -> (Workflow) ClassConverterFactory.getConverter(Workflow.class).convert(workflow));
+    typed.setOpenMetadataServerConnection(null);
+    return secretInventory(typed, buildSecretId(true, "workflow", workflow.getName()));
+  }
+
+  public String validatePipelineSecretWrite(IngestionPipeline pipeline) {
+    return validatePipelineSecretWrite(pipeline, null);
+  }
+
+  public String validatePipelineSecretWrite(
+      IngestionPipeline pipeline, IngestionPipeline original) {
+    String root = buildSecretId(true, "pipeline", pipeline.getId().toString());
+    IngestionPipeline typed = JsonUtils.deepCopy(pipeline, IngestionPipeline.class);
+    UnmatchedOptions.runDuring(
+        UnmatchedOptions.Unmatched::value, () -> IngestionPipelineBuilder.addDefinedConfig(typed));
+    if (typed.getOpenMetadataServerConnection() != null) {
+      Object serverConnection =
+          ClassConverterFactory.getConverter(OpenMetadataConnection.class)
+              .convert(typed.getOpenMetadataServerConnection());
+      validateIncomingSecretValues(serverConnection, buildSecretId(true, "serverconnection"), null);
+      typed.setOpenMetadataServerConnection(null);
+    }
+    validateIncomingSecretValues(typed, root, savedPipelineForSecrets(original));
+    return root;
   }
 
   public SecretInventory secretInventory(IngestionPipeline pipeline) {
-    IngestionPipeline typed = JsonUtils.deepCopy(pipeline, IngestionPipeline.class);
-    IngestionPipelineBuilder.addDefinedConfigForRead(typed);
-    typed.setOpenMetadataServerConnection(null);
-    return secretInventory(typed, buildSecretId(true, "pipeline", pipeline.getId().toString()));
+    return secretInventory(
+        savedPipelineForSecrets(pipeline),
+        buildSecretId(true, "pipeline", pipeline.getId().toString()));
+  }
+
+  private static IngestionPipeline savedPipelineForSecrets(IngestionPipeline original) {
+    final IngestionPipeline saved =
+        original == null ? null : JsonUtils.deepCopy(original, IngestionPipeline.class);
+    if (saved != null) {
+      UnmatchedOptions.runDuring(
+          UnmatchedOptions.Unmatched::value,
+          () -> IngestionPipelineBuilder.addDefinedConfigForRead(saved));
+      saved.setOpenMetadataServerConnection(null);
+    }
+    return saved;
   }
 
   /** Local inventory only: reference targets are never fetched to establish ownership. */
@@ -1054,76 +1447,383 @@ public abstract class SecretsManager {
       Set<String> storedMaps,
       Set<String> writtenScalars,
       Set<String> storedScalars,
-      Set<String> references) {}
+      Set<String> references,
+      Map<String, Set<String>> referenceTargetsBySlot) {
+    public SecretInventory(
+        String root,
+        Set<String> writtenMaps,
+        Set<String> storedMaps,
+        Set<String> writtenScalars,
+        Set<String> storedScalars,
+        Set<String> references) {
+      this(root, writtenMaps, storedMaps, writtenScalars, storedScalars, references, Map.of());
+    }
 
-  private record StoredSecret(String name, String value, boolean mapEntry) {}
+    private String uniqueStoredName(String slot) {
+      Set<String> targets = referenceTargetsBySlot.getOrDefault(slot, Set.of(slot));
+      if (targets.size() != 1) {
+        throw new IllegalStateException("Ambiguous credential ownership requires a tracked write");
+      }
+      return targets.iterator().next();
+    }
+
+    void copyLegacyWriteNames(Set<String> slots, Consumer<String> record) {
+      slots.stream().map(this::uniqueStoredName).forEach(record);
+    }
+  }
+
+  private record StoredSecret(
+      String name,
+      String slot,
+      String fieldName,
+      String value,
+      boolean mapEntry,
+      boolean inCollection,
+      List<String> logicalPath) {}
+
+  // Preflight validation and reference allocation need the logical path when fields share a slot.
+  private record SecretLocation(List<String> providerIds, List<String> logicalPath) {
+    private String secretId() {
+      return providerIds.getLast();
+    }
+
+    private SecretLocation child(String secretId, String... fields) {
+      return new SecretLocation(appendPath(providerIds, secretId), fieldPath(fields));
+    }
+
+    private List<String> fieldPath(String... fields) {
+      return logicalPath == null ? null : appendPath(logicalPath, fields);
+    }
+  }
 
   @VisibleForTesting
   SecretInventory secretInventory(Object config, String root) {
     Set<String> writtenMaps = new HashSet<>();
-    Set<String> storedMaps = new HashSet<>();
     Set<String> writtenScalars = new HashSet<>();
+    Set<String> storedMaps = new HashSet<>();
     Set<String> storedScalars = new HashSet<>();
     Set<String> references = new HashSet<>();
+    Map<String, Set<String>> targets = new HashMap<>();
     visitStoredSecrets(
         config,
         List.of(root),
-        secret ->
-            collectSecret(
-                secret,
-                secret.mapEntry() ? writtenMaps : writtenScalars,
-                secret.mapEntry() ? storedMaps : storedScalars,
-                references));
+        secret -> {
+          String clear = fernet.decryptIfApplies(secret.value());
+          if (clear != null && !clear.isEmpty()) {
+            Optional<String> reference = referencedSecretName(clear);
+            if (reference.isPresent()) {
+              String ref = reference.get();
+              references.add(ref);
+              targets.computeIfAbsent(secret.slot(), unused -> new HashSet<>()).add(ref);
+            } else {
+              (secret.mapEntry() ? writtenMaps : writtenScalars).add(secret.slot());
+            }
+            if (reference.isEmpty() || reference.get().equals(secret.name())) {
+              (secret.mapEntry() ? storedMaps : storedScalars).add(secret.name());
+            }
+          }
+        });
+    targets.replaceAll((slot, values) -> Set.copyOf(values));
     return new SecretInventory(
         root,
         Set.copyOf(writtenMaps),
         Set.copyOf(storedMaps),
         Set.copyOf(writtenScalars),
         Set.copyOf(storedScalars),
-        Set.copyOf(references));
+        Set.copyOf(references),
+        Map.copyOf(targets));
   }
 
-  private void collectSecret(
-      StoredSecret secret, Set<String> written, Set<String> stored, Set<String> references) {
-    String clear = fernet.decryptIfApplies(secret.value());
-    if (clear.isEmpty()) {
-      return;
-    }
-    Optional<String> reference = referencedSecretName(clear);
-    reference.ifPresent(references::add);
-    if (reference.isEmpty()) {
-      written.add(secret.name());
-    }
-    if (reference.isEmpty() || reference.get().equals(secret.name())) {
-      stored.add(secret.name());
-    }
-  }
-
-  private static List<String> withNestedSecretId(List<String> secretIds, String nestedSecretId) {
-    List<String> nestedSecretIds = new ArrayList<>(secretIds);
-    nestedSecretIds.add(nestedSecretId);
-    return nestedSecretIds;
+  private static List<String> appendPath(List<String> path, String... segments) {
+    final List<String> extended = new ArrayList<>(path);
+    Collections.addAll(extended, segments);
+    return extended;
   }
 
   /**
    * Names the secret that holds a password field. A migration that moves a field into a nested
    * object leaves its {@code secret:} reference where the field used to be, so a reference to the
-   * same field under an enclosing object is the secret to delete. Any other reference was supplied
-   * by the user, points at a secret this entity does not own, and is never deleted.
+   * same field under an enclosing object is the legacy secret to delete. Fresh secret ownership
+   * comes from the write ledger, since a reference can have the same suffix without being owned.
    */
   private String storedSecretName(String fieldValue, List<String> secretIds, String fieldName) {
     List<String> fieldSecretNames =
         secretIds.stream().map(secretId -> buildSecretId(false, secretId, fieldName)).toList();
     return referencedSecretName(fieldValue)
-        .filter(fieldSecretNames::contains)
+        .filter(ref -> isOwnFieldSecret(ref, fieldSecretNames))
         .orElse(fieldSecretNames.getLast());
   }
 
-  private Optional<String> referencedSecretName(String fieldValue) {
+  private boolean isOwnFieldSecret(String reference, List<String> fieldSecretNames) {
+    String canonicalRef = canonicalSecretName(reference);
+    for (String candidate : fieldSecretNames) {
+      if (canonicalRef.equals(canonicalSecretName(candidate))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  final String compactFieldTag(String fieldSecretId) {
+    return "f" + DigestUtils.sha256Hex(canonicalSecretName(fieldSecretId)).substring(0, 16);
+  }
+
+  /** Recognizes a generated id after a rename. Ownership is checked separately against the ledger. */
+  final boolean isGeneratedListReference(String root, String slot, String ref) {
+    String separator = secretsIdConfig.separator();
+    String canonical = canonicalSecretName(ref);
+    String namespace = canonicalSecretName(root) + separator;
+    String fieldSlot = canonicalSecretName(slot);
+    int last = canonical.lastIndexOf(separator);
+    if (!canonical.startsWith(namespace)
+        || canonical.equals(fieldSlot)
+        || last < namespace.length()
+        || !SecretKeyEncoding.isFreshSuffix(canonical.substring(last + separator.length()))) {
+      return false;
+    }
+    String base = canonical.substring(0, last);
+    int field = fieldSlot.lastIndexOf(separator);
+    return (field >= 0 && base.endsWith(fieldSlot.substring(field)))
+        || COMPACT_FIELD_TAG.matcher(base.substring(namespace.length())).matches();
+  }
+
+  final Optional<String> referencedSecretName(String fieldValue) {
     String value = Fernet.isTokenized(fieldValue) ? fernet.decrypt(fieldValue) : fieldValue;
-    return Boolean.TRUE.equals(isSecret(value))
+    return value != null && Boolean.TRUE.equals(isSecret(value))
         ? Optional.of(value.substring(SECRET_FIELD_PREFIX.length()))
         : Optional.empty();
+  }
+
+  /**
+   * References held by the incoming and saved configs for one entity write, used to decide whether
+   * a list element's secret id may be overwritten or deleted without clobbering another element.
+   */
+  private static final class ReferenceScope {
+    private final ExternalSecretsManager manager;
+    private final WriteContext<?> context;
+    private final String root;
+    private final Map<String, Set<List<String>>> incomingReferrers;
+    private final SavedReferences saved;
+    private final Set<String> claimed = new HashSet<>();
+
+    private record SavedReferences(
+        Map<String, Set<List<String>>> referrers,
+        Map<List<String>, String> refByPath,
+        Map<String, Set<String>> refsBySlot,
+        Set<String> ambiguousSlots) {
+      private static final SavedReferences EMPTY =
+          new SavedReferences(Map.of(), Map.of(), Map.of(), Set.of());
+    }
+
+    private ReferenceScope(
+        ExternalSecretsManager manager,
+        String root,
+        WriteContext<?> context,
+        Map<String, Set<List<String>>> incomingReferrers,
+        SavedReferences saved) {
+      this.manager = manager;
+      this.root = root;
+      this.context = context;
+      this.incomingReferrers = incomingReferrers;
+      this.saved = saved;
+    }
+
+    private static ReferenceScope from(
+        ExternalSecretsManager manager, String root, Object incoming, WriteContext<?> context) {
+      final Map<String, Set<List<String>>> incomingReferrers =
+          collectIncomingReferences(manager, root, incoming);
+      final SavedReferences saved =
+          context.original() == null
+              ? SavedReferences.EMPTY
+              : collectSavedReferences(manager, root, context.original());
+      return new ReferenceScope(manager, root, context, incomingReferrers, saved);
+    }
+
+    private static Map<String, Set<List<String>>> collectIncomingReferences(
+        SecretsManager manager, String root, Object incoming) {
+      final Map<String, Set<List<String>>> referrers = new HashMap<>();
+      manager.visitStoredSecrets(
+          incoming,
+          new SecretLocation(List.of(root), List.of()),
+          false,
+          false,
+          false,
+          secret ->
+              manager
+                  .referencedSecretName(secret.value())
+                  .ifPresent(
+                      ref ->
+                          referrers
+                              .computeIfAbsent(
+                                  manager.canonicalSecretName(ref), unused -> new HashSet<>())
+                              .add(secret.logicalPath())));
+      return referrers;
+    }
+
+    private static SavedReferences collectSavedReferences(
+        SecretsManager manager, String root, Object savedConfig) {
+      final Map<String, Set<List<String>>> referrers = new HashMap<>();
+      final Map<List<String>, String> refByPath = new HashMap<>();
+      final Map<String, Set<String>> refsBySlot = new HashMap<>();
+      final Map<String, Set<List<String>>> pathsBySlot = new HashMap<>();
+      manager.visitStoredSecrets(
+          savedConfig,
+          new SecretLocation(List.of(root), List.of()),
+          false,
+          true,
+          false,
+          secret -> {
+            final String canonSlot = manager.canonicalSecretName(secret.slot());
+            final List<String> logicalPath = secret.logicalPath();
+            pathsBySlot.computeIfAbsent(canonSlot, unused -> new HashSet<>()).add(logicalPath);
+            manager
+                .referencedSecretName(secret.value())
+                .ifPresent(
+                    ref -> {
+                      final String canonRef = manager.canonicalSecretName(ref);
+                      referrers
+                          .computeIfAbsent(canonRef, unused -> new HashSet<>())
+                          .add(logicalPath);
+                      refByPath.put(logicalPath, ref);
+                      refsBySlot
+                          .computeIfAbsent(canonSlot, unused -> new HashSet<>())
+                          .add(canonRef);
+                    });
+          });
+      return new SavedReferences(referrers, refByPath, refsBySlot, ambiguousSlotsOf(pathsBySlot));
+    }
+
+    private static Set<String> ambiguousSlotsOf(Map<String, Set<List<String>>> pathsBySlot) {
+      final Set<String> ambiguousSlots = new HashSet<>();
+      pathsBySlot.forEach(
+          (slot, paths) -> {
+            if (paths.size() > 1) {
+              ambiguousSlots.add(slot);
+            }
+          });
+      return ambiguousSlots;
+    }
+
+    private Optional<String> selectExistingWriteId(
+        String defaultSecretId, List<String> logicalPath) {
+      final String canonSlot = manager.canonicalSecretName(defaultSecretId);
+      final boolean stageFresh =
+          saved.ambiguousSlots().contains(canonSlot)
+              || hasOwnedGeneratedDisplacedReference(defaultSecretId, logicalPath);
+      return stageFresh ? Optional.empty() : availableDefaultId(defaultSecretId, logicalPath);
+    }
+
+    private Optional<String> secretIdToDeleteOnClear(
+        String defaultSecretId, List<String> logicalPath) {
+      final String canonSlot = manager.canonicalSecretName(defaultSecretId);
+      final boolean deferDelete =
+          saved.ambiguousSlots().contains(canonSlot)
+              || hasDisplacedReference(defaultSecretId, logicalPath);
+      return deferDelete ? Optional.empty() : availableDefaultId(defaultSecretId, logicalPath);
+    }
+
+    private void retireSavedReferenceIfReplaced(List<String> logicalPath, String storedValue) {
+      final String savedRef = saved.refByPath().get(logicalPath);
+      if (savedRef != null && isDifferentReference(savedRef, storedValue)) {
+        context.retireOnCommit(savedRef);
+      }
+    }
+
+    private boolean isDifferentReference(String savedRef, String storedValue) {
+      final String keptName =
+          storedValue == null ? null : manager.referencedSecretName(storedValue).orElse(null);
+      return keptName == null
+          || !manager.canonicalSecretName(savedRef).equals(manager.canonicalSecretName(keptName));
+    }
+
+    /** A renamed slot can still hold a reference allocated under its old name. */
+    private boolean hasDisplacedReference(String defaultSecretId, List<String> logicalPath) {
+      String slot = manager.canonicalSecretName(defaultSecretId);
+      return displacedReferences(slot, logicalPath).stream().anyMatch(ref -> !slot.equals(ref));
+    }
+
+    private boolean hasOwnedGeneratedDisplacedReference(
+        String defaultSecretId, List<String> logicalPath) {
+      String slot = manager.canonicalSecretName(defaultSecretId);
+      return displacedReferences(slot, logicalPath).stream()
+          .filter(ref -> !slot.equals(ref))
+          .filter(context::owns)
+          .anyMatch(ref -> manager.isGeneratedListReference(root, defaultSecretId, ref));
+    }
+
+    private Set<String> displacedReferences(String canonSlot, List<String> logicalPath) {
+      Set<String> refs = new HashSet<>();
+      String pathRef = saved.refByPath().get(logicalPath);
+      if (pathRef != null) {
+        refs.add(manager.canonicalSecretName(pathRef));
+      }
+      refs.addAll(saved.refsBySlot().getOrDefault(canonSlot, Set.of()));
+      return refs;
+    }
+
+    private Optional<String> availableDefaultId(String defaultSecretId, List<String> logicalPath) {
+      return isReferencedByOther(defaultSecretId, logicalPath)
+          ? Optional.empty()
+          : Optional.of(defaultSecretId);
+    }
+
+    private boolean isReferencedByOther(String candidateSecretId, List<String> logicalPath) {
+      String canonCandidate = manager.canonicalSecretName(candidateSecretId);
+      return claimed.contains(canonCandidate)
+          || context.isExternallyHeld(canonCandidate)
+          || hasOtherReferrer(incomingReferrers, canonCandidate, logicalPath)
+          || hasOtherReferrer(saved.referrers(), canonCandidate, logicalPath);
+    }
+
+    private static boolean hasOtherReferrer(
+        Map<String, Set<List<String>>> referrers, String canonCandidate, List<String> currentPath) {
+      Set<List<String>> paths = referrers.get(canonCandidate);
+      if (paths == null || paths.isEmpty()) {
+        return false;
+      }
+      return paths.size() > 1 || !paths.contains(currentPath);
+    }
+
+    private String freshIdBase(String defaultSecretId) {
+      String sep = manager.getSecretsIdConfig().separator();
+      int maxLength = manager.maxSecretIdLength();
+      String base;
+      if (defaultSecretId.length() + sep.length() + SecretKeyEncoding.FIELD_KEY_LENGTH
+          <= maxLength) {
+        base = defaultSecretId;
+      } else {
+        base = manager.buildSecretId(false, root, manager.compactFieldTag(defaultSecretId));
+        if (base.length() + sep.length() + SecretKeyEncoding.FIELD_KEY_LENGTH > maxLength) {
+          throw new SecretsManagerException(
+              String.format(
+                  "Fresh secret id under [%s] would exceed the %d-character limit of %s.",
+                  root, maxLength, manager.getSecretsManagerProvider().value()));
+        }
+      }
+      return base;
+    }
+
+    private boolean claimFresh(String candidate) {
+      String canonical = manager.canonicalSecretName(candidate);
+      return !context.owns(canonical)
+          && !context.isExternallyHeld(canonical)
+          && !incomingReferrers.containsKey(canonical)
+          && !saved.referrers().containsKey(canonical)
+          && claimed.add(canonical);
+    }
+
+    private void recordResult(String input, String result, boolean inCollection, boolean mapEntry) {
+      if (result != null && Boolean.TRUE.equals(manager.isSecret(result))) {
+        String name = result.substring(SECRET_FIELD_PREFIX.length());
+        boolean written = !Boolean.TRUE.equals(manager.isSecret(input));
+        if (written) {
+          context.recordStoredName(name, mapEntry);
+        }
+        if (!inCollection || written) {
+          claimed.add(manager.canonicalSecretName(name));
+        }
+      }
+    }
   }
 
   /** Removes one secret of an entity that is being hard deleted. */

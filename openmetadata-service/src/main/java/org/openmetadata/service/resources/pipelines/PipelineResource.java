@@ -76,6 +76,7 @@ import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.RestUtil;
 
 @Path("/v1/pipelines")
 @Tag(
@@ -681,13 +682,15 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
           @PathParam("fqn")
           String fqn,
       @Parameter(
-              description = "Filter pipeline statues after the given start timestamp",
+              description =
+                  "Return the runs that started at or after this time, in epoch milliseconds",
               schema = @Schema(type = "number"))
           @NotNull
           @QueryParam("startTs")
           Long startTs,
       @Parameter(
-              description = "Filter pipeline statues before the given end timestamp",
+              description =
+                  "Return the runs that started at or before this time, in epoch milliseconds",
               schema = @Schema(type = "number"))
           @NotNull
           @QueryParam("endTs")
@@ -728,6 +731,13 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
           @QueryParam("search")
           String search,
       @Parameter(
+              description =
+                  "Keep pipeline statuses with a task in one of these execution statuses, and narrow "
+                      + "their tasks to those. Supports multiple comma-separated values",
+              schema = @Schema(type = "string", example = "Failed,Skipped"))
+          @QueryParam("taskStatus")
+          String taskStatus,
+      @Parameter(
               description = "Filter pipeline statuses by minimum duration in milliseconds",
               schema = @Schema(type = "number"))
           @QueryParam("minDuration")
@@ -736,12 +746,37 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
               description = "Filter pipeline statuses by maximum duration in milliseconds",
               schema = @Schema(type = "number"))
           @QueryParam("maxDuration")
-          Long maxDuration) {
+          Long maxDuration,
+      @Parameter(
+              description =
+                  "Return only the runs whose key (`timestamp`) is at or after this value. For "
+                      + "clients that look a run up by its key, which is not when it ran",
+              schema = @Schema(type = "number"))
+          @QueryParam("minTimestamp")
+          Long minTimestamp,
+      @Parameter(
+              description =
+                  "Return only the runs whose key (`timestamp`) is at or before this value",
+              schema = @Schema(type = "number"))
+          @QueryParam("maxTimestamp")
+          Long maxTimestamp) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
     return repository.getPipelineStatuses(
-        fqn, startTs, endTs, limitParam, before, after, status, search, minDuration, maxDuration);
+        fqn,
+        startTs,
+        endTs,
+        limitParam,
+        before,
+        after,
+        status,
+        search,
+        taskStatus,
+        minDuration,
+        maxDuration,
+        minTimestamp,
+        maxTimestamp);
   }
 
   @DELETE
@@ -924,6 +959,7 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
           @QueryParam("include")
           @DefaultValue("non-deleted")
           Include include) {
+    RestUtil.validateCursors(before, after);
 
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);

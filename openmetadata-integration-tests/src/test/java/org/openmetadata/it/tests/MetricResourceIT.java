@@ -1093,6 +1093,10 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     assertNotNull(child.getParent(), "Child should carry its parent reference on create");
     assertEquals(parent.getId(), child.getParent().getId());
+    assertEquals(
+        child.getName(),
+        child.getFullyQualifiedName(),
+        "A child's FQN must stay its own name, not nest under its parent");
 
     Metric fetchedChild = getWithHierarchy(child);
     assertEquals(parent.getId(), fetchedChild.getParent().getId());
@@ -1337,10 +1341,15 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     Metric parent = createEntity(createRequest(ns.prefix("del_parent"), ns));
     createChild(ns, "del_child", parent);
 
-    assertThrows(
-        Exception.class,
-        () -> deleteEntity(parent.getId().toString()),
-        "Deleting a metric that still has children must fail without recursive=true");
+    OpenMetadataException rejected =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .metrics()
+                    .delete(parent.getId().toString(), Map.of("hardDelete", "true")),
+            "Deleting a metric that still has children must fail without recursive=true");
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), rejected.getStatusCode());
 
     Map<String, String> params = new HashMap<>();
     params.put("recursive", "true");
@@ -1803,6 +1812,22 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                           "/v1/metrics/" + restrictedParent.getId() + "/observability",
                           null,
                           Object.class));
+          JsonNode restrictedSummaries =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metrics/observability/summary?ids="
+                              + restrictedParent.getId()
+                              + ","
+                              + visibleChild.getId(),
+                          null,
+                          Object.class));
+          assertEquals(1, restrictedSummaries.size());
+          assertEquals(
+              visibleChild.getId().toString(),
+              restrictedSummaries.get(0).get("metric").get("id").asText());
           assertApiStatus(
               403,
               () ->
@@ -2311,6 +2336,58 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
               });
     } finally {
       SdkClients.adminClient().eventSubscriptions().delete(notification.getId().toString());
+    }
+  }
+
+  /**
+   * A reviewer who creates a complete metric is its own approver: the create goes through the
+   * approval workflow's create path, which must approve it without opening a review task. The
+   * update path is covered by {@link
+   * #post_metricWithReviewersCreatesApprovalTaskAndReviewerCanApprove}.
+   */
+  @Test
+  void post_metricCreatedByItsReviewer_isAutoApproved(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    String email = "metric-reviewer-author-" + suffix + "@test.openmetadata.org";
+    User reviewer =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName("metric-reviewer-author-" + suffix)
+                    .withEmail(email)
+                    .withIsAdmin(true));
+    try {
+      OpenMetadataClient reviewerClient = SdkClients.createClient(email, email, new String[] {});
+      Metric metric =
+          reviewerClient
+              .metrics()
+              .create(
+                  new CreateMetric()
+                      .withName(ns.prefix("approval_reviewer_authored"))
+                      .withDescription("Complete metric authored by its reviewer")
+                      .withReviewers(List.of(reviewer.getEntityReference())));
+      try {
+        Awaitility.await("A metric created by its reviewer should auto-approve")
+            .atMost(Duration.ofMinutes(2))
+            .pollInterval(Duration.ofSeconds(2))
+            .untilAsserted(
+                () -> {
+                  assertEquals(
+                      EntityStatus.APPROVED,
+                      getEntity(metric.getId().toString()).getEntityStatus());
+                  assertTrue(
+                      listOpenApprovalTasks(metric.getFullyQualifiedName()).getData().isEmpty());
+                });
+      } finally {
+        Map<String, String> params = new HashMap<>();
+        params.put("recursive", "true");
+        params.put("hardDelete", "true");
+        admin.metrics().delete(metric.getId().toString(), params);
+      }
+    } finally {
+      admin.users().delete(reviewer.getId());
     }
   }
 
@@ -3370,6 +3447,15 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     assertEquals("Unknown", observability.get("health").asText());
     assertEquals(0, observability.get("upstreamAssetCount").asInt());
     assertEquals("NoLinkedAssets", observability.get("reasonCode").asText());
+    JsonNode statusCounts = observability.get("statusCounts");
+    Set<String> countNames = new HashSet<>();
+    statusCounts.fieldNames().forEachRemaining(countNames::add);
+    assertEquals(
+        Set.of("aborted", "failed", "missing", "passed", "queued", "terminal"), countNames);
+    statusCounts
+        .fields()
+        .forEachRemaining(
+            count -> assertEquals(0, count.getValue().asInt(), count.getKey() + " should be zero"));
     assertApiStatus(
         404,
         () ->
@@ -3448,6 +3534,129 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                     item.get("asset").get("id").asText(), item.get("direction").asText()));
     assertEquals("downstream", directions.get(downstream.getId().toString()));
     assertEquals("unrelated", directions.get(unrelated.getId().toString()));
+  }
+
+  @Test
+  void get_metricObservabilitySummaries_scoresEachMetricFromItsUpstreamTables(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = ShortStackFactory.table(ns);
+    Metric first = createEntity(createRequest(ns.prefix("obs_summary_first"), ns));
+    Metric second = createEntity(createRequest(ns.prefix("obs_summary_second"), ns));
+    Metric bare = createEntity(createRequest(ns.prefix("obs_summary_bare"), ns));
+    Metric linkedOnly = createEntity(createRequest(ns.prefix("obs_summary_linked"), ns));
+    Metric lineageOnly = createEntity(createRequest(ns.prefix("obs_summary_lineage"), ns));
+    Metric deletedLink = createEntity(createRequest(ns.prefix("obs_summary_deleted"), ns));
+    Table deletedTable = ShortStackFactory.table(ns);
+    linkUpstreamTable(client, first, table);
+    linkUpstreamTable(client, second, table);
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics/" + linkedOnly.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets().withAssets(List.of(table.getEntityReference().withType("table"))),
+            BulkOperationResult.class);
+    client
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(table.getEntityReference())
+                        .withToEntity(lineageOnly.getEntityReference())));
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics/" + deletedLink.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets()
+                .withAssets(List.of(deletedTable.getEntityReference().withType("table"))),
+            BulkOperationResult.class);
+    client.tables().delete(deletedTable.getId().toString(), Map.of());
+    TestCase passing =
+        TestCaseBuilder.create(client)
+            .name(ns.uniqueShortId() + "_pass")
+            .forColumn(table, "id")
+            .testDefinition("columnValuesToBeNotNull")
+            .create();
+    TestCase failing =
+        TestCaseBuilder.create(client)
+            .name(ns.uniqueShortId() + "_fail")
+            .forColumn(table, "v")
+            .testDefinition("columnValuesToBeNotNull")
+            .create();
+    long start = System.currentTimeMillis() - 10_000L;
+    client
+        .testCaseResults()
+        .create(passing.getFullyQualifiedName(), testResult(TestCaseStatus.Success, start));
+    client
+        .testCaseResults()
+        .create(failing.getFullyQualifiedName(), testResult(TestCaseStatus.Failed, start));
+
+    JsonNode summaries =
+        JSON.valueToTree(
+            client
+                .getHttpClient()
+                .execute(
+                    HttpMethod.GET,
+                    "/v1/metrics/observability/summary?ids="
+                        + String.join(
+                            ",",
+                            first.getId().toString(),
+                            second.getId().toString(),
+                            bare.getId().toString(),
+                            linkedOnly.getId().toString(),
+                            lineageOnly.getId().toString(),
+                            deletedLink.getId().toString(),
+                            UUID.randomUUID().toString()),
+                    null,
+                    Object.class));
+
+    Map<String, JsonNode> byId = new HashMap<>();
+    summaries.forEach(summary -> byId.put(summary.get("metric").get("id").asText(), summary));
+    assertEquals(6, byId.size());
+    for (Metric scored : List.of(first, second)) {
+      JsonNode summary = byId.get(scored.getId().toString());
+      assertEquals("Degraded", summary.get("health").asText());
+      assertEquals(50.0, summary.get("score").asDouble());
+      assertTrue(summary.path("tests").isEmpty());
+    }
+    assertEquals("Unknown", byId.get(bare.getId().toString()).get("health").asText());
+    assertEquals("NoLinkedAssets", byId.get(bare.getId().toString()).get("reasonCode").asText());
+    assertEquals(
+        "NoUpstreamTables", byId.get(linkedOnly.getId().toString()).get("reasonCode").asText());
+    assertEquals(
+        "NoLinkedAssets", byId.get(lineageOnly.getId().toString()).get("reasonCode").asText());
+    assertEquals(
+        "NoLinkedAssets", byId.get(deletedLink.getId().toString()).get("reasonCode").asText());
+    assertApiStatus(
+        400,
+        () ->
+            client
+                .getHttpClient()
+                .execute(
+                    HttpMethod.GET,
+                    "/v1/metrics/observability/summary?ids=not-a-uuid",
+                    null,
+                    Object.class));
+  }
+
+  private void linkUpstreamTable(OpenMetadataClient client, Metric metric, Table table) {
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics/" + metric.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets().withAssets(List.of(table.getEntityReference().withType("table"))),
+            BulkOperationResult.class);
+    client
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(table.getEntityReference())
+                        .withToEntity(metric.getEntityReference())));
   }
 
   @Test
@@ -4064,16 +4273,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
   }
 
   private static void assertApiStatus(int expectedStatus, Executable request) {
-    Throwable current = assertThrows(Throwable.class, request);
-    OpenMetadataException apiFailure = null;
-    while (current != null) {
-      if (current instanceof OpenMetadataException candidate && candidate.getStatusCode() > 0) {
-        apiFailure = candidate;
-        break;
-      }
-      current = current.getCause();
-    }
-    assertNotNull(apiFailure, "Expected an SDK API exception with an HTTP status");
+    OpenMetadataException apiFailure = assertThrows(OpenMetadataException.class, request);
     assertEquals(expectedStatus, apiFailure.getStatusCode());
   }
 

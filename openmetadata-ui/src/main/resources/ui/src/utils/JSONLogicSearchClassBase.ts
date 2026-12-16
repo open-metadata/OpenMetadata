@@ -688,10 +688,10 @@ class JSONLogicSearchClassBase {
     fieldLabel,
     queryFilter,
   }) => {
-    return (search) => {
+    return (search, offset = 0) => {
       return searchQuery({
         query: Array.isArray(search) ? search.join(',') : search ?? '',
-        pageNumber: 1,
+        pageNumber: Math.floor(offset / PAGE_SIZE_BASE) + 1,
         pageSize: PAGE_SIZE_BASE,
         queryFilter,
         searchIndex: searchIndex ?? SearchIndex.DATA_ASSET,
@@ -703,7 +703,7 @@ class JSONLogicSearchClassBase {
             value: get(item._source, fieldName, ''),
             title: get(item._source, fieldLabel, ''),
           })),
-          hasMore: false,
+          hasMore: offset + data.length < response.hits.total.value,
         };
       });
     };
