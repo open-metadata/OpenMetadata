@@ -81,16 +81,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         mock_referred_table.columns = MOCK_COLUMNS
         source.metadata.get_by_name.return_value = mock_referred_table
 
-        with (
-            patch(
-                "metadata.ingestion.source.database.common_db_source.fqn._build",
-                return_value="test_service.test_db.other_schema.orders.order_id",
-            ),
-            patch(
-                "metadata.ingestion.source.database.common_db_source.get_relationship_type",
-                return_value=None,
-            ),
-        ):
+        with patch("metadata.ingestion.source.database.common_db_source.get_relationship_type", return_value=None):
             result = source._prepare_foreign_constraints(
                 supports_database=False,
                 column={
@@ -119,16 +110,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         mock_referred_table.columns = MOCK_COLUMNS
         source.metadata.get_by_name.return_value = mock_referred_table
 
-        with (
-            patch(
-                "metadata.ingestion.source.database.common_db_source.fqn._build",
-                return_value="test_service.test_db.public.orders.order_id",
-            ),
-            patch(
-                "metadata.ingestion.source.database.common_db_source.get_relationship_type",
-                return_value=None,
-            ),
-        ):
+        with patch("metadata.ingestion.source.database.common_db_source.get_relationship_type", return_value=None):
             result = source._prepare_foreign_constraints(
                 supports_database=False,
                 column={
@@ -157,16 +139,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         mock_referred_table.columns = MOCK_COLUMNS
         source.metadata.get_by_name.return_value = mock_referred_table
 
-        with (
-            patch(
-                "metadata.ingestion.source.database.common_db_source.fqn._build",
-                return_value="test_service.test_db.public.orders.order_id",
-            ),
-            patch(
-                "metadata.ingestion.source.database.common_db_source.get_relationship_type",
-                return_value=None,
-            ),
-        ):
+        with patch("metadata.ingestion.source.database.common_db_source.get_relationship_type", return_value=None):
             result = source._prepare_foreign_constraints(
                 supports_database=False,
                 column={
@@ -194,16 +167,7 @@ class TestPrepareForeignConstraintsReferredSchema:
         mock_referred_table.columns = MOCK_COLUMNS
         source.metadata.get_by_name.return_value = mock_referred_table
 
-        with (
-            patch(
-                "metadata.ingestion.source.database.common_db_source.fqn._build",
-                return_value="test_service.other_db.public.orders.order_id",
-            ),
-            patch(
-                "metadata.ingestion.source.database.common_db_source.get_relationship_type",
-                return_value=None,
-            ),
-        ):
+        with patch("metadata.ingestion.source.database.common_db_source.get_relationship_type", return_value=None):
             result = source._prepare_foreign_constraints(
                 supports_database=True,
                 column={
@@ -424,10 +388,12 @@ class TestPrepareForeignConstraintsReferredTableCase:
         assert len(source.context.get_global.return_value.foreign_tables) == 1
         source.metadata.list_all_entities.assert_not_called()
 
-    def test_deferred_pass_resolves_referred_table_and_column_case(self, source):
+    @pytest.mark.parametrize(("schema", "schema_component"), [("main", "main"), ("sales.eu", '"sales.eu"')])
+    def test_deferred_pass_resolves_referred_table_and_column_case(self, source, schema, schema_component):
         country = self._table(
             "Country",
             [Column(name="id", dataType=DataType.INT, constraint=Constraint.PRIMARY_KEY)],
+            schema=schema_component,
         )
         tables_by_fqn = {model_str(country.fullyQualifiedName): country}
         source.metadata.get_by_name.side_effect = lambda entity, fqn, **_: tables_by_fqn.get(fqn)
@@ -436,21 +402,26 @@ class TestPrepareForeignConstraintsReferredTableCase:
         result = source._prepare_foreign_constraints(
             supports_database=False,
             column={
-                "referred_schema": "main",
+                "referred_schema": schema,
                 "referred_table": "country",
                 "referred_columns": ["ID"],
                 "constrained_columns": ["country_id"],
             },
             table_name="League",
-            schema_name="main",
+            schema_name=schema,
             db_name="test_db",
             columns=[Column(name="country_id", dataType=DataType.INT)],
             add_to_global=False,
         )
 
+        source.metadata.list_all_entities.assert_called_once_with(
+            entity=Table, params={"databaseSchema": f"test_service.test_db.{schema_component}"}
+        )
         assert result is not None
         assert result.constraintType == ConstraintType.FOREIGN_KEY
-        assert [model_str(col) for col in result.referredColumns] == ["test_service.test_db.main.Country.id"]
+        assert [model_str(col) for col in result.referredColumns] == [
+            f"test_service.test_db.{schema_component}.Country.id"
+        ]
         assert result.relationshipType == RelationshipType.MANY_TO_ONE
 
     def test_deferred_pass_drops_ambiguous_case_insensitive_table_match(self, source):
@@ -546,13 +517,7 @@ class TestPrepareForeignConstraintsReferredTableCase:
         mock_source.metadata.get_by_name.side_effect = lambda entity, fqn, **_: tables_by_fqn.get(fqn)
         mock_source.metadata.list_all_entities.return_value = [country, league, match]
 
-        with patch(
-            "metadata.ingestion.source.database.common_db_source.fqn.build",
-            side_effect=lambda **kwargs: (
-                f"{kwargs['service_name']}.{kwargs['database_name']}.{kwargs['schema_name']}.{kwargs['table_name']}"
-            ),
-        ):
-            results = list(mock_source.yield_table_constraints())
+        results = list(mock_source.yield_table_constraints())
 
         assert len(results) == 2
         for result in results:
