@@ -21,6 +21,8 @@ export type EntityVersionTimelineProps = {
   versionHandler: (v: string) => void;
   onBack: () => void;
   entityType?: EntityType;
+  /** Version number → name shown in place of `v1.2`, with the number kept beside it. */
+  versionLabels?: ReadonlyMap<number, string>;
 };
 
 export type EntityVersionButtonProps = {
@@ -51,6 +53,7 @@ export type VersionButtonProps = {
   isCurrent?: boolean;
   /** Keep the connector on the last row of its list because more rows follow elsewhere. */
   hasNext?: boolean;
+  label?: string;
   /** Rendered at the end of the title row, e.g. a Restore button. */
   action?: ReactNode;
   className?: string;

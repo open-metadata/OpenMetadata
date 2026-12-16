@@ -102,6 +102,7 @@ export const VersionButton = forwardRef<HTMLDivElement, VersionButtonProps>(
       isMajorVersion = false,
       isCurrent = false,
       hasNext = false,
+      label,
       action,
       className,
       summary,
@@ -117,7 +118,7 @@ export const VersionButton = forwardRef<HTMLDivElement, VersionButtonProps>(
 
     return (
       <div
-        aria-label={versionText}
+        aria-label={label ? `${label} ${versionText}` : versionText}
         className={classNames(
           'tw:group tw:flex tw:gap-3',
           { 'tw:cursor-pointer': select },
@@ -154,7 +155,12 @@ export const VersionButton = forwardRef<HTMLDivElement, VersionButtonProps>(
                 color={selected ? 'brand' : undefined}
                 size="text-sm"
                 weight="semibold">
-                {versionText}
+                {label ?? versionText}
+                {label ? (
+                  <span className="tw:ml-1.5 tw:text-xs tw:font-normal tw:text-tertiary">
+                    {versionText}
+                  </span>
+                ) : null}
               </Typography>
               {isMajorVersion ? (
                 <Badge color="gray" size="sm">

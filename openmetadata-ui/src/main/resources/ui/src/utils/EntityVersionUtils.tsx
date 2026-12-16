@@ -177,6 +177,7 @@ export const getSummary = ({
 type RenderVersionButtonOptions = {
   isCurrent?: boolean;
   hasNext?: boolean;
+  versionLabels?: ReadonlyMap<number, string>;
 };
 
 export const renderVersionButton = (
@@ -184,7 +185,7 @@ export const renderVersionButton = (
   current: string,
   versionHandler: (version: string) => void,
   className?: string,
-  { isCurrent, hasNext }: RenderVersionButtonOptions = {}
+  { isCurrent, hasNext, versionLabels }: RenderVersionButtonOptions = {}
 ) => {
   const currV =
     parseVersionDiffObject<EntityVersionButtonProps['version']>(version);
@@ -213,6 +214,7 @@ export const renderVersionButton = (
         hasNext={hasNext}
         isCurrent={isCurrent}
         isMajorVersion={majorVersionChecks()}
+        label={versionLabels?.get(Number(currV.version))}
         selected={toString(currV.version) === current}
         summary={getSummary({
           changeDescription: currV.changeDescription,

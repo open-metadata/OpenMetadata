@@ -212,6 +212,29 @@ describe('EntityVersionTimeLine', () => {
     expect(screen.getByTestId('version-history-close')).toBeInTheDocument();
   });
 
+  it('shows a version label in place of the number and keeps the number beside it', () => {
+    render(
+      <EntityVersionTimeLine
+        currentVersion="0.2"
+        versionHandler={jest.fn()}
+        versionLabels={new Map([[0.2, 'Published 3']])}
+        versionList={{
+          entityType: 'table',
+          versions: [entry(0.2, 0.1), entry(0.1, 0.1)],
+        }}
+        onBack={jest.fn()}
+      />
+    );
+
+    const labelled = screen.getByTestId('version-entry-v0.2');
+
+    expect(labelled).toHaveAccessibleName('Published 3 v0.2');
+    expect(labelled).toHaveTextContent('Published 3v0.2');
+    expect(screen.getByTestId('version-entry-v0.1')).toHaveAccessibleName(
+      'v0.1'
+    );
+  });
+
   it('keeps the connector under the last visible row when hidden versions follow', () => {
     (useLimitStore as unknown as jest.Mock).mockReturnValueOnce({
       resourceLimit: { table: { configuredLimit: { maxVersions: 1 } } },

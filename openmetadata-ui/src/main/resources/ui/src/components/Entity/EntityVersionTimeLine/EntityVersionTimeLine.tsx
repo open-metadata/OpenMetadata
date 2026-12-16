@@ -32,6 +32,7 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
   versionHandler,
   onBack,
   entityType,
+  versionLabels,
 }) => {
   const { t } = useTranslation();
 
@@ -55,6 +56,7 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
         isCurrent: isVisible && index === 0,
         // The blurred hidden rows continue the line below the last visible one.
         hasNext: isVisible && index === visible.length - 1 && hidden.length > 0,
+        versionLabels,
       });
 
     return (
@@ -89,7 +91,14 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
         ) : null}
       </div>
     );
-  }, [versionList, currentVersion, versionHandler, maxVersions, t]);
+  }, [
+    versionList,
+    currentVersion,
+    versionHandler,
+    maxVersions,
+    versionLabels,
+    t,
+  ]);
 
   return (
     // Fixed to the viewport edge (LESS `versions-list-container`); the page reserves room with `version-data`.
