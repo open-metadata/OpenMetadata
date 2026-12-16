@@ -484,8 +484,8 @@ public class ConfigSourceIT {
     String storedMcp = dao.getConfigJsonWithKey(MCP_CONFIGURATION.value());
     ObjectNode update =
         storedMcp == null ? MAPPER.createObjectNode() : (ObjectNode) MAPPER.readTree(storedMcp);
-    int connectTimeout = update.path("connectTimeout").asInt(30) + 17;
-    update.put("connectTimeout", connectTimeout);
+    int maxResponseChars = update.path("maxResponseChars").asInt(100000) + 17;
+    update.put("maxResponseChars", maxResponseChars);
     installMcpDeployment(storedMcp);
     try (AutoCloseable env =
         ConfigSources.overrideForTest(MCP_CONFIGURATION, ConfigSourceMode.ENV)) {
@@ -517,7 +517,7 @@ public class ConfigSourceIT {
         DeploymentTemplate.parse(
             """
             mcpConfiguration:
-              connectTimeout: ${MCP_CONNECT_TIMEOUT:-30}
+              maxResponseChars: ${MCP_MAX_RESPONSE_CHARS:-100000}
             """,
             "/mcpConfiguration");
     JsonNode deploymentValue =

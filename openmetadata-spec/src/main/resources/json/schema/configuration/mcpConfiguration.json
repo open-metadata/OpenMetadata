@@ -53,18 +53,6 @@
         "http://localhost:9090"
       ]
     },
-    "connectTimeout": {
-      "description": "[DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.",
-      "$comment": "ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts",
-      "type": "integer",
-      "default": 30000
-    },
-    "readTimeout": {
-      "description": "[DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 5000 ms to connect and 5000 ms to read.",
-      "$comment": "ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts",
-      "type": "integer",
-      "default": 30000
-    },
     "toolCallsPerMinute": {
       "description": "Most MCP tool calls one user can make in a minute on one server. A call over the limit gets a tool error that says when to retry. Set 0 for no limit. Each server counts its own calls. A change applies right away, on each server as it reloads the setting.",
       "$comment": "ADR:2026-12-15-mcp-limits-tool-calls-per-user",

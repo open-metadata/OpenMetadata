@@ -75,7 +75,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.TokenInterface;
-import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.auth.RefreshToken;
@@ -96,7 +95,6 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.TokenRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
-import org.openmetadata.service.security.auth.SecurityConfigurationManager;
 import org.openmetadata.service.security.session.SessionService;
 import org.openmetadata.service.security.session.SessionStatus;
 import org.openmetadata.service.security.session.UserSession;
@@ -1724,31 +1722,23 @@ class AuthenticationCodeFlowHandlerTest {
   }
 
   /**
-   * UI sign-in must not wait as long as the MCP settings say: they are not about sign-in. Azure
-   * copies the configuration into its own, so each client type is checked.
+   * A provider that cannot be reached fails a sign-in call within 5 s, not 30. Azure copies the
+   * configuration into its own, so each client type is checked.
    */
   @ParameterizedTest
   @ValueSource(strings = {"custom-oidc", "google", "azure"})
-  void buildOidcClient_usesFixedProviderTimeoutsWhateverMcpSays(String type) {
-    SecurityConfigurationManager manager = SecurityConfigurationManager.getInstance();
-    MCPConfiguration previous = SecurityConfigurationManager.getCurrentMcpConfig();
-    manager.setCurrentMcpConfig(
-        new MCPConfiguration().withConnectTimeout(30000).withReadTimeout(30000));
-    try {
-      OidcConfiguration configuration =
-          AuthenticationCodeFlowHandler.buildOidcClient(
-                  new OidcClientConfig()
-                      .withId("om-client")
-                      .withSecret("om-secret")
-                      .withType(type)
-                      .withDiscoveryUri("https://idp.test/disc"))
-              .getConfiguration();
+  void buildOidcClient_usesFixedProviderTimeouts(String type) {
+    OidcConfiguration configuration =
+        AuthenticationCodeFlowHandler.buildOidcClient(
+                new OidcClientConfig()
+                    .withId("om-client")
+                    .withSecret("om-secret")
+                    .withType(type)
+                    .withDiscoveryUri("https://idp.test/disc"))
+            .getConfiguration();
 
-      assertEquals(5000, configuration.getConnectTimeout());
-      assertEquals(HttpConstants.DEFAULT_READ_TIMEOUT, configuration.getReadTimeout());
-    } finally {
-      manager.setCurrentMcpConfig(previous);
-    }
+    assertEquals(5000, configuration.getConnectTimeout());
+    assertEquals(HttpConstants.DEFAULT_READ_TIMEOUT, configuration.getReadTimeout());
   }
 
   private static OidcClientConfig fileDiscoveredClient(Path directory) throws IOException {

@@ -717,11 +717,6 @@ export interface PipelineServiceClientConfiguration {
      */
     baseUrl?: string;
     /**
-     * [DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 5000 ms to
-     * connect and 5000 ms to read.
-     */
-    connectTimeout?: number;
-    /**
      * Names of MCP tools to turn off for every user, admins included. A change applies right
      * away to tool calls and to the next tools/list, on each server as it reloads the setting;
      * an MCP client that already listed the tools sees the change when it lists them again. A
@@ -778,11 +773,6 @@ export interface PipelineServiceClientConfiguration {
      * the tools sees the change when it lists them again.
      */
     readOnly?: boolean;
-    /**
-     * [DEPRECATED: ignored] Calls to the SSO identity provider use fixed timeouts: 5000 ms to
-     * connect and 5000 ms to read.
-     */
-    readTimeout?: number;
     /**
      * Most MCP tool calls one user can make in a minute on one server. A call over the limit
      * gets a tool error that says when to retry. Set 0 for no limit. Each server counts its own

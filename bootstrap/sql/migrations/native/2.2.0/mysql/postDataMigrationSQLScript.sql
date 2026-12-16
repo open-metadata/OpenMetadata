@@ -68,3 +68,27 @@ SET json = JSON_ARRAY_APPEND(
 )
 WHERE JSON_UNQUOTE(JSON_EXTRACT(json, '$.name')) = 'DataStewardPolicy'
   AND NOT JSON_CONTAINS(json, JSON_OBJECT('name', 'DataStewardPolicy-EditPropertyValuesRule'), '$.rules');
+
+-- SSO provider calls no longer read the MCP connect and read timeouts, and the schema no longer has
+-- them (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). Strip them from the stored MCP
+-- setting so it still loads, and from its deployment snapshot, whose previousStored is written back
+-- when the setting leaves ENV mode. A snapshot whose appliedJsonHash matched the stored value gets
+-- the new value's hash, so servers still see the value as the reconciliation's. MySQL applies SET
+-- assignments in order, so the snapshot is computed from the value before json changes.
+UPDATE openmetadata_settings
+SET deployment_snapshot = JSON_REMOVE(
+      CASE
+        WHEN JSON_UNQUOTE(JSON_EXTRACT(deployment_snapshot, '$.meta.appliedJsonHash'))
+             = SHA2(CAST(json AS CHAR), 256)
+        THEN JSON_SET(deployment_snapshot, '$.meta.appliedJsonHash',
+             SHA2(CAST(JSON_REMOVE(json, '$.connectTimeout', '$.readTimeout') AS CHAR), 256))
+        ELSE deployment_snapshot
+      END,
+      '$.values.connectTimeout', '$.values.readTimeout',
+      '$.meta.previousStored.connectTimeout', '$.meta.previousStored.readTimeout'),
+    json = JSON_REMOVE(json, '$.connectTimeout', '$.readTimeout')
+WHERE configType = 'mcpConfiguration'
+  AND (JSON_CONTAINS_PATH(json, 'one', '$.connectTimeout', '$.readTimeout')
+       OR JSON_CONTAINS_PATH(deployment_snapshot, 'one',
+            '$.values.connectTimeout', '$.values.readTimeout',
+            '$.meta.previousStored.connectTimeout', '$.meta.previousStored.readTimeout'));

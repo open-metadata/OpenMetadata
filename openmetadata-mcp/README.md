@@ -255,9 +255,9 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
 - `allowedOrigins` - CORS whitelist for OAuth endpoints (use specific origins, not `*`)
 - `enabled` - Enable/disable MCP server
 
-`connectTimeout` and `readTimeout` here are deprecated and ignored. Calls to the SSO identity
-provider use fixed timeouts of 5000 ms to connect and 5000 ms to read
-(ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
+`connectTimeout` and `readTimeout` were removed in 2.2.0, and a request or YAML file that still
+sets them is rejected. Calls to the SSO identity provider use fixed timeouts of 5000 ms to connect
+and 5000 ms to read (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts).
 
 **Key Features:**
 - Changes take effect immediately across all cluster instances (10-second polling interval)
@@ -305,11 +305,6 @@ The transport provider extracts and validates the JWT on every request, setting 
 - Fixed race conditions in configuration reads with synchronized getters
 - Implemented ThreadLocal cleanup in outer finally block to prevent memory leaks
 - Added rollback mechanism for failed configuration updates
-
-**HTTP Client Configuration**
-- Replaced JVM-wide system properties with pac4j-specific HTTP timeouts
-- Configurable connection and read timeouts for SSO provider metadata fetching
-- Prevents timeout changes from affecting other HTTP clients
 
 **Session Security**
 - Added null check after session regeneration to handle invalidate/recreate fallback
