@@ -17,12 +17,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -808,38 +806,17 @@ class JobRecoveryManagerTest {
     when(partitionDAO.findByJobIdAndStatus(jobId.toString(), PartitionStatus.PROCESSING.name()))
         .thenReturn(List.of(ownPartition, peerPartition));
 
+    when(partitionDAO.releaseIfProcessingBy(
+            eq(mine.toString()),
+            eq(TEST_SERVER_ID),
+            anyLong(),
+            eq("Released by server " + TEST_SERVER_ID + " on shutdown")))
+        .thenReturn(1);
+
     assertEquals(1, recoveryManager.releasePartitionsOf(jobId, TEST_SERVER_ID));
 
-    verify(partitionDAO)
-        .update(
-            eq(mine.toString()),
-            eq(PartitionStatus.PENDING.name()),
-            anyLong(),
-            anyLong(),
-            anyLong(),
-            anyLong(),
-            isNull(),
-            isNull(),
-            isNull(),
-            isNull(),
-            anyLong(),
-            eq("Released by server " + TEST_SERVER_ID + " on shutdown"),
-            eq(0));
     verify(partitionDAO, never())
-        .update(
-            eq(peerPartition.id()),
-            anyString(),
-            anyLong(),
-            anyLong(),
-            anyLong(),
-            anyLong(),
-            any(),
-            any(),
-            any(),
-            any(),
-            anyLong(),
-            any(),
-            anyInt());
+        .releaseIfProcessingBy(eq(peerPartition.id()), anyString(), anyLong(), anyString());
   }
 
   /** A job started six hours ago whose updatedAt is 11 minutes old and whose lock has expired. */

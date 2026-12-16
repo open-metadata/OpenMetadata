@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.NullNode;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -110,6 +111,28 @@ class ReindexDiskPreflightTest {
         ReindexDiskPreflight.DEFAULT_HIGH_WATERMARK,
         ReindexDiskPreflight.highWatermark(
             json("{\"persistent\":{\"cluster.routing.allocation.disk.watermark.high\":\"x\"}}")));
+  }
+
+  @Test
+  void aClusterWithDiskThresholdsOffOrUnreadableSettingsIsNotChecked() {
+    JsonNode thresholdsOff =
+        json(
+            """
+            {"persistent":{"cluster.routing.allocation.disk.threshold_enabled":"false"},
+             "defaults":{"cluster.routing.allocation.disk.watermark.high":"90%"}}""");
+    JsonNode thresholdsOn =
+        json(
+            """
+            {"defaults":{"cluster.routing.allocation.disk.threshold_enabled":"true",
+                         "cluster.routing.allocation.disk.watermark.high":"85%"}}""");
+
+    assertEquals(Optional.empty(), ReindexDiskPreflight.enforcedHighWatermark(thresholdsOff));
+    assertEquals(
+        Optional.empty(),
+        ReindexDiskPreflight.enforcedHighWatermark(NullNode.getInstance()),
+        "settings that cannot be read do not become a 90% limit");
+    assertEquals(
+        85.0, ReindexDiskPreflight.enforcedHighWatermark(thresholdsOn).orElseThrow().usedPercent());
   }
 
   @Test

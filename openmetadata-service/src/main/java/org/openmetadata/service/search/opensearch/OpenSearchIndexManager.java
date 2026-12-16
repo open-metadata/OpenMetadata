@@ -15,6 +15,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.search.IndexManagementClient;
+import org.openmetadata.service.search.PrimaryShardReadiness;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
 import os.org.opensearch.client.opensearch._types.HealthStatus;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
@@ -679,27 +680,28 @@ public class OpenSearchIndexManager implements IndexManagementClient {
 
   @Override
   public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
-    if (!isClientAvailable) {
-      return Optional.of("the search client is not available");
-    }
-    try {
-      HealthResponse response =
-          client
-              .cluster()
-              .health(
-                  h ->
-                      h.index(indexName)
-                          .waitForStatus(HealthStatus.Yellow)
-                          .timeout(t -> t.time(timeout.toSeconds() + "s")));
-      if (response.timedOut() || response.status() == HealthStatus.Red) {
-        return Optional.of(
-            String.format(
-                "index health was %s after %d s", response.status(), timeout.toSeconds()));
+    Optional<String> notReady = Optional.empty();
+    if (isClientAvailable) {
+      try {
+        final HealthResponse response =
+            client
+                .cluster()
+                .health(
+                    h ->
+                        h.index(indexName)
+                            .waitForStatus(HealthStatus.Yellow)
+                            .timeout(t -> t.time(timeout.toSeconds() + "s")));
+        notReady =
+            PrimaryShardReadiness.notReadyReason(
+                response.timedOut(),
+                response.status() == HealthStatus.Red,
+                response.status().jsonValue(),
+                timeout);
+      } catch (OpenSearchException | IOException e) {
+        notReady = PrimaryShardReadiness.unanswered(indexName, e);
       }
-      return Optional.empty();
-    } catch (Exception e) {
-      return Optional.of("cluster health could not be read: " + e.getMessage());
     }
+    return notReady;
   }
 
   @Override

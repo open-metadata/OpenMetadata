@@ -38,34 +38,44 @@ public final class DataAssetsStreamLifecycle {
 
   /** Brings {@code stream} in line with {@code retentionDays}; returns what it did. */
   public Plan reconcile(String stream, int retentionDays, long now) {
+    Plan plan = NOTHING;
     try {
-      SearchClient.RawSearchResponse info =
-          client.rawSearchRequest("GET", "/_data_stream/" + stream, null);
-      Optional<String> writeIndex =
-          info.statusCode() < 300 ? writeIndex(JsonUtils.readTree(info.body())) : Optional.empty();
-      if (writeIndex.isEmpty()) {
-        return NOTHING;
+      final Optional<String> writeIndex = writeIndexOf(stream);
+      if (writeIndex.isPresent()) {
+        plan =
+            DataAssetsRetentionPlanner.plan(
+                backingIndexesOf(stream), writeIndex.get(), now, retentionDays);
+        apply(stream, plan);
       }
-      List<BackingIndex> indexes =
-          backingIndexes(
-              read(
-                  "GET",
-                  "/_cat/indices/"
-                      + stream
-                      + "?format=json&bytes=b&expand_wildcards=all"
-                      + "&h=index,docs.count,docs.deleted,pri.store.size,creation.date",
-                  null),
-              newestTimestamps(read("POST", "/" + stream + "/_search", NEWEST_BY_INDEX)));
-      Plan plan = DataAssetsRetentionPlanner.plan(indexes, writeIndex.get(), now, retentionDays);
-      apply(stream, plan);
-      return plan;
-    } catch (Exception e) {
+    } catch (IOException | RuntimeException e) {
+      // Best effort by design: the run goes on with the retention deletes, as before.
       LOG.warn(
           "Could not manage data stream {}; its retention relies on deletes alone this run: {}",
           stream,
           e.getMessage());
-      return NOTHING;
+      plan = NOTHING;
     }
+    return plan;
+  }
+
+  /** The stream's write index, or empty when the stream does not exist. */
+  private Optional<String> writeIndexOf(String stream) throws IOException {
+    final SearchClient.RawSearchResponse info =
+        client.rawSearchRequest("GET", "/_data_stream/" + stream, null);
+    return info.statusCode() < 300 ? writeIndex(JsonUtils.readTree(info.body())) : Optional.empty();
+  }
+
+  private List<BackingIndex> backingIndexesOf(String stream) throws IOException {
+    return backingIndexes(
+        read(
+            "GET",
+            "/_cat/indices/"
+                + stream
+                + "?format=json&bytes=b&expand_wildcards=all"
+                + "&h=index,docs.count,docs.deleted,pri.store.size,creation.date",
+            null),
+        newestTimestamps(
+            requireComplete(read("POST", "/" + stream + "/_search", NEWEST_BY_INDEX))));
   }
 
   private void apply(String stream, Plan plan) throws IOException {
@@ -92,13 +102,26 @@ public final class DataAssetsStreamLifecycle {
     return JsonUtils.readTree(response.body());
   }
 
+  /**
+   * The newest timestamps decide which backing indexes are deleted, so a search that timed out or
+   * missed shards, and may have missed newer documents, is not trusted.
+   */
+  static JsonNode requireComplete(JsonNode searchResponse) throws IOException {
+    final boolean incomplete =
+        searchResponse.path("timed_out").asBoolean(false)
+            || searchResponse.path("_shards").path("failed").asInt(0) > 0;
+    if (incomplete) {
+      throw new IOException("the search for each backing index's newest document was incomplete");
+    }
+    return searchResponse;
+  }
+
   /** The last backing index listed for the stream, which is its write index. */
   static Optional<String> writeIndex(JsonNode dataStreamInfo) {
-    JsonNode indices = dataStreamInfo.path("data_streams").path(0).path("indices");
-    if (!indices.isArray() || indices.isEmpty()) {
-      return Optional.empty();
-    }
-    return Optional.of(indices.get(indices.size() - 1).path("index_name").asText());
+    final JsonNode indices = dataStreamInfo.path("data_streams").path(0).path("indices");
+    return indices.isArray() && !indices.isEmpty()
+        ? Optional.of(indices.get(indices.size() - 1).path("index_name").asText())
+        : Optional.empty();
   }
 
   static Map<String, Long> newestTimestamps(JsonNode searchResponse) {

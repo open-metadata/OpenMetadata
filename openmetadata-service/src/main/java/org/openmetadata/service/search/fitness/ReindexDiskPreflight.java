@@ -41,6 +41,8 @@ import org.openmetadata.service.search.SearchRepository;
 public final class ReindexDiskPreflight {
   static final Watermark DEFAULT_HIGH_WATERMARK = new Watermark(90.0, null, "90% (default)");
   private static final String HIGH_WATERMARK_KEY = "cluster.routing.allocation.disk.watermark.high";
+  private static final String THRESHOLD_ENABLED_KEY =
+      "cluster.routing.allocation.disk.threshold_enabled";
   private static final List<String> SETTINGS_PRECEDENCE =
       List.of("transient", "persistent", "defaults");
   private static final Pattern BYTE_SIZE =
@@ -89,27 +91,52 @@ public final class ReindexDiskPreflight {
 
   static Optional<String> check(
       SearchRepository searchRepository, Collection<String> entities, Watermark override) {
+    Optional<String> refusal = Optional.empty();
     try {
-      SearchRestProbe probe = new SearchRestProbe(searchRepository.getSearchClient());
-      List<NodeDisk> nodes = dataNodes(probe.get("/_nodes/stats/fs"));
-      JsonNode shards = probe.get("/_cat/shards?format=json&bytes=b&h=index,state,store,node");
-      JsonNode aliases = probe.get("/_cat/aliases?format=json&h=alias,index");
-      if (nodes.isEmpty() || !shards.isArray()) {
+      final SearchRestProbe probe = new SearchRestProbe(searchRepository.getSearchClient());
+      final Optional<Watermark> limit =
+          override != null
+              ? Optional.of(override)
+              : enforcedHighWatermark(
+                  probe.get("/_cluster/settings?include_defaults=true&flat_settings=true"));
+      final List<NodeDisk> nodes = dataNodes(probe.get("/_nodes/stats/fs"));
+      final JsonNode shards =
+          probe.get("/_cat/shards?format=json&bytes=b&h=index,state,store,node");
+      if (limit.isEmpty()) {
+        LOG.info(
+            "Disk thresholds are off or the cluster settings cannot be read; starting the reindex"
+                + " without a disk check");
+      } else if (nodes.isEmpty() || !shards.isArray()) {
         LOG.warn(
             "Could not read search node disk usage; starting the reindex without a disk check");
-        return Optional.empty();
+      } else {
+        final JsonNode aliases = probe.get("/_cat/aliases?format=json&h=alias,index");
+        refusal =
+            refusal(
+                nodes,
+                shardCopies(shards),
+                liveIndexes(searchRepository, entities, aliases),
+                limit.get());
       }
-      Watermark high =
-          override != null
-              ? override
-              : highWatermark(
-                  probe.get("/_cluster/settings?include_defaults=true&flat_settings=true"));
-      Set<String> rebuilt = liveIndexes(searchRepository, entities, aliases);
-      return refusal(nodes, shardCopies(shards), rebuilt, high);
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
+      // Best effort by design: a check that cannot run must not block the reindex.
       LOG.warn("Reindex disk check failed; starting the reindex without it", e);
-      return Optional.empty();
     }
+    return refusal;
+  }
+
+  /**
+   * The high watermark the cluster enforces, or empty when it enforces none ({@code
+   * threshold_enabled: false}) or its settings cannot be read: the check then stays out of the way
+   * rather than refuse a run the cluster itself would allow.
+   */
+  static Optional<Watermark> enforcedHighWatermark(JsonNode clusterSettings) {
+    final boolean readable = clusterSettings != null && clusterSettings.isObject();
+    final boolean enforced =
+        settingValue(clusterSettings, THRESHOLD_ENABLED_KEY)
+            .map(Boolean::parseBoolean)
+            .orElse(true);
+    return readable && enforced ? Optional.of(highWatermark(clusterSettings)) : Optional.empty();
   }
 
   static Optional<String> refusal(
@@ -186,14 +213,23 @@ public final class ReindexDiskPreflight {
   }
 
   static Watermark highWatermark(JsonNode clusterSettings) {
-    for (String scope : SETTINGS_PRECEDENCE) {
-      JsonNode value =
-          clusterSettings == null ? null : clusterSettings.path(scope).get(HIGH_WATERMARK_KEY);
-      if (value != null && value.isTextual()) {
-        return parseWatermark(value.asText()).orElse(DEFAULT_HIGH_WATERMARK);
+    return settingValue(clusterSettings, HIGH_WATERMARK_KEY)
+        .flatMap(ReindexDiskPreflight::parseWatermark)
+        .orElse(DEFAULT_HIGH_WATERMARK);
+  }
+
+  /** A flat setting's value, from the most specific scope that sets it. */
+  private static Optional<String> settingValue(JsonNode clusterSettings, String key) {
+    Optional<String> value = Optional.empty();
+    if (clusterSettings != null) {
+      for (String scope : SETTINGS_PRECEDENCE) {
+        final JsonNode node = clusterSettings.path(scope).get(key);
+        if (value.isEmpty() && node != null && node.isValueNode()) {
+          value = Optional.of(node.asText());
+        }
       }
     }
-    return DEFAULT_HIGH_WATERMARK;
+    return value;
   }
 
   static Optional<Watermark> parseWatermark(String raw) {

@@ -3,6 +3,7 @@ package org.openmetadata.service.apps.bundles.searchIndex;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,6 +17,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -397,6 +399,33 @@ class OpenSearchBulkProcessorConnectionPoolTest {
       assertEquals(1, cluster.bulksReceived(), "once blocked, later bulks fail without a send");
       assertEquals(4, run.failed().get());
       assertEquals(1, blocks.size(), "the block is reported once");
+    }
+  }
+
+  /**
+   * A worker waits for its items to be counted, then completes its partition. The block must be
+   * known by then, or the partition completes and its entity can be promoted from an incomplete
+   * staged index.
+   */
+  @Test
+  void aBlockedItemIsCountedOnlyOnceTheSinkKnowsOfTheBlock() throws Exception {
+    BulkCircuitBreaker breaker = new BulkCircuitBreaker(5, 30_000, 10_000);
+    AtomicReference<String> blockKnownWhenCounted = new AtomicReference<>("never counted");
+    try (FakeSearchCluster cluster = FakeSearchCluster.start(20);
+        ProcessorRun run =
+            ProcessorRun.start(
+                cluster.configuration(searchType(), 20, 5), 2, breaker, retries(5, 50))) {
+      run.writeBlock().arm(reason -> {});
+      run.processor()
+          .setFailureCallback(
+              (entityType, entityId, entityFqn, errorMessage, stage) ->
+                  blockKnownWhenCounted.set(run.writeBlock().blockedReason()));
+      cluster.blockWritesForDisk(true);
+      run.index(1);
+
+      assertTrue(run.processor().flushAndWait(30, TimeUnit.SECONDS));
+      assertNotNull(blockKnownWhenCounted.get(), "the item was counted before the block was known");
+      assertTrue(blockKnownWhenCounted.get().contains("flood-stage"), blockKnownWhenCounted.get());
     }
   }
 

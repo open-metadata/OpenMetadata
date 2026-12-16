@@ -53,6 +53,8 @@ import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchReindexLockDAO;
  */
 @Slf4j
 public class DistributedSearchIndexCoordinator {
+  // Re-reads before giving up when another writer changes the job between a read and a write.
+  private static final int STATUS_WRITE_ATTEMPTS = 3;
 
   /** Lock key for exclusive reindexing operations */
   private static final String REINDEX_LOCK_KEY = "SEARCH_REINDEX_LOCK";
@@ -813,25 +815,38 @@ public class DistributedSearchIndexCoordinator {
    * recorded cause stands.
    */
   public boolean failJob(UUID jobId, String reason) {
-    SearchIndexJobDAO jobDAO = collectionDAO.searchIndexJobDAO();
-    SearchIndexJobRecord jobRecord = jobDAO.findById(jobId.toString());
-    if (jobRecord == null) {
-      return false;
+    final SearchIndexJobDAO jobDAO = collectionDAO.searchIndexJobDAO();
+    boolean failed = false;
+    int attempts = 0;
+    Optional<SearchIndexJob> unfinished = unfinishedJob(jobDAO, jobId);
+    while (unfinished.isPresent() && !failed && attempts < STATUS_WRITE_ATTEMPTS) {
+      attempts++;
+      failed =
+          writeJobStatusIfUnchanged(
+              jobDAO,
+              unfinished.get().toBuilder().errorMessage(reason).build(),
+              IndexJobStatus.FAILED,
+              true);
+      if (!failed) {
+        unfinished = unfinishedJob(jobDAO, jobId);
+      }
     }
-    SearchIndexJob job = recordToJob(jobRecord);
-    if (job.isTerminal()) {
-      LOG.warn(
-          "Job {} already ended as {}; not failing it again: {}", jobId, job.getStatus(), reason);
-      return false;
+    if (failed) {
+      final int cancelled =
+          collectionDAO
+              .searchIndexPartitionDAO()
+              .cancelInFlightPartitions(jobId.toString(), System.currentTimeMillis());
+      LOG.error("Job {} failed, {} unfinished partitions cancelled: {}", jobId, cancelled, reason);
+    } else {
+      LOG.warn("Job {} had already ended; not failing it again: {}", jobId, reason);
     }
-    writeJobStatusWithStats(
-        jobDAO, job.toBuilder().errorMessage(reason).build(), IndexJobStatus.FAILED, true);
-    int cancelled =
-        collectionDAO
-            .searchIndexPartitionDAO()
-            .cancelInFlightPartitions(jobId.toString(), System.currentTimeMillis());
-    LOG.error("Job {} failed, {} unfinished partitions cancelled: {}", jobId, cancelled, reason);
-    return true;
+    return failed;
+  }
+
+  private Optional<SearchIndexJob> unfinishedJob(SearchIndexJobDAO jobDAO, UUID jobId) {
+    return Optional.ofNullable(jobDAO.findById(jobId.toString()))
+        .map(this::recordToJob)
+        .filter(job -> !job.isTerminal());
   }
 
   /**
@@ -1020,7 +1035,8 @@ public class DistributedSearchIndexCoordinator {
       boolean stopping = job.getStatus() == IndexJobStatus.STOPPING;
       IndexJobStatus newStatus = stopping ? IndexJobStatus.STOPPED : IndexJobStatus.PROMOTING;
 
-      writeJobStatusWithStats(jobDAO, job, newStatus, stopping);
+      // Conditional: a write-block failure recorded after the read above must not be overwritten.
+      writeJobStatusIfUnchanged(jobDAO, job, newStatus, stopping);
 
       // Partitions are all terminal now, so the precomputed cursor cache can never be re-claimed;
       // drop it to avoid leaking ~one entry per reindex run for the process lifetime.
@@ -1075,7 +1091,7 @@ public class DistributedSearchIndexCoordinator {
                 "Promotion failed for %s; these entities still serve their pre-reindex index",
                 new TreeSet<>(unpromotedEntities));
 
-    writeJobStatusWithStats(
+    writeJobStatusIfUnchanged(
         jobDAO, job.toBuilder().errorMessage(errorMessage).build(), finalStatus, true);
     if (wronglyAbandoned) {
       LOG.warn(
@@ -1120,6 +1136,32 @@ public class DistributedSearchIndexCoordinator {
         || !partitionDAO
             .findByJobIdAndStatus(jobId.toString(), PartitionStatus.CANCELLED.name())
             .isEmpty();
+  }
+
+  /**
+   * Writes {@code status} with the partitions' aggregated counts only while the job still has the
+   * status it was read with ({@code job}); returns whether it did.
+   */
+  private boolean writeJobStatusIfUnchanged(
+      SearchIndexJobDAO jobDAO, SearchIndexJob job, IndexJobStatus status, boolean terminal) {
+    final AggregatedStatsRecord stats =
+        collectionDAO.searchIndexPartitionDAO().getAggregatedStats(job.getId().toString());
+    final long now = System.currentTimeMillis();
+    final String statsJson =
+        job.getEntityStats() != null ? JsonUtils.pojoToJson(job.getEntityStats()) : null;
+    return jobDAO.updateIfStatus(
+            job.getId().toString(),
+            job.getStatus().name(),
+            status.name(),
+            stats != null ? stats.processedRecords() : 0,
+            stats != null ? stats.successRecords() : 0,
+            stats != null ? stats.failedRecords() : 0,
+            statsJson,
+            job.getStartedAt(),
+            terminal ? now : null,
+            now,
+            job.getErrorMessage())
+        > 0;
   }
 
   private void writeJobStatusWithStats(

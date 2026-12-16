@@ -632,13 +632,17 @@ public class JobRecoveryManager {
    * stale. A graceful release does not count against the partition's retries.
    */
   public int releasePartitionsOf(UUID jobId, String releasingServerId) {
+    final CollectionDAO.SearchIndexPartitionDAO partitionDAO =
+        collectionDAO.searchIndexPartitionDAO();
+    final long now = System.currentTimeMillis();
+    final String reason = "Released by server " + releasingServerId + " on shutdown";
     int released = 0;
     for (SearchIndexPartition partition :
         coordinator.getPartitions(jobId, PartitionStatus.PROCESSING)) {
       if (releasingServerId.equals(partition.getAssignedServer())) {
-        resetPartition(
-            partition, "Released by server " + releasingServerId + " on shutdown", false);
-        released++;
+        released +=
+            partitionDAO.releaseIfProcessingBy(
+                partition.getId().toString(), releasingServerId, now, reason);
       }
     }
     return released;

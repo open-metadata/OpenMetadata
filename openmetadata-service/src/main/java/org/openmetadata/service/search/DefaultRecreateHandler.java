@@ -288,21 +288,35 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
   }
 
   /**
-   * True when an index the entity was served from before the run has documents, or a count cannot
-   * be read; an unknown live index is not replaced by one known to be incomplete. The recorded
-   * original index is often the canonical name, which after the first promotion is an alias, so
-   * both names are resolved to the indexes behind them before counting.
+   * True when an index the entity was served from before the run has documents, or its count
+   * cannot be known; an unknown live index is not replaced by one known to be incomplete.
    */
   private static boolean liveIndexServes(SearchClient searchClient, EntityReindexContext context) {
-    Set<String> liveIndexes = new HashSet<>();
+    return liveIndexesOf(searchClient, context).stream()
+        .map(searchClient::documentCountOf)
+        .anyMatch(count -> count.isEmpty() || count.getAsLong() > 0);
+  }
+
+  /**
+   * The indexes behind the entity's original and canonical names. Either name may be an alias
+   * (after the first promotion it is) or a concrete index; a name that is neither is skipped, as
+   * nothing serves under it.
+   */
+  private static Set<String> liveIndexesOf(
+      SearchClient searchClient, EntityReindexContext context) {
+    final Set<String> liveIndexes = new HashSet<>();
     for (String name : new String[] {context.getOriginalIndex(), context.getCanonicalIndex()}) {
       if (name != null) {
-        Set<String> targets = searchClient.getIndicesByAlias(name);
-        liveIndexes.addAll(targets == null || targets.isEmpty() ? Set.of(name) : targets);
+        final Set<String> targets = searchClient.getIndicesByAlias(name);
+        if (targets != null && !targets.isEmpty()) {
+          liveIndexes.addAll(targets);
+        } else if (searchClient.indexExists(name)) {
+          liveIndexes.add(name);
+        }
       }
     }
     liveIndexes.remove(context.getStagedIndex());
-    return liveIndexes.stream().anyMatch(index -> searchClient.getDocumentCount(index) != 0);
+    return liveIndexes;
   }
 
   /**
@@ -663,21 +677,26 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
    */
   private static void awaitStagedPrimaries(
       SearchClient searchClient, String stagedIndex, String entityType) {
-    Optional<String> notReady =
-        searchClient.waitForPrimaryShards(stagedIndex, STAGED_INDEX_READY_TIMEOUT);
-    if (notReady.isEmpty()) {
-      return;
+    final Optional<String> notReady =
+        searchClient.indexExists(stagedIndex)
+            ? searchClient.waitForPrimaryShards(stagedIndex, STAGED_INDEX_READY_TIMEOUT)
+            : Optional.of("the index does not exist");
+    if (notReady.isPresent()) {
+      deleteHalfMadeIndex(searchClient, stagedIndex);
+      throw new IllegalStateException(
+          String.format(
+              "Staged index '%s' for '%s' was not created or its primary shards were not allocated"
+                  + " (%s); check the search nodes' disk watermarks and shard limits",
+              stagedIndex, entityType, notReady.get()));
     }
+  }
+
+  private static void deleteHalfMadeIndex(SearchClient searchClient, String stagedIndex) {
     try {
       searchClient.deleteIndexWithBackoff(stagedIndex);
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
       LOG.warn("Could not delete staged index '{}' that never became ready", stagedIndex, e);
     }
-    throw new IllegalStateException(
-        String.format(
-            "Staged index '%s' for '%s' was not created or its primary shards were not allocated"
-                + " (%s); check the search nodes' disk watermarks and shard limits",
-            stagedIndex, entityType, notReady.get()));
   }
 
   private String buildStagedIndexName(String originalIndexName) {

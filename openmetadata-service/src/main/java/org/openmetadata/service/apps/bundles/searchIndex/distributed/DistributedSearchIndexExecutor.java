@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkSink;
@@ -106,6 +107,10 @@ public class DistributedSearchIndexExecutor {
   /** A heartbeat write slower than this is reported: a saturated database delays it first. */
   private static final long SLOW_HEARTBEAT_MS = 5000;
 
+  private static final long WORKER_RETRY_INITIAL_MS = 1000;
+  private static final long WORKER_RETRY_MAX_MS = 30_000;
+  private static final long WORKER_IDLE_WAIT_MS = 1000;
+
   /** Default cadence the orchestrator re-checks job state while waiting for workers to finish */
   private static final long DEFAULT_LATCH_POLL_INTERVAL_SECONDS = 15;
 
@@ -140,8 +145,9 @@ public class DistributedSearchIndexExecutor {
   private volatile Thread lockRefreshThread;
   // Set when execute() takes over the job; finishRun() releases the lock exactly once.
   private final AtomicBoolean runHoldsLock = new AtomicBoolean(false);
-  // Set as soon as execute() is called; until then a failed setup still owns the job and its lock.
-  private final AtomicBoolean executeEntered = new AtomicBoolean(false);
+  // Held from the moment the job row exists, so this server's sweep spares a job it is still
+  // initializing; finishRun() ends it.
+  private volatile LocalReindexRegistry.Registration coordinatorRegistration;
   // The first error that killed a worker; only it fails the job.
   private final AtomicReference<Throwable> workerDeath = new AtomicReference<>();
   private volatile Thread partitionHeartbeatThread;
@@ -299,6 +305,8 @@ public class DistributedSearchIndexExecutor {
       // Create the job (pass reindexConfig so time-series date filtering is applied to totals)
       SearchIndexJob job =
           coordinator.createJob(entities, jobConfiguration, createdBy, reindexConfig);
+      coordinatorRegistration =
+          LocalReindexRegistry.register(job.getId(), LocalReindexRegistry.Role.COORDINATOR);
       claimReindexLock(tempJobId, job.getId());
       lockHolderId = job.getId();
 
@@ -313,8 +321,9 @@ public class DistributedSearchIndexExecutor {
 
       return currentJob;
 
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
       coordinator.releaseReindexLock(lockHolderId);
+      closeCoordinatorRegistration();
       throw e;
     }
   }
@@ -433,7 +442,6 @@ public class DistributedSearchIndexExecutor {
     }
 
     UUID jobId = currentJob.getId();
-    executeEntered.set(true);
     boolean startedJob;
     synchronized (startLock) {
       if (stopped.get()) {
@@ -723,21 +731,17 @@ public class DistributedSearchIndexExecutor {
   }
 
   /**
-   * Fails a created job whose run never started and frees its lock. The strategy calls this when
-   * preparing the staged indexes fails between {@link #createJob} and {@link #execute}: without it
-   * the job sat READY with its lock held, blocking every new run until the lock expired. Does
-   * nothing once {@link #execute} has been called, which owns the job's end from then on.
+   * Fails a created job whose run never took over the reindex lock, and frees the lock. The
+   * strategy calls this when anything between {@link #createJob} and the point where {@link
+   * #execute} owns the lock fails: preparing the staged indexes, or starting the job on a saturated
+   * database. Without it the job sat READY with its lock held, blocking every new run until the
+   * lock expired. Does nothing once {@link #execute} owns the lock, which ends the job from then on.
    */
   public void failIfNotStarted(String reason) {
-    SearchIndexJob job = currentJob;
-    if (job == null || executeEntered.get()) {
-      return;
-    }
-    markJobAsFailed(job.getId(), reason);
-    try {
-      coordinator.releaseReindexLock(job.getId());
-    } catch (Exception e) {
-      LOG.warn("Error releasing reindex lock for job {} after a failed setup", job.getId(), e);
+    final SearchIndexJob job = currentJob;
+    if (job != null && !runHoldsLock.get()) {
+      markJobAsFailed(job.getId(), reason);
+      releaseLockLogged(job.getId(), "after a failed setup");
     }
   }
 
@@ -745,18 +749,31 @@ public class DistributedSearchIndexExecutor {
    * Stops renewing the reindex lock and the job's {@code updatedAt}, then releases the lock. The
    * strategy calls this from its {@code finally} once promotion is done, so a job whose staged
    * indexes are still being promoted keeps looking alive to every server's orphan sweep. Releases
-   * the lock at most once, and does nothing if {@link #execute} never took over the job.
+   * the lock at most once, only if {@link #execute} took it over, and ends this server's
+   * registration of the job.
    */
   public void finishRun() {
-    SearchIndexJob job = currentJob;
-    if (job == null || !runHoldsLock.compareAndSet(true, false)) {
-      return;
+    final SearchIndexJob job = currentJob;
+    if (job != null && runHoldsLock.compareAndSet(true, false)) {
+      interruptAndJoin(lockRefreshThread, "lock-refresh");
+      releaseLockLogged(job.getId(), "at the end of its run");
     }
-    interruptAndJoin(lockRefreshThread, "lock-refresh");
+    closeCoordinatorRegistration();
+  }
+
+  private void releaseLockLogged(UUID jobId, String when) {
     try {
-      coordinator.releaseReindexLock(job.getId());
-    } catch (Exception e) {
-      LOG.warn("Error releasing reindex lock for job {}", job.getId(), e);
+      coordinator.releaseReindexLock(jobId);
+    } catch (JdbiException e) {
+      LOG.warn("Could not release the reindex lock for job {} {}", jobId, when, e);
+    }
+  }
+
+  private void closeCoordinatorRegistration() {
+    final LocalReindexRegistry.Registration registration = coordinatorRegistration;
+    coordinatorRegistration = null;
+    if (registration != null) {
+      registration.close();
     }
   }
 
@@ -834,118 +851,124 @@ public class DistributedSearchIndexExecutor {
       ReindexingConfiguration reindexConfig) {
 
     LOG.info("Worker {} starting for job {}", workerId, currentJob.getId());
-
-    PartitionWorker worker =
+    final PartitionWorker worker =
         new PartitionWorker(
             coordinator, bulkSink, batchSize, stagedIndexContext, failureRecorder, reindexConfig);
-
     synchronized (activeWorkers) {
       activeWorkers.add(worker);
     }
-
-    int claimAttempts = 0;
-
     try {
-      while (!stopped.get()) {
-        // Check if job is being stopped
-        SearchIndexJob job = coordinator.getJob(currentJob.getId()).orElse(null);
-        if (job == null || job.getStatus() == IndexJobStatus.STOPPING || job.isTerminal()) {
-          LOG.info(
-              "Worker {} stopping - job state: {}",
-              workerId,
-              job != null ? job.getStatus() : "null");
-          break;
-        }
-
-        // Try to claim a partition
-        claimAttempts++;
-        Optional<SearchIndexPartition> partitionOpt =
-            coordinator.claimNextPartition(currentJob.getId());
-
-        if (partitionOpt.isEmpty()) {
-          // No more partitions available - log at INFO level on first attempt
-          if (claimAttempts == 1) {
-            LOG.info("Worker {} could not claim partition on first attempt", workerId);
-          } else {
-            LOG.debug(
-                "Worker {} found no available partitions (attempt {})", workerId, claimAttempts);
-          }
-
-          // Check if all partitions are done (not just unavailable)
-          List<SearchIndexPartition> pending =
-              coordinator.getPartitions(currentJob.getId(), PartitionStatus.PENDING);
-          List<SearchIndexPartition> processing =
-              coordinator.getPartitions(currentJob.getId(), PartitionStatus.PROCESSING);
-
-          if (pending.isEmpty() && processing.isEmpty()) {
-            // Log detailed info about partition state on exit
-            List<SearchIndexPartition> completed =
-                coordinator.getPartitions(currentJob.getId(), PartitionStatus.COMPLETED);
-            List<SearchIndexPartition> failed =
-                coordinator.getPartitions(currentJob.getId(), PartitionStatus.FAILED);
-            LOG.info(
-                "Worker {} exiting - all partitions complete (attempts: {}, completed: {}, failed: {})",
-                workerId,
-                claimAttempts,
-                completed.size(),
-                failed.size());
-            break;
-          }
-
-          // Wait a bit before retrying (other servers might release partitions)
-          try {
-            Thread.sleep(1000);
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            break;
-          }
-          continue;
-        }
-
-        // Process the partition
-        SearchIndexPartition partition = partitionOpt.get();
-        LOG.info(
-            "Worker {} processing partition {} for {}",
-            workerId,
-            partition.getId(),
-            partition.getEntityType());
-
-        activePartitions.add(partition.getId());
-        try {
-          PartitionWorker.PartitionResult result = worker.processPartition(partition);
-          totalSuccess.addAndGet(result.successCount());
-          totalFailed.addAndGet(result.failedCount());
-
-          coordinatorReaderSuccess.addAndGet(result.successCount());
-          coordinatorReaderFailed.addAndGet(result.readerFailed());
-          coordinatorReaderWarnings.addAndGet(result.readerWarnings());
-          coordinatorPartitionsCompleted.incrementAndGet();
-
-          LOG.debug(
-              "Worker {} completed partition {} (success: {}, failed: {}, readerFailed: {}, readerWarnings: {})",
-              workerId,
-              partition.getId(),
-              result.successCount(),
-              result.failedCount(),
-              result.readerFailed(),
-              result.readerWarnings());
-        } catch (Exception e) {
-          LOG.error(
-              "Worker {} failed partition {} for {}: {}",
-              workerId,
-              partition.getId(),
-              partition.getEntityType(),
-              e.getMessage(),
-              e);
-        } finally {
-          activePartitions.remove(partition.getId());
-        }
-      }
+      claimAndProcessUntilDone(workerId, worker, new WorkerTotals(totalSuccess, totalFailed));
     } finally {
       synchronized (activeWorkers) {
         activeWorkers.remove(worker);
       }
       LOG.debug("Worker {} exiting", workerId);
+    }
+  }
+
+  private record WorkerTotals(AtomicLong success, AtomicLong failed) {}
+
+  /**
+   * Claims and processes partitions until none is left, the job ends, or the worker is stopped. A
+   * database call that fails is retried with backoff instead of ending the worker: a worker that
+   * gave up on a timeout left its partitions to nobody while the coordinator went on renewing the
+   * job's lock, so the run waited for ever.
+   */
+  private void claimAndProcessUntilDone(int workerId, PartitionWorker worker, WorkerTotals totals) {
+    long retryDelayMs = WORKER_RETRY_INITIAL_MS;
+    boolean done = false;
+    while (!done && !stopped.get()) {
+      try {
+        done = claimAndProcessNext(workerId, worker, totals);
+        retryDelayMs = WORKER_RETRY_INITIAL_MS;
+      } catch (JdbiException e) {
+        LOG.warn(
+            "Worker {} could not reach job {} in the database ({}); retrying in {} ms",
+            workerId,
+            currentJob.getId(),
+            e.getMessage(),
+            retryDelayMs);
+        done = !pauseWorker(retryDelayMs);
+        retryDelayMs = Math.min(WORKER_RETRY_MAX_MS, retryDelayMs * 2);
+      }
+    }
+  }
+
+  /** Returns whether the worker is done: the job ended, or every partition finished. */
+  private boolean claimAndProcessNext(int workerId, PartitionWorker worker, WorkerTotals totals) {
+    final SearchIndexJob job = coordinator.getJob(currentJob.getId()).orElse(null);
+    final boolean jobOver =
+        job == null || job.getStatus() == IndexJobStatus.STOPPING || job.isTerminal();
+    boolean done = jobOver;
+    if (jobOver) {
+      LOG.info(
+          "Worker {} stopping - job state: {}", workerId, job != null ? job.getStatus() : "null");
+    } else {
+      final Optional<SearchIndexPartition> partition =
+          coordinator.claimNextPartition(currentJob.getId());
+      if (partition.isPresent()) {
+        processClaimed(workerId, worker, partition.get(), totals);
+      } else {
+        done = allPartitionsFinished(workerId) || !pauseWorker(WORKER_IDLE_WAIT_MS);
+      }
+    }
+    return done;
+  }
+
+  /** Waits {@code millis}; returns false when the worker was interrupted, which ends it. */
+  private static boolean pauseWorker(long millis) {
+    boolean slept = true;
+    try {
+      Thread.sleep(millis);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      slept = false;
+    }
+    return slept;
+  }
+
+  private boolean allPartitionsFinished(int workerId) {
+    final UUID jobId = currentJob.getId();
+    final boolean finished =
+        coordinator.getPartitions(jobId, PartitionStatus.PENDING).isEmpty()
+            && coordinator.getPartitions(jobId, PartitionStatus.PROCESSING).isEmpty();
+    if (finished) {
+      LOG.info(
+          "Worker {} exiting - all partitions complete (completed: {}, failed: {})",
+          workerId,
+          coordinator.getPartitions(jobId, PartitionStatus.COMPLETED).size(),
+          coordinator.getPartitions(jobId, PartitionStatus.FAILED).size());
+    }
+    return finished;
+  }
+
+  private void processClaimed(
+      int workerId, PartitionWorker worker, SearchIndexPartition partition, WorkerTotals totals) {
+    LOG.info(
+        "Worker {} processing partition {} for {}",
+        workerId,
+        partition.getId(),
+        partition.getEntityType());
+    activePartitions.add(partition.getId());
+    try {
+      final PartitionWorker.PartitionResult result = worker.processPartition(partition);
+      totals.success().addAndGet(result.successCount());
+      totals.failed().addAndGet(result.failedCount());
+      coordinatorReaderSuccess.addAndGet(result.successCount());
+      coordinatorReaderFailed.addAndGet(result.readerFailed());
+      coordinatorReaderWarnings.addAndGet(result.readerWarnings());
+      coordinatorPartitionsCompleted.incrementAndGet();
+    } catch (RuntimeException e) {
+      LOG.error(
+          "Worker {} failed partition {} for {}: {}",
+          workerId,
+          partition.getId(),
+          partition.getEntityType(),
+          e.getMessage(),
+          e);
+    } finally {
+      activePartitions.remove(partition.getId());
     }
   }
 
@@ -1295,23 +1318,29 @@ public class DistributedSearchIndexExecutor {
   }
 
   /**
-   * Whether any server stopped this run on a write block. Read from the job, because a
-   * participant's sink may have hit the block rather than this server's.
+   * Whether any server stopped this run on a write block: this server's sink knows at once, and
+   * another server's block is read from the job.
    */
   private boolean isStoppedByWriteBlock() {
-    SearchIndexJob job = currentJob;
-    if (job == null) {
-      return false;
+    final BulkSink sink = searchIndexSink;
+    return (sink != null && sink.writeBlockReason() != null) || isJobFailedByWriteBlock();
+  }
+
+  private boolean isJobFailedByWriteBlock() {
+    final SearchIndexJob job = currentJob;
+    boolean failedByBlock = false;
+    if (job != null) {
+      try {
+        failedByBlock =
+            coordinator
+                .getJob(job.getId())
+                .map(ReindexWriteBlock::isWriteBlockFailure)
+                .orElse(false);
+      } catch (JdbiException e) {
+        LOG.warn("Could not read job {} before promoting an entity", job.getId(), e);
+      }
     }
-    try {
-      return coordinator
-          .getJob(job.getId())
-          .map(ReindexWriteBlock::isWriteBlockFailure)
-          .orElse(false);
-    } catch (Exception e) {
-      LOG.warn("Could not read job {} before promoting an entity", job.getId(), e);
-      return false;
-    }
+    return failedByBlock;
   }
 
   private void markJobAsFailedDueToLostLock(UUID jobId) {

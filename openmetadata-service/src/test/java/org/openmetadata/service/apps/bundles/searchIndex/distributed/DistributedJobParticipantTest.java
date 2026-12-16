@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
@@ -1247,11 +1248,10 @@ class DistributedJobParticipantTest {
     UUID jobId = UUID.randomUUID();
     stubRecoveryDaos();
     when(jobDAO.findById(jobId.toString())).thenReturn(runningJobRecord(jobId));
-    when(jobDAO.failIfUnchanged(any(), any(), anyLong(), org.mockito.ArgumentMatchers.anyString()))
-        .thenReturn(1);
+    when(jobDAO.failIfUnchanged(any(), any(), anyLong(), anyString())).thenReturn(1);
     participant = new DistributedJobParticipant(collectionDAO, searchRepository, "test-server-1");
 
-    participant.handOverOnShutdown(Map.of(jobId, LocalReindexRegistry.Role.COORDINATOR));
+    participant.handOverOnShutdown(Map.of(jobId, LocalReindexRegistry.Role.COORDINATOR), true);
 
     verify(jobDAO)
         .failIfUnchanged(
@@ -1270,25 +1270,28 @@ class DistributedJobParticipantTest {
         .thenReturn(List.of(processingPartitionOf(jobId, partitionId, "test-server-1")));
     participant = new DistributedJobParticipant(collectionDAO, searchRepository, "test-server-1");
 
-    participant.handOverOnShutdown(Map.of(jobId, LocalReindexRegistry.Role.PARTICIPANT));
+    participant.handOverOnShutdown(Map.of(jobId, LocalReindexRegistry.Role.PARTICIPANT), true);
 
     verify(partitionDAO)
-        .update(
+        .releaseIfProcessingBy(
             eq(partitionId.toString()),
-            eq(PartitionStatus.PENDING.name()),
+            eq("test-server-1"),
             anyLong(),
-            anyLong(),
-            anyLong(),
-            anyLong(),
-            org.mockito.ArgumentMatchers.isNull(),
-            org.mockito.ArgumentMatchers.isNull(),
-            org.mockito.ArgumentMatchers.isNull(),
-            org.mockito.ArgumentMatchers.isNull(),
-            anyLong(),
-            eq("Released by server test-server-1 on shutdown"),
-            eq(0));
-    verify(jobDAO, never())
-        .failIfUnchanged(any(), any(), anyLong(), org.mockito.ArgumentMatchers.anyString());
+            eq("Released by server test-server-1 on shutdown"));
+    verify(jobDAO, never()).failIfUnchanged(any(), any(), anyLong(), anyString());
+  }
+
+  /** A worker still running could complete a partition after it was handed back. */
+  @Test
+  void onShutdownPartitionsOfAWorkerThatHasNotStoppedAreLeftToTheStaleReclaim() {
+    UUID jobId = UUID.randomUUID();
+    CollectionDAO.SearchIndexPartitionDAO partitionDAO = stubRecoveryDaos();
+    participant = new DistributedJobParticipant(collectionDAO, searchRepository, "test-server-1");
+
+    participant.handOverOnShutdown(Map.of(jobId, LocalReindexRegistry.Role.PARTICIPANT), false);
+
+    verify(partitionDAO, never())
+        .releaseIfProcessingBy(anyString(), anyString(), anyLong(), anyString());
   }
 
   private CollectionDAO.SearchIndexPartitionDAO stubRecoveryDaos() {

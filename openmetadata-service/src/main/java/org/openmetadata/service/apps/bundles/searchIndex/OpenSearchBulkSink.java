@@ -1149,6 +1149,11 @@ public class OpenSearchBulkSink implements BulkSink {
     writeBlock.arm(listener);
   }
 
+  @Override
+  public String writeBlockReason() {
+    return writeBlock.blockedReason();
+  }
+
   public void setStatsCallback(SinkStatsCallback callback) {
     this.statsCallback = callback;
     if (bulkProcessor != null) {
@@ -1697,8 +1702,9 @@ public class OpenSearchBulkSink implements BulkSink {
       boolean retrying = canRetryCapacityRejections(attempt, rejected);
       // Record what the cluster did settle before scheduling, so each item is counted once even
       // when the re-send is refused and only the deferred items are then recorded as failed.
-      recordItemOutcomes(attempt, items, retrying);
+      // Trip before counting the items: a worker waiting for them must see the block first.
       tripOnWriteBlock(items);
+      recordItemOutcomes(attempt, items, retrying);
       if (retrying) {
         scheduleCapacityRetry(attempt, rejected);
       }

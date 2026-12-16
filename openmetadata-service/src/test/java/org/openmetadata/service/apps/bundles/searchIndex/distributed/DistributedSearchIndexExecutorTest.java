@@ -30,6 +30,7 @@ import static org.mockito.Mockito.when;
 import io.micrometer.core.instrument.Timer;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -41,6 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import org.jdbi.v3.core.ConnectionException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -301,6 +303,7 @@ class DistributedSearchIndexExecutorTest {
     ReindexLockRow lock = emulateReindexLock();
     CountDownLatch renewals = new CountDownLatch(2);
     AtomicBoolean renewedWhileBuilding = new AtomicBoolean();
+    AtomicBoolean registeredWhileBuilding = new AtomicBoolean();
     setField("lockRefreshIntervalMs", 10L);
 
     when(recoveryManager.checkForBlockingJob()).thenReturn(Optional.empty());
@@ -320,6 +323,7 @@ class DistributedSearchIndexExecutorTest {
         .thenAnswer(
             invocation -> {
               renewedWhileBuilding.set(renewals.await(5, TimeUnit.SECONDS));
+              registeredWhileBuilding.set(LocalReindexRegistry.activity(jobId).isPresent());
               return created.withStatus(IndexJobStatus.READY);
             });
 
@@ -336,6 +340,11 @@ class DistributedSearchIndexExecutorTest {
         "the job's own lock was not renewed while its partitions were being built");
     verify(jobDAO, atLeastOnce()).touchJob(eq(jobId.toString()), anyLong());
     assertEquals(jobId, lock.holder(), "execute() takes over the lock the job already holds");
+    assertTrue(
+        registeredWhileBuilding.get(),
+        "this server's sweep spares the job while it is still building its partitions");
+    executor.finishRun();
+    assertTrue(LocalReindexRegistry.activity(jobId).isEmpty(), "finishRun() ends the registration");
   }
 
   /**
@@ -989,11 +998,11 @@ class DistributedSearchIndexExecutorTest {
   }
 
   /**
-   * A database timeout in a worker's claim loop stops that worker only, as before; it is not the
-   * kind of failure that should fail a run that is otherwise progressing.
+   * A database timeout in a worker's claim loop is retried; the worker neither fails the run nor
+   * gives up and leaves its partitions to nobody.
    */
   @Test
-  void aWorkerStoppedByADatabaseTimeoutDoesNotFailTheRun() throws Exception {
+  void aWorkerRetriesADatabaseTimeoutInsteadOfFailingOrLeavingTheRun() throws Exception {
     UUID jobId = UUID.randomUUID();
     SearchIndexJob readyJob =
         SearchIndexJob.builder()
@@ -1025,17 +1034,23 @@ class DistributedSearchIndexExecutorTest {
     setField("currentJob", readyJob);
     setField("jobNotifier", notifier);
     when(notifier.getType()).thenReturn("redis");
+    AtomicInteger claims = new AtomicInteger();
+    // The job stays RUNNING until the worker has come back for a second claim after the timeout.
     when(coordinator.getJob(jobId))
         .thenAnswer(
-            invocation -> {
-              int call = getJobCalls.getAndIncrement();
-              if (call < 2) {
-                return Optional.of(runningJob);
-              }
-              return Optional.of(completedJob);
-            });
+            invocation ->
+                Optional.of(
+                    getJobCalls.getAndIncrement() < 2 || claims.get() < 2
+                        ? runningJob
+                        : completedJob));
     when(coordinator.claimNextPartition(jobId))
-        .thenThrow(new IllegalStateException("Connection is not available, request timed out"));
+        .thenAnswer(
+            invocation -> {
+              if (claims.incrementAndGet() == 1) {
+                throw new ConnectionException(new SQLException("Connection is not available"));
+              }
+              return Optional.empty();
+            });
     when(coordinator.getPartitions(eq(jobId), any())).thenReturn(List.of());
     when(coordinator.getJobWithAggregatedStats(jobId)).thenReturn(completedJob);
     when(bulkSink.flushAndAwait(60)).thenReturn(true);
@@ -1062,6 +1077,7 @@ class DistributedSearchIndexExecutorTest {
 
       assertEquals(IndexJobStatus.COMPLETED, result.status());
       assertFalse(executor.isStopped());
+      verify(coordinator, times(2)).claimNextPartition(jobId);
       verify(bulkSink).setWriteBlockListener(isNotNull());
       verify(bulkSink).setWriteBlockListener(isNull());
       verify(jobDAO, never())
@@ -1735,12 +1751,48 @@ class DistributedSearchIndexExecutorTest {
     verify(coordinator).releaseReindexLock(jobId);
   }
 
+  /**
+   * Starting the job is the first thing execute() does, and on a saturated database it can time
+   * out before execute() owns the lock. The job must still be failed and its lock freed.
+   */
   @Test
-  void aJobWhoseRunStartedIsLeftToExecuteToEnd() throws Exception {
+  void aJobWhoseStartFailedInsideExecuteIsFailedAndItsLockFreed() throws Exception {
+    UUID jobId = UUID.randomUUID();
+    setField("currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.READY).build());
+    doThrow(new ConnectionException(new SQLException("Connection is not available")))
+        .when(coordinator)
+        .startJob(jobId);
+
+    assertThrows(
+        ConnectionException.class,
+        () ->
+            executor.execute(
+                mock(BulkSink.class),
+                stagedContext("table"),
+                ReindexingConfiguration.builder().entities(Set.of("table")).build()));
+    executor.failIfNotStarted("Reindex setup failed before indexing started: timeout");
+
+    verify(jobDAO)
+        .update(
+            eq(jobId.toString()),
+            eq(IndexJobStatus.FAILED.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            isNull(),
+            isNull(),
+            anyLong(),
+            anyLong(),
+            eq("Reindex setup failed before indexing started: timeout"));
+    verify(coordinator).releaseReindexLock(jobId);
+  }
+
+  @Test
+  void aJobWhoseRunOwnsTheLockIsLeftToExecuteToEnd() throws Exception {
     UUID jobId = UUID.randomUUID();
     setField(
         "currentJob", SearchIndexJob.builder().id(jobId).status(IndexJobStatus.RUNNING).build());
-    ((AtomicBoolean) getField("executeEntered")).set(true);
+    ((AtomicBoolean) getField("runHoldsLock")).set(true);
 
     executor.failIfNotStarted("Reindex setup failed before indexing started: boom");
 

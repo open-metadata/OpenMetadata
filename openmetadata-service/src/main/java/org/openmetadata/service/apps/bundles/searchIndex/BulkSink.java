@@ -67,6 +67,14 @@ public interface BulkSink {
   default void setWriteBlockListener(Consumer<String> listener) {}
 
   /**
+   * The write block that stopped this sink, or null while it may still write. Set before the refused
+   * writes are counted, so a worker waiting on those counts sees it.
+   */
+  default String writeBlockReason() {
+    return null;
+  }
+
+  /**
    * Returns the vector indexing statistics. This is used for tracking vector embedding
    * indexing separately from the main search index stats.
    *

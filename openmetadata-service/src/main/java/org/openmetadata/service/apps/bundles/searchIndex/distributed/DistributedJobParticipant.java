@@ -132,23 +132,31 @@ public class DistributedJobParticipant implements Managed {
       if (orphanJobMonitor != null) {
         orphanJobMonitor.shutdown();
       }
-      Thread thread = participantThread;
-      if (thread != null) {
-        thread.interrupt();
-        try {
-          thread.join(10_000);
-          if (thread.isAlive()) {
-            LOG.warn("Participant thread did not terminate within 10s after interrupt");
-          }
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-        }
-      }
+      final boolean participantStopped = awaitParticipantThread();
       notifier.stop();
       stagedIndexRouting.stop();
-      handOverOnShutdown(runningHere);
+      handOverOnShutdown(runningHere, participantStopped);
       LOG.info("Stopped distributed job participant on server {}", serverId);
     }
+  }
+
+  /** Interrupts the participant thread and waits for it; returns whether it stopped. */
+  private boolean awaitParticipantThread() {
+    final Thread thread = participantThread;
+    boolean stoppedInTime = true;
+    if (thread != null) {
+      thread.interrupt();
+      try {
+        thread.join(10_000);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      stoppedInTime = !thread.isAlive();
+      if (!stoppedInTime) {
+        LOG.warn("Participant thread did not terminate within 10s after interrupt");
+      }
+    }
+    return stoppedInTime;
   }
 
   /**
@@ -158,34 +166,48 @@ public class DistributedJobParticipant implements Managed {
    * indexes. Partitions this server was processing for another server's job go back to PENDING
    * so that server claims them now.
    */
-  void handOverOnShutdown(Map<UUID, LocalReindexRegistry.Role> runningHere) {
-    if (runningHere.isEmpty()) {
-      return;
+  void handOverOnShutdown(
+      Map<UUID, LocalReindexRegistry.Role> runningHere, boolean participantStopped) {
+    if (!runningHere.isEmpty()) {
+      final JobRecoveryManager recoveryManager = new JobRecoveryManager(collectionDAO);
+      runningHere.forEach(
+          (jobId, role) -> handOver(recoveryManager, jobId, role, participantStopped));
     }
-    JobRecoveryManager recoveryManager = new JobRecoveryManager(collectionDAO);
-    runningHere.forEach(
-        (jobId, role) -> {
-          try {
-            if (role == LocalReindexRegistry.Role.COORDINATOR) {
-              boolean failed =
-                  recoveryManager.failInterruptedJob(
-                      jobId,
-                      "Reindex interrupted: server "
-                          + serverId
-                          + " shut down while coordinating it");
-              LOG.info(
-                  "Shutdown: failed reindex job {} this server coordinated: {}", jobId, failed);
-            } else {
-              int released = recoveryManager.releasePartitionsOf(jobId, serverId);
-              LOG.info(
-                  "Shutdown: released {} partitions of reindex job {} for other servers",
-                  released,
-                  jobId);
-            }
-          } catch (Exception e) {
-            LOG.warn("Shutdown: could not hand over reindex job {}", jobId, e);
-          }
-        });
+  }
+
+  /**
+   * A participant's partitions go back to PENDING only once its thread has stopped: a worker still
+   * running could complete one after it was handed back. Otherwise they are left for the
+   * stale-partition reclaim.
+   */
+  private void handOver(
+      JobRecoveryManager recoveryManager,
+      UUID jobId,
+      LocalReindexRegistry.Role role,
+      boolean participantStopped) {
+    try {
+      if (role == LocalReindexRegistry.Role.COORDINATOR) {
+        final boolean failed =
+            recoveryManager.failInterruptedJob(
+                jobId,
+                "Reindex interrupted: server " + serverId + " shut down while coordinating it");
+        LOG.info("Shutdown: failed reindex job {} this server coordinated: {}", jobId, failed);
+      } else if (participantStopped) {
+        final int released = recoveryManager.releasePartitionsOf(jobId, serverId);
+        LOG.info(
+            "Shutdown: released {} partitions of reindex job {} for other servers",
+            released,
+            jobId);
+      } else {
+        LOG.warn(
+            "Shutdown: the worker for reindex job {} is still running, so its partitions are left"
+                + " for the stale-partition reclaim",
+            jobId);
+      }
+    } catch (RuntimeException e) {
+      // Best effort by design: shutting down must go on whatever the database answers.
+      LOG.warn("Shutdown: could not hand over reindex job {}", jobId, e);
+    }
   }
 
   /**

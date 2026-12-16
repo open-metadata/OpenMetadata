@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -97,6 +98,21 @@ class DistributedSearchIndexCoordinatorTest {
 
     // Setup DAO mocks
     when(collectionDAO.searchIndexJobDAO()).thenReturn(jobDAO);
+    lenient()
+        .when(
+            jobDAO.updateIfStatus(
+                anyString(),
+                anyString(),
+                anyString(),
+                anyLong(),
+                anyLong(),
+                anyLong(),
+                any(),
+                any(),
+                any(),
+                anyLong(),
+                any()))
+        .thenReturn(1);
     when(collectionDAO.searchIndexPartitionDAO()).thenReturn(partitionDAO);
     when(collectionDAO.searchReindexLockDAO()).thenReturn(lockDAO);
     // getJobWithAggregatedStats now joins partition stats with per-stage timing pulled
@@ -1345,8 +1361,9 @@ class DistributedSearchIndexCoordinatorTest {
     // checkAndUpdateJobCompletion. Without the fix this never fires because PROCESSING
     // rows were never cleaned up and the state machine couldn't advance.
     verify(jobDAO)
-        .update(
+        .updateIfStatus(
             eq(jobId.toString()),
+            anyString(),
             eq(IndexJobStatus.STOPPED.name()),
             anyLong(),
             anyLong(),
@@ -1416,6 +1433,86 @@ class DistributedSearchIndexCoordinatorTest {
             + " servers must not retain cursor blobs across many reindex runs.");
   }
 
+  /**
+   * A write-block failure written after the completion check read the job (and after it emptied the
+   * partition lists) must survive: the completion's write only lands while the job still has the
+   * status it read.
+   */
+  @Test
+  void aCompletionCheckNeverOverwritesAStatusWrittenAfterItReadTheJob() {
+    UUID jobId = UUID.randomUUID();
+    when(jobDAO.findById(jobId.toString()))
+        .thenReturn(createJobRecord(jobId, IndexJobStatus.RUNNING, null, "{}"));
+    when(partitionDAO.findByJobIdAndStatus(eq(jobId.toString()), anyString()))
+        .thenReturn(List.of());
+    when(jobDAO.updateIfStatus(
+            eq(jobId.toString()),
+            eq(IndexJobStatus.RUNNING.name()),
+            eq(IndexJobStatus.PROMOTING.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            any()))
+        .thenReturn(0);
+
+    coordinator.checkAndUpdateJobCompletion(jobId);
+
+    verify(jobDAO, never())
+        .update(
+            anyString(),
+            anyString(),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            any());
+  }
+
+  @Test
+  void failJobRetriesWhenTheJobMovedOnBetweenItsReadAndWrite() {
+    UUID jobId = UUID.randomUUID();
+    when(jobDAO.findById(jobId.toString()))
+        .thenReturn(
+            createJobRecord(jobId, IndexJobStatus.RUNNING, null, "{}"),
+            createJobRecord(jobId, IndexJobStatus.PROMOTING, null, "{}"));
+    when(jobDAO.updateIfStatus(
+            eq(jobId.toString()),
+            eq(IndexJobStatus.RUNNING.name()),
+            eq(IndexJobStatus.FAILED.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            any()))
+        .thenReturn(0);
+
+    assertTrue(coordinator.failJob(jobId, ReindexWriteBlock.jobError("server-a", "blocked")));
+
+    verify(jobDAO)
+        .updateIfStatus(
+            eq(jobId.toString()),
+            eq(IndexJobStatus.PROMOTING.name()),
+            eq(IndexJobStatus.FAILED.name()),
+            anyLong(),
+            anyLong(),
+            anyLong(),
+            any(),
+            any(),
+            any(),
+            anyLong(),
+            any());
+  }
+
   @Test
   void testCheckAndUpdateJobCompletion_MovesToPromotingNotCompleted() {
     UUID jobId = UUID.randomUUID();
@@ -1433,8 +1530,9 @@ class DistributedSearchIndexCoordinatorTest {
     // pod could be torn down mid-promotion, orphaning the tail of entities on stale pre-reindex
     // indexes.
     verify(jobDAO)
-        .update(
+        .updateIfStatus(
             eq(jobId.toString()),
+            anyString(),
             eq(IndexJobStatus.PROMOTING.name()),
             anyLong(),
             anyLong(),
@@ -1445,8 +1543,9 @@ class DistributedSearchIndexCoordinatorTest {
             anyLong(),
             any());
     verify(jobDAO, never())
-        .update(
+        .updateIfStatus(
             eq(jobId.toString()),
+            anyString(),
             eq(IndexJobStatus.COMPLETED.name()),
             anyLong(),
             anyLong(),
@@ -1471,8 +1570,9 @@ class DistributedSearchIndexCoordinatorTest {
     coordinator.markPromotionComplete(jobId, true);
 
     verify(jobDAO)
-        .update(
+        .updateIfStatus(
             eq(jobId.toString()),
+            anyString(),
             eq(IndexJobStatus.COMPLETED.name()),
             anyLong(),
             anyLong(),
@@ -1497,8 +1597,9 @@ class DistributedSearchIndexCoordinatorTest {
     coordinator.markPromotionComplete(jobId, false);
 
     verify(jobDAO)
-        .update(
+        .updateIfStatus(
             eq(jobId.toString()),
+            anyString(),
             eq(IndexJobStatus.COMPLETED_WITH_ERRORS.name()),
             anyLong(),
             anyLong(),
@@ -1521,8 +1622,9 @@ class DistributedSearchIndexCoordinatorTest {
     coordinator.markPromotionComplete(jobId, false, Set.of("tableColumn", "container"));
 
     verify(jobDAO)
-        .update(
+        .updateIfStatus(
             eq(jobId.toString()),
+            anyString(),
             eq(IndexJobStatus.COMPLETED_WITH_ERRORS.name()),
             anyLong(),
             anyLong(),
@@ -1552,8 +1654,9 @@ class DistributedSearchIndexCoordinatorTest {
     coordinator.markPromotionComplete(jobId, true, Set.of());
 
     verify(jobDAO)
-        .update(
+        .updateIfStatus(
             eq(jobId.toString()),
+            anyString(),
             eq(IndexJobStatus.COMPLETED.name()),
             anyLong(),
             anyLong(),
@@ -1574,7 +1677,8 @@ class DistributedSearchIndexCoordinatorTest {
     coordinator.markPromotionComplete(jobId, true, Set.of());
 
     verify(jobDAO, never())
-        .update(
+        .updateIfStatus(
+            anyString(),
             anyString(),
             anyString(),
             anyLong(),
@@ -1620,8 +1724,9 @@ class DistributedSearchIndexCoordinatorTest {
     assertTrue(coordinator.failJob(jobId, cause));
 
     verify(jobDAO)
-        .update(
+        .updateIfStatus(
             eq(jobId.toString()),
+            anyString(),
             eq(IndexJobStatus.FAILED.name()),
             anyLong(),
             anyLong(),
@@ -1643,7 +1748,8 @@ class DistributedSearchIndexCoordinatorTest {
     assertFalse(coordinator.failJob(jobId, ReindexWriteBlock.jobError("server-a", "blocked")));
 
     verify(jobDAO, never())
-        .update(
+        .updateIfStatus(
+            anyString(),
             anyString(),
             anyString(),
             anyLong(),
@@ -1667,8 +1773,9 @@ class DistributedSearchIndexCoordinatorTest {
 
     // Only a PROMOTING job is terminalized; a RUNNING job is left untouched (idempotent guard).
     verify(jobDAO, never())
-        .update(
+        .updateIfStatus(
             eq(jobId.toString()),
+            anyString(),
             eq(IndexJobStatus.COMPLETED.name()),
             anyLong(),
             anyLong(),

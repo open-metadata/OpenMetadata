@@ -56,6 +56,35 @@ class DataAssetsStreamLifecycleTest {
     verify(searchInterface, never()).rolloverDataStream(anyString());
   }
 
+  /**
+   * The newest timestamps decide what is deleted. A search that timed out or missed shards may
+   * have missed newer documents, so nothing is deleted on its word.
+   */
+  @Test
+  void anIncompleteSearchForNewestDocumentsDeletesNothing() throws IOException {
+    answer("GET", "/_data_stream/" + STREAM, dataStream(OLD, WRITE));
+    answer(
+        "GET",
+        catIndicesEndpoint(),
+        "[{\"index\":\"%s\",\"docs.count\":\"100\",\"creation.date\":\"%d\"}]"
+            .formatted(OLD, NOW - 200 * DAY));
+    when(client.rawSearchRequest(eq("POST"), eq("/" + STREAM + "/_search"), anyString()))
+        .thenReturn(
+            new RawSearchResponse(
+                200,
+                "{\"timed_out\":false,\"_shards\":{\"total\":2,\"failed\":1},"
+                    + "\"aggregations\":{\"by_index\":{\"buckets\":[{\"key\":\""
+                    + OLD
+                    + "\",\"newest\":{\"value\":"
+                    + (NOW - 100 * DAY)
+                    + "}}]}}}"));
+
+    Plan plan = new DataAssetsStreamLifecycle(client, searchInterface).reconcile(STREAM, 90, NOW);
+
+    assertTrue(plan.isEmpty());
+    verify(client, never()).rawSearchRequest(eq("DELETE"), anyString(), any());
+  }
+
   @Test
   void aStreamThatDoesNotExistIsLeftAlone() throws IOException {
     when(client.rawSearchRequest("GET", "/_data_stream/" + STREAM, null))

@@ -1133,6 +1133,11 @@ public class ElasticSearchBulkSink implements BulkSink {
     writeBlock.arm(listener);
   }
 
+  @Override
+  public String writeBlockReason() {
+    return writeBlock.blockedReason();
+  }
+
   /**
    * Update batch size - Note: This only updates the value for future processor creation
    */
@@ -1632,8 +1637,9 @@ public class ElasticSearchBulkSink implements BulkSink {
       boolean retrying = canRetryCapacityRejections(attempt, rejected);
       // Record what the cluster did settle before scheduling, so each item is counted once even
       // when the re-send is refused and only the deferred items are then recorded as failed.
-      recordItemOutcomes(attempt, items, retrying);
+      // Trip before counting the items: a worker waiting for them must see the block first.
       tripOnWriteBlock(items);
+      recordItemOutcomes(attempt, items, retrying);
       if (retrying) {
         scheduleCapacityRetry(attempt, rejected);
       }

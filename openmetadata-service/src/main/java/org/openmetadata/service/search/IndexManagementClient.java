@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import org.openmetadata.search.IndexMapping;
 
@@ -228,6 +229,25 @@ public interface IndexManagementClient {
       return -1;
     }
     return 0;
+  }
+
+  /**
+   * The searchable documents in the concrete index {@code indexName}, or empty when it is not a
+   * concrete index these stats list (an alias, an index that is gone) or the stats cannot be read.
+   * Unlike {@link #getDocumentCount}, "unknown" is never reported as zero.
+   */
+  default OptionalLong documentCountOf(String indexName) {
+    OptionalLong count = OptionalLong.empty();
+    try {
+      for (IndexStats stats : getAllIndexStats()) {
+        if (stats.name().equals(indexName)) {
+          count = OptionalLong.of(stats.documents());
+        }
+      }
+    } catch (IOException e) {
+      count = OptionalLong.empty();
+    }
+    return count;
   }
 
   /**
