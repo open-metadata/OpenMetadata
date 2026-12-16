@@ -50,16 +50,20 @@ const getNextColumnX = (
   isDownstream: boolean,
   boxes: Map<string, Box>
 ) => {
-  const sideXs = [...boxes.values()]
-    .map((box) => box.x)
-    .filter((boxX) => (isDownstream ? boxX > x : boxX < x));
+  const nextX = [...boxes.values()].reduce<number | undefined>(
+    (nearest, { x: boxX }) => {
+      const isOnSide = isDownstream ? boxX > x : boxX < x;
+      const isNearer =
+        nearest === undefined ||
+        (isDownstream ? boxX < nearest : boxX > nearest);
+
+      return isOnSide && isNearer ? boxX : nearest;
+    },
+    undefined
+  );
   const offset = NODE_WIDTH + LAYER_GAP;
 
-  if (sideXs.length === 0) {
-    return x + (isDownstream ? offset : -offset);
-  }
-
-  return isDownstream ? Math.min(...sideXs) : Math.max(...sideXs);
+  return nextX ?? x + (isDownstream ? offset : -offset);
 };
 
 /**
@@ -88,9 +92,14 @@ const getLoadMoreBox = (
     parentNode,
     nodes,
     edges
-  )
-    .map((child) => boxes.get(child.id))
-    .filter((box): box is Box => Boolean(box));
+  ).reduce<Box[]>((drawn, child) => {
+    const box = boxes.get(child.id);
+    if (box) {
+      drawn.push(box);
+    }
+
+    return drawn;
+  }, []);
   if (children.length === 0) {
     return {
       x: getNextColumnX(parent.x, isDownstream, boxes),
@@ -99,13 +108,14 @@ const getLoadMoreBox = (
     };
   }
 
-  const columnX = isDownstream
-    ? Math.min(...children.map((child) => child.x))
-    : Math.max(...children.map((child) => child.x));
-  const bottom = Math.max(
-    ...children
-      .filter((child) => child.x === columnX)
-      .map((child) => child.y + child.height)
+  const columnX = children.reduce(
+    (x, child) => (isDownstream ? Math.min(x, child.x) : Math.max(x, child.x)),
+    children[0].x
+  );
+  const bottom = children.reduce(
+    (lowest, child) =>
+      child.x === columnX ? Math.max(lowest, child.y + child.height) : lowest,
+    -Infinity
   );
 
   return { x: columnX, y: bottom + LOAD_MORE_GAP, height };
@@ -142,23 +152,25 @@ export const getELKLayoutedElements = async (
 
   // "Load more" nodes are placed after the layout, so ELK cannot move them
   // into the middle of their parent's children (#40431).
-  const elkNodes: ElkNode[] = nodes
-    .filter((node) => !loadMoreIds.has(node.id))
-    .map((node) => ({
-      id: node.id,
-      width: NODE_WIDTH,
-      height: heightOf(node),
-    }));
+  const elkNodes = nodes.reduce<ElkNode[]>((laidOut, node) => {
+    if (!loadMoreIds.has(node.id)) {
+      laidOut.push({ id: node.id, width: NODE_WIDTH, height: heightOf(node) });
+    }
 
-  const elkEdges: ElkExtendedEdge[] = edges
-    .filter(
-      (edge) => !loadMoreIds.has(edge.source) && !loadMoreIds.has(edge.target)
-    )
-    .map((edge) => ({
-      id: edge.id,
-      sources: [edge.source],
-      targets: [edge.target],
-    }));
+    return laidOut;
+  }, []);
+
+  const elkEdges = edges.reduce<ElkExtendedEdge[]>((laidOut, edge) => {
+    if (!loadMoreIds.has(edge.source) && !loadMoreIds.has(edge.target)) {
+      laidOut.push({
+        id: edge.id,
+        sources: [edge.source],
+        targets: [edge.target],
+      });
+    }
+
+    return laidOut;
+  }, []);
 
   try {
     const ELKLayout = await loadElkLayout();
