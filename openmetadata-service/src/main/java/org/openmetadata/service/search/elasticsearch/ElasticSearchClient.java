@@ -84,6 +84,7 @@ import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryDsl;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -190,6 +191,16 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public RBACConditionEvaluator getRbacConditionEvaluator() {
     return rbacConditionEvaluator;
+  }
+
+  @Override
+  public NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression)
+      throws IOException {
+    // The typed response drops the per-index failures, which decide whether the answer is usable.
+    RawSearchResponse response =
+        rawSearchRequest("GET", NonNestedOwnerIndexes.fieldCapsEndpoint(indexExpression), null);
+    return NonNestedOwnerIndexes.fromFieldCapsResponse(
+        indexExpression, response.statusCode(), response.body());
   }
 
   private ElasticsearchClient createElasticSearchNewClient(Rest5Client lowLevelClient) {
@@ -441,7 +452,8 @@ public class ElasticSearchClient implements SearchClient {
       boolean includeDeleted,
       String entityType,
       Long startTime,
-      Long endTime)
+      Long endTime,
+      UUID rootId)
       throws IOException {
     return ensureLineageBuilder()
         .getLineagePaginationInfo(
@@ -452,7 +464,8 @@ public class ElasticSearchClient implements SearchClient {
             includeDeleted,
             entityType,
             startTime,
-            endTime);
+            endTime,
+            rootId);
   }
 
   @Override
@@ -505,9 +518,15 @@ public class ElasticSearchClient implements SearchClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
+      String fqn,
+      UUID rootId,
+      int upstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
-    return searchManager.searchDataQualityLineage(fqn, upstreamDepth, queryFilter, deleted, scope);
+    return searchManager.searchDataQualityLineage(
+        fqn, rootId, upstreamDepth, queryFilter, deleted, scope);
   }
 
   @Override

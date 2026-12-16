@@ -35,7 +35,7 @@ public final class DTOs {
 
     public List<Map<String, Object>> hits;
 
-    // Total raw hits the search engine returned before parent-level grouping.
+    // Chunk count before parent grouping, or null when the total is unknown.
     public Long totalHits;
 
     // Indicates whether additional parent groups may be available after this page.

@@ -13,6 +13,7 @@
 
 import { render, screen } from '@testing-library/react';
 import { act } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   getSystemProfileList,
   getTableProfilesList,
@@ -250,6 +251,49 @@ describe('TableProfilerChart component test', () => {
       startTs: MOCK_START_TS,
     });
   });
+
+  it.each([
+    [
+      'returns no system metrics',
+      () => Promise.resolve({ data: [], paging: { total: 0 } }),
+    ],
+    ['fails', () => Promise.reject(new Error('request failed'))],
+  ])(
+    'hides Volume Change when the new date range %s',
+    async (_, nextResponse) => {
+      const mockUseLocation = jest.mocked(useLocation);
+      const defaultLocation = mockUseLocation();
+      jest
+        .mocked(getSystemProfileList)
+        .mockResolvedValueOnce({
+          data: [{ timestamp: MOCK_START_TS }],
+          paging: { total: 1 },
+        })
+        .mockImplementationOnce(nextResponse);
+
+      const { rerender } = render(<TableProfilerChart />);
+
+      expect(
+        await screen.findByTestId('operation-metrics')
+      ).toBeInTheDocument();
+
+      mockUseLocation.mockReturnValue({
+        ...defaultLocation,
+        search: `?startTs=${MOCK_END_TS}&endTs=${MOCK_END_TS + 1}`,
+      });
+      await act(async () => {
+        rerender(<TableProfilerChart />);
+      });
+
+      expect(getSystemProfileList).toHaveBeenLastCalledWith('testFQN', {
+        startTs: MOCK_END_TS,
+        endTs: MOCK_END_TS + 1,
+      });
+      expect(screen.queryByTestId('operation-metrics')).not.toBeInTheDocument();
+
+      mockUseLocation.mockReturnValue(defaultLocation);
+    }
+  );
 });
 
 it.each([TableType.Regular, TableType.Sharded])(

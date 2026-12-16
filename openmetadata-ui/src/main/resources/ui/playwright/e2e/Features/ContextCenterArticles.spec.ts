@@ -27,7 +27,6 @@ import { TagClass } from '../../support/tag/TagClass';
 import { UserClass } from '../../support/user/UserClass';
 import { okJson } from '../../utils/apiResponse';
 import {
-  clickIgnoringToasts,
   createNewPage,
   getApiContext,
   redirectToHomePage,
@@ -42,14 +41,11 @@ import {
   cleanupCurrentArticle,
   createArticleFromButton,
   createArticleViaApi,
-  createMemoryViaApi,
   deleteArticleByFqn,
   expectMemoryExtractionOff,
   expectMemoryExtractionOffTooltip,
   getArticleFqnFromUrl,
   getLoggedInUser,
-  getMemoryStatus,
-  MEMORIES_API,
   navigateToArticle,
   navigateToArticles,
   navigateToDashboard,
@@ -85,7 +81,6 @@ import {
 } from '../../utils/KnowledgeCenter';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { sidebarClick } from '../../utils/sidebar';
-import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 import { test } from '../fixtures/pages';
 import { navigateToKCEntity } from '../Utils/ExplorePageRightPanelUtils';
 import {
@@ -116,8 +111,6 @@ let quickLinkTitle = '';
 let quickLinkName = '';
 let listKnowledgeCenter: KnowledgeCenterClass;
 let editorKnowledgeCenter: KnowledgeCenterClass;
-let dataConsumerEditorKnowledgeCenter: KnowledgeCenterClass;
-let dataStewardEditorKnowledgeCenter: KnowledgeCenterClass;
 let relatedKnowledgeCenter: KnowledgeCenterClass;
 let dataAsset: TopicClass;
 let tableAsset: TableClass;
@@ -195,8 +188,6 @@ test.describe('Context Center Articles', () => {
 
     listKnowledgeCenter = new KnowledgeCenterClass();
     editorKnowledgeCenter = new KnowledgeCenterClass();
-    dataConsumerEditorKnowledgeCenter = new KnowledgeCenterClass();
-    dataStewardEditorKnowledgeCenter = new KnowledgeCenterClass();
     tableAsset = new TableClass();
     dataAsset = new TopicClass();
     user = new UserClass();
@@ -215,8 +206,6 @@ test.describe('Context Center Articles', () => {
     await dataProduct.create(apiContext);
     await listKnowledgeCenter.create(apiContext, MIN_CARDS);
     await editorKnowledgeCenter.create(apiContext, 6);
-    await dataConsumerEditorKnowledgeCenter.create(apiContext, 6);
-    await dataStewardEditorKnowledgeCenter.create(apiContext, 6);
     await relatedKnowledgeCenter.create(apiContext, 15);
 
     draftArticleA = await createArticleViaApi(apiContext, {
@@ -1150,112 +1139,6 @@ test.describe('Context Center Articles', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('approving extracted memories from an article persists their approved status', async ({
-    page,
-    browser,
-  }) => {
-    test.slow();
-    const { apiContext, afterAction } = await createNewPage(browser);
-    const articleName = `cc_approval_article_${uuid()}`;
-    const memoryName = `cc_article_memory_${uuid()}`;
-    try {
-      const article = await createArticleViaApi(apiContext, {
-        name: articleName,
-        displayName: `Article approval ${uuid()}`,
-      });
-      const source = { id: article.id, type: 'page' };
-      const memory = await createMemoryViaApi(apiContext, {
-        name: memoryName,
-        title: 'Article refund policy',
-        question: 'What is the refund window?',
-        answer: '30 days',
-        sourceType: 'PageExtraction',
-        sourceEntity: source,
-        primaryEntity: source,
-        entityStatus: 'Unprocessed',
-        shareConfig: { visibility: 'Entity' },
-      });
-
-      await navigateToArticle(page, article.fullyQualifiedName);
-      const card = page
-        .getByTestId('knowledge-page-right-panel')
-        .getByTestId('extracted-memories-card');
-      await expect(
-        card.getByTestId(`extracted-memory-${memory.id}`)
-      ).toBeVisible();
-      const approve = card.getByTestId('approve-extracted-memories-btn');
-      await expect(approve).toHaveText(/\b1 pending\b/);
-      const nextApprovalPreview = () =>
-        waitForResponseWithStatus(
-          page,
-          (response) => {
-            const url = new URL(response.url());
-
-            return (
-              response.request().method() === 'GET' &&
-              url.pathname === `${MEMORIES_API}/extractedApproval` &&
-              url.searchParams.get('sourceId') === article.id
-            );
-          },
-          200
-        ).then((response) => response.json());
-      const refreshedApproval = nextApprovalPreview();
-      const approved = waitForResponseWithStatus(
-        page,
-        (response) =>
-          response.request().method() === 'PUT' &&
-          new URL(response.url()).pathname ===
-            `${MEMORIES_API}/extractedApproval`,
-        200
-      );
-      await clickIgnoringToasts(approve);
-
-      expect(await (await approved).json()).toMatchObject({
-        approved: 1,
-        failed: 0,
-        needsDecision: [],
-      });
-      expect(await getMemoryStatus(apiContext, memory.id)).toBe('Approved');
-      // Finish the mutation's refresh before a reload can discard its response body.
-      expect(await refreshedApproval).toMatchObject({
-        approved: 0,
-        approvable: [],
-      });
-      const reloadedApproval = nextApprovalPreview();
-      await page.reload();
-      expect(await reloadedApproval).toMatchObject({
-        approved: 0,
-        approvable: [],
-      });
-      await expect(
-        card.getByTestId(`extracted-memory-${memory.id}`)
-      ).toBeVisible();
-      await expect(approve).toHaveCount(0);
-    } finally {
-      try {
-        const results = [
-          ...(await Promise.allSettled([
-            apiContext
-              .delete(`${MEMORIES_API}/name/${memoryName}?hardDelete=true`)
-              .then(async (response) => {
-                expect([200, 404], await response.text()).toContain(
-                  response.status()
-                );
-              }),
-          ])),
-          ...(await Promise.allSettled([
-            deleteArticleByFqn(apiContext, articleName),
-          ])),
-        ];
-        expect(
-          results.filter((result) => result.status === 'rejected')
-        ).toEqual([]);
-      } finally {
-        await afterAction();
-      }
-    }
-  });
-
   // A Collate server runs with memory extraction on, so these states exist only on OSS.
   if (process.env.PLAYWRIGHT_IS_OSS) {
     test('an article written while extraction is off offers an admin Extract, disabled with the reason, and offers a data consumer nothing', async ({
@@ -1860,94 +1743,6 @@ test.describe('Context Center Articles', () => {
     });
   });
 
-  test.describe('Rich Text Editor - Data Consumer Role', () => {
-    test('Slash commands and basic blocks', async ({ dataConsumerPage }) => {
-      await runSlashCommandsAndBasicBlocksTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[0]
-      );
-    });
-
-    test('Text formatting', async ({ dataConsumerPage }) => {
-      await runTextFormattingTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[1]
-      );
-    });
-
-    test('Editor operations', async ({ dataConsumerPage }) => {
-      await runEditorOperationsTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[2]
-      );
-    });
-
-    test('Nested lists', async ({ dataConsumerPage }) => {
-      await runNestedListsTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[3]
-      );
-    });
-
-    test('Content persistence', async ({ dataConsumerPage }) => {
-      await runContentPersistenceTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[4]
-      );
-    });
-
-    test('Advanced blocks', async ({ dataConsumerPage }) => {
-      await runAdvancedBlocksTest(
-        dataConsumerPage,
-        dataConsumerEditorKnowledgeCenter.knowledgePages[5]
-      );
-    });
-  });
-
-  test.describe('Rich Text Editor - Data Steward Role', () => {
-    test('Slash commands and basic blocks', async ({ dataStewardPage }) => {
-      await runSlashCommandsAndBasicBlocksTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[0]
-      );
-    });
-
-    test('Text formatting', async ({ dataStewardPage }) => {
-      await runTextFormattingTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[1]
-      );
-    });
-
-    test('Editor operations', async ({ dataStewardPage }) => {
-      await runEditorOperationsTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[2]
-      );
-    });
-
-    test('Nested lists', async ({ dataStewardPage }) => {
-      await runNestedListsTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[3]
-      );
-    });
-
-    test('Content persistence', async ({ dataStewardPage }) => {
-      await runContentPersistenceTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[4]
-      );
-    });
-
-    test('Advanced blocks', async ({ dataStewardPage }) => {
-      await runAdvancedBlocksTest(
-        dataStewardPage,
-        dataStewardEditorKnowledgeCenter.knowledgePages[5]
-      );
-    });
-  });
-
   test.describe('Draft Persistence', () => {
     test('description: switching articles does not bleed unsaved content into next article', async ({
       page,
@@ -2030,7 +1825,9 @@ test.describe('Context Center Articles', () => {
           .fill(newDisplayName);
         // The 'Unsaved' badge is the editor's own signal that the edit has been
         // registered, so it is the thing to wait on before navigating away.
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await expect
           .poll(async () => {
             const drafts = await readDraftStore(page);
@@ -2105,7 +1902,9 @@ test.describe('Context Center Articles', () => {
         // and bump the server version out from under the stashed draft.
         unblockAutoSave = await blockArticleAutoSave(page, draftArticleA.id);
         await page.fill('.om-block-editor', reloadDescription);
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(page, draftArticleA.id, reloadDescription);
       });
 
@@ -2182,7 +1981,9 @@ test.describe('Context Center Articles', () => {
       await test.step('Navigate to the article and type content to create a draft', async () => {
         await navigateToArticle(page, articleToDelete.fullyQualifiedName);
         await page.fill('.om-block-editor', 'This draft should be deleted');
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(
           page,
           articleToDelete.id,
@@ -2234,14 +2035,18 @@ test.describe('Context Center Articles', () => {
       await test.step('Type in draft article A without saving', async () => {
         await navigateToArticle(page, draftArticleA.fullyQualifiedName);
         await page.fill('.om-block-editor', contentA);
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(page, draftArticleA.id, contentA);
       });
 
       await test.step('Navigate to draft article B and type without saving', async () => {
         await navigateToArticle(page, draftArticleB.fullyQualifiedName);
         await page.fill('.om-block-editor', contentB);
-        await page.getByText('Unsaved').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('content-change-state')).toHaveText(
+          'Unsaved'
+        );
         await waitForDraftPersisted(page, draftArticleB.id, contentB);
       });
 

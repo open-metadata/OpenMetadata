@@ -184,8 +184,11 @@ describe('Test Library listing', suiteTimeout(120_000), () => {
     await expect
       .element(page.getByTestId('test-definition-search'))
       .toHaveValue('charlie');
-    expect(server.calls.length).toBeGreaterThan(before);
-    expect(lastCall(server.calls).searchParams.get('q')).toBe('charlie');
+    // The input shows the URL term on first render; the search request starts later, from an effect.
+    await expect.poll(() => server.calls.length).toBeGreaterThan(before);
+    await expect
+      .poll(() => lastCall(server.calls).searchParams.get('q'))
+      .toBe('charlie');
     await expect.poll(rowNames).toEqual(['Charlie rule']);
   });
 

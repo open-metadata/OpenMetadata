@@ -626,4 +626,38 @@ public class StoredProcedureResourceIT
         response.getData().stream()
             .allMatch(proc -> proc.getFullyQualifiedName().startsWith(service.getName() + ".")));
   }
+
+  /**
+   * StoredProcedure strips {@code service} from its stored JSON and re-derives it from the schema.
+   * The list endpoint and reindex share the bulk field path, so a field set that leaves out
+   * service, databaseSchema and database (as selective reindex does, #27876) must still return it.
+   */
+  @Test
+  void list_withoutServiceFieldStillCarriesService(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    CreateStoredProcedure request = new CreateStoredProcedure();
+    request.setName(ns.prefix("bulk_service_proc"));
+    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setStoredProcedureCode(
+        new StoredProcedureCode()
+            .withCode("CREATE PROCEDURE p() AS BEGIN RETURN; END;")
+            .withLanguage(StoredProcedureLanguage.SQL));
+    StoredProcedure created = client.storedProcedures().create(request);
+
+    ListResponse<StoredProcedure> response =
+        client
+            .storedProcedures()
+            .list(
+                new ListParams()
+                    .setDatabaseSchema(schema.getFullyQualifiedName())
+                    .setFields("owners")
+                    .setLimit(50));
+
+    assertEquals(
+        List.of(created.getId()), response.getData().stream().map(StoredProcedure::getId).toList());
+    assertNotNull(response.getData().getFirst().getService());
+    assertEquals(service.getId(), response.getData().getFirst().getService().getId());
+  }
 }

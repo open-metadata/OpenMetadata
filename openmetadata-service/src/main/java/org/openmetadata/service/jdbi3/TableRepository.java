@@ -1726,27 +1726,68 @@ public class TableRepository extends EntityRepository<Table> {
 
   private void dropConstraintsReferringTo(
       UUID referrerId, Table table, Set<String> removedColumns) {
+    dropStoredConstraints(
+        referrerId,
+        table.getUpdatedBy(),
+        constraint ->
+            refersToRemovedColumn(constraint, table.getFullyQualifiedName(), removedColumns),
+        "removed column(s) " + removedColumns + " of table " + table.getFullyQualifiedName());
+  }
+
+  /**
+   * Issue #25491: a hard delete sweeps the table's RELATED_TO edges but not the tableConstraints
+   * JSON of the tables that referred to it, leaving foreign keys dangling on a table that no
+   * longer exists — and unlinking such a key later failed on the missing table, blocking every
+   * write to the referring table. ADR:2026-12-12-hard-deleting-a-table-drops-the-foreign-keys-that-referred-to-it
+   * The single delete runs this in its cleanup transaction; the bulk cascade runs it per chunk,
+   * before the chunk's reference sweep, and skips referrers the same cascade is deleting.
+   */
+  private void dropConstraintsReferringToDeletedTable(
+      String deletedBy, Table table, Set<UUID> referrersBeingDeleted) {
+    List<EntityReference> referrers =
+        findFrom(table.getId(), TABLE, Relationship.RELATED_TO, TABLE, ALL);
+    for (EntityReference referrer : referrers) {
+      if (!referrer.getId().equals(table.getId())
+          && !referrersBeingDeleted.contains(referrer.getId())) {
+        dropStoredConstraints(
+            referrer.getId(),
+            deletedBy,
+            constraint -> refersToTable(constraint, table.getFullyQualifiedName()),
+            "the deleted table " + table.getFullyQualifiedName());
+      }
+    }
+  }
+
+  /**
+   * Drops the stored constraints of a referring table that {@code stale} rejects, through the same
+   * PATCH path a user edit takes, so the relationships and the search document follow the JSON.
+   */
+  private void dropStoredConstraints(
+      UUID referrerId, String updatedBy, Predicate<TableConstraint> stale, String reason) {
     Table original = get(null, referrerId, getFields(TABLE_CONSTRAINTS_FIELD), ALL, false);
     List<TableConstraint> stored = listOrEmpty(original.getTableConstraints());
     List<TableConstraint> kept =
         stored.stream()
-            .filter(c -> !refersToRemovedColumn(c, table.getFullyQualifiedName(), removedColumns))
+            .filter(constraint -> !stale.test(constraint))
             .collect(Collectors.toCollection(ArrayList::new));
-    if (kept.size() == stored.size()) {
-      return;
+    if (kept.size() < stored.size()) {
+      Table updated = JsonUtils.deepCopy(original, Table.class).withTableConstraints(kept);
+      updated.setUpdatedBy(updatedBy);
+      updated.setUpdatedAt(System.currentTimeMillis());
+      EntityUpdater updater = getUpdater(original, updated, Operation.PATCH, null);
+      updater.setPatchedFields(Set.of(TABLE_CONSTRAINTS_FIELD));
+      updater.update();
+      LOG.info(
+          "Removed {} constraint(s) of table {} that referred to {}",
+          stored.size() - kept.size(),
+          original.getFullyQualifiedName(),
+          reason);
     }
-    Table updated = JsonUtils.deepCopy(original, Table.class).withTableConstraints(kept);
-    updated.setUpdatedBy(table.getUpdatedBy());
-    updated.setUpdatedAt(System.currentTimeMillis());
-    EntityUpdater updater = getUpdater(original, updated, Operation.PATCH, null);
-    updater.setPatchedFields(Set.of(TABLE_CONSTRAINTS_FIELD));
-    updater.update();
-    LOG.info(
-        "Removed {} constraint(s) of table {} that referred to removed column(s) {} of table {}",
-        stored.size() - kept.size(),
-        original.getFullyQualifiedName(),
-        removedColumns,
-        table.getFullyQualifiedName());
+  }
+
+  private static boolean refersToTable(TableConstraint constraint, String tableFqn) {
+    return listOrEmpty(constraint.getReferredColumns()).stream()
+        .anyMatch(column -> FullyQualifiedName.getParentFQN(column).equals(tableFqn));
   }
 
   private static boolean refersToRemovedColumn(
@@ -1968,8 +2009,26 @@ public class TableRepository extends EntityRepository<Table> {
   /** Only reached on hard delete, so soft-deleted tables keep serving their satellite data. */
   @Override
   protected void entitySpecificCleanup(String deletedBy, Table table) {
+    cleanupTable(deletedBy, table, Set.of());
+  }
+
+  /**
+   * The bulk cascade runs this hook per chunk, before the chunk's reference sweep, so a referrer
+   * the same cascade is deleting would be PATCHed right before its row is deleted. Referrers in
+   * the batch are skipped: the cascade deletes them and sweeps their edges anyway.
+   */
+  @Override
+  protected void bulkEntitySpecificCleanup(List<Table> entities, String deletedBy) {
+    Set<UUID> deleting = entities.stream().map(Table::getId).collect(Collectors.toSet());
+    for (Table table : entities) {
+      cleanupTable(deletedBy, table, deleting);
+    }
+  }
+
+  private void cleanupTable(String deletedBy, Table table, Set<UUID> referrersBeingDeleted) {
     deleteResidualTestCases(table, deletedBy);
     deleteResidualExecutableTestSuite(table, deletedBy);
+    dropConstraintsReferringToDeletedTable(deletedBy, table, referrersBeingDeleted);
   }
 
   @Override
@@ -2842,9 +2901,14 @@ public class TableRepository extends EntityRepository<Table> {
                   table.getId(), TABLE, toTable.getId(), TABLE, Relationship.RELATED_TO);
               searchRepository.deleteRelationshipFromSearch(table.getId(), toTable.getId());
             } catch (EntityNotFoundException e) {
-              throw EntityNotFoundException.byName(
-                  String.format(
-                      "Failed to add table constraint due to missing table %s", toParent));
+              // The referred table was hard-deleted and its delete swept the edge already: there
+              // is nothing left to unlink, and failing here would block every later write to this
+              // table (issue #25491).
+              LOG.warn(
+                  "Skipping the unlink of a {} constraint of table {}: table {} no longer exists",
+                  constraint.getConstraintType(),
+                  table.getFullyQualifiedName(),
+                  toParent);
             }
           }
         }
@@ -3571,7 +3635,7 @@ public class TableRepository extends EntityRepository<Table> {
       Include include,
       String sortBy,
       String sortOrder,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     Table table = get(null, id, getFields(fieldsParam), include, false);
@@ -3583,7 +3647,7 @@ public class TableRepository extends EntityRepository<Table> {
         fieldsParam,
         sortBy,
         sortOrder,
-        columnTagFilter,
+        columnFilter,
         authorizer,
         securityContext);
   }
@@ -3620,7 +3684,7 @@ public class TableRepository extends EntityRepository<Table> {
       Include include,
       String sortBy,
       String sortOrder,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     Table table = getByName(null, fqn, getFields(fieldsParam), include, false);
@@ -3632,7 +3696,7 @@ public class TableRepository extends EntityRepository<Table> {
         fieldsParam,
         sortBy,
         sortOrder,
-        columnTagFilter,
+        columnFilter,
         authorizer,
         securityContext);
   }
@@ -3645,7 +3709,7 @@ public class TableRepository extends EntityRepository<Table> {
       String fieldsParam,
       String sortBy,
       String sortOrder,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     if (nullOrEmpty(table.getColumns())) {
@@ -3655,12 +3719,12 @@ public class TableRepository extends EntityRepository<Table> {
     List<Column> allColumns = JsonUtils.deepCopyList(table.getColumns(), Column.class);
 
     String searchTerm = nullOrEmpty(query) ? null : query.toLowerCase().trim();
-    boolean hasTagFilter = columnTagFilter != null && !columnTagFilter.isEmpty();
+    boolean hasTagFilter = columnFilter != null && columnFilter.hasTagFilter();
     Map<String, List<TagLabel>> tagsByHash =
         hasTagFilter ? resolveColumnTagsForFilter(table) : Map.of();
 
     List<Column> matchingTree =
-        pruneColumnsToMatches(allColumns, searchTerm, columnTagFilter, tagsByHash);
+        pruneColumnsToMatches(allColumns, searchTerm, columnFilter, tagsByHash);
     matchingTree.sort(columnComparator(sortBy, sortOrder));
 
     int total = matchingTree.size();
@@ -3699,7 +3763,7 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   /**
-   * Prune the column tree to nodes that match the search term and tag filter, keeping every matched
+   * Prune the column tree to nodes that match the search term and column filters, keeping every matched
    * node at its real depth together with its ancestor path. Mirrors the UI's getFilteredTagsData so
    * the server-side filter renders the same nested view, paginated across the whole table instead of
    * the loaded page. A node is kept when it matches itself or has a kept descendant; a kept node's
@@ -3708,16 +3772,15 @@ public class TableRepository extends EntityRepository<Table> {
   private List<Column> pruneColumnsToMatches(
       List<Column> columns,
       String searchTerm,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Map<String, List<TagLabel>> tagsByHash) {
     List<Column> pruned = new ArrayList<>();
     for (Column column : columns) {
       List<Column> prunedChildren =
           nullOrEmpty(column.getChildren())
               ? new ArrayList<>()
-              : pruneColumnsToMatches(
-                  column.getChildren(), searchTerm, columnTagFilter, tagsByHash);
-      boolean matches = columnMatchesSearch(column, searchTerm, columnTagFilter, tagsByHash);
+              : pruneColumnsToMatches(column.getChildren(), searchTerm, columnFilter, tagsByHash);
+      boolean matches = columnMatchesSearch(column, searchTerm, columnFilter, tagsByHash);
       if (matches || !prunedChildren.isEmpty()) {
         column.setChildren(prunedChildren);
         pruned.add(column);
@@ -3729,14 +3792,25 @@ public class TableRepository extends EntityRepository<Table> {
   private boolean columnMatchesSearch(
       Column column,
       String searchTerm,
-      ColumnTagFilter columnTagFilter,
+      ColumnFilter columnFilter,
       Map<String, List<TagLabel>> tagsByHash) {
     boolean matchesQuery = searchTerm == null || columnNameMatches(column, searchTerm);
     boolean matchesTags =
-        columnTagFilter == null
-            || columnTagFilter.isEmpty()
-            || columnMatchesTagFilter(column, columnTagFilter, tagsByHash);
-    return matchesQuery && matchesTags;
+        columnFilter == null
+            || !columnFilter.hasTagFilter()
+            || columnMatchesTagFilter(column, columnFilter, tagsByHash);
+    boolean matchesDescription =
+        columnFilter == null
+            || columnFilter.hasDescription() == null
+            || columnFilter.hasDescription() == hasDescription(column);
+    return matchesQuery && matchesTags && matchesDescription;
+  }
+
+  // Blank counts as missing, as in the hasDescription check of
+  // ColumnMetadataGrouper.calculateGroupStatus: a description of only whitespace documents nothing.
+  // ADR:2026-12-10-column-search-filters-on-the-description-with-a-three-way-hasdescription
+  private static boolean hasDescription(Column column) {
+    return !nullOrEmpty(column.getDescription()) && !column.getDescription().isBlank();
   }
 
   private boolean columnNameMatches(Column column, String searchTerm) {
@@ -3768,13 +3842,15 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   /**
-   * Column-level tag filter. {@code tagFQNs} and {@code glossaryTermFQNs} mirror the two
-   * independent column filters in the UI. Values within each group are OR-ed; the two groups are
-   * AND-ed when both are present (matching AntD's cross-column filter semantics).
+   * Column-level filters. {@code tagFQNs}, {@code glossaryTermFQNs} and {@code hasDescription}
+   * mirror the independent column filters in the UI. Values within each tag group are OR-ed; the
+   * filters are AND-ed when several are present (matching AntD's cross-column filter semantics). A
+   * null {@code hasDescription} does not filter on the description.
    */
-  public record ColumnTagFilter(Set<String> tagFQNs, Set<String> glossaryTermFQNs) {
-    public boolean isEmpty() {
-      return nullOrEmpty(tagFQNs) && nullOrEmpty(glossaryTermFQNs);
+  public record ColumnFilter(
+      Set<String> tagFQNs, Set<String> glossaryTermFQNs, Boolean hasDescription) {
+    public boolean hasTagFilter() {
+      return !nullOrEmpty(tagFQNs) || !nullOrEmpty(glossaryTermFQNs);
     }
   }
 
@@ -3808,15 +3884,15 @@ public class TableRepository extends EntityRepository<Table> {
   }
 
   private boolean columnMatchesTagFilter(
-      Column column, ColumnTagFilter columnTagFilter, Map<String, List<TagLabel>> tagsByHash) {
+      Column column, ColumnFilter columnFilter, Map<String, List<TagLabel>> tagsByHash) {
     List<TagLabel> tags =
         tagsByHash.get(FullyQualifiedName.buildHash(column.getFullyQualifiedName()));
     Set<String> columnTagFQNs =
         nullOrEmpty(tags)
             ? Set.of()
             : tags.stream().map(TagLabel::getTagFQN).collect(Collectors.toSet());
-    return matchesTagGroup(columnTagFQNs, columnTagFilter.tagFQNs())
-        && matchesTagGroup(columnTagFQNs, columnTagFilter.glossaryTermFQNs());
+    return matchesTagGroup(columnTagFQNs, columnFilter.tagFQNs())
+        && matchesTagGroup(columnTagFQNs, columnFilter.glossaryTermFQNs());
   }
 
   private boolean matchesTagGroup(Set<String> columnTagFQNs, Set<String> filterGroup) {

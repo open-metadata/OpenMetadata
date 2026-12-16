@@ -6,6 +6,7 @@ import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipRequest;
@@ -19,6 +20,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.util.PerRequestContextCleaner;
@@ -980,6 +982,12 @@ public interface SearchClient
     return null;
   }
 
+  /**
+   * The concrete indexes {@code indexExpression} reaches whose {@code owners} field is mapped but
+   * not nested ({@link NonNestedOwnerIndexes}).
+   */
+  NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression) throws IOException;
+
   boolean isClientAvailable();
 
   boolean isNewClientAvailable();
@@ -1058,7 +1066,7 @@ public interface SearchClient
         fqn, upstreamDepth, downstreamDepth, queryFilter, includeDeleted, entityType, null, null);
   }
 
-  LineagePaginationInfo getLineagePaginationInfo(
+  default LineagePaginationInfo getLineagePaginationInfo(
       String fqn,
       int upstreamDepth,
       int downstreamDepth,
@@ -1067,6 +1075,30 @@ public interface SearchClient
       String entityType,
       Long startTime,
       Long endTime)
+      throws IOException {
+    return getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        includeDeleted,
+        entityType,
+        startTime,
+        endTime,
+        null);
+  }
+
+  /** {@code rootId} is the root the caller resolved; null finds it by FQN and entity type. */
+  LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId)
       throws IOException;
 
   SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)

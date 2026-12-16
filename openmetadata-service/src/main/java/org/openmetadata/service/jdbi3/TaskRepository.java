@@ -2109,6 +2109,40 @@ public class TaskRepository extends EntityRepository<Task> {
         .toList();
   }
 
+  /**
+   * One page, in id order after {@code afterId}, of the open tasks about the entity or anything
+   * under it by FQN, as stored: relationship fields such as the assignees are not read.
+   */
+  public List<Task> listOpenTasksUnder(String entityFqn, String afterId, int limit) {
+    return daoCollection
+        .taskDAO()
+        .listUnderAboutByStatuses(
+            FullyQualifiedName.buildHash(entityFqn) + "%",
+            NON_TERMINAL_TASK_STATUS_VALUES,
+            afterId,
+            limit)
+        .stream()
+        .map(json -> JsonUtils.readValue(json, Task.class))
+        .toList();
+  }
+
+  /**
+   * Stores assignees a refresh derived again from the entity, as the governance bot, and records
+   * the change so the new assignees are notified. Call under the task's row lock.
+   */
+  public Task writeDerivedAssignees(Task original, Task updated) {
+    PutResponse<Task> response =
+        update(
+            null,
+            original,
+            updated,
+            WorkflowEventConsumer.GOVERNANCE_BOT,
+            null,
+            Set.of(FIELD_ASSIGNEES));
+    recordTaskChangeEvent(response, WorkflowEventConsumer.GOVERNANCE_BOT);
+    return response.getEntity();
+  }
+
   public Task hydrateStoredTask(Task task) {
     if (task == null || task.getId() == null) {
       return task;
@@ -2121,17 +2155,25 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   /**
-   * Close any open approval-category task for the given entity.
-   * Searches by category=Approval which covers GlossaryApproval, RequestApproval, and any
-   * future approval types. Silently does nothing if no open task exists.
+   * Close the open approval of the entity's status, once that status is decided. Searches by
+   * category=Approval, which covers GlossaryApproval, RequestApproval, and any future approval
+   * types. The review of an edit an Enforce workflow held back is a separate decision about one
+   * pending change, so it is never closed here. Silently does nothing if no such task is open.
    *
    * @param entityFqn Fully qualified name of the target entity
    * @param user The user closing the task
    * @param comment Optional comment explaining why the task was closed
    */
   public void closeApprovalTaskForEntity(String entityFqn, String user, String comment) {
-    closeUnlessResolving(
-        findOpenTaskByEntityAndCategory(entityFqn, TaskCategory.Approval), user, comment);
+    closeUnlessResolving(findOpenStatusApproval(entityFqn), user, comment);
+  }
+
+  private Task findOpenStatusApproval(String entityFqn) {
+    return listNonTerminalTasksByEntityAndCategory(entityFqn, TaskCategory.Approval).stream()
+        .filter(task -> task.getStatus() == TaskEntityStatus.Open)
+        .filter(task -> !ChangeRequestTasks.reviewsChangeRequest(task))
+        .findFirst()
+        .orElse(null);
   }
 
   /**

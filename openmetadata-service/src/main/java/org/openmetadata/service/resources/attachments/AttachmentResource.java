@@ -31,6 +31,7 @@ import org.openmetadata.sdk.exception.AttachmentException;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.attachments.AssetService;
 import org.openmetadata.service.attachments.AssetServiceFactory;
+import org.openmetadata.service.attachments.NoOpAssetService;
 import org.openmetadata.service.jdbi3.AssetRepository;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.resources.Collection;
@@ -120,6 +121,7 @@ public class AttachmentResource {
     OperationContext operationContext =
         new OperationContext(parsedLink.getEntityType(), MetadataOperation.EDIT_DESCRIPTION);
     authorizer.authorize(securityContext, operationContext, resourceContext);
+    requireObjectStorage(assetService);
 
     Asset asset =
         createAssetFromUpload(fileInputStream, fileDetail, entityLink, assetType, securityContext);
@@ -422,10 +424,6 @@ public class AttachmentResource {
       asset.setContentType(contentType);
       asset.setAssetType(assetType);
       asset.setExtension(extension);
-      if (assetService == null) {
-        throw AssetServiceException.byMessage(
-            "Asset Service is unavailable", "Please reach out to administrator.");
-      }
       try (InputStream bodyStream = buffered.newInputStream()) {
         assetService.upload(asset, bodyStream).join();
       }
@@ -436,6 +434,16 @@ public class AttachmentResource {
           String.format(
               "File size (%s) exceeds maximum allowed size of %s",
               formatFileSize(tooBig.getActualSize()), formatFileSize(tooBig.getMaxFileSize())));
+    }
+  }
+
+  // A NoOp provider discards the bytes, so the saved link would never load.
+  static void requireObjectStorage(AssetService assetService) {
+    if (assetService == null
+        || AssetServiceFactory.unwrap(assetService) instanceof NoOpAssetService) {
+      throw AssetServiceException.byMessage(
+          "Object storage is disabled",
+          "Uploads need objectStorage configured on the server. Please reach out to administrator.");
     }
   }
 

@@ -66,6 +66,7 @@ import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryDsl;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -181,6 +182,25 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public RBACConditionEvaluator getRbacConditionEvaluator() {
     return rbacConditionEvaluator;
+  }
+
+  @Override
+  public NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression)
+      throws IOException {
+    // The typed request sends "fields" in a POST body, which OpenSearch does not read for this API.
+    var request =
+        Requests.builder()
+            .method("GET")
+            .endpoint(NonNestedOwnerIndexes.fieldCapsPath(indexExpression))
+            .query(NonNestedOwnerIndexes.FIELD_CAPS_PARAMETERS)
+            .build();
+    try (os.org.opensearch.client.opensearch.generic.Response response =
+        newClient.generic().execute(request)) {
+      return NonNestedOwnerIndexes.fromFieldCapsResponse(
+          indexExpression,
+          response.getStatus(),
+          response.getBody().map(Body::bodyAsString).orElse(""));
+    }
   }
 
   private os.org.opensearch.client.opensearch.OpenSearchClient createOpenSearchNewClient(
@@ -414,7 +434,8 @@ public class OpenSearchClient implements SearchClient {
       boolean includeDeleted,
       String entityType,
       Long startTime,
-      Long endTime)
+      Long endTime,
+      UUID rootId)
       throws IOException {
     return ensureLineageBuilder()
         .getLineagePaginationInfo(
@@ -425,7 +446,8 @@ public class OpenSearchClient implements SearchClient {
             includeDeleted,
             entityType,
             startTime,
-            endTime);
+            endTime,
+            rootId);
   }
 
   @Override
@@ -478,9 +500,15 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
+      String fqn,
+      UUID rootId,
+      int upstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
-    return searchManager.searchDataQualityLineage(fqn, upstreamDepth, queryFilter, deleted, scope);
+    return searchManager.searchDataQualityLineage(
+        fqn, rootId, upstreamDepth, queryFilter, deleted, scope);
   }
 
   @Override
