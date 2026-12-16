@@ -45,6 +45,7 @@ import {
 } from '../../fixtures/personas';
 import {
   ALL_COLUMNS,
+  ColumnServer,
   makeColumn,
   makeTable,
   serveColumns,
@@ -188,19 +189,24 @@ const ADDRESS: Column = makeColumn(0, {
 
 /**
  * Opens a table whose columns are `columns` at `url`. The column profile tab
- * reads one page of columns, the table itself carries all of them.
+ * reads one page of columns, the table itself carries all of them. Returns
+ * each column-list read's query and each column whose profile was read.
  */
-const openColumnProfile = (columns: Column[], query = '') => {
+const openColumnProfile = async (columns: Column[], query = '') => {
   const table = makeTable({ columns });
+  const profileReads: string[] = [];
+  let columnServer: ColumnServer | undefined;
   serveTableProfile(table);
   serveDataQualityReport();
   worker.use(
-    http.get('/api/v1/tables/:fqn/columnProfile', () =>
-      HttpResponse.json({ data: [], paging: { total: 0 } })
-    )
+    http.get('/api/v1/tables/:fqn/columnProfile', ({ params }) => {
+      profileReads.push(String(params.fqn));
+
+      return HttpResponse.json({ data: [], paging: { total: 0 } });
+    })
   );
 
-  return mountEntityPage(
+  await mountEntityPage(
     {
       ...entityConfig('Table'),
       url: `/table/${encodeURIComponent(
@@ -211,11 +217,13 @@ const openColumnProfile = (columns: Column[], query = '') => {
         worker.use(
           http.get('/api/v1/queries', () => HttpResponse.json(EMPTY_LIST))
         );
-        serveColumns('tables', columns);
+        columnServer = serveColumns('tables', columns);
       },
     },
     ADMIN
   );
+
+  return { profileReads, columnLists: columnServer?.lists ?? [] };
 };
 
 const expectColumnCards = async (column: Column) => {
@@ -232,7 +240,10 @@ const expectColumnCards = async (column: Column) => {
 
 describe('Profiler › single column view', suiteTimeout(150_000), () => {
   test('a STRUCT child column shows its summary, test card and picker label', async () => {
-    await openColumnProfile([ADDRESS, ...ALL_COLUMNS.slice(0, 3)]);
+    const { profileReads } = await openColumnProfile([
+      ADDRESS,
+      ...ALL_COLUMNS.slice(0, 3),
+    ]);
 
     await userEvent.click(
       page.getByRole('row', { name: /address/ }).getByTestId('expand-icon')
@@ -242,16 +253,29 @@ describe('Profiler › single column view', suiteTimeout(150_000), () => {
     );
 
     await expectColumnCards(CITY);
+
+    await expect.poll(() => profileReads).toContain(CITY.fullyQualifiedName);
   });
 
   test('a column past the first page of columns shows its summary and picker label', async () => {
     const offPage = ALL_COLUMNS[59];
-    await openColumnProfile(
+    const { profileReads, columnLists } = await openColumnProfile(
       ALL_COLUMNS.slice(0, 60),
       `?activeColumnFqn=${encodeURIComponent(offPage.fullyQualifiedName ?? '')}`
     );
 
     await expectColumnCards(offPage);
+
+    await expect.poll(() => profileReads).toContain(offPage.fullyQualifiedName);
+
+    // Column 60 must sit outside the page the table loaded.
+    await expect.poll(() => columnLists.length).toBeGreaterThan(0);
+
+    const [firstList] = columnLists;
+
+    expect(
+      Number(firstList.get('offset')) + Number(firstList.get('limit'))
+    ).toBeLessThan(60);
   });
 });
 
