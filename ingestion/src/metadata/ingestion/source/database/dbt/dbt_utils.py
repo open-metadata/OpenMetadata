@@ -912,11 +912,8 @@ def get_dbt_test_entity_link(table_fqn: str, manifest_node) -> str:
 
 def get_dbt_test_case_fqn(test_entity_link: str, test_case_name: str) -> str:
     """
-    FQN the server gives a test case created with this entityLink: the link's table or column
-    FQN, carrying the column path verbatim, then the quoted test name.
-
-    Building it with fqn.build instead would quote a nested path (address.city) as one segment
-    and re-encode a quoted segment ("city.name"), so the lookup would miss the stored test case.
+    FQN the server gives a test case created with this entityLink: the link's table or column FQN,
+    with the column path verbatim, then the quoted test name.
     """
     return f"{entity_link.get_table_or_column_fqn(test_entity_link)}{fqn.FQN_SEPARATOR}{fqn.quote_name(test_case_name)}"
 
