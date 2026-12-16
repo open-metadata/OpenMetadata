@@ -4,9 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
@@ -45,6 +44,7 @@ import org.openmetadata.service.resources.dqtests.TestCaseMapper;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.util.RestUtil;
 
 @ExtendWith(MockitoExtension.class)
@@ -326,13 +326,16 @@ class CreateTestCaseToolTest {
             .withName(testCase.getName())
             .withFullyQualifiedName(testCase.getFullyQualifiedName());
     when(repo.findByName(stored.getFullyQualifiedName(), Include.ALL, false)).thenReturn(stored);
-    doThrow(new AuthorizationException("EditOwners not allowed"))
+    doAnswer(
+            invocation -> {
+              OperationContext operation = invocation.getArgument(1);
+              if (operation.getOperations(null).contains(MetadataOperation.EDIT_OWNERS)) {
+                throw new AuthorizationException("EditOwners not allowed");
+              }
+              return null;
+            })
         .when(authorizer)
-        .authorize(
-            any(),
-            argThat(
-                operation -> operation.getOperations(null).contains(MetadataOperation.EDIT_OWNERS)),
-            any());
+        .authorize(any(), any(), any());
 
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
         MockedConstruction<TestCaseMapper> mapperMock =
