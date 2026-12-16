@@ -252,7 +252,7 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
             if isinstance(pair, dict) and pair.get("source") and pair.get("target")
         )
 
-    def _stream_native_lineage(self) -> Iterable[Either[AddLineageRequest]]:
+    def _read_native_lineage(self) -> Iterable[Either[AddLineageRequest]]:
         """
         Emit native lineage one catalog at a time.
 
@@ -282,7 +282,7 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
             return
         for scope, target_filter in scopes:
             query = unity_catalog_native_lineage_query(query_log_duration, include_query_history, target_filter)
-            yield from self._stream_native_lineage_scope(scope, query)
+            yield from self._read_native_lineage_scope(scope, query)
 
     def _native_lineage_scopes(self) -> list[tuple[str, str]]:
         """
@@ -309,15 +309,15 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
                 scopes.append((catalog, native_lineage_target_in_catalog(catalog)))
         return scopes
 
-    def _stream_native_lineage_scope(self, scope: str, query: str) -> Iterable[Either[AddLineageRequest]]:
+    def _read_native_lineage_scope(self, scope: str, query: str) -> Iterable[Either[AddLineageRequest]]:
         """
         Emit the native lineage of one read, one target at a time.
 
-        The read is fetched in full before any edge is emitted. Emitting looks every
+        The read is fetched in full before any edge is emitted: emitting looks every
         target up and sends its edges to OpenMetadata, which takes hours for a catalog
         with thousands of targets, and Databricks drops a result left unread that long
-        (`RESOURCE_DOES_NOT_EXIST: Command ... does not exist`): every target after the
-        drop got no lineage, on every run.
+        (`RESOURCE_DOES_NOT_EXIST: Command ... does not exist`).
+        ADR:2026-12-02-unity-catalog-lineage-is-a-lineage-source-read-per-catalog
 
         The rows are ordered by target, so a target's edges are complete as soon as the
         next target appears.
@@ -335,8 +335,6 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
         emitted = 0
 
         try:
-            # ponytail: one catalog's edges are held in memory at once; page the read
-            # by target-name range if a catalog outgrows it.
             with self.engine.connect() as conn:
                 rows = list(conn.execute(text(query)))
 
@@ -768,7 +766,7 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
         # declared over that path needs the location map already populated.
         self._cache_external_locations()
 
-        yield from self._stream_native_lineage()
+        yield from self._read_native_lineage()
 
         for databricks_table_fqn in sorted(self.external_location_map):
             if self._is_filtered(databricks_table_fqn):

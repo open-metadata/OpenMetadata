@@ -1228,7 +1228,7 @@ class TestLineageDrivenIteration:
             return iter(())
 
         lineage_source._cache_external_locations = cache_locations
-        lineage_source._stream_native_lineage = stream_lineage
+        lineage_source._read_native_lineage = stream_lineage
 
         list(lineage_source._iter())
 
@@ -1365,10 +1365,7 @@ class TestNativeLineageIsReadPerCatalog:
         assert edges == [("reporting.s.src", "reporting.s.mv")]
 
     def test_a_read_is_finished_before_any_edge_is_sent(self, lineage_source):
-        """
-        Databricks drops a result left unread while thousands of targets are looked up
-        and sent, and every target after the drop lost its lineage on every run.
-        """
+        """Databricks drops a result left unread while thousands of targets are looked up and sent"""
         tables = {name: a_table(name.split(".")[-1]) for name in ("c.s.src", "c.s.t1", "c.s.t2", "c.s.t3")}
         stub_rows(lineage_source, [table_row("c.s.src", f"c.s.t{i}") for i in (1, 2, 3)])
         resolve_tables(lineage_source, tables)
