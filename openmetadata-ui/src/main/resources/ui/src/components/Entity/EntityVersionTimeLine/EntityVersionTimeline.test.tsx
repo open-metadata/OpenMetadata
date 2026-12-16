@@ -209,7 +209,7 @@ describe('EntityVersionTimeLine', () => {
     expect(screen.getByTestId('version-history-close')).toBeInTheDocument();
   });
 
-  it('shows a version label in place of the number and keeps the number beside it', () => {
+  it('shows a version label in place of the number and keeps the bare number beside it', () => {
     render(
       <EntityVersionTimeLine
         currentVersion="0.2"
@@ -225,8 +225,8 @@ describe('EntityVersionTimeLine', () => {
 
     const labelled = screen.getByTestId('version-entry-v0.2');
 
-    expect(labelled).toHaveAccessibleName('Published 3 v0.2');
-    expect(labelled).toHaveTextContent('Published 3v0.2');
+    expect(labelled).toHaveAccessibleName('Published 3 0.2');
+    expect(labelled).toHaveTextContent('Published 30.2');
     expect(screen.getByTestId('version-entry-v0.1')).toHaveAccessibleName(
       'v0.1'
     );

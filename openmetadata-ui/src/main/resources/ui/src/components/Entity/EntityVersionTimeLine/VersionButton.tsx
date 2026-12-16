@@ -117,7 +117,8 @@ export const VersionButton = forwardRef<HTMLDivElement, VersionButtonProps>(
 
     return (
       <div
-        aria-label={label ? `${label} ${versionText}` : versionText}
+        // A labelled row reads like the version header: `v1 · 0.2` → name, then the bare number.
+        aria-label={label ? `${label} ${number}` : versionText}
         className={classNames(
           'tw:group tw:flex tw:gap-3',
           { 'tw:cursor-pointer': select },
@@ -158,7 +159,7 @@ export const VersionButton = forwardRef<HTMLDivElement, VersionButtonProps>(
               </Typography>
               {label ? (
                 <Typography color="secondary" size="text-xs">
-                  {versionText}
+                  {number}
                 </Typography>
               ) : null}
               {isMajorVersion ? (
