@@ -209,12 +209,34 @@ public final class CsvEntityDiff {
       final JsonNode normalized =
           isReference(value) || isReferenceList(value)
               ? normalize(value, EXTENSION, Set.of())
-              : value;
+              : plainValue(value);
       if (!isEmpty(normalized)) {
         out.set(property.getKey(), normalized);
       }
     }
     return out.isEmpty() ? null : out;
+  }
+
+  /**
+   * The same value whichever side wrote it: a row writes a missing table cell as a blank one, and
+   * reads whole numbers as longs.
+   */
+  private static JsonNode plainValue(final JsonNode node) {
+    final JsonNode plain;
+    if (node.isObject()) {
+      final ObjectNode cells = NODES.objectNode();
+      node.properties().stream()
+          .filter(cell -> !isEmpty(cell.getValue()))
+          .forEach(cell -> cells.set(cell.getKey(), plainValue(cell.getValue())));
+      plain = cells;
+    } else if (node.isArray()) {
+      final ArrayNode items = NODES.arrayNode();
+      node.forEach(item -> items.add(plainValue(item)));
+      plain = items;
+    } else {
+      plain = node.isInt() ? NODES.numberNode(node.longValue()) : node;
+    }
+    return plain;
   }
 
   private static boolean isReferenceList(final JsonNode node) {

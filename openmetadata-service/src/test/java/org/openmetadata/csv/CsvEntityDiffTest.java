@@ -433,6 +433,26 @@ class CsvEntityDiffTest {
                 .withExtension(Map.of("rank", 4, "costCenter", "CC-100"))));
   }
 
+  @Test
+  void test_isUnchangedIgnoresHowACsvSpellsTheSameCustomPropertyValue() {
+    final Map<String, Object> stored =
+        Map.of(
+            "rank", 3,
+            "window", Map.of("start", 10, "end", 20),
+            "grid", Map.of("columns", List.of("a", "b"), "rows", List.of(Map.of("a", "x"))));
+    final Map<String, Object> imported =
+        Map.of(
+            "rank", 3L,
+            "window", Map.of("start", 10L, "end", 20L),
+            "grid",
+                Map.of("columns", List.of("a", "b"), "rows", List.of(Map.of("a", "x", "b", ""))));
+
+    assertTrue(
+        CsvEntityDiff.isUnchanged(
+            new Table().withName("orders").withExtension(JsonUtils.valueToTree(stored)),
+            new Table().withName("orders").withExtension(imported)));
+  }
+
   private static GlossaryTerm copyTerm(final GlossaryTerm source) {
     return new GlossaryTerm()
         .withName(source.getName())
