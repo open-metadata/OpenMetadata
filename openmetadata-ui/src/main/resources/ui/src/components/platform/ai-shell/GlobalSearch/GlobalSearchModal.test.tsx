@@ -652,6 +652,22 @@ describe('GlobalSearchModal', () => {
       expect(useGlobalSearchStore.getState().isOpen).toBe(false);
     });
 
+    it('lists no recent searches to arrow through or run with Enter', async () => {
+      renderModal();
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+      });
+
+      expect(screen.queryByText('customer_id')).not.toBeInTheDocument();
+      expect(screen.queryByText('label.search-this')).not.toBeInTheDocument();
+
+      press('ArrowDown');
+      press('Enter');
+
+      expect(screen.getByTestId('global-search-input')).toHaveValue('');
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
     it('does nothing on Enter with an empty query', async () => {
       renderModal();
       press('Enter');

@@ -380,6 +380,7 @@ const GlobalSearchPanel = () => {
     onPreview: setPreviewId,
     onSearchTerm: changeQuery,
     onShowType: changeFilter,
+    isNlq,
   });
 
   const rows = items.filter(
