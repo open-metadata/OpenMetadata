@@ -89,7 +89,7 @@ public class SearchClusterMetrics {
   public record WriteCapacity(int dataNodes, long minIndexingPressureBytes) {
     static final WriteCapacity UNKNOWN = new WriteCapacity(0, 0);
 
-    long inFlightBudgetBytes() {
+    public long inFlightBudgetBytes() {
       return dataNodes <= 0 || minIndexingPressureBytes <= 0
           ? 0
           : (long) (0.5 * minIndexingPressureBytes * dataNodes / (dataNodes + 1.0));
