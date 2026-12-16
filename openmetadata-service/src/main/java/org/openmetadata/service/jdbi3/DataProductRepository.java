@@ -69,6 +69,7 @@ import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.events.ChangeEventHandler;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ApprovalGate;
@@ -1797,12 +1798,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     ChangeDescription change = new ChangeDescription().withPreviousVersion(asset.getVersion());
     fieldDeleted(change, FIELD_DATA_PRODUCTS, JsonUtils.pojoToJson(removed));
     asset.setChangeDescription(change);
-    return getChangeEvent(
-            asset,
-            change,
-            asset.getEntityReference().getType(),
-            asset.getVersion(),
-            actor.userName())
+    return ChangeEventHandler.entityChangeEvent(actor.userName(), ENTITY_UPDATED, asset)
+        .withTimestamp(System.currentTimeMillis())
         .withImpersonatedBy(actor.impersonatedBy());
   }
 
@@ -1851,8 +1848,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
    * their inheriting descendants) no longer match, judged by each asset's effective domains — its
    * remaining own domains, or the ones it now inherits from its container.
    */
-  void reconcileAssetsOfDeletedDomain(List<EntityReference> assets, String deletedBy) {
-    detachConflictingDataProductsAfterDomainChange(assets, ChangeActor.recorded(deletedBy, null));
+  void reconcileAssetsOfDeletedDomain(List<EntityReference> assets, ChangeActor actor) {
+    detachConflictingDataProductsAfterDomainChange(assets, actor);
   }
 
   /** The data products an asset must drop to end up in {@code domainIds}, by {@link #conflicts}. */

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionCategory.EXTERNAL;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
+import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 
 import java.net.URI;
 import java.util.List;
@@ -17,9 +18,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
+import org.openmetadata.it.util.ImpersonatingClients;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.domains.CreateDataProduct;
 import org.openmetadata.schema.api.domains.CreateDomain;
@@ -28,6 +31,11 @@ import org.openmetadata.schema.api.events.AlertSchedulingInfo;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
 import org.openmetadata.schema.api.events.EventSubscriptionDiagnosticInfo;
 import org.openmetadata.schema.api.events.EventsRecord;
+import org.openmetadata.schema.api.services.CreateMcpService;
+import org.openmetadata.schema.entity.ai.McpConnectionConfig;
+import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.ai.McpServerType;
+import org.openmetadata.schema.entity.ai.McpTransportType;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.events.AlertMetrics;
@@ -54,6 +62,8 @@ import org.openmetadata.sdk.services.events.EventSubscriptionService;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.alerting.channel.feed.ActivityStreamPublisher;
 import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
+import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 
 /** Isolated for the same reason as the dispatch scenarios: it drives a tick over inserted events. */
 @Isolated
@@ -160,6 +170,7 @@ class AlertDeliveryIT {
       QuietAlert.settle(lost);
       QuietAlert.settle(kept);
 
+      long since = System.currentTimeMillis();
       moving.setDomains(List.of(hr.getEntityReference()));
       client.dataProducts().update(moving.getId().toString(), moving);
       DirectTick.run(lost);
@@ -181,6 +192,9 @@ class AlertDeliveryIT {
       assertEquals(EventType.ENTITY_UPDATED.value(), payload.path("eventType").asText());
       assertEquals(Entity.DATABASE_SCHEMA, payload.path("entityType").asText());
       assertEquals(schema.getId().toString(), payload.path("entityId").asText());
+      assertTrue(payload.path("entity").isTextual(), "entity uses the standard JSON-string format");
+      assertTrue(payload.path("timestamp").asLong() >= since, "timestamp is the detachment time");
+      assertEquals(payload.path("currentVersion"), payload.path("previousVersion"));
       var removed = payload.path("changeDescription").path("fieldsDeleted");
       assertEquals(1, removed.size());
       assertEquals("dataProducts", removed.get(0).path("name").asText());
@@ -191,6 +205,119 @@ class AlertDeliveryIT {
       assertVisibleInDomainActivity(
           lost, JsonUtils.readValue(request.body(), ChangeEvent.class), hr);
     }
+  }
+
+  @Test
+  void impersonatedDomainDeleteNotifiesWithStandardRedactionAndBothActors(TestNamespace ns)
+      throws Exception {
+    var admin = SdkClients.adminClient();
+    Domain sales = createDomain(ns, "sales");
+    Domain emea =
+        admin
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("emea"))
+                    .withDescription("EMEA")
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withParent(sales.getFullyQualifiedName()));
+    DataProduct product = createProduct(ns, "survives", sales);
+    McpServer server = createMcpAsset(ns, emea);
+
+    editMembership(product, server, "add");
+    try (RecordingReceiver receiver = new RecordingReceiver()) {
+      EventSubscription alert = watchProduct(product, receiver.url("/membership"));
+      QuietAlert.settle(alert);
+      editMembership(product, server, "remove");
+      DirectTick.run(alert);
+      assertEquals(1, receiver.received().size());
+      var direct = JsonUtils.readTree(receiver.received().getFirst().body());
+      assertTrue(direct.path("entity").isTextual());
+      editMembership(product, server, "add");
+      DirectTick.run(alert);
+      assertEquals(2, receiver.received().size());
+
+      String fakeSecret = "synthetic-webhook-redaction-test-value";
+      seedLegacyMcpArgument(server, fakeSecret);
+      var actingAsAdmin = ImpersonatingClients.actingAs(ns, ADMIN_USER_NAME);
+      long since = System.currentTimeMillis();
+      actingAsAdmin
+          .domains()
+          .delete(emea.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+      DirectTick.run(alert);
+
+      assertEquals(3, receiver.received().size());
+      var payload = JsonUtils.readTree(receiver.received().getLast().body());
+      assertEquals(server.getId().toString(), payload.path("entityId").asText());
+      assertEquals(Entity.MCP_SERVER, payload.path("entityType").asText());
+      assertEquals(EventType.ENTITY_UPDATED.value(), payload.path("eventType").asText());
+      assertEquals(ADMIN_USER_NAME, payload.path("userName").asText());
+      assertEquals("impbot" + ns.shortPrefix(), payload.path("impersonatedBy").asText());
+      assertTrue(payload.path("timestamp").asLong() >= since);
+      assertTrue(payload.path("entity").isTextual());
+      assertFalse(payload.path("entity").asText().contains(fakeSecret));
+      var entity = JsonUtils.readTree(payload.path("entity").asText());
+      assertEquals(server.getId().toString(), entity.path("id").asText());
+      assertTrue(entity.path("dataProducts").isEmpty());
+      var directConfig =
+          JsonUtils.readTree(direct.path("entity").asText()).path("connectionConfig");
+      assertEquals(directConfig, entity.path("connectionConfig"));
+      assertEquals(
+          PasswordEntityMasker.PASSWORD_MASK,
+          entity.path("connectionConfig").path("args").path(0).asText());
+      var removed = payload.path("changeDescription").path("fieldsDeleted").get(0);
+      assertEquals("dataProducts", removed.path("name").asText());
+      var refs = JsonUtils.readTree(removed.path("oldValue").asText());
+      assertEquals(product.getId().toString(), refs.path(0).path("id").asText());
+      assertEquals(product.getId(), admin.dataProducts().get(product.getId().toString()).getId());
+    }
+  }
+
+  private static McpServer createMcpAsset(TestNamespace ns, Domain domain) {
+    var admin = SdkClients.adminClient();
+    String serviceName = ns.prefix("mcp");
+    admin
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/services/mcpServices",
+            new CreateMcpService()
+                .withName(serviceName)
+                .withServiceType(CreateMcpService.McpServiceType.Mcp));
+    return admin
+        .mcpServers()
+        .create(
+            new CreateMcpServer()
+                .withName(ns.prefix("mcp_asset"))
+                .withService(serviceName)
+                .withServerType(McpServerType.Database)
+                .withTransportType(McpTransportType.Stdio)
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withConnectionConfig(
+                    new McpConnectionConfig()
+                        .withCommand("demo")
+                        .withArgs(List.of("sample-argument"))));
+  }
+
+  private static void seedLegacyMcpArgument(McpServer server, String fakeSecret) {
+    var dao = Entity.getCollectionDAO().mcpServerDAO();
+    McpServer stored = dao.findEntityById(server.getId());
+    stored.getConnectionConfig().setArgs(List.of(fakeSecret));
+    dao.update(stored);
+    assertEquals(
+        List.of(fakeSecret), dao.findEntityById(server.getId()).getConnectionConfig().getArgs());
+    EntityRepository.invalidateCacheForEntity(
+        Entity.MCP_SERVER, server.getId(), server.getFullyQualifiedName());
+  }
+
+  private static void editMembership(DataProduct product, McpServer server, String operation) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/dataProducts/" + product.getName() + "/assets/" + operation,
+            new BulkAssets().withAssets(List.of(server.getEntityReference())),
+            Void.class);
   }
 
   private static void assertVisibleInDomainActivity(

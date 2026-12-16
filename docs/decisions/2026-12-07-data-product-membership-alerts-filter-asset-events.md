@@ -3,7 +3,8 @@
 - **Status:** Proposed
 - **Revisions:** v1 2026-12-07 (initial); v2 2026-12-16 (domain-driven removals)
 - **Guard:** `DataProductMembershipChangesTest`, `EventSubscriptionResourceIT.test_dataProductMembershipWebhooks`,
-  `AlertDeliveryIT.domainMoveNotifiesOnlyTheProductThatLostTheSharedAsset`
+  `AlertDeliveryIT.domainMoveNotifiesOnlyTheProductThatLostTheSharedAsset`,
+  `AlertDeliveryIT.impersonatedDomainDeleteNotifiesWithStandardRedactionAndBothActors`
 
 ## Context
 
@@ -30,7 +31,9 @@ product references or split the event into one delivery per product.
 When domain reconciliation detaches an asset from one or more data products after a
 product moves domains or a domain is deleted, it records one asset `entityUpdated` event
 listing the removed product references in the `dataProducts` entry in `fieldsDeleted`. The event records
-the actor of the domain write and the asset's post-detachment domain for the activity feed.
+the actor of the domain write, the impersonating bot when present, and the asset's
+post-detachment domain for the activity feed. Its entity is a redacted JSON string, just as
+for a direct asset update.
 It does not change the asset's stored change description or create an asset version:
 `previousVersion` and `currentVersion` are equal. The event, not the version endpoint, carries
 the detachment delta.
