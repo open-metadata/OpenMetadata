@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { EntityReferenceFields } from '../enums/AdvancedSearch.enum';
+import { SearchIndex } from '../enums/search.enum';
 
 export const GLOSSARY_ENTITY_FIELDS_KEYS: EntityReferenceFields[] = [
   EntityReferenceFields.REVIEWERS,
@@ -45,6 +46,19 @@ export const COMMON_ENTITY_FIELDS_KEYS: EntityReferenceFields[] = [
   EntityReferenceFields.VERSION,
   EntityReferenceFields.ENTITY_STATUS,
 ];
+
+// "Glossary Any in X" on a glossary or term rule reads as "belongs to X", and "Classification Any in X" on a tag rule
+// the same way, but both fields check the entity's own tags, so they are not offered where the entity sits in that
+// hierarchy itself. ADR:2026-12-16-classification-and-glossary-conditions-store-plain-jsonlogic-over-tags
+export const TAG_PARENT_FIELDS_HIDDEN_FOR: Partial<
+  Record<EntityReferenceFields, SearchIndex[]>
+> = {
+  [EntityReferenceFields.TAG_CLASSIFICATION]: [SearchIndex.TAG],
+  [EntityReferenceFields.TERM_GLOSSARY]: [
+    SearchIndex.GLOSSARY,
+    SearchIndex.GLOSSARY_TERM,
+  ],
+};
 
 export const DATA_PRODUCT_ENTITY_FIELDS_KEYS: EntityReferenceFields[] = [
   EntityReferenceFields.ASSETS_COUNT,

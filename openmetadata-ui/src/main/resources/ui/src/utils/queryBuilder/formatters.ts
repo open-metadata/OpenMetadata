@@ -16,9 +16,9 @@ import { isEmpty } from 'lodash';
 import { SearchOutputType } from '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import type { QueryFilterInterface } from '../../interface/queryFilter.interface';
 import {
-    elasticSearchFormat,
-    hasBlankRule,
-    hasUnfinishedRule
+  elasticSearchFormat,
+  hasBlankRule,
+  hasUnfinishedRule,
 } from '../QueryBuilderElasticsearchFormatUtils';
 import { expandColumnTagsVar } from './jsonLogicColumnTags';
 import { toEngineJsonLogic } from './jsonLogicNegation';

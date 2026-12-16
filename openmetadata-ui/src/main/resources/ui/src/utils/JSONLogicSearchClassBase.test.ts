@@ -11,9 +11,9 @@
  *  limitations under the License.
  */
 import {
-    ImmutableTree,
-    OldJsonTree,
-    Utils as QbUtils
+  ImmutableTree,
+  OldJsonTree,
+  Utils as QbUtils,
 } from '@react-awesome-query-builder/ui';
 import { SearchOutputType } from '../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import { PAGE_SIZE_BASE } from '../constants/constants';
@@ -504,6 +504,47 @@ describe('JSONLogicSearchClassBase', () => {
           EntityReferenceFields.COLUMN_TAG,
         ].sort()
       );
+    });
+  });
+
+  describe('Classification and Glossary fields on rules about the hierarchy itself', () => {
+    const fieldKeys = (indices: SearchIndex[]) =>
+      Object.keys(
+        jsonLogicSearchClassBase.getQueryBuilderFields({
+          entitySearchIndex: indices,
+        })
+      );
+
+    it.each([
+      [SearchIndex.GLOSSARY_TERM],
+      [SearchIndex.GLOSSARY],
+      [SearchIndex.TABLE, SearchIndex.GLOSSARY_TERM],
+    ])(
+      'does not offer Glossary on %s, where it would read as the parent glossary',
+      (...indices) => {
+        const keys = fieldKeys(indices);
+
+        expect(keys).not.toContain(EntityReferenceFields.TERM_GLOSSARY);
+        expect(keys).toContain(EntityReferenceFields.TAG_CLASSIFICATION);
+      }
+    );
+
+    it('does not offer Classification on a tag rule, where it would read as the parent classification', () => {
+      const keys = fieldKeys([SearchIndex.TAG]);
+
+      expect(keys).not.toContain(EntityReferenceFields.TAG_CLASSIFICATION);
+      expect(keys).toContain(EntityReferenceFields.TERM_GLOSSARY);
+    });
+
+    it.each([
+      [SearchIndex.TABLE],
+      [SearchIndex.DASHBOARD],
+      [SearchIndex.TOPIC],
+    ])('offers both on %s', (index) => {
+      const keys = fieldKeys([index]);
+
+      expect(keys).toContain(EntityReferenceFields.TAG_CLASSIFICATION);
+      expect(keys).toContain(EntityReferenceFields.TERM_GLOSSARY);
     });
   });
 

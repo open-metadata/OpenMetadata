@@ -41,7 +41,7 @@ export const getSematicRuleFields = () => {
           asyncFetch: jsonLogicSearchClassBase.searchAutocomplete({
             searchIndex: SearchIndex.TAG,
             fieldName: 'fullyQualifiedName',
-            fieldLabel: 'name',
+            fieldLabel: 'fullyQualifiedName',
             queryFilter: getTermQuery({}, 'must_not', undefined, {
               wildcardMustNotQueries: {
                 fullyQualifiedName: ['Certification.*', 'Tier.*'],
@@ -71,7 +71,7 @@ export const getSematicRuleFields = () => {
           asyncFetch: jsonLogicSearchClassBase.searchAutocomplete({
             searchIndex: SearchIndex.GLOSSARY_TERM,
             fieldName: 'fullyQualifiedName',
-            fieldLabel: 'name',
+            fieldLabel: 'fullyQualifiedName',
           }),
           useAsyncSearch: true,
         }),

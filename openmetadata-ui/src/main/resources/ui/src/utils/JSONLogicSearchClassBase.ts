@@ -11,35 +11,36 @@
  *  limitations under the License.
  */
 import {
-    AsyncFetchListValuesResult,
-    Config,
-    FieldOrGroup,
-    Fields,
-    ListItem,
-    Operators,
-    SelectFieldSettings
+  AsyncFetchListValuesResult,
+  Config,
+  FieldOrGroup,
+  Fields,
+  ListItem,
+  Operators,
+  SelectFieldSettings,
 } from '@react-awesome-query-builder/ui';
-import { get, sortBy } from 'lodash';
+import { get, omit, sortBy } from 'lodash';
 import {
-    LIST_VALUE_OPERATORS,
-    MULTISELECT_FIELD_OPERATORS,
-    NULL_CHECK_OPERATORS,
-    RANGE_FIELD_OPERATORS,
-    SEARCH_INDICES_WITH_COLUMNS_FIELD,
-    TEXT_FIELD_DESCRIPTION_OPERATORS
+  LIST_VALUE_OPERATORS,
+  MULTISELECT_FIELD_OPERATORS,
+  NULL_CHECK_OPERATORS,
+  RANGE_FIELD_OPERATORS,
+  SEARCH_INDICES_WITH_COLUMNS_FIELD,
+  TEXT_FIELD_DESCRIPTION_OPERATORS,
 } from '../constants/AdvancedSearch.constants';
 import { CERTIFICATION_CATEGORY, PAGE_SIZE_BASE } from '../constants/constants';
 import { SEMANTIC_TAG_OPERATORS } from '../constants/DataContract.constants';
 import {
-    COMMON_ENTITY_FIELDS_KEYS,
-    DATA_PRODUCT_ENTITY_FIELDS_KEYS,
-    GLOSSARY_ENTITY_FIELDS_KEYS,
-    KNOWLEDGE_PAGE_ENTITY_FIELDS_KEYS,
-    TABLE_ENTITY_FIELDS_KEYS
+  COMMON_ENTITY_FIELDS_KEYS,
+  DATA_PRODUCT_ENTITY_FIELDS_KEYS,
+  GLOSSARY_ENTITY_FIELDS_KEYS,
+  KNOWLEDGE_PAGE_ENTITY_FIELDS_KEYS,
+  TABLE_ENTITY_FIELDS_KEYS,
+  TAG_PARENT_FIELDS_HIDDEN_FOR,
 } from '../constants/JSONLogicSearch.constants';
 import {
-    EntityFields,
-    EntityReferenceFields
+  EntityFields,
+  EntityReferenceFields,
 } from '../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { ProviderType } from '../generated/entity/data/glossaryTerm';
@@ -833,7 +834,15 @@ class JSONLogicSearchClassBase {
   public getCommonConfig = (
     entitySearchIndex: SearchIndex[] = [SearchIndex.TABLE]
   ): Fields => {
-    const common = getFieldsByKeys(COMMON_ENTITY_FIELDS_KEYS, this.mapFields);
+    const hiddenTagParentFields = Object.entries(TAG_PARENT_FIELDS_HIDDEN_FOR)
+      .filter(([, indices]) =>
+        indices?.some((index) => entitySearchIndex.includes(index))
+      )
+      .map(([field]) => field);
+    const common: Fields = omit(
+      getFieldsByKeys(COMMON_ENTITY_FIELDS_KEYS, this.mapFields),
+      hiddenTagParentFields
+    );
 
     return {
       ...common,

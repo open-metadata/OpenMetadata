@@ -3,15 +3,17 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** Ram Narayan Balaji
-- **Guard:** `jsonLogicTagParentVar.test.ts` (save/load round trip), `RuleEngineTagParentRuleTest` (server evaluation)
+- **Guard:** `jsonLogicTagParentVar.test.ts` (save/load round trip), `JSONLogicSearchClassBase.test.ts`
+  (fields per index), `RuleEngineTagParentRuleTest` (server evaluation)
 - **Related:** #28435
 
 ## Context
 
 Workflow conditions, Data Contract semantics and data-asset rules needed "the asset has a tag from
-classification X" and "a term from glossary Y". A serialized entity has no classification or
-glossary property, and the stored rule is read by the server's json-logic-java `RuleEngine`, by the
-query-builder UI on reload, and by any client that reads or writes the rule through the API.
+classification X" and "a term from glossary Y". A data asset has no classification or glossary
+property (only a tag or a glossary term names its own parent), and the stored rule is read by the
+server's json-logic-java `RuleEngine`, by the query-builder UI on reload, and by any client that
+reads or writes the rule through the API.
 
 A custom server operator would have made the rule unreadable to anything but this server version and
 would have needed the same operator in every evaluator.
@@ -34,11 +36,15 @@ other shape stays a plain rule.
 - The trailing `.` keeps `PII` from matching `PIIExtended.Email`, and covers nested tags and terms.
 - `<parent>` is the parent's fully qualified name as stored, so quoted dotted names
   (`"pii.v2"`) match their tags' FQNs.
+- Both fields check the entity's own tags, so they are not offered where the entity sits in that
+  hierarchy: no "Glossary" on glossary or glossary-term rules, no "Classification" on tag rules
+  (`TAG_PARENT_FIELDS_HIDDEN_FOR`). There they would read as "belongs to X".
 
 ## Consequences
 
 - The server needs no new operator, and any JSON Logic evaluator gives the same answer.
 - The rule names the parent by FQN, so renaming a classification or glossary leaves saved rules
   pointing at the old name.
-- Only table-level `tags` are checked; column tags are not.
+- Only the entity's own `tags` are checked; column tags are not.
+- The pickers load up to 1000 classifications or glossaries, without paging.
 - Changing the stored shape requires keeping the loader able to read rules saved in this one.

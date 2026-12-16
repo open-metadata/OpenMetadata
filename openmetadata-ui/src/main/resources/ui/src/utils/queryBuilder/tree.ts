@@ -11,25 +11,25 @@
  *  limitations under the License.
  */
 import type {
-    Config,
-    ImmutableTree,
-    JsonLogicTree,
-    OldJsonTree
+  Config,
+  ImmutableTree,
+  JsonLogicTree,
+  OldJsonTree,
 } from '@react-awesome-query-builder/ui';
 import { Utils as QbUtils } from '@react-awesome-query-builder/ui';
 import { isEmpty, isEqual } from 'lodash';
 import { SearchOutputType } from '../../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
 import {
-    EntityFields,
-    EntityReferenceFields
+  EntityFields,
+  EntityReferenceFields,
 } from '../../enums/AdvancedSearch.enum';
 import type { QueryFilterInterface } from '../../interface/queryFilter.interface';
 import { elasticSearchFormat } from '../QueryBuilderElasticsearchFormatUtils';
 import {
-    getExploreJsonTreeFromQueryFilter,
-    getJsonTreeFromQueryFilter,
-    migrateJsonLogic,
-    withoutSingleClauseMust
+  getExploreJsonTreeFromQueryFilter,
+  getJsonTreeFromQueryFilter,
+  migrateJsonLogic,
+  withoutSingleClauseMust,
 } from '../QueryBuilderPureUtils';
 import { generateUUID } from '../StringUtils';
 import { collapseColumnTagsVar } from './jsonLogicColumnTags';
@@ -269,7 +269,6 @@ export const loadQueryBuilderTree = ({
     const loaded = QbUtils.loadFromJsonLogic(
       routeTagsGroupToTier(
         fromEngineJsonLogic(
-          // Before `fromEngineJsonLogic`, so a "Not in" `!some(tags, ...)` is folded back to `!in(...)` first.
           routeTagsToTagParents(collapseColumnTagsVar(migrateJsonLogic(parsed)))
         )
       ) as JsonLogicTree,

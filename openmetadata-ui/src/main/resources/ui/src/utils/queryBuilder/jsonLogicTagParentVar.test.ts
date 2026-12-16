@@ -21,8 +21,8 @@ import { JSONLogicSearchClassBase } from '../JSONLogicSearchClassBase';
 import { generateUUID } from '../StringUtils';
 import { formatQuery } from './formatters';
 import {
-    rewriteTagParentVarsToTags,
-    routeTagsToTagParents
+  rewriteTagParentVarsToTags,
+  routeTagsToTagParents,
 } from './jsonLogicTagParentVar';
 import { loadQueryBuilderTree } from './tree';
 
