@@ -69,6 +69,8 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
 
     @property
     def preserve_running_status(self) -> bool:
+        # Checkpoint restoration republishes running status, which would otherwise set an end date.
+        # Remove this opt-in once WorkflowStatusMixin clears endDate on all running updates.
         return bool(self._checkpoint_configured and self.config.sink and self.config.sink.type == "metadata-rest")
 
     @auto_classification_logging()
