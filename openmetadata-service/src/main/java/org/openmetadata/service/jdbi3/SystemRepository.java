@@ -649,6 +649,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
     OpenMetadataBaseUrlValidator.validate(original);
     SettingsHooks.validate(original);
     updateSettingIfCurrent(original, expectedJson);
+    SettingsHooks.afterSave(original);
     prepareFetchedSettings(original);
     return (new RestUtil.PutResponse<>(Response.Status.OK, original, ENTITY_UPDATED)).toResponse();
   }
@@ -677,7 +678,9 @@ public class SystemRepository implements DeploymentSettingPreparer {
     final JsonValue patched = applyItemPatch(expectedJson, item.rebase(itemPatch));
     item.assertItemKept(patched);
     final Settings updated = readPatchedSettings(type, patched.toString());
+    SettingsHooks.validate(updated);
     replaceSettingIfCurrent(updated, expectedJson);
+    SettingsHooks.afterSave(updated);
     prepareFetchedSettings(updated);
     return (new RestUtil.PutResponse<>(Response.Status.OK, updated, ENTITY_UPDATED)).toResponse();
   }
@@ -760,6 +763,7 @@ public class SystemRepository implements DeploymentSettingPreparer {
         new Settings()
             .withConfigType(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS)
             .withConfigValue(updated);
+    SettingsHooks.afterSave(response);
     return (new RestUtil.PutResponse<>(Response.Status.OK, response, ENTITY_UPDATED)).toResponse();
   }
 

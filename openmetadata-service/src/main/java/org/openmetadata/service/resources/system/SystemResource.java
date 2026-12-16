@@ -1021,18 +1021,11 @@ public class SystemResource {
     GlossaryTermRelationSettings previous =
         isRelationshipTypeSetting(settingName) ? previousRelationshipTypeSettings() : null;
     Response response = patchSetting(settingName, patch);
-    runAfterSaveHook(response);
     LegacyRelationshipTypeUpdate relationshipTypeUpdate =
         patchedRelationshipTypeUpdate(previous, response);
     synchronizeRelationshipTypes(
         relationshipTypeUpdate, uriInfo, securityContext, response.getStatusInfo().getFamily());
     return forResponse(response);
-  }
-
-  private static void runAfterSaveHook(Response response) {
-    if (response.getEntity() instanceof Settings saved) {
-      SettingsHooks.afterSave(saved);
-    }
   }
 
   private Response patchSetting(String settingName, JsonPatch patch) {

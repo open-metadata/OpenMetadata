@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-15 (initial)
 - **Deciders:** Shreyansh Verma
-- **Guard:** `SystemResourceIT.settingsHookRefusalStoresNothingOnPutAndPatch`, `SystemResourceIT.settingsHookRefusalStoresNothingOnGlossaryTermRelationPatch`, `SettingsHooksTest.afterSaveFailureIsLoggedWithTheTypeAndDoesNotPropagate`
+- **Guard:** `SystemResourceIT.settingsHookRefusalStoresNothingOnPutAndPatch`, `SystemResourceIT.settingsHookRefusalStoresNothingOnGlossaryTermRelationPatch`, `SystemResourceIT.settingsHooksRunOnGlossaryTermRelationTypeEndpoints`, `SettingsHooksTest.afterSaveFailureIsLoggedWithTheTypeAndDoesNotPropagate`
 - **Related:** open-metadata/openmetadata-collate#9386, ADR:2026-12-10-a-context-health-fix-is-a-metadata-update-task-on-the-custom-workflow
 
 ## Context
@@ -18,9 +18,14 @@ settings endpoints are the only write path, so the checks and the follow-up step
 
 - `SettingsHooks` is a registry of one `SettingsHook` per `SettingsType`. A later registration
   replaces an earlier one. Only Collate registers a hook today.
-- `validate` runs before the value is stored, on `PUT /v1/system/settings` and
-  `PATCH /v1/system/settings/{name}`. A `BadRequestException` refuses the write with a 400, and
-  nothing is stored.
+- `validate` runs before the value is stored on every administrator write:
+  - `PUT /v1/system/settings`;
+  - every PATCH, whichever endpoint it comes through: `PATCH /v1/system/settings/{name}`, the
+    glossary-term relation-type endpoints, and the single list-item patch.
+
+  A `BadRequestException` refuses the write with a 400, and nothing is stored. The PATCH paths
+  call both hooks inside `SystemRepository`, so an endpoint that patches a setting cannot skip
+  them.
 - `afterSave` runs after the value is stored and the settings cache is invalidated. A failure is
   logged with the settings type and never undoes the save.
 - Settings written by the server itself (startup defaults, search settings, MCP settings) do not

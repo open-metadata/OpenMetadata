@@ -601,6 +601,35 @@ public class SystemResourceIT {
   }
 
   @Test
+  void settingsHooksRunOnGlossaryTermRelationTypeEndpoints() throws Exception {
+    String settingsPath =
+        "/v1/system/settings/" + SettingsType.GLOSSARY_TERM_RELATION_SETTINGS.value();
+    String typesPath = settingsPath + "/relationTypes";
+    String name = "hookCheck" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode relationType = MAPPER.createObjectNode();
+    relationType.put("name", name).put("displayName", "Hook check").put("category", "associative");
+    JsonNode original = storedConfigValue(settingsPath);
+    RefusingHook refusing = new RefusingHook(settings -> true);
+    RefusingHook accepting = new RefusingHook(settings -> false);
+    try {
+      SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, refusing);
+      assertEquals(400, statusOf(() -> postJson(typesPath, relationType)));
+      assertEquals(original, storedConfigValue(settingsPath));
+      assertEquals(0, refusing.afterSaves.get());
+
+      SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, accepting);
+      postJson(typesPath, relationType);
+      assertEquals(1, accepting.afterSaves.get());
+    } finally {
+      SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, settings -> {});
+      SdkClients.adminClient()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.DELETE, typesPath + "/" + name, null, RequestOptions.builder().build());
+    }
+  }
+
+  @Test
   void contextHealthSettingsRoundTripAdminOnly() throws Exception {
     String path = "/v1/system/settings/" + SettingsType.CONTEXT_HEALTH_SETTINGS.value();
     String body =
@@ -688,6 +717,16 @@ public class SystemResourceIT {
         .executeForString(
             HttpMethod.PUT,
             "/v1/system/settings",
+            MAPPER.writeValueAsString(body),
+            RequestOptions.builder().build());
+  }
+
+  private static void postJson(String path, JsonNode body) throws Exception {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST,
+            path,
             MAPPER.writeValueAsString(body),
             RequestOptions.builder().build());
   }
