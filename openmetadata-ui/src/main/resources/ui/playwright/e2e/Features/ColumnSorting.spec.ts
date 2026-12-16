@@ -83,7 +83,7 @@ test.describe.serial('Table Column Sorting', () => {
       const columnsPromise = page.waitForResponse(
         (response) =>
           response.url().includes('/columns') &&
-          response.url().includes('sortBy=name')
+          response.url().includes('sortBy=displayName')
       );
 
       await page.getByTestId('sort-alphabetical').click();
