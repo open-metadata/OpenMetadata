@@ -17,6 +17,7 @@ import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StepValidation } from '../../../../../../generated/system/validationResponse';
 import { fetchOMStatus } from '../../../../../../rest/miscAPI';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import HealthCheckCard from './HealthCheckCard';
 import type { PlatformSettingsPageProps } from './PlatformSettings.types';
 import { SettingsSkeleton } from './SettingsFormLayout';
@@ -26,7 +27,12 @@ const HealthCheckSettings = ({
   onSetHeaderActions,
 }: Pick<PlatformSettingsPageProps, 'onSetHeaderActions'>) => {
   const { t } = useTranslation();
-  const { data: status, isLoading, reload } = useSettingsFetch(fetchOMStatus);
+  const {
+    data: status,
+    isLoading,
+    isFetchFailed,
+    reload,
+  } = useSettingsFetch(fetchOMStatus);
 
   const steps = useMemo(
     () =>
@@ -53,6 +59,14 @@ const HealthCheckSettings = ({
 
     return () => onSetHeaderActions(undefined);
   }, [isLoading, onSetHeaderActions, reload, t]);
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return <SettingsSkeleton rows={6} />;

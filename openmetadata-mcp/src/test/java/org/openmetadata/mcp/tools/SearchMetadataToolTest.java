@@ -151,12 +151,13 @@ class SearchMetadataToolTest {
                   Entity.getEntityByName(
                       Entity.TABLE, tableFqn, "owners,tags,columns", Include.ALL))
           .thenReturn(table);
-      JsonNode result =
-          JsonUtils.valueToTree(
-              searchMetadataTool.execute(authorizer, securityContext, Map.of("query", "*")));
+      Map<String, Object> raw =
+          searchMetadataTool.execute(authorizer, securityContext, Map.of("query", "*"));
+      JsonNode result = JsonUtils.valueToTree(raw);
       assertEquals(
           authorized ? "Column details" : "", result.at("/results/0/description").asText());
       assertEquals(authorized ? "check" : "check [MASKED]", result.at("/results/0/name").asText());
+      ToolOutputSchemas.assertMatchesOutputSchema("search_metadata", raw);
     }
   }
 

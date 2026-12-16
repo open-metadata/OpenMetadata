@@ -1,7 +1,7 @@
 # Children see a parent's change: derived task assignees follow it, and workflows can start on it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes) · v3 2026-12-11 (no option: every workflow that listens to updates starts on inherited changes; decided assets are never reopened; the refresh runs as a background job)
+- **Revisions:** v1 2026-12-09 (initial) · v2 2026-12-09 (opt-in: workflows start on inherited changes) · v3 2026-12-11 (no option: every workflow that listens to updates starts on inherited changes; decided assets are never reopened; the refresh runs as a background job) · v4 2026-12-15 (a move restarts children's workflows only for the inherited fields whose value it changes)
 - **Deciders:** Ram Narayan Balaji
 - **Guard:** `DerivedTaskAssigneesIT`, `DerivedAssigneesTest`,
   `ParentChangeTest`, `InheritedFieldsTest`, `InheritedChangeFanOutTest`
@@ -96,9 +96,16 @@ have left.
    - **Which fields, which children.** Repositories apply inheritance in code, so
      `InheritedFields` declares it once (child type → parent type → fields), guarded by an
      integration test against real reads. A change reaches the types that inherit a changed field
-     directly or through the entities between them; a move reaches every field the children
-     inherit. Only inheritance along the FQN is reached; inheritance through links or
-     relationships (a test case from its table, a data product from its domain) is not.
+     directly or through the entities between them. A move reaches the fields the moved entity
+     holds differently under the parent it joined than under the one it left, both computed by its
+     repository's inheritance when the move's event is handled (`ParentChange`). A value of its
+     own that hides the parent's, such as its own owners, never counts, and a move that changes
+     none of them starts no workflow below, since nothing the children inherit changed. Every move
+     still refreshes the open tasks under the entity (item 1), which writes only what differs, so a
+     parent edited between the move and its handling is still followed. When the moved entity
+     cannot be read, the move reaches every field the children inherit. Only inheritance
+     along the FQN is reached; inheritance through links or relationships (a test case from its
+     table, a data product from its domain) is not.
    - **What a child sees.** A run carries an `InheritedChange` (parent and fields, small by
      design) instead of a version. `TriggeringChange` judges it in place of the entity's stored
      change: a field counts only while the child still takes it from that parent — references

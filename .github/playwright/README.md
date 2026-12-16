@@ -29,18 +29,20 @@ The plan JSON records `areas` (each with the files that selected it), `smoke`, `
 
 The generated map is not committed. `detect-changes` in `reusable-playwright-e2e.yml` runs `generate_playwright_impact_map.py` into `$RUNNER_TEMP`, passes it with `--generated-impact-map`, and uploads it with `selection.json` (what runs) and `plan.json` (the computed plan) as the `playwright-selection` artifact.
 
-### Shadow record: main pushes and the merge queue
+### What the merge queue runs, and what the daily run covers
 
-The repository does not use the merge queue (no `merge_group` run since 2026-11-03), so the shadow record comes from **pushes to main**. A push plans `github.event.before..HEAD` — `HEAD~1..HEAD` when `before` is the zero SHA or unreachable, full when neither range resolves — and always runs the full suite: `detect-changes` passes `--full-suite true` on push whatever `selection_mode` says. `playwright-summary` downloads `plan.json` from the `playwright-selection` artifact and writes `escapes: [...]` to its job summary — failed spec files outside the plan. Push runs of one branch supersede each other (the reusable's concurrency group cancels in progress), so only completed runs leave a record.
+`merge_group` plans from the candidate diff (`base_sha..head`). The repository variable `PLAYWRIGHT_SELECTION` sets the reusable's `selection_mode`:
 
-`merge_group`, if the queue is turned back on, plans from the candidate diff (`base_sha..head`). The repository variable `PLAYWRIGHT_SELECTION` sets the reusable's `selection_mode`:
+- `enforce` (set since 2026-12-16): the queue runs the plan. A spec outside a targeted plan first runs in the daily full run.
+- `shadow` (the default when the variable is unset): the queue runs the full suite and records the plan and its escapes (failed spec files outside the plan) in the `playwright-summary` job summary.
 
-- `shadow` (default, variable unset): the queue still runs the full suite and records the plan and escapes as push does.
-- `enforce`: the queue runs the plan. It is not wired to push; that is a later decision, once the push record shows no escapes.
+Go back to the full suite with `gh variable set PLAYWRIGHT_SELECTION --body shadow`; no code change is needed.
 
-Flip it with `gh variable set PLAYWRIGHT_SELECTION --body enforce` once the shadow summaries show no escapes, and back with `--body shadow`. `schedule` and `workflow_dispatch` with `full_suite` always run the full suite without a plan.
+Merges to main start no Playwright run. The full suite runs once a day on main (`schedule`, 02:30 UTC) and on `workflow_dispatch` with `full_suite`, both without a plan. A failure there, in the tests or in the setup before them, posts to #pw-health. A spec that fails there but not in the queue is a selection miss from one of that day's merges, a flaky test, or an environment change; for a miss, add the source path to the spec's area.
 
 `python3 .github/scripts/replay_playwright_selection.py -n 60` replays the last 60 merges to main and prints each one's tier, areas and selected count, and the reasons for full; run it weekly to see where the map needs work.
+
+`python3 .github/scripts/report_playwright_selection.py --since <date>` reads what selection recorded across real runs: for every completed `merge_group` run since the date, the plan's tier and size, the failed spec files and the escapes. It reads each failed run's shard results itself, so it does not depend on the in-run summary step. A failed run with no shard results — they expired (after 3 days), or the run failed before any test ran — shows `no results` and counts as unread, not clean, so run the report within 3 days of the runs it judges. Only `shadow` runs can show an escape. Check every escape it lists against the run's base: a spec already broken on main is not a selection miss.
 
 ## Local pre-merge runs
 

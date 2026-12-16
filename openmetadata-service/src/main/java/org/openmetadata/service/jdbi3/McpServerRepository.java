@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.ai.McpConnectionConfig;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.entity.services.McpService;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -42,6 +43,7 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
       "tools,resources,prompts,governanceMetadata,reviewers";
   private static final String SERVER_PATCH_FIELDS =
       "usedByApplications,tools,resources,prompts,governanceMetadata,reviewers";
+  private static final String CONNECTION_CONFIG = "connectionConfig";
 
   public McpServerRepository() {
     super(
@@ -83,6 +85,11 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
     updated.withService(original.getService());
   }
 
+  /**
+   * The connection is saved masked: its values are never used once saved, and a value never saved
+   * cannot be read back. Every save passes here, so it is masked before the change is recorded.
+   * ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
+   */
   @Override
   protected void validatePatch(McpServer original, McpServer updated, JsonPatch patch) {
     super.validatePatch(original, updated, patch);
@@ -94,6 +101,7 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
     if (mcpServer.getService() != null) {
       populateService(mcpServer);
     }
+    McpServerMasker.maskConnectionConfig(mcpServer.getConnectionConfig());
     AIAssetStatusSync.sync(mcpServer);
   }
 
@@ -127,7 +135,20 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
   @Override
   public EntityRepository<McpServer>.EntityUpdater getUpdater(
       McpServer original, McpServer updated, Operation operation, ChangeSource changeSource) {
-    return new McpServerUpdater(original, updated, operation);
+    // The stored server can still hold plaintext: a row an older server wrote during an upgrade,
+    // or one the entity cache kept across it (a PUT reads the original through the cache).
+    // Masking it, change descriptions included, keeps the recorded change and the previous
+    // version masked too. The connection as stored is kept for the comparison, so such a row still
+    // differs from its masked save and is rewritten. Soft delete and restore save a copy of the
+    // stored server that skipped prepare, so the server being saved is masked here too.
+    // ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
+    final McpConnectionConfig stored =
+        original.getConnectionConfig() == null
+            ? null
+            : JsonUtils.deepCopy(original.getConnectionConfig(), McpConnectionConfig.class);
+    McpServerMasker.mask(original);
+    McpServerMasker.mask(updated);
+    return new McpServerUpdater(original, updated, operation, stored);
   }
 
   @Override
@@ -173,8 +194,19 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
   }
 
   public class McpServerUpdater extends DirectConsumerUpdater {
+    private final McpConnectionConfig storedConnection;
+
     public McpServerUpdater(McpServer original, McpServer updated, Operation operation) {
+      this(original, updated, operation, original.getConnectionConfig());
+    }
+
+    McpServerUpdater(
+        McpServer original,
+        McpServer updated,
+        Operation operation,
+        McpConnectionConfig storedConnection) {
       super(original, updated, operation);
+      this.storedConnection = storedConnection;
     }
 
     @Override
@@ -186,8 +218,10 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
       recordChange(
           "developmentStage", original.getDevelopmentStage(), updated.getDevelopmentStage());
       recordChange("serverInfo", original.getServerInfo(), updated.getServerInfo(), true);
-      recordChange(
-          "connectionConfig", original.getConnectionConfig(), updated.getConnectionConfig(), true);
+      // Compared as stored, so a row still in plaintext records a change and is saved masked; the
+      // change itself is masked before anything keeps it.
+      recordChange(CONNECTION_CONFIG, connectionBefore(), updated.getConnectionConfig(), true);
+      McpServerMasker.maskChangeDescription(changeDescription);
       recordChange("capabilities", original.getCapabilities(), updated.getCapabilities(), true);
       recordChange("tools", original.getTools(), updated.getTools(), true);
       recordChange("resources", original.getResources(), updated.getResources(), true);
@@ -208,6 +242,32 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
       recordChange("sourceCode", original.getSourceCode(), updated.getSourceCode());
       recordChange("deploymentUrl", original.getDeploymentUrl(), updated.getDeploymentUrl());
       recordChange("documentation", original.getDocumentation(), updated.getDocumentation());
+    }
+
+    /**
+     * A patch of another field compares the connection too, so a row still in plaintext differs
+     * from its masked save and is rewritten even when the patch changes nothing.
+     */
+    @Override
+    protected boolean shouldCompare(final String fieldName) {
+      return CONNECTION_CONFIG.equals(fieldName) || super.shouldCompare(fieldName);
+    }
+
+    /**
+     * A session consolidation rebases original onto the pre-session version, and the save writes
+     * that version back as its history row, so it is masked like the request's own original.
+     */
+    @Override
+    protected McpServer getPreviousVersion(McpServer original) {
+      return McpServerMasker.mask(super.getPreviousVersion(original));
+    }
+
+    /**
+     * The stored connection belongs to this request's original only. Once a session consolidation
+     * has rebased original onto the pre-session version, the diff starts from that version's.
+     */
+    private McpConnectionConfig connectionBefore() {
+      return original == previous ? original.getConnectionConfig() : storedConnection;
     }
   }
 }

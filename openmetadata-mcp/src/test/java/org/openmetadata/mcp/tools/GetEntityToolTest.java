@@ -146,6 +146,7 @@ class GetEntityToolTest {
     assertEquals(fqn, result.get("fullyQualifiedName"));
     assertThat(castMap(result.get("content")).get("content")).isEqualTo("full article body");
     assertThat(result).doesNotContainKey("description");
+    ToolOutputSchemas.assertMatchesOutputSchema("get_entity_details", result);
   }
 
   @Test

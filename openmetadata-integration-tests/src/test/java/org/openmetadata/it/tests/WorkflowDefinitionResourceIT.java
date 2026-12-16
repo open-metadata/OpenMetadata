@@ -50,6 +50,7 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -89,6 +90,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junitpioneer.jupiter.RetryingTest;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -191,6 +193,7 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -218,9 +221,11 @@ import org.openmetadata.service.governance.workflows.elements.nodes.automatedTas
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.util.EntityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -6955,8 +6960,10 @@ public class WorkflowDefinitionResourceIT {
    * Two approvals waiting in parallel branches of one run belong to the same process. Closing one
    * ends that process, so the other approval cannot be decided any more and is closed with it.
    */
-  @Test
-  void test_closingOneOfParallelApprovalsClosesItsSibling(TestNamespace ns) throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void test_closingOneOfParallelApprovalsClosesItsSibling(
+      boolean statusChangeDuringReview, TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
     ensureWorkflowEventConsumerIsActive(client);
@@ -7034,13 +7041,52 @@ public class WorkflowDefinitionResourceIT {
                 tasks -> tasks.size() == 2);
     String workflowInstanceId = approvals.get(0).getWorkflowInstanceId().toString();
 
-    closeThroughApi(client, approvals.get(0));
-
+    Task first =
+        approvals.stream().filter(task -> flowableTaskCount(task) > 0).findFirst().orElseThrow();
+    Task sibling =
+        approvals.stream()
+            .filter(task -> !task.getId().equals(first.getId()))
+            .findFirst()
+            .orElseThrow();
+    if (statusChangeDuringReview) {
+      TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+      CompletableFuture<Void> statusChange;
+      try (TaskResolutionScope ignored = TaskResolutionScope.open(sibling.getId())) {
+        statusChange =
+            CompletableFuture.runAsync(
+                () ->
+                    tasks.executeInTransaction(
+                        () -> {
+                          tasks.closeApprovalTasksForEntity(
+                              tag.getEntityReference(), "admin", "Tag left review");
+                          return null;
+                        }));
+        await("the status change committed its cancellation")
+            .atMost(Duration.ofSeconds(30))
+            .until(
+                () ->
+                    client.tasks().get(first.getId().toString()).getStatus()
+                        == TaskEntityStatus.Cancelled);
+        assertEquals(
+            TaskEntityStatus.Open, client.tasks().get(sibling.getId().toString()).getStatus());
+        // The reviewer has completed the engine step and still has to record the decision.
+        tasks.resolveTask(
+            sibling,
+            new TaskResolution()
+                .withType(TaskResolutionType.Rejected)
+                .withResolvedBy(shared.USER1_REF)
+                .withResolvedAt(System.currentTimeMillis()),
+            shared.USER1.getName());
+      }
+      statusChange.get(1, TimeUnit.MINUTES);
+    } else {
+      closeThroughApi(client, first);
+    }
     assertTrue(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
-    assertTrue(listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData().isEmpty());
     assertEquals(
-        TaskEntityStatus.Cancelled,
-        client.tasks().get(approvals.get(1).getId().toString()).getStatus());
+        statusChangeDuringReview ? TaskEntityStatus.Rejected : TaskEntityStatus.Cancelled,
+        client.tasks().get(sibling.getId().toString()).getStatus());
+    assertTrue(listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData().isEmpty());
   }
 
   private Task closeThroughApi(OpenMetadataClient client, Task task) throws IOException {

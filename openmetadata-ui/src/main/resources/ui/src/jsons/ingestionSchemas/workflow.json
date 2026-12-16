@@ -848,7 +848,7 @@
                   "title": "Sample Data Count"
                 },
                 "classificationLanguage": {
-                  "description": "Language used for classification. Supported languages include: en (English).",
+                  "description": "Language used for auto classification recognizers. Use 'any' to run all recognizers regardless of their configured language, using each language's default model. For specific languages, only recognizers that support that language will be used, and an optional spaCy model override may be configured.",
                   "default": "en",
                   "title": "ClassificationLanguage",
                   "type": "string",
@@ -937,6 +937,13 @@
                     "yi",
                     "zu"
                   ]
+                },
+                "spacyModel": {
+                  "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment. Not supported when classificationLanguage is 'any'.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                  "maxLength": 128,
+                  "title": "spaCy Model"
                 }
               },
               "additionalProperties": false
@@ -1368,10 +1375,17 @@
                   "title": "Sample Data Rows Count"
                 },
                 "classificationLanguage": {
-                  "description": "Language to use for auto classification recognizers. Use 'any' to run all recognizers regardless of their configured language. For specific languages, only recognizers that support that language will be used.",
+                  "description": "Language to use for auto classification recognizers. Use 'any' to run all recognizers regardless of their configured language, using each language's default model. For specific languages, only recognizers that support that language will be used, and an optional spaCy model override may be configured.",
                   "$ref": "#/definitions/sourceConfig/properties/config/oneOf/5/properties/classificationLanguage",
                   "default": "en",
                   "title": "Classification Language"
+                },
+                "spacyModel": {
+                  "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment. Not supported when classificationLanguage is 'any'.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                  "maxLength": 128,
+                  "title": "spaCy Model"
                 }
               },
               "additionalProperties": false
@@ -1827,10 +1841,17 @@
                   "title": "Sample Data Rows Count"
                 },
                 "classificationLanguage": {
-                  "description": "Language to use for auto classification recognizers. Use 'any' to run all recognizers regardless of their configured language. For specific languages, only recognizers that support that language will be used.",
+                  "description": "Language to use for auto classification recognizers. Use 'any' to run all recognizers regardless of their configured language, using each language's default model. For specific languages, only recognizers that support that language will be used, and an optional spaCy model override may be configured.",
                   "$ref": "#/definitions/sourceConfig/properties/config/oneOf/5/properties/classificationLanguage",
                   "default": "en",
                   "title": "Classification Language"
+                },
+                "spacyModel": {
+                  "description": "Optional installed spaCy model package name to use instead of the default model for the selected classification language (for example, en_core_web_trf). Leave blank to use the language default. The model must already be installed in the ingestion environment. Not supported when classificationLanguage is 'any'.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                  "maxLength": 128,
+                  "title": "spaCy Model"
                 }
               },
               "additionalProperties": false
@@ -8306,9 +8327,26 @@
                         },
                         "usageLocation": {
                           "title": "Usage Location",
-                          "description": "Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia multi-regions are not yet in GA.",
+                          "description": "BigQuery location used for usage and profiler system metrics. Enter a multi-region such as `us` or `eu`, or the name of a single region.",
                           "type": "string",
                           "default": "us"
+                        },
+                        "systemMetricsJobProjectIds": {
+                          "title": "System Metrics Jobs Project IDs",
+                          "description": "Additional projects to query for BigQuery DML job history when collecting profiler system metrics. The billing project, or the profiled table's project when no billing project is configured, is always included.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "maxItems": 10
+                        },
+                        "systemMetricsLookbackDays": {
+                          "title": "System Metrics Lookback Days",
+                          "description": "Number of UTC calendar dates of BigQuery DML job history to collect for profiler system metrics, including the date the profiler run starts.",
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 30,
+                          "default": 2
                         },
                         "connectionOptions": {
                           "title": "Connection Options",

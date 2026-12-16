@@ -54,6 +54,18 @@ export const ASSET_FACETS: { field: string; labelKey: string }[] = [
 
 export const DEFAULT_ASSET_SORT = '_score';
 
+/**
+ * Large search fields no row or summary reads, e.g. the ~7KB vector
+ * `embedding` on every document. `columns` stays: the summary panel counts them.
+ */
+export const UNUSED_SOURCE_FIELDS = [
+  'embedding',
+  'testCaseResult',
+  'queries',
+  'columnNames',
+  'dataModel',
+];
+
 export const TASK_STATUS_OPTIONS = Object.values(TaskStatus);
 export const TASK_TYPE_OPTIONS = Object.values(TaskType);
 

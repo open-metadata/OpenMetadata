@@ -1,5 +1,7 @@
 package org.openmetadata.mcp.tools;
 
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,6 +49,7 @@ import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.util.ValidatorUtil;
 
 @Slf4j
 public class CommonUtils {
@@ -242,6 +245,29 @@ public class CommonUtils {
     return resolved;
   }
 
+  static List<EntityReference> readUserOrTeamReferences(Object raw, String parameter) {
+    List<?> values = listOrEmpty(JsonUtils.readOrConvertValues(raw, Object.class));
+    List<EntityReference> references = new ArrayList<>();
+    for (Object value : values) {
+      if (value instanceof String name) {
+        references.addAll(requireTeamsOrUsers(List.of(name), parameter));
+      } else {
+        EntityReference reference = JsonUtils.convertValue(value, EntityReference.class);
+        if (reference == null
+            || reference.getId() == null
+            || !(Entity.USER.equals(reference.getType())
+                || Entity.TEAM.equals(reference.getType()))) {
+          throw new IllegalArgumentException(
+              "Parameter '"
+                  + parameter
+                  + "' needs user or team names or references with 'id' and 'type'.");
+        }
+        references.add(reference);
+      }
+    }
+    return references;
+  }
+
   /**
    * The current owners whose names the caller named, for removals.
    *
@@ -308,6 +334,15 @@ public class CommonUtils {
       result = s;
     }
     return result;
+  }
+
+  static void rejectUnsupportedParameters(Map<String, Object> params, Set<String> supported) {
+    List<String> unsupported =
+        params.keySet().stream().filter(key -> !supported.contains(key)).sorted().toList();
+    if (!unsupported.isEmpty()) {
+      throw new IllegalArgumentException(
+          "Unsupported parameters: " + String.join(", ", unsupported));
+    }
   }
 
   public static Boolean parseBoolean(Object raw, String name) {
@@ -439,6 +474,26 @@ public class CommonUtils {
               .withTagFQN(tagFqn)
               .withSource(TagLabel.TagSource.CLASSIFICATION)
               .withLabelType(TagLabel.LabelType.MANUAL));
+    }
+    return tags;
+  }
+
+  static List<TagLabel> readTagLabels(Object raw) {
+    List<TagLabel> tags = new ArrayList<>();
+    for (Object value : listOrEmpty(JsonUtils.readOrConvertValues(raw, Object.class))) {
+      if (value == null) {
+        throw new IllegalArgumentException(
+            "Parameter 'tags' must contain tag label objects or tag FQNs");
+      }
+      TagLabel tag =
+          value instanceof String fqn
+              ? new TagLabel().withTagFQN(fqn)
+              : JsonUtils.convertValue(value, TagLabel.class);
+      String violations = ValidatorUtil.validate(tag);
+      if (violations != null) {
+        throw new IllegalArgumentException("Invalid tag label in parameter 'tags': " + violations);
+      }
+      tags.add(tag);
     }
     return tags;
   }
