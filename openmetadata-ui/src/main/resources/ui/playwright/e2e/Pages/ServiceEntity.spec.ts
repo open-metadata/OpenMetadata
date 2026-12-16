@@ -120,7 +120,10 @@ Object.entries(
     });
 
     // Not migrated: it also checks the home page's followed-entities widget,
-    // which reads the search index.
+    // which reads the search index. Its UI half is in
+    // src/test/browser/entity-matrix/ServiceFollowWidget.browser.test.tsx; the
+    // server half (a follow reaching the search document) has no Java IT for
+    // these types: EntityPageSearchIT's follow test covers data assets only.
     if (FollowSupportedServices.includes(entity.endpoint)) {
       /**
        * Tests follow and unfollow actions

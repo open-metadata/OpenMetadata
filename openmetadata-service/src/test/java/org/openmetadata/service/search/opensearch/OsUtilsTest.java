@@ -392,6 +392,9 @@ class OsUtilsTest {
           getLineageDirectionAggregationField(LineageDirection.DOWNSTREAM),
           request.aggregations().get("lineageAgg").terms().field());
       assertNotNull(request.postFilter());
+      assertEquals(
+          List.of("name.keyword", "fqnHash.keyword"),
+          request.sort().stream().map(sort -> sort.field().field()).toList());
     }
   }
 
