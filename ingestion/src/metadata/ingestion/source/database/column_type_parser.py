@@ -490,7 +490,7 @@ class ColumnTypeParser:
         return parts
 
     @staticmethod
-    def check_col_precision(datatype: str, col_raw_type: object) -> tuple[str, str] | None:
+    def check_col_precision(datatype: str, col_raw_type: object) -> tuple[str, ...] | None:
         """
         Method retuerns the precision details of column if available
         """

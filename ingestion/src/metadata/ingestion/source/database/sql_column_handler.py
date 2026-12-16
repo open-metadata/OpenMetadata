@@ -115,9 +115,11 @@ class SqlColumnHandlerMixin:
         col_type: str,
         col_data_length: str,
         arr_data_type: str,
-        precision: tuple[str, str] | None,
+        precision: tuple[str, ...] | None,
     ) -> str:
         if precision:
+            if len(precision) == 1:
+                return data_type_display if data_type_display else f"{col_type}({precision[0]})"
             return data_type_display if data_type_display else f"{col_type}({precision[0]},{precision[1]})"
         data_type_display = (
             f"{data_type_display}"
@@ -349,7 +351,8 @@ class SqlColumnHandlerMixin:
                 if precision:
                     # Precision and scale must be integer values
                     om_column.precision = int(precision[0])
-                    om_column.scale = int(precision[1])
+                    # NUMERIC(p) carries no scale; BigQuery and the SQL standard default it to 0
+                    om_column.scale = int(precision[1]) if len(precision) > 1 else 0
             else:
                 om_column = self._process_complex_col_type(column=column, parsed_string=parsed_string)
                 om_column.constraint = self._get_column_constraints(column, pk_columns, column_level_unique_constraints)
