@@ -134,6 +134,7 @@ import {
 } from './DataAssetsHeader.interface';
 import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
+import { TableUsageStrip } from './TableUsageStrip.component';
 
 const resolveEntityHeader = (
   isCustomizedView: boolean,
@@ -1169,6 +1170,10 @@ export const DataAssetsHeader = ({
           properties={headerProperties}
           onEntityHeaderChange={onEntityHeaderChange}
         />
+
+        {entityType === EntityType.TABLE && showsUsage && (
+          <TableUsageStrip usageSummary={(dataAsset as Table).usageSummary} />
+        )}
       </div>
 
       {renderFooterOverlays()}
