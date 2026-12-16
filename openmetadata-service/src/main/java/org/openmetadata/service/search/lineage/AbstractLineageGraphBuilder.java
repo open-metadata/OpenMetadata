@@ -18,6 +18,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -160,6 +161,47 @@ public abstract class AbstractLineageGraphBuilder implements LineageGraphExecuto
     }
     int toIndex = Math.min(from + size, list.size());
     return list.subList(from, toIndex);
+  }
+
+  /**
+   * Orders a node's upstream edges the way the downstream search sorts hits (lower-cased name, then
+   * fqnHash) and the UI lays them out, so a next page continues where the last one ended
+   * (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+   */
+  protected List<EsLineageData> sortUpstreamByName(List<EsLineageData> upstreamEntities) {
+    return upstreamEntities.stream()
+        .map(data -> Map.entry(childSortKey(fromFqn(data), fromFqnHash(data)), data))
+        .sorted(Map.Entry.comparingByKey())
+        .map(Map.Entry::getValue)
+        .toList();
+  }
+
+  /**
+   * The key a node's children are ordered by: lower-cased name, then fqnHash. The separator sorts
+   * below every character, so a name orders before any longer name it prefixes.
+   */
+  static String childSortKey(String fqn, String fqnHash) {
+    String hash = nullOrEmpty(fqnHash) ? FullyQualifiedName.buildHash(fqn) : fqnHash;
+    return entityNameOf(fqn) + '\u0000' + hash;
+  }
+
+  private static String fromFqn(EsLineageData data) {
+    String fqn = data.getFromEntity() == null ? null : data.getFromEntity().getFullyQualifiedName();
+    return fqn == null ? "" : fqn;
+  }
+
+  private static String fromFqnHash(EsLineageData data) {
+    return data.getFromEntity() == null ? null : data.getFromEntity().getFqnHash();
+  }
+
+  /** Lower-cased like the {@code name.keyword} normalizer the downstream search sorts on. */
+  static String entityNameOf(String fqn) {
+    String name = "";
+    if (!nullOrEmpty(fqn)) {
+      String[] parts = FullyQualifiedName.split(fqn);
+      name = FullyQualifiedName.unquoteName(parts[parts.length - 1]).toLowerCase(Locale.ROOT);
+    }
+    return name;
   }
 
   /**

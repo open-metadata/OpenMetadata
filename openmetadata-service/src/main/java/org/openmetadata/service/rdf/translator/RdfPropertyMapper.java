@@ -182,6 +182,9 @@ public class RdfPropertyMapper {
           OM_NS + "belongsToDomain",
           OM_NS + "domains",
           OM_NS + "hasDataProduct",
+          // Team membership from a user's teams and a team's users, which a write can empty.
+          OM_NS + "memberOf",
+          OM_NS + "hasMember",
           // Source provenance (translator only, not a hook)
           DCT_NS + "source",
           OM_NS + "sourceUrl",
