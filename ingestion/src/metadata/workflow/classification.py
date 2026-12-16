@@ -13,10 +13,11 @@ Workflow definition for the profiler
 """
 
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from contextvars import copy_context
 from logging import LogRecord
 from threading import get_ident
+from typing import TYPE_CHECKING, cast
 
 from metadata.generated.schema.entity.services.ingestionPipelines.status import StackTraceError
 from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificationPipeline import (
@@ -47,6 +48,9 @@ from metadata.sampler.processor import SamplerProcessor
 from metadata.utils.auto_classification_logging import AutoClassificationStage, auto_classification_logging, stage
 from metadata.utils.logger import profiler_logger
 from metadata.workflow.profiler import ProfilerWorkflow
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 logger = profiler_logger()
 
@@ -121,16 +125,14 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
         if (
             isinstance(source_config, DatabaseServiceAutoClassificationPipeline)
             and source_config.enableAutoClassification
-            and self.steps
-            and isinstance(self.steps[0], SamplerProcessor)
-            and all(isinstance(step, (Processor, Sink)) for step in self.steps[1:])
         ):
-            self._execute_with_sampling_prefetch(self.steps[0])
+            self._execute_with_sampling_prefetch(cast("SamplerProcessor", self.steps[0]))
         else:
             super().execute_internal()
 
     def _execute_with_sampling_prefetch(self, sampler: SamplerProcessor) -> None:
         original_metadata = sampler.metadata
+        downstream = cast("tuple[Processor | Sink, ...]", self.steps[1:])
         with ExitStack() as cleanup:
             sampling_metadata = create_ometa_client(
                 self.workflow_config.openMetadataServerConfig, user_agent=self._build_user_agent()
@@ -143,13 +145,11 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
             def main_thread_only(record: LogRecord) -> bool:
                 return record.thread == main_thread
 
-            for step in [self.source, *self.steps[1:]]:
+            for step in [self.source, *downstream]:
                 step._warning_handler.addFilter(main_thread_only)
                 cleanup.callback(step._warning_handler.removeFilter, main_thread_only)
-            records = iter(self.source.run())
-            if close := getattr(records, "close", None):
-                cleanup.callback(close)
-            pending = None
+            records = cast("Generator[Entity | None, None, None]", self.source.run())
+            cleanup.enter_context(closing(records))
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="classification-sampler") as executor:
 
                 def submit_next() -> Future[Entity | None] | None:
@@ -159,24 +159,13 @@ class AutoClassificationWorkflow(ProfilerWorkflow):
                         return None
                     return executor.submit(copy_context().run, self._sample_record, sampler, record)
 
-                try:
+                pending = submit_next()
+                while pending is not None:
+                    processed_record = pending.result()
                     pending = submit_next()
-                    while pending is not None:
-                        processed_record = pending.result()
-                        discovery_error = None
-                        try:
-                            pending = submit_next()
-                        except Exception as exc:
-                            pending = None
-                            discovery_error = exc
-                        for step in self.steps[1:]:
-                            if processed_record is not None and isinstance(step, (Processor, Sink)):
-                                processed_record = step.run(processed_record)
-                        if discovery_error is not None:
-                            raise discovery_error
-                finally:
-                    if pending is not None:
-                        pending.cancel()
+                    for step in downstream:
+                        if processed_record is not None:
+                            processed_record = step.run(processed_record)
 
     @staticmethod
     def _sample_record(sampler: SamplerProcessor, record: Entity | None) -> Entity | None:

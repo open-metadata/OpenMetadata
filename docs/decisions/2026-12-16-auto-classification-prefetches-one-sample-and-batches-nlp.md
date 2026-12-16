@@ -18,4 +18,4 @@ Tag analysis processes sample values in chunks of at most 50, parsing distinct u
 
 ## Consequences
 
-Sampling can overlap classification without sharing a catalog session or adding model copies. One next sample and at most 50 temporary NLP artifacts bound additional retained work. The chunk size limits inference memory while amortizing spaCy pipeline overhead. Shutdown waits for an active sampling query to finish because a Python thread cannot interrupt a running connector call.
+Sampling can overlap classification without sharing a catalog session or adding model copies. One next sample and at most 50 temporary NLP artifacts bound additional retained work. The chunk size limits inference memory while amortizing spaCy pipeline overhead. Fatal discovery errors propagate immediately and can leave the current sample unwritten. Shutdown waits for an active sampling query to finish because a Python thread cannot interrupt a running connector call.

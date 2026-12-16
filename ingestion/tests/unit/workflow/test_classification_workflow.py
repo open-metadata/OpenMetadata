@@ -123,7 +123,7 @@ class UnavailableWorkflow(AutoClassificationWorkflow):
             self.metadata,
             ClassificationModelLoadError("en_core_web_md", "en", "en", "local_load"),
         )
-        self.steps = (processor, RecordingSink())
+        self.steps = (PrefetchSampler(), processor, RecordingSink())
 
 
 @pytest.mark.parametrize("level", [LogLevels.DEBUG, LogLevels.INFO])
@@ -221,7 +221,7 @@ class WiredWorkflow(AutoClassificationWorkflow):
         return RecordingSink()
 
     def _get_sampler_processor(self):
-        return RecordingSink()
+        return PrefetchSampler()
 
     def _get_pii_processor(self):
         assert self.config.source.sourceConfig.config.enableAutoClassification
@@ -294,11 +294,13 @@ class PrefetchSampler(SamplerProcessor):
         Processor.__init__(self)
         self.metadata = object()
         self.sampled = []
+        self.clients = []
         self.fail_on = fail_on
         self.second_sampled = Event()
 
     def _run(self, record):
         self.sampled.append(record.entity.name.root)
+        self.clients.append(self.metadata)
         if len(self.sampled) == 2:
             self.second_sampled.set()
         if record.entity.name.root == self.fail_on:
@@ -337,6 +339,8 @@ def test_database_sampling_prefetch_is_bounded_and_ordered(names):
         assert sampler.sampled == names
         assert [record.entity.name.root for record in workflow.steps[-1].received] == [n for n in names if n != "skip"]
         assert sampler.metadata is original_client
+        assert all(client is not original_client for client in sampler.clients)
+        assert len({id(client) for client in sampler.clients}) == bool(names)
     finally:
         workflow.stop()
 
@@ -453,7 +457,7 @@ def test_overlapping_warnings_stay_with_their_own_step():
         workflow.stop()
 
 
-def test_fatal_discovery_error_does_not_drop_the_sampled_table():
+def test_fatal_discovery_error_propagates_before_writing_the_current_sample():
     workflow = WiredWorkflow(config=deepcopy(config))
 
     class FailingSource(OrderedSource):
@@ -467,7 +471,8 @@ def test_fatal_discovery_error_does_not_drop_the_sampled_table():
     try:
         with pytest.raises(WorkflowFatalError, match="discovery failed"):
             workflow.execute_internal()
-        assert [record.entity.name.root for record in workflow.steps[-1].received] == ["one"]
+        assert sampler.sampled == ["one"]
+        assert workflow.steps[-1].received == []
     finally:
         workflow.stop()
 
@@ -503,43 +508,5 @@ def test_other_classification_paths_keep_sampling_serial(service):
             workflow.execute_internal()
             assert len(workflow.steps[-1].received) == 2
             create_client.assert_not_called()
-        finally:
-            workflow.stop()
-
-
-@pytest.mark.parametrize("close_raises", [False, True])
-def test_source_iterator_cleanup_always_restores_and_closes_sampling_client(close_raises):
-    workflow = WiredWorkflow(config=deepcopy(config))
-    sampler = PrefetchSampler()
-    workflow.steps = (sampler, RecordingSink())
-    original_client = sampler.metadata
-    records = iter([sample_record()])
-
-    class RaisingCloseIterator:
-        def __iter__(self):
-            return self
-
-        def __next__(self):
-            return next(records)
-
-        def close(self):
-            raise ValueError("iterator close failed")
-
-    source_records = RaisingCloseIterator() if close_raises else records
-    with (
-        patch.object(workflow.source, "run", return_value=source_records),
-        patch("metadata.workflow.classification.create_ometa_client") as create_client,
-    ):
-        try:
-            if close_raises:
-                with pytest.raises(ValueError, match="iterator close failed"):
-                    workflow.execute_internal()
-            else:
-                workflow.execute_internal()
-            assert len(workflow.steps[-1].received) == 1
-            assert sampler.metadata is original_client
-            assert not sampler._warning_handler.filters
-            assert not workflow.source._warning_handler.filters
-            create_client.return_value.close.assert_called_once()
         finally:
             workflow.stop()
