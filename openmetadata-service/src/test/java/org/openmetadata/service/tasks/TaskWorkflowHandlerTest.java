@@ -525,6 +525,53 @@ class TaskWorkflowHandlerTest {
   }
 
   @Test
+  void testResolutionRefusesATaskANewerRunCancelledAfterTheRequestReadIt() {
+    UUID taskId = UUID.randomUUID();
+    UUID instanceId = UUID.randomUUID();
+    Task requested =
+        new Task()
+            .withId(taskId)
+            .withWorkflowInstanceId(instanceId)
+            .withStatus(TaskEntityStatus.Open)
+            .withType(TaskEntityType.RequestApproval);
+    Task superseded =
+        new Task()
+            .withId(taskId)
+            .withWorkflowInstanceId(instanceId)
+            .withStatus(TaskEntityStatus.Cancelled)
+            .withType(TaskEntityType.RequestApproval);
+
+    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
+    TaskRepository taskRepository = mock(TaskRepository.class);
+
+    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
+        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
+      when(taskRepository.findCommittedTask(taskId)).thenReturn(superseded);
+
+      TaskStateConflictException exception =
+          assertThrows(
+              TaskStateConflictException.class,
+              () ->
+                  TaskWorkflowHandler.getInstance()
+                      .resolveTask(
+                          requested,
+                          "approve",
+                          TaskResolutionType.Approved,
+                          null,
+                          null,
+                          null,
+                          "alice"));
+
+      assertTrue(exception.getMessage().contains("already in status 'Cancelled'"));
+      verify(workflowHandler, never()).resolveTask(any(UUID.class), any());
+      verify(taskRepository, never())
+          .resolveTask(any(), any(TaskResolution.class), any(), anyString(), any());
+    }
+  }
+
+  @Test
   void testRunningWorkflowRefusesToCloseATaskItHasNotFinishedCreating() {
     UUID taskId = UUID.randomUUID();
     UUID instanceId = UUID.randomUUID();

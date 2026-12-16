@@ -539,6 +539,49 @@ describe('SingleColumnProfile', () => {
       expect(screen.getByTestId('custom-metric-graphs')).toBeInTheDocument();
     });
 
+    it('shows the summary and test cards for a nested STRUCT child column', async () => {
+      render(
+        <SingleColumnProfile
+          activeColumnFqn="db.schema.test_table.address.city"
+          tableDetails={{
+            ...mockTableDetails,
+            columns: [
+              {
+                name: 'address',
+                dataType: 'STRUCT' as DataType,
+                fullyQualifiedName: 'db.schema.test_table.address',
+                children: [
+                  {
+                    name: 'city',
+                    dataType: 'VARCHAR' as DataType,
+                    fullyQualifiedName: 'db.schema.test_table.address.city',
+                  },
+                ],
+              },
+            ],
+          }}
+        />
+      );
+
+      expect(await screen.findByTestId('column-summary')).toBeInTheDocument();
+      expect(screen.getByTestId('column-test-total')).toBeInTheDocument();
+    });
+
+    it('falls back to the context table columns when the column is not on the loaded page', async () => {
+      mockUseTableProfiler.mockReturnValue({
+        ...defaultTableProfilerContext,
+        table: mockTableDetails,
+      });
+      render(
+        <SingleColumnProfile
+          {...defaultProps}
+          tableDetails={{ ...mockTableDetails, columns: [] }}
+        />
+      );
+
+      expect(await screen.findByTestId('column-summary')).toBeInTheDocument();
+    });
+
     it('should render histogram section when histogram data is available', async () => {
       render(<SingleColumnProfile {...defaultProps} />);
 

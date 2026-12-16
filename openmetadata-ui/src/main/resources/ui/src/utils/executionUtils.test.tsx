@@ -14,7 +14,7 @@
 import { MenuOptions } from '../constants/execution.constants';
 import { StatusType, Task } from '../generated/entity/data/pipeline';
 import { TreeNode } from '../interface/tree.interface';
-import { formatDuration } from './date-time/DateTimeUtils';
+import { formatDateTime, formatDuration } from './date-time/DateTimeUtils';
 import {
   buildCompleteTree,
   getTableViewData,
@@ -88,6 +88,30 @@ describe('getTableViewData', () => {
 
     expect(rows?.[0].duration).toBe(formatDuration(2000));
     expect(rows?.[1].duration).toBe(formatDuration(90000));
+  });
+
+  it('dates a run by when it started, not by its logical-date key', () => {
+    const logicalDate = 1704067200000;
+    const startedAt = 1765843200000;
+    const rows = getTableViewData([
+      {
+        timestamp: logicalDate,
+        startTime: startedAt,
+        executionStatus: StatusType.Failed,
+        taskStatus: [{ name: 'backfill', executionStatus: StatusType.Failed }],
+      },
+      {
+        timestamp: logicalDate,
+        executionStatus: StatusType.Successful,
+        taskStatus: [
+          { name: 'legacy', executionStatus: StatusType.Successful },
+        ],
+      },
+    ]);
+
+    expect(rows?.[0].timestamp).toBe(formatDateTime(startedAt));
+    expect(rows?.[0].key).toBe(logicalDate);
+    expect(rows?.[1].timestamp).toBe(formatDateTime(logicalDate));
   });
 });
 

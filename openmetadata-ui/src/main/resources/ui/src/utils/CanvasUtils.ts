@@ -704,6 +704,9 @@ function drawEdgeArrowMarker(
   );
 }
 
+/** The colour drawEdgesForExport strokes every edge and arrow in, as [r, g, b]. */
+export const EXPORT_EDGE_RGB = [177, 177, 183] as const;
+
 export function drawEdgesForExport(
   edges: Edge[],
   nodeMap: Map<string, Node>,
@@ -746,7 +749,7 @@ export function drawEdgesForExport(
     }
 
     const isColumnLineage = edge.data?.isColumnLineage ?? false;
-    const strokeColor = 'rgb(177, 177, 183)';
+    const strokeColor = `rgb(${EXPORT_EDGE_RGB.join(', ')})`;
 
     ctx.strokeStyle = strokeColor;
     ctx.lineWidth = isColumnLineage ? 1 : 2;
