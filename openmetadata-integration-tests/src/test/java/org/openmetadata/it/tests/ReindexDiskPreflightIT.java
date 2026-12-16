@@ -31,6 +31,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.OrphanedIndexCleaner;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.IndexJobStatus;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchClusterMetrics;
 import org.openmetadata.service.search.fitness.ReindexDiskPreflight;
 
 /**
@@ -50,6 +51,17 @@ public class ReindexDiskPreflightIT {
     assertTrue(refusal.isPresent(), "any node with data passes a 0.001% watermark");
     assertTrue(refusal.get().startsWith("Not enough search disk to reindex: node "), refusal.get());
     assertTrue(refusal.get().contains("table_search_index"), refusal.get());
+  }
+
+  /** AutoTune bounds bulks by what this reads; ADR:2026-12-16-autotune-respects-indexing-pressure-and-small-pods. */
+  @Test
+  void theClusterReportsTheIndexingPressureAutoTuneBoundsBulksBy() {
+    SearchClusterMetrics.WriteCapacity capacity =
+        SearchClusterMetrics.readWriteCapacity(Entity.getSearchRepository().getSearchClient());
+
+    assertTrue(capacity.dataNodes() >= 1, "capacity: " + capacity);
+    assertTrue(capacity.minIndexingPressureBytes() > 0, "capacity: " + capacity);
+    assertTrue(capacity.inFlightBudgetBytes() > 0, "capacity: " + capacity);
   }
 
   @Test

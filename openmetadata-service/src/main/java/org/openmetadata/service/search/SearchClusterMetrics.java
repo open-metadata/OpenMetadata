@@ -8,8 +8,8 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
-import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
+import org.openmetadata.service.search.fitness.SearchRestProbe;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 
 @Slf4j
@@ -86,7 +86,7 @@ public class SearchClusterMetrics {
    * shrinks by N/(N+1) on a small cluster, where each node also carries a larger share of the
    * replica bytes.
    */
-  record WriteCapacity(int dataNodes, long minIndexingPressureBytes) {
+  public record WriteCapacity(int dataNodes, long minIndexingPressureBytes) {
     static final WriteCapacity UNKNOWN = new WriteCapacity(0, 0);
 
     long inFlightBudgetBytes() {
@@ -155,25 +155,14 @@ public class SearchClusterMetrics {
     return new BulkShape(payload, concurrent);
   }
 
-  static WriteCapacity readWriteCapacity(SearchClient client) {
-    try {
-      SearchClient.RawSearchResponse response =
-          client.rawSearchRequest(
-              "GET",
-              "/_nodes/stats/jvm,indexing_pressure?filter_path=nodes.*.roles,"
-                  + "nodes.*.jvm.mem.heap_max_in_bytes,"
-                  + "nodes.*.indexing_pressure.memory.limit_in_bytes",
-              null);
-      if (response.statusCode() < 300 && response.body() != null) {
-        return WriteCapacity.parse(JsonUtils.readTree(response.body()));
-      }
-      LOG.warn(
-          "Could not read indexing pressure (HTTP {}); bulks are not bounded by it",
-          response.statusCode());
-    } catch (Exception e) {
-      LOG.warn("Could not read indexing pressure; bulks are not bounded by it: {}", e.getMessage());
+  /** The cluster's indexing-pressure capacity, or {@link WriteCapacity#UNKNOWN} if unreadable. */
+  public static WriteCapacity readWriteCapacity(SearchClient client) {
+    WriteCapacity capacity =
+        WriteCapacity.parse(new SearchRestProbe(client).get("/_nodes/stats/jvm,indexing_pressure"));
+    if (capacity.equals(WriteCapacity.UNKNOWN)) {
+      LOG.warn("Could not read the cluster's indexing pressure; bulks are not bounded by it");
     }
-    return WriteCapacity.UNKNOWN;
+    return capacity;
   }
 
   public static SearchClusterMetrics fetchClusterMetrics(
