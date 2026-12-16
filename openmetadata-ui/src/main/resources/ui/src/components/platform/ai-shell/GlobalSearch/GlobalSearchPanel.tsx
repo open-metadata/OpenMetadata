@@ -259,6 +259,19 @@ const GlobalSearchPanel = () => {
     setPreviewId(undefined);
   }, []);
 
+  // The picked suggestion's button unmounts once the query fills, so focus
+  // goes back to the input, caret at the end, ready to refine or press Enter.
+  const pickSuggestion = useCallback(
+    (text: string) => {
+      changeQuery(text);
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.setSelectionRange(text.length, text.length);
+      });
+    },
+    [changeQuery]
+  );
+
   /** Clear starts the search over: text, tab, filters, sort and preview. */
   const resetSearch = useCallback(() => {
     setQuery('');
@@ -552,7 +565,7 @@ const GlobalSearchPanel = () => {
                   isOpen
                   searchText={trimmed}
                   setIsOpen={noop}
-                  onSearchTextUpdate={changeQuery}
+                  onSearchTextUpdate={pickSuggestion}
                 />
               </Box>
             ) : (
