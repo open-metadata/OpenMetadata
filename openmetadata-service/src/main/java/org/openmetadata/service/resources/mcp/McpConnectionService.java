@@ -80,15 +80,17 @@ public class McpConnectionService {
         page(
             merge(
                 connections.listLiveGrants(System.currentTimeMillis()),
-                connections.listCallGroups(
-                    McpAppConstants.MCP_APP_NAME,
-                    AppExtension.ExtensionType.LIMITS.toString(),
-                    from,
-                    to)),
+                callGroups(connections, from, to)),
             limit,
             offset);
     describeCallers(page.getData(), connections);
     return page;
+  }
+
+  private static List<CallGroup> callGroups(
+      final McpConnectionDAO connections, final long from, final long to) {
+    return connections.listCallGroups(
+        McpAppConstants.MCP_APP_NAME, AppExtension.ExtensionType.LIMITS.toString(), from, to);
   }
 
   public void revokeUser(final String userName) {
@@ -168,19 +170,24 @@ public class McpConnectionService {
       final List<McpConnection> rows, final McpConnectionDAO connections) {
     final List<McpConnection> callers =
         rows.stream().filter(row -> row.getKind() != ConnectionKind.O_AUTH).toList();
-    final Map<String, UserFacts> facts =
-        connections
-            .listUserFacts(
-                callers.stream().map(McpConnection::getUserName).distinct().toList(),
-                TokenType.PERSONAL_ACCESS_TOKEN.value(),
-                Entity.USER,
-                Entity.BOT,
-                Relationship.CONTAINS.ordinal())
-            .stream()
-            .collect(
-                Collectors.toMap(
-                    fact -> normalized(fact.userName()), Function.identity(), (a, b) -> a));
+    final Map<String, UserFacts> facts = factsByName(callers, connections);
     callers.forEach(row -> describe(row, facts.get(normalized(row.getUserName()))));
+  }
+
+  /** Facts per lower-cased user name: one row may keep a spelling the account does not use. */
+  private static Map<String, UserFacts> factsByName(
+      final List<McpConnection> callers, final McpConnectionDAO connections) {
+    return connections
+        .listUserFacts(
+            callers.stream().map(row -> normalized(row.getUserName())).distinct().toList(),
+            TokenType.PERSONAL_ACCESS_TOKEN.value(),
+            Entity.USER,
+            Entity.BOT,
+            Relationship.CONTAINS.ordinal())
+        .stream()
+        .collect(
+            Collectors.toMap(
+                fact -> normalized(fact.userName()), Function.identity(), (a, b) -> a));
   }
 
   /** A user that no longer exists stays Unknown, with no token to revoke. */

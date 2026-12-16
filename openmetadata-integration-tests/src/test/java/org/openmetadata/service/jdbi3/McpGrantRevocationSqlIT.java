@@ -29,8 +29,10 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.awaitility.Awaitility;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
@@ -235,7 +237,7 @@ class McpGrantRevocationSqlIT {
       revokeWaiting.countDown();
       issuing.get(10, TimeUnit.SECONDS);
       revoking.get(10, TimeUnit.SECONDS);
-    } catch (Exception exception) {
+    } catch (InterruptedException | ExecutionException | TimeoutException exception) {
       throw new AssertionError(
           "A user's revoke must wait for issuance on their clients", exception);
     }

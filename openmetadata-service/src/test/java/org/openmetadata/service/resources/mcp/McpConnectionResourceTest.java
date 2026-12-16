@@ -20,7 +20,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -46,7 +45,7 @@ class McpConnectionResourceTest {
 
   @BeforeEach
   void setUp() {
-    CollectionDAO collections = mock(CollectionDAO.class);
+    final CollectionDAO collections = mock(CollectionDAO.class);
     when(collections.mcpConnectionDAO()).thenReturn(connections);
     when(context.getUserPrincipal()).thenReturn(() -> "admin");
     doThrow(new IllegalStateException("MCP OAuth client no longer exists"))
@@ -59,10 +58,10 @@ class McpConnectionResourceTest {
 
   @Test
   void onlyAnAdminCanListOrRevoke() {
-    Authorizer authorizer = mock(Authorizer.class);
-    McpConnectionService service = mock(McpConnectionService.class);
+    final Authorizer authorizer = mock(Authorizer.class);
+    final McpConnectionService service = mock(McpConnectionService.class);
     doThrow(new AuthorizationException("forbidden")).when(authorizer).authorizeAdmin(context);
-    McpConnectionResource forbidden = new McpConnectionResource(authorizer, service);
+    final McpConnectionResource forbidden = new McpConnectionResource(authorizer, service);
 
     assertThatThrownBy(() -> forbidden.list(context, null, null, 25, 0))
         .isInstanceOf(AuthorizationException.class);
@@ -84,11 +83,24 @@ class McpConnectionResourceTest {
   void listsTheWindowAskedFor() {
     when(connections.listLiveGrants(anyLong()))
         .thenReturn(List.of(new McpConnectionDAO.LiveGrant("alice", "client-1", "Claude", 1, 2)));
+    // Calls come back only for the window asked for, so a dropped window shows as a missing row.
+    when(connections.listCallGroups(anyString(), eq("limits"), eq(100L), eq(200L)))
+        .thenReturn(List.of(new McpConnectionDAO.CallGroup("bob", "Cursor", 120, 180, 3)));
 
-    var page = resource.list(context, 100L, 200L, 25, 0);
+    final var page = resource.list(context, 100L, 200L, 25, 0);
+    final McpConnection bob =
+        page.getData().stream()
+            .filter(row -> "bob".equals(row.getUserName()))
+            .findFirst()
+            .orElseThrow();
 
-    assertThat(page.getData()).extracting(McpConnection::getUserName).containsExactly("alice");
-    verify(connections).listCallGroups(anyString(), eq("limits"), eq(100L), eq(200L));
+    assertThat(page.getData())
+        .extracting(McpConnection::getUserName)
+        .containsExactlyInAnyOrder("alice", "bob");
+    assertThat(bob.getClientName()).isEqualTo("Cursor");
+    assertThat(bob.getCalls()).isEqualTo(3);
+    assertThat(bob.getConnectedSince()).isEqualTo(120L);
+    assertThat(bob.getLastUsed()).isEqualTo(180L);
   }
 
   @Test

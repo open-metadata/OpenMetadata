@@ -94,13 +94,26 @@ public interface McpConnectionDAO {
    * For the given users: whether each is a bot, the bot owning it (a bot's name need not match its
    * user's), and whether it still holds a token of the type.
    */
-  @SqlQuery(
-      "SELECT u.name AS user_name, u.isBot AS is_bot, b.name AS bot_name, EXISTS ("
-          + "SELECT 1 FROM user_tokens t WHERE t.userId = u.id AND t.tokenType = :tokenType) "
-          + "AS holds_tokens FROM user_entity u "
-          + "LEFT JOIN entity_relationship r ON r.toId = u.id AND r.toEntity = :userEntity "
-          + "AND r.fromEntity = :botEntity AND r.relation = :relation "
-          + "LEFT JOIN bot_entity b ON b.id = r.fromId WHERE u.name IN (<userNames>)")
+  // Callers pass lower-cased names; Postgres compares in lower case, MySQL's collation already
+  // does.
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT u.name AS user_name, u.isBot AS is_bot, b.name AS bot_name, EXISTS ("
+              + "SELECT 1 FROM user_tokens t WHERE t.userId = u.id AND t.tokenType = :tokenType) "
+              + "AS holds_tokens FROM user_entity u "
+              + "LEFT JOIN entity_relationship r ON r.toId = u.id AND r.toEntity = :userEntity "
+              + "AND r.fromEntity = :botEntity AND r.relation = :relation "
+              + "LEFT JOIN bot_entity b ON b.id = r.fromId WHERE u.name IN (<userNames>)",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT u.name AS user_name, u.isBot AS is_bot, b.name AS bot_name, EXISTS ("
+              + "SELECT 1 FROM user_tokens t WHERE t.userId = u.id AND t.tokenType = :tokenType) "
+              + "AS holds_tokens FROM user_entity u "
+              + "LEFT JOIN entity_relationship r ON r.toId = u.id AND r.toEntity = :userEntity "
+              + "AND r.fromEntity = :botEntity AND r.relation = :relation "
+              + "LEFT JOIN bot_entity b ON b.id = r.fromId WHERE LOWER(u.name) IN (<userNames>)",
+      connectionType = POSTGRES)
   @RegisterRowMapper(UserFactsMapper.class)
   List<UserFacts> listUserFacts(
       @BindList(value = "userNames", onEmpty = BindList.EmptyHandling.NULL_STRING)

@@ -40,7 +40,7 @@ class McpConnectionServiceTest {
 
   @Test
   void anOAuthRowShowsItsSignInAndLastRefreshButNoCalls() {
-    McpConnection row =
+    final McpConnection row =
         McpConnectionService.merge(
                 List.of(ALICE_ON_CLAUDE),
                 List.of(new CallGroup("alice", "Claude Desktop", 2_000L, 9_000L, 4)))
@@ -58,7 +58,7 @@ class McpConnectionServiceTest {
 
   @Test
   void twoSpellingsOfOneUsersGrantOnAClientAreOneRow() {
-    List<McpConnection> rows =
+    final List<McpConnection> rows =
         McpConnectionService.merge(
             List.of(
                 new LiveGrant("Alice", "client-1", "Claude", 3_000L, 4_000L),
@@ -72,7 +72,7 @@ class McpConnectionServiceTest {
 
   @Test
   void callsOfOneUserAndClientLabelAddUpAcrossSpellings() {
-    McpConnection row =
+    final McpConnection row =
         McpConnectionService.merge(
                 List.of(),
                 List.of(
@@ -87,12 +87,12 @@ class McpConnectionServiceTest {
 
   @Test
   void rowsAreOrderedByWhenTheyWereLastSeenAndPagedWithTheirTotal() {
-    List<McpConnection> rows =
+    final List<McpConnection> rows =
         McpConnectionService.merge(
             List.of(ALICE_ON_CLAUDE, new LiveGrant("bob", "client-2", "Cursor", 1L, 9_000L)),
             List.of(new CallGroup("carol", "VS Code", 1L, 7_000L, 1)));
 
-    McpConnectionList page = McpConnectionService.page(rows, 2, 1);
+    final McpConnectionList page = McpConnectionService.page(rows, 2, 1);
 
     assertThat(page.getPaging().getTotal()).isEqualTo(3);
     assertThat(page.getData())
@@ -103,7 +103,7 @@ class McpConnectionServiceTest {
 
   @Test
   void aCallerIsABotRowLinkedToItsOwnBotOrAPersonWithOrWithoutTokens() throws Exception {
-    McpConnectionDAO connections = mock(McpConnectionDAO.class);
+    final McpConnectionDAO connections = mock(McpConnectionDAO.class);
     when(connections.listCallGroups(anyString(), anyString(), anyLong(), anyLong()))
         .thenReturn(
             List.of(
@@ -117,10 +117,10 @@ class McpConnectionServiceTest {
                 new UserFacts("ingestion-bot", true, "ingestion-bot-entity", false),
                 new UserFacts("bob", false, null, true),
                 new UserFacts("carol", false, null, false)));
-    CollectionDAO collections = mock(CollectionDAO.class);
+    final CollectionDAO collections = mock(CollectionDAO.class);
     when(collections.mcpConnectionDAO()).thenReturn(connections);
 
-    List<McpConnection> rows =
+    final List<McpConnection> rows =
         new McpConnectionService(collections, mock(McpGrantTransaction.class))
             .list(0L, 100L, 25, 0)
             .getData();

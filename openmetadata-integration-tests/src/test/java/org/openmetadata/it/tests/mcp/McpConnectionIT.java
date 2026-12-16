@@ -140,13 +140,13 @@ class McpConnectionIT extends McpTestBase {
     }
   }
 
-  private static User createUser(String name) {
+  private static User createUser(final String name) {
     return SdkClients.adminClient()
         .users()
         .create(new CreateUser().withName(name).withEmail(name + "@test.openmetadata.org"));
   }
 
-  private Client register(String name) throws Exception {
+  private Client register(final String name) throws Exception {
     final Map<String, Object> registration =
         Map.of(
             "client_name", name,
@@ -171,7 +171,7 @@ class McpConnectionIT extends McpTestBase {
   }
 
   /** A grant as a sign-in stores it, then a refresh for a real access token on that client. */
-  private String signIn(Client client, String userName) throws Exception {
+  private String signIn(final Client client, final String userName) throws Exception {
     final String refreshToken = UUID.randomUUID().toString();
     final long expiresAt = System.currentTimeMillis() + Duration.ofDays(1).toMillis();
     new OAuthTokenRepository()
@@ -200,12 +200,12 @@ class McpConnectionIT extends McpTestBase {
     return OBJECT_MAPPER.readTree(response.body()).get("access_token").asText();
   }
 
-  private void callTool(String token) throws Exception {
+  private void callTool(final String token) throws Exception {
     executeMcpRequest(
         McpTestUtils.createSearchMetadataToolCall("connections", 1, "table"), "Bearer " + token);
   }
 
-  private int mcpStatus(String token) throws Exception {
+  private int mcpStatus(final String token) throws Exception {
     return HTTP_CLIENT
         .send(
             HttpRequest.newBuilder()
@@ -228,7 +228,7 @@ class McpConnectionIT extends McpTestBase {
     return OBJECT_MAPPER.readTree(response.body()).get("data");
   }
 
-  private static HttpResponse<String> revoke(String path) throws Exception {
+  private static HttpResponse<String> revoke(final String path) throws Exception {
     return deleteResponse("mcp/connections/" + path, authToken);
   }
 
