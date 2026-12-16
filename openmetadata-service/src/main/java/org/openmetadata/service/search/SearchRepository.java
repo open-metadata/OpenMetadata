@@ -520,6 +520,34 @@ public class SearchRepository {
    */
   private final Map<String, String> activeStagedIndices = new ConcurrentHashMap<>();
 
+  /**
+   * The staged indexes the running reindex records in its job, as last read by this server's
+   * {@code StagedIndexRoutingRefresher}, keyed like {@link #activeStagedIndices}. Every server
+   * writes to them, not only the one coordinating the run. A snapshot older than {@link
+   * #CLUSTER_STAGED_TTL_MILLIS} is ignored, so a server that can no longer read the job stops
+   * writing to indexes that may be gone. Bounded by the number of entity types.
+   * ADR:2026-12-16-live-writes-reach-both-the-live-and-the-staged-index-on-every-server
+   */
+  private volatile ClusterStagedIndices clusterStagedIndices = ClusterStagedIndices.NONE;
+
+  static final long CLUSTER_STAGED_TTL_MILLIS = 30_000;
+
+  /**
+   * Staged indexes this server unregistered after promoting or dropping them. The job still lists
+   * them until the run ends, so without this the cluster-wide snapshot would send writes back to an
+   * index that is now live under another name, or deleted. Bounded: a run has one per entity type.
+   */
+  private final Cache<String, Boolean> retiredStagedIndices =
+      Caffeine.newBuilder().maximumSize(512).build();
+
+  record ClusterStagedIndices(Map<String, String> byCanonical, long readAt) {
+    static final ClusterStagedIndices NONE = new ClusterStagedIndices(Map.of(), 0);
+
+    Map<String, String> current(long now) {
+      return now - readAt <= CLUSTER_STAGED_TTL_MILLIS ? byCanonical : Map.of();
+    }
+  }
+
   private final String language;
 
   @Getter @Setter public SearchIndexFactory searchIndexFactory = new SearchIndexFactory();
@@ -1141,6 +1169,7 @@ public class SearchRepository {
     if (canonical == null) {
       return;
     }
+    retiredStagedIndices.put(stagedIndex, Boolean.TRUE);
     if (activeStagedIndices.remove(canonical, stagedIndex)) {
       LOG.info(
           "Cleared staged-index routing for canonical index '{}' (entity '{}', was '{}')",
@@ -1148,6 +1177,61 @@ public class SearchRepository {
           entityType,
           stagedIndex);
     }
+  }
+
+  /**
+   * Replaces the cluster-wide staged indexes with those the running reindex job records, as
+   * {@code entityType -> staged index}; an empty map when no reindex is running.
+   */
+  public void syncClusterStagedIndices(Map<String, String> stagedByEntityType) {
+    Map<String, String> byCanonical = new HashMap<>();
+    stagedByEntityType.forEach(
+        (entityType, staged) -> {
+          String canonical = canonicalIndexFor(entityType);
+          if (canonical != null
+              && staged != null
+              && staged.startsWith(canonical + "_rebuild_")
+              && retiredStagedIndices.getIfPresent(staged) == null) {
+            byCanonical.put(canonical, staged);
+          }
+        });
+    clusterStagedIndices =
+        new ClusterStagedIndices(Map.copyOf(byCanonical), System.currentTimeMillis());
+  }
+
+  private String stagedIndexFor(String canonicalIndexName) {
+    String staged = activeStagedIndices.get(canonicalIndexName);
+    return staged != null
+        ? staged
+        : clusterStagedIndices.current(System.currentTimeMillis()).get(canonicalIndexName);
+  }
+
+  private Set<String> allStagedIndices() {
+    Set<String> staged = new LinkedHashSet<>(activeStagedIndices.values());
+    staged.addAll(clusterStagedIndices.current(System.currentTimeMillis()).values());
+    return staged;
+  }
+
+  /**
+   * Every index a live write to this entity's index must reach: the canonical index, and the
+   * staged index a reindex is building for it, if any. Writing to both keeps search current while
+   * a long reindex runs, and keeps the write if the staged index is then dropped rather than
+   * promoted; a write to only one of them is lost from the other.
+   */
+  public List<String> getWriteIndexNames(IndexMapping indexMapping) {
+    if (indexMapping == null) {
+      return List.of();
+    }
+    return writeIndexesFor(indexMapping.getIndexName(clusterAlias));
+  }
+
+  /** {@link #getWriteIndexNames(IndexMapping)} for a resolved canonical index name. */
+  public List<String> writeIndexesFor(String canonicalIndexName) {
+    if (canonicalIndexName == null) {
+      return List.of();
+    }
+    String staged = stagedIndexFor(canonicalIndexName);
+    return staged == null ? List.of(canonicalIndexName) : List.of(canonicalIndexName, staged);
   }
 
   private String canonicalIndexFor(String entityType) {
@@ -1181,7 +1265,7 @@ public class SearchRepository {
     if (canonicalIndexName == null) {
       return null;
     }
-    String staged = activeStagedIndices.get(canonicalIndexName);
+    String staged = stagedIndexFor(canonicalIndexName);
     return staged != null ? staged : canonicalIndexName;
   }
 
@@ -1215,17 +1299,17 @@ public class SearchRepository {
    */
   public List<String> getWriteFanoutTargets(String aliasOrIndex) {
     if (aliasOrIndex == null) {
-      return new ArrayList<>(activeStagedIndices.values());
+      return new ArrayList<>(allStagedIndices());
     }
     List<String> targets = new ArrayList<>();
     targets.add(aliasOrIndex);
     if (isKnownCanonicalIndex(aliasOrIndex)) {
-      String staged = activeStagedIndices.get(aliasOrIndex);
+      String staged = stagedIndexFor(aliasOrIndex);
       if (staged != null) {
         targets.add(staged);
       }
     } else {
-      targets.addAll(activeStagedIndices.values());
+      targets.addAll(allStagedIndices());
     }
     return targets;
   }
@@ -1448,7 +1532,9 @@ public class SearchRepository {
       SearchIndex index =
           searchIndexFactory.buildIndex(entityType, withFieldsLoadedOnWrite(entityType, entity));
       String doc = JsonUtils.pojoToJson(index.buildSearchIndexDoc());
-      searchClient.createEntity(getWriteIndexName(indexMapping), entityId, doc);
+      for (String writeIndex : getWriteIndexNames(indexMapping)) {
+        searchClient.createEntity(writeIndex, entityId, doc);
+      }
 
       if (Entity.TABLE.equals(entityType)) {
         indexTableColumns((Table) entity);
@@ -1535,7 +1621,9 @@ public class SearchRepository {
 
     if (!docs.isEmpty()) {
       try {
-        searchClient.createEntities(getWriteIndexName(columnIndexMapping), docs);
+        for (String writeIndex : getWriteIndexNames(columnIndexMapping)) {
+          searchClient.createEntities(writeIndex, docs);
+        }
       } catch (Exception e) {
         LOG.error(
             "Issue bulk indexing columns for table [{}]: {}",
@@ -1557,7 +1645,7 @@ public class SearchRepository {
 
     try {
       searchClient.deleteEntityByFields(
-          List.of(getWriteIndexName(columnIndexMapping)),
+          getWriteIndexNames(columnIndexMapping),
           List.of(new ImmutablePair<>("table.id", table.getId().toString())));
     } catch (Exception e) {
       LOG.error(
@@ -1597,7 +1685,7 @@ public class SearchRepository {
       if (columnIndexMapping != null) {
         try {
           searchClient.deleteEntityByFields(
-              List.of(getWriteIndexName(columnIndexMapping)),
+              getWriteIndexNames(columnIndexMapping),
               List.of(new ImmutablePair<>(columnParentField, entity.getId().toString())));
         } catch (Exception e) {
           LOG.error(
@@ -1649,7 +1737,7 @@ public class SearchRepository {
       Pipeline loaded = PipelineExecutionIndex.withAccessFields(pipeline.getEntityReference());
       String pipelineId = loaded.getId().toString();
       searchClient.updateChildren(
-          List.of(getWriteIndexName(runIndex)),
+          getWriteIndexNames(runIndex),
           new ImmutablePair<>("pipelineId", pipelineId),
           new ImmutablePair<>(
               RESTAMP_RUNS_SCRIPT,
@@ -1682,7 +1770,7 @@ public class SearchRepository {
     }
     try {
       searchClient.updateChildren(
-          List.of(getWriteIndexName(runIndex)),
+          getWriteIndexNames(runIndex),
           "pipelineId",
           List.copyOf(byPipeline.keySet()),
           new ImmutablePair<>(RESTAMP_RUNS_SCRIPT, Map.of("byPipeline", byPipeline)));
@@ -1720,7 +1808,7 @@ public class SearchRepository {
     if (costIndex != null) {
       try {
         searchClient.updateChildren(
-            List.of(getWriteIndexName(costIndex)),
+            getWriteIndexNames(costIndex),
             new ImmutablePair<>("query.id", query.getId().toString()),
             new ImmutablePair<>(
                 RESTAMP_COST_RECORDS_SCRIPT, costRecordAccessFields(List.of(query.getId()))));
@@ -1749,7 +1837,7 @@ public class SearchRepository {
     if (costIndex != null) {
       try {
         searchClient.updateChildren(
-            List.of(getWriteIndexName(costIndex)),
+            getWriteIndexNames(costIndex),
             "query.id",
             queryIds.stream().map(UUID::toString).toList(),
             new ImmutablePair<>(RESTAMP_COST_RECORDS_SCRIPT, costRecordAccessFields(queryIds)));
@@ -1922,7 +2010,7 @@ public class SearchRepository {
 
       // Use updateChildren to efficiently update all columns for this table
       searchClient.updateChildren(
-          List.of(getWriteIndexName(columnIndexMapping)),
+          getWriteIndexNames(columnIndexMapping),
           new ImmutablePair<>("table.id", table.getId().toString()),
           new ImmutablePair<>(DEFAULT_UPDATE_SCRIPT, inheritedFields));
 
@@ -2035,7 +2123,9 @@ public class SearchRepository {
           return;
         }
 
-        searchClient.createEntities(getWriteIndexName(indexMapping), docs);
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.createEntities(writeIndex, docs);
+        }
 
         if (Entity.TABLE.equals(entityType)) {
           indexColumnsForTables(entities);
@@ -2054,7 +2144,7 @@ public class SearchRepository {
       return;
     }
 
-    String indexName = getWriteIndexName(columnIndexMapping);
+    List<String> indexNames = getWriteIndexNames(columnIndexMapping);
     List<Map<String, String>> allColumnDocs = new ArrayList<>();
 
     for (EntityInterface<?> entity : entities) {
@@ -2073,7 +2163,9 @@ public class SearchRepository {
           allColumnDocs.add(Collections.singletonMap(columnId, doc));
 
           if (allColumnDocs.size() >= COLUMN_BATCH_SIZE) {
-            searchClient.createEntities(indexName, allColumnDocs);
+            for (String indexName : indexNames) {
+              searchClient.createEntities(indexName, allColumnDocs);
+            }
             allColumnDocs.clear();
           }
         } catch (Exception e) {
@@ -2088,7 +2180,9 @@ public class SearchRepository {
 
     if (!allColumnDocs.isEmpty()) {
       try {
-        searchClient.createEntities(indexName, allColumnDocs);
+        for (String indexName : indexNames) {
+          searchClient.createEntities(indexName, allColumnDocs);
+        }
       } catch (Exception e) {
         LOG.error("Issue bulk indexing columns: {}", e.getMessage());
       }
@@ -2120,7 +2214,9 @@ public class SearchRepository {
         IndexMapping indexMapping = entityIndexMap.get(entityType);
         SearchIndex index = searchIndexFactory.buildIndex(entityType, entity);
         String doc = JsonUtils.pojoToJson(index.buildSearchIndexDoc());
-        searchClient.createTimeSeriesEntity(getWriteIndexName(indexMapping), entityId, doc);
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.createTimeSeriesEntity(writeIndex, entityId, doc);
+        }
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
             entityId,
@@ -2150,8 +2246,9 @@ public class SearchRepository {
         SearchIndex elasticSearchIndex =
             searchIndexFactory.buildIndex(entityType, entityTimeSeries);
         Map<String, Object> doc = elasticSearchIndex.buildSearchIndexDoc();
-        searchClient.updateEntity(
-            getWriteIndexName(indexMapping), entityId, doc, DEFAULT_UPDATE_SCRIPT);
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.updateEntity(writeIndex, entityId, doc, DEFAULT_UPDATE_SCRIPT);
+        }
       } catch (RuntimeException e) {
         SearchIndexRetryQueue.enqueue(
             entityId,
@@ -2292,7 +2389,9 @@ public class SearchRepository {
         }
       }
 
-      searchClient.updateEntity(getWriteIndexName(indexMapping), entityId, doc, scriptTxt);
+      for (String writeIndex : getWriteIndexNames(indexMapping)) {
+        searchClient.updateEntity(writeIndex, entityId, doc, scriptTxt);
+      }
       if (Entity.CONTEXT_MEMORY.equals(entityType)) {
         invalidateMemoryEmbedding(entity);
       }
@@ -2382,7 +2481,8 @@ public class SearchRepository {
   public void bulkIndexPipelineExecutions(
       Pipeline pipeline, List<PipelineStatus> pipelineStatuses) {
     try {
-      String indexName = routeToStagedIfActive(getIndexOrAliasName("pipeline_status_search_index"));
+      List<String> indexNames =
+          writeIndexesFor(getIndexOrAliasName("pipeline_status_search_index"));
       Pipeline withAccessFields =
           PipelineExecutionIndex.withAccessFields(pipeline.getEntityReference());
       List<Map<String, String>> docsAndIds = new ArrayList<>();
@@ -2394,7 +2494,9 @@ public class SearchRepository {
         String docJson = JsonUtils.pojoToJson(doc);
         docsAndIds.add(Map.of(docId, docJson));
       }
-      searchClient.createEntities(indexName, docsAndIds);
+      for (String indexName : indexNames) {
+        searchClient.createEntities(indexName, docsAndIds);
+      }
       LOG.debug(
           "Bulk indexed {} pipeline executions for {}",
           pipelineStatuses.size(),
@@ -2548,17 +2650,19 @@ public class SearchRepository {
     } else {
       boolean preserveCurrent =
           !Boolean.TRUE.equals(entity.getDeleted()) && Entity.isVectorEmbeddable(entity);
-      searchClient.updateEntity(
-          getWriteIndexName(getIndexMapping(Entity.CONTEXT_MEMORY)),
-          entity.getId().toString(),
-          Map.of(
-              "preserveCurrent",
-              preserveCurrent,
-              "fingerprint",
-              preserveCurrent ? VectorDocBuilder.computeFingerprintForEntity(entity) : "",
-              SearchClient.FIELDS_TO_REMOVE,
-              List.copyOf(ContextMemoryIndex.VECTOR_FIELDS)),
-          REMOVE_STALE_MEMORY_VECTOR_FIELDS_SCRIPT);
+      for (String writeIndex : getWriteIndexNames(getIndexMapping(Entity.CONTEXT_MEMORY))) {
+        searchClient.updateEntity(
+            writeIndex,
+            entity.getId().toString(),
+            Map.of(
+                "preserveCurrent",
+                preserveCurrent,
+                "fingerprint",
+                preserveCurrent ? VectorDocBuilder.computeFingerprintForEntity(entity) : "",
+                SearchClient.FIELDS_TO_REMOVE,
+                List.copyOf(ContextMemoryIndex.VECTOR_FIELDS)),
+            REMOVE_STALE_MEMORY_VECTOR_FIELDS_SCRIPT);
+      }
     }
   }
 
@@ -3315,7 +3419,7 @@ public class SearchRepository {
     IndexMapping indexMapping = entityIndexMap.get(entityType);
     Map<String, Object> params = new HashMap<>();
     params.put(field, value);
-    String indexName = getWriteIndexName(indexMapping);
+    List<String> indexNames = getWriteIndexNames(indexMapping);
     // The update is a scripted upsert: without the noop a missing doc would be created holding
     // only this field — a nameless stub that surfaces in search.
     String script =
@@ -3323,7 +3427,11 @@ public class SearchRepository {
             "if (ctx.op == 'create') { ctx.op = 'noop'; } else { ctx._source.%s = params.%s; }",
             field, field);
     deferIfFlushScopeActive(
-        () -> searchClient.updateEntity(indexName, entityId, params, script),
+        () -> {
+          for (String indexName : indexNames) {
+            searchClient.updateEntity(indexName, entityId, params, script);
+          }
+        },
         "updateEntityFieldInSearch:" + field,
         entityId,
         entityFqn,
@@ -3680,9 +3788,9 @@ public class SearchRepository {
       String domainId, IndexMapping indexMapping, Pair<String, Map<String, Object>> updates)
       throws IOException {
     searchClient.updateChildren(
-        List.of(getWriteIndexName(indexMapping)), PARENT_ID, List.of(domainId), updates);
+        getWriteIndexNames(indexMapping), PARENT_ID, List.of(domainId), updates);
     searchClient.updateChildren(
-        List.of(getWriteIndexName(entityIndexMap.get(Entity.DATA_PRODUCT))),
+        getWriteIndexNames(entityIndexMap.get(Entity.DATA_PRODUCT)),
         DOMAINS_ID,
         List.of(domainId),
         updates);
@@ -3889,7 +3997,7 @@ public class SearchRepository {
   private void updateEntityCertificationInSearch(
       EntityInterface<?> entity, AssetCertification certification) {
     IndexMapping indexMapping = entityIndexMap.get(entity.getEntityReference().getType());
-    String indexName = getWriteIndexName(indexMapping);
+    List<String> indexNames = getWriteIndexNames(indexMapping);
     Map<String, Object> paramMap = new HashMap<>();
 
     if (certification != null && certification.getTagLabel() != null) {
@@ -3904,8 +4012,10 @@ public class SearchRepository {
       paramMap.put("style", null);
     }
 
-    searchClient.updateEntity(
-        indexName, entity.getId().toString(), paramMap, UPDATE_CERTIFICATION_SCRIPT);
+    for (String indexName : indexNames) {
+      searchClient.updateEntity(
+          indexName, entity.getId().toString(), paramMap, UPDATE_CERTIFICATION_SCRIPT);
+    }
   }
 
   /**
@@ -3960,14 +4070,16 @@ public class SearchRepository {
     relabelReferenceCopies(entityType, changeDescription, entity);
 
     if (changeDescription != null && entityType.equalsIgnoreCase(Entity.PAGE)) {
-      String indexName = getWriteIndexName(indexMapping);
+      List<String> indexNames = getWriteIndexNames(indexMapping);
       for (FieldChange field : changeDescription.getFieldsAdded()) {
         if (field.getName().contains(PARENT)) {
           String oldParentFQN = entity.getName();
           String newParentFQN = entity.getFullyQualifiedName();
           // Propagate FQN updates to all subchildren
-          searchClient.updateByFqnPrefix(
-              indexName, oldParentFQN, newParentFQN, FIELD_FULLY_QUALIFIED_NAME);
+          for (String indexName : indexNames) {
+            searchClient.updateByFqnPrefix(
+                indexName, oldParentFQN, newParentFQN, FIELD_FULLY_QUALIFIED_NAME);
+          }
         }
       }
 
@@ -3980,8 +4092,10 @@ public class SearchRepository {
               FullyQualifiedName.add(
                   entityReferenceBeforeUpdate.getFullyQualifiedName(), entity.getName());
           String updatedFqn = entity.getFullyQualifiedName();
-          searchClient.updateByFqnPrefix(
-              indexName, originalFqn, updatedFqn, FIELD_FULLY_QUALIFIED_NAME);
+          for (String indexName : indexNames) {
+            searchClient.updateByFqnPrefix(
+                indexName, originalFqn, updatedFqn, FIELD_FULLY_QUALIFIED_NAME);
+          }
         }
       }
 
@@ -3993,15 +4107,19 @@ public class SearchRepository {
           String parentFieldPath = "parent";
           Map<String, Object> params = new HashMap<>();
           params.put("field", parentFieldPath);
-          searchClient.updateEntity(
-              indexName, entity.getId().toString(), params, "ctx._source.remove(params.field)");
+          for (String indexName : indexNames) {
+            searchClient.updateEntity(
+                indexName, entity.getId().toString(), params, "ctx._source.remove(params.field)");
+          }
 
           // Propagate FQN updates to all subchildren
           String originalFqn =
               FullyQualifiedName.add(
                   entityReferenceBeforeUpdate.getFullyQualifiedName(), entity.getName());
-          searchClient.updateByFqnPrefix(
-              indexName, originalFqn, entity.getName(), FIELD_FULLY_QUALIFIED_NAME);
+          for (String indexName : indexNames) {
+            searchClient.updateByFqnPrefix(
+                indexName, originalFqn, entity.getName(), FIELD_FULLY_QUALIFIED_NAME);
+          }
         }
       }
     } else if (changeDescription != null
@@ -4440,7 +4558,9 @@ public class SearchRepository {
     Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
     try {
       IndexMapping indexMapping = getIndexMapping(entityType);
-      searchClient.deleteByScript(getWriteIndexName(indexMapping), scriptTxt, params);
+      for (String writeIndex : getWriteIndexNames(indexMapping)) {
+        searchClient.deleteByScript(writeIndex, scriptTxt, params);
+      }
     } catch (Exception ie) {
       LOG.error("Issue deleting search document for entityType [{}]", entityType, ie);
     } finally {
@@ -4477,7 +4597,9 @@ public class SearchRepository {
     IndexMapping indexMapping = entityIndexMap.get(entityType);
     Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
     try {
-      searchClient.deleteEntity(getWriteIndexName(indexMapping), entityId);
+      for (String writeIndex : getWriteIndexNames(indexMapping)) {
+        searchClient.deleteEntity(writeIndex, entityId);
+      }
       deleteOrUpdateChildren(entity, indexMapping);
       if (Entity.TABLE.equals(entityType)) {
         deleteTableColumns((Table) entity);
@@ -4513,7 +4635,9 @@ public class SearchRepository {
       IndexMapping indexMapping = entityIndexMap.get(entityType);
       Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
       try {
-        searchClient.deleteEntityByFQNPrefix(getWriteIndexName(indexMapping), fqn);
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.deleteEntityByFQNPrefix(writeIndex, fqn);
+        }
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
             entity.getId() != null ? entity.getId().toString() : null,
@@ -4537,7 +4661,9 @@ public class SearchRepository {
       IndexMapping indexMapping = entityIndexMap.get(entityType);
       Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
       try {
-        searchClient.deleteEntity(getWriteIndexName(indexMapping), entityId);
+        for (String writeIndex : getWriteIndexNames(indexMapping)) {
+          searchClient.deleteEntity(writeIndex, entityId);
+        }
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
             entityId,
@@ -4587,8 +4713,9 @@ public class SearchRepository {
     SoftDeleteScript script = new SoftDeleteScript(delete);
     Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
     try {
-      searchClient.softDeleteOrRestoreEntity(
-          getWriteIndexName(indexMapping), entityId, script.painless());
+      for (String writeIndex : getWriteIndexNames(indexMapping)) {
+        searchClient.softDeleteOrRestoreEntity(writeIndex, entityId, script.painless());
+      }
       softDeleteOrRestoredChildren(entity.getEntityReference(), indexMapping, delete);
       reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
 

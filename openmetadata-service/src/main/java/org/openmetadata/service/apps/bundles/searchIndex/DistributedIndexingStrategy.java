@@ -1,5 +1,6 @@
 package org.openmetadata.service.apps.bundles.searchIndex;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -155,6 +156,7 @@ public class DistributedIndexingStrategy {
           "Staged index preparation did not produce any target indexes");
     }
     distributedExecutor.updateStagedIndexMapping(stagedIndexContext.getStagedIndexMapping());
+    awaitClusterWideRouting();
 
     distributedExecutor.setAppContext(appId, appStartTime);
     distributedExecutor.execute(searchIndexSink, stagedIndexContext, config);
@@ -225,6 +227,31 @@ public class DistributedIndexingStrategy {
         .finalStats(stats)
         .metadata(metadata)
         .build();
+  }
+
+  /**
+   * Every server reads the job's staged indexes every few seconds and from then on writes its live
+   * edits to them too. Waiting two reads before indexing starts means no entity is read before
+   * every server writes there, so an edit taken on another server is in the staged index either way:
+   * written by that server, or read by the reindex after the edit reached the database.
+   * ADR:2026-12-16-live-writes-reach-both-the-live-and-the-staged-index-on-every-server
+   */
+  private void awaitClusterWideRouting() {
+    try {
+      Thread.sleep(routingSettle.toMillis());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted before indexing started", e);
+    }
+  }
+
+  private static volatile Duration routingSettle = Duration.ofSeconds(10);
+
+  /** Shortens the wait for every server to route to the staged indexes; tests only. */
+  static AutoCloseable useRoutingSettleForTesting(Duration settle) {
+    Duration previous = routingSettle;
+    routingSettle = settle;
+    return () -> routingSettle = previous;
   }
 
   private void flushAndAwaitSink() {

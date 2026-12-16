@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -21,13 +22,16 @@ import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -66,9 +70,11 @@ class DistributedIndexingStrategyTest {
   private SearchRepository searchRepository;
   private ReindexStopSignal stopSignal;
   private DistributedIndexingStrategy strategy;
+  private AutoCloseable noRoutingSettle;
 
   @BeforeEach
   void setUp() {
+    noRoutingSettle = DistributedIndexingStrategy.useRoutingSettleForTesting(Duration.ZERO);
     collectionDAO = mock(CollectionDAO.class);
     searchRepository = mock(SearchRepository.class);
     stopSignal = new ReindexStopSignal();
@@ -81,6 +87,11 @@ class DistributedIndexingStrategyTest {
             1234L,
             "admin",
             stopSignal);
+  }
+
+  @AfterEach
+  void restoreRoutingSettle() throws Exception {
+    noRoutingSettle.close();
   }
 
   @Test
@@ -663,7 +674,7 @@ class DistributedIndexingStrategyTest {
 
   @Test
   @SuppressWarnings({"rawtypes", "unchecked"})
-  void executeReturnsCompletedResultForSuccessfulSinglePassDistributedRun() {
+  void executeReturnsCompletedResultForSuccessfulSinglePassDistributedRun() throws Exception {
     EntityRepository entityRepository = mock(EntityRepository.class);
     EntityDAO entityDao = mock(EntityDAO.class);
     BulkSink bulkSink = mock(BulkSink.class);
@@ -697,6 +708,8 @@ class DistributedIndexingStrategyTest {
             .build();
     RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
     AtomicBoolean registeredWhilePromoting = new AtomicBoolean();
+    AtomicLong mappedAt = new AtomicLong();
+    AtomicLong executedAt = new AtomicLong();
     when(indexPromotionHandler.finalizeReindex(any(), anyBoolean()))
         .thenAnswer(
             invocation -> {
@@ -737,12 +750,27 @@ class DistributedIndexingStrategyTest {
                           any(Set.class), any(EventPublisherJob.class), eq("admin"), any()))
                       .thenReturn(completedJob);
                   when(mock.getJobWithFreshStats()).thenReturn(completedJob);
-                })) {
+                  doAnswer(invocation -> mappedAt.compareAndSet(0, System.nanoTime()))
+                      .when(mock)
+                      .updateStagedIndexMapping(any());
+                  doAnswer(
+                          invocation -> {
+                            executedAt.compareAndSet(0, System.nanoTime());
+                            return null;
+                          })
+                      .when(mock)
+                      .execute(any(), any(), any());
+                });
+        AutoCloseable settle =
+            DistributedIndexingStrategy.useRoutingSettleForTesting(Duration.ofMillis(150))) {
       entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(entityRepository);
       entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
 
       ExecutionResult result = strategy.execute(reindexConfig, context(jobId));
 
+      assertTrue(
+          executedAt.get() - mappedAt.get() >= Duration.ofMillis(150).toNanos(),
+          "indexing starts only after every server has had time to route to the staged indexes");
       assertEquals(ExecutionResult.Status.COMPLETED, result.status());
       assertEquals(5, result.totalRecords());
       assertEquals(5, result.successRecords());

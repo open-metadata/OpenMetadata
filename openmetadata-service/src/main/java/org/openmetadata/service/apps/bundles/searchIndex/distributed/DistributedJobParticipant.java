@@ -49,6 +49,7 @@ public class DistributedJobParticipant implements Managed {
 
   private final CollectionDAO collectionDAO;
   private final SearchRepository searchRepository;
+  private final StagedIndexRoutingRefresher stagedIndexRouting;
   private final String serverId;
   private final DistributedSearchIndexCoordinator coordinator;
 
@@ -97,6 +98,7 @@ public class DistributedJobParticipant implements Managed {
     this.serverId = serverId;
     this.coordinator = new DistributedSearchIndexCoordinator(collectionDAO);
     this.notifier = notifier;
+    this.stagedIndexRouting = new StagedIndexRoutingRefresher(collectionDAO, searchRepository);
   }
 
   /** Start the background job monitor. */
@@ -112,6 +114,7 @@ public class DistributedJobParticipant implements Managed {
       // Start orphan job monitor to detect jobs left behind by crashed coordinators
       orphanJobMonitor = new OrphanJobMonitor(collectionDAO);
       orphanJobMonitor.start();
+      stagedIndexRouting.start();
 
       LOG.info(
           "Started distributed job participant on server {} using {} notifier",
@@ -142,6 +145,7 @@ public class DistributedJobParticipant implements Managed {
         }
       }
       notifier.stop();
+      stagedIndexRouting.stop();
       handOverOnShutdown(runningHere);
       LOG.info("Stopped distributed job participant on server {}", serverId);
     }

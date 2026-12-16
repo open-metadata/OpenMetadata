@@ -1677,6 +1677,60 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
+  void whileAnyServerReindexesAnEntityItsLiveWritesReachTheLiveAndTheStagedIndex()
+      throws IOException {
+    String staged = "cluster_table_search_index_rebuild_1797000000000";
+    EntityInterface<?> entity = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+
+    repository.syncClusterStagedIndices(Map.of(Entity.TABLE, staged));
+    repository.deleteEntityByFQNPrefix(entity);
+
+    assertEquals(
+        List.of("cluster_table_search_index", staged),
+        repository.getWriteIndexNames(TABLE_MAPPING));
+    assertEquals(
+        List.of("cluster_table_search_index", staged),
+        repository.getWriteFanoutTargets("cluster_table_search_index"));
+    verify(searchClient)
+        .deleteEntityByFQNPrefix("cluster_table_search_index", "svc.db.schema.orders");
+    verify(searchClient).deleteEntityByFQNPrefix(staged, "svc.db.schema.orders");
+
+    repository.syncClusterStagedIndices(Map.of());
+
+    assertEquals(
+        List.of("cluster_table_search_index"), repository.getWriteIndexNames(TABLE_MAPPING));
+  }
+
+  @Test
+  void aRecordedStagedIndexThatIsNotARebuildOfTheEntitysIndexIsNeverWrittenTo() {
+    repository.syncClusterStagedIndices(Map.of(Entity.TABLE, "cluster_user_search_index"));
+
+    assertEquals(
+        List.of("cluster_table_search_index"), repository.getWriteIndexNames(TABLE_MAPPING));
+  }
+
+  @Test
+  void aStagedIndexThisServerRetiredIsNotWrittenToAgainBecauseTheJobStillListsIt() {
+    String staged = "cluster_table_search_index_rebuild_1797000000000";
+    repository.registerStagedIndex(Entity.TABLE, staged);
+    repository.unregisterStagedIndex(Entity.TABLE, staged);
+
+    repository.syncClusterStagedIndices(Map.of(Entity.TABLE, staged));
+
+    assertEquals(
+        List.of("cluster_table_search_index"), repository.getWriteIndexNames(TABLE_MAPPING));
+  }
+
+  @Test
+  void stagedIndexesReadFromTheJobStopRoutingOnceTheyAreThirtySecondsOld() {
+    SearchRepository.ClusterStagedIndices read =
+        new SearchRepository.ClusterStagedIndices(Map.of("canonical", "staged"), 1_000);
+
+    assertEquals(Map.of("canonical", "staged"), read.current(1_000 + 30_000));
+    assertEquals(Map.of(), read.current(1_000 + 30_001));
+  }
+
+  @Test
   void deleteTimeSeriesEntityByIdUsesEntityIndex() throws IOException {
     EntityTimeSeriesInterface entity =
         mockTimeSeriesEntity(Entity.TABLE, UUID.randomUUID(), "orders_ts");
