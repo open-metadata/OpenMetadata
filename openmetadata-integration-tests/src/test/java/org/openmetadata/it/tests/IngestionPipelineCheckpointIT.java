@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,11 +41,11 @@ import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint;
-import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpointSummary;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceAutoClassificationPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -56,13 +57,11 @@ public class IngestionPipelineCheckpointIT {
   @Test
   void repeatedCompletedMarkerPreservesOneTableAndWarnings(TestNamespace ns) {
     Fixture fixture = fixture(ns);
-    assertEquals(0L, summary(fixture).getCompletedCount());
+    assertTrue(lookup(SdkClients.adminClient(), fixture, fixture.table()).isEmpty());
     IngestionPipelineCheckpoint complete = checkpoint(fixture, 2);
     assertEquals(complete, put(SdkClients.adminClient(), fixture, complete));
     put(SdkClients.adminClient(), fixture, complete);
-    IngestionPipelineCheckpointSummary summary = summary(fixture);
-    assertEquals(1L, summary.getCompletedCount());
-    assertEquals(2L, summary.getWarnings().get("sampler"));
+    assertEquals(complete, savedCheckpoint(fixture));
     Map<?, ?> expected = lookup(SdkClients.adminClient(), fixture, fixture.table());
     assertTrue(expected.containsKey(fixture.table().getId().toString()));
     Map<?, ?> outcomes =
@@ -80,7 +79,7 @@ public class IngestionPipelineCheckpointIT {
   }
 
   @Test
-  void summaryAddsCompletedTablesAndWarnings(TestNamespace ns) {
+  void lookupReturnsCompletedTablesAndTheirWarnings(TestNamespace ns) {
     Fixture first = fixture(ns);
     Table secondTable =
         TableTestFactory.createSimple(
@@ -88,9 +87,10 @@ public class IngestionPipelineCheckpointIT {
     Fixture second = new Fixture(first.service(), secondTable, first.pipeline(), first.runId());
     put(SdkClients.adminClient(), first, checkpoint(first, 2));
     put(SdkClients.adminClient(), second, checkpoint(second, 3));
-    IngestionPipelineCheckpointSummary summary = summary(first);
-    assertEquals(2L, summary.getCompletedCount());
-    assertEquals(Map.of("sampler", 5L), summary.getWarnings());
+    Map<?, ?> saved = lookup(SdkClients.adminClient(), first, first.table(), secondTable);
+    assertEquals(2, saved.size());
+    assertEquals(checkpoint(first, 2), savedCheckpoint(first));
+    assertEquals(checkpoint(second, 3), savedCheckpoint(second));
   }
 
   @Test
@@ -99,8 +99,6 @@ public class IngestionPipelineCheckpointIT {
     put(SdkClients.adminClient(), fixture, checkpoint(fixture, 1));
     Fixture fresh =
         new Fixture(fixture.service(), fixture.table(), fixture.pipeline(), UUID.randomUUID());
-    assertEquals(0L, summary(fresh).getCompletedCount());
-    assertTrue(summary(fresh).getWarnings().isEmpty());
     assertTrue(lookup(SdkClients.adminClient(), fresh, fresh.table()).isEmpty());
   }
 
@@ -118,32 +116,18 @@ public class IngestionPipelineCheckpointIT {
     assertEquals(
         403,
         assertThrows(
-                OpenMetadataException.class,
-                () ->
-                    restricted
-                        .getHttpClient()
-                        .execute(
-                            HttpMethod.GET,
-                            fixture.path() + "/summary",
-                            null,
-                            IngestionPipelineCheckpointSummary.class))
-            .getStatusCode());
-    assertEquals(
-        403,
-        assertThrows(
                 OpenMetadataException.class, () -> lookup(restricted, fixture, fixture.table()))
             .getStatusCode());
     assertEquals(checkpoint, put(restricted, fixture, checkpoint));
-    assertEquals(1L, summary(fixture).getCompletedCount());
+    assertEquals(checkpoint, savedCheckpoint(fixture));
   }
 
   @Test
   void pipelineReadersCanRecoverOutcomesDespiteDeniedTablePermissions(TestNamespace ns) {
     Fixture fixture = fixture(ns);
     put(SdkClients.adminClient(), fixture, checkpoint(fixture, 2));
-    IngestionPipelineCheckpointSummary saved = summary(fixture);
-    assertEquals(1L, saved.getCompletedCount());
-    assertEquals(2L, saved.getWarnings().get("sampler"));
+    IngestionPipelineCheckpoint saved = savedCheckpoint(fixture);
+    assertEquals(checkpoint(fixture, 2), saved);
     OpenMetadataClient restricted =
         policyClient(
             ns,
@@ -175,21 +159,12 @@ public class IngestionPipelineCheckpointIT {
     assertEquals(
         lookup(SdkClients.adminClient(), fixture, fixture.table()),
         lookup(restricted, fixture, fixture.table()));
-    IngestionPipelineCheckpointSummary recovered =
-        restricted
-            .getHttpClient()
-            .execute(
-                HttpMethod.GET,
-                fixture.path() + "/summary",
-                null,
-                IngestionPipelineCheckpointSummary.class);
-    assertEquals(saved, recovered);
     assertEquals(
         403,
         assertThrows(
                 OpenMetadataException.class, () -> put(restricted, fixture, checkpoint(fixture, 0)))
             .getStatusCode());
-    assertEquals(saved, summary(fixture));
+    assertEquals(saved, savedCheckpoint(fixture));
   }
 
   @Test
@@ -197,7 +172,7 @@ public class IngestionPipelineCheckpointIT {
     Fixture fixture = fixture(ns);
     IngestionPipelineCheckpoint checkpoint = checkpoint(fixture, 0);
     assertEquals(checkpoint, put(SdkClients.ingestionBotClient(), fixture, checkpoint));
-    assertEquals(1L, summary(fixture).getCompletedCount());
+    assertEquals(checkpoint, savedCheckpoint(fixture));
   }
 
   @Test
@@ -210,12 +185,10 @@ public class IngestionPipelineCheckpointIT {
             first.table(),
             createPipeline(ns, first.service(), "second"),
             first.runId());
-    assertEquals(0L, summary(second).getCompletedCount());
+    assertTrue(lookup(SdkClients.adminClient(), second, second.table()).isEmpty());
     put(SdkClients.adminClient(), second, checkpoint(second, 2));
-    assertEquals(1L, summary(second).getCompletedCount());
-    assertEquals(2L, summary(second).getWarnings().get("sampler"));
-    assertEquals(1L, summary(first).getCompletedCount());
-    assertEquals(1L, summary(first).getWarnings().get("sampler"));
+    assertEquals(checkpoint(second, 2), savedCheckpoint(second));
+    assertEquals(checkpoint(first, 1), savedCheckpoint(first));
   }
 
   @Test
@@ -244,7 +217,7 @@ public class IngestionPipelineCheckpointIT {
                 OpenMetadataException.class,
                 () -> lookup(SdkClients.adminClient(), fixture, otherTable))
             .getStatusCode());
-    assertEquals(0L, summary(fixture).getCompletedCount());
+    assertTrue(lookup(SdkClients.adminClient(), fixture, fixture.table()).isEmpty());
   }
 
   private Fixture fixture(TestNamespace ns) {
@@ -285,23 +258,24 @@ public class IngestionPipelineCheckpointIT {
             IngestionPipelineCheckpoint.class);
   }
 
-  private IngestionPipelineCheckpointSummary summary(Fixture fixture) {
-    return SdkClients.adminClient()
-        .getHttpClient()
-        .execute(
-            HttpMethod.GET,
-            fixture.path() + "/summary",
-            null,
-            IngestionPipelineCheckpointSummary.class);
+  private IngestionPipelineCheckpoint savedCheckpoint(Fixture fixture) {
+    Object saved =
+        lookup(SdkClients.adminClient(), fixture, fixture.table())
+            .get(fixture.table().getId().toString());
+    return JsonUtils.convertValue(saved, IngestionPipelineCheckpoint.class);
   }
 
-  private Map<?, ?> lookup(OpenMetadataClient client, Fixture fixture, Table table) {
+  private Map<?, ?> lookup(OpenMetadataClient client, Fixture fixture, Table... tables) {
     return client
         .getHttpClient()
         .execute(
             HttpMethod.POST,
             fixture.path() + "/lookup",
-            Map.of("entityType", "table", "entityIds", List.of(table.getId())),
+            Map.of(
+                "entityType",
+                "table",
+                "entityIds",
+                Arrays.stream(tables).map(Table::getId).toList()),
             Map.class);
   }
 

@@ -81,7 +81,6 @@ import org.openmetadata.schema.api.services.ingestionPipelines.RunIngestionPipel
 import org.openmetadata.schema.entity.services.ingestionPipelines.AgentType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint;
-import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpointSummary;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientPlatform;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
@@ -1401,31 +1400,6 @@ public class IngestionPipelineResource
     return Response.ok(streamingOutput)
         .header("Content-Disposition", "attachment; filename=\"" + filename + "\"")
         .build();
-  }
-
-  @GET
-  @Path("/{fqn}/checkpoints/{runId}/summary")
-  @Operation(
-      operationId = "getCheckpointSummary",
-      summary = "Get table checkpoint totals",
-      description = "Get completed table and warning totals for an ingestion run.",
-      responses =
-          @ApiResponse(
-              responseCode = "200",
-              description = "Completed table checkpoint totals",
-              content =
-                  @Content(
-                      schema = @Schema(implementation = IngestionPipelineCheckpointSummary.class))))
-  public IngestionPipelineCheckpointSummary getCheckpointSummary(
-      @Context SecurityContext securityContext,
-      @Parameter(description = "Fully qualified name of the ingestion pipeline") @PathParam("fqn")
-          String fqn,
-      @Parameter(description = "Id of the ingestion run") @PathParam("runId") UUID runId) {
-    OperationContext operationContext =
-        new OperationContext(entityType, MetadataOperation.VIEW_ALL);
-    authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
-    IngestionPipeline pipeline = repository.getCheckpointPipeline(fqn, Entity.TABLE);
-    return repository.getCheckpointSummary(pipeline, runId);
   }
 
   @POST

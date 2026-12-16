@@ -61,7 +61,6 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpoint;
-import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipelineCheckpointSummary;
 import org.openmetadata.schema.entity.services.ingestionPipelines.OperationMetricsBatch;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
@@ -1294,18 +1293,21 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     }
   }
 
-  private DatabaseServiceAutoClassificationPipeline getCheckpointConfig(
-      IngestionPipeline pipeline) {
-    return JsonUtils.convertValue(
-        pipeline.getSourceConfig().getConfig(), DatabaseServiceAutoClassificationPipeline.class);
-  }
-
   private String checkpointKey(UUID entityId) {
     return CHECKPOINT_PREFIX + "." + entityId;
   }
 
   public static IngestionPipelineCheckpoint parseCheckpoint(JsonNode body) {
-    requireCheckpointObject(body, Set.of("runId", "warnings"));
+    if (body == null || !body.isObject()) {
+      throw new BadRequestException("Checkpoint must be an object");
+    }
+    body.fieldNames()
+        .forEachRemaining(
+            name -> {
+              if (!Set.of("runId", "warnings").contains(name)) {
+                throw new BadRequestException("Unknown checkpoint field: " + name);
+              }
+            });
     if (!body.hasNonNull("runId")
         || !body.get("runId").isTextual()
         || !body.hasNonNull("warnings")
@@ -1324,31 +1326,20 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     return JsonUtils.convertValue(body, IngestionPipelineCheckpoint.class);
   }
 
-  private static void requireCheckpointObject(JsonNode value, Set<String> allowed) {
-    if (value == null || !value.isObject()) {
-      throw new BadRequestException("Checkpoint must be an object");
-    }
-    value
-        .fieldNames()
-        .forEachRemaining(
-            name -> {
-              if (!allowed.contains(name)) {
-                throw new BadRequestException("Unknown checkpoint field: " + name);
-              }
-            });
-  }
-
-  private void validateCheckpoint(
-      IngestionPipeline pipeline, UUID runId, IngestionPipelineCheckpoint checkpoint) {
-    if (!runId.equals(checkpoint.getRunId())) {
-      throw new BadRequestException("Checkpoint runId must match the request path");
-    }
-    Set<String> allowed =
-        Boolean.TRUE.equals(getCheckpointConfig(pipeline).getEnableAutoClassification())
-            ? Set.of("source", "sampler", "classifier", "sink")
-            : Set.of("source", "sampler", "sink");
-    if (!allowed.containsAll(checkpoint.getWarnings().keySet())) {
-      throw new BadRequestException("Unsupported checkpoint step");
+  private void validateCheckpointWarnings(
+      IngestionPipeline pipeline, IngestionPipelineCheckpoint checkpoint) {
+    if (!checkpoint.getWarnings().isEmpty()) {
+      DatabaseServiceAutoClassificationPipeline config =
+          JsonUtils.convertValue(
+              pipeline.getSourceConfig().getConfig(),
+              DatabaseServiceAutoClassificationPipeline.class);
+      Set<String> allowed =
+          Boolean.TRUE.equals(config.getEnableAutoClassification())
+              ? Set.of("source", "sampler", "classifier", "sink")
+              : Set.of("source", "sampler", "sink");
+      if (!allowed.containsAll(checkpoint.getWarnings().keySet())) {
+        throw new BadRequestException("Unsupported checkpoint step");
+      }
     }
   }
 
@@ -1358,7 +1349,10 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       UUID entityId,
       IngestionPipelineCheckpoint checkpoint) {
     validateCheckpointTable(pipeline, entityId);
-    validateCheckpoint(pipeline, runId, checkpoint);
+    if (!runId.equals(checkpoint.getRunId())) {
+      throw new BadRequestException("Checkpoint runId must match the request path");
+    }
+    validateCheckpointWarnings(pipeline, checkpoint);
     daoCollection
         .entityExtensionDAO()
         .insert(
@@ -1377,9 +1371,10 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       List<String> keys = entityIds.stream().map(this::checkpointKey).toList();
       for (ExtensionRecord row :
           daoCollection.entityExtensionDAO().getExtensionsByKeys(pipeline.getId(), keys)) {
-        IngestionPipelineCheckpoint checkpoint = readCheckpoint(row);
+        IngestionPipelineCheckpoint checkpoint =
+            parseCheckpoint(JsonUtils.readTree(row.extensionJson()));
         if (runId.equals(checkpoint.getRunId())) {
-          validateCheckpoint(pipeline, runId, checkpoint);
+          validateCheckpointWarnings(pipeline, checkpoint);
           result.put(checkpointEntityId(row), checkpoint);
         }
       }
@@ -1393,53 +1388,6 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       throw new BadRequestException("Invalid stored checkpoint key");
     }
     return id;
-  }
-
-  private IngestionPipelineCheckpoint readCheckpoint(ExtensionRecord row) {
-    IngestionPipelineCheckpoint checkpoint =
-        parseCheckpoint(JsonUtils.readTree(row.extensionJson()));
-    return checkpoint;
-  }
-
-  public IngestionPipelineCheckpointSummary getCheckpointSummary(
-      IngestionPipeline pipeline, UUID runId) {
-    IngestionPipelineCheckpointSummary summary =
-        new IngestionPipelineCheckpointSummary()
-            .withCompletedCount(0L)
-            .withWarnings(new HashMap<>());
-    List<ExtensionRecord> page;
-    int offset = 0;
-    do {
-      page =
-          daoCollection
-              .entityExtensionDAO()
-              .getExtensionsWithOffset(pipeline.getId(), CHECKPOINT_PREFIX, 100, offset);
-      for (ExtensionRecord row : page) {
-        IngestionPipelineCheckpoint checkpoint = readCheckpoint(row);
-        if (runId.equals(checkpoint.getRunId())) {
-          validateCheckpoint(pipeline, runId, checkpoint);
-          addCheckpointToSummary(pipeline, row, checkpoint, summary);
-        }
-      }
-      offset = Math.addExact(offset, page.size());
-    } while (page.size() == 100);
-    return summary;
-  }
-
-  private void addCheckpointToSummary(
-      IngestionPipeline pipeline,
-      ExtensionRecord row,
-      IngestionPipelineCheckpoint checkpoint,
-      IngestionPipelineCheckpointSummary summary) {
-    try {
-      validateCheckpointTable(pipeline, checkpointEntityId(row));
-      summary.setCompletedCount(Math.addExact(summary.getCompletedCount(), 1L));
-      checkpoint
-          .getWarnings()
-          .forEach((name, count) -> summary.getWarnings().merge(name, count, Math::addExact));
-    } catch (EntityNotFoundException ignored) {
-      // Deleted tables no longer contribute to recoverable work.
-    }
   }
 
   public RestUtil.PutResponse<?> addPipelineStatus(
