@@ -2,7 +2,7 @@
 
 # Platform
 
-> **12 Components** | **84 Files** | **1609 Tests** | **2314 Scenarios** 🚀
+> **12 Components** | **84 Files** | **1608 Tests** | **2311 Scenarios** 🚀
 
 ## Table of Contents
 - [Other](#other)
@@ -2495,7 +2495,7 @@
 </details>
 
 <details open>
-<summary>📄 <b>ColumnBulkOperations.spec.ts</b> (24 tests, 60 scenarios)</summary>
+<summary>📄 <b>ColumnBulkOperations.spec.ts</b> (23 tests, 57 scenarios)</summary>
 
 > Source: [`src/main/resources/ui/playwright/e2e/Features/ColumnBulkOperations.spec.ts`](https://github.com/open-metadata/OpenMetadata/blob/main/openmetadata-ui/src/main/resources/ui/playwright/e2e/Features/ColumnBulkOperations.spec.ts)
 
@@ -2585,10 +2585,6 @@
 | | ↳ *Select the column* | |
 | | ↳ *Open drawer and fill display name* | |
 | | ↳ *Submit update and verify API request* | |
-| 2 | **Column Bulk Operations - Bulk Update Flow** - should show success notification after bulk update | Show success notification after bulk update |
-| | ↳ *Search and select column* | |
-| | ↳ *Fill display name and submit* | |
-| | ↳ *Verify success toast* | |
 
 ### Column Bulk Operations - Nested STRUCT Columns
 

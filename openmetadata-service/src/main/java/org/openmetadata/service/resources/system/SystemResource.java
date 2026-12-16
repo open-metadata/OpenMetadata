@@ -11,6 +11,7 @@ import static org.openmetadata.schema.settings.SettingsType.MCP_CONFIGURATION;
 import static org.openmetadata.schema.settings.SettingsType.SEARCH_SETTINGS;
 import static org.openmetadata.schema.settings.SettingsType.SPARQL_QUERY_SETTINGS;
 
+import com.codahale.metrics.health.HealthCheck;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Operation;
@@ -104,6 +105,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.OpenMetadataServerHealthCheck;
 import org.openmetadata.service.apps.bundles.mcp.McpToolRegistry;
 import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.cache.CacheConfig;
@@ -183,6 +185,8 @@ public class SystemResource {
   private OpenMetadataApplicationConfig applicationConfig;
   private SearchSettings defaultSearchSettingsCache = new SearchSettings();
   private final SearchSettingsHandler searchSettingsHandler = new SearchSettingsHandler();
+  private final OpenMetadataServerHealthCheck serverHealthCheck =
+      new OpenMetadataServerHealthCheck();
 
   public SystemResource(Authorizer authorizer) {
     this.systemRepository = Entity.getSystemRepository();
@@ -1111,7 +1115,9 @@ public class SystemResource {
       operationId = "validateDeployment",
       summary = "Validate the OpenMetadata deployment",
       description =
-          "Check connectivity against your database, elasticsearch/opensearch, migrations,...",
+          "Check connectivity against your database, elasticsearch/opensearch, migrations,..."
+              + " With Semantic Search on OpenSearch, the check also adds missing embedding"
+              + " field mappings to entity indexes.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1134,8 +1140,9 @@ public class SystemResource {
       operationId = "healthCheck",
       summary = "Health check endpoint",
       description =
-          "Pure process-aliveness probe — returns 200 OK as long as the JVM can run this"
-              + " handler and Jetty can serve a response. Intentionally does NOT probe the"
+          "Liveness probe — returns 200 OK as long as the JVM can run this handler and Jetty"
+              + " can serve a response, except that it returns 503 once a search client I/O"
+              + " thread has died, which only a restart repairs. Intentionally does NOT probe the"
               + " database, search backend, cache, or any other downstream system. Coupling"
               + " the liveness probe to downstream latency creates restart loops: a slow"
               + " (but otherwise healthy) database trips the probe, kubelet kills the pod,"
@@ -1146,9 +1153,17 @@ public class SystemResource {
               + " HikariCP pool stats from the metrics endpoint.\n\n"
               + "For production, prefer the admin-port `/healthcheck` over this endpoint —"
               + " admin runs on its own thread pool insulated from API saturation.",
-      responses = {@ApiResponse(responseCode = "200", description = "Service is healthy")})
+      responses = {
+        @ApiResponse(responseCode = "200", description = "Service is healthy"),
+        @ApiResponse(
+            responseCode = "503",
+            description = "Search client I/O thread died; restart the server")
+      })
   public Response healthCheck() {
-    return Response.ok("OK").build();
+    final HealthCheck.Result result = serverHealthCheck.execute();
+    return result.isHealthy()
+        ? Response.ok("OK").build()
+        : Response.status(Response.Status.SERVICE_UNAVAILABLE).entity(result.getMessage()).build();
   }
 
   @GET
