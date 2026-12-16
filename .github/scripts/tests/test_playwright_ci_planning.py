@@ -4051,3 +4051,39 @@ def test_escapes_are_failed_spec_files_outside_a_targeted_plan(tmp_path):
     assert escapes.escapes(delegated, failed) == []
     assert escapes.escapes({"mode": "full", "selectors": []}, failed) == []
     assert escapes.failed_spec_files(tmp_path / "missing") == set()
+
+
+def test_selection_report_reads_escapes_only_from_failed_runs(tmp_path, monkeypatch):
+    report = load_script("report_playwright_selection")
+    plan = {
+        "mode": "targeted",
+        "selectors": [{"spec": "playwright/e2e/Pages/Planned.spec.ts"}],
+        "delegatedSpecs": [],
+    }
+    failed = {"title": "t", "file": "Pages/Escaped.spec.ts", "tests": [{"status": "unexpected"}]}
+    downloads = []
+
+    def fake_download(repo, run, target, *pattern):
+        downloads.append(pattern)
+        if pattern[0] == "-n":
+            target.mkdir(parents=True)
+            (target / "plan.json").write_text(json.dumps(plan))
+        else:
+            assert pattern == ("-p", "playwright-results-json-*-a2*")
+            (target / "shard").mkdir(parents=True)
+            (target / "shard/results.json").write_text(
+                json.dumps({"suites": [{"specs": [failed]}]})
+            )
+        return True
+
+    monkeypatch.setattr(report, "download", fake_download)
+    passed = report.read_run("r", {"databaseId": 1, "attempt": 2, "conclusion": "success"}, tmp_path)
+    assert passed == {"tier": "targeted", "selected": 1, "failed": [], "escapes": []}
+    assert len(downloads) == 1, "a passing run downloads no results"
+
+    escaped = report.read_run("r", {"databaseId": 2, "attempt": 2, "conclusion": "failure"}, tmp_path)
+    assert escaped["escapes"] == ["Pages/Escaped.spec.ts"]
+
+    monkeypatch.setattr(report, "download", lambda *args: False)
+    missing = report.read_run("r", {"databaseId": 3, "attempt": 1, "conclusion": "failure"}, tmp_path)
+    assert missing["tier"] == "no plan"
