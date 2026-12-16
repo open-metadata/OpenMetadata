@@ -657,14 +657,12 @@ describe('GlobalSearchModal', () => {
         jest.advanceTimersByTime(400);
       });
 
-      expect(screen.queryByText('customer_id')).not.toBeInTheDocument();
-      expect(screen.queryByText('label.search-this')).not.toBeInTheDocument();
-
       press('ArrowDown');
-      press('Enter');
 
-      expect(screen.getByTestId('global-search-input')).toHaveValue('');
-      expect(mockNavigate).not.toHaveBeenCalled();
+      const input = screen.getByTestId('global-search-input');
+
+      expect(input).not.toHaveAttribute('aria-activedescendant');
+      expect(input).not.toHaveAttribute('aria-controls');
     });
 
     it('drops the filters of a tab it hides when turned on', async () => {

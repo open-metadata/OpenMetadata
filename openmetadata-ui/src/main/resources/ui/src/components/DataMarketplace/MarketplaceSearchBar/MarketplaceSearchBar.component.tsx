@@ -25,14 +25,18 @@ import { debounce } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMarketplaceRecentSearches } from '../../../hooks/useMarketplaceRecentSearches';
-import { useSearchStore } from '../../../hooks/useSearchStore';
+import { useNlqSearchToggle } from '../../../hooks/useNlqSearchToggle';
 import MarketplaceSearchResults from '../MarketplaceSearchResults/MarketplaceSearchResults.component';
 import { useMarketplaceEntitySearch } from '../MarketplaceSearchResults/useMarketplaceEntitySearch';
 import './marketplace-search-bar.less';
 
 const MarketplaceSearchBar = ({ isEditView }: { isEditView?: boolean }) => {
   const { t } = useTranslation();
-  const { isNLPEnabled, isNLPActive, setNLPActive } = useSearchStore();
+  const {
+    isEnabled: isNLPEnabled,
+    isActive: isNLPActive,
+    toggle: toggleNLP,
+  } = useNlqSearchToggle();
   const [searchValue, setSearchValue] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -82,8 +86,8 @@ const MarketplaceSearchBar = ({ isEditView }: { isEditView?: boolean }) => {
   // A keyword search still waiting on the debounce would otherwise fire as NLQ.
   const handleNLPToggle = useCallback(() => {
     debouncedSearch.cancel();
-    setNLPActive(!isNLPActive);
-  }, [debouncedSearch, isNLPActive, setNLPActive]);
+    toggleNLP();
+  }, [debouncedSearch, toggleNLP]);
 
   const closePopover = useCallback(() => setIsOpen(false), []);
 

@@ -33,7 +33,7 @@ import { useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
-import { useSearchStore } from '../../hooks/useSearchStore';
+import { useNlqSearchToggle } from '../../hooks/useNlqSearchToggle';
 import { ExploreSearchIndex } from '../../interface/discovery/explore.interface';
 import { addToRecentSearched } from '../../utils/RecentActivityUtils';
 import {
@@ -68,7 +68,11 @@ export const GlobalSearchBar = () => {
       updateSearchCriteria: state.updateSearchCriteria,
     }))
   );
-  const { isNLPEnabled, isNLPActive, setNLPActive } = useSearchStore();
+  const {
+    isEnabled: isNLPEnabled,
+    isActive: isNLPActive,
+    toggle: toggleNLP,
+  } = useNlqSearchToggle();
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const { t, i18n } = useTranslation();
   const [isSearchBlur, setIsSearchBlur] = useState<boolean>(true);
@@ -191,7 +195,7 @@ export const GlobalSearchBar = () => {
               ? t('message.natural-language-search-active')
               : t('label.use-natural-language-search')
           }
-          onClick={() => setNLPActive(!isNLPActive)}
+          onClick={toggleNLP}
         />
         <Divider
           className="h-5 tw:mx-2 tw:self-center"

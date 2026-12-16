@@ -12,7 +12,7 @@
  */
 
 import { FormEvent, useCallback, useRef, useState } from 'react';
-import { useSearchStore } from '../../../hooks/useSearchStore';
+import { useNlqSearchToggle } from '../../../hooks/useNlqSearchToggle';
 import { useListSearchInput } from '../../common/atoms/navigation/useListSearchInput';
 import { ExploreSearchInput } from '../../discovery/explore/ExploreHeader/ExploreSearchInput';
 import MarketplaceSearchResults from '../MarketplaceSearchResults/MarketplaceSearchResults.component';
@@ -45,7 +45,11 @@ const MarketplaceSearchInput = ({
   placeholder,
   isDisabled,
 }: MarketplaceSearchInputProps) => {
-  const { isNLPEnabled, isNLPActive, setNLPActive } = useSearchStore();
+  const {
+    isEnabled: isNLPEnabled,
+    isActive: isNLPActive,
+    toggle: toggleNLP,
+  } = useNlqSearchToggle();
   const [isSearchBoxOpen, setIsSearchBoxOpen] = useState(false);
   const searchContainerRef = useRef<HTMLFormElement>(null);
   const showsResults = !onSearchChange;
@@ -90,11 +94,6 @@ const MarketplaceSearchInput = ({
     setIsSearchBoxOpen(false);
   }, [handleClear]);
 
-  const handleNLPToggle = useCallback(
-    () => setNLPActive(!isNLPActive),
-    [isNLPActive, setNLPActive]
-  );
-
   const closePopover = useCallback(() => setIsSearchBoxOpen(false), []);
 
   return (
@@ -116,7 +115,7 @@ const MarketplaceSearchInput = ({
         />
       }
       onClearSearch={handleClearSearch}
-      onNLPToggle={handleNLPToggle}
+      onNLPToggle={toggleNLP}
       onSearchBoxOpenChange={setIsSearchBoxOpen}
       onSearchChange={handleSearchChange}
       onSubmit={handleFormSubmit}
