@@ -72,8 +72,8 @@ test: one spec was already broken on main, and five failures were flaky tests th
 full queue run of the same PR. Most shard results had expired, so those came from run annotations.
 
 The full run on pushes to main, added on 2026-12-09 because the queue recorded nothing, is removed.
-Of its last 200 runs, 117 were cancelled by the next merge; about 14 a day finished, each costing
-260 runner-minutes or more; and its 33 failures alerted nobody. The full suite now runs on main once
+Of its 179 runs by 2026-12-16, 122 were cancelled by a later merge; about 9 a day finished, each
+costing about 260 runner-minutes; and its 6 failures alerted nobody. The full suite now runs on main once
 a day (`schedule`, 02:30 UTC) and on demand, as browser tests do
 (ADR:2026-11-25-browser-tests-are-selected-before-main-and-run-in-full-on-main). A failure in its
 tests or its setup posts to #pw-health.
