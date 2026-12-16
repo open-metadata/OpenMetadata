@@ -10,7 +10,8 @@
   `testASubFolderAndItsDocumentsTakeTheTopFoldersDomain`,
   `testASubFolderWithItsOwnDomainKeepsItForItsBranch`), `ContextFileRepositoryTest`
   (`aFileTakesOnlyItsFoldersDomain`, `aFilesOwnDomainWinsOverItsFolders`,
-  `onlyADomainsReadLoadsTheFolder`, `aFoldersOwnersDoNotReachItsFilesSearchEntries`)
+  `onlyADomainsReadLoadsTheFolder`, `aFoldersOwnersDoNotReachItsFilesSearchEntries`),
+  `VectorChunkParentChangeIT.aTopFoldersDomainChangeReachesTheChunksOfDocumentsInItsSubFolders`
 - **Related:** ADR:2026-12-07-documents-link-data-assets-through-related-entities
 
 ## Context
