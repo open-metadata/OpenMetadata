@@ -65,6 +65,7 @@ import org.openmetadata.schema.api.security.ClientType;
 import org.openmetadata.schema.attachments.Asset;
 import org.openmetadata.schema.auth.LdapConfiguration;
 import org.openmetadata.schema.configuration.AssetCertificationSettings;
+import org.openmetadata.schema.configuration.ContextHealthSettings;
 import org.openmetadata.schema.configuration.ExecutorConfiguration;
 import org.openmetadata.schema.configuration.GlossarySettings;
 import org.openmetadata.schema.configuration.GlossaryTermRelationSettings;
@@ -889,6 +890,12 @@ public class SystemRepository implements DeploymentSettingPreparer {
       JsonUtils.validateJsonSchema(setting.getConfigValue(), UiThemePreference.class);
     } else if (setting.getConfigType() == SettingsType.SEARCH_SETTINGS) {
       JsonUtils.validateJsonSchema(setting.getConfigValue(), SearchSettings.class);
+    } else if (setting.getConfigType() == SettingsType.CONTEXT_HEALTH_SETTINGS) {
+      try {
+        JsonUtils.validateJsonSchema(setting.getConfigValue(), ContextHealthSettings.class);
+      } catch (ConstraintViolationException ex) {
+        throw new BadRequestException(ex.getMessage(), ex);
+      }
     } else if (setting.getConfigType() == SettingsType.GLOSSARY_SETTINGS) {
       try {
         JsonUtils.validateJsonSchema(setting.getConfigValue(), GlossarySettings.class);

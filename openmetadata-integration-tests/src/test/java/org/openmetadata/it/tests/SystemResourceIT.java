@@ -677,6 +677,28 @@ public class SystemResourceIT {
                         HttpMethod.GET, path, null, RequestOptions.builder().build())));
   }
 
+  @Test
+  void contextHealthSettingsBelowTheSchemaMinimumAreRefusedWithoutAHook() throws Exception {
+    String path = "/v1/system/settings/" + SettingsType.CONTEXT_HEALTH_SETTINGS.value();
+    ObjectNode valid = MAPPER.createObjectNode();
+    valid.putObject("fixThresholds").put("minConversations", 25).put("minUsers", 4);
+    putSettings(SettingsType.CONTEXT_HEALTH_SETTINGS, valid);
+    JsonNode stored = storedConfigValue(path);
+    ObjectNode belowMinimum = valid.deepCopy();
+    ((ObjectNode) belowMinimum.get("fixThresholds")).put("minConversations", 0);
+    ArrayNode belowMinimumPatch = MAPPER.createArrayNode();
+    belowMinimumPatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/fixThresholds/minUsers")
+        .put("value", 0);
+
+    assertEquals(
+        400, statusOf(() -> putSettings(SettingsType.CONTEXT_HEALTH_SETTINGS, belowMinimum)));
+    assertEquals(400, statusOf(() -> patchSettings(path, belowMinimumPatch)));
+    assertEquals(stored, storedConfigValue(path));
+  }
+
   private static String otherAppMode(String appConfigurationJson) throws Exception {
     String current =
         MAPPER.readTree(appConfigurationJson).path("config_value").path("defaultAppMode").asText();

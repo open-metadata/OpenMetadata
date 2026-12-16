@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-16 (initial)
 - **Deciders:** Shreyansh Verma
-- **Guard:** reviewer
+- **Guard:** `SystemResourceIT.contextHealthSettingsBelowTheSchemaMinimumAreRefusedWithoutAHook`
 - **Related:** open-metadata/openmetadata-collate#9386, ADR:2026-12-15-a-settings-type-can-register-a-validate-and-after-save-hook, ADR:openmetadata-collate/2026-12-10-context-health-analysis-runs-as-a-clustered-cron-job
 
 ## Context
@@ -35,6 +35,10 @@ live. The generated class starts with them, and Collate keeps no copy:
 
 `sampleVisibility` is an inline enum without a `javaType`, because the Java generator starts a
 field at its default only for an enum it generates itself.
+
+`PUT` and `PATCH /v1/system/settings` check a value against these bounds before storing it, as
+they do for the search and glossary settings, so a server without Collate's hook refuses a
+threshold below 1 too.
 
 ## Consequences
 
