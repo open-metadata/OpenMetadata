@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { expect, test } from '../../support/fixtures/base';
+import { expect, test } from '../../support/fixtures/isolatedUser';
 
 import { RDG_ACTIVE_CELL_SELECTOR } from '../../constant/bulkImportExport';
 import { migratedTo } from '../../constant/migration';
@@ -25,7 +25,10 @@ import { fillTextInputDetails, pressKeyXTimes } from '../../utils/importUtils';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { visitServiceDetailsPage } from '../../utils/service';
 
-test.use({ storageState: 'playwright/.auth/admin.json' });
+// An admin of its own per worker: the server caps each user at 5 queued or
+// running import/export jobs, and the shared admin's slots are taken by every
+// other import/export spec running in parallel.
+test.use({ isolatedUserOptions: { isAdmin: true } });
 
 let opGlossary: Glossary;
 let opGlossaryTerm: GlossaryTerm;
@@ -68,7 +71,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
     await afterAction();
   });
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ isolatedUserPage: page }) => {
     await redirectToHomePage(page);
   });
 
@@ -77,7 +80,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
     migratedTo.browser(
       'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
     ),
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       await opGlossary.visitEntityPage(page);
       await page.click('[data-testid="bulk-edit-table"]');
       await waitForAllLoadersToDisappear(page);
@@ -105,7 +108,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
     migratedTo.browser(
       'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
     ),
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       await opGlossary.visitEntityPage(page);
       await page.click('[data-testid="bulk-edit-table"]');
       await waitForAllLoadersToDisappear(page);
@@ -144,7 +147,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
     migratedTo.browser(
       'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
     ),
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       await opGlossary.visitEntityPage(page);
       await page.click('[data-testid="bulk-edit-table"]');
       await waitForAllLoadersToDisappear(page);
@@ -187,7 +190,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
     migratedTo.browser(
       'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
     ),
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       await opGlossary.visitEntityPage(page);
       await page.click('[data-testid="bulk-edit-table"]');
       await waitForAllLoadersToDisappear(page);
@@ -212,7 +215,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
     migratedTo.browser(
       'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
     ),
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       await visitServiceDetailsPage(
         page,
         { name: opTable.service.name, type: SERVICE_TYPE.Database },
@@ -241,7 +244,7 @@ test.describe('BulkEditEntity — OperationBadges and Search (all entity types)'
     migratedTo.browser(
       'src/test/browser/entity-features/BulkEditOperationBadges.browser.test.tsx'
     ),
-    async ({ page }) => {
+    async ({ isolatedUserPage: page }) => {
       await visitServiceDetailsPage(
         page,
         { name: opTable.service.name, type: SERVICE_TYPE.Database },
