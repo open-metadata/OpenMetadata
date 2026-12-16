@@ -98,6 +98,7 @@ jest.mock('../../../../hooks/currentUserStore/useCurrentUserStore', () => ({
     preferences: { isNLPActive: mockPersistedNLPActive },
     setPreference: mockSetPreference,
   }),
+  useSetCurrentUserPreference: () => mockSetPreference,
 }));
 
 jest.mock('../../../../hooks/useApplicationStore', () => ({
@@ -114,11 +115,18 @@ jest.mock('../../../../hooks/useApplicationStore', () => ({
 }));
 
 jest.mock('../../../../hooks/useSearchStore', () => ({
-  useSearchStore: () => ({
-    isNLPActive: mockIsNLPActive,
-    isNLPEnabled: mockIsNLPEnabled,
-    setNLPActive: mockSetNLPActive,
-  }),
+  useSearchStore: (
+    selector: (state: {
+      isNLPActive: boolean;
+      isNLPEnabled: boolean;
+      setNLPActive: jest.Mock;
+    }) => unknown
+  ) =>
+    selector({
+      isNLPActive: mockIsNLPActive,
+      isNLPEnabled: mockIsNLPEnabled,
+      setNLPActive: mockSetNLPActive,
+    }),
 }));
 
 jest.mock('../../../../rest/searchAPI', () => ({

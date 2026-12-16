@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { useCallback } from 'react';
-import { useCurrentUserPreferences } from './currentUserStore/useCurrentUserStore';
+import { useSetCurrentUserPreference } from './currentUserStore/useCurrentUserStore';
 import { useSearchStore } from './useSearchStore';
 
 /**
@@ -20,8 +20,10 @@ import { useSearchStore } from './useSearchStore';
  * (`useAppConfigurations`); this only reads and flips it.
  */
 export const useNlqSearchToggle = () => {
-  const { isNLPEnabled, isNLPActive, setNLPActive } = useSearchStore();
-  const { setPreference } = useCurrentUserPreferences();
+  const isNLPEnabled = useSearchStore((state) => state.isNLPEnabled);
+  const isNLPActive = useSearchStore((state) => state.isNLPActive);
+  const setNLPActive = useSearchStore((state) => state.setNLPActive);
+  const setPreference = useSetCurrentUserPreference();
 
   /** Flips the choice and returns the new value. */
   const toggle = useCallback(() => {
