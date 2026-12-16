@@ -149,10 +149,9 @@ describe('VersionButton', () => {
     expect(onVersionSelect).toHaveBeenCalledWith('1.0');
   });
 
-  it('marks major and current versions with badges', () => {
+  it('marks a major version with a badge', () => {
     render(
       <VersionButton
-        isCurrent
         isMajorVersion
         selected={selected}
         version={version}
@@ -161,7 +160,6 @@ describe('VersionButton', () => {
     );
 
     expect(screen.getByText('label.major')).toBeInTheDocument();
-    expect(screen.getByText('label.current')).toBeInTheDocument();
   });
 
   it('renders a read-only row with its action when no select handler is given', () => {
@@ -192,7 +190,7 @@ describe('EntityVersionTimeLine', () => {
       changeDescription: { previousVersion },
     });
 
-  it('marks only the latest version as current', () => {
+  it('lists every version without a Current badge', () => {
     render(
       <EntityVersionTimeLine
         currentVersion="0.1"
@@ -205,10 +203,9 @@ describe('EntityVersionTimeLine', () => {
       />
     );
 
-    expect(screen.getAllByText('label.current')).toHaveLength(1);
-    expect(screen.getByTestId('version-entry-v0.2')).toHaveTextContent(
-      'label.current'
-    );
+    expect(screen.getByTestId('version-entry-v0.2')).toBeInTheDocument();
+    expect(screen.getByTestId('version-entry-v0.1')).toBeInTheDocument();
+    expect(screen.queryByText('label.current')).not.toBeInTheDocument();
     expect(screen.getByTestId('version-history-close')).toBeInTheDocument();
   });
 

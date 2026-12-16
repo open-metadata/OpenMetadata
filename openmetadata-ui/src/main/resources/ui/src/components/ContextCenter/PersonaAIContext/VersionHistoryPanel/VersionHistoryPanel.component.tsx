@@ -159,7 +159,6 @@ export const VersionHistoryPanel = ({
               />
             ) : undefined
           }
-          isCurrent={entry.isCurrent}
           key={entry.version}
           selected={entry.isCurrent}
           summary={

@@ -53,7 +53,6 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
     // The history API lists versions newest first.
     const renderRow = (v: string, index: number, isVisible: boolean) =>
       renderVersionButton(v, currentVersion, versionHandler, undefined, {
-        isCurrent: isVisible && index === 0,
         // The blurred hidden rows continue the line below the last visible one.
         hasNext: isVisible && index === visible.length - 1 && hidden.length > 0,
         versionLabels,

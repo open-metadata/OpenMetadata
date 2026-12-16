@@ -107,7 +107,7 @@ describe('VersionHistoryPanel', () => {
       'harsha'
     );
     expect(screen.getByTestId('version-selector-v1.1')).toBeInTheDocument();
-    expect(screen.getByText('label.current')).toBeInTheDocument();
+    expect(screen.queryByText('label.current')).not.toBeInTheDocument();
   });
 
   it('closes through the header close button', async () => {

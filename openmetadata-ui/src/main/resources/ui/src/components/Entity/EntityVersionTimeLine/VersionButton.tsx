@@ -100,7 +100,6 @@ export const VersionButton = forwardRef<HTMLDivElement, VersionButtonProps>(
       onVersionSelect,
       selected = false,
       isMajorVersion = false,
-      isCurrent = false,
       hasNext = false,
       label,
       action,
@@ -165,11 +164,6 @@ export const VersionButton = forwardRef<HTMLDivElement, VersionButtonProps>(
               {isMajorVersion ? (
                 <Badge color="gray" size="sm">
                   {t('label.major')}
-                </Badge>
-              ) : null}
-              {isCurrent ? (
-                <Badge color="brand" size="sm">
-                  {t('label.current')}
                 </Badge>
               ) : null}
             </Box>

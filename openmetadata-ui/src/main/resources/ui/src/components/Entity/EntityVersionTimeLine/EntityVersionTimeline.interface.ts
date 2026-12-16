@@ -50,7 +50,6 @@ export type VersionButtonProps = {
   onVersionSelect?: (v: string) => void;
   selected?: boolean;
   isMajorVersion?: boolean;
-  isCurrent?: boolean;
   /** Keep the connector on the last row of its list because more rows follow elsewhere. */
   hasNext?: boolean;
   label?: string;
