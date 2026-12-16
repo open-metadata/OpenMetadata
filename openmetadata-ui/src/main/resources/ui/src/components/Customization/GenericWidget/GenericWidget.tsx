@@ -172,8 +172,10 @@ export const GenericWidget = (props: WidgetCommonProps) => {
           <DotsGrid className="tw:size-4" />
         </span>
         <Typography
-          className="tw:min-w-0 tw:truncate tw:font-medium tw:text-primary"
-          size="text-sm">
+          className="tw:min-w-0 tw:text-primary"
+          ellipsis={{ tooltip: true, excludeTriggerFromTabOrder: true }}
+          size="text-sm"
+          weight="medium">
           {widgetTitle}
         </Typography>
         <Box align="center" className="tw:ml-auto tw:shrink-0" gap={2}>

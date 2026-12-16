@@ -154,6 +154,9 @@ const serveMetricList = () => {
 
       return HttpResponse.json({ data, paging: { total: data.length } });
     }),
+    http.get('/api/v1/metrics/observability/summary', () =>
+      HttpResponse.json([])
+    ),
     http.get('/api/v1/metrics/:id/observability', () => HttpResponse.json({})),
     http.delete('/api/v1/metrics/async/:id', ({ params, request }) => {
       deletes.push(`${params.id}${new URL(request.url).search}`);

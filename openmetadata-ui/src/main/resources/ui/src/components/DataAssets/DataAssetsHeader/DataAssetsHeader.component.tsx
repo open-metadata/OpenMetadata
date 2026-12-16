@@ -142,10 +142,9 @@ const resolveEntityHeader = (
 ) => normalizeEntityHeader(isCustomizedView ? draftHeader : savedHeader);
 
 const computeCanShowFollowStat = (
-  excludeEntityService: boolean,
   deleted: boolean | undefined,
   isCustomizedView: boolean
-): boolean => !excludeEntityService && !deleted && !isCustomizedView;
+): boolean => !deleted && !isCustomizedView;
 
 export const DataAssetsHeader = ({
   allowSoftDelete = true,
@@ -281,6 +280,7 @@ export const DataAssetsHeader = ({
         dataAsset.fullyQualifiedName ?? '',
         {
           upstreamDepth: 1,
+          type: entityType,
         }
       );
 
@@ -292,7 +292,7 @@ export const DataAssetsHeader = ({
     } catch {
       setDqFailureCount(0);
     }
-  }, [isDqAlertSupported, dataAsset.fullyQualifiedName]);
+  }, [isDqAlertSupported, dataAsset.fullyQualifiedName, entityType]);
 
   const statusBadge = useMemo(() => {
     const shouldShowStatus =
@@ -733,11 +733,7 @@ export const DataAssetsHeader = ({
     );
   }, [dataAsset, t]);
 
-  const canShowFollowStat = computeCanShowFollowStat(
-    excludeEntityService,
-    deleted,
-    isCustomizedView
-  );
+  const canShowFollowStat = computeCanShowFollowStat(deleted, isCustomizedView);
 
   const renderVoteStats = () => {
     if (!onUpdateVote) {

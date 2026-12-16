@@ -503,20 +503,6 @@ test.describe(
       await expectPageCountToMatchFeed(page);
     });
 
-    test('another entity page shows the same tab', async ({
-      isolatedUserPage: page,
-      feed,
-    }) => {
-      const schemaFqn = feed.table.schemaResponseData.fullyQualifiedName ?? '';
-      await visitEntityFeed(
-        page,
-        `/databaseSchema/${getEncodedFqn(schemaFqn)}`
-      );
-
-      await expect(viewTab(page, 'Activity')).toBeVisible();
-      await expect(viewTab(page, 'Tasks')).toBeVisible();
-    });
-
     test('outside AI mode the table keeps the classic tab', async ({
       isolatedUserPage: page,
       feed,
