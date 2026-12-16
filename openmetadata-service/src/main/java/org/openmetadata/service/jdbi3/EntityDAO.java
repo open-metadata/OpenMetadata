@@ -340,11 +340,13 @@ public interface EntityDAO<T extends EntityInterface<?>> {
    * One page, in name-hash order after {@code afterHash}, of the non-deleted entities under {@code
    * scopeFqn}; empty for entity types whose name-hash column is not {@code fqnHash}. Paging by the
    * hash follows its index, so a page reads only its own rows however many sit under the scope.
+   * Each row carries its stored hash, the cursor of the next page.
    */
   default List<EntityIdFqnPair> listDescendantsAfter(String scopeFqn, String afterHash, int limit) {
     return listDescendantsAfter(scopeFqn, afterHash, limit, false);
   }
 
+  /** As above, with soft-deleted entities as well when {@code includeDeleted}. */
   default List<EntityIdFqnPair> listDescendantsAfter(
       String scopeFqn, String afterHash, int limit, boolean includeDeleted) {
     List<EntityIdFqnPair> page = List.of();
@@ -363,7 +365,8 @@ public interface EntityDAO<T extends EntityInterface<?>> {
 
   @ConnectionAwareSqlQuery(
       value =
-          "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')) AS fqn FROM <table> "
+          "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')) AS fqn, "
+              + "<nameHashColumn> AS nameHash FROM <table> "
               + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
               + "AND (:includeDeleted OR JSON_EXTRACT(json, '$.deleted') IS NULL "
               + "OR JSON_UNQUOTE(JSON_EXTRACT(json, '$.deleted')) = 'false') "
@@ -371,12 +374,13 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       connectionType = MYSQL)
   @ConnectionAwareSqlQuery(
       value =
-          "SELECT id, json->>'fullyQualifiedName' AS fqn FROM <table> "
+          "SELECT id, json->>'fullyQualifiedName' AS fqn, <nameHashColumn> AS nameHash "
+              + "FROM <table> "
               + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
               + "AND (:includeDeleted OR json->>'deleted' IS NULL OR json->>'deleted' = 'false') "
               + "ORDER BY <nameHashColumn> LIMIT :limit",
       connectionType = POSTGRES)
-  @RegisterRowMapper(EntityIdFqnPairMapper.class)
+  @RegisterRowMapper(EntityIdFqnHashMapper.class)
   List<EntityIdFqnPair> listIdFqnByPrefixHashAfter(
       @Define("table") String table,
       @Define("nameHashColumn") String nameHashColumn,
@@ -388,10 +392,25 @@ public interface EntityDAO<T extends EntityInterface<?>> {
   final class EntityIdFqnPair {
     public final UUID id;
     public final String fqn;
+    // The stored name hash, set only by the queries that page on it; null otherwise.
+    public final String nameHash;
 
     public EntityIdFqnPair(UUID id, String fqn) {
+      this(id, fqn, null);
+    }
+
+    public EntityIdFqnPair(UUID id, String fqn, String nameHash) {
       this.id = id;
       this.fqn = fqn;
+      this.nameHash = nameHash;
+    }
+  }
+
+  class EntityIdFqnHashMapper implements RowMapper<EntityIdFqnPair> {
+    @Override
+    public EntityIdFqnPair map(ResultSet rs, StatementContext ctx) throws SQLException {
+      return new EntityIdFqnPair(
+          UUID.fromString(rs.getString("id")), rs.getString("fqn"), rs.getString("nameHash"));
     }
   }
 

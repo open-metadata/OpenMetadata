@@ -5,11 +5,13 @@ import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.schema.EntityInterface;
@@ -20,10 +22,19 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityDAO.EntityIdFqnPair;
 import org.openmetadata.service.jdbi3.EntityRepository;
-import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
-/** Reconciles search reference lists in hierarchies where the nearest source may vary by child. */
+/**
+ * Reconciles search reference lists in hierarchies where the nearest source may vary by child
+ * (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source). Each page of
+ * descendants is read from the catalog with its inherited fields resolved and written with those
+ * values. It runs on the {@link InheritedReferenceReconciler} thread, never on a request thread.
+ */
 final class InheritedReferenceListPropagation {
+  // Children per catalog read and per update-by-query. Each child carries its whole owner and
+  // domain lists in the script params (about 66 KB for 128 children with one of each), so the
+  // page stays far below the engines' request limits when children carry many owners, and an
+  // engine-side conflict retry redoes little. A judgment call, not a measured optimum.
   static final int PAGE_SIZE = 128;
   private static final Set<String> FIELDS = Set.of(FIELD_OWNERS, FIELD_DOMAINS);
   private static final List<String> SCHEMA_DESCENDANTS =
@@ -104,6 +115,18 @@ final class InheritedReferenceListPropagation {
       Set<String> fields,
       Set<String> skipped)
       throws IOException {
+    reconcile(search, parentType, fqn, fields, skipped, page -> {});
+  }
+
+  /** As above; {@code written} gets each page's descendants once their documents are written. */
+  static void reconcile(
+      SearchRepository search,
+      String parentType,
+      String fqn,
+      Set<String> fields,
+      Set<String> skipped,
+      Consumer<List<EntityReference>> written)
+      throws IOException {
     if (fqn != null && !fields.isEmpty()) {
       for (String childType : DESCENDANTS.getOrDefault(parentType, List.of())) {
         IndexMapping mapping = search.getIndexMapping(childType);
@@ -113,13 +136,16 @@ final class InheritedReferenceListPropagation {
               search.getWriteFanoutTargets(mapping.getIndexName(search.getClusterAlias()));
           List<String> columns = columnIndices(search, childType, skipped);
           reconcilePages(
-              search.getSearchClient(), new Scope(childRepository, fqn, fields, indices, columns));
+              search.getSearchClient(),
+              new Scope(childType, childRepository, fqn, fields, indices, columns),
+              written);
         }
       }
     }
   }
 
   private record Scope(
+      String childType,
       EntityRepository<?> repository,
       String fqn,
       Set<String> fields,
@@ -139,17 +165,33 @@ final class InheritedReferenceListPropagation {
         : List.of();
   }
 
-  private static void reconcilePages(SearchClient client, Scope scope) throws IOException {
+  // Each page starts with a clean thread context, so no entity cached by an earlier page's read is
+  // written; a server stop ends the walk at the next page. The cursor is the stored name hash the
+  // listing orders by.
+  private static void reconcilePages(
+      SearchClient client, Scope scope, Consumer<List<EntityReference>> written)
+      throws IOException {
     String cursor = null;
     List<EntityIdFqnPair> rows;
     do {
+      if (Thread.currentThread().isInterrupted()) {
+        throw new InterruptedIOException(
+            "Stopped reconciling the " + scope.childType() + " descendants of " + scope.fqn());
+      }
+      PerRequestContextCleaner.clear();
       rows = scope.repository().getDao().listDescendantsAfter(scope.fqn(), cursor, PAGE_SIZE, true);
       if (!rows.isEmpty()) {
         List<UUID> ids = rows.stream().map(row -> row.id).toList();
         var fields = scope.repository().getOnlySupportedFields(String.join(",", scope.fields()));
         var entities = scope.repository().get(null, ids, fields, Include.ALL);
         writePage(client, scope, entities);
-        cursor = FullyQualifiedName.buildHash(rows.getLast().fqn);
+        written.accept(
+            entities.stream()
+                .map(
+                    entity ->
+                        new EntityReference().withId(entity.getId()).withType(scope.childType()))
+                .toList());
+        cursor = rows.getLast().nameHash;
       }
     } while (rows.size() == PAGE_SIZE);
   }

@@ -1,0 +1,180 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.search;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.time.Duration;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.InheritedReferenceReconciler.Reconcile;
+
+class InheritedReferenceReconcilerTest {
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+  private final AtomicInteger requeued = new AtomicInteger();
+
+  @BeforeEach
+  void addMeters() {
+    Metrics.addRegistry(meters);
+  }
+
+  @AfterEach
+  void removeMeters() {
+    Metrics.removeRegistry(meters);
+  }
+
+  @Test
+  void theCallerReturnsBeforeTheReconcileRunsAndTheReconcileCompletes() throws Exception {
+    CountDownLatch release = new CountDownLatch(1);
+    CountDownLatch done = new CountDownLatch(1);
+    AtomicReference<Thread> ranOn = new AtomicReference<>();
+    InheritedReferenceReconciler reconciler =
+        InheritedReferenceReconciler.forServer(
+            reconcile -> {
+              ranOn.set(Thread.currentThread());
+              awaitOrStop(release);
+              done.countDown();
+            });
+    try {
+      reconciler.schedule(change("svc.db"));
+
+      assertEquals(1, done.getCount());
+      release.countDown();
+      assertTrue(done.await(10, TimeUnit.SECONDS));
+      assertNotSame(Thread.currentThread(), ranOn.get());
+      assertEquals(0, requeued.get());
+    } finally {
+      reconciler.close();
+    }
+  }
+
+  @Test
+  void changesRunOneAtATimeInTheOrderTheyWereQueued() throws Exception {
+    List<String> ran = new CopyOnWriteArrayList<>();
+    CountDownLatch done = new CountDownLatch(3);
+    InheritedReferenceReconciler reconciler =
+        InheritedReferenceReconciler.forServer(
+            reconcile -> {
+              ran.add(reconcile.parentFqn());
+              done.countDown();
+            });
+    try {
+      reconciler.schedule(change("svc"));
+      reconciler.schedule(change("svc.db"));
+      reconciler.schedule(change("svc.db.schema"));
+
+      assertTrue(done.await(10, TimeUnit.SECONDS));
+      assertEquals(List.of("svc", "svc.db", "svc.db.schema"), ran);
+    } finally {
+      reconciler.close();
+    }
+  }
+
+  @Test
+  void aFailedPageGoesToTheRetryQueueAndIsCounted() {
+    InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              throw new IOException("version conflicts left after retries");
+            },
+            Runnable::run,
+            Duration.ZERO);
+
+    reconciler.schedule(change("svc.db"));
+
+    assertEquals(1, requeued.get());
+    assertEquals(1.0, missed(InheritedReferenceReconciler.FAILED));
+  }
+
+  @Test
+  void aChangeTheQueueCannotHoldGoesToTheRetryQueueAndIsCounted() {
+    InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {},
+            task -> {
+              throw new RejectedExecutionException("full");
+            },
+            Duration.ZERO);
+
+    reconciler.schedule(change("svc.db"));
+
+    assertEquals(1, requeued.get());
+    assertEquals(1.0, missed(InheritedReferenceReconciler.QUEUE_FULL));
+  }
+
+  @Test
+  void aStopRequeuesTheQueuedChangesAndTheOneInProgress() throws Exception {
+    CountDownLatch started = new CountDownLatch(1);
+    ThreadPoolExecutor executor =
+        new ThreadPoolExecutor(
+            1,
+            1,
+            0L,
+            TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(10),
+            Thread.ofPlatform().daemon().factory());
+    InheritedReferenceReconciler reconciler =
+        new InheritedReferenceReconciler(
+            reconcile -> {
+              started.countDown();
+              awaitOrStop(new CountDownLatch(1));
+            },
+            executor,
+            Duration.ofSeconds(10));
+    reconciler.schedule(change("svc.db"));
+    reconciler.schedule(change("svc.other"));
+    assertTrue(started.await(10, TimeUnit.SECONDS));
+
+    reconciler.close();
+
+    assertEquals(2, requeued.get());
+    assertEquals(2.0, missed(InheritedReferenceReconciler.STOPPED));
+  }
+
+  private Reconcile change(String fqn) {
+    return new Reconcile(
+        Entity.DATABASE, fqn, Set.of(Entity.FIELD_OWNERS), Set.of(), requeued::incrementAndGet);
+  }
+
+  private static void awaitOrStop(CountDownLatch latch) throws IOException {
+    try {
+      latch.await();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new InterruptedIOException("stopped");
+    }
+  }
+
+  private double missed(String reason) {
+    return meters.counter(InheritedReferenceReconciler.MISSED_METRIC, "reason", reason).count();
+  }
+}

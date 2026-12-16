@@ -108,6 +108,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -239,6 +240,10 @@ public class SearchRepository {
   // not reach; the children's chunks are rewritten from the entities instead.
   private final ChildChunkAccessRefresh childChunkAccess =
       ChildChunkAccessRefresh.forServer(this::vectorServiceForChunkRefresh);
+  // Rewrites the owners and domains of a parent's descendants from the catalog, off the request
+  // thread (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
+  private final InheritedReferenceReconciler inheritedReferences =
+      InheritedReferenceReconciler.forServer(this::reconcileInheritedReferences);
   private final Cache<String, Boolean> mappedFieldCache =
       Caffeine.newBuilder()
           .maximumSize(MAPPED_FIELD_CACHE_MAX_SIZE)
@@ -3166,10 +3171,16 @@ public class SearchRepository {
         propagated++;
       } catch (Exception e) {
         LOG.error(
-            "Error propagating bulk search updates for entity {} of type {}",
+            "Error propagating bulk search updates for entity {} of type {}; it goes to the search "
+                + "retry queue",
             entity.getId(),
             entityType,
             e);
+        Metrics.counter(
+                "search.index.propagation.failed",
+                Tags.of("entity_type", entityType, "operation", "bulk_update"))
+            .increment();
+        enqueueEntityRetry(entity, "propagateEntitiesAfterBulkFlush", e);
       }
     }
 
@@ -3818,7 +3829,8 @@ public class SearchRepository {
         embeddedChildrenOf(entityType, propagated.entityId(), indexMapping));
   }
 
-  private void reconcileInheritedReferenceLists(PropagatedChange propagated) throws IOException {
+  // Queued, not run: a wide change rewrites its descendants a page at a time for minutes.
+  private void reconcileInheritedReferenceLists(PropagatedChange propagated) {
     if (InheritedReferenceListPropagation.hasDescendants(propagated.entityType())) {
       ChangeDescription change = propagated.change();
       Set<String> changedFields =
@@ -3830,13 +3842,43 @@ public class SearchRepository {
           fieldNames(
               Entity.getEntityRepository(propagated.entityType()).getSearchPropagationDescriptors(),
               descriptor -> descriptor.propagationType() == PropagationType.ENTITY_REFERENCE_LIST));
-      InheritedReferenceListPropagation.reconcile(
-          this,
-          propagated.entityType(),
-          propagated.entity().getFullyQualifiedName(),
-          InheritedReferenceListPropagation.referenceFields(propagated.entityType(), changedFields),
-          propagated.childAliasesWritten());
+      Set<String> fields =
+          InheritedReferenceListPropagation.referenceFields(propagated.entityType(), changedFields);
+      if (!fields.isEmpty()) {
+        inheritedReferences.schedule(
+            new InheritedReferenceReconciler.Reconcile(
+                propagated.entityType(),
+                propagated.entity().getFullyQualifiedName(),
+                fields,
+                propagated.childAliasesWritten(),
+                () ->
+                    SearchIndexRetryQueue.enqueueWithPropagation(
+                        propagated.entity(), change, InheritedReferenceReconciler.REQUEUE_REASON)));
+      }
     }
+  }
+
+  void reconcileInheritedReferences(InheritedReferenceReconciler.Reconcile reconcile)
+      throws IOException {
+    InheritedReferenceListPropagation.reconcile(
+        this,
+        reconcile.parentType(),
+        reconcile.parentFqn(),
+        reconcile.fields(),
+        reconcile.skipped(),
+        nestedChunkRefresh(reconcile));
+  }
+
+  // A nested glossary term is matched by no parent field of a term above its parent, so the chunk
+  // refresh that lists a parent's children misses it; its chunks are refreshed from the pages the
+  // reconcile wrote. The other hierarchies' children carry every ancestor's id.
+  private Consumer<List<EntityReference>> nestedChunkRefresh(
+      InheritedReferenceReconciler.Reconcile reconcile) {
+    return Entity.GLOSSARY_TERM.equals(reconcile.parentType())
+        ? page ->
+            childChunkAccess.schedule(
+                new ChildChunkAccessRefresh.Refresh(page, List.of(), reconcile.requeue()))
+        : page -> {};
   }
 
   private void refreshChildChunkAccess(
@@ -4150,6 +4192,15 @@ public class SearchRepository {
     childChunkAccess.close();
   }
 
+  /**
+   * Stops the reconcile of inherited owners and domains at a server stop; the changes it had not
+   * finished go to the search retry queue. Call it before {@link #closeChildChunkAccessRefresh},
+   * which takes the chunk refreshes its pages queue.
+   */
+  public void closeInheritedReferenceReconcile() {
+    inheritedReferences.close();
+  }
+
   // The children of one entity whose documents carry chunks, matched on the parent field the
   // update-by-query uses; none when its type has no embedded children.
   private List<ChildChunkAccessRefresh.Children> embeddedChildrenOf(
@@ -4235,16 +4286,25 @@ public class SearchRepository {
         .withFieldsUpdated(List.of(new FieldChange().withName(FIELD_DOMAINS)));
   }
 
-  private void reconcileMovedAssetDescendants(String entityType, List<UUID> parentIds)
-      throws IOException {
+  private void reconcileMovedAssetDescendants(String entityType, List<UUID> parentIds) {
     if (InheritedReferenceListPropagation.hasDescendants(entityType)) {
       List<EntityReference> parents =
           Entity.getEntityRepository(entityType)
               .getDao()
               .findReferencesByIds(parentIds, Include.ALL);
       for (EntityReference parent : parents) {
-        InheritedReferenceListPropagation.reconcile(
-            this, entityType, parent.getFullyQualifiedName(), Set.of(FIELD_DOMAINS), Set.of());
+        EntityReference located = parent.withType(entityType);
+        inheritedReferences.schedule(
+            new InheritedReferenceReconciler.Reconcile(
+                entityType,
+                parent.getFullyQualifiedName(),
+                Set.of(FIELD_DOMAINS),
+                Set.of(),
+                () ->
+                    SearchIndexRetryQueue.enqueueWithPropagation(
+                        located,
+                        domainChangeForReplay(),
+                        InheritedReferenceReconciler.REQUEUE_REASON)));
       }
     }
   }

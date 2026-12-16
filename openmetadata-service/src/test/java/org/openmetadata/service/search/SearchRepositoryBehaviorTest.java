@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -48,6 +49,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URI;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -57,6 +59,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -91,6 +95,7 @@ import org.openmetadata.schema.dataInsight.DataInsightChartResult;
 import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.entity.data.QueryCostSearchResult;
@@ -2976,10 +2981,13 @@ class SearchRepositoryBehaviorTest {
                         .withFullyQualifiedName(databaseFqn + ".schema.table" + index))
             .toList();
     List<EntityDAO.EntityIdFqnPair> rows =
-        descendants.stream()
-            .map(
-                table ->
-                    new EntityDAO.EntityIdFqnPair(table.getId(), table.getFullyQualifiedName()))
+        java.util.stream.IntStream.range(0, descendants.size())
+            .mapToObj(
+                index ->
+                    new EntityDAO.EntityIdFqnPair(
+                        descendants.get(index).getId(),
+                        descendants.get(index).getFullyQualifiedName(),
+                        "stored.%04d".formatted(index)))
             .toList();
     when(dao.listDescendantsAfter(eq(databaseFqn), nullable(String.class), eq(pageSize), eq(true)))
         .thenReturn(
@@ -3012,9 +3020,181 @@ class SearchRepositoryBehaviorTest {
             requests.capture());
     assertEquals(
         List.of(pageSize, pageSize, 1), ids.getAllValues().stream().map(List::size).toList());
+    verify(dao).listDescendantsAfter(databaseFqn, null, pageSize, true);
+    verify(dao).listDescendantsAfter(databaseFqn, rows.get(pageSize - 1).nameHash, pageSize, true);
+    verify(dao)
+        .listDescendantsAfter(databaseFqn, rows.get(2 * pageSize - 1).nameHash, pageSize, true);
     for (int page = 0; page < requests.getAllValues().size(); page++) {
       Map<?, ?> children = (Map<?, ?>) requests.getAllValues().get(page).getRight().get("children");
       assertEquals(Set.copyOf(ids.getAllValues().get(page)), children.keySet());
+    }
+  }
+
+  @Test
+  void aParentOwnerChangeReturnsBeforeItsDescendantsAreReconciled() throws Exception {
+    UUID databaseId = UUID.randomUUID();
+    EntityInterface<?> database = mockEntity(Entity.DATABASE, databaseId, "db");
+    Table table = new Table().withId(UUID.randomUUID()).withFullyQualifiedName("svc.db.s.t");
+    EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicReference<Thread> reconciledOn = new AtomicReference<>();
+    when(tables
+            .getDao()
+            .listDescendantsAfter(
+                eq(database.getFullyQualifiedName()), nullable(String.class), anyInt(), eq(true)))
+        .thenAnswer(
+            invocation -> {
+              reconciledOn.set(Thread.currentThread());
+              assertTrue(release.await(10, TimeUnit.SECONDS));
+              return List.of(
+                  new EntityDAO.EntityIdFqnPair(
+                      table.getId(), table.getFullyQualifiedName(), "hash.t"));
+            })
+        .thenReturn(List.of());
+    doReturn(List.of(table)).when(tables).get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    ChangeDescription ownerAdded =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue("[]")),
+            List.of(),
+            List.of());
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DATABASE, databaseId.toString(), ownerAdded, DATABASE_MAPPING, database);
+
+    verify(searchClient, never()).updateChildren(anyList(), eq("_id"), anyList(), any());
+    release.countDown();
+    verify(searchClient, timeout(10_000))
+        .updateChildren(
+            eq(List.of("cluster_table_search_index")),
+            eq("_id"),
+            eq(List.of(table.getId().toString())),
+            any());
+    assertNotSame(Thread.currentThread(), reconciledOn.get());
+  }
+
+  @Test
+  void aFailedReconcilePageOfABulkUpdateGoesToTheRetryQueue() throws Exception {
+    when(searchClient.getSearchType())
+        .thenReturn(ElasticSearchConfiguration.SearchType.ELASTICSEARCH);
+    runReconcilesInline();
+    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
+    ChangeDescription domainAdded =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_DOMAINS).withNewValue("[]")),
+            List.of(),
+            List.of());
+    when(service.getChangeDescription()).thenReturn(domainAdded);
+    Table table = new Table().withId(UUID.randomUUID()).withFullyQualifiedName("svc.db.s.t");
+    EntityRepository<?> tables = Entity.getEntityRepository(Entity.TABLE);
+    when(tables
+            .getDao()
+            .listDescendantsAfter(
+                eq(service.getFullyQualifiedName()), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(
+            List.of(
+                new EntityDAO.EntityIdFqnPair(
+                    table.getId(), table.getFullyQualifiedName(), "hash.t")));
+    doReturn(List.of(table)).when(tables).get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    doThrow(new IOException("version conflicts left after retries"))
+        .when(searchClient)
+        .updateChildren(anyList(), eq("_id"), anyList(), any());
+
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class);
+        MockedConstruction<ElasticSearchBulkSink> ignored =
+            mockConstruction(
+                ElasticSearchBulkSink.class,
+                (bulkSink, context) -> {
+                  when(bulkSink.flushAndAwait(60)).thenReturn(true);
+                  when(bulkSink.getStats()).thenReturn(new StepStats().withFailedRecords(0));
+                })) {
+      repository.updateEntitiesIndex(List.of(service));
+
+      retryQueue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueueWithPropagation(
+                  service, domainAdded, InheritedReferenceReconciler.REQUEUE_REASON));
+    }
+  }
+
+  @Test
+  void aGlossaryTermOwnerChangeRefreshesTheChunksOfItsNestedTerms() throws Exception {
+    runReconcilesInline();
+    List<UUID> refreshed = new ArrayList<>();
+    setPrivateField(
+        repository,
+        "childChunkAccess",
+        InlineChildChunkAccessRefresh.recording(
+            (type, ids) -> ids.stream().map(id -> new GlossaryTerm().withId(id)).toList(),
+            entities -> entities.forEach(entity -> refreshed.add(entity.getId()))));
+    UUID parentId = UUID.randomUUID();
+    EntityInterface<?> parent = mockEntity(Entity.GLOSSARY_TERM, parentId, "parent");
+    GlossaryTerm nested =
+        new GlossaryTerm()
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName(parent.getFullyQualifiedName() + ".child");
+    EntityRepository<?> terms = Entity.getEntityRepository(Entity.GLOSSARY_TERM);
+    when(terms
+            .getDao()
+            .listDescendantsAfter(
+                eq(parent.getFullyQualifiedName()), nullable(String.class), anyInt(), eq(true)))
+        .thenReturn(
+            List.of(
+                new EntityDAO.EntityIdFqnPair(
+                    nested.getId(), nested.getFullyQualifiedName(), "hash.child")));
+    doReturn(List.of(nested)).when(terms).get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    ChangeDescription ownerAdded =
+        changeDescription(
+            List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue("[]")),
+            List.of(),
+            List.of());
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.GLOSSARY_TERM, parentId.toString(), ownerAdded, DATABASE_SCHEMA_MAPPING, parent);
+
+    assertEquals(List.of(nested.getId()), refreshed);
+  }
+
+  private void runReconcilesInline() throws Exception {
+    setPrivateField(
+        repository,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            repository::reconcileInheritedReferences, Runnable::run, Duration.ZERO));
+  }
+
+  @Test
+  void aBulkUpdateWhosePropagationFailsIsQueuedForRetry() throws Exception {
+    when(searchClient.getSearchType())
+        .thenReturn(ElasticSearchConfiguration.SearchType.ELASTICSEARCH);
+    EntityInterface<?> service = mockEntity(Entity.DATABASE_SERVICE, UUID.randomUUID(), "service");
+    ChangeDescription displayNameChange =
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DISPLAY_NAME)
+                    .withOldValue("Old Service")
+                    .withNewValue("New Service")),
+            List.of());
+    when(service.getChangeDescription()).thenReturn(displayNameChange);
+    IOException engineDown = new IOException("engine down");
+    when(searchClient.updateChildrenInBackground(any(List.class), any(Pair.class), any(Pair.class)))
+        .thenThrow(engineDown);
+
+    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class);
+        MockedConstruction<ElasticSearchBulkSink> ignored =
+            mockConstruction(
+                ElasticSearchBulkSink.class,
+                (bulkSink, context) -> {
+                  when(bulkSink.flushAndAwait(60)).thenReturn(true);
+                  when(bulkSink.getStats()).thenReturn(new StepStats().withFailedRecords(0));
+                })) {
+      repository.updateEntitiesIndex(List.of(service));
+
+      retryQueue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueueWithPropagation(
+                  service, displayNameChange, "propagateEntitiesAfterBulkFlush", engineDown));
     }
   }
 
