@@ -2832,7 +2832,7 @@
     "or-drag-and-drop": "או גרור ושחרר",
     "or-drag-and-drop-an-xml-file-here": "או גרור ושחרר קובץ XML כאן",
     "or-lowercase": "או",
-    "ordinal-percentile": "אחוזון {{ordinal}}",
+    "ordinal-percentile": "אחוזון {{number}}",
     "ordinal-position": "עמדת מקום",
     "ordinal-suffix-nd": "׳",
     "ordinal-suffix-rd": "׳",

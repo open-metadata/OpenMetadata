@@ -2832,7 +2832,7 @@
     "or-drag-and-drop": "किंवा ड्रॅग आणि ड्रॉप करा",
     "or-drag-and-drop-an-xml-file-here": "किंवा XML फाइल येथे ड्रॅग आणि ड्रॉप करा",
     "or-lowercase": "किंवा",
-    "ordinal-percentile": "{{ordinal}} पर्सेंटाइल",
+    "ordinal-percentile": "{{number}} पर्सेंटाइल",
     "ordinal-position": "क्रमांक स्थान",
     "ordinal-suffix-nd": "वा",
     "ordinal-suffix-rd": "वा",

@@ -2832,7 +2832,7 @@
     "or-drag-and-drop": "eller dra och släpp",
     "or-drag-and-drop-an-xml-file-here": "eller dra och släpp en XML-fil här",
     "or-lowercase": "eller",
-    "ordinal-percentile": "{{ordinal}} percentilen",
+    "ordinal-percentile": "{{number}}:e percentilen",
     "ordinal-position": "Ordningsposition",
     "ordinal-suffix-nd": ":a",
     "ordinal-suffix-rd": ":e",

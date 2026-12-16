@@ -2832,7 +2832,7 @@
     "or-drag-and-drop": "oder Drag & Drop",
     "or-drag-and-drop-an-xml-file-here": "oder eine XML-Datei hierher ziehen und ablegen",
     "or-lowercase": "oder",
-    "ordinal-percentile": "{{ordinal}} Perzentil",
+    "ordinal-percentile": "{{number}}. Perzentil",
     "ordinal-position": "Ordinalposition",
     "ordinal-suffix-nd": ".",
     "ordinal-suffix-rd": ".",

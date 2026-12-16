@@ -2832,7 +2832,7 @@
     "or-drag-and-drop": "یا بکشید و رها کنید",
     "or-drag-and-drop-an-xml-file-here": "یا یک فایل XML را اینجا بکشید و رها کنید",
     "or-lowercase": "یا",
-    "ordinal-percentile": "صدک {{ordinal}}",
+    "ordinal-percentile": "صدک {{number}}",
     "ordinal-position": "موقعیت ترتیبی",
     "ordinal-suffix-nd": "م",
     "ordinal-suffix-rd": "م",

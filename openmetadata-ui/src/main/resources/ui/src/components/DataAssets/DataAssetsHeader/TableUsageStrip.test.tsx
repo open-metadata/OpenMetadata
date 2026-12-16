@@ -11,8 +11,9 @@
  *  limitations under the License.
  */
 import { render, screen } from '@testing-library/react';
+import { useTranslation } from 'react-i18next';
 import { UsageDetails } from '../../../generated/entity/data/table';
-import { TableUsageStrip } from './TableUsageStrip.component';
+import { TableUsageStrip } from './TableUsageStrip';
 
 const usageSummary: UsageDetails = {
   date: new Date('2026-12-16'),
@@ -22,6 +23,15 @@ const usageSummary: UsageDetails = {
 };
 
 describe('TableUsageStrip', () => {
+  // The global mock drops interpolation values; echo them so the percentile
+  // and the date can be asserted.
+  beforeEach(() => {
+    (useTranslation as jest.Mock).mockReturnValue({
+      t: (key: string, values?: Record<string, unknown>) =>
+        values ? `${key} ${JSON.stringify(values)}` : key,
+    });
+  });
+
   it('shows the daily, weekly and monthly query counts with their periods', () => {
     render(<TableUsageStrip usageSummary={usageSummary} />);
 
@@ -41,7 +51,30 @@ describe('TableUsageStrip', () => {
     render(<TableUsageStrip usageSummary={usageSummary} />);
 
     expect(screen.getByTestId('usage-percentile')).toHaveTextContent(
-      'label.ordinal-percentile'
+      'label.ordinal-percentile {"number":68,"ordinal":"68label.ordinal-suffix-th"}'
+    );
+  });
+
+  it('rounds the percentile to one decimal place', () => {
+    render(
+      <TableUsageStrip
+        usageSummary={{
+          ...usageSummary,
+          weeklyStats: { count: 842, percentileRank: 68.44 },
+        }}
+      />
+    );
+
+    expect(screen.getByTestId('usage-percentile')).toHaveTextContent(
+      '"number":68.4'
+    );
+  });
+
+  it('shows the date the counts end on, without shifting it by time zone', () => {
+    render(<TableUsageStrip usageSummary={usageSummary} />);
+
+    expect(screen.getByTestId('usage-as-of')).toHaveTextContent(
+      'label.as-of-date {"date":"Dec 16, 2026"}'
     );
   });
 

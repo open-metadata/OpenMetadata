@@ -2832,7 +2832,7 @@
     "or-drag-and-drop": "или перетащите",
     "or-drag-and-drop-an-xml-file-here": "или перетащите XML-файл сюда",
     "or-lowercase": "или",
-    "ordinal-percentile": "{{ordinal}} процентиль",
+    "ordinal-percentile": "{{number}}-й процентиль",
     "ordinal-position": "Порядковый номер",
     "ordinal-suffix-nd": "-й",
     "ordinal-suffix-rd": "-й",

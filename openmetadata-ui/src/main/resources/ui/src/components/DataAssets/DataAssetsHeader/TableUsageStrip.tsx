@@ -14,6 +14,7 @@ import { Badge, FeaturedIcon } from '@openmetadata/ui-core-components';
 import { BarChart01 } from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
 import { UsageDetails } from '../../../generated/entity/data/table';
+import { formatDate } from '../../../utils/date-time/DateTimeUtils';
 import { formatNumberWithComma } from '../../../utils/NumberUtils';
 import { ordinalize } from '../../../utils/StringUtils';
 
@@ -22,8 +23,10 @@ interface TableUsageStripProps {
 }
 
 /**
- * The table's query counts for the last day, week and month, with its usage
- * percentile. Collapses when the table has no usage recorded.
+ * The table's query counts for the day, week and month ending on the usage
+ * summary's date, with its usage percentile. The date is shown because the
+ * server keeps returning the last recorded summary after ingestion stops.
+ * Collapses when the table has no usage recorded.
  */
 export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
   const { t } = useTranslation();
@@ -31,6 +34,11 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
   if (!usageSummary) {
     return null;
   }
+
+  const percentile =
+    Math.round((usageSummary.weeklyStats?.percentileRank ?? 0) * 10) / 10;
+  // A `date` field arrives as `YYYY-MM-DD`, which parses as UTC midnight.
+  const asOf = formatDate(new Date(usageSummary.date).getTime(), true);
 
   const counts = [
     {
@@ -80,6 +88,12 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
         </dl>
       </div>
       <div className="tw:flex tw:items-center tw:gap-2">
+        <span className="tw:text-sm tw:text-tertiary" data-testid="usage-as-of">
+          {t('label.as-of-date', { date: asOf })}
+        </span>
+        <span aria-hidden className="tw:text-sm tw:text-quaternary">
+          ·
+        </span>
         <span className="tw:text-sm tw:text-tertiary">{t('label.usage')}</span>
         <Badge
           color="gray"
@@ -87,10 +101,8 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
           size="sm"
           type="pill-color">
           {t('label.ordinal-percentile', {
-            ordinal: ordinalize(
-              Math.round((usageSummary.weeklyStats?.percentileRank ?? 0) * 10) /
-                10
-            ),
+            number: percentile,
+            ordinal: ordinalize(percentile),
           })}
         </Badge>
       </div>

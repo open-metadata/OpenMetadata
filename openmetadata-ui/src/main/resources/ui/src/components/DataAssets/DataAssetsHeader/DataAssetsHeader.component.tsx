@@ -134,7 +134,7 @@ import {
 } from './DataAssetsHeader.interface';
 import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
-import { TableUsageStrip } from './TableUsageStrip.component';
+import { TableUsageStrip } from './TableUsageStrip';
 
 const resolveEntityHeader = (
   isCustomizedView: boolean,

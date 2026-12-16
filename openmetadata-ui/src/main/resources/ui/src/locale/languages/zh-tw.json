@@ -2832,7 +2832,7 @@
     "or-drag-and-drop": "或拖放",
     "or-drag-and-drop-an-xml-file-here": "或將XML檔案拖放到此處",
     "or-lowercase": "或",
-    "ordinal-percentile": "第 {{ordinal}} 百分位",
+    "ordinal-percentile": "第 {{number}} 百分位",
     "ordinal-position": "序數位置",
     "ordinal-suffix-nd": "第",
     "ordinal-suffix-rd": "第",
