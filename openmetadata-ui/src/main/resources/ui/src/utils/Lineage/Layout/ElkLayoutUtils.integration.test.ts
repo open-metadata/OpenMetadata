@@ -12,6 +12,7 @@
  */
 import type { Edge, Node } from 'reactflow';
 import { EntityLineageNodeType, EntityType } from '../../../enums/entity.enum';
+import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
 import { getELKLayoutedElements } from './ElkLayoutUtils';
 
 const tableNode = (fqn: string, isRootNode = false): Node => ({
@@ -29,7 +30,10 @@ const tableNode = (fqn: string, isRootNode = false): Node => ({
   },
 });
 
-const loadMoreNode = (parent: string): Node => ({
+const loadMoreNode = (
+  parent: string,
+  direction = LineageDirection.Downstream
+): Node => ({
   id: `loadmore_${parent}`,
   type: EntityLineageNodeType.LOAD_MORE,
   position: { x: 0, y: 0 },
@@ -39,6 +43,8 @@ const loadMoreNode = (parent: string): Node => ({
       name: `load_more_${parent}`,
       fullyQualifiedName: `load_more_${parent}`,
       entityType: 'load_more',
+      pagination_data: { parentId: parent },
+      direction,
     },
   },
 });
@@ -149,12 +155,12 @@ describe('getELKLayoutedElements "Load more" placement', () => {
         tableNode(root, true),
         tableNode('svc.db.up'),
         loadMoreNode(root),
-        loadMoreNode('upstream'),
+        loadMoreNode('svc.db.up', LineageDirection.Upstream),
       ];
       const edges = [
         edge('svc.db.up', root),
         edge(root, `loadmore_${root}`),
-        edge('loadmore_upstream', 'svc.db.up'),
+        edge('loadmore_svc.db.up', 'svc.db.up'),
       ];
 
       const { nodes: layouted } = await getELKLayoutedElements(nodes, edges);
@@ -169,7 +175,7 @@ describe('getELKLayoutedElements "Load more" placement', () => {
           (upPosition?.x ?? 0),
         y: rootPosition?.y,
       });
-      expect(byId.get('loadmore_upstream')).toEqual({
+      expect(byId.get('loadmore_svc.db.up')).toEqual({
         x:
           (upPosition?.x ?? 0) -
           ((rootPosition?.x ?? 0) - (upPosition?.x ?? 0)),

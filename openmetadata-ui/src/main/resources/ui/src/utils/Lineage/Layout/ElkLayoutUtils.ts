@@ -12,9 +12,10 @@
  */
 
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk.bundled.js';
-import type { Edge, Node } from 'reactflow';
+import { Edge, getIncomers, getOutgoers, Node } from 'reactflow';
 import { NODE_WIDTH } from '../../../constants/Lineage.constants';
 import { EntityLineageNodeType } from '../../../enums/entity.enum';
+import { LineageDirection } from '../../../generated/api/lineage/lineageDirection';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { getNodeHeight } from '../../CanvasUtils';
 
@@ -46,26 +47,28 @@ const isLoadMoreNode = (node: Node) =>
  * none of its children are drawn yet.
  */
 const getLoadMoreBox = (
-  loadMoreId: string,
+  loadMore: Node,
   height: number,
+  nodes: Node[],
   edges: Edge[],
   boxes: Map<string, Box>
 ): Box | undefined => {
-  const link = edges.find(
-    (edge) => edge.source === loadMoreId || edge.target === loadMoreId
+  const { pagination_data, direction } = loadMore.data.node;
+  const parentNode = nodes.find(
+    (node) => node.id === pagination_data?.parentId
   );
-  const isDownstream = link?.source !== loadMoreId;
-  const parentId = isDownstream ? link?.source : link?.target;
-  const parent = parentId ? boxes.get(parentId) : undefined;
-  if (!parent) {
+  const parent = parentNode ? boxes.get(parentNode.id) : undefined;
+  if (!parentNode || !parent) {
     return undefined;
   }
 
-  const children = edges
-    .filter((edge) =>
-      isDownstream ? edge.source === parentId : edge.target === parentId
-    )
-    .map((edge) => boxes.get(isDownstream ? edge.target : edge.source))
+  const isDownstream = direction === LineageDirection.Downstream;
+  const children = (isDownstream ? getOutgoers : getIncomers)(
+    parentNode,
+    nodes,
+    edges
+  )
+    .map((child) => boxes.get(child.id))
     .filter((box): box is Box => Boolean(box));
   if (children.length === 0) {
     const offset = NODE_WIDTH + LAYER_GAP;
@@ -148,7 +151,7 @@ export const getELKLayoutedElements = async (
       ])
     );
     nodes.filter(isLoadMoreNode).forEach((node) => {
-      const box = getLoadMoreBox(node.id, heightOf(node), edges, boxes);
+      const box = getLoadMoreBox(node, heightOf(node), nodes, edges, boxes);
       if (box) {
         boxes.set(node.id, box);
       }
