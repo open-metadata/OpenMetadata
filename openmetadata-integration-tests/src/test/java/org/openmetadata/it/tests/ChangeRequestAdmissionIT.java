@@ -90,6 +90,7 @@ import org.openmetadata.service.util.RestUtil;
 class ChangeRequestAdmissionIT {
   private static final String INCLUDE_DESCRIPTION = "\"description\"";
   private static final String NO_EXCLUDE = "";
+  private static final String REGISTRY_WORKFLOW = "AIAssetApprovalWorkflow";
 
   private Glossary gated(TestNamespace ns) {
     Glossary glossary = gatedGlossary(ns, "original display name");
@@ -375,14 +376,14 @@ class ChangeRequestAdmissionIT {
   @Test
   void suspendedRegistryWorkflowRefusesSubmissionAndLeavesDraft(TestNamespace ns) throws Exception {
     final AISkill skill = registrySkill(ns);
-    final String workflow = "/v1/governance/workflowDefinitions/name/AIAssetApprovalWorkflow/";
+    final String workflow = "/v1/governance/workflowDefinitions/name/" + REGISTRY_WORKFLOW + "/";
     final HttpResponse<String> suspended =
         sendAsAdmin("PUT", workflow + "suspend", "application/json", "{}");
     assertEquals(200, suspended.statusCode(), suspended.body());
     try {
       final HttpResponse<String> response = submitRegistrySkill(skill);
       assertEquals(409, response.statusCode(), response.body());
-      assertTrue(response.body().contains("AIAssetApprovalWorkflow"));
+      assertTrue(response.body().contains(REGISTRY_WORKFLOW));
       assertEquals(
           EntityStatus.DRAFT,
           SdkClients.adminClient().aiSkills().get(skill.getId().toString()).getEntityStatus());
@@ -393,13 +394,27 @@ class ChangeRequestAdmissionIT {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"approve", "reject"})
+  void legacyMcpDecisionsMaskConnectionsWhenRegistryWorkflowIsSuspended(
+      String action, TestNamespace ns) throws Exception {
+    McpServerResourceIT.ensureMcpService();
+    final var workflows = SdkClients.adminClient().workflowDefinitions();
+    workflows.suspend(REGISTRY_WORKFLOW);
+    try {
+      McpServerResourceIT.assertGovernanceMasksLegacyConnection(action, ns);
+    } finally {
+      workflows.resume(REGISTRY_WORKFLOW);
+    }
+  }
+
   @Test
   void retiringAPackageRevokesItsPublicationUntilANewWorkflowApproval(TestNamespace ns)
       throws Exception {
     final AISkill skill = registrySkill(ns);
     approveRegistryPackage(skill);
     final String path = "/v1/aiSkills/" + skill.getId();
-    final String workflow = "/v1/governance/workflowDefinitions/name/AIAssetApprovalWorkflow/";
+    final String workflow = "/v1/governance/workflowDefinitions/name/" + REGISTRY_WORKFLOW + "/";
     assertEquals(
         200, sendAsAdmin("PUT", workflow + "suspend", "application/json", "{}").statusCode());
     try {

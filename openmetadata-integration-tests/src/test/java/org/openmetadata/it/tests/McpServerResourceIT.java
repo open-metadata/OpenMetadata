@@ -87,7 +87,7 @@ public class McpServerResourceIT {
       new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
   @BeforeAll
-  public static void setup() throws Exception {
+  static void ensureMcpService() throws Exception {
     CreateMcpService createService =
         new CreateMcpService()
             .withName(MCP_SERVICE_NAME)
@@ -483,9 +483,12 @@ public class McpServerResourceIT {
     assertStoredConnectionMasked(server);
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"submitForReview", "approve", "reject"})
-  void testGovernanceMasksResponseAndPreservesStoredConnection(String action, TestNamespace ns)
+  @Test
+  void registrySubmissionMasksLegacyConnection(TestNamespace ns) throws Exception {
+    assertGovernanceMasksLegacyConnection("submitForReview", ns);
+  }
+
+  static void assertGovernanceMasksLegacyConnection(String action, TestNamespace ns)
       throws Exception {
     final McpServer server =
         createMcpServer(
@@ -1130,7 +1133,7 @@ public class McpServerResourceIT {
     assertEquals(3, created.getTools().size());
   }
 
-  private McpServer createMcpServer(CreateMcpServer create) throws Exception {
+  private static McpServer createMcpServer(CreateMcpServer create) throws Exception {
     create.withService(MCP_SERVICE_NAME);
     String response =
         SdkClients.adminClient()
