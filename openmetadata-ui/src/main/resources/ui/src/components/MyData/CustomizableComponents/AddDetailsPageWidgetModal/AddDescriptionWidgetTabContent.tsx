@@ -14,7 +14,6 @@ import { Box, Divider, Typography } from '@openmetadata/ui-core-components';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GRID_SIZE_COLUMNS } from '../../../../constants/CustomizeWidgets.constants';
-import { SettingsStep } from '../../../common/WidgetSettings/SettingsStep';
 import { WidgetStylePicker } from '../../../common/WidgetSettings/WidgetStylePicker';
 import {
   DESCRIPTION_WIDGET_STYLES,
@@ -47,11 +46,19 @@ export const AddDescriptionWidgetTabContent = ({
       onAdd={() => onAdd(widget, widgetSize)}
       onCancel={onCancel}>
       <Box direction="col" gap={6}>
-        <SettingsStep
-          description={t('message.description-widget-style-description')}
-          state="done"
-          step={1}
-          title={t('label.widget-style')}>
+        <Box direction="col" gap={4}>
+          <Box direction="col" gap={1}>
+            <Typography
+              as="h3"
+              className="not-prose tw:m-0 tw:text-primary"
+              size="text-sm"
+              weight="semibold">
+              {t('label.widget-style')}
+            </Typography>
+            <Typography color="secondary" size="text-sm">
+              {t('message.description-widget-style-description')}
+            </Typography>
+          </Box>
           <WidgetStylePicker
             options={DESCRIPTION_WIDGET_STYLES.map((id) => ({
               id,
@@ -70,9 +77,9 @@ export const AddDescriptionWidgetTabContent = ({
             value={style}
             onChange={setStyle}
           />
-        </SettingsStep>
+        </Box>
         <Divider />
-        <Box className="tw:pl-9" direction="col" gap={3}>
+        <Box direction="col" gap={3}>
           <Box align="center" justify="between">
             <Typography
               as="span"
