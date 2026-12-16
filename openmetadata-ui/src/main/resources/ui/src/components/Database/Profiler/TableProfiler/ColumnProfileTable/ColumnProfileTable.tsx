@@ -43,6 +43,7 @@ import { useFqn } from '../../../../../hooks/useFqn';
 import {
   getTableColumnsByFQN,
   searchTableColumnsByFQN,
+  TableColumnSortBy,
 } from '../../../../../rest/tableAPI';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { getTableFQNFromColumnFQN } from '../../../../../utils/FqnUtils';
@@ -147,36 +148,6 @@ const ColumnProfileTable = () => {
     [t]
   );
 
-  const sortedData = useMemo((): ModifiedColumn[] => {
-    if (!sortDescriptor?.column) {
-      return data;
-    }
-
-    const columnComparators: Record<
-      string,
-      (a: ModifiedColumn, b: ModifiedColumn) => number
-    > = {
-      name: (a, b) => a.name.localeCompare(b.name),
-      dataType: (a, b) => a.dataType.localeCompare(b.dataType),
-      nullProportion: (a, b) =>
-        (a.profile?.nullProportion || 0) - (b.profile?.nullProportion || 0),
-      uniqueProportion: (a, b) =>
-        (a.profile?.uniqueProportion || 0) - (b.profile?.uniqueProportion || 0),
-      distinctProportion: (a, b) =>
-        (a.profile?.distinctProportion || 0) -
-        (b.profile?.distinctProportion || 0),
-      valuesCount: (a, b) =>
-        (a.profile?.valuesCount || 0) - (b.profile?.valuesCount || 0),
-    };
-
-    const comparator = columnComparators[sortDescriptor.column as string];
-    const sorted = comparator ? [...data].sort(comparator) : [...data];
-
-    return sortDescriptor?.direction === 'descending'
-      ? sorted.reverse()
-      : sorted;
-  }, [data, sortDescriptor]);
-
   const flatRows = useMemo((): FlatRow[] => {
     const result: FlatRow[] = [];
 
@@ -200,10 +171,10 @@ const ColumnProfileTable = () => {
       });
     };
 
-    addRows(sortedData, 0);
+    addRows(data, 0);
 
     return result;
-  }, [sortedData, expandedKeys]);
+  }, [data, expandedKeys]);
 
   const handleToggleExpand = useCallback((key: string) => {
     setExpandedKeys((prev) => {
@@ -223,6 +194,12 @@ const ColumnProfileTable = () => {
     handlePageChange(1);
   };
 
+  // The server sorts every column before paging, so a new sort starts again from page 1.
+  const handleSortChange = (descriptor: SortDescriptor) => {
+    setSortDescriptor(descriptor);
+    handlePageChange(1);
+  };
+
   const fetchTableColumnWithProfiler = useCallback(
     async (page: number, search: string) => {
       if (!tableFqn) {
@@ -231,19 +208,21 @@ const ColumnProfileTable = () => {
 
       setIsColumnsLoading(true);
       try {
-        const offset = (page - 1) * pageSize;
+        const params = {
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
+          fields: TabSpecificField.PROFILE,
+          ...(sortDescriptor?.column && {
+            sortBy: sortDescriptor.column as TableColumnSortBy,
+            sortOrder:
+              sortDescriptor.direction === 'descending'
+                ? ('desc' as const)
+                : ('asc' as const),
+          }),
+        };
         const response = search
-          ? await searchTableColumnsByFQN(tableFqn, {
-              q: search,
-              limit: pageSize,
-              offset: offset,
-              fields: TabSpecificField.PROFILE,
-            })
-          : await getTableColumnsByFQN(tableFqn, {
-              limit: pageSize,
-              offset: offset,
-              fields: TabSpecificField.PROFILE,
-            });
+          ? await searchTableColumnsByFQN(tableFqn, { ...params, q: search })
+          : await getTableColumnsByFQN(tableFqn, params);
 
         setData(pruneEmptyChildren(response.data) || []);
         handlePagingChange(response.paging);
@@ -257,7 +236,7 @@ const ColumnProfileTable = () => {
         setIsColumnsLoading(false);
       }
     },
-    [tableFqn, pageSize, searchText]
+    [tableFqn, pageSize, sortDescriptor]
   );
 
   const handleColumnProfilePageChange = useCallback(
@@ -271,7 +250,7 @@ const ColumnProfileTable = () => {
     if (tableFqn) {
       fetchTableColumnWithProfiler(currentPage, searchText);
     }
-  }, [tableFqn, currentPage, searchText, pageSize]);
+  }, [tableFqn, currentPage, searchText, pageSize, sortDescriptor]);
 
   const renderProportionCell = (value: number | undefined) => (
     <Table.Cell className="tw:w-50">
@@ -456,7 +435,7 @@ const ColumnProfileTable = () => {
               containerStyle={{ maxHeight: 500, overflowY: 'auto' }}
               data-testid="column-profile-table"
               sortDescriptor={sortDescriptor}
-              onSortChange={setSortDescriptor}>
+              onSortChange={handleSortChange}>
               <Table.Header columns={columnList}>
                 {(col) => (
                   <Table.Head
