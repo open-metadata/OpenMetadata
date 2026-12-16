@@ -575,7 +575,7 @@ public class SystemResourceIT {
       patchSettings(path, acceptedPatch);
       assertEquals(1, hook.afterSaves.get());
     } finally {
-      SettingsHooks.register(SettingsType.LINEAGE_SETTINGS, settings -> {});
+      SettingsHooks.unregister(SettingsType.LINEAGE_SETTINGS);
     }
   }
 
@@ -596,7 +596,7 @@ public class SystemResourceIT {
       assertEquals(original, storedConfigValue(path));
       assertEquals(0, hook.afterSaves.get());
     } finally {
-      SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, settings -> {});
+      SettingsHooks.unregister(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS);
     }
   }
 
@@ -621,7 +621,7 @@ public class SystemResourceIT {
       postJson(typesPath, relationType);
       assertEquals(1, accepting.afterSaves.get());
     } finally {
-      SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, settings -> {});
+      SettingsHooks.unregister(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS);
       SdkClients.adminClient()
           .getHttpClient()
           .executeForString(

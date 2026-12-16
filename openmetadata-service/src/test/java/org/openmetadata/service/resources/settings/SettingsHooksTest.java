@@ -33,7 +33,7 @@ class SettingsHooksTest {
 
   @AfterEach
   void unregisterHook() {
-    SettingsHooks.register(LINEAGE_SETTINGS, settings -> {});
+    SettingsHooks.unregister(LINEAGE_SETTINGS);
   }
 
   @Test

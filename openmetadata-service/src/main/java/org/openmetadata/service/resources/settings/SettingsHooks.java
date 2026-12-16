@@ -35,6 +35,11 @@ public final class SettingsHooks {
     HOOKS.put(type, hook);
   }
 
+  /** Removes the type's hook, so its saves run no validation and no after-save step. */
+  public static void unregister(SettingsType type) {
+    HOOKS.remove(type);
+  }
+
   /** Runs the type's validation before the save; a type without a hook accepts any value. */
   public static void validate(Settings settings) {
     hookFor(settings).ifPresent(hook -> hook.validate(settings));
