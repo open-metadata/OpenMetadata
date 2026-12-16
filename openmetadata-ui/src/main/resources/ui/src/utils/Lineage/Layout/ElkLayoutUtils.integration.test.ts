@@ -184,4 +184,52 @@ describe('getELKLayoutedElements "Load more" placement', () => {
     },
     ELK_LAYOUT_TIMEOUT_MS
   );
+
+  it(
+    'puts a childless "Load more" in the real next column when ELK widens the layer gap, clear of the nodes there',
+    async () => {
+      const root = 'svc.db.root';
+      const sources = Array.from({ length: 8 }, (_, i) => `svc.db.s${i}`);
+      const targets = Array.from({ length: 8 }, (_, i) => `svc.db.t${i}`);
+      // Many crossing edges between the root's layer and the next make ELK
+      // widen that gap beyond NODE_WIDTH + 280.
+      const crossing = sources.flatMap((source, i) =>
+        targets
+          .filter((_, j) => (i + j) % 3 === 0)
+          .map((target) => edge(source, target))
+      );
+      const nodes = [
+        tableNode('svc.db.up'),
+        tableNode(root, true),
+        ...[...sources, ...targets].map((fqn) => tableNode(fqn)),
+        loadMoreNode(root),
+      ];
+      const edges = [
+        edge('svc.db.up', root),
+        ...sources.map((source) => edge('svc.db.up', source)),
+        ...crossing,
+        edge(root, `loadmore_${root}`),
+      ];
+
+      const { nodes: layouted } = await getELKLayoutedElements(nodes, edges);
+      const byId = new Map(layouted.map((node) => [node.id, node]));
+      const loadMore = byId.get(`loadmore_${root}`) as Node;
+      const column = [
+        loadMore,
+        ...targets.map((id) => byId.get(id) as Node),
+      ].sort((a, b) => a.position.y - b.position.y);
+
+      column.forEach((node) => {
+        expect(node.position.x).toBe(loadMore.position.x);
+      });
+      column.slice(1).forEach((node, index) => {
+        const above = column[index];
+
+        expect(node.position.y).toBeGreaterThanOrEqual(
+          above.position.y + (above.height ?? 0)
+        );
+      });
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
 });

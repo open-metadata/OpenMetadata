@@ -42,6 +42,27 @@ const isLoadMoreNode = (node: Node) =>
   node.type === EntityLineageNodeType.LOAD_MORE;
 
 /**
+ * The x of the column next to `x` on one side. ELK widens a layer gap when it
+ * needs room for edges, so a fixed offset is used only when no column exists.
+ */
+const getNextColumnX = (
+  x: number,
+  isDownstream: boolean,
+  boxes: Map<string, Box>
+) => {
+  const sideXs = [...boxes.values()]
+    .map((box) => box.x)
+    .filter((boxX) => (isDownstream ? boxX > x : boxX < x));
+  const offset = NODE_WIDTH + LAYER_GAP;
+
+  if (sideXs.length === 0) {
+    return x + (isDownstream ? offset : -offset);
+  }
+
+  return isDownstream ? Math.min(...sideXs) : Math.max(...sideXs);
+};
+
+/**
  * Where a "Load more" goes: below the lowest of its parent's drawn children,
  * in the child column nearest the parent, or one layer beside the parent when
  * none of its children are drawn yet.
@@ -71,10 +92,8 @@ const getLoadMoreBox = (
     .map((child) => boxes.get(child.id))
     .filter((box): box is Box => Boolean(box));
   if (children.length === 0) {
-    const offset = NODE_WIDTH + LAYER_GAP;
-
     return {
-      x: parent.x + (isDownstream ? offset : -offset),
+      x: getNextColumnX(parent.x, isDownstream, boxes),
       y: parent.y,
       height,
     };

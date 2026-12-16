@@ -11,8 +11,12 @@
  *  limitations under the License.
  */
 import type { EntityReference } from '../generated/type/entityReference';
-import type { EdgeDetails } from '../interface/lineage.interface';
+import type {
+  EdgeDetails,
+  LineageNodeType,
+} from '../interface/lineage.interface';
 import {
+  createNodes,
   getNodeLineageData,
   getUpstreamDownstreamNodesEdges,
 } from './EntityLineageNodeUtils';
@@ -159,5 +163,39 @@ describe('getUpstreamDownstreamNodesEdges', () => {
       expect(upstreamEdges).toHaveLength(52550);
       expect(endpointReads).toBeLessThanOrEqual(edges.length * 4);
     });
+  });
+});
+
+describe('createNodes', () => {
+  it('orders nodes the way the server pages them: lower-cased name by code point, then FQN', () => {
+    const lineageNode = (fqn: string, displayName?: string) =>
+      ({
+        id: fqn,
+        name: fqn.split('.').pop(),
+        displayName,
+        fullyQualifiedName: fqn,
+      } as LineageNodeType);
+
+    const nodes = createNodes(
+      [
+        lineageNode('svc.db.émile'),
+        lineageNode('svc.db.Zeta', 'A display name'),
+        lineageNode('svc.staging.orders'),
+        lineageNode('svc.db.alpha'),
+        lineageNode('svc.raw.orders'),
+      ],
+      [],
+      'svc.db.root',
+      new Map(),
+      new Map()
+    );
+
+    expect(nodes.map((node) => node.id)).toEqual([
+      'svc.db.alpha',
+      'svc.raw.orders',
+      'svc.staging.orders',
+      'svc.db.Zeta',
+      'svc.db.émile',
+    ]);
   });
 });
