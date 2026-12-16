@@ -93,8 +93,6 @@ const GlobalSearchInput = ({
         <Box align="center" className="tw:min-w-0 tw:flex-1">
           {showNlqToggle ? (
             <ButtonUtility
-              // Design asks for no right padding: the field brings its own.
-              className="tw:pr-0"
               color="tertiary"
               data-testid="global-search-nlp-toggle"
               // The glyph is inset in its frame: 24px reads as the 20px search icon.
