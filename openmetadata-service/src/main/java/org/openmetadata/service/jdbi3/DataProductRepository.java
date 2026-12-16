@@ -1958,19 +1958,22 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       EntityReference asset,
       List<EntityReference> dataProducts,
       List<EntityReference> reindexQueue) {
-    daoCollection
-        .relationshipDAO()
-        .bulkRemoveFromRelationship(
-            dataProducts.stream().map(EntityReference::getId).toList(),
-            asset.getId(),
-            DATA_PRODUCT,
-            asset.getType(),
-            Relationship.HAS.ordinal());
-    adjustDataProductsLineage(
+    List<UUID> removedProductIds = dataProducts.stream().map(EntityReference::getId).toList();
+    var relationships = daoCollection.relationshipDAO();
+    relationships.bulkRemoveFromRelationship(
+        removedProductIds,
         asset.getId(),
+        DATA_PRODUCT,
         asset.getType(),
-        List.of(),
-        dataProducts.stream().map(EntityReference::getId).toList());
+        Relationship.HAS.ordinal());
+    // Direct removal also drops the output port: an output must still belong to its product.
+    relationships.bulkRemoveFromRelationship(
+        removedProductIds,
+        asset.getId(),
+        DATA_PRODUCT,
+        asset.getType(),
+        Relationship.OUTPUT_PORT.ordinal());
+    adjustDataProductsLineage(asset.getId(), asset.getType(), List.of(), removedProductIds);
     EntityRepository.invalidateCacheForEntity(
         asset.getType(), asset.getId(), asset.getFullyQualifiedName());
     // Reindexed in one batched search write by the caller once reconciliation completes.
