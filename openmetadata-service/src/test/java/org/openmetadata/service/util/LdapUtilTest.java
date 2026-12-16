@@ -13,12 +13,18 @@
 package org.openmetadata.service.util;
 
 import static com.unboundid.util.ssl.cert.X509Certificate.generateSelfSignedCertificate;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.unboundid.ldap.sdk.DN;
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
+import com.unboundid.util.ssl.AggregateTrustManager;
+import com.unboundid.util.ssl.HostNameTrustManager;
+import com.unboundid.util.ssl.JVMDefaultTrustManager;
 import com.unboundid.util.ssl.cert.PublicKeyAlgorithmIdentifier;
 import com.unboundid.util.ssl.cert.SignatureAlgorithmIdentifier;
 import java.security.cert.CertificateException;
@@ -81,7 +87,7 @@ class LdapUtilTest {
   }
 
   @Test
-  void theHostNameTrustStoreRequiresATrustedIssuer() throws Exception {
+  void theHostNameTrustStoreRequiresATrustedIssuerAndAListedName() throws Exception {
     LdapConfiguration ldaps =
         new LdapConfiguration()
             .withSslEnabled(true)
@@ -92,9 +98,22 @@ class LdapUtilTest {
                         new HostNameConfig().withAcceptableHostNames(List.of(LDAP_HOST))));
     X509TrustManager trustManager =
         new LdapUtil().getLdapSSLConnection(ldaps, new LDAPConnectionOptions());
-    X509Certificate[] chain = {selfSignedCertificateFor(LDAP_HOST)};
+    X509Certificate[] listedName = {selfSignedCertificateFor(LDAP_HOST)};
+    X509Certificate[] unlistedName = {selfSignedCertificateFor("other.example.com")};
 
-    assertThrows(CertificateException.class, () -> trustManager.checkServerTrusted(chain, "RSA"));
+    assertThrows(
+        CertificateException.class, () -> trustManager.checkServerTrusted(listedName, "RSA"));
+
+    // No test certificate chains to a JVM-trusted CA, so the name check is asserted on its own.
+    AggregateTrustManager bothChecks = assertInstanceOf(AggregateTrustManager.class, trustManager);
+    assertTrue(bothChecks.requireAllAccepted());
+    List<X509TrustManager> checks = bothChecks.getAssociatedTrustManagers();
+    assertEquals(2, checks.size());
+    assertInstanceOf(JVMDefaultTrustManager.class, checks.get(0));
+    HostNameTrustManager nameCheck = assertInstanceOf(HostNameTrustManager.class, checks.get(1));
+    assertDoesNotThrow(() -> nameCheck.checkServerTrusted(listedName, "RSA"));
+    assertThrows(
+        CertificateException.class, () -> nameCheck.checkServerTrusted(unlistedName, "RSA"));
   }
 
   private static X509Certificate selfSignedCertificateFor(String hostName) throws Exception {
