@@ -10,7 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { getColumnFilterParams, getLastPage } from './SchemaTable.utils';
+import { DataType } from '../../../generated/entity/data/table';
+import {
+  getColumnFilterParams,
+  getDataTypeFilterOptions,
+  getLastPage,
+} from './SchemaTable.utils';
 
 describe('getColumnFilterParams', () => {
   it('returns no params when no header filter is set', () => {
@@ -19,6 +24,7 @@ describe('getColumnFilterParams', () => {
         tags: [],
         glossaryTerms: [],
         missingDescription: false,
+        dataTypes: [],
       })
     ).toEqual({});
   });
@@ -29,6 +35,7 @@ describe('getColumnFilterParams', () => {
         tags: ['PII.Sensitive', 'PersonalData.Email'],
         glossaryTerms: ['Business.Revenue'],
         missingDescription: true,
+        dataTypes: [],
       })
     ).toEqual({
       tags: 'PII.Sensitive,PersonalData.Email',
@@ -43,8 +50,47 @@ describe('getColumnFilterParams', () => {
         tags: [],
         glossaryTerms: [],
         missingDescription: true,
+        dataTypes: [],
       })
     ).toEqual({ hasDescription: false });
+  });
+
+  it('joins the selected data types', () => {
+    expect(
+      getColumnFilterParams({
+        tags: [],
+        glossaryTerms: [],
+        missingDescription: false,
+        dataTypes: ['INT', 'BIGINT'],
+      })
+    ).toEqual({ dataTypes: 'INT,BIGINT' });
+  });
+});
+
+describe('getDataTypeFilterOptions', () => {
+  it('returns each distinct data type once, nested columns included, sorted', () => {
+    expect(
+      getDataTypeFilterOptions([
+        { dataType: DataType.Varchar },
+        {
+          dataType: DataType.Struct,
+          children: [
+            { name: 'id', dataType: DataType.Int },
+            { name: 'label', dataType: DataType.Varchar },
+          ],
+        },
+        { dataType: DataType.Bigint },
+      ])
+    ).toEqual([
+      { text: 'BIGINT', value: 'BIGINT' },
+      { text: 'INT', value: 'INT' },
+      { text: 'STRUCT', value: 'STRUCT' },
+      { text: 'VARCHAR', value: 'VARCHAR' },
+    ]);
+  });
+
+  it('returns no options when there are no columns', () => {
+    expect(getDataTypeFilterOptions([])).toEqual([]);
   });
 });
 

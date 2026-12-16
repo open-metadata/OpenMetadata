@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { reduce } from 'lodash';
+import { groupBy, reduce } from 'lodash';
 import { TagFilterOptions, TagsData } from 'Models';
 import React from 'react';
 import { TableTagsProps } from '../../components/Database/TableTags/TableTags.interface';
@@ -69,6 +69,14 @@ export const getAllTags = (data: TagsData[]): TagFilterOptions[] => {
 
   return Array.from(tagMap.values());
 };
+
+export const getTagFilterOptions = (
+  data: TagsData[]
+): Record<TagSource, TagFilterOptions[]> =>
+  groupBy(getAllTags(data), (tag) => tag.source) as Record<
+    TagSource,
+    TagFilterOptions[]
+  >;
 
 /**
  * Antd's column filter only prunes top-level rows and leaves nested `children`

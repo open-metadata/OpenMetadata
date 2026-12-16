@@ -23,3 +23,12 @@ import { Key } from 'react';
  * signature keeps working unchanged.
  */
 export type FilterValue = (Key | boolean)[];
+
+/** Keys the server can sort a table's columns by. */
+export type ColumnSortBy = 'name' | 'ordinalPosition' | 'dataType';
+
+/** Comma-separated tag and glossary term FQNs a child-field search filters by. */
+export interface TagFilterParams {
+  tags?: string;
+  glossaryTerms?: string;
+}

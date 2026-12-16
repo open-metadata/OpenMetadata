@@ -31,6 +31,7 @@ import { Include } from '../generated/type/include';
 import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
+import { ColumnSortBy } from '../interface/table.interface';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -285,7 +286,7 @@ export type GetTableColumnsParams = {
   offset?: number;
   fields?: string;
   include?: Include;
-  sortBy?: 'name' | 'ordinalPosition';
+  sortBy?: ColumnSortBy;
   sortOrder?: 'asc' | 'desc';
 };
 
@@ -324,6 +325,7 @@ export interface SearchTableColumnsParams extends GetTableColumnsParams {
   tags?: string; // Comma-separated classification tag FQNs to filter columns by
   glossaryTerms?: string; // Comma-separated glossary term FQNs to filter columns by
   hasDescription?: boolean; // true: described columns; false: columns with an empty description
+  dataTypes?: string; // Comma-separated column dataType values to filter columns by
 }
 
 export const searchTableColumnsById = async (

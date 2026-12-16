@@ -52,6 +52,7 @@ import {
   TagSource,
   type TagLabel,
 } from '../generated/type/tagLabel';
+import type { ColumnSortBy } from '../interface/table.interface';
 import { extractApiEndpointFields } from './APIEndpoints/APIEndpointFieldUtils';
 import { extractContainerColumns } from './ContainerDetailPureUtils';
 import EntityLink from './EntityLink';
@@ -618,37 +619,52 @@ const compareCaseInsensitive = (x: string, y: string): number => {
   return left < right ? -1 : 1;
 };
 
+interface ColumnSortValues {
+  name?: string;
+  ordinalPosition?: number;
+  dataType?: string;
+}
+
+const compareColumnsBy = (
+  sortBy: ColumnSortBy,
+  a: ColumnSortValues,
+  b: ColumnSortValues
+): number => {
+  switch (sortBy) {
+    case 'ordinalPosition':
+      return compareNullsLast(
+        a.ordinalPosition,
+        b.ordinalPosition,
+        (x, y) => x - y
+      );
+    case 'dataType':
+      return compareNullsLast(a.dataType, b.dataType, compareCaseInsensitive);
+    default:
+      return compareNullsLast(a.name, b.name, compareCaseInsensitive);
+  }
+};
+
 /**
  * Page (1-based) of the server-paginated column list that holds `targetFqn`, or of its
  * top-level ancestor when the target is nested. The ordering must stay in lockstep with the
- * backend's TableRepository.columnComparator so the computed page matches what the API returns.
+ * backend's ChildFieldPageReader.childComparator so the computed page matches what the API returns.
  * ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
  */
 export const getColumnPageForFqn = <
-  T extends {
-    name?: string;
-    ordinalPosition?: number;
+  T extends ColumnSortValues & {
     fullyQualifiedName?: string;
     children?: T[];
   }
 >(
   columns: T[],
   targetFqn: string,
-  sortBy: 'name' | 'ordinalPosition',
+  sortBy: ColumnSortBy,
   sortOrder: 'asc' | 'desc',
   pageSize: number
 ): number | undefined => {
   const direction = sortOrder === 'desc' ? -1 : 1;
   const sorted = [...columns].sort(
-    (a, b) =>
-      direction *
-      (sortBy === 'ordinalPosition'
-        ? compareNullsLast(
-            a.ordinalPosition,
-            b.ordinalPosition,
-            (x, y) => x - y
-          )
-        : compareNullsLast(a.name, b.name, compareCaseInsensitive))
+    (a, b) => direction * compareColumnsBy(sortBy, a, b)
   );
   const index = sorted.findIndex((column) =>
     findFieldByFQN([column], targetFqn)

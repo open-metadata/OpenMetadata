@@ -3,6 +3,7 @@ package org.openmetadata.service.jdbi3;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.type.Column;
@@ -23,6 +24,11 @@ import org.openmetadata.service.util.ChildFieldResolver;
  * <p>Nothing here authorizes. Each resource authorizes VIEW_BASIC on the parent before calling.
  */
 public final class ChildFieldPageReader {
+
+  public static final String SORT_BY_NAME = "name";
+  public static final String SORT_BY_ORDINAL_POSITION = "ordinalPosition";
+  public static final String SORT_BY_DATA_TYPE = "dataType";
+  private static final String SORT_ORDER_DESC = "desc";
 
   /** Per-type enrichment of one page: custom metrics, extensions, profiles, PII masking. */
   public interface ChildPageEnricher {
@@ -50,9 +56,9 @@ public final class ChildFieldPageReader {
    * entity JSON, so a plain find or findByName with no fields is enough, and everything an enricher
    * adds comes from the enricher's own queries rather than from the parent's loaded fields.
    *
-   * <p>A null sortBy preserves stored order. Any other value sorts, with "ordinalPosition" reading
-   * that field and everything else falling back to name, which is what the table endpoint has
-   * always done with an unrecognised value.
+   * <p>A null sortBy preserves stored order. Any other value sorts, with "ordinalPosition" and
+   * "dataType" reading those fields and everything else falling back to name, which is what the
+   * table endpoint has always done with an unrecognised value.
    */
   public ResultList<FieldInterface> read(
       EntityInterface<?> parent,
@@ -129,19 +135,28 @@ public final class ChildFieldPageReader {
       List<FieldInterface> children, String sortBy, String sortOrder) {
     List<FieldInterface> result = new ArrayList<>(children);
     if (sortBy != null) {
-      Comparator<FieldInterface> comparator = childComparator(sortBy);
-      result.sort("desc".equalsIgnoreCase(sortOrder) ? comparator.reversed() : comparator);
+      result.sort(childComparator(sortBy, sortOrder));
     }
     return result;
   }
 
+  static Comparator<FieldInterface> childComparator(String sortBy, String sortOrder) {
+    Comparator<FieldInterface> comparator = childComparator(sortBy);
+    return SORT_ORDER_DESC.equalsIgnoreCase(sortOrder) ? comparator.reversed() : comparator;
+  }
+
+  // The UI mirrors this order to find a deep-linked column's page (getColumnPageForFqn); change
+  // both together. ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
   static Comparator<FieldInterface> childComparator(String sortBy) {
-    return "ordinalPosition".equals(sortBy)
-        ? Comparator.comparing(
-            ChildFieldPageReader::ordinalPositionOrNull,
-            Comparator.nullsLast(Comparator.naturalOrder()))
-        : Comparator.comparing(
-            FieldInterface::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+    return switch (Objects.requireNonNullElse(sortBy, SORT_BY_NAME)) {
+      case SORT_BY_ORDINAL_POSITION -> Comparator.comparing(
+          ChildFieldPageReader::ordinalPositionOrNull,
+          Comparator.nullsLast(Comparator.naturalOrder()));
+      case SORT_BY_DATA_TYPE -> Comparator.comparing(
+          ChildFieldFilter::dataTypeOf, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+      default -> Comparator.comparing(
+          FieldInterface::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+    };
   }
 
   /** Only Column carries an ordinal position; every other child type sorts as null. */

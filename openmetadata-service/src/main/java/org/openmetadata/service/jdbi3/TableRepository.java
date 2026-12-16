@@ -37,8 +37,6 @@ import static org.openmetadata.service.jdbi3.TimeSeriesDAOs.ProfilerDataTimeSeri
 import static org.openmetadata.service.jdbi3.TimeSeriesDAOs.ProfilerDataTimeSeriesDAO.TABLE_PROFILE_EXTENSION;
 import static org.openmetadata.service.monitoring.RequestLatencyContext.phase;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsGracefully;
-import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsWithPreFetched;
-import static org.openmetadata.service.resources.tags.TagLabelUtil.batchFetchDerivedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.mergeTagsWithIncomingPrecedence;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.util.EntityUtil.getLocalColumnName;
@@ -57,7 +55,6 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -3635,7 +3632,7 @@ public class TableRepository extends EntityRepository<Table> {
       Include include,
       String sortBy,
       String sortOrder,
-      ColumnFilter columnFilter,
+      ChildFieldFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     Table table = get(null, id, getFields(fieldsParam), include, false);
@@ -3684,7 +3681,7 @@ public class TableRepository extends EntityRepository<Table> {
       Include include,
       String sortBy,
       String sortOrder,
-      ColumnFilter columnFilter,
+      ChildFieldFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     Table table = getByName(null, fqn, getFields(fieldsParam), include, false);
@@ -3709,7 +3706,7 @@ public class TableRepository extends EntityRepository<Table> {
       String fieldsParam,
       String sortBy,
       String sortOrder,
-      ColumnFilter columnFilter,
+      ChildFieldFilter columnFilter,
       Authorizer authorizer,
       SecurityContext securityContext) {
     if (nullOrEmpty(table.getColumns())) {
@@ -3719,13 +3716,12 @@ public class TableRepository extends EntityRepository<Table> {
     List<Column> allColumns = JsonUtils.deepCopyList(table.getColumns(), Column.class);
 
     String searchTerm = nullOrEmpty(query) ? null : query.toLowerCase().trim();
-    boolean hasTagFilter = columnFilter != null && columnFilter.hasTagFilter();
+    ChildFieldFilter filter = columnFilter == null ? ChildFieldFilter.NONE : columnFilter;
     Map<String, List<TagLabel>> tagsByHash =
-        hasTagFilter ? resolveColumnTagsForFilter(table) : Map.of();
+        filter.resolveChildTags(daoCollection.tagUsageDAO(), table.getFullyQualifiedName());
 
-    List<Column> matchingTree =
-        pruneColumnsToMatches(allColumns, searchTerm, columnFilter, tagsByHash);
-    matchingTree.sort(columnComparator(sortBy, sortOrder));
+    List<Column> matchingTree = pruneColumnsToMatches(allColumns, searchTerm, filter, tagsByHash);
+    matchingTree.sort(ChildFieldPageReader.childComparator(sortBy, sortOrder));
 
     int total = matchingTree.size();
     int startIndex = Math.min(offset, total);
@@ -3772,7 +3768,7 @@ public class TableRepository extends EntityRepository<Table> {
   private List<Column> pruneColumnsToMatches(
       List<Column> columns,
       String searchTerm,
-      ColumnFilter columnFilter,
+      ChildFieldFilter columnFilter,
       Map<String, List<TagLabel>> tagsByHash) {
     List<Column> pruned = new ArrayList<>();
     for (Column column : columns) {
@@ -3792,25 +3788,10 @@ public class TableRepository extends EntityRepository<Table> {
   private boolean columnMatchesSearch(
       Column column,
       String searchTerm,
-      ColumnFilter columnFilter,
+      ChildFieldFilter columnFilter,
       Map<String, List<TagLabel>> tagsByHash) {
     boolean matchesQuery = searchTerm == null || columnNameMatches(column, searchTerm);
-    boolean matchesTags =
-        columnFilter == null
-            || !columnFilter.hasTagFilter()
-            || columnMatchesTagFilter(column, columnFilter, tagsByHash);
-    boolean matchesDescription =
-        columnFilter == null
-            || columnFilter.hasDescription() == null
-            || columnFilter.hasDescription() == hasDescription(column);
-    return matchesQuery && matchesTags && matchesDescription;
-  }
-
-  // Blank counts as missing, as in the hasDescription check of
-  // ColumnMetadataGrouper.calculateGroupStatus: a description of only whitespace documents nothing.
-  // ADR:2026-12-10-column-search-filters-on-the-description-with-a-three-way-hasdescription
-  private static boolean hasDescription(Column column) {
-    return !nullOrEmpty(column.getDescription()) && !column.getDescription().isBlank();
+    return matchesQuery && columnFilter.matches(column, tagsByHash);
   }
 
   private boolean columnNameMatches(Column column, String searchTerm) {
@@ -3820,83 +3801,6 @@ public class TableRepository extends EntityRepository<Table> {
         column.getDisplayName() != null
             && column.getDisplayName().toLowerCase().contains(searchTerm);
     return nameMatches || displayNameMatches;
-  }
-
-  // The UI mirrors this order to find a deep-linked column's page (getColumnPageForFqn); change
-  // both together. ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
-  private Comparator<Column> columnComparator(String sortBy, String sortOrder) {
-    Comparator<Column> comparator;
-    if ("ordinalPosition".equals(sortBy)) {
-      comparator =
-          Comparator.comparing(
-              Column::getOrdinalPosition, Comparator.nullsLast(Comparator.naturalOrder()));
-    } else {
-      comparator =
-          Comparator.comparing(
-              Column::getName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
-    }
-    if ("desc".equalsIgnoreCase(sortOrder)) {
-      comparator = comparator.reversed();
-    }
-    return comparator;
-  }
-
-  /**
-   * Column-level filters. {@code tagFQNs}, {@code glossaryTermFQNs} and {@code hasDescription}
-   * mirror the independent column filters in the UI. Values within each tag group are OR-ed; the
-   * filters are AND-ed when several are present (matching AntD's cross-column filter semantics). A
-   * null {@code hasDescription} does not filter on the description.
-   */
-  public record ColumnFilter(
-      Set<String> tagFQNs, Set<String> glossaryTermFQNs, Boolean hasDescription) {
-    public boolean hasTagFilter() {
-      return !nullOrEmpty(tagFQNs) || !nullOrEmpty(glossaryTermFQNs);
-    }
-  }
-
-  /**
-   * Resolve column tags the same way the column list responses (and therefore the UI filter
-   * dropdown) see them: direct tag_usage rows enriched with glossary-derived tags. The raw DAO is
-   * used instead of {@link #getTagsByPrefix} so certification-classification tags are not stripped,
-   * keeping the filter consistent with the tags shown on each column.
-   */
-  private Map<String, List<TagLabel>> resolveColumnTagsForFilter(Table table) {
-    Map<String, List<TagLabel>> directTagsByHash =
-        daoCollection.tagUsageDAO().getTagsByPrefix(table.getFullyQualifiedName(), ".%", true);
-    if (nullOrEmpty(directTagsByHash)) {
-      return Map.of();
-    }
-    List<TagLabel> allDirectTags =
-        directTagsByHash.values().stream().flatMap(List::stream).collect(Collectors.toList());
-    Map<String, List<TagLabel>> derivedTagsMap;
-    try {
-      derivedTagsMap = batchFetchDerivedTags(allDirectTags);
-    } catch (Exception ex) {
-      LOG.warn("Failed to fetch derived tags for column tag filter; matching direct tags only", ex);
-      derivedTagsMap = Map.of();
-    }
-    Map<String, List<TagLabel>> effectiveTagsByHash = new HashMap<>();
-    for (Map.Entry<String, List<TagLabel>> entry : directTagsByHash.entrySet()) {
-      effectiveTagsByHash.put(
-          entry.getKey(), addDerivedTagsWithPreFetched(entry.getValue(), derivedTagsMap));
-    }
-    return effectiveTagsByHash;
-  }
-
-  private boolean columnMatchesTagFilter(
-      Column column, ColumnFilter columnFilter, Map<String, List<TagLabel>> tagsByHash) {
-    List<TagLabel> tags =
-        tagsByHash.get(FullyQualifiedName.buildHash(column.getFullyQualifiedName()));
-    Set<String> columnTagFQNs =
-        nullOrEmpty(tags)
-            ? Set.of()
-            : tags.stream().map(TagLabel::getTagFQN).collect(Collectors.toSet());
-    return matchesTagGroup(columnTagFQNs, columnFilter.tagFQNs())
-        && matchesTagGroup(columnTagFQNs, columnFilter.glossaryTermFQNs());
-  }
-
-  private boolean matchesTagGroup(Set<String> columnTagFQNs, Set<String> filterGroup) {
-    return nullOrEmpty(filterGroup) || filterGroup.stream().anyMatch(columnTagFQNs::contains);
   }
 
   private List<Column> flattenTableColumns(List<Column> columns) {
