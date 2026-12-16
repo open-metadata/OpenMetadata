@@ -12,9 +12,8 @@
  */
 
 import { MCPConnectionList } from '../generated/api/mcp/mcpConnectionList';
-import { OauthClient } from '../generated/api/mcp/oauthClient';
+import { OauthClientList } from '../generated/api/mcp/oauthClientList';
 import { MCPConfiguration } from '../generated/configuration/mcpConfiguration';
-import { PagingResponse } from '../interface/common/paging.interface';
 import axiosClient from './axiosClient';
 
 /**
@@ -47,12 +46,9 @@ export const updateMcpConfig = async (payload: MCPConfiguration) => {
 };
 
 export const getMcpClients = async (after = '', limit = 25) => {
-  const response = await axiosClient.get<PagingResponse<OauthClient[]>>(
-    '/mcp/clients',
-    {
-      params: { after, limit },
-    }
-  );
+  const response = await axiosClient.get<OauthClientList>('/mcp/clients', {
+    params: { after, limit },
+  });
 
   return response.data;
 };

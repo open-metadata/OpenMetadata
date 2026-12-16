@@ -219,4 +219,26 @@ describe('McpClientsTable', () => {
 
     expect(await screen.findByText('Assistant 0')).toBeVisible();
   });
+
+  it('keeps Previous after a later page fails to load', async () => {
+    list.mockImplementation(async (after) => {
+      if (after) {
+        throw new Error('unavailable');
+      }
+
+      return pageOf([client], client.clientId, 2);
+    });
+    renderTable();
+    await screen.findByText(client.clientName);
+    fireEvent.click(screen.getByTestId('next'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'message.mcp-clients-load-error'
+    );
+    expect(screen.getByTestId('previous')).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId('previous'));
+
+    expect(await screen.findByText(client.clientName)).toBeVisible();
+  });
 });

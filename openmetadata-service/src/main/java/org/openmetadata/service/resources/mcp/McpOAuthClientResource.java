@@ -31,8 +31,8 @@ import jakarta.ws.rs.core.SecurityContext;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.mcp.OAuthClient;
+import org.openmetadata.schema.api.mcp.OAuthClientList;
 import org.openmetadata.schema.type.Paging;
-import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OAuthDAOs;
 import org.openmetadata.service.resources.Collection;
@@ -72,21 +72,12 @@ public class McpOAuthClientResource {
     final List<OAuthClient> rows = clients.listClients(after, limit + 1);
     final boolean hasMore = rows.size() > limit;
     final List<OAuthClient> page = hasMore ? rows.subList(0, limit) : rows;
-    return new OAuthClientList(
-        page, hasMore ? page.getLast().getClientId() : null, clients.countClients());
-  }
-
-  /**
-   * A page of clients and the count of all of them. {@code paging.after} is the plain client ID
-   * to pass back as {@code after}, set only when another page follows.
-   */
-  public static class OAuthClientList extends ResultList<OAuthClient> {
-    public OAuthClientList() {}
-
-    OAuthClientList(final List<OAuthClient> data, final String after, final int total) {
-      super(data);
-      setPaging(new Paging().withAfter(after).withTotal(total));
-    }
+    return new OAuthClientList()
+        .withData(page)
+        .withPaging(
+            new Paging()
+                .withAfter(hasMore ? page.getLast().getClientId() : null)
+                .withTotal(clients.countClients()));
   }
 
   @DELETE

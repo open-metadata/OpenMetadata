@@ -15,13 +15,13 @@ import { Paging } from '../../../../../generated/type/paging';
 
 /**
  * The API pages forward only. Previous goes back through the cursors the table keeps, so
- * `before` just has to be set for NextPrevious to enable it.
+ * `before` just has to be set for NextPrevious to enable it. A page that failed to load has
+ * no paging, and still gets one so Previous can leave it.
  */
 export const withPreviousPage = (
-  paging: Paging | undefined,
+  paging: Paging = { total: 0 },
   cursorDepth: number
-): Paging | undefined =>
-  paging && {
-    ...paging,
-    before: cursorDepth > 1 ? String(cursorDepth - 1) : undefined,
-  };
+): Paging => ({
+  ...paging,
+  before: cursorDepth > 1 ? String(cursorDepth - 1) : undefined,
+});

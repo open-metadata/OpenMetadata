@@ -20,7 +20,10 @@ describe('withPreviousPage', () => {
       total: 7,
       before: undefined,
     });
-    expect(withPreviousPage({ total: 7 }, 3)?.before).toBeTruthy();
-    expect(withPreviousPage(undefined, 2)).toBeUndefined();
+    expect(withPreviousPage({ total: 7 }, 3).before).toBeTruthy();
+  });
+
+  it('gives a failed later page a way back', () => {
+    expect(withPreviousPage(undefined, 2)).toEqual({ total: 0, before: '1' });
   });
 });

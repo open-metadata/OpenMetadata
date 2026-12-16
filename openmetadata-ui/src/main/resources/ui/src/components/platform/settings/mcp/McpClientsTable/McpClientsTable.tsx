@@ -21,7 +21,12 @@ import {
   Table,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -65,12 +70,13 @@ const McpClientsTable = ({ variant = 'outlined' }: McpClientsTableProps) => {
   const { data, isLoading, isFetching, isError, refetch } = useQuery({
     queryKey: ['mcp-clients', after, pageSize],
     queryFn: () => getMcpClients(after, pageSize),
+    placeholderData: keepPreviousData,
     retry: false,
   });
   const clients = data?.data ?? [];
   const listPaging = withPreviousPage(data?.paging, cursors.length);
   const handlePaging = ({ cursorType }: { cursorType?: CursorType }) => {
-    const next = listPaging?.after;
+    const next = listPaging.after;
     if (cursorType === CursorType.AFTER && next) {
       setCursors((previous) => [...previous, next]);
     } else if (cursorType === CursorType.BEFORE) {
@@ -225,7 +231,8 @@ const McpClientsTable = ({ variant = 'outlined' }: McpClientsTableProps) => {
           </Table>
         )}
       </Card.Content>
-      {listPaging?.total ? (
+      {/* A later page that failed has no paging, but Previous must still lead back. */}
+      {listPaging.total || cursors.length > 1 ? (
         <Card.Footer>
           <NextPrevious
             currentPage={cursors.length}
