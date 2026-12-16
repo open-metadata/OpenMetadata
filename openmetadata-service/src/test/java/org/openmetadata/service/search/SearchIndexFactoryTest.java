@@ -249,6 +249,11 @@ class SearchIndexFactoryTest {
   }
 
   @Test
+  void directoryReindexFieldsIncludeParent() {
+    assertReindexFields(Entity.DIRECTORY, "parent");
+  }
+
+  @Test
   void apiEndpointReindexFieldsIncludeSchemas() {
     assertReindexFields(Entity.API_ENDPOINT, "requestSchema", "responseSchema");
   }
