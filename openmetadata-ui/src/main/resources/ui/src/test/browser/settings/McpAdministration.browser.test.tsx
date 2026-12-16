@@ -136,7 +136,7 @@ const serveClients = (count: number) => {
  * `/mcp/connections` offset-paged, and the per-client revoke, which ends that
  * OAuth grant so the row leaves the next listing.
  */
-const serveConnections = (extraCallers = 0) => {
+const serveConnections = (extraCallers = 0, lastRows: MCPConnection[] = []) => {
   let connections: MCPConnection[] = [
     {
       userName: 'alice',
@@ -164,6 +164,7 @@ const serveConnections = (extraCallers = 0) => {
       calls: 1,
       hasPersonalAccessTokens: false,
     })),
+    ...lastRows,
   ];
   const state = { deletes: [] as string[], offsets: [] as number[] };
   worker.use(
@@ -362,6 +363,45 @@ describe('MCP administration', suiteTimeout(180_000), () => {
       .poll(() => connections.offsets.some((offset) => offset > 0))
       .toBe(true);
     await expect.element(grid.getByText('alice')).not.toBeInTheDocument();
+  });
+
+  test('Back from a bot opened on page two returns to that Connections page', async () => {
+    serveMcpConfig(STORED);
+    // Row 27 of 27: on page two at either page size, 15 or 25.
+    serveConnections(24, [
+      {
+        userName: 'ingestion-bot',
+        kind: ConnectionKind.Bot,
+        botName: 'ingestion-bot',
+        clientName: 'python-requests',
+        connectedSince: 1_700_000_000_000,
+        lastUsed: 1_700_000_050_000,
+        calls: 3,
+      },
+    ]);
+    await renderSettings('applications/McpApplication');
+    const tab = page.getByRole('tab', { name: 'Connections', exact: true });
+
+    await expect.element(tab, { timeout: scaled(60_000) }).toBeVisible();
+
+    await userEvent.click(tab);
+    await userEvent.click(
+      page.getByRole('button', { name: 'Next', exact: true })
+    );
+    const manageBot = page.getByRole('button', {
+      name: 'Manage ingestion-bot',
+      exact: true,
+    });
+    await userEvent.click(manageBot);
+
+    await expect.element(manageBot).not.toBeInTheDocument();
+
+    window.history.back();
+
+    await expect
+      .element(page.getByRole('tab', { name: 'Connections', exact: true }))
+      .toHaveAttribute('aria-selected', 'true');
+    await expect.element(manageBot).toBeVisible();
   });
 
   test('revokes one user on one client from the Connections tab, and the row leaves', async () => {

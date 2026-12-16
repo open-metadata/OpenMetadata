@@ -264,6 +264,27 @@ describe('McpConnectionsTable', () => {
     );
   });
 
+  it('keeps Previous, with Next off, when a later page fails to load', async () => {
+    list.mockImplementation(async ({ offset }) => {
+      if (offset) {
+        throw new Error('unavailable');
+      }
+
+      return { data: [oauth], paging: { total: 30 } };
+    });
+    renderTable({}, 2);
+
+    expect(
+      await screen.findByText('message.something-went-wrong')
+    ).toBeVisible();
+    expect(screen.getByTestId('previous')).toBeEnabled();
+    expect(screen.getByTestId('next')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('previous'));
+
+    expect(await screen.findByText('alice')).toBeInTheDocument();
+  });
+
   it('asks the server for the next page by offset', async () => {
     list.mockResolvedValue({ data: [oauth], paging: { total: 1000 } });
     renderTable();

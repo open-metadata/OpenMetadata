@@ -19,6 +19,7 @@ import static org.openmetadata.service.jdbi3.locator.ConnectionType.POSTGRES;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.stream.Stream;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
@@ -50,6 +51,16 @@ public interface McpConnectionDAO {
       String userName, boolean isBot, String botName, boolean holdsPersonalAccessTokens) {}
 
   /**
+   * Every grant a client can still use: by its refresh token, or only by an access token. A refresh
+   * near the grant's end issues an access token that outlives it, and the cleanup job may already
+   * have deleted the expired refresh rows.
+   */
+  default List<LiveGrant> listLiveGrants(final long now) {
+    return Stream.concat(listRefreshableGrants(now).stream(), listAccessOnlyGrants(now).stream())
+        .toList();
+  }
+
+  /**
    * Every grant with an unrevoked, unexpired refresh token. A refresh stores a new row and keeps the
    * grant's expires_at, so the rows sharing it are one grant: the earliest is the sign-in and the
    * latest the last refresh, revoked rows included. Rows written before grants used the account's
@@ -65,7 +76,22 @@ public interface McpConnectionDAO {
           + "JOIN oauth_clients c ON c.client_id = r.client_id "
           + "GROUP BY LOWER(r.user_name), r.client_id, c.client_name")
   @RegisterRowMapper(LiveGrantMapper.class)
-  List<LiveGrant> listLiveGrants(@Bind("now") long now);
+  List<LiveGrant> listRefreshableGrants(@Bind("now") long now);
+
+  /**
+   * A user and client that only a live access token still connects. Its sign-in time is gone with
+   * the refresh rows, so both times come from the live access tokens.
+   */
+  @SqlQuery(
+      "SELECT MIN(a.user_name) AS user_name, a.client_id, c.client_name, "
+          + "MIN(a.created_at) AS signed_in_at, MAX(a.created_at) AS refreshed_at "
+          + "FROM oauth_access_tokens a JOIN oauth_clients c ON c.client_id = a.client_id "
+          + "WHERE a.expires_at > :now AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens r "
+          + "WHERE r.client_id = a.client_id AND LOWER(r.user_name) = LOWER(a.user_name) "
+          + "AND r.revoked = FALSE AND r.expires_at > :now) "
+          + "GROUP BY LOWER(a.user_name), a.client_id, c.client_name")
+  @RegisterRowMapper(LiveGrantMapper.class)
+  List<LiveGrant> listAccessOnlyGrants(@Bind("now") long now);
 
   @ConnectionAwareSqlQuery(
       value =

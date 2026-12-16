@@ -97,13 +97,33 @@ const setPermissions = (permissions: Partial<OperationPermission>) =>
 
 let mockIsAdminUser = true;
 const mockSetHash = jest.fn();
+let mockInitialHashParams: Record<string, string> = {};
 
 jest.mock('../../../../../../hooks/authHooks', () => ({
   useAuth: () => ({ isAdminUser: mockIsAdminUser }),
 }));
 
 jest.mock('../../../../../../hooks/useSettingsHash', () => ({
-  useSettingsHash: () => ({ setHash: mockSetHash }),
+  // The selected tab lives in the hash params, so the stand-in keeps them in state.
+  useSettingsHash: () => {
+    const { useCallback, useState } = jest.requireActual('react');
+    const [params, setParams] = useState(mockInitialHashParams);
+    // Stable, as the real hook's is: the header effect depends on it.
+    const updateParams = useCallback(
+      (next: Record<string, string>) =>
+        setParams((previous: Record<string, string>) => ({
+          ...previous,
+          ...next,
+        })),
+      []
+    );
+
+    return {
+      state: { tab: 'apps', subPath: '', params },
+      setHash: mockSetHash,
+      updateParams,
+    };
+  },
   useHashPagingParams: () => ({
     page: 1,
     resolvedPageSize: 25,
@@ -213,6 +233,7 @@ const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
 describe('AppDetail', () => {
   beforeEach(() => {
     mockIsAdminUser = true;
+    mockInitialHashParams = {};
     jest.clearAllMocks();
     setPermissions({
       EditAll: true,
@@ -307,6 +328,28 @@ describe('AppDetail', () => {
     expect(McpClientsTable).toHaveBeenLastCalledWith(
       { variant: 'muted' },
       expect.anything()
+    );
+  });
+
+  it('opens the tab kept in the hash, and the first tab for one the app does not have', async () => {
+    mockInitialHashParams = { appTab: 'mcp-connections' };
+    const { unmount } = await renderDetail({
+      name: 'McpApplication',
+      fullyQualifiedName: 'McpApplication',
+      scheduleType: ScheduleType.NoSchedule,
+    });
+
+    expect(
+      screen.getByRole('tab', { name: 'label.connection-plural' })
+    ).toHaveAttribute('aria-selected', 'true');
+
+    unmount();
+    mockInitialHashParams = { appTab: 'mcp-connections' };
+    await renderDetail();
+
+    expect(screen.getByRole('tab', { name: 'label.schedule' })).toHaveAttribute(
+      'aria-selected',
+      'true'
     );
   });
 

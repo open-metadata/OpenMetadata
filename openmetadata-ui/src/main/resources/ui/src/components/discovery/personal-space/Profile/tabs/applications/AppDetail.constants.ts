@@ -17,6 +17,8 @@ export const TAB_RUNS = 'recent-runs';
 export const TAB_LIVE_INDEXING = 'live-indexing';
 export const TAB_MCP_CONNECTIONS = 'mcp-connections';
 export const TAB_MCP_CLIENTS = 'mcp-clients';
+// The selected tab rides in the settings hash, so Back from a view opened over it returns to it.
+export const APP_TAB_PARAM = 'appTab';
 
 export const SUB_PAGE_RUN_CONFIG = 'run-config';
 export const SUB_PAGE_EDIT_SCHEDULE = 'edit-schedule';

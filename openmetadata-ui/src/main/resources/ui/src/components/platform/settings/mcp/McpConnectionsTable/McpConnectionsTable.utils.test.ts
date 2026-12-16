@@ -18,6 +18,7 @@ import {
   getConnectionCalls,
   getConnectionClient,
   getConnectionRowId,
+  getConnectionsPaging,
 } from './McpConnectionsTable.utils';
 
 describe('McpConnectionsTable utils', () => {
@@ -55,5 +56,11 @@ describe('McpConnectionsTable utils', () => {
     expect(formatConnectionTime(1_700_000_000_000)).not.toBe(
       NO_DATA_PLACEHOLDER
     );
+  });
+
+  it('keeps a way back from a later page that failed, with no Next', () => {
+    expect(getConnectionsPaging({ total: 40 }, 2, 25)).toEqual({ total: 40 });
+    expect(getConnectionsPaging(undefined, 3, 25)).toEqual({ total: 75 });
+    expect(getConnectionsPaging(undefined, 1, 25)).toBeUndefined();
   });
 });

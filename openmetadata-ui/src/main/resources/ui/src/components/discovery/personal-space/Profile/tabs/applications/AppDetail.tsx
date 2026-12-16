@@ -96,6 +96,7 @@ import AppSchedule from '../../../../../Settings/Applications/AppSchedule/AppSch
 import type { AppPlugin } from '../../../../../Settings/Applications/plugins/AppPlugin';
 import { HintToggle } from './AppConfigForm';
 import {
+  APP_TAB_PARAM,
   SUB_PAGE_EDIT_SCHEDULE,
   SUB_PAGE_RUN_CONFIG,
   TAB_CONFIGURATION,
@@ -259,7 +260,7 @@ const MetaItem: FC<{
 const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
   const { t } = useTranslation();
   const { isAdminUser } = useAuth();
-  const { setHash } = useSettingsHash();
+  const { state: hashState, setHash, updateParams } = useSettingsHash();
   const {
     page: connectionsPage,
     resolvedPageSize: connectionsPageSize,
@@ -286,7 +287,6 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
   const [action, setAction] = useState<AppAction>();
   // The action confirmation anchors to the "..." button in the page header.
   const manageButtonRef = useRef<HTMLButtonElement>(null);
-  const [selectedTab, setSelectedTab] = useState<Key>();
   const [showHint, setShowHint] = useState(false);
   const [subPage, setSubPage] = useState<AppSubPage>();
   const { canEditAll, canDelete, can } = useEntityPermissions(
@@ -600,7 +600,14 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
   const tabs = getTabs();
   const PluginDetails = getPluginDetails(plugins, appData);
 
-  const activeTab = selectedTab ?? tabs[0]?.id;
+  const selectedTab = hashState.params[APP_TAB_PARAM];
+  const activeTab = tabs.some(({ id }) => id === selectedTab)
+    ? selectedTab
+    : tabs[0]?.id;
+  const selectTab = useCallback(
+    (key: Key) => updateParams({ [APP_TAB_PARAM]: String(key) }),
+    [updateParams]
+  );
   // Joined to a string so the header effect only re-runs when the set of tabs changes.
   const headerTabIds =
     PluginDetails || subPage ? '' : tabs.map(({ id }) => id).join(',');
@@ -698,7 +705,7 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
         <AppDetailTabs
           activeTab={activeTab}
           tabIds={headerTabIds.split(',')}
-          onSelectionChange={setSelectedTab}
+          onSelectionChange={selectTab}
         />
       ) : undefined,
     });
@@ -713,6 +720,7 @@ const AppDetail: FC<AppDetailProps> = ({ fqn, onNavigate, onHeaderChange }) => {
     subPageHeader,
     runtimeDisabled,
     runtimeDisabledReason,
+    selectTab,
     showHint,
     t,
   ]);

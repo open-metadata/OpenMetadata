@@ -89,7 +89,11 @@ Admin-only `GET /api/v1/mcp/connections` lists, over a window (`startTs`/`endTs`
 30 days; `limit` 1–1000, default 25; `offset`), one row per user and OAuth client and one per user
 and client label, with no new table. OAuth rows come from live grants: a grant is the refresh-token
 rows that share one `expires_at` with at least one unrevoked, unexpired row; its earliest row is
-the sign-in and its latest the last refresh. Spellings of one name on one client are one row.
+the sign-in and its latest the last refresh. Spellings of one name on one client are one row. A
+user and client that only a live access token still connects is listed too, with times from its
+access tokens: a refresh just before the grant's end issues an access token that outlives the
+refresh token, and the cleanup job may delete the expired refresh rows first. Both revoke scopes
+delete those access tokens.
 Usage rows do not record the token or OAuth client yet, so OAuth rows show the last refresh, not
 calls. Other rows group recorded calls by user and User-Agent label: `Bot` when the user is a bot,
 linked to the bot that owns the user (a bot's name need not equal its user's), otherwise `Unknown`.

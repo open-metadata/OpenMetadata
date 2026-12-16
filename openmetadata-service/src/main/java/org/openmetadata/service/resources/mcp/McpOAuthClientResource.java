@@ -37,6 +37,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OAuthDAOs;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.IdentityEndpoint;
 
 @Path("/v1/mcp/clients")
 @Tag(name = "MCP OAuth Clients", description = "Administer registered MCP OAuth clients.")
@@ -82,6 +83,7 @@ public class McpOAuthClientResource {
 
   @DELETE
   @Path("/{clientId}/tokens")
+  @IdentityEndpoint
   @Operation(
       operationId = "revokeMcpOAuthClientTokens",
       summary =
@@ -101,6 +103,7 @@ public class McpOAuthClientResource {
 
   @DELETE
   @Path("/{clientId}")
+  @IdentityEndpoint
   @Operation(
       operationId = "deleteMcpOAuthClient",
       summary = "Remove an MCP client and revoke all its grants (admin only)")

@@ -11,8 +11,12 @@
  *  limitations under the License.
  */
 
-import { NO_DATA_PLACEHOLDER } from '../../../../../constants/constants';
+import {
+  INITIAL_PAGING_VALUE,
+  NO_DATA_PLACEHOLDER,
+} from '../../../../../constants/constants';
 import { MCPConnection } from '../../../../../generated/api/mcp/mcpConnection';
+import { Paging } from '../../../../../generated/type/paging';
 import { formatDateTime } from '../../../../../utils/date-time/DateTimeUtils';
 
 /** The server lists one row per user and OAuth client, and one per user and client label. */
@@ -32,3 +36,17 @@ export const getConnectionClient = (connection?: MCPConnection) =>
 
 export const formatConnectionTime = (timestamp?: number) =>
   timestamp == null ? NO_DATA_PLACEHOLDER : formatDateTime(timestamp);
+
+/**
+ * The pager for the page shown. A page that failed to load has no paging, but past the first page
+ * Previous must still lead back, so it gets one that ends at the current page and offers no Next.
+ */
+export const getConnectionsPaging = (
+  paging: Paging | undefined,
+  currentPage: number,
+  pageSize: number
+): Paging | undefined =>
+  paging ??
+  (currentPage > INITIAL_PAGING_VALUE
+    ? { total: currentPage * pageSize }
+    : undefined);

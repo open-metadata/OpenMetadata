@@ -64,6 +64,7 @@ import {
   getConnectionCalls,
   getConnectionClient,
   getConnectionRowId,
+  getConnectionsPaging,
 } from './McpConnectionsTable.utils';
 
 /** The page state, owned by the caller: the URL on the app page, the settings hash in the modal. */
@@ -147,7 +148,7 @@ const McpConnectionsTable = ({
     },
     onError: (error: AxiosError) => showErrorToast(error),
   });
-  const listPaging = data?.paging;
+  const listPaging = getConnectionsPaging(data?.paging, currentPage, pageSize);
 
   const renderEmptyState = () => {
     if (isLoading) {

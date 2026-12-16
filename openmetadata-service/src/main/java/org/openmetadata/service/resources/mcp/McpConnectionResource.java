@@ -33,6 +33,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.mcp.McpConnectionList;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.IdentityEndpoint;
 
 @Path("/v1/mcp/connections")
 @Tag(name = "MCP Connections", description = "See who uses MCP, through which client, and end it.")
@@ -72,6 +73,7 @@ public class McpConnectionResource {
 
   @DELETE
   @Path("/{userName}")
+  @IdentityEndpoint
   @Operation(
       operationId = "revokeMcpUserGrants",
       summary = "End all MCP OAuth grants of a user; the user can sign in again (admin only)")
@@ -88,6 +90,7 @@ public class McpConnectionResource {
 
   @DELETE
   @Path("/{userName}/clients/{clientId}")
+  @IdentityEndpoint
   @Operation(
       operationId = "revokeMcpUserClientGrant",
       summary = "End a user's MCP OAuth grant on one client (admin only)")

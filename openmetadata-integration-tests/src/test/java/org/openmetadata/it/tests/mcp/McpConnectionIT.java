@@ -119,6 +119,38 @@ class McpConnectionIT extends McpTestBase {
   }
 
   @Test
+  void listsAGrantThatOnlyALiveAccessTokenStillConnects() throws Exception {
+    withFixture(
+        fixture -> {
+          final String person = fixture.person().getName();
+          final String clientId = fixture.first().id();
+          final long now = System.currentTimeMillis();
+          // A refresh just before the grant ended: the refresh token expired, its access token not.
+          Entity.getCollectionDAO()
+              .oauthRefreshTokenDAO()
+              .insert(
+                  "refresh-ended-" + fixture.suffix(),
+                  "encrypted",
+                  clientId,
+                  person,
+                  "[]",
+                  now - 1);
+          Entity.getCollectionDAO()
+              .oauthAccessTokenDAO()
+              .insert(
+                  "access-live-" + fixture.suffix(),
+                  "encrypted",
+                  clientId,
+                  person,
+                  "[]",
+                  now + Duration.ofMinutes(10).toMillis());
+          assertThat(find(listConnections(), person, OAUTH, clientId)).isPresent();
+          assertThat(revoke(person + "/clients/" + clientId).statusCode()).isEqualTo(204);
+          assertThat(find(listConnections(), person, OAUTH, clientId)).isEmpty();
+        });
+  }
+
+  @Test
   void revokingPersonalAccessTokensClearsTheFlag() throws Exception {
     withFixture(
         fixture -> {
