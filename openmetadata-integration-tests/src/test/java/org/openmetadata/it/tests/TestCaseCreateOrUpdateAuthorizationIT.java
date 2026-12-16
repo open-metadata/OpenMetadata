@@ -3,6 +3,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -49,8 +50,10 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.ApiException;
 import org.openmetadata.sdk.fluent.DatabaseServices;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Authorization of {@code PUT /v1/dataQuality/testCases} for a caller who is not an admin. Admins
@@ -156,19 +159,8 @@ public class TestCaseCreateOrUpdateAuthorizationIT extends McpTestBase {
             .withOperations(List.of(deniedOperation))
             .withResources(List.of(TEST_CASE_RESOURCE));
     Grantee grantee = grant(ns, List.of(allow, deny));
-    Map<String, Object> arguments =
-        new HashMap<>(
-            Map.of(
-                "fqn",
-                table.getFullyQualifiedName(),
-                "name",
-                stored.getName(),
-                "testDefinitionName",
-                "tableRowCountToEqual",
-                "parameterValues",
-                List.of(Map.of("name", "value", "value", "100")),
-                "description",
-                "Allowed description update"));
+    Map<String, Object> arguments = caseToolArguments(table, stored.getName());
+    arguments.put("description", "Allowed description update");
     try {
       JsonNode accepted =
           executeMcpRequest(
@@ -177,6 +169,8 @@ public class TestCaseCreateOrUpdateAuthorizationIT extends McpTestBase {
               .path("result");
       assertFalse(accepted.path("isError").asBoolean(), accepted::toString);
       assertEquals("updated", accepted.path("structuredContent").path("_operation").asText());
+      final String id = stored.getId().toString();
+      final TestCase beforeRejection = admin.testCases().get(id, "testSuite");
 
       if (deniedOperation == MetadataOperation.EDIT_OWNERS) {
         arguments.put("owners", List.of(shared.USER2.getEntityReference()));
@@ -190,7 +184,9 @@ public class TestCaseCreateOrUpdateAuthorizationIT extends McpTestBase {
               .path("result");
       assertTrue(rejected.path("isError").asBoolean(), rejected::toString);
       assertEquals(403, rejected.path("structuredContent").path("statusCode").asInt());
-      TestCase after = admin.testCases().get(stored.getId().toString(), "owners,tags");
+      TestCase after = admin.testCases().get(id, "owners,tags,testSuite");
+      assertEquals(beforeRejection.getVersion(), after.getVersion());
+      assertEquals(beforeRejection.getTestSuite().getId(), after.getTestSuite().getId());
       assertEquals(
           List.of(owner.getId()), after.getOwners().stream().map(EntityReference::getId).toList());
       assertTrue(after.getTags() == null || after.getTags().isEmpty());
@@ -233,6 +229,44 @@ public class TestCaseCreateOrUpdateAuthorizationIT extends McpTestBase {
     assertNull(
         admin.tables().get(table.getId().toString(), "testSuite").getTestSuite(),
         "A refused PUT must not create the table's test suite");
+  }
+
+  @Test
+  void mcpDeniedCreateLeavesNoTestCaseOrTestSuite(final TestNamespace ns) throws Exception {
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Table table = createTable(ns);
+    final String name = ns.shortPrefix("tc");
+    final User user = createUser("tc_mcp_denied_" + ns.uniqueShortId(), List.of());
+    try {
+      final JsonNode rejected =
+          executeMcpRequest(
+                  McpTestUtils.createToolCallRequest(
+                      "create_test_case", caseToolArguments(table, name)),
+                  "Bearer " + tokenFor(user))
+              .path("result");
+      assertTrue(rejected.path("isError").asBoolean(), rejected::toString);
+      assertEquals(403, rejected.path("structuredContent").path("statusCode").asInt());
+      final String testCaseFqn = FullyQualifiedName.add(table.getFullyQualifiedName(), name);
+      final ApiException missing =
+          assertThrows(ApiException.class, () -> admin.testCases().getByName(testCaseFqn));
+      assertEquals(404, missing.getStatusCode());
+      assertNull(admin.tables().get(table.getId().toString(), "testSuite").getTestSuite());
+    } finally {
+      admin.users().delete(user.getId());
+    }
+  }
+
+  private static Map<String, Object> caseToolArguments(final Table table, final String name) {
+    return new HashMap<>(
+        Map.of(
+            "fqn",
+            table.getFullyQualifiedName(),
+            "name",
+            name,
+            "testDefinitionName",
+            "tableRowCountToEqual",
+            "parameterValues",
+            List.of(Map.of("name", "value", "value", "100"))));
   }
 
   private record Grantee(User user, Role role, Policy policy) {
