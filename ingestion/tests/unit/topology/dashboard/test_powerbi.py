@@ -1982,6 +1982,72 @@ class PowerBIUnitTest(TestCase):
         result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_OPTIONS_CATALOG_ACCESS_BLOCK)
         assert result == [{"database": "dw", "schema": "public", "table": "Accounts"}]
 
+    def test_parse_sql_source_inline_query_uses_its_own_database(self):
+        # The inline Query belongs to the second connector call, so its
+        # tables resolve against that call's database, not the first
+        # connector call in the block.
+        block = (
+            "Orders = let\n"
+            '  A = Sql.Database("h", "dbA"),\n'
+            '  B = Sql.Database("h", "dbB", [Query = "SELECT * FROM dbo.orders"])\n'
+            "in\n"
+            "  B;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert len(result) == 1
+        assert result[0]["database"] == "dbB"
+        assert result[0]["schema"] == "dbo"
+        assert result[0]["table"] == "orders"
+        assert "unique_match" not in result[0]
+
+    def test_parse_sql_source_inline_query_parameterised_database_is_unique_match(self):
+        block = (
+            "Orders = let\n"
+            '  A = Sql.Database("h", "dbA"),\n'
+            '  B = Sql.Database("h", DatabaseParam, [Query = "SELECT * FROM dbo.orders"])\n'
+            "in\n"
+            "  B;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] is None
+        assert result[0]["unique_match"] is True
+
+    def test_parse_sql_source_mysql_inline_query_uses_its_own_database_as_schema(self):
+        block = (
+            "Accounts = let\n"
+            '  A = MySql.Database("h", "dbA"),\n'
+            '  B = MySql.Database("h", "dbB", [Query = "SELECT * FROM accounts"])\n'
+            "in\n"
+            "  B;\r\n"
+        )
+        result = self.powerbi._parse_sql_source(block)
+        assert result is not None
+        assert result[0]["database"] is None
+        assert result[0]["schema"] == "dbB"
+        assert result[0]["table"] == "accounts"
+
+    def test_parse_sql_source_native_query_inline_connector_uses_its_own_database(self):
+        for connector_args, expected_database in (
+            ('"h", "dbB"', "dbB"),
+            ("ServerParam, DatabaseParam", None),
+        ):
+            block = (
+                "Accounts = let\n"
+                '  A = PostgreSQL.Database("h", "dbA"),\n'
+                f'  B = Value.NativeQuery(PostgreSQL.Database({connector_args}), "SELECT * FROM public.accounts")\n'
+                "in\n"
+                "  B;\r\n"
+            )
+            result = self.powerbi._parse_sql_source(block)
+            assert result is not None
+            assert result[0]["database"] == expected_database
+            assert result[0]["schema"] == "public"
+            assert result[0]["table"] == "accounts"
+            if expected_database is None:
+                assert result[0]["unique_match"] is True
+
     def test_parse_sql_source_postgresql_inline_query(self):
         result = self.powerbi._parse_sql_source(MOCK_POSTGRESQL_INLINE_QUERY_BLOCK)
         assert result is not None
@@ -2392,6 +2458,44 @@ class PowerBIUnitTest(TestCase):
             assert len(results) > 0
             assert mock_search.call_count >= 1
             assert mock_lineage_request.call_count >= 1
+
+    def test_create_dataflow_table_lineage_ambiguous_unique_match_creates_no_edge(self):
+        # A unique_match source whose schema.table matches more than one
+        # table gets no lineage edge instead of the first hit
+        mock_datamodel = Dataflow(name="Accounts", objectId="test_dataflow_id")
+        mock_datamodel_entity = DashboardDataModel(
+            name="test_dataflow_id",
+            id=uuid.uuid4(),
+            dataModelType=DataModelType.PowerBIDataFlow.value,
+            columns=[],
+        )
+        parsed_entities = [
+            {
+                "entity_name": "Accounts",
+                "tables": [{"database": None, "schema": "public", "table": "Accounts", "unique_match": True}],
+                "sql": None,
+            }
+        ]
+        with (
+            patch.object(self.powerbi, "_parse_dataflow_m_document", return_value=parsed_entities),
+            patch.object(
+                self.powerbi.metadata,
+                "search_in_any_service",
+                return_value=[MagicMock(), MagicMock()],
+            ) as mock_search,
+            patch.object(self.powerbi, "_get_add_lineage_request") as mock_lineage_request,
+        ):
+            results = list(
+                self.powerbi.create_dataflow_table_lineage(
+                    datamodel=mock_datamodel,
+                    datamodel_entity=mock_datamodel_entity,
+                    dataflow_export=MOCK_DATAFLOW_EXPORT_NO_MASHUP,
+                    db_service_prefix=None,
+                )
+            )
+        assert results == []
+        assert mock_search.call_args.kwargs["fetch_multiple_entities"] is True
+        mock_lineage_request.assert_not_called()
 
     @pytest.mark.order(42)
     def test_create_dataflow_table_lineage_no_parsed_entities(self):

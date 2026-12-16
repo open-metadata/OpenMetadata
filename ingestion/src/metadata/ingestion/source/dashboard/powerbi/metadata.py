@@ -2283,28 +2283,57 @@ class PowerbiSource(DashboardServiceSource):
             # e.g. Sql.Database("dwsql", "dw_integration", [Query = "SELECT ..."])
             inline_query_match = re.search(
                 rf"(?<![\w.]){connector_pattern}\("
-                rf'\s*(?:"[^"]+"|#?"[^"]+"|\w+)\s*,\s*(?:"[^"]+"|#?"[^"]+"|\w+)\s*,\s*'
+                rf'\s*(?:"([^"]+)"|#?"[^"]+"|\w+)\s*,\s*(?:"([^"]+)"|#?"[^"]+"|\w+)\s*,\s*'
                 rf'\[Query\s*=\s*"((?:[^"]|"")*)"',
                 m_expression,
                 re.DOTALL,
             )
             if inline_query_match:
+                # The query runs against its own connector call, which
+                # is not necessarily the first one in the block
+                inline_server = inline_query_match.group(1)
+                inline_database = inline_query_match.group(2)
+                inline_default_schema = None
+                if dialect == Dialect.MYSQL:
+                    inline_default_schema = inline_database
+                    inline_database = None
                 return self._extract_tables_from_sql(
-                    inline_query_match.group(1), database, server, dialect=dialect, default_schema=default_schema
+                    inline_query_match.group(3),
+                    inline_database,
+                    inline_server,
+                    dialect=dialect,
+                    default_schema=inline_default_schema,
                 )
 
             # Pattern 2: Value.NativeQuery over the connector source, either
             # through the Source step or with the connector call inline
             native_query_match = re.search(
                 rf'Value\.NativeQuery\(\s*(?:\w+|#"(?:[^"]|"")*"'
-                rf"|(?<![\w.]){connector_pattern}\((?:[^()]|\([^()]*\))*\))"
-                rf'\s*,\s*"((?:[^"]|"")*)"',
+                rf"|(?P<native_call>(?<![\w.]){connector_pattern}\("
+                rf'\s*(?:"(?P<native_server>[^"]+)"|#?"[^"]+"|\w+)'
+                rf'\s*,\s*(?:"(?P<native_database>[^"]+)"|#?"[^"]+"|\w+)'
+                rf"(?:[^()]|\([^()]*\))*\)))"
+                rf'\s*,\s*"(?P<native_sql>(?:[^"]|"")*)"',
                 m_expression,
                 re.DOTALL,
             )
             if native_query_match:
+                native_server, native_database, native_default_schema = server, database, default_schema
+                if native_query_match.group("native_call"):
+                    # The query runs against the connector call inside
+                    # NativeQuery, not the first one in the block
+                    native_server = native_query_match.group("native_server")
+                    native_database = native_query_match.group("native_database")
+                    native_default_schema = None
+                    if dialect == Dialect.MYSQL:
+                        native_default_schema = native_database
+                        native_database = None
                 return self._extract_tables_from_sql(
-                    native_query_match.group(1), database, server, dialect=dialect, default_schema=default_schema
+                    native_query_match.group("native_sql"),
+                    native_database,
+                    native_server,
+                    dialect=dialect,
+                    default_schema=native_default_schema,
                 )
 
             # Pattern 3: Catalog access - connector call then
