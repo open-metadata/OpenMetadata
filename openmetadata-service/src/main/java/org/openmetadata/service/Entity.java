@@ -16,7 +16,8 @@ package org.openmetadata.service;
 import static org.openmetadata.common.utils.CommonUtil.listOf;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.resources.CollectionRegistry.PACKAGES;
-import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsGracefully;
+import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsWithPreFetched;
+import static org.openmetadata.service.resources.tags.TagLabelUtil.batchFetchDerivedTagsGracefully;
 import static org.openmetadata.service.util.EntityUtil.getFlattenedEntityField;
 
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
@@ -1003,18 +1004,22 @@ public final class Entity {
 
     // Fetch All tags belonging to Prefix
     Map<String, List<TagLabel>> allTags = repository.getTagsByPrefix(fqnPrefix, ".%");
-    for (T c : listOrEmpty(flattenedFields)) {
-      if (setTags) {
-        List<TagLabel> columnTag =
-            allTags.get(FullyQualifiedName.buildHash(c.getFullyQualifiedName()));
-        if (columnTag == null) {
-          c.setTags(new ArrayList<>());
-        } else {
-          c.setTags(addDerivedTagsGracefully(columnTag));
-        }
-      } else {
-        c.setTags(c.getTags());
-      }
+    if (setTags) {
+      setFieldTags(listOrEmpty(flattenedFields), allTags);
+    }
+  }
+
+  /** Derived tags are fetched once for all the fields, not once per field. */
+  private static <T extends FieldInterface> void setFieldTags(
+      List<T> fields, Map<String, List<TagLabel>> allTags) {
+    for (T field : fields) {
+      String fieldHash = FullyQualifiedName.buildHash(field.getFullyQualifiedName());
+      field.setTags(allTags.getOrDefault(fieldHash, new ArrayList<>()));
+    }
+    List<TagLabel> fieldTags = fields.stream().flatMap(field -> field.getTags().stream()).toList();
+    Map<String, List<TagLabel>> derivedTags = batchFetchDerivedTagsGracefully(fieldTags);
+    for (T field : fields) {
+      field.setTags(addDerivedTagsWithPreFetched(field.getTags(), derivedTags));
     }
   }
 

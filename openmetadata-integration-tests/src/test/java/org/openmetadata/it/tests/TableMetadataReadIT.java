@@ -16,17 +16,27 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.classification.CreateClassification;
+import org.openmetadata.schema.api.classification.CreateTag;
+import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.entity.classification.Classification;
+import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.CustomMetric;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.models.TableColumnList;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
@@ -84,6 +94,24 @@ class TableMetadataReadIT {
     assertEquals(2, result.extensionQueries());
     assertEquals(Map.of("note", "legacy"), result.value().getColumns().getFirst().getExtension());
     assertNull(result.value().getColumns().getLast().getExtension());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {3, 100})
+  void derivedColumnTagsHaveAConstantQueryBudget(int columnCount, TestNamespace ns) {
+    TagLabel impliedTag = createClassificationTag(ns);
+    Table table = createTableWithTermPerColumn(ns, columnCount, impliedTag);
+    UserTestFactory.getDataConsumer(ns);
+    OpenMetadataClient consumer = SdkClients.dataConsumerClient();
+
+    try (var queries = SqlQueryCounter.forRequests(Entity.getJdbi(), "tag_usage")) {
+      Table read =
+          consumer.tables().getByName(table.getFullyQualifiedName(), "columns,tags,extension");
+      // The table's own tags, the tags of all its columns, and the tags implied by their terms.
+      assertEquals(3, queries.count());
+      assertEquals(columnCount, read.getColumns().size());
+      read.getColumns().forEach(column -> assertTermAndImpliedTag(column, impliedTag));
+    }
   }
 
   @Test
@@ -205,6 +233,81 @@ class TableMetadataReadIT {
                 .withName(ns.prefix(name))
                 .withDatabaseSchema(schema.getFullyQualifiedName())
                 .withColumns(columns));
+  }
+
+  private TagLabel createClassificationTag(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Classification classification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.shortPrefix("implied_cls"))
+                    .withDescription("Classification of the tag implied by the terms"));
+    Tag tag =
+        client
+            .tags()
+            .create(
+                new CreateTag()
+                    .withName(ns.shortPrefix("implied_tag"))
+                    .withClassification(classification.getName())
+                    .withDescription("Tag implied by the terms"));
+    return new TagLabel()
+        .withTagFQN(tag.getFullyQualifiedName())
+        .withSource(TagLabel.TagSource.CLASSIFICATION);
+  }
+
+  private Table createTableWithTermPerColumn(
+      TestNamespace ns, int columnCount, TagLabel impliedTag) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    var schema = DatabaseSchemaTestFactory.createSimple(ns);
+    var glossary = GlossaryTestFactory.createSimple(ns);
+    List<Column> columns =
+        IntStream.range(0, columnCount)
+            .mapToObj(
+                i -> {
+                  GlossaryTerm term =
+                      client
+                          .glossaryTerms()
+                          .create(
+                              new CreateGlossaryTerm()
+                                  .withName("term" + i)
+                                  .withDescription("Term of column " + i)
+                                  .withGlossary(glossary.getFullyQualifiedName())
+                                  .withTags(List.of(impliedTag)));
+                  return new Column()
+                      .withName("c" + i)
+                      .withDataType(ColumnDataType.BIGINT)
+                      .withTags(
+                          List.of(
+                              new TagLabel()
+                                  .withTagFQN(term.getFullyQualifiedName())
+                                  .withSource(TagLabel.TagSource.GLOSSARY)));
+                })
+            .toList();
+    return client
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(ns.prefix("terms"))
+                .withDatabaseSchema(schema.getFullyQualifiedName())
+                .withColumns(columns));
+  }
+
+  private void assertTermAndImpliedTag(Column column, TagLabel impliedTag) {
+    assertEquals(2, column.getTags().size(), column.getName());
+    assertTrue(
+        column.getTags().stream()
+            .anyMatch(
+                tag ->
+                    tag.getSource() == TagLabel.TagSource.GLOSSARY
+                        && tag.getTagFQN().endsWith(".term" + column.getName().substring(1))));
+    assertTrue(
+        column.getTags().stream()
+            .anyMatch(
+                tag ->
+                    tag.getTagFQN().equals(impliedTag.getTagFQN())
+                        && tag.getLabelType() == TagLabel.LabelType.DERIVED));
   }
 
   private void insertMetric(Table table, CustomMetric metric) {
