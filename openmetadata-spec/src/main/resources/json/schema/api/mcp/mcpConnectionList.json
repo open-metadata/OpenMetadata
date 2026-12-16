@@ -1,7 +1,7 @@
 {
   "$id": "https://open-metadata.org/schema/api/mcp/mcpConnectionList.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "McpConnectionList",
+  "title": "mcpConnectionList",
   "description": "One page of MCP connections, most recently used first.",
   "type": "object",
   "javaType": "org.openmetadata.schema.api.mcp.McpConnectionList",

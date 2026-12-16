@@ -1,7 +1,7 @@
 {
   "$id": "https://open-metadata.org/schema/api/mcp/mcpConnection.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "McpConnection",
+  "title": "mcpConnection",
   "description": "One user's access to the MCP server, for the administrator connections view: a live MCP OAuth sign-in, or the tool calls a user made through one client in the window. Never includes tokens.",
   "type": "object",
   "javaType": "org.openmetadata.schema.api.mcp.McpConnection",
