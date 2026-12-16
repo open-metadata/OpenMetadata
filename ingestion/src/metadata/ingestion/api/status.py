@@ -14,7 +14,7 @@ Status output utilities
 
 import pprint
 import time
-from typing import Annotated, Any
+from typing import Annotated, Any, TypedDict
 
 from pydantic import AfterValidator, BaseModel, Field, PrivateAttr
 
@@ -44,6 +44,14 @@ class TruncatedStackTraceError(StackTraceError):
 
     error: TruncatedStr
     stackTrace: TruncatedStr = None  # noqa: N815
+
+
+class StatusCounts(TypedDict):
+    records: int
+    updated_records: int
+    errors: int
+    warnings: int
+    filtered: int
 
 
 class Status(BaseModel):
@@ -154,15 +162,15 @@ class Status(BaseModel):
     def set_prior_counts(self, counts: dict[str, int]) -> None:
         self._prior_counts = dict(counts)
 
-    def counts(self) -> dict[str, int]:
-        local = {
-            "records": self.record_count if self.record_count > 0 else len(self.records),
-            "updated_records": len(self.updated_records),
-            "errors": len(self.failures),
-            "warnings": len(self.warnings),
-            "filtered": len(self.filtered),
+    def counts(self) -> StatusCounts:
+        return {
+            "records": (self.record_count if self.record_count > 0 else len(self.records))
+            + self._prior_counts.get("records", 0),
+            "updated_records": len(self.updated_records) + self._prior_counts.get("updated_records", 0),
+            "errors": len(self.failures) + self._prior_counts.get("errors", 0),
+            "warnings": len(self.warnings) + self._prior_counts.get("warnings", 0),
+            "filtered": len(self.filtered) + self._prior_counts.get("filtered", 0),
         }
-        return {key: value + self._prior_counts.get(key, 0) for key, value in local.items()}
 
     def calculate_success(self) -> float:
         counts = self.counts()
