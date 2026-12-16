@@ -134,6 +134,7 @@ public class DatabaseHierarchyCsvImportIT {
           "domains");
   private static final int NOT_FOUND = 404;
   private static final String ORDERS = "orders";
+  private static final String DESCRIPTION_COLUMN = "description";
 
   @Test
   void test_serviceImportCreatesHierarchyWithEveryField(final TestNamespace ns) throws IOException {
@@ -240,6 +241,24 @@ public class DatabaseHierarchyCsvImportIT {
         client.tables().getByName(table.getFullyQualifiedName(), "domains").getDomains();
     assertEquals(List.of(domain.getId()), stored.stream().map(EntityReference::getId).toList());
     assertFalse(Boolean.TRUE.equals(stored.getFirst().getInherited()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void test_lastRowOfARepeatedTableWins(final boolean recursive, final TestNamespace ns)
+      throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final DatabaseSchema schema = createSchema(client, createDatabase(client, ns), ns);
+    final String fqn = schema.getFullyQualifiedName();
+    final Table table = createTable(client, fqn, ORDERS);
+
+    for (final List<String> rows : List.of(List.of("first"), List.of("second", "first"))) {
+      importEdited(
+          client.databaseSchemas(), fqn, recursive, ORDERS, Map.of(DESCRIPTION_COLUMN, rows));
+    }
+
+    final Table stored = client.tables().getByName(table.getFullyQualifiedName());
+    assertEquals("first", stored.getDescription());
   }
 
   /** Imports only the exported row called {@code name}, once per value of each edited column. */
