@@ -62,6 +62,7 @@ import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
@@ -275,6 +276,45 @@ public class McpServerResourceIT {
         MAPPER.treeToValue(MAPPER.readTree(response).get("entity"), McpServer.class);
     assertMaskedConnection(eventEntity.getConnectionConfig());
     assertStoredConnection(server, connectionWithCredentials());
+  }
+
+  /**
+   * A patch that does not apply answers without the stored entity, and while permissions are
+   * still being decided it answers only with the refusal.
+   * ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity
+   */
+  @Test
+  void testAFailedPatchAnswersWithoutTheStoredConnection(TestNamespace ns) throws Exception {
+    final McpServer created = createMcpServer(serverWithCredentials(ns));
+    final String path = "/v1/mcpServers/" + created.getId();
+    final String throughAMissingKey =
+        "{\"op\": \"add\", \"path\": \"/connectionConfig/env/x/y\", \"value\": 1}";
+    final String tagEdit =
+        "{\"op\": \"add\", \"path\": \"/tags/-\", \"value\": {\"tagFQN\": \"PII.Sensitive\","
+            + " \"source\": \"Classification\", \"labelType\": \"Manual\", \"state\":"
+            + " \"Confirmed\"}}";
+
+    final OpenMetadataException editor =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> patch(SdkClients.adminClient(), path, "[" + throughAMissingKey + "]"));
+    assertEquals(400, editor.getStatusCode());
+    assertNoConnectionSecrets(editor.getMessage());
+
+    final OpenMetadataException viewer =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> patch(rolelessClient(ns), path, "[" + tagEdit + ", " + throughAMissingKey + "]"));
+    assertEquals(403, viewer.getStatusCode());
+    assertNoConnectionSecrets(viewer.getMessage());
+  }
+
+  private static String patch(OpenMetadataClient client, String path, String operations)
+      throws Exception {
+    return client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH, path, MAPPER.readTree(operations), RequestOptions.builder().build());
   }
 
   private static void assertStoredConnection(McpServer server, McpConnectionConfig expected) {
