@@ -249,6 +249,11 @@ class SearchIndexFactoryTest {
   }
 
   @Test
+  void databaseSchemaReindexFieldsIncludeUsageSummary() {
+    assertReindexFields(Entity.DATABASE_SCHEMA, "usageSummary");
+  }
+
+  @Test
   void directoryReindexFieldsIncludeParent() {
     assertReindexFields(Entity.DIRECTORY, "parent");
   }
