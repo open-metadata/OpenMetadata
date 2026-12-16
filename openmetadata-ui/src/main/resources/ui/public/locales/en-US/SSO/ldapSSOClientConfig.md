@@ -371,7 +371,7 @@ $$section
 
 - **Definition:** Type of SSL truststore configuration for secure LDAP connections.
 - **Options:** TrustAll | JVMDefault | HostName | CustomTrustStore
-- **Default:** JVMDefault
+- **Default:** JVMDefault in the shipped configuration file
 - **Example:** CustomTrustStore
 - **Why it matters:** Determines how SSL certificates are validated.
 - **Note:**
@@ -419,20 +419,20 @@ $$section
 #### Verify Hostname $(id="verifyHostname")
 
 - **Definition:** Whether to verify the hostname in the certificate matches the LDAP server hostname.
-- **Default:** true
+- **Default:** false; the shipped configuration file sets it to true
 - **Example:** true
 - **Why it matters:** Ensures the certificate belongs to the LDAP server you connect to.
-- **Note:** Keep enabled in production
+- **Note:** Turn on in production
 $$
 
 $$section
 #### Examine Validity Dates $(id="examineValidityDates")
 
 - **Definition:** Check if certificates are within their valid date range.
-- **Default:** true
+- **Default:** false; the shipped configuration file sets it to true
 - **Example:** true
 - **Why it matters:** Prevents using expired or not-yet-valid certificates.
-- **Note:** Keep enabled in production
+- **Note:** Turn on in production
 $$
 
 $$section

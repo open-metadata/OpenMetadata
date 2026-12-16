@@ -2544,7 +2544,7 @@ describe('SSOConfigurationForm', () => {
     });
 
     it('should leave every deployment-owned field as stored when saving another edit', async () => {
-      // The form fills schema defaults into truststore fields the stored value lacks;
+      // The form fills schema defaults (false, []) into truststore fields the stored value lacks;
       // the server rejects a change to any field the deployment owns.
       const managedLeaves = [
         '/ldapConfiguration/trustStoreConfig/customTrustManagerConfig/verifyHostname',

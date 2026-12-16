@@ -9,12 +9,12 @@
     "verifyHostname": {
       "description": "list of host names to verify",
       "type": "boolean",
-      "default": true
+      "default": false
     },
     "examineValidityDates": {
       "description": "Examine validity dates of certificate",
       "type": "boolean",
-      "default": true
+      "default": false
     },
     "trustStoreFilePath": {
       "description": "Truststore file path",
